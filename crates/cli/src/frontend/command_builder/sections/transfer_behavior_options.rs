@@ -925,9 +925,7 @@ pub(crate) fn add_transfer_behavior_options(command: ClapCommand) -> ClapCommand
                     .action(ArgAction::SetTrue)
                     .overrides_with("timeout"),
             )
-            // upstream: options.c:837-839, :2035-2058 - every `--stop-after`,
-            // `--time-limit` and `--stop-at` is validated where it appears and
-            // assigns `stop_at_utime`, so each occurrence is kept in order.
+            // Order-resolved by parser/flags.rs stop_options_in_order.
             .arg(
                 Arg::new("stop-after")
                     .long("stop-after")

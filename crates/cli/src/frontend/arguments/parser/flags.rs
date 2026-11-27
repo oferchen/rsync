@@ -3,6 +3,100 @@
 //! When both flags appear on the command line the one that occurs later wins,
 //! matching upstream rsync's left-to-right option processing.
 
+use std::ffi::OsString;
+
+use crate::frontend::arguments::StopOption;
+
+/// One option pair rsync 3.5.2 resolves by command-line position: the later
+/// spelling wins, so neither may be refused as a conflict.
+pub(crate) struct LastWinsPair {
+    /// Clap id of the setting form.
+    pub(crate) positive: &'static str,
+    /// Clap id of the clearing (or opposite) form.
+    pub(crate) negative: &'static str,
+}
+
+/// Every pair of separate clap args that rsync 3.5.2 treats as last-wins.
+///
+/// Each is resolved here and only here: `apply_last_wins_pairs` makes the two
+/// args override each other, and the value readers below
+/// (`tri_state_flag_*`, `leveled_flag_pair`, `device_class_flag`) read the
+/// survivor.
+pub(crate) const LAST_WINS_PAIRS: &[LastWinsPair] = &[
+    // upstream: options.c:704-706 (`-H` counts, :1716-1717; `--no-H` resets to 0)
+    LastWinsPair {
+        positive: "hard-links",
+        negative: "no-hard-links",
+    },
+    // upstream: options.c:682-683 (POPT_ARG_VAL on preserve_devices)
+    LastWinsPair {
+        positive: "devices",
+        negative: "no-devices",
+    },
+    // upstream: options.c:685-686 (POPT_ARG_VAL on write_devices)
+    LastWinsPair {
+        positive: "write-devices",
+        negative: "no-write-devices",
+    },
+    // upstream: options.c:687-688 (POPT_ARG_VAL on preserve_specials)
+    LastWinsPair {
+        positive: "specials",
+        negative: "no-specials",
+    },
+    // upstream: options.c:727-729 (POPT_ARG_VAL on sparse_files)
+    LastWinsPair {
+        positive: "sparse",
+        negative: "no-sparse",
+    },
+    // upstream: options.c:845-846, :885-886 (POPT_ARG_VAL on default_af_hint)
+    LastWinsPair {
+        positive: "ipv4",
+        negative: "ipv6",
+    },
+    // upstream: options.c:843-844, :1831-1834 (OPT_NO_ICONV clears iconv_opt)
+    LastWinsPair {
+        positive: "iconv",
+        negative: "no-iconv",
+    },
+];
+
+/// Makes both args of every `LAST_WINS_PAIRS` entry override each other.
+pub(crate) fn apply_last_wins_pairs(command: clap::Command) -> clap::Command {
+    LAST_WINS_PAIRS.iter().fold(command, |command, pair| {
+        command
+            .mut_arg(pair.positive, |arg| arg.overrides_with(pair.negative))
+            .mut_arg(pair.negative, |arg| arg.overrides_with(pair.positive))
+    })
+}
+
+/// Collects every `--stop-after`/`--time-limit` and `--stop-at` value in argv order.
+///
+/// upstream: options.c:837-839, :2035-2058 - all three spellings assign
+/// `stop_at_utime` after validating their own value, so the occurrences are
+/// kept in order and resolved by `resolve_stop_options`.
+pub(crate) fn stop_options_in_order(matches: &mut clap::ArgMatches) -> Vec<StopOption> {
+    let mut indexed = indexed_values(matches, "stop-after", StopOption::After);
+    indexed.extend(indexed_values(matches, "stop-at", StopOption::At));
+    indexed.sort_unstable_by_key(|(index, _)| *index);
+    indexed.into_iter().map(|(_, option)| option).collect()
+}
+
+/// Pairs each value of the argument `id` with its position on the command line.
+fn indexed_values(
+    matches: &mut clap::ArgMatches,
+    id: &str,
+    wrap: fn(OsString) -> StopOption,
+) -> Vec<(usize, StopOption)> {
+    let indices: Vec<usize> = matches
+        .indices_of(id)
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    matches
+        .remove_many::<OsString>(id)
+        .map(|values| indices.into_iter().zip(values.map(wrap)).collect())
+        .unwrap_or_default()
+}
+
 /// Resolves a tri-state flag pair where the positive flag takes precedence on tie.
 ///
 /// Returns `Some(true)` if the positive flag is set (and appears last),
@@ -176,5 +270,66 @@ pub(crate) fn leveled_flag_pair(
         Some(0)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod last_wins_pairs_tests {
+    use super::*;
+    use crate::frontend::command_builder::clap_command;
+    use clap::parser::ValueSource;
+
+    fn token(command: &clap::Command, id: &str) -> String {
+        let arg = command
+            .get_arguments()
+            .find(|arg| arg.get_id() == id)
+            .unwrap_or_else(|| panic!("LAST_WINS_PAIRS names unknown arg {id}"));
+        let long = arg.get_long().expect("pair args have a long name");
+        if arg.get_action().takes_values() {
+            format!("--{long}=UTF-8")
+        } else {
+            format!("--{long}")
+        }
+    }
+
+    /// Each table row parses in both orders and the later spelling survives,
+    /// as popt's left-to-right processing leaves it (see each row's citation).
+    #[test]
+    fn every_pair_resolves_to_the_later_option() {
+        let command = apply_last_wins_pairs(clap_command("rsync"));
+        for pair in LAST_WINS_PAIRS {
+            let (first, second) = (
+                token(&command, pair.positive),
+                token(&command, pair.negative),
+            );
+            for (args, later, earlier) in [
+                (
+                    [first.as_str(), second.as_str()],
+                    pair.negative,
+                    pair.positive,
+                ),
+                (
+                    [second.as_str(), first.as_str()],
+                    pair.positive,
+                    pair.negative,
+                ),
+            ] {
+                let argv = ["rsync", args[0], args[1], "src/", "dst/"];
+                let matches = command
+                    .clone()
+                    .try_get_matches_from(argv)
+                    .unwrap_or_else(|e| panic!("{args:?}: {e}"));
+                assert_eq!(
+                    matches.value_source(later),
+                    Some(ValueSource::CommandLine),
+                    "{args:?} keeps {later}"
+                );
+                assert_ne!(
+                    matches.value_source(earlier),
+                    Some(ValueSource::CommandLine),
+                    "{args:?} drops {earlier}"
+                );
+            }
+        }
     }
 }

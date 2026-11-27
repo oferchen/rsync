@@ -29,12 +29,10 @@ use engine::operand::operand_is_remote;
 use super::coerce::{parse_checksum_threads, parse_thread_count};
 use super::cow::{last_occurrence, parse_reflink_mode, resolve_cow_policy};
 use super::flags::{
-    archive_aware_flag, device_class_flag, leveled_flag_pair, tri_state_flag_negative_first,
-    tri_state_flag_positive_first,
+    apply_last_wins_pairs, archive_aware_flag, device_class_flag, leveled_flag_pair,
+    stop_options_in_order, tri_state_flag_negative_first, tri_state_flag_positive_first,
 };
-use super::values::{
-    empty_backup_suffix_error, join_os_values, stop_options_in_order, strip_backup_dir_dot_prefix,
-};
+use super::values::{empty_backup_suffix_error, join_os_values, strip_backup_dir_dot_prefix};
 use super::{
     BandwidthArgument, ParsedArgs, detect_program_name, env_iconv_default, env_max_alloc_default,
     resolve_arg_protection,
@@ -460,7 +458,7 @@ where
 
     check_daemon_option_argv(&args, program_name.as_str())?;
 
-    let command = popt_last_wins(clap_command(program_name.as_str()));
+    let command = apply_last_wins_pairs(popt_last_wins(clap_command(program_name.as_str())));
     let raw = args;
     let args = hoist_options_before_operands(&command, raw.clone());
     let mut args = expand_short_options(&command, args);
@@ -476,7 +474,7 @@ where
     // double a leading `--` a second time.
     if let Some(folded) = local_remote_option_argv(&matches, &raw) {
         let direct = leftover_tokens(&matches);
-        let command = popt_last_wins(clap_command(program_name.as_str()));
+        let command = apply_last_wins_pairs(popt_last_wins(clap_command(program_name.as_str())));
         let folded = hoist_options_before_operands(&command, folded);
         let folded = expand_short_options(&command, folded);
         let receiver = command.try_get_matches_from(folded.clone())?;

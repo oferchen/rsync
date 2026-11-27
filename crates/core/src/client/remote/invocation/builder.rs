@@ -1106,10 +1106,7 @@ impl<'a> RemoteInvocationBuilder<'a> {
         if self.config.whole_file_raw() == Some(true) {
             flags.push('W');
         }
-        // upstream: options.c:2909-2913 - preserve_hard_links, doubled for `-HH`.
-        for _ in 0..self.config.preserve_hard_links_level().min(2) {
-            flags.push('H');
-        }
+        flags::push_hard_link_letters(&mut flags, self.config.preserve_hard_links_level());
         // upstream: options.c:2914-2915 - preserve_uid.
         if self.config.preserve_owner() {
             flags.push('o');

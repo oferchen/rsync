@@ -30,6 +30,14 @@ pub(crate) fn push_verbose_letters(flags: &mut String, verbosity: u8) {
     flags.extend(std::iter::repeat_n('v', usize::from(count)));
 }
 
+/// Appends `H` once per hard-link level, doubled for `-HH`.
+///
+/// upstream: options.c:2909-2913 - `if (preserve_hard_links) { argstr[x++] = 'H';
+/// if (preserve_hard_links > 1) argstr[x++] = 'H'; }`
+pub(crate) fn push_hard_link_letters(flags: &mut String, level: u8) {
+    flags.extend(std::iter::repeat_n('H', usize::from(level.min(2))));
+}
+
 /// Builds the compact server flag string from client configuration.
 ///
 /// Constructs a single-character flag string (e.g., `-logDtpr`) encoding the
@@ -130,10 +138,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
         flags.push('W');
     }
 
-    // upstream: options.c:2909-2913 - `-HH` doubles the letter.
-    for _ in 0..config.preserve_hard_links_level().min(2) {
-        flags.push('H');
-    }
+    push_hard_link_letters(&mut flags, config.preserve_hard_links_level());
     if config.preserve_owner() {
         flags.push('o');
     }
