@@ -476,7 +476,7 @@ pub(crate) fn copy_device(
     #[cfg(not(unix))]
     {
         let _ = (metadata_options, destination_previously_existed);
-        eprintln!("{}", format_skip_device_message(destination));
+        logging::escape::eprint_terminal_line(&format_skip_device_message(destination));
         if let Some(path) = &record_path {
             let metadata_snapshot = super::special_snapshot(metadata, &source_stat, None);
             let total_bytes = Some(metadata_snapshot.len());

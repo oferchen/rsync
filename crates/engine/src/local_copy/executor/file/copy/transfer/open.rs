@@ -103,11 +103,11 @@ pub(in crate::local_copy) fn source_open_error(
     if error.kind() == io::ErrorKind::NotFound {
         return crate::local_copy::LocalCopyError::io("copy file", source, error);
     }
-    eprintln!(
+    logging::escape::eprint_terminal_fmt(format_args!(
         "rsync: [sender] send_files failed to open {}: {}",
         crate::local_copy::executor::create_failure::full_fname(source),
         crate::local_copy::upstream_io_error(&error)
-    );
+    ));
     crate::local_copy::LocalCopyError::io("copy file", source, error).reported()
 }
 

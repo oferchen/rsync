@@ -445,11 +445,6 @@ pub fn escape_path(path: &Path, style: EscapeStyle) -> Vec<u8> {
     }
 }
 
-/// Escapes a string for display output, returning raw bytes.
-///
-/// Convenience wrapper for already-converted strings (e.g. from
-/// `to_string_lossy()`). Escapes non-printable bytes in the UTF-8
-/// representation.
 /// Writes `line` and a newline to `out` as one terminal line, escaped with the
 /// process [`terminal_style`].
 ///
@@ -461,11 +456,24 @@ pub fn escape_path(path: &Path, style: EscapeStyle) -> Vec<u8> {
 ///
 /// Any error writing to `out`.
 pub fn write_terminal_line<W: Write>(out: &mut W, line: &str) -> std::io::Result<()> {
+    write_terminal_line_bytes(out, line.as_bytes())
+}
+
+/// Byte form of [`write_terminal_line`], for a line held as bytes, such as a
+/// pre-rendered report line. `line` carries no trailing newline; one embedded
+/// newline is escaped like any other C0 byte (log.c:288-291), since each
+/// upstream `rprintf()` is one line.
+///
+/// # Errors
+///
+/// Any error writing to `out`.
+pub fn write_terminal_line_bytes<W: Write>(out: &mut W, line: &[u8]) -> std::io::Result<()> {
     let style = terminal_style();
-    if !may_need_escaping(line.as_bytes(), style) {
-        return writeln!(out, "{line}");
+    if !may_need_escaping(line, style) {
+        out.write_all(line)?;
+        return out.write_all(b"\n");
     }
-    let mut escaped = escape_for_output(line.as_bytes(), style);
+    let mut escaped = escape_for_output(line, style);
     escaped.push(b'\n');
     out.write_all(&escaped)
 }
@@ -477,6 +485,68 @@ pub fn eprint_terminal_line(line: &str) {
     let _ = write_terminal_line(&mut std::io::stderr().lock(), line);
 }
 
+/// Formats `args` straight to `out` as one escaped terminal line, without
+/// building the line first.
+///
+/// Each formatted piece goes through [`may_need_escaping`]: a clean piece is
+/// written as it is, so a diagnostic whose name holds nothing to escape costs
+/// no allocation, as `eprintln!` does. Only a piece with something to escape
+/// is copied. The `\#ddd` guard (log.c:288-291) sees one piece at a time,
+/// which is exact as long as no format string puts `#` and digits right
+/// after an argument.
+///
+/// # Errors
+///
+/// Any error writing to `out`.
+pub fn write_terminal_fmt<W: Write>(
+    out: &mut W,
+    args: std::fmt::Arguments<'_>,
+) -> std::io::Result<()> {
+    struct Escaping<'a, W: Write> {
+        out: &'a mut W,
+        style: EscapeStyle,
+        result: std::io::Result<()>,
+    }
+    impl<W: Write> std::fmt::Write for Escaping<'_, W> {
+        fn write_str(&mut self, piece: &str) -> std::fmt::Result {
+            let written = if may_need_escaping(piece.as_bytes(), self.style) {
+                self.out
+                    .write_all(&escape_for_output(piece.as_bytes(), self.style))
+            } else {
+                self.out.write_all(piece.as_bytes())
+            };
+            written.map_err(|error| {
+                self.result = Err(error);
+                std::fmt::Error
+            })
+        }
+    }
+
+    let mut escaping = Escaping {
+        out: &mut *out,
+        style: terminal_style(),
+        result: Ok(()),
+    };
+    if std::fmt::Write::write_fmt(&mut escaping, args).is_err() {
+        return escaping
+            .result
+            .and(Err(std::io::Error::other("formatter error")));
+    }
+    out.write_all(b"\n")
+}
+
+/// Prints `args` on stderr as one escaped terminal line; see
+/// [`write_terminal_fmt`]. A failed write is ignored, as in
+/// [`eprint_terminal_line`].
+pub fn eprint_terminal_fmt(args: std::fmt::Arguments<'_>) {
+    let _ = write_terminal_fmt(&mut std::io::stderr().lock(), args);
+}
+
+/// Escapes a string for display output, returning raw bytes.
+///
+/// Convenience wrapper for already-converted strings (e.g. from
+/// `to_string_lossy()`). Escapes non-printable bytes in the UTF-8
+/// representation.
 #[cfg(test)]
 fn escape_str(s: &str, style: EscapeStyle) -> Vec<u8> {
     escape_for_output(s.as_bytes(), style)
@@ -1038,5 +1108,18 @@ mod locale_checked_tests {
         let mut out = Vec::new();
         write_terminal_line(&mut out, "link_stat \"no\u{1}p\te\" failed").unwrap();
         assert_eq!(out, b"link_stat \"no\\#001p\te\" failed\n".to_vec());
+    }
+
+    /// The formatting writer escapes an argument piece by piece exactly as
+    /// the line writer escapes the whole line.
+    #[test]
+    fn write_terminal_fmt_matches_write_terminal_line() {
+        let name = "no\u{1}p\te";
+        let mut by_fmt = Vec::new();
+        write_terminal_fmt(&mut by_fmt, format_args!("link_stat \"{name}\" failed")).unwrap();
+        let mut by_line = Vec::new();
+        write_terminal_line(&mut by_line, &format!("link_stat \"{name}\" failed")).unwrap();
+        assert_eq!(by_fmt, by_line);
+        assert_eq!(by_fmt, b"link_stat \"no\\#001p\te\" failed\n".to_vec());
     }
 }

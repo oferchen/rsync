@@ -475,7 +475,7 @@ impl LocalCopyError {
         if let CommitDisposition::Abort(_) = disposition {
             return Err(Self::file_io(LocalCopySide::Receiver, line));
         }
-        eprintln!("{line}");
+        logging::escape::eprint_terminal_line(&line);
         match disposition {
             CommitDisposition::Discard => Ok(T::default()),
             _ => Err(self.reported()),

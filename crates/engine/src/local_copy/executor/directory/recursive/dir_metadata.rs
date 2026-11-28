@@ -247,11 +247,11 @@ pub(super) fn keep_preexisting_directory_writable(
     if let Err(error) = fast_io::destination_at::set_permissions(destination, during) {
         // upstream: generator.c:1944-1947 - rsyserr(FERROR_XFER, ...) and the
         // transfer continues.
-        eprintln!(
+        logging::escape::eprint_terminal_fmt(format_args!(
             "rsync: failed to modify permissions on \"{}\": {}",
             destination.display(),
             crate::local_copy::upstream_io_error(&error)
-        );
+        ));
         context.record_generator_io_error();
     }
 }
