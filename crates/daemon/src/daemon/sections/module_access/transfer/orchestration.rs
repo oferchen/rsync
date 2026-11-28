@@ -1002,7 +1002,8 @@ fn process_approved_module(
     // degenerate path returns EOF promptly on every platform (see
     // `setup_transfer_streams`); arming the drain there would spawn a thread that
     // hangs on a half-closed socket clone on Windows.
-    let arm_drain = should_arm_delta_drain(&client_args);
+    // Prototype (I/O model B): the receiver thread reads the socket itself.
+    let arm_drain = should_arm_delta_drain(&client_args) && !core::server::model_b::enabled();
     // The daemon-sender's socket write side opts into io_uring SEND_ZC when
     // `fast_io::send_zc_policy_permits` accepts this policy. It is the
     // daemon's own startup policy (`--zero-copy` / `OC_RSYNC_ZERO_COPY`,

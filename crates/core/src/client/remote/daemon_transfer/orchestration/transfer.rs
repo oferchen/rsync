@@ -132,12 +132,20 @@ pub(crate) fn run_pull_transfer(
     } else {
         None
     };
+    let model_b_sink = if crate::server::model_b::enabled() {
+        writer
+            .try_clone_tcp()
+            .map(|socket| Box::new(socket) as crate::server::model_b::WireSink)
+    } else {
+        None
+    };
     let server_stats = crate::server::run_server_with_handshake_adopting(
         server_config,
         handshake,
         reader,
         writer,
         crate::server::ServerTransferHooks {
+            model_b_sink,
             progress,
             batch: batch_recording,
             itemize,

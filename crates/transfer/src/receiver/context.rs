@@ -633,6 +633,8 @@ pub struct ReceiverContext {
     /// that stream without a frame header. upstream: token.c:837-866
     /// recv_zstd_token() creates `zstd_dctx` once (`decomp_init_done`).
     pub(in crate::receiver) session_token_reader: Option<crate::token_reader::TokenReader>,
+    /// Prototype (I/O model B): the generator thread's handle on the wire.
+    pub(crate) model_b_wire: Option<crate::model_b::WireConfig>,
     /// Directories raised to owner-`rwx` for the transfer whose strict
     /// `dest_mode()` result must be reinstated by `touch_up_dirs`, as
     /// `(path, strict permission bits)`.
@@ -821,6 +823,7 @@ impl ReceiverContext {
             // upstream: read_batch defaults off; the network path never sets it.
             local_replay: false,
             session_token_reader: None,
+            model_b_wire: None,
             #[cfg(unix)]
             dir_perm_restores: std::sync::Mutex::new(Vec::new()),
             backup_dir_cache: std::sync::Arc::default(),

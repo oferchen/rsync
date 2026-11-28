@@ -606,6 +606,488 @@ impl ReceiverContext {
             let mut flushed_pending: usize = 0;
             let mut phase_ended = false;
 
+            if let Some(wire_cfg) = self
+                .model_b_wire
+                .clone()
+                .filter(|_| writer.is_output_multiplexed())
+            {
+                // Prototype (I/O model B). upstream: main.c:1078 do_recv() -
+                // the generator writes the socket and the receiver reads it,
+                // so a full outbound path never stops the replies from being
+                // consumed. The request window is the queue between the two.
+                use crate::model_b::{OpWriter, WireOp, lock_for_generator};
+                use crate::receiver::basis::BasisFileResult;
+                use rayon::prelude::*;
+                use std::sync::atomic::{AtomicBool, Ordering};
+                use std::sync::{Condvar, Mutex, PoisonError};
+
+                struct Shared {
+                    window: InFlightRequests,
+                    /// What the receiver thread has for the peer, in order.
+                    ops: Vec<WireOp>,
+                    generator_done: bool,
+                    receiver_done: bool,
+                    generator_waiting: bool,
+                    receiver_waiting: bool,
+                }
+
+                // The descriptor changes hands with nothing buffered.
+                writer.flush()?;
+
+                let refill_at = (pipeline.wire.window_size() / 2).max(1);
+                let preserve_xattrs = self.config.flags.xattrs;
+                let fuzzy_level = self.config.flags.fuzzy_level;
+                let partial_dir_owned = self.config.partial_dir.clone();
+                let partial_dir = partial_dir_owned.as_deref();
+                let protocol = self.protocol;
+                let compat_flags = self.compat_flags;
+                let whole_file = self.config.flags.whole_file;
+                let block_size = self.config.block_size;
+                let sig_threshold = self
+                    .parallel_thresholds
+                    .for_op(crate::parallel_io::ParallelOp::Signature);
+                let dest_dir = &setup.dest_dir;
+                #[cfg(unix)]
+                let sandbox = setup.sandbox.as_deref();
+                let checksum_length = setup.checksum_length;
+                let checksum_algorithm = setup.checksum_algorithm;
+                let ref_dirs = &wire_basis_dirs;
+                let session = logging::Session::capture();
+
+                let shared = Mutex::new(Shared {
+                    window: pipeline,
+                    ops: Vec::new(),
+                    generator_done: false,
+                    receiver_done: false,
+                    generator_waiting: false,
+                    receiver_waiting: false,
+                });
+                let changed = Condvar::new();
+                let ctx = Mutex::new(&mut *self);
+                let ctx_wanted = AtomicBool::new(false);
+                let transfer_bit = crate::generator::ItemFlags::ITEM_TRANSFER;
+
+                let generate = || -> io::Result<Vec<(PathBuf, String)>> {
+                    let _log = session.enter();
+                    let mut wire = wire_cfg.open()?;
+                    let mut out = OpWriter::default();
+                    let mut meta_errors = Vec::new();
+                    let mut finished = false;
+                    let outcome = (|| -> io::Result<()> {
+                        loop {
+                            crate::shared::check_shutdown()?;
+                            if deadline.as_ref().is_some_and(|dl| dl.is_reached()) {
+                                finished = true;
+                            }
+                            let (ops, slots, idle, stop) = {
+                                let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                                (
+                                    std::mem::take(&mut s.ops),
+                                    s.window.available_slots(),
+                                    s.window.is_empty(),
+                                    s.receiver_done,
+                                )
+                            };
+                            crate::model_b::replay(ops, &mut wire)?;
+                            if stop {
+                                return Ok(());
+                            }
+                            if finished || (slots < refill_at && !idle) {
+                                // Nothing to request now: the peer gets what
+                                // is buffered before this thread sleeps.
+                                wire.flush()?;
+                                let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                                if finished && !s.generator_done {
+                                    s.generator_done = true;
+                                    if s.receiver_waiting {
+                                        changed.notify_all();
+                                    }
+                                }
+                                while s.ops.is_empty()
+                                    && !s.receiver_done
+                                    && (finished
+                                        || (s.window.available_slots() < refill_at
+                                            && !s.window.is_empty()))
+                                {
+                                    s.generator_waiting = true;
+                                    s = changed.wait(s).unwrap_or_else(PoisonError::into_inner);
+                                    s.generator_waiting = false;
+                                }
+                                continue;
+                            }
+
+                            let batch: Vec<(usize, FileEntry, PathBuf, u32, i32)> = {
+                                let guard = lock_for_generator(&ctx, &ctx_wanted, &mut wire)?;
+                                let this: &ReceiverContext = &guard;
+                                this.fill_candidates(
+                                    &mut feed,
+                                    &mut candidates,
+                                    slots,
+                                    &mut out,
+                                    setup,
+                                    &mut meta_errors,
+                                )?;
+                                candidates
+                                    .take(slots)
+                                    .map(|(idx, path, iflags)| {
+                                        let ndx = if iflags & transfer_bit == 0 {
+                                            this.itemize_wire_ndx(idx)
+                                        } else {
+                                            this.flat_to_wire_ndx(idx)
+                                        };
+                                        (idx, this.itemize_row_entry(idx), path, iflags, ndx)
+                                    })
+                                    .collect()
+                            };
+                            out.replay(&mut wire)?;
+
+                            let find = |(_, file_entry, file_path, base_iflags, ndx): &(
+                                usize,
+                                FileEntry,
+                                PathBuf,
+                                u32,
+                                i32,
+                            )| {
+                                if base_iflags & transfer_bit == 0 {
+                                    return BasisFileResult::EMPTY;
+                                }
+                                find_basis_file_with_config(&BasisFileConfig {
+                                    #[cfg(unix)]
+                                    sandbox,
+                                    ndx: *ndx,
+                                    file_path,
+                                    dest_dir,
+                                    relative_path: file_entry.path(),
+                                    target_size: file_entry.size(),
+                                    target_mtime: file_entry.mtime(),
+                                    fuzzy_level,
+                                    reference_directories: ref_dirs,
+                                    partial_dir,
+                                    protocol,
+                                    checksum_length,
+                                    checksum_algorithm,
+                                    whole_file,
+                                    compat_flags,
+                                    block_size,
+                                    inplace_backup,
+                                })
+                            };
+                            let sig_results: Vec<_> = if batch.len() >= sig_threshold {
+                                batch
+                                    .par_iter()
+                                    .map(|item| {
+                                        let _log = session.enter();
+                                        find(item)
+                                    })
+                                    .collect()
+                            } else {
+                                batch.iter().map(find).collect()
+                            };
+
+                            for ((file_idx, file_entry, file_path, base_iflags, ndx), mut basis) in
+                                batch.into_iter().zip(sig_results)
+                            {
+                                let pending = if base_iflags & transfer_bit == 0 {
+                                    // upstream: generator.c:584-587
+                                    ndx_write_codec.write_ndx(&mut out, ndx)?;
+                                    out.write_all(&((base_iflags & 0xFFFF) as u16).to_le_bytes())?;
+                                    crate::pipeline::PendingTransfer::new_full_transfer(
+                                        ndx,
+                                        file_path.clone(),
+                                        0,
+                                    )
+                                } else {
+                                    if let Some(notice) = basis.backup_notice.take() {
+                                        info_log!(
+                                            Backup,
+                                            1,
+                                            "backed up {} to {}",
+                                            notice.original.display(),
+                                            notice.backup.display()
+                                        );
+                                    }
+                                    let xattr_request = if preserve_xattrs {
+                                        lock_for_generator(&ctx, &ctx_wanted, &mut wire)?
+                                            .build_xattr_request(
+                                                &file_entry,
+                                                basis.basis_path.as_deref(),
+                                            )
+                                    } else {
+                                        None
+                                    };
+                                    send_file_request_xattr(
+                                        &mut out,
+                                        &mut *ndx_write_codec,
+                                        ndx,
+                                        file_path.clone(),
+                                        basis.signature,
+                                        basis.basis_path,
+                                        basis.fnamecmp_type,
+                                        basis.xname.as_deref(),
+                                        file_entry.size(),
+                                        base_iflags,
+                                        &request_config,
+                                        xattr_request.as_ref(),
+                                    )?
+                                };
+                                out.replay(&mut wire)?;
+                                let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                                s.window
+                                    .push(pending, (file_idx, file_path, file_entry, base_iflags));
+                                if s.receiver_waiting {
+                                    changed.notify_all();
+                                }
+                            }
+
+                            {
+                                let guard = lock_for_generator(&ctx, &ctx_wanted, &mut wire)?;
+                                let this: &ReceiverContext = &guard;
+                                if candidates.len() == 0 {
+                                    this.fill_candidates(
+                                        &mut feed,
+                                        &mut candidates,
+                                        1,
+                                        &mut out,
+                                        setup,
+                                        &mut meta_errors,
+                                    )?;
+                                }
+                                if candidates.is_finished() {
+                                    // upstream: generator.c:2917-2919
+                                    if end_phase_after_requests && !phase_ended {
+                                        this.write_phase_end(&mut out)?;
+                                        phase_ended = true;
+                                    }
+                                    finished = true;
+                                }
+                            }
+                            out.replay(&mut wire)?;
+                            wire.flush()?;
+                        }
+                    })();
+                    // Requests already queued are answered only once the peer
+                    // has them, whatever stopped this thread.
+                    let flushed = wire.flush();
+                    {
+                        let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        s.generator_done = true;
+                        changed.notify_all();
+                    }
+                    outcome.and(flushed).map(|()| meta_errors)
+                };
+
+                let generated = std::thread::scope(|scope| -> io::Result<_> {
+                    let generator = std::thread::Builder::new()
+                        .name("generator".to_owned())
+                        .spawn_scoped(scope, generate)?;
+                    let mut to_peer = OpWriter::default();
+                    let received = (|| -> io::Result<()> {
+                        loop {
+                            crate::shared::check_shutdown()?;
+                            if let Some(ref dl) = deadline
+                                && dl.is_reached()
+                            {
+                                break;
+                            }
+                            let next = {
+                                let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                                if !to_peer.ops.is_empty() {
+                                    s.ops.append(&mut to_peer.ops);
+                                    if s.generator_waiting {
+                                        changed.notify_all();
+                                    }
+                                }
+                                loop {
+                                    if let Some(next) = s.window.pop() {
+                                        if s.generator_waiting
+                                            && (s.window.available_slots() >= refill_at
+                                                || s.window.is_empty())
+                                        {
+                                            changed.notify_all();
+                                        }
+                                        break Some(next);
+                                    }
+                                    if s.generator_done {
+                                        break None;
+                                    }
+                                    s.receiver_waiting = true;
+                                    s = changed.wait(s).unwrap_or_else(PoisonError::into_inner);
+                                    s.receiver_waiting = false;
+                                }
+                            };
+                            let Some((pending, (file_idx, file_path, file_entry, base_iflags))) =
+                                next
+                            else {
+                                break;
+                            };
+                            // The generator thread asked for the context:
+                            // let it in before taking it again.
+                            while ctx_wanted.load(Ordering::Acquire) {
+                                std::thread::yield_now();
+                            }
+                            let mut guard = ctx.lock().unwrap_or_else(PoisonError::into_inner);
+                            let this: &mut ReceiverContext = &mut guard;
+
+                            if base_iflags & transfer_bit == 0 {
+                                let echo = crate::receiver::ndx_stream::read_ndx_and_attrs(
+                                    &mut *reader,
+                                    &mut *ndx_read_codec,
+                                    this,
+                                    request_config.preserve_xattrs,
+                                    request_config.want_xattr_optim,
+                                );
+                                match echo {
+                                    Ok(Some(_)) => {}
+                                    Ok(None) => {
+                                        this.note_early_sender_ndx_done();
+                                        break;
+                                    }
+                                    Err(err) => {
+                                        let Some(ndx) =
+                                            crate::reader::FileDeclinedError::declined_ndx(&err)
+                                        else {
+                                            return Err(err);
+                                        };
+                                        let awaited = this.flat_to_wire_ndx(file_idx);
+                                        let front = (file_idx, file_path, file_entry, base_iflags);
+                                        shared
+                                            .lock()
+                                            .unwrap_or_else(PoisonError::into_inner)
+                                            .window
+                                            .retire_declined(ndx, awaited, pending, front)?;
+                                    }
+                                }
+                                continue;
+                            }
+
+                            debug_log!(Recv, 1, "recv_files({})", file_entry.path().display());
+
+                            let response_ctx = ResponseContext {
+                                config: &request_config,
+                                #[cfg(unix)]
+                                sandbox: setup.sandbox.as_ref(),
+                                #[cfg(unix)]
+                                dest_dir: Some(setup.dest_dir.as_path()),
+                                wire_basis: crate::transfer_ops::wire_basis::WireBasis {
+                                    entry_relative_path: file_entry.path(),
+                                    basis_dirs: &wire_basis_dirs,
+                                    fuzzy_level: wire_basis_fuzzy_level,
+                                },
+                            };
+
+                            let xattr_list = this.resolve_xattr_list(&file_entry);
+                            let is_device_target = this.config.write.write_devices
+                                && destination_is_device(&file_path);
+                            let log_name = this.client_name_line(file_idx, &file_entry, is_redo_pass);
+                            let response = process_file_response_streaming(
+                                reader,
+                                &mut *ndx_read_codec,
+                                pending,
+                                &response_ctx,
+                                this,
+                                &mut checksum_verifier,
+                                pipelined_receiver.file_sender(),
+                                pipelined_receiver.buf_return_rx(),
+                                file_idx,
+                                &file_entry,
+                                is_device_target,
+                                xattr_list,
+                                log_name,
+                                &mut token_reader,
+                            );
+                            let result = match response? {
+                                crate::transfer_ops::ResponseProgress::Received(result) => result,
+                                crate::transfer_ops::ResponseProgress::PhaseEnd => {
+                                    this.note_early_sender_ndx_done();
+                                    break;
+                                }
+                                crate::transfer_ops::ResponseProgress::Declined { pending, ndx } => {
+                                    let awaited = this.flat_to_wire_ndx(file_idx);
+                                    let front = (file_idx, file_path, file_entry, base_iflags);
+                                    shared
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner)
+                                        .window
+                                        .retire_declined(ndx, awaited, pending, front)?;
+                                    continue;
+                                }
+                            };
+
+                            if this.daemon_log_active {
+                                this.sender_file_sum.set(crate::progress::file_sum_buf(
+                                    &result.expected_checksum[..result.checksum_len],
+                                ));
+                                this.daemon_log_data_read.set(result.data_read);
+                            }
+                            pipelined_receiver.note_commit_sent(
+                                result.expected_checksum,
+                                result.checksum_len,
+                                file_path,
+                                file_entry.path().clone(),
+                                file_idx,
+                                result.is_inplace,
+                            );
+                            this.note_generator_notice(&file_entry);
+
+                            let (_disk_bytes, disk_meta_errors) = this.drain_or_report(
+                                &mut to_peer,
+                                &mut pipelined_receiver,
+                                |pr| pr.drain_ready_results(),
+                            )?;
+                            metadata_errors.extend(disk_meta_errors);
+                            // upstream: receiver.c:1345-1347 send_msg_success()
+                            // goes to the generator, which writes it.
+                            this.emit_drain_events(&mut to_peer, &mut pipelined_receiver)?;
+
+                            bytes_received += result.literal_bytes;
+                            total_literal_bytes += result.literal_bytes;
+                            total_matched_bytes += result.matched_bytes;
+                            files_transferred += 1;
+                            transferred_file_size += file_entry.size();
+
+                            if !this.config.connection.client_mode {
+                                use crate::generator::ItemFlags;
+                                let iflags = ItemFlags::from_raw(base_iflags);
+                                let _ = this.emit_or_record_itemize(
+                                    &mut to_peer,
+                                    file_idx,
+                                    &iflags,
+                                    &file_entry,
+                                );
+                            }
+
+                            if let Some(cb) = progress.as_mut() {
+                                let event = crate::TransferProgressEvent {
+                                    path: file_entry.path(),
+                                    file_bytes: result.total_bytes,
+                                    total_file_bytes: Some(file_entry.size()),
+                                    files_done: files_done_offset + files_transferred,
+                                    total_files: this.file_list.len(),
+                                    files_remaining: this
+                                        .file_list
+                                        .len()
+                                        .saturating_sub(file_idx + 1),
+                                    flist_eof: flist_complete,
+                                };
+                                cb.on_file_transferred(&event);
+                            }
+                        }
+                        Ok(())
+                    })();
+                    {
+                        let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        s.ops.append(&mut to_peer.ops);
+                        s.receiver_done = true;
+                        changed.notify_all();
+                    }
+                    let generated = generator
+                        .join()
+                        .map_err(|_| io::Error::other("generator thread panicked"))?;
+                    received?;
+                    generated
+                })?;
+                metadata_errors.extend(generated);
+            } else {
             loop {
                 // upstream: io.c:768 - perform_io() acts on got_kill_signal at
                 // its loop boundary, never mid-frame. Same here: a shutdown
@@ -1037,6 +1519,7 @@ impl ReceiverContext {
                     };
                     cb.on_file_transferred(&event);
                 }
+            }
             }
 
             // Drain all remaining disk results

@@ -189,6 +189,13 @@ impl SshConnection {
         Ok(None)
     }
 
+    /// Prototype (I/O model B): a second handle on the child's stdin, for a
+    /// thread that writes while another reads.
+    #[cfg(unix)]
+    pub fn model_b_sink(&self) -> io::Result<Option<std::fs::File>> {
+        self.stdin.as_ref().map(std::fs::File::try_clone).transpose()
+    }
+
     /// Disarms the connection establishment watchdog.
     ///
     /// Call this after the SSH connection is confirmed as established (e.g.,

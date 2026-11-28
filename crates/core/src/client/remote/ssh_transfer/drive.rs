@@ -303,6 +303,18 @@ fn run_server_over_ssh_connection(
     let wire_shutdown = connection
         .wire_shutdown()
         .map_err(|e| invalid_argument_error(&format!("failed to split SSH connection: {e}"), 23))?;
+    #[cfg(unix)]
+    let model_b_sink = if crate::server::model_b::enabled() {
+        connection
+            .model_b_sink()
+            .ok()
+            .flatten()
+            .map(|end| Box::new(end) as crate::server::model_b::WireSink)
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let model_b_sink = None;
     let (reader, mut writer, mut child_handle) = connection
         .split()
         .map_err(|e| invalid_argument_error(&format!("failed to split SSH connection: {e}"), 23))?;
@@ -392,6 +404,7 @@ fn run_server_over_ssh_connection(
         &mut writer,
         crate::server::ServerTransferHooks {
             progress,
+            model_b_sink,
             batch: batch_recording,
             itemize: if wants_client_output {
                 Some(&mut itemize_sink as &mut dyn crate::server::ItemizeCallback)

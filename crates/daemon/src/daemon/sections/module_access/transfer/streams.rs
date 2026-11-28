@@ -340,6 +340,7 @@ fn run_daemon_transfer(
     read_stream: &mut dyn Read,
     write_stream: &mut dyn Write,
     daemon_log: Option<DaemonLog>,
+    model_b_sink: Option<core::server::model_b::WireSink>,
 ) -> ServerResult {
     // upstream: clientserver.c:1182 - a socket daemon clears `msgs2stderr`, so
     // its fatal cause and log_exit() trailer travel to the client as MSG_ERROR
@@ -355,6 +356,7 @@ fn run_daemon_transfer(
         write_stream,
         ServerTransferHooks {
             daemon_log,
+            model_b_sink,
             fatal_report: Some(&fatal_report),
             ..ServerTransferHooks::default()
         },
@@ -553,7 +555,23 @@ fn execute_transfer(
     // exchanges (NDX_DONE, stats, goodbye) when TCP backpressure occurs,
     // causing 10-second hangs. Standard I/O handles partial writes correctly,
     // matching upstream rsync's socket I/O model.
-    let result = run_daemon_transfer(config, handshake, read_stream, write_stream, daemon_log);
+    let model_b_sink = if core::server::model_b::enabled() {
+        ctx.reader
+            .get_ref()
+            .tcp_stream()
+            .and_then(|tcp| tcp.try_clone().ok())
+            .map(|socket| Box::new(socket) as core::server::model_b::WireSink)
+    } else {
+        None
+    };
+    let result = run_daemon_transfer(
+        config,
+        handshake,
+        read_stream,
+        write_stream,
+        daemon_log,
+        model_b_sink,
+    );
 
     // Diagnostics emitted while the transfer ran go to the daemon log.
     //

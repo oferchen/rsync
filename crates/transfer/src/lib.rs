@@ -133,6 +133,7 @@ pub(crate) mod full_fname;
 pub mod generator;
 pub mod handshake;
 pub mod iobuf;
+pub mod model_b;
 mod reader;
 pub mod receiver;
 pub mod role;
@@ -695,12 +696,23 @@ pub fn run_server_fds<'p>(
     fork_point: Option<Arc<ForkPoint>>,
     fatal_report: Option<&'p FatalReport<'p>>,
 ) -> ServerResult {
-    let transport = fast_io::transport::FdTransport::pair(stdin, stdout)?;
+    // Prototype (I/O model B): the generator thread writes a duplicate of
+    // descriptor 1, so the descriptors stay blocking.
+    let model_b_sink = if model_b::enabled() && config.role == ServerRole::Receiver {
+        Some(Box::new(stdout.try_clone()?) as model_b::WireSink)
+    } else {
+        None
+    };
+    let transport: Box<dyn fast_io::transport::Transport> = if model_b_sink.is_some() {
+        Box::new(fast_io::transport::BlockingStreams::new(stdin, stdout))
+    } else {
+        Box::new(fast_io::transport::FdTransport::pair(stdin, stdout)?)
+    };
     let timeout = iobuf::IoTimeout::new(
         config.connection.io_timeout.map(u64::from),
         io_timeout_who(config.role),
     );
-    let core = iobuf::Core::new(Box::new(transport), Vec::new(), timeout);
+    let core = iobuf::Core::new(transport, Vec::new(), timeout);
     let handshake = server_stdio_handshake(
         &config,
         &mut iobuf::CoreReader::new(&core),
@@ -714,6 +726,7 @@ pub fn run_server_fds<'p>(
             progress,
             fork_point,
             fatal_report,
+            model_b_sink,
             ..ServerTransferHooks::default()
         },
     )
@@ -799,6 +812,7 @@ pub fn run_server_with_handshake<W: Write>(
             bytes_read: None,
             fork_point: None,
             fatal_report: None,
+            model_b_sink: None,
         },
     )
 }
@@ -856,6 +870,10 @@ pub struct ServerTransferHooks<'p, 'i> {
     /// the client as `MSG_ERROR` frames ahead of its `MSG_ERROR_EXIT`.
     /// upstream: clientserver.c:1182 `msgs2stderr = 0`, log.c:1025-1051 log_exit()
     pub fatal_report: Option<&'p FatalReport<'p>>,
+    /// Prototype (I/O model B): a second, blocking handle on the connection's
+    /// output for the generator thread. `None` leaves the transfer on the
+    /// single wire thread.
+    pub model_b_sink: Option<model_b::WireSink>,
 }
 
 /// Renders a fatal failure and its `RERR_*` as newline-terminated lines.
@@ -932,6 +950,7 @@ fn run_server_on_core(
         bytes_read,
         fork_point,
         fatal_report,
+        model_b_sink,
     } = hooks;
     // upstream: options.c:2606-2616 - `--append` implies `--inplace`, applied by the
     // same parse_arguments() every peer runs. This is the one path shared by
@@ -1242,6 +1261,24 @@ fn run_server_on_core(
             iobuf::Core::attach_mux(&core, mux);
         }
     }
+    let model_b_wire = model_b_sink
+        .filter(|_| mplex_out && config.role == ServerRole::Receiver)
+        .map(|sink| model_b::WireConfig {
+            sink: Arc::new(std::sync::Mutex::new(sink)),
+            written: Arc::clone(&bytes_sent_counter),
+            routing: (!config.connection.client_mode).then(|| {
+                (
+                    writer::MessageRoute::resolve(
+                        config.connection.msgs2stderr,
+                        handshake.protocol,
+                    ),
+                    handshake.protocol,
+                )
+            }),
+            allowed_lull: handshake
+                .io_timeout
+                .map(|secs| std::time::Duration::from_secs(secs.div_ceil(2))),
+        });
 
     // upstream: io.c:set_io_timeout() derives allowed_lull = (io_timeout + 1) / 2
     // (io.c:1299). Once configured, the generator/sender loop emits an empty
@@ -1374,6 +1411,7 @@ fn run_server_on_core(
                 // against the raw read counter to accumulate stats.flist_size.
                 ctx.set_raw_read_counter(std::sync::Arc::clone(&bytes_received_counter));
                 ctx.set_fork_point(Arc::clone(&fork_point));
+                ctx.model_b_wire = model_b_wire;
                 // upstream: io.c:977 - stats.total_written tracking
                 let mut counting_writer = writer::CountingWriter::new(&mut writer);
                 let mut stats = match ctx.run(&mut chained_reader, &mut counting_writer, progress) {
