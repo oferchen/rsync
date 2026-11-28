@@ -182,8 +182,9 @@ fn apply_module_transfer_directives(module: &ModuleDefinition, cfg: &mut ServerC
 /// Builds the server configuration from client arguments.
 ///
 /// `module` is the module as the transfer is served (its path may be `.`);
-/// `module_dir` is upstream's `module_dir`, the real path that peer-supplied
-/// operator paths are sanitized against.
+/// `served_root` is the session's one record of upstream's `module_dir`, the
+/// real path that peer-supplied operator paths are sanitized against and that
+/// every diagnostic strips.
 ///
 /// Returns the configuration on success, or sends an error and returns `None`.
 /// The diagnostic route a daemon's transfer runs with.
@@ -211,7 +212,7 @@ fn build_server_config(
     ctx: &mut ModuleRequestContext<'_>,
     client_args: &[String],
     module: &ModuleRuntime,
-    module_dir: &std::path::Path,
+    served_root: &core::server::ServedRoot,
     protocol_version: Option<ProtocolVersion>,
 ) -> io::Result<Option<ServerConfig>> {
     let role = determine_server_role(client_args);
@@ -380,12 +381,9 @@ fn build_server_config(
             // operator paths against the real `module_dir`
             // (util1.c:1242-1248), and canonicalizing `.` would depend on the
             // working directory.
-            let module_root_canonical = module_dir
-                .canonicalize()
-                .unwrap_or_else(|_| module_dir.to_path_buf());
             // The receiver strips this same root when it matches those paths
             // against the module's filter (main.c:1272 `clean + module_dirlen`).
-            cfg.connection.daemon_module_dir = Some(module_root_canonical.clone());
+            let module_root_canonical = served_root.canonical().to_path_buf();
             let resolve_base: std::path::PathBuf = if role == ServerRole::Receiver {
                 cfg.args
                     .first()
@@ -640,6 +638,7 @@ fn build_server_config(
             // clientserver.c:1283-1286 (`numeric ids`) - module directives that
             // force transfer behavior for the session once client args are known.
             apply_module_transfer_directives(module, &mut cfg);
+            cfg.connection.served_root = Some(served_root.clone());
 
             Ok(Some(cfg))
         }

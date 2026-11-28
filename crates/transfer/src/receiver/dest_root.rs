@@ -336,7 +336,7 @@ pub fn ensure_dest_root_exists(
 
 /// How the receiver enters the destination, standing in for upstream's
 /// `change_dir()`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(in crate::receiver) enum Entry {
     /// Through the ownership walk, which refuses a symlink owned by neither
     /// root nor the euid and yields the directory's descriptor.
@@ -344,14 +344,71 @@ pub(in crate::receiver) enum Entry {
     /// upstream: util1.c:1363-1392 change_dir() - the `!am_chrooted &&
     /// !am_sender && !insecure_links` arm, `open_no_attacker_symlinks_dirfd()`
     /// then `fchdir()`.
+    #[cfg(unix)]
     Walked,
     /// A search-permission check on `<dir>/.`, which fails with the errno a
     /// plain `chdir()` would. oc never chdirs, so nothing is entered.
     ///
     /// upstream: util1.c:1393-1402 change_dir() - the plain `chdir()` arm
-    /// (`--insecure-links`). A daemon module's destination is anchored by its
-    /// own confined walk instead.
+    /// (`--insecure-links`, `insecure links = yes`, a chrooted module).
     Searched,
+    /// Through the confined walk beneath the root of an unchrooted daemon
+    /// module, held by its descriptor: an in-tree relative symlink is
+    /// followed, one that leaves the module is refused with `ELOOP`, and no
+    /// owner is judged.
+    ///
+    /// upstream: util1.c:1430-1446 change_dir() - the `am_daemon &&
+    /// (!am_chrooted || module_dirlen) && !symlink_optout_allowed()` arm,
+    /// `secure_relative_dirfd()` then `fchdir()`.
+    #[cfg(unix)]
+    Confined(ModuleRoot),
+}
+
+/// An unchrooted daemon module's root, held by the descriptor the session's
+/// ownership walk opened. The destination is walked beneath it, never beneath
+/// the process working directory.
+#[cfg(unix)]
+#[derive(Clone, Debug)]
+pub(in crate::receiver) struct ModuleRoot {
+    fd: std::sync::Arc<std::os::fd::OwnedFd>,
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+impl ModuleRoot {
+    /// The root at `path`, held by `fd`.
+    pub(in crate::receiver) const fn new(
+        fd: std::sync::Arc<std::os::fd::OwnedFd>,
+        path: PathBuf,
+    ) -> Self {
+        Self { fd, path }
+    }
+
+    /// `dir` as the walk beneath the root names it: a relative spelling is
+    /// already module-relative, an absolute one is taken below the root.
+    fn tail<'p>(&self, dir: &'p Path) -> &'p Path {
+        if dir.is_absolute() {
+            dir.strip_prefix(&self.path).unwrap_or(dir)
+        } else {
+            dir
+        }
+    }
+
+    fn fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        use std::os::fd::AsFd;
+        self.fd.as_fd()
+    }
+}
+
+impl Entry {
+    /// Whether the destination is walked beneath a daemon module's root.
+    const fn is_confined(&self) -> bool {
+        #[cfg(unix)]
+        if let Self::Confined(_) = self {
+            return true;
+        }
+        false
+    }
 }
 
 /// The walked descriptor of the directory the receiver entered.
@@ -389,12 +446,20 @@ impl EnteredRoot {
 /// upstream: util1.c:1385-1389 - after the walk, `fchdir()` needs search
 /// permission, which the walk's `O_PATH` open does not; the stat of `<dir>/.`
 /// checks it.
-fn enter(dir: &Path, entry: Entry) -> io::Result<Option<Anchor>> {
+fn enter(dir: &Path, entry: &Entry) -> io::Result<Option<Anchor>> {
     #[cfg(unix)]
-    if entry == Entry::Walked {
-        let anchor = fast_io::operator_open_destination(dir)?;
-        searchable(dir)?;
-        return Ok(Some(anchor));
+    match entry {
+        Entry::Walked => {
+            let anchor = fast_io::operator_open_destination(dir)?;
+            searchable(dir)?;
+            return Ok(Some(anchor));
+        }
+        // The daemon's destination is confined later by its own anchored
+        // sandbox; the walk here is the change_dir() that refuses an escape.
+        Entry::Confined(root) => {
+            fast_io::open_dir_beneath(root.fd(), root.tail(dir))?;
+        }
+        Entry::Searched => {}
     }
     #[cfg(not(unix))]
     let _ = entry;
@@ -405,27 +470,44 @@ fn searchable(dir: &Path) -> io::Result<()> {
     dir.join(".").metadata().map(drop)
 }
 
-/// Whether `error` is the ownership walk refusing a foreign-owned symlink.
+/// Whether `error` is a walk refusing a symlink: the ownership walk's
+/// foreign-owned one, or the confined walk's escape.
 ///
-/// The walk prints upstream's refusal line and fails with `ELOOP`; upstream
-/// reports the same refusal from the `change_dir()` that follows its mkdir.
-fn is_refusal(entry: Entry, error: &io::Error) -> bool {
-    entry == Entry::Walked && fast_io::is_symlink_refusal(error)
+/// The ownership walk prints upstream's refusal line and fails with `ELOOP`;
+/// the confined walk prints nothing and fails with `ELOOP`
+/// (syscall.c:3279-3281). Upstream reports either from the `change_dir()`
+/// that follows its mkdir.
+fn is_refusal(entry: &Entry, error: &io::Error) -> bool {
+    #[cfg(not(unix))]
+    let _ = error;
+    match entry {
+        #[cfg(unix)]
+        Entry::Walked => fast_io::is_symlink_refusal(error),
+        Entry::Searched => false,
+        #[cfg(unix)]
+        Entry::Confined(_) => error.raw_os_error() == Some(fast_io::errno::ELOOP),
+    }
 }
 
 /// Creates the destination root, refusing a foreign-owned symlink among its
-/// leading directories before anything is created.
+/// leading directories, or one that leaves a daemon module, before anything is
+/// created.
 ///
 /// Deliberate deviation: upstream's `do_mkdir()` (main.c:817) follows such a
 /// symlink, creates the directory wherever it points, and only the
 /// `change_dir#2` that follows (main.c:836-840) refuses it. Here the parent is
-/// reached through the ownership walk first, so nothing is left behind; the
-/// refusal keeps upstream's `change_dir#2` line and exit code.
-fn create_root(path: &Path, entry: Entry) -> io::Result<()> {
+/// reached through the ownership or the confined walk first, so nothing is
+/// left behind; the refusal keeps upstream's `change_dir#2` line and exit
+/// code.
+fn create_root(path: &Path, entry: &Entry) -> io::Result<()> {
     const ACCESSPERMS: u32 = 0o777;
     #[cfg(unix)]
-    if entry == Entry::Walked {
-        return fast_io::operator_mkdir(path, ACCESSPERMS);
+    match entry {
+        Entry::Walked => return fast_io::operator_mkdir(path, ACCESSPERMS),
+        Entry::Confined(root) => {
+            return fast_io::create_dir_beneath(root.fd(), root.tail(path), ACCESSPERMS);
+        }
+        Entry::Searched => {}
     }
     #[cfg(not(unix))]
     let _ = (entry, ACCESSPERMS);
@@ -468,15 +550,17 @@ pub(in crate::receiver) fn ensure_dest_root(
     let mut made = 0;
     if mkpath && stat.is_err() && (has_separator || file_total > 1) {
         let drop_name = file_total <= 1 || trailing_slash;
-        made = make_path(dest_root, drop_name && !trailing_slash, dry_run, entry).map_err(
+        made = make_path(dest_root, drop_name && !trailing_slash, dry_run, &entry).map_err(
             |cause| {
                 // upstream: main.c:757-781 - make_path() follows a foreign
                 // symlink and change_dir#1 then refuses the directory it made.
                 // An absolute chain is walked before anything is made, so the
                 // refusal comes first and keeps that line; a relative one is
                 // made beneath the cwd, whose ELOOP is make_path()'s own
-                // failure (syscall.c:2306-2332).
-                if is_refusal(entry, &cause) && dest_root.is_absolute() {
+                // failure (syscall.c:2306-2332). A daemon module's destination
+                // is the client's relative path beneath the module root
+                // (clientserver.c:1063), so it is made that way too.
+                if is_refusal(&entry, &cause) && dest_root.is_absolute() && !entry.is_confined() {
                     DestRootFailure::ChangeDir1(cause).into_io()
                 } else {
                     DestRootFailure::Mkdir {
@@ -496,7 +580,7 @@ pub(in crate::receiver) fn ensure_dest_root(
         Ok(meta) if meta.is_dir() => {
             // upstream: main.c:776-781 - change_dir#1 into the existing
             // directory, RERR_FILESELECT when it fails, even under --dry-run.
-            let anchor = enter(dest_root, entry)
+            let anchor = enter(dest_root, &entry)
                 .map_err(|cause| DestRootFailure::ChangeDir1(cause).into_io())?;
             return Ok(EnteredRoot {
                 root: made_root(created),
@@ -542,8 +626,8 @@ pub(in crate::receiver) fn ensure_dest_root(
         }
         // upstream: main.c:817 - a single do_mkdir(); an ancestor that is
         // missing fails it with ENOENT unless --mkpath made it above.
-        create_root(dest_root, entry).map_err(|cause| {
-            if is_refusal(entry, &cause) {
+        create_root(dest_root, &entry).map_err(|cause| {
+            if is_refusal(&entry, &cause) {
                 DestRootFailure::ChangeDir2(cause).into_io()
             } else {
                 DestRootFailure::Mkdir {
@@ -554,7 +638,7 @@ pub(in crate::receiver) fn ensure_dest_root(
             }
         })?;
         // upstream: main.c:836-840 - change_dir#2 into the directory made.
-        let anchor = enter(dest_root, entry)
+        let anchor = enter(dest_root, &entry)
             .map_err(|cause| DestRootFailure::ChangeDir2(cause).into_io())?;
         return Ok(EnteredRoot {
             root: DestRoot::Created,
@@ -571,7 +655,7 @@ pub(in crate::receiver) fn ensure_dest_root(
         return Ok(EnteredRoot::unentered(DestRoot::DryRunAbsent));
     }
     // upstream: main.c:865-869 - change_dir#3 into the lone file's parent.
-    let anchor = enter(parent, entry).map_err(|cause| {
+    let anchor = enter(parent, &entry).map_err(|cause| {
         DestRootFailure::ChangeDir3 {
             cause,
             parent: parent.to_path_buf(),
@@ -606,7 +690,7 @@ fn parent_of(path: &Path) -> Option<&Path> {
 /// [`create_root`]). A relative chain takes upstream's own confined arm:
 /// each component is made beneath the cwd, following in-tree symlinks and
 /// failing with `ELOOP` on one that leaves (syscall.c:2306-2332 do_mkdir_at()).
-fn make_path(path: &Path, drop_name: bool, dry_run: bool, entry: Entry) -> io::Result<usize> {
+fn make_path(path: &Path, drop_name: bool, dry_run: bool, entry: &Entry) -> io::Result<usize> {
     let target = if drop_name {
         // upstream: util1.c:223-227 - no separator, or only the leading one.
         match parent_of(path) {
@@ -617,14 +701,18 @@ fn make_path(path: &Path, drop_name: bool, dry_run: bool, entry: Entry) -> io::R
         path
     };
     #[cfg(unix)]
-    if entry == Entry::Walked && !dry_run {
+    if !matches!(entry, Entry::Searched) && !dry_run {
         const ACCESSPERMS: u32 = 0o777;
         let missing = count_missing(target)?;
         if missing > 0 {
-            if target.is_absolute() {
-                fast_io::operator_make_path(target, ACCESSPERMS)?;
-            } else {
-                fast_io::make_path_beneath_cwd(target, ACCESSPERMS)?;
+            match entry {
+                Entry::Walked if target.is_absolute() => {
+                    fast_io::operator_make_path(target, ACCESSPERMS)?;
+                }
+                Entry::Confined(root) => {
+                    fast_io::make_path_beneath(root.fd(), root.tail(target), ACCESSPERMS)?;
+                }
+                _ => fast_io::make_path_beneath_cwd(target, ACCESSPERMS)?,
             }
         }
         return Ok(missing);
@@ -754,7 +842,7 @@ mod tests {
         ];
         for (dest, drop_name, deepest) in cases {
             let want = mkdir_errno(&dst.join(deepest));
-            let error = make_path(&dst.join(dest), drop_name, false, Entry::Walked)
+            let error = make_path(&dst.join(dest), drop_name, false, &Entry::Walked)
                 .expect_err("a regular file blocks the chain");
             assert_eq!(
                 error.raw_os_error(),

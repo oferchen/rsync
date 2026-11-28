@@ -44,42 +44,7 @@ fn daemon_async_accept_push_pull_byte_identical() {
     // Reserve an ephemeral port, then release it so the async daemon can bind
     // its own tokio listener on the same address (it does not accept a
     // pre-bound listener).
-    let (port, held_listener) = allocate_test_port();
-    drop(held_listener);
-
-    let daemon_config = DaemonConfig::builder()
-        .disable_default_paths()
-        .arguments([
-            OsString::from("--config"),
-            config_file.as_os_str().to_owned(),
-            OsString::from("--no-detach"),
-            OsString::from("--address"),
-            OsString::from("127.0.0.1"),
-            OsString::from("--port"),
-            OsString::from(port.to_string()),
-        ])
-        .build();
-
-    let daemon_handle = thread::spawn(move || crate::run_async_daemon(daemon_config));
-
-    // Wait for the async listener to accept connections. The port was just
-    // released, so retry until connect succeeds or the daemon exits.
-    let target = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let ready = loop {
-        if daemon_handle.is_finished() {
-            let result = daemon_handle.join().expect("daemon thread");
-            panic!("async daemon exited before accepting connections: {result:?}");
-        }
-        if TcpStream::connect_timeout(&target, Duration::from_millis(100)).is_ok() {
-            break true;
-        }
-        if Instant::now() >= deadline {
-            break false;
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
-    assert!(ready, "async daemon did not become ready in time");
+    let (port, daemon_handle) = start_async_daemon(&config_file);
 
     let rsync_url = format!("rsync://127.0.0.1:{port}/async/");
 
@@ -133,6 +98,167 @@ fn daemon_async_accept_push_pull_byte_identical() {
     // does not raise; nextest runs each test in its own process, so the still
     // -running daemon thread is reaped when the process exits. Detach it after
     // asserting success in both directions.
+    drop(daemon_handle);
+}
+
+/// Boots the async daemon on an ephemeral loopback port with `config_file`
+/// and returns the port once the listener accepts connections.
+#[cfg(all(unix, feature = "async-daemon"))]
+fn start_async_daemon(config_file: &Path) -> (u16, thread::JoinHandle<Result<(), DaemonError>>) {
+    // Reserve an ephemeral port, then release it so the async daemon can bind
+    // its own tokio listener on the same address (it does not accept a
+    // pre-bound listener).
+    let (port, held_listener) = allocate_test_port();
+    drop(held_listener);
+
+    let daemon_config = DaemonConfig::builder()
+        .disable_default_paths()
+        .arguments([
+            OsString::from("--config"),
+            config_file.as_os_str().to_owned(),
+            OsString::from("--no-detach"),
+            OsString::from("--address"),
+            OsString::from("127.0.0.1"),
+            OsString::from("--port"),
+            OsString::from(port.to_string()),
+        ])
+        .build();
+
+    let daemon_handle = thread::spawn(move || crate::run_async_daemon(daemon_config));
+
+    // Wait for the async listener to accept connections. The port was just
+    // released, so retry until connect succeeds or the daemon exits.
+    let target = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let ready = loop {
+        if daemon_handle.is_finished() {
+            let result = daemon_handle.join().expect("daemon thread");
+            panic!("async daemon exited before accepting connections: {result:?}");
+        }
+        if TcpStream::connect_timeout(&target, Duration::from_millis(100)).is_ok() {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert!(ready, "async daemon did not become ready in time");
+    (port, daemon_handle)
+}
+
+/// Two sessions on different modules run at once inside one async daemon
+/// process, and each pushes into and pulls from its own module root.
+///
+/// WHY: the async path serves sessions as threads of one process, so a session
+/// that entered its module with `chdir()`/`fchdir()` would move every other
+/// session's working directory with it. An unchrooted session names its
+/// module root by path and walks beneath the root's descriptor instead
+/// (upstream forks per session, clientserver.c:1063 `change_dir()`), so the
+/// process working directory never changes and neither session's names
+/// resolve against the other's module.
+#[cfg(all(unix, feature = "async-daemon"))]
+#[test]
+fn concurrent_async_sessions_keep_their_own_module_roots_and_the_process_cwd() {
+    const FILES: usize = 200;
+
+    if platform::privilege::is_effective_root() {
+        eprintln!("skipping: a root async daemon refuses to start");
+        return;
+    }
+    let _lock = ENV_LOCK.lock().expect("env lock");
+    let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));
+    let _secondary = EnvGuard::set(CLIENT_FALLBACK_ENV, OsStr::new("0"));
+    let cwd = std::env::current_dir().expect("cwd before");
+
+    let temp = tempdir().expect("tempdir");
+    let mut config = String::new();
+    for name in ["a", "b"] {
+        let module = temp.path().join(format!("module-{name}"));
+        fs::create_dir_all(module.join("sub")).expect("create module dir");
+        fs::write(module.join("seed"), format!("seed of {name}\n")).expect("seed module");
+        let source = temp.path().join(format!("push-{name}"));
+        fs::create_dir_all(&source).expect("create push source");
+        for index in 0..FILES {
+            fs::write(
+                source.join(format!("{name}-{index}")),
+                format!("{name} {index}\n"),
+            )
+            .expect("write push source");
+        }
+        config.push_str(&format!(
+            "[{name}]\npath = {}\nread only = false\nuse chroot = false\n",
+            module.display()
+        ));
+    }
+    let config_file = temp.path().join("rsyncd.conf");
+    fs::write(&config_file, config).expect("write daemon config");
+    let (port, daemon_handle) = start_async_daemon(&config_file);
+
+    let start = Arc::new(Barrier::new(2));
+    let sessions: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|name| {
+            let start = Arc::clone(&start);
+            let base = temp.path().to_path_buf();
+            thread::spawn(move || {
+                let url = format!("rsync://127.0.0.1:{port}/{name}/");
+                let mut source = base.join(format!("push-{name}")).into_os_string();
+                source.push("/");
+                let pulled = base.join(format!("pull-{name}"));
+                fs::create_dir_all(&pulled).expect("create pull dest");
+                let mut pull_dest = pulled.into_os_string();
+                pull_dest.push("/");
+                start.wait();
+                core::client::run_client(
+                    core::client::ClientConfig::builder()
+                        .transfer_args([source, OsString::from(format!("{url}sub/"))])
+                        .build(),
+                )
+                .unwrap_or_else(|e| panic!("push to {name}: {e}"));
+                core::client::run_client(
+                    core::client::ClientConfig::builder()
+                        .transfer_args([OsString::from(format!("{url}seed")), pull_dest])
+                        .build(),
+                )
+                .unwrap_or_else(|e| panic!("pull from {name}: {e}"));
+            })
+        })
+        .collect();
+    for session in sessions {
+        session.join().expect("session thread");
+    }
+
+    assert_eq!(
+        std::env::current_dir().expect("cwd after"),
+        cwd,
+        "a session moved the daemon process's working directory"
+    );
+    for (name, other) in [("a", "b"), ("b", "a")] {
+        let sub = temp.path().join(format!("module-{name}/sub"));
+        let mut landed: Vec<String> = fs::read_dir(&sub)
+            .expect("list module sub")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        landed.sort();
+        let mut expected: Vec<String> = (0..FILES).map(|index| format!("{name}-{index}")).collect();
+        expected.sort();
+        assert_eq!(
+            landed, expected,
+            "module {name} holds {other}'s files or misses its own"
+        );
+        assert_eq!(
+            fs::read(temp.path().join(format!("pull-{name}/seed"))).expect("read pulled seed"),
+            format!("seed of {name}\n").into_bytes(),
+            "the pull from {name} read another module's root"
+        );
+    }
     drop(daemon_handle);
 }
 

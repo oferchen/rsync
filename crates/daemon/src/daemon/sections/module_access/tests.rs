@@ -2156,6 +2156,8 @@ mod module_access_tests {
                 inner_module_path: inner.clone(),
                 anchored_root: None,
                 served_root: None,
+                #[cfg(unix)]
+                root_fd: None,
             };
             assert_ne!(
                 landlock_root(&module, &outcome),
@@ -2189,6 +2191,8 @@ mod module_access_tests {
             inner_module_path: Some(PathBuf::from("/")),
             anchored_root: None,
             served_root: None,
+            #[cfg(unix)]
+            root_fd: None,
         };
         assert_eq!(
             landlock_root(&module, &outcome),
@@ -2214,6 +2218,8 @@ mod module_access_tests {
             inner_module_path: Some(PathBuf::from("/inner")),
             anchored_root: None,
             served_root: None,
+            #[cfg(unix)]
+            root_fd: None,
         };
         assert_eq!(
             landlock_root(&module, &outcome),

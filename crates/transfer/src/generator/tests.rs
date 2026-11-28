@@ -6954,6 +6954,8 @@ fn flist_walk_frames(
     if let Some(root) = module_root {
         config.connection.daemon_module = Some("mymod".to_owned());
         config.connection.daemon_module_root = Some(root.to_path_buf());
+        config.connection.served_root =
+            Some(crate::config::ServedRoot::new(root.to_path_buf(), false));
     }
     let mut ctx = GeneratorContext::new_for_test(&handshake, config);
     // A daemon hands the sender a trailing-slash source for `rsync://h/mod/`

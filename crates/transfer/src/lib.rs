@@ -171,8 +171,8 @@ pub use self::adaptive_buffer::{
     adaptive_buffer_size, adaptive_token_capacity, adaptive_writer_capacity,
 };
 pub use self::config::{
-    BuilderError, FileSelectionConfig, ReferenceDirectory, ReferenceDirectoryKind, ServerConfig,
-    ServerConfigBuilder,
+    BuilderError, FileSelectionConfig, ReferenceDirectory, ReferenceDirectoryKind, ServedRoot,
+    ServerConfig, ServerConfigBuilder,
 };
 pub use self::delta_config::DeltaGeneratorConfig;
 pub use self::error_exit::{ExitWaitFailure, split_exit_wait};

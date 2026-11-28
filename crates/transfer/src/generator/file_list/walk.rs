@@ -1526,7 +1526,8 @@ mod rsyserr_wording_tests {
         use crate::full_fname::{FullFnamePaths, full_fname_path};
         use std::path::Path;
 
-        let daemon = FullFnamePaths::daemon("mymod", Path::new("/srv/mod"), Path::new("/srv/mod"));
+        let root = crate::config::ServedRoot::new(std::path::PathBuf::from("/srv/mod"), false);
+        let daemon = FullFnamePaths::daemon("mymod", &root, Path::new("/srv/mod"));
         let quoted = full_fname_path(Path::new("/srv/mod/p"), daemon);
         assert_eq!(quoted, "\"p\" (in mymod)");
         assert_eq!(

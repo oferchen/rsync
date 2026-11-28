@@ -741,10 +741,10 @@ impl ReceiverContext {
         let connection = &self.config.connection;
         let paths = match (
             connection.daemon_module.as_deref(),
-            connection.daemon_module_root.as_deref(),
+            connection.served_root.as_ref(),
         ) {
-            (Some(module), Some(root)) => {
-                crate::full_fname::FullFnamePaths::daemon(module, root, dest_dir)
+            (Some(module), Some(served)) => {
+                crate::full_fname::FullFnamePaths::daemon(module, served, dest_dir)
             }
             _ => crate::full_fname::FullFnamePaths::non_daemon(),
         };

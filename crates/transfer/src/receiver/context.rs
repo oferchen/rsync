@@ -721,17 +721,13 @@ impl ReceiverContext {
         let connection = &self.config.connection;
         let paths = match (
             connection.daemon_module.as_deref(),
-            connection.daemon_module_root.as_deref(),
+            connection.served_root.as_ref(),
             dest_root,
         ) {
-            (Some(module), Some(root), dest) => {
-                FullFnamePaths::daemon(module, root, dest.unwrap_or(root))
+            (Some(module), Some(served), dest) => {
+                FullFnamePaths::daemon(module, served, dest.unwrap_or(served.path()))
             }
-            (_, _, Some(dest)) => FullFnamePaths {
-                module: None,
-                module_root: None,
-                curr_dir: dest,
-            },
+            (_, _, Some(dest)) => FullFnamePaths::rooted_at(dest),
             _ => FullFnamePaths::non_daemon(),
         };
         full_fname_path(relative, paths)
