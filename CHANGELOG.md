@@ -789,7 +789,7 @@ The other seven have no PR to list: CVE-2026-53801, 70455, 70457 and 70460 are f
 
 ### Removed
 
-- Code no production path reached: the Windows Registered I/O socket primitives (`fast_io::iocp::rio`) and their `OC_RSYNC_WINDOWS_RIO` variable; the `adaptive-basis-dispatch` build feature, its `fast_io::adaptive_dispatch` module and its `OC_RSYNC_ADAPTIVE_BASIS_DISPATCH` variable; an unused parallel-prefetch copy of the local-copy directory planner; and two duplicate throughput-governor accessors. Builds that pass `--features adaptive-basis-dispatch` must drop it (#PRNUM)
+- Code no production path reached: the Windows Registered I/O socket primitives (`fast_io::iocp::rio`) and their `OC_RSYNC_WINDOWS_RIO` variable; the `adaptive-basis-dispatch` build feature, its `fast_io::adaptive_dispatch` module and its `OC_RSYNC_ADAPTIVE_BASIS_DISPATCH` variable; an unused parallel-prefetch copy of the local-copy directory planner; and two duplicate throughput-governor accessors. Builds that pass `--features adaptive-basis-dispatch` must drop it (#8909)
 - The unreachable `transfer::receiver::IncrementalFileListReceiver` streaming file-list reader and its `ReceiverContext::incremental_file_list_receiver` constructor, which only tests used; every live receive path reads the list through `receive_file_list` (#8358)
 - The unreachable `engine::AsyncBatchCopier` and its `RSYNC_MAX_CONCURRENT` environment read (#8236)
 - The planned `--windows-acls`, `--audit-acls` and `--fail-on-windows-acl-loss` options from the man page and Windows ACL docs; the CLI never had them (#8236)
