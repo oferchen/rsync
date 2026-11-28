@@ -174,6 +174,10 @@ pub mod parallel;
 /// The platform's own `MAXPATHLEN`, for callers that must refuse an over-long
 /// path before issuing a syscall.
 pub mod path_limit;
+/// Unix-only: path-based, unconfined `mkfifo(3)` / `mknod(2)` for callers
+/// with no directory descriptor (Apple targets, test fixtures).
+#[cfg(unix)]
+pub mod path_node;
 /// Total physical memory detection (for the buffer pool's RAM-derived cap).
 pub mod physical_memory;
 /// Source lookups anchored on the daemon's pinned module root.
@@ -482,6 +486,8 @@ pub use owner_walk::{
     operator_symlink_metadata, operator_symlink_metadata_confined, owner_trusted_parent,
     owner_trusted_parent_kind, symlink_owner_is_trusted,
 };
+#[cfg(unix)]
+pub use path_node::{mkfifo, mknod};
 pub use refs_detect::{clear_refs_cache, is_refs_filesystem};
 #[cfg(unix)]
 pub use secure_dir::{open_trusted_dir, secure_open_dir};

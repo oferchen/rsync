@@ -44,8 +44,20 @@ fn errno_text(errno: i32) -> String {
     format!("{} ({errno})", logging::strerror(errno))
 }
 
+/// The errno this kernel reports for `failure`, read back from the failing
+/// syscall itself so no number or libc constant is assumed.
+fn kernel_errno(failure: std::io::Result<impl Sized>) -> i32 {
+    failure
+        .err()
+        .and_then(|error| error.raw_os_error())
+        .expect("the probe syscall must fail with an errno")
+}
+
 fn eloop() -> String {
-    errno_text(rustix::io::Errno::LOOP.raw_os_error())
+    let dir = TempDir::new().expect("tempdir");
+    let link = dir.path().join("loop");
+    std::os::unix::fs::symlink(&link, &link).expect("self-referencing symlink");
+    errno_text(kernel_errno(std::fs::File::open(&link)))
 }
 
 /// The program name a daemon prefixes its rsyserr lines with: `rsync` for
@@ -512,7 +524,10 @@ fn privileged_shell(fixture: &Fixture, server: &Path, modules: &str) -> PathBuf 
 
 #[cfg(target_os = "linux")]
 fn enoent() -> String {
-    errno_text(rustix::io::Errno::NOENT.raw_os_error())
+    let dir = TempDir::new().expect("tempdir");
+    errno_text(kernel_errno(std::fs::symlink_metadata(
+        dir.path().join("missing"),
+    )))
 }
 
 /// A privileged session serves the module from the directory it entered, yet

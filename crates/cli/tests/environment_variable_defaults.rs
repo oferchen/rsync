@@ -3,47 +3,11 @@
 //! Validates that environment variables correctly set default values for
 //! options when not explicitly specified on the command line.
 
+#![deny(unsafe_code)]
+
 use cli::test_utils::parse_args;
+use platform::env::EnvGuard;
 use serial_test::serial;
-use std::env;
-
-// Helper to ensure environment cleanup even if tests panic
-struct EnvGuard {
-    key: &'static str,
-    old_value: Option<std::ffi::OsString>,
-}
-
-impl EnvGuard {
-    fn set(key: &'static str, value: &str) -> Self {
-        let old_value = env::var_os(key);
-        // SAFETY: Test environment, no other threads accessing this variable
-        unsafe {
-            env::set_var(key, value);
-        }
-        Self { key, old_value }
-    }
-
-    fn remove(key: &'static str) -> Self {
-        let old_value = env::var_os(key);
-        // SAFETY: Test environment, no other threads accessing this variable
-        unsafe {
-            env::remove_var(key);
-        }
-        Self { key, old_value }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        // SAFETY: Test environment cleanup, no other threads accessing this variable
-        unsafe {
-            match &self.old_value {
-                Some(value) => env::set_var(self.key, value),
-                None => env::remove_var(self.key),
-            }
-        }
-    }
-}
 
 #[test]
 #[serial]

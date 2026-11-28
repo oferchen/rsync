@@ -112,62 +112,14 @@ pub(crate) fn env_max_alloc_default() -> Option<std::ffi::OsString> {
 }
 
 #[cfg(test)]
-#[allow(unsafe_code)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
+    use platform::env::EnvGuard;
     use std::sync::Mutex;
 
     /// Serializes environment mutations so parallel test threads do not race on
     /// the same process-global variable.
     static ENV_MUTEX: Mutex<()> = Mutex::new(());
-
-    /// Scoped helper that sets or removes an environment variable and restores
-    /// the previous value when dropped.
-    struct EnvGuard {
-        key: &'static str,
-        previous: Option<OsString>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, value: &str) -> Self {
-            let previous = env::var_os(key);
-            // SAFETY: callers hold `ENV_MUTEX`, so no other thread can call
-            // `getenv`/`setenv` concurrently. `set_var` is unsafe in Rust 2024
-            // only because of cross-thread races, which the mutex prevents.
-            unsafe {
-                env::set_var(key, value);
-            }
-            Self { key, previous }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let previous = env::var_os(key);
-            // SAFETY: see `set` above; the mutex serialises every environment
-            // mutation in this module.
-            unsafe {
-                env::remove_var(key);
-            }
-            Self { key, previous }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            // SAFETY: `Drop` runs at scope exit while the test still holds
-            // `ENV_MUTEX`, so no concurrent reader/writer can race the
-            // restoration call.
-            if let Some(value) = self.previous.take() {
-                unsafe {
-                    env::set_var(self.key, value);
-                }
-            } else {
-                unsafe {
-                    env::remove_var(self.key);
-                }
-            }
-        }
-    }
 
     /// upstream: options.c:2127 & 2107 call libc `atoi(3)` on the env value; it
     /// reads an optional sign plus leading decimal digits and stops at the first

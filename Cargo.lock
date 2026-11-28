@@ -147,8 +147,6 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "apple-fs"
 version = "0.6.4"
 dependencies = [
- "libc",
- "nix",
  "tempfile",
  "test-support",
  "unicode-normalization",
@@ -703,7 +701,6 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 name = "cli"
 version = "0.6.4"
 dependencies = [
- "apple-fs",
  "assert_cmd",
  "bandwidth",
  "base64",
@@ -717,7 +714,6 @@ dependencies = [
  "fast_io",
  "filetime",
  "filters",
- "libc",
  "logging",
  "logging-sink",
  "metadata",
@@ -726,7 +722,6 @@ dependencies = [
  "protocol",
  "rayon",
  "rsync_io",
- "rustix",
  "serial_test",
  "tempfile",
  "test-support",
@@ -2305,7 +2300,6 @@ dependencies = [
 name = "metadata"
 version = "0.6.4"
 dependencies = [
- "apple-fs",
  "exacl",
  "fast_io",
  "filetime",

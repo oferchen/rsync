@@ -5,9 +5,6 @@ platforms and with cross-platform formats originated by them.
 
 ## Surface
 
-- `mkfifo` / `mknod` (Unix-only): safe wrappers around `mkfifo(3)` and
-  `mknod(2)` used by the receiver when materialising FIFOs and device nodes.
-  Mirror upstream rsync's `syscall.c:do_mknod`.
 - `normalize_filename` (macOS-only NFC pass; identity stub elsewhere): used
   by the receiver and the local-copy delete pass to compare filenames between
   HFS+/APFS (NFD) and the rest of the world (NFC).

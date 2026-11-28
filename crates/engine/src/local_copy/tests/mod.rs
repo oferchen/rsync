@@ -57,12 +57,7 @@ fn mkfifo_for_tests(path: &Path, mode: u32) -> io::Result<()> {
     )
 ))]
 fn mkfifo_for_tests(path: &Path, mode: u32) -> io::Result<()> {
-    use std::convert::TryInto;
-
-    let bits: libc::mode_t = (mode & 0o177_777)
-        .try_into()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "mode out of range"))?;
-    apple_fs::mkfifo(path, bits)
+    fast_io::mkfifo(path, mode & 0o177_777)
 }
 
 #[cfg(unix)]

@@ -158,42 +158,9 @@ fn handle_auth_connection(
     reader.get_mut().flush().expect("flush response");
 }
 
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    ))
-))]
+#[cfg(unix)]
 pub(super) fn mkfifo_for_tests(path: &Path, mode: u32) -> io::Result<()> {
-    use rustix::fs::{CWD, FileType, Mode, makedev, mknodat};
-    use std::convert::TryInto;
-
-    let bits: u16 = (mode & 0o177_777)
-        .try_into()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "mode out of range"))?;
-    let mode = Mode::from_bits_truncate(bits.into());
-    mknodat(CWD, path, FileType::Fifo, mode, makedev(0, 0)).map_err(io::Error::from)
-}
-
-#[cfg(all(
-    unix,
-    any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    )
-))]
-pub(super) fn mkfifo_for_tests(path: &Path, mode: u32) -> io::Result<()> {
-    use std::convert::TryInto;
-
-    let bits: libc::mode_t = (mode & 0o177_777)
-        .try_into()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "mode out of range"))?;
-    apple_fs::mkfifo(path, bits)
+    fast_io::mkfifo(path, mode & 0o177_777)
 }
 
 pub(super) fn assert_contains_client_trailer(rendered: &str) {
@@ -247,54 +214,7 @@ where
     )
 }
 
-pub(super) struct EnvGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-#[allow(unsafe_code)]
-impl EnvGuard {
-    pub(super) fn set(key: &'static str, value: &OsStr) -> Self {
-        let previous = std::env::var_os(key);
-        // SAFETY: callers must hold `ENV_LOCK` (see `run_with_args` and other
-        // helpers in this module) so no other thread races on `getenv`/`setenv`.
-        // `set_var` is unsafe in Rust 2024 only because of cross-thread races.
-        unsafe {
-            std::env::set_var(key, value);
-        }
-        Self { key, previous }
-    }
-
-    /// Temporarily removes the environment variable for the duration of the guard.
-    #[allow(dead_code)]
-    pub(super) fn remove(key: &'static str) -> Self {
-        let previous = std::env::var_os(key);
-        // SAFETY: see `set` above; the caller-held `ENV_LOCK` serialises every
-        // mutation of the process environment in this module.
-        unsafe {
-            std::env::remove_var(key);
-        }
-        Self { key, previous }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        // SAFETY: the test that constructed this guard still holds `ENV_LOCK`
-        // when `Drop` runs (Drop fires before the lock guard is released), so
-        // the restoration call cannot race with other env mutations.
-        if let Some(value) = self.previous.take() {
-            unsafe {
-                std::env::set_var(self.key, value);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var(self.key);
-            }
-        }
-    }
-}
+pub(super) use platform::env::EnvGuard;
 
 pub(super) fn clear_rsync_rsh() -> EnvGuard {
     EnvGuard::set("RSYNC_RSH", OsStr::new(""))

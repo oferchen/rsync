@@ -558,10 +558,7 @@ fn create_fifo_parts_inner(
     if is_socket {
         create_socket_via_bind(context, destination, mode_bits)
     } else {
-        // On Apple platforms, `libc::mode_t` is currently a type alias for
-        // `u16`, so this cast is infallible and needs no checked conversion.
-        let mode: libc::mode_t = mode_bits as libc::mode_t;
-        apple_fs::mkfifo(destination, mode)
+        fast_io::mkfifo(destination, mode_bits)
             .map_err(|error| MetadataError::new(context, destination, error))
     }
 }
@@ -719,7 +716,14 @@ fn mknod_device_raw(
     let permissions: libc::mode_t = perm_bits as libc::mode_t;
     let mode = type_bits | permissions;
 
-    apple_fs::mknod(destination, mode, device)
+    let device = u64::try_from(device).map_err(|_| {
+        MetadataError::new(
+            "create device",
+            destination,
+            io::Error::from(io::ErrorKind::InvalidInput),
+        )
+    })?;
+    fast_io::mknod(destination, mode, device)
         .map_err(|error| MetadataError::new("create device", destination, error))
 }
 
