@@ -75,7 +75,7 @@
 //! ```rust
 //! use protocol::{select_highest_mutual, ProtocolVersion};
 //!
-//! let negotiated = select_highest_mutual([32, 31]).expect("mutual version exists");
+//! let negotiated = select_highest_mutual([33, 32]).expect("mutual version exists");
 //! assert_eq!(negotiated, ProtocolVersion::NEWEST);
 //! ```
 #![deny(unsafe_code)]
