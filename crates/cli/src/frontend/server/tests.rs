@@ -10,10 +10,10 @@ use super::flags::{
     refused_server_option,
 };
 use super::parse::{
-    parse_server_checksum_seed, parse_server_flag_string_and_args, parse_server_protocol,
-    parse_server_size_limit, parse_server_stop_after, parse_server_stop_at,
+    parse_server_checksum_seed, parse_server_flag_string_and_args, parse_server_size_limit,
+    parse_server_stop_after, parse_server_stop_at,
 };
-use crate::frontend::arguments::StopOption;
+use crate::frontend::arguments::{StopOption, parse_popt_int};
 
 #[test]
 fn daemon_mode_arguments_empty_args() {
@@ -3324,7 +3324,7 @@ fn protocol_option_after_end_of_options_is_an_operand() {
 // upstream: popt.c:1081-1096 + 1149-1152 - strtoll(val, &end, 0) then the int
 // range check. Each accepted spelling below is one popt accepts.
 #[test]
-fn parse_server_protocol_mirrors_popt_int() {
+fn server_protocol_reader_mirrors_popt_int() {
     for (text, expected) in [
         ("29", 29),
         ("+29", 29),
@@ -3336,18 +3336,18 @@ fn parse_server_protocol_mirrors_popt_int() {
         ("-5", -5),
         ("2147483647", i32::MAX),
     ] {
-        assert_eq!(parse_server_protocol(text), Ok(expected), "{text:?}");
+        assert_eq!(parse_popt_int(text), Ok(expected), "{text:?}");
     }
     for text in ["abc", "29x", "29 ", "0x", "08", "+", " ", "--1"] {
         assert_eq!(
-            parse_server_protocol(text),
+            parse_popt_int(text),
             Err("invalid numeric value"),
             "{text:?}"
         );
     }
     for text in ["2147483648", "-2147483649", "99999999999999999999"] {
         assert_eq!(
-            parse_server_protocol(text),
+            parse_popt_int(text),
             Err("number too large or too small"),
             "{text:?}"
         );

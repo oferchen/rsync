@@ -45,12 +45,28 @@ fn a_local_source_after_a_remote_one_prints_two_cause_lines() {
 /// wrapper that greps stderr for them must match oc too.
 #[test]
 fn an_option_error_prints_popts_line_then_the_trailer() {
-    let rows: [(&[&[u8]], &str); 3] = [
+    let rows: [(&[&[u8]], &str); 7] = [
         (
             &[b"--version=extra"],
             "rsync: --version=extra: option does not take an argument",
         ),
         (&[b"--port"], "rsync: --port: missing argument"),
+        (
+            &[b"--port=abc", b"src/", b"dst/"],
+            "rsync: --port=abc: invalid numeric value",
+        ),
+        (
+            &[b"--timeout", b"abc", b"src/", b"dst/"],
+            "rsync: abc: invalid numeric value",
+        ),
+        (
+            &[b"--port=99999999999", b"src/", b"dst/"],
+            "rsync: --port=99999999999: number too large or too small",
+        ),
+        (
+            &[b"--port=70000", b"src/", b"dst/"],
+            "rsync: --port=70000: number too large or too small",
+        ),
         (
             &[b"--compare-dest=a", b"--link-dest=b", b"src/", b"dst/"],
             "rsync: ERROR: the --link-dest option conflicts with the --compare-dest option",

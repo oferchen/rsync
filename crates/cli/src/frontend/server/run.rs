@@ -16,11 +16,11 @@ use super::flags::{
     refused_server_option,
 };
 use super::parse::{
-    parse_server_checksum_seed, parse_server_flag_string_and_args, parse_server_protocol,
-    parse_server_size_limit, parse_server_stop_after, parse_server_stop_at,
+    parse_server_checksum_seed, parse_server_flag_string_and_args, parse_server_size_limit,
+    parse_server_stop_after, parse_server_stop_at,
 };
 use crate::frontend::arguments::{
-    StopOption, backup_dir_dot_prefix_len, empty_backup_suffix_error,
+    StopOption, backup_dir_dot_prefix_len, empty_backup_suffix_error, parse_popt_int,
 };
 use crate::frontend::execution::{SYNTAX_ERROR, exit_trailer, parse_max_delete_argument};
 
@@ -1393,7 +1393,7 @@ fn apply_value_flags<Err: Write>(
     // upstream: options.c:2087-2091 - a bad popt value is reported as
     // "on remote machine: <option>: <popt error>" and exits RERR_SYNTAX.
     if let Some(value) = &long_flags.protocol {
-        match parse_server_protocol(value) {
+        match parse_popt_int(value) {
             Ok(version) => config.protocol_arg = Some(version),
             Err(reason) => {
                 write_server_error(

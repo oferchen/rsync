@@ -36,7 +36,7 @@ fn compress_level_invalid_value_reports_error() {
     assert_eq!(code, 1);
     assert!(stdout.is_empty());
     let rendered = String::from_utf8(stderr).expect("diagnostic is valid UTF-8");
-    assert!(rendered.contains("--compress-level=fast is invalid"));
+    assert!(rendered.contains("rsync: --compress-level=fast: invalid numeric value"));
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn compress_threads_invalid_value_reports_error() {
     assert_eq!(code, 1);
     assert!(stdout.is_empty());
     let rendered = String::from_utf8(stderr).expect("diagnostic is valid UTF-8");
-    assert!(rendered.contains("--compress-threads=abc is invalid"));
+    assert!(rendered.contains("rsync: --compress-threads=abc: invalid numeric value"));
 }
 
 #[test]

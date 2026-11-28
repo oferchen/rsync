@@ -1009,16 +1009,209 @@ fn popt_refusals_replace_clap_wording() {
     }
 }
 
-/// popt takes the token after a value-taking option as its value whatever it
-/// looks like (popt/popt.c:1392-1412), so `--port --verbose` is not a missing
-/// argument there: rsync 3.5.2 prints `--verbose: invalid numeric value`.
-/// `clap` reads `--verbose` as the next option instead, so its failure must not
-/// be reworded as a line popt would not print.
+/// Every option popt converts to a number is refused with popt's line, so a
+/// script that matches rsync's stderr sees the same text from oc.
+///
+/// upstream: options.c:670, 751, 782-785, 832, 834, 855, 863 and 864 are the
+/// `POPT_ARG_INT` rows of `long_options[]`. popt/popt.c:1081-1096 reads the
+/// value with `strtoll(val, &end, 0)` and answers `POPT_ERROR_BADNUMBER`
+/// (text at popt.c:1652) for an unread tail; popt.c:1149-1152 answers
+/// `POPT_ERROR_OVERFLOW` (popt.c:1654) outside `int`. `poptBadOption()`
+/// (popt.c:1627) names the last token popt read: the option when the value is
+/// joined to it, the value when it is a token of its own - whatever that
+/// token looks like (popt.c:1392-1412), so `--port --verbose` names
+/// `--verbose`. Each line was measured on rsync 3.5.2.
 #[test]
-fn a_value_that_looks_like_an_option_is_not_a_missing_argument() {
-    let err = parse_test_args(["--port", "--verbose", "src/", "dst/"])
-        .expect_err("--port has no usable value");
-    assert!(!err.to_string().contains("missing argument"), "{err}");
+fn popt_number_refusals_name_the_token_popt_read() {
+    const BAD: &str = "invalid numeric value";
+    const RANGE: &str = "number too large or too small";
+    for option in [
+        "--modify-window",
+        "--max-delete",
+        "--compress-level",
+        "--zl",
+        "--compress-threads",
+        "--zt",
+        "--timeout",
+        "--contimeout",
+        "--port",
+        "--protocol",
+        "--checksum-seed",
+    ] {
+        let rows: [(Vec<String>, String); 7] = [
+            (
+                vec![format!("{option}=abc")],
+                format!("{option}=abc: {BAD}"),
+            ),
+            (vec![option.into(), "abc".into()], format!("abc: {BAD}")),
+            (
+                vec![option.into(), "--verbose".into()],
+                format!("--verbose: {BAD}"),
+            ),
+            (
+                vec![format!("{option}=99999999999")],
+                format!("{option}=99999999999: {RANGE}"),
+            ),
+            (
+                vec![format!("{option}=2147483648")],
+                format!("{option}=2147483648: {RANGE}"),
+            ),
+            (
+                vec![format!("{option}=-2147483649")],
+                format!("{option}=-2147483649: {RANGE}"),
+            ),
+            (
+                vec![format!("{option}=99999999999999999999999")],
+                format!("{option}=99999999999999999999999: {RANGE}"),
+            ),
+        ];
+        for (mut argv, expected) in rows {
+            argv.extend(["src/".to_string(), "dst/".to_string()]);
+            let err = parse_test_args(&argv).expect_err("popt refuses this number");
+            assert_eq!(
+                err.to_string(),
+                format!("error: rsync: {expected}\n"),
+                "{argv:?}"
+            );
+        }
+    }
+}
+
+/// The spellings and the argv order popt's refusal depends on, each line
+/// measured on rsync 3.5.2: trailing garbage, a bare `0x` or sign and a `9`
+/// after an octal `0` are unread tails (`strtoll` base 0); `-@` is
+/// `--modify-window` (options.c:670) and its token is the whole cluster; the
+/// first refusal in command-line order is the one reported.
+#[test]
+fn popt_number_refusals_follow_strtoll_and_argv_order() {
+    let rows: [(&[&str], &str); 15] = [
+        (&["--port=12 "], "--port=12 : invalid numeric value"),
+        (&["--port=12x"], "--port=12x: invalid numeric value"),
+        (&["--port=1.5"], "--port=1.5: invalid numeric value"),
+        (&["--port=0x"], "--port=0x: invalid numeric value"),
+        (&["--port=-"], "--port=-: invalid numeric value"),
+        (&["--port=09"], "--port=09: invalid numeric value"),
+        (
+            &["--checksum-seed=4294967295"],
+            "--checksum-seed=4294967295: number too large or too small",
+        ),
+        (&["-@abc"], "-@abc: invalid numeric value"),
+        (&["-@", "abc"], "abc: invalid numeric value"),
+        (&["-@=abc"], "-@=abc: invalid numeric value"),
+        (&["-v@abc"], "-v@abc: invalid numeric value"),
+        (
+            &["-@99999999999"],
+            "-@99999999999: number too large or too small",
+        ),
+        (
+            &["--port=abc", "--timeout=xyz"],
+            "--port=abc: invalid numeric value",
+        ),
+        (
+            &["--timeout=xyz", "--version=1"],
+            "--timeout=xyz: invalid numeric value",
+        ),
+        (
+            &["--version=1", "--timeout=xyz"],
+            "--version=1: option does not take an argument",
+        ),
+    ];
+    for (options, expected) in rows {
+        let argv: Vec<&str> = options.iter().copied().chain(["src/", "dst/"]).collect();
+        let err = parse_test_args(&argv).expect_err("popt refuses this command line");
+        assert_eq!(
+            err.to_string(),
+            format!("error: rsync: {expected}\n"),
+            "{argv:?}"
+        );
+    }
+}
+
+/// popt accepts every spelling `strtoll(val, &end, 0)` reads to the end
+/// (popt/popt.c:1081-1096): leading whitespace, a sign, hex, octal and the
+/// empty string, which is 0, and it takes the next token as the value even
+/// when that token starts with a dash (popt.c:1392-1412). rsync 3.5.2 exits 0
+/// for each spelling here. The parsers behind the option table see the number
+/// popt stored.
+#[test]
+fn popt_number_spellings_are_read_as_popt_reads_them() {
+    let parsed = parse_test_args([
+        "--timeout=0x10",
+        "--contimeout",
+        " 12",
+        "--max-delete=010",
+        "--modify-window=+2",
+        "--compress-level=",
+        "--zt",
+        "",
+        "--checksum-seed=-0x7",
+        "--protocol=0x1e",
+        "src/",
+        "dst/",
+    ])
+    .expect("popt accepts every spelling");
+    assert_eq!(parsed.timeout, Some("16".into()));
+    assert_eq!(parsed.contimeout, Some("12".into()));
+    assert_eq!(parsed.max_delete, Some("8".into()));
+    assert_eq!(parsed.modify_window, Some("2".into()));
+    assert_eq!(parsed.compress_level, Some("0".into()));
+    assert_eq!(parsed.compress_threads, Some("0".into()));
+    assert_eq!(parsed.checksum_seed, Some(-7));
+    assert_eq!(parsed.protocol, Some("30".into()));
+
+    let parsed = parse_test_args(["--max-delete", "-5", "src/", "dst/"])
+        .expect("a value that starts with a dash is still the value");
+    assert_eq!(parsed.max_delete, Some("-5".into()));
+
+    let rows: [(&[&str], &str); 4] = [
+        (&["-@", "0x2"], "2"),
+        (&["-@=2"], "2"),
+        (&["-@="], "0"),
+        (&["-v@", " 2"], "2"),
+    ];
+    for (options, expected) in rows {
+        let argv: Vec<&str> = options.iter().copied().chain(["src/", "dst/"]).collect();
+        let parsed = parse_test_args(&argv).expect("popt accepts every spelling");
+        assert_eq!(parsed.modify_window, Some(expected.into()), "{argv:?}");
+    }
+}
+
+/// A `--port` that popt accepts but that is not a TCP port is refused, so a
+/// typo cannot silently dial a different port. This is a deliberate
+/// difference from rsync 3.5.2: options.c:855 reads `--port` into an int that
+/// nothing range-checks, main.c:1613-1614 replaces a negative port with the
+/// default, and socket.c:395 passes any other value to getaddrinfo() in
+/// decimal, where glibc keeps its low 16 bits (`--port=70000` dials 4464).
+/// The refusal borrows popt's overflow text and names the token as typed.
+#[test]
+fn port_outside_u16_is_refused() {
+    for (option, expected) in [
+        ("--port=0x2261", 8801),
+        ("--port=", 0),
+        ("--port=0", 0),
+        ("--port=65535", 65535),
+    ] {
+        let parsed = parse_test_args([option, "src/", "dst/"]).expect("the port is in range");
+        assert_eq!(parsed.daemon_port, Some(expected), "{option}");
+    }
+
+    let rows: [(&[&str], &str); 6] = [
+        (&["--port=70000"], "--port=70000"),
+        (&["--port=65536"], "--port=65536"),
+        (&["--port=0x10000"], "--port=0x10000"),
+        (&["--port=-1"], "--port=-1"),
+        (&["--port", "70000"], "70000"),
+        (&["--port", "-5"], "-5"),
+    ];
+    for (options, token) in rows {
+        let argv: Vec<&str> = options.iter().copied().chain(["src/", "dst/"]).collect();
+        let err = parse_test_args(&argv).expect_err("the port is out of range");
+        assert_eq!(
+            err.to_string(),
+            format!("error: rsync: {token}: number too large or too small\n"),
+            "{argv:?}"
+        );
+    }
 }
 
 /// upstream: options.c:2350 uses `strlen(batch_name) > MAX_BATCH_NAME_LEN`, so a

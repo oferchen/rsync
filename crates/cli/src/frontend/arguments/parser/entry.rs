@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use compress::algorithm::CompressionAlgorithm;
 
 use crate::frontend::ProgramName;
-use crate::frontend::arguments::popt_error::popt_error;
+use crate::frontend::arguments::popt_error::{parse_popt_port, popt_error, popt_numbers};
 use crate::frontend::arguments::short_options::{
     expand_short_options, hoist_options_before_operands,
 };
@@ -474,7 +474,8 @@ where
     check_daemon_option_argv(&args, program_name.as_str())?;
 
     let command = apply_last_wins_pairs(popt_last_wins(clap_command(program_name.as_str())));
-    let raw = args;
+    let typed = args;
+    let raw = popt_numbers(&command, &typed, program_name.as_str())?;
     let args = hoist_options_before_operands(&command, raw.clone());
     let mut args = expand_short_options(&command, args);
     let mut matches = command
@@ -483,7 +484,7 @@ where
             popt_error(
                 error,
                 &clap_command(program_name.as_str()),
-                &raw,
+                &typed,
                 program_name.as_str(),
             )
         })?;
@@ -576,7 +577,22 @@ fn parsed_args_from_matches(
     let connect_program = matches
         .remove_one::<OsString>("connect-program")
         .filter(|value| !value.is_empty());
-    let daemon_port = matches.remove_one::<u16>("port");
+    // upstream: options.c:855 reads --port into an int and nothing checks its
+    // range: main.c:1613-1614 turns a negative port into the default and
+    // socket.c:395 lets getaddrinfo() wrap a larger one. A port outside
+    // 0-65535 is refused here instead, a deliberate difference from 3.5.2.
+    let daemon_port = match matches.remove_one::<OsString>("port") {
+        Some(value) => {
+            let text = value.to_string_lossy();
+            Some(parse_popt_port(&text).map_err(|reason| {
+                clap::Error::raw(
+                    clap::error::ErrorKind::ValueValidation,
+                    format!("{}: --port={text}: {reason}\n", program_name.as_str()),
+                )
+            })?)
+        }
+        None => None,
+    };
     #[cfg(feature = "quic")]
     let quic = matches.get_flag("quic");
     #[cfg(feature = "quic")]

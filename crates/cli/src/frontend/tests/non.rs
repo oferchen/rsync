@@ -13,6 +13,5 @@ fn non_numeric_protocol_value_reports_error() {
     assert_eq!(code, 1);
     assert!(stdout.is_empty());
     let rendered = String::from_utf8(stderr).expect("diagnostic is UTF-8");
-    assert!(rendered.contains("invalid protocol version 'abc'"));
-    assert!(rendered.contains("unsigned integer"));
+    assert!(rendered.contains("rsync: --protocol=abc: invalid numeric value"));
 }
