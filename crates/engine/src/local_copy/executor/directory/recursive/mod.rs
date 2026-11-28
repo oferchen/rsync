@@ -664,12 +664,24 @@ fn copy_directory_recursive_inner(
     // here or every write into it fails EACCES; apply_final_directory_metadata
     // re-lands the strict mode after the contents and touch_up_dirs restores
     // it last (generator.c:2599-2600).
-    if !context.mode().is_dry_run() {
+    //
+    // upstream: generator.c:399-437 do_delete_pass() - --delete-before sweeps
+    // every directory before the generator raises any of them, so the sweep
+    // lists the directory under its on-disk mode and an unreadable one fails
+    // its opendir. Sweep first and raise after under that timing only.
+    let sweep_before_raise = matches!(context.delete_timing(), Some(DeleteTiming::Before));
+    if !sweep_before_raise && !context.mode().is_dry_run() {
         keep_preexisting_directory_writable(context, destination, metadata, dir_pre_transfer);
     }
 
     let mut plan = plan_directory_entries(context, &entries, relative, root_device)?;
     context.set_batch_listing_dir(None);
+    if sweep_before_raise {
+        apply_pre_transfer_deletions(context, destination, relative, &plan)?;
+        if !context.mode().is_dry_run() {
+            keep_preexisting_directory_writable(context, destination, metadata, dir_pre_transfer);
+        }
+    }
     // upstream: hlink.c:match_gnums / generator.c:2255-2257 - the last name-sorted
     // member of a hard-link cohort is the transferred data-holder; earlier members
     // follow it as `hf ... => <holder>` aliases. Reorder the plan so the executor's
@@ -681,7 +693,6 @@ fn copy_directory_recursive_inner(
         destination,
         &mut plan.planned_entries,
     );
-    apply_pre_transfer_deletions(context, destination, relative, &plan)?;
     // upstream: generator.c:1961-1964 - a non-INC_RECURSE `--delete-during`
     // sweep runs while the generator itemizes the directory entry, before it
     // recurses into that directory's children. Emit those `*deleting` rows

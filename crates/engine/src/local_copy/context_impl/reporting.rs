@@ -447,12 +447,6 @@ impl<'a> CopyContext<'a> {
         // upstream: generator.c do_delete_pass() runs delete_in_dir() after
         // the transfer, when io_error holds the sender's MSG_IO_ERROR
         // (sender.c:811-812).
-        if self.options.delete_timing() == Some(crate::local_copy::DeleteTiming::After)
-            && pending.iter().any(|entry| entry.decided.is_none())
-            && self.after_pass_blocked_by_io_error()
-        {
-            pending.retain(|entry| entry.decided.is_some());
-        }
         // Deferred entries are queued in post-order (a directory defers its own
         // sweep AFTER recursing into and deferring its children). Upstream's
         // `do_delete_pass` instead walks the flist forward - parent before child
@@ -486,6 +480,9 @@ impl<'a> CopyContext<'a> {
                 // present. The persistent delete-filter chain (advanced inside
                 // build_plan_for_directory) inherits each parent's rules into
                 // its subdirectories because `pending` was sorted parent-first.
+                // The after pass meets the gate once per directory, so a
+                // listing that fails in one sweep stops the later ones.
+                None if self.after_pass_blocked_by_io_error() => {}
                 None => delete_extraneous_entries(
                     self,
                     entry.destination.as_path(),

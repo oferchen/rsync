@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use super::errno_location;
 use super::lstat::single_component_leaf;
-use super::metadata::{AtMetadata, fstatat_nofollow};
+use super::metadata::{AtMetadata, EntryMode, fstatat_nofollow};
 use super::metadata_ops::fchmodat;
 use super::nested::{ParentAnchor, anchor_parent};
 use super::open::openat;
@@ -110,6 +110,29 @@ pub struct UnlinkFailure {
     pub is_dir: bool,
     /// The errno the kernel returned.
     pub error: io::Error,
+}
+
+/// One step of an observed recursive removal, borrowed from the walker so no
+/// per-entry allocation reaches the observer.
+///
+/// Names are single components relative to the directory most recently
+/// entered: the observer keeps its own path by pushing on
+/// [`RemovalEvent::Enter`] and popping on [`RemovalEvent::Leave`].
+#[derive(Debug, Clone, Copy)]
+pub enum RemovalEvent<'a> {
+    /// The walker is about to empty the directory `name`.
+    Enter(&'a OsStr),
+    /// The walker has finished the directory entered last; its own removal,
+    /// if it succeeds, follows as [`RemovalEvent::Removed`].
+    Leave,
+    /// `name` was removed. Sent only after its own `unlinkat`/`rmdir`
+    /// returned success, so an entry that stays is never reported.
+    Removed {
+        /// The removed entry's leaf name.
+        name: &'a OsStr,
+        /// Its file type, from the `lstat` taken before the removal.
+        mode: EntryMode,
+    },
 }
 
 /// Issue `unlinkat(dirfd, name, flags)`.
@@ -435,7 +458,53 @@ fn fix_uid_write_recursive(path: &Path) {
 /// [`UnlinkResidue::not_empty`] rather than as an error.
 pub fn recursive_unlinkat(parent_dirfd: BorrowedFd<'_>, leaf: &OsStr) -> io::Result<UnlinkResidue> {
     let mut visited: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
-    recursive_unlinkat_inner(parent_dirfd, leaf, &mut visited, false)
+    recursive_unlinkat_inner(parent_dirfd, leaf, &mut visited, false, false, &mut |_| {})
+}
+
+/// [`recursive_unlinkat`] that reports each removal to `on_event` in rsync's
+/// delete order.
+///
+/// The order is upstream's reverse dirlist iteration: children sorted with
+/// non-directories before directories and then by name, visited from the end
+/// (directories first). A directory's contents are reported before the
+/// directory itself, which is reported last, after its own `rmdir` succeeds.
+/// An entry whose removal fails is never reported.
+///
+/// Subdirectories are emptied in that order. A directory's files are
+/// unlinked in listing order, which the filesystem removes fastest, and then
+/// reported in delete order; the reported sequence is upstream's either way.
+/// The walker holds one listing per directory level, as upstream's
+/// `get_dirlist()` does, and issues the same calls as [`recursive_unlinkat`]:
+/// one `fstatat` per child, collected before the children are removed so they
+/// can be ordered.
+///
+/// upstream: delete.c:91-183 `delete_dir_contents()` recursing in
+/// `for (j = dirlist->used; j--; )` order, delete.c:241-243 `log_delete()`
+/// only once the unlink or rmdir returned 0.
+///
+/// # Errors
+///
+/// As [`recursive_unlinkat`].
+pub fn recursive_unlinkat_observed<F>(
+    parent_dirfd: BorrowedFd<'_>,
+    leaf: &OsStr,
+    mut on_event: F,
+) -> io::Result<UnlinkResidue>
+where
+    F: FnMut(RemovalEvent<'_>),
+{
+    let mut visited: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+    recursive_unlinkat_inner(parent_dirfd, leaf, &mut visited, false, true, &mut on_event)
+}
+
+/// rsync's delete order for two children of one directory: ascending by
+/// (is directory, name), which callers walk from the end.
+///
+/// upstream: flist.c:3814 `f_name_cmp` puts non-directories before
+/// directories; delete.c:141 iterates the sorted list backwards.
+#[must_use]
+pub fn delete_child_order(a: (&OsStr, bool), b: (&OsStr, bool)) -> std::cmp::Ordering {
+    a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0))
 }
 
 /// Caches the process effective uid (`geteuid(2)` never changes for the
@@ -466,17 +535,25 @@ fn needs_uid_write_fix(meta: &AtMetadata) -> bool {
     meta.mode() & S_IWUSR == 0 && effective_uid() != 0 && meta.uid() == effective_uid()
 }
 
-/// Inner recursive walker shared by the public entry point and the
+/// Inner recursive walker shared by the public entry points and the
 /// per-entry subdir recursion. Threads the cycle-detection set through
 /// each descent level so a `(dev, ino)` we have already entered aborts
 /// the recursion with `ELOOP`. `nested` is set for every level below the
 /// public entry point, whose own final `rmdir` failure the caller reports.
-fn recursive_unlinkat_inner(
+/// `ordered` empties each directory in rsync's delete order
+/// ([`delete_child_order`], walked from the end); `on_event` hears every
+/// successful removal. The plain entry point passes `false` and a no-op.
+fn recursive_unlinkat_inner<F>(
     parent_dirfd: BorrowedFd<'_>,
     leaf: &OsStr,
     visited: &mut std::collections::HashSet<(u64, u64)>,
     nested: bool,
-) -> io::Result<UnlinkResidue> {
+    ordered: bool,
+    on_event: &mut F,
+) -> io::Result<UnlinkResidue>
+where
+    F: FnMut(RemovalEvent<'_>),
+{
     // Step 1: open the descent root with O_DIRECTORY | O_NOFOLLOW so a
     // symlink at the leaf is refused (`ELOOP`) rather than followed.
     let listing_handle = match openat(
@@ -538,33 +615,95 @@ fn recursive_unlinkat_inner(
         0,
     )?;
     let dirfd = std::os::fd::AsFd::as_fd(&dir_handle);
-    let mut had_errors = false;
-    let mut failures = Vec::new();
-    for name in entries {
-        if name.as_bytes() == b"." || name.as_bytes() == b".." {
-            continue;
+    on_event(RemovalEvent::Enter(leaf));
+    let mut walk = ChildWalk {
+        dirfd,
+        leaf,
+        visited,
+        ordered,
+        had_errors: false,
+        failures: Vec::new(),
+    };
+    if ordered {
+        // One `fstatat` per child, as in the plain walk, taken before any
+        // removal so the children can be put in delete order. Only the file
+        // type is kept, and the order is a permutation of indices, so a wide
+        // directory costs a few bytes per child beyond its name list.
+        let mut names = entries;
+        names.retain(|name| name.as_bytes() != b"." && name.as_bytes() != b"..");
+        let mut modes = Vec::with_capacity(names.len());
+        for name in &names {
+            match fstatat_nofollow(dirfd, name) {
+                Ok(meta) => modes.push(Some(meta.entry_mode())),
+                Err(err) if err.raw_os_error() == Some(libc::ENOENT) => modes.push(None),
+                Err(err) => return Err(err),
+            }
         }
-        let child_meta = match fstatat_nofollow(dirfd, &name) {
-            Ok(meta) => meta,
-            Err(err) if err.raw_os_error() == Some(libc::ENOENT) => continue,
-            Err(err) => return Err(err),
+        // A `u32` index keeps the permutation at four bytes per child; no
+        // supported filesystem lists 2^32 names in one directory.
+        let count = u32::try_from(names.len())
+            .map_err(|_| io::Error::from_raw_os_error(libc::EOVERFLOW))?;
+        let mut order: Vec<u32> = (0..count)
+            .filter(|&i| modes[i as usize].is_some())
+            .collect();
+        let key = |i: u32| {
+            let i = i as usize;
+            (
+                names[i].as_os_str(),
+                modes[i].is_some_and(EntryMode::is_dir),
+            )
         };
-        if child_meta.is_dir() {
-            let child = recursive_unlinkat_inner(dirfd, &name, visited, true)?;
-            had_errors |= child.had_errors;
-            failures.extend(child.failures.into_iter().map(|failure| UnlinkFailure {
-                path: Path::new(leaf).join(failure.path),
-                ..failure
-            }));
-        } else if let Some(error) = unlink_child_entry(dirfd, &name)? {
-            had_errors = true;
-            failures.push(UnlinkFailure {
-                path: Path::new(leaf).join(&name),
-                is_dir: false,
-                error,
-            });
+        order.sort_unstable_by(|&a, &b| delete_child_order(key(a), key(b)));
+        // Walked from the end, the order puts every directory before every
+        // file. Directories are emptied in that order, so their lines come
+        // first, as upstream's do.
+        for &index in order.iter().rev() {
+            match modes[index as usize] {
+                Some(mode) if mode.is_dir() => {
+                    walk.remove_dir(&names[index as usize], on_event)?;
+                }
+                _ => break,
+            }
+        }
+        // Files are unlinked in listing order, which the filesystem removes
+        // fastest, and reported afterwards in upstream's order. Only a removal
+        // that succeeded is reported.
+        let mut removed = vec![false; names.len()];
+        for (index, name) in names.iter().enumerate() {
+            if modes[index].is_some_and(|mode| !mode.is_dir()) {
+                removed[index] = walk.unlink(name)?;
+            }
+        }
+        for &index in order.iter().rev() {
+            let index = index as usize;
+            if removed[index]
+                && let Some(mode) = modes[index]
+            {
+                on_event(RemovalEvent::Removed {
+                    name: &names[index],
+                    mode,
+                });
+            }
+        }
+    } else {
+        for name in entries
+            .into_iter()
+            .filter(|name| name.as_bytes() != b"." && name.as_bytes() != b"..")
+        {
+            let meta = match fstatat_nofollow(dirfd, &name) {
+                Ok(meta) => meta,
+                Err(err) if err.raw_os_error() == Some(libc::ENOENT) => continue,
+                Err(err) => return Err(err),
+            };
+            walk.remove(&name, meta.entry_mode(), on_event)?;
         }
     }
+    let ChildWalk {
+        mut had_errors,
+        mut failures,
+        ..
+    } = walk;
+    on_event(RemovalEvent::Leave);
 
     // Step 4: close the descent dirfd before issuing rmdir against the
     // parent. Some filesystems (notably NFS) reject `unlinkat(.., AT_REMOVEDIR)`
@@ -581,7 +720,13 @@ fn recursive_unlinkat_inner(
     // siblings (upstream: delete.c:160-161 marks the parent DR_NOT_EMPTY and
     // moves on); on the descent root it is returned to the caller verbatim.
     let not_empty = match unlinkat(parent_dirfd, leaf, UnlinkFlags::Dir) {
-        Ok(()) => false,
+        Ok(()) => {
+            on_event(RemovalEvent::Removed {
+                name: leaf,
+                mode: leaf_meta.entry_mode(),
+            });
+            false
+        }
         Err(err) if err.raw_os_error() == Some(libc::ENOENT) => false,
         Err(err) if matches!(err.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST)) => true,
         Err(err) if nested => {
@@ -602,6 +747,80 @@ fn recursive_unlinkat_inner(
     })
 }
 
+/// The state one directory level of the recursive walk carries while it
+/// removes its children.
+struct ChildWalk<'a, 'v> {
+    dirfd: BorrowedFd<'a>,
+    leaf: &'a OsStr,
+    visited: &'v mut std::collections::HashSet<(u64, u64)>,
+    ordered: bool,
+    had_errors: bool,
+    failures: Vec<UnlinkFailure>,
+}
+
+impl ChildWalk<'_, '_> {
+    /// Removes one child: recurses into a directory, unlinks anything else
+    /// and reports it if the unlink succeeded.
+    fn remove<F>(&mut self, name: &OsStr, mode: EntryMode, on_event: &mut F) -> io::Result<()>
+    where
+        F: FnMut(RemovalEvent<'_>),
+    {
+        if mode.is_dir() {
+            return self.remove_dir(name, on_event);
+        }
+        if self.unlink(name)? {
+            on_event(RemovalEvent::Removed { name, mode });
+        }
+        Ok(())
+    }
+
+    /// Empties and removes the child directory `name`.
+    fn remove_dir<F>(&mut self, name: &OsStr, on_event: &mut F) -> io::Result<()>
+    where
+        F: FnMut(RemovalEvent<'_>),
+    {
+        let child =
+            recursive_unlinkat_inner(self.dirfd, name, self.visited, true, self.ordered, on_event)?;
+        self.had_errors |= child.had_errors;
+        let leaf = self.leaf;
+        self.failures
+            .extend(child.failures.into_iter().map(|failure| UnlinkFailure {
+                path: Path::new(leaf).join(failure.path),
+                ..failure
+            }));
+        Ok(())
+    }
+
+    /// Unlinks the non-directory child `name`, recording a stepped-over
+    /// failure. Returns whether this call removed it.
+    fn unlink(&mut self, name: &OsStr) -> io::Result<bool> {
+        match unlink_child_entry(self.dirfd, name)? {
+            ChildUnlink::Removed => Ok(true),
+            ChildUnlink::Gone => Ok(false),
+            ChildUnlink::SteppedOver(error) => {
+                self.had_errors = true;
+                self.failures.push(UnlinkFailure {
+                    path: Path::new(self.leaf).join(name),
+                    is_dir: false,
+                    error,
+                });
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// What [`unlink_child_entry`] did with one non-directory child.
+enum ChildUnlink {
+    /// The entry was removed by this call.
+    Removed,
+    /// The entry was already gone, or a classify-vs-act race left it in a
+    /// state this walk does not remove; nothing to report.
+    Gone,
+    /// A genuine child error (`EACCES`) was stepped over.
+    SteppedOver(io::Error),
+}
+
 /// Remove a single non-directory child entry, retrying the TOCTOU
 /// classify-vs-act race once with [`UnlinkFlags::Dir`] when the kernel
 /// reports a swapped-to-directory entry (`EISDIR` on Linux, `EPERM`
@@ -609,18 +828,17 @@ fn recursive_unlinkat_inner(
 /// `delete.c:48-176`; `ENOENT` is treated as idempotent success since
 /// the entry already vanished.
 ///
-/// Returns `Ok(Some(error))` when a genuine child error (`EACCES`) was
-/// stepped over, so the caller can raise [`UnlinkResidue::had_errors`],
-/// record the entry for upstream's `FERROR_XFER` diagnostic and keep deleting
-/// siblings. `Ok(None)` covers a clean unlink, an already-vanished entry, and
-/// the benign classify-vs-act TOCTOU race.
-fn unlink_child_entry(dirfd: BorrowedFd<'_>, name: &OsStr) -> io::Result<Option<io::Error>> {
+/// Returns [`ChildUnlink::SteppedOver`] when a genuine child error
+/// (`EACCES`) was stepped over, so the caller can raise
+/// [`UnlinkResidue::had_errors`], record the entry for upstream's
+/// `FERROR_XFER` diagnostic and keep deleting siblings.
+fn unlink_child_entry(dirfd: BorrowedFd<'_>, name: &OsStr) -> io::Result<ChildUnlink> {
     match unlinkat(dirfd, name, UnlinkFlags::File) {
-        Ok(()) => Ok(None),
+        Ok(()) => Ok(ChildUnlink::Removed),
         Err(err) => match err.raw_os_error() {
-            Some(libc::ENOENT) => Ok(None),
+            Some(libc::ENOENT) => Ok(ChildUnlink::Gone),
             Some(libc::EISDIR | libc::EPERM) => match unlinkat(dirfd, name, UnlinkFlags::Dir) {
-                Ok(()) => Ok(None),
+                Ok(()) => Ok(ChildUnlink::Removed),
                 Err(retry) => match retry.raw_os_error() {
                     Some(libc::ENOENT | libc::ENOTEMPTY) => {
                         tracing::debug!(
@@ -629,12 +847,12 @@ fn unlink_child_entry(dirfd: BorrowedFd<'_>, name: &OsStr) -> io::Result<Option<
                             os_error = retry.raw_os_error(),
                             "recursive_unlinkat: classify-vs-act race left entry unremovable, stepping over"
                         );
-                        Ok(None)
+                        Ok(ChildUnlink::Gone)
                     }
                     _ => Err(retry),
                 },
             },
-            Some(libc::EACCES) => Ok(Some(err)),
+            Some(libc::EACCES) => Ok(ChildUnlink::SteppedOver(err)),
             _ => Err(err),
         },
     }
@@ -725,4 +943,57 @@ fn read_dir_entries(dirfile: File) -> io::Result<Vec<std::ffi::OsString>> {
     }
 
     result.map(|()| names)
+}
+
+#[cfg(test)]
+mod child_unlink_tests {
+    use super::{ChildUnlink, effective_uid, unlink_child_entry};
+    use std::ffi::OsStr;
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The observed walk reports a child only for [`ChildUnlink::Removed`];
+    /// these pin which outcome each unlink result maps to.
+    #[test]
+    fn a_removed_child_is_removed_and_a_missing_one_is_gone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("f"), b"x").expect("write");
+        let handle = std::fs::File::open(dir.path()).expect("open");
+        assert!(matches!(
+            unlink_child_entry(handle.as_fd(), OsStr::new("f")).expect("unlink"),
+            ChildUnlink::Removed
+        ));
+        assert!(!dir.path().join("f").exists());
+        assert!(matches!(
+            unlink_child_entry(handle.as_fd(), OsStr::new("f")).expect("unlink again"),
+            ChildUnlink::Gone
+        ));
+    }
+
+    /// An unlink the kernel refuses with EACCES is stepped over, so it never
+    /// reaches the observer. Root bypasses the directory's mode, so under
+    /// root the same call must remove the file instead.
+    #[test]
+    fn a_refused_unlink_is_stepped_over() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).expect("mkdir");
+        std::fs::write(locked.join("f"), b"x").expect("write");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let handle = std::fs::File::open(&locked).expect("open");
+        let outcome = unlink_child_entry(handle.as_fd(), OsStr::new("f")).expect("unlink");
+        let running_as_root = effective_uid() == 0;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("restore");
+        if running_as_root {
+            assert!(matches!(outcome, ChildUnlink::Removed));
+        } else {
+            assert!(
+                matches!(outcome, ChildUnlink::SteppedOver(ref error) if error.kind() == std::io::ErrorKind::PermissionDenied)
+            );
+            assert!(
+                locked.join("f").exists(),
+                "a refused unlink leaves the file"
+            );
+        }
+    }
 }

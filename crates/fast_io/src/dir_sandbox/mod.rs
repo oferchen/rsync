@@ -81,10 +81,10 @@ pub mod at_syscalls;
 mod tests;
 
 pub use at_syscalls::{
-    AtMetadata, CloneAttempt, CloneFreshTimes, DirEntryView, EntryKind, ReadDirOutcome,
-    UnlinkFailure, UnlinkFlags, UnlinkResidue, confined_clone_file, confined_copy_then_unlink,
-    confined_create_new, confined_link_anonymous, confined_rename,
-    create_dir_all_via_sandbox_or_fallback, create_dir_beneath, fchmodat,
+    AtMetadata, CloneAttempt, CloneFreshTimes, DirEntryView, EntryKind, EntryMode, ReadDirOutcome,
+    RemovalEvent, UnlinkFailure, UnlinkFlags, UnlinkResidue, confined_clone_file,
+    confined_copy_then_unlink, confined_create_new, confined_link_anonymous, confined_rename,
+    create_dir_all_via_sandbox_or_fallback, create_dir_beneath, delete_child_order, fchmodat,
     fchmodat_via_sandbox_or_fallback, fchownat, fchownat_via_sandbox_or_fallback, fstatat_follow,
     fstatat_nofollow, linkat, linkat_via_sandbox_or_fallback, lstat_via_sandbox_or_fallback,
     make_path_beneath, make_path_beneath_cwd, mkdirat, mkdirat_via_sandbox_or_fallback,
@@ -92,7 +92,7 @@ pub use at_syscalls::{
     open_basis_via_sandbox_or_fallback, open_dir_beneath,
     open_inplace_output_via_sandbox_or_fallback, open_write_via_sandbox_or_fallback, openat,
     openat_via_sandbox_or_fallback, read_dir_via_sandbox_or_fallback, readlinkat,
-    readlinkat_via_sandbox_or_fallback, recursive_unlinkat,
+    readlinkat_via_sandbox_or_fallback, recursive_unlinkat, recursive_unlinkat_observed,
     recursive_unlinkat_via_sandbox_or_fallback, renameat, renameat_via_sandbox_or_fallback,
     secure_chmod_at, secure_chmod_at_dirfd, secure_chown_at, secure_chown_at_dirfd,
     secure_utimes_at, secure_utimes_at_dirfd, stat_via_sandbox_or_fallback, symlinkat,

@@ -322,6 +322,14 @@ pub(crate) struct CopyContext<'a> {
     /// `rsyserr(FERROR_XFER, ...)` sets `got_xfer_error` (log.c:337-338)
     /// without aborting the pass.
     delete_io_error: bool,
+    /// Set when the delete pass could not list a destination directory.
+    /// Kept apart from `walk_io_error` so the batch file list's io_error
+    /// word, written before any delete pass runs, is unaffected.
+    ///
+    /// upstream: flist.c:2373-2385 send_directory() - a failed opendir
+    /// sets `io_error |= IOERR_GENERAL`, which stops every later
+    /// delete_in_dir() sweep (generator.c:339-346).
+    delete_listing_io_error: bool,
     /// `true` when the active plan carries more than one source operand.
     /// Gates the cross-source bookkeeping below and, while
     /// [`Self::cross_source_ready`] is false, switches `--delete-during` to a

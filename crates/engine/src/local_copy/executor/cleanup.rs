@@ -22,11 +22,18 @@ use std::sync::Arc;
 /// the matching runs.
 const PARALLEL_DELETION_MATCH_THRESHOLD: usize = 64;
 
+use super::is_device;
 use crate::delete::{
     DeleteContext, DeleteEntry, DeleteEntryKind, DeleteFs, DeletePlan, DeletePlanMap,
     EMITTER_PARTIAL_EXIT_CODE, RealDeleteFs,
 };
+use crate::local_copy::plan::DeletedKind;
 use crate::local_copy::{CopyContext, LocalCopyAction, LocalCopyError, LocalCopyRecord};
+
+/// The confinement every wholesale directory removal resolves under: a
+/// peer-named destination entry, as the emitter's own removals use.
+#[cfg(unix)]
+const DELETE_REMOVAL: fast_io::ConfinedFallback = fast_io::ConfinedFallback::confined();
 
 /// Normalizes a filename for cross-platform comparison.
 ///
@@ -266,14 +273,16 @@ where
     // in `delete_extraneous_entries_via_emitter`; this guard covers the deferred
     // `--delete-delay` plan, whose decided extras are consumed here rather than
     // rescanned.
-    // A filter that keeps something inside an extraneous directory routes the
-    // same way: each child meets the filters on its own and a protected one
-    // keeps the directory (delete.c:91-183 delete_dir_contents, through the
-    // is_excluded() check in get_dirlist()), where the emitter's
-    // `remove_dir_all` would take it too.
+    // A filter that keeps something inside an extraneous directory, or a
+    // directory inside it that cannot be listed, routes the same way: each
+    // child meets the filters on its own, and a protected child or an
+    // unlistable directory keeps its parents (delete.c:91-183
+    // delete_dir_contents, through the is_excluded() check in get_dirlist()
+    // and get_dirlist()'s failure at delete.c:109), where the emitter's
+    // `remove_dir_all` would take or misreport them.
     if context.one_file_system_enabled()
         || context.options().backup_enabled()
-        || plan_keeps_a_descendant(context, destination, relative, &plan)
+        || plan_needs_leaf_walk(context, destination, relative, &plan)?
     {
         let boundary_dev = delete_boundary_device(context);
         let mut skipped = 0u64;
@@ -295,6 +304,30 @@ where
         }
         return Ok(());
     }
+
+    if context.mode().is_dry_run() {
+        return record_plan_without_removal(context, destination, relative, &plan);
+    }
+
+    // upstream: delete.c:241-243 - delete_item() logs and counts a victim
+    // only once its own unlink or rmdir succeeded. The extraneous directories
+    // are emptied here, each entry reported as its removal succeeds, so no
+    // record of the subtree is held; the remaining extras go to the emitter.
+    // Directories sort ahead of files in the plan (cmp_child_delete_order,
+    // reversed), so the lines keep upstream's order.
+    let plan = remove_extraneous_directories(context, destination, relative, plan);
+    if plan.extras.is_empty() {
+        return Ok(());
+    }
+    let file_types: Vec<Option<fs::FileType>> = plan
+        .extras
+        .iter()
+        .map(|entry| {
+            fs::symlink_metadata(destination.join(entry.name.as_os_str()))
+                .ok()
+                .map(|metadata| metadata.file_type())
+        })
+        .collect();
 
     // Build a single-directory DeleteContext, observe the segment so the cursor
     // yields the directory, publish the plan directly into the context's map,
@@ -319,45 +352,65 @@ where
     // multi-segment delete flow.
     ctx.observe_directory(destination.to_path_buf(), &[]);
 
-    // Run side-effects (records, summary, backup) BEFORE dispatch so the
-    // dry-run path is observably identical to a live unlink. Then
-    // (unless dry-run) hand the plan to the emitter for the actual
-    // syscalls.
-    apply_delete_side_effects(context, destination, relative, &plan)?;
-
-    if !context.mode().is_dry_run() {
-        let outcome = ctx.emit_one(fs).map_err(|error| {
-            LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
-        })?;
-        // The emitter never aborts on a per-entry errno; a swallowed
-        // unlink/rmdir error surfaces as exit code 23 in the outcome. Fold
-        // it into the copy context so the run finishes RERR_PARTIAL while the
-        // pass keeps deleting the rest of the tree (upstream delete.c:141-273
-        // FERROR_XFER + `io_error |= IOERR_GENERAL`).
-        if outcome.exit_code == EMITTER_PARTIAL_EXIT_CODE {
-            context.record_delete_io_error();
+    let outcome = ctx.emit_one(fs).map_err(|error| {
+        LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
+    })?;
+    // The emitter never aborts on a per-entry errno; a swallowed
+    // unlink/rmdir error surfaces as exit code 23 in the outcome. Fold
+    // it into the copy context so the run finishes RERR_PARTIAL while the
+    // pass keeps deleting the rest of the tree (upstream delete.c:141-273
+    // FERROR_XFER + `io_error |= IOERR_GENERAL`).
+    if outcome.exit_code == EMITTER_PARTIAL_EXIT_CODE {
+        context.record_delete_io_error();
+    }
+    for failure in &outcome.failures {
+        let name = transfer_name(destination, relative, &failure.path);
+        report_delete_failure(failure.is_dir, &name, &failure.error);
+    }
+    for (entry, file_type) in plan.extras.iter().zip(file_types) {
+        let Some(file_type) = file_type else { continue };
+        let path = destination.join(entry.name.as_os_str());
+        let stayed = outcome.failures.iter().any(|failure| failure.path == path)
+            || outcome.not_empty.contains(&path);
+        if stayed {
+            continue;
         }
-        for failure in &outcome.failures {
-            let name = transfer_name(destination, relative, &failure.path);
-            report_delete_failure(failure.is_dir, &name, &failure.error);
-        }
-        for directory in &outcome.not_empty {
-            // upstream: delete.c:178-180 / delete.c:260-262 - FINFO, shown at
-            // the default verbosity; NONREG is oc's info category present at
-            // verbose level 0.
-            info_log!(
-                Nonreg,
-                1,
-                "cannot delete non-empty directory: {}",
-                transfer_name(destination, relative, directory)
-                    .display()
-                    .to_string()
-                    .replace('\\', "/")
-            );
-        }
+        let entry_relative = match relative {
+            Some(base) => base.join(entry.name.as_os_str()),
+            None => PathBuf::from(entry.name.as_os_str()),
+        };
+        record_removed_entry(
+            context,
+            entry_relative,
+            DeletedKind::new(
+                file_type.is_dir(),
+                file_type.is_symlink(),
+                file_type.is_file(),
+                is_device(file_type),
+            ),
+        );
+    }
+    for directory in &outcome.not_empty {
+        report_not_empty(destination, relative, directory);
     }
 
     Ok(())
+}
+
+/// Prints upstream's notice for a directory that kept entries.
+///
+/// upstream: delete.c:178-180 / delete.c:260-262 - FINFO, shown at the default
+/// verbosity; NONREG is oc's info category present at verbose level 0.
+fn report_not_empty(destination: &Path, relative: Option<&Path>, directory: &Path) {
+    info_log!(
+        Nonreg,
+        1,
+        "cannot delete non-empty directory: {}",
+        transfer_name(destination, relative, directory)
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
 }
 
 /// `--delete-delay` decision hook: computes the delete plan for `destination`
@@ -607,48 +660,6 @@ fn remove_entry_capped(
     }
     delete_leaf(context, path, entry_relative, file_type)
 }
-/// Whether a filter keeps an entry inside one of `plan`'s extraneous
-/// directories. Only then must they be emptied one checked child at a time;
-/// otherwise the wholesale removal deletes exactly what upstream would.
-fn plan_keeps_a_descendant(
-    context: &CopyContext,
-    destination: &Path,
-    relative: Option<&Path>,
-    plan: &DeletePlan,
-) -> bool {
-    if !context.deletion_filters_active() {
-        return false;
-    }
-    plan.extras
-        .iter()
-        .filter(|entry| matches!(entry.kind, DeleteEntryKind::Dir))
-        .any(|entry| {
-            let name = Path::new(&entry.name);
-            let entry_relative =
-                relative.map_or_else(|| name.to_path_buf(), |base| base.join(name));
-            subtree_keeps_an_entry(context, &destination.join(name), &entry_relative)
-        })
-}
-
-/// Whether a filter keeps any entry below `path`, named `relative` for
-/// filter matching.
-fn subtree_keeps_an_entry(context: &CopyContext, path: &Path, relative: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(path) else {
-        return false;
-    };
-    // upstream: delete.c:105 - the directory's own merge files judge its
-    // children (push_local_filters).
-    let Ok(_merge_rules) = context.enter_destination_for_deletion(path, Some(relative)) else {
-        return true;
-    };
-    entries.flatten().any(|entry| {
-        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        let child = relative.join(entry.file_name());
-        !context.allows_deletion(&child, is_dir)
-            || (is_dir && subtree_keeps_an_entry(context, &entry.path(), &child))
-    })
-}
-
 /// Reports a removal the capped delete pass could not make and records it
 /// for the exit code; the pass keeps deleting siblings and the transfer goes
 /// on (upstream: delete.c:264-267, `DR_FAILURE` never aborts the pass).
@@ -669,6 +680,23 @@ fn transfer_name(destination: &Path, relative: Option<&Path>, path: &Path) -> Pa
     let name = path.strip_prefix(destination).unwrap_or(path);
     relative.map_or_else(|| name.to_path_buf(), |base| base.join(name))
 }
+/// Reports a destination directory the delete pass could not list and
+/// records the general I/O error that stops every later sweep.
+///
+/// upstream: flist.c:2384-2385 - `io_error |= IOERR_GENERAL;
+/// rsyserr(FERROR_XFER, errno, "opendir %s failed", full_fname(fbuf))`,
+/// from the generator. `full_fname()` names the directory by its absolute
+/// path.
+fn report_listing_failure(context: &mut CopyContext, path: &Path, error: &io::Error) {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    eprintln!(
+        "rsync: [generator] opendir \"{}\" failed: {}",
+        full.display().to_string().replace('\\', "/"),
+        crate::local_copy::upstream_io_error(error),
+    );
+    context.record_delete_listing_io_error();
+}
+
 /// Prints upstream's diagnostic for an entry the delete pass could not remove.
 ///
 /// upstream: delete.c:264-266 - `rsyserr(FERROR_XFER, errno, "delete_file:
@@ -714,13 +742,9 @@ fn remove_children_capped(
             }
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(LocalCopyError::io(
-                "read extraneous directory",
-                path.to_path_buf(),
-                error,
-            ));
-        }
+        // upstream: delete.c:109 - the doomed directory's get_dirlist() is
+        // empty, so its rmdir below meets ENOTEMPTY.
+        Err(error) => report_listing_failure(context, path, &error),
     }
     // upstream: delete.c:105 - push_local_filters() loads this directory's
     // own merge files before its children are judged; the guard pops them.
@@ -819,9 +843,9 @@ fn cap_reached(context: &CopyContext) -> bool {
 /// summary counter) and issues the actual removal for one leaf. Increments the
 /// global deletion count via `record_deletion` so the cap sees the update.
 ///
-/// Kept in lockstep with [`apply_delete_side_effects`] for a single entry; the
+/// Kept in lockstep with [`record_removed_entry`] for a single entry; the
 /// recursion in [`remove_entry_capped`] supplies the per-leaf walk that
-/// [`record_directory_subtree`] provides on the uncapped path.
+/// fast_io's observed remover provides on the uncapped path.
 ///
 /// Returns `false` when the removal failed: the failure is reported and the
 /// pass goes on, so the caller leaves the parent in place.
@@ -972,11 +996,10 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
         Ok(iter) => iter,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            return Err(LocalCopyError::io(
-                "read destination directory",
-                destination.to_path_buf(),
-                error,
-            ));
+            // upstream: generator.c:364 - get_dirlist() of the swept
+            // directory comes back empty, so this sweep deletes nothing.
+            report_listing_failure(context, destination, &error);
+            return Ok(None);
         }
     };
 
@@ -1140,15 +1163,104 @@ fn classify_kind(file_type: fs::FileType) -> DeleteEntryKind {
     DeleteEntryKind::File
 }
 
-/// Runs the per-entry side effects (backup, summary counter, itemize
-/// log, [`LocalCopyRecord`]) for every entry in `plan`. Runs BEFORE the
-/// emitter dispatches so dry-run output and event ordering match upstream
-/// rsync byte-for-byte.
+/// Reports whether `plan` must be emptied one child at a time instead of
+/// wholesale: a filter keeps an entry inside an extraneous directory, or a
+/// directory inside one cannot be listed. Nothing is recorded; the walk only
+/// decides the route.
 ///
-/// Directories recurse into their contents so per-entry counters match
-/// upstream's `delete_in_dir` walk (one count per leaf, mirroring
-/// `target/interop/upstream-src/rsync-3.5.2/generator.c:320-395`).
-fn apply_delete_side_effects(
+/// upstream: delete.c:91-183 delete_dir_contents() recurses entry by entry.
+/// A child kept by a filter (the is_excluded() check in get_dirlist()) or a
+/// directory whose get_dirlist() fails (delete.c:109) leaves its parents
+/// non-empty, which the wholesale removal would not report.
+fn plan_needs_leaf_walk(
+    context: &mut CopyContext,
+    destination: &Path,
+    relative: Option<&Path>,
+    plan: &DeletePlan,
+) -> Result<bool, LocalCopyError> {
+    let check_filters = context.deletion_filters_active();
+    for entry in &plan.extras {
+        if !matches!(entry.kind, DeleteEntryKind::Dir) {
+            continue;
+        }
+        let name_path = PathBuf::from(entry.name.as_os_str());
+        let mut path = destination.join(&name_path);
+        let mut entry_relative = match relative {
+            Some(base) => base.join(&name_path),
+            None => name_path,
+        };
+        if !subtree_removable_wholesale(context, &mut path, &mut entry_relative, check_filters)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Returns `false` when the subtree at `path_buf` cannot be removed
+/// wholesale: a directory in it cannot be listed, or a filter keeps an entry
+/// in it.
+fn subtree_removable_wholesale(
+    context: &mut CopyContext,
+    path_buf: &mut PathBuf,
+    relative_buf: &mut PathBuf,
+    check_filters: bool,
+) -> Result<bool, LocalCopyError> {
+    let read_dir = match fs::read_dir(path_buf.as_path()) {
+        Ok(iter) => iter,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(_) => return Ok(false),
+    };
+    // upstream: delete.c:105 - the directory's own merge files judge its
+    // children (push_local_filters).
+    let _merge_rules = if check_filters {
+        match context.enter_destination_for_deletion(path_buf, Some(relative_buf)) {
+            Ok(guard) => Some(guard),
+            Err(_) => return Ok(false),
+        }
+    } else {
+        None
+    };
+    for entry in read_dir {
+        context.enforce_timeout()?;
+        let entry = entry.map_err(|error| {
+            LocalCopyError::io("read extraneous directory entry", path_buf.as_path(), error)
+        })?;
+        let is_dir = entry.file_type().is_ok_and(|file_type| file_type.is_dir());
+        let name = entry.file_name();
+        path_buf.push(&name);
+        relative_buf.push(&name);
+        let removable = (!check_filters || context.allows_deletion(relative_buf, is_dir))
+            && (!is_dir
+                || subtree_removable_wholesale(context, path_buf, relative_buf, check_filters)?);
+        relative_buf.pop();
+        path_buf.pop();
+        if !removable {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Logs and counts one entry whose removal succeeded.
+fn record_removed_entry(context: &mut CopyContext, relative: PathBuf, kind: DeletedKind) {
+    context.summary_mut().record_deleted_kind(kind);
+    context.record(
+        LocalCopyRecord::new(
+            relative,
+            LocalCopyAction::EntryDeleted,
+            0,
+            None,
+            Duration::default(),
+            None,
+        )
+        .with_directory(kind == DeletedKind::Dir),
+    );
+    context.register_progress();
+}
+
+/// Records `plan`'s extras and their subtrees as deleted without removing
+/// anything: the dry-run view of the wholesale path.
+fn record_plan_without_removal(
     context: &mut CopyContext,
     destination: &Path,
     relative: Option<&Path>,
@@ -1156,50 +1268,24 @@ fn apply_delete_side_effects(
 ) -> Result<(), LocalCopyError> {
     for entry in &plan.extras {
         let name_path = PathBuf::from(entry.name.as_os_str());
-        let path = destination.join(&name_path);
-        let entry_relative = match relative {
+        let mut path = destination.join(&name_path);
+        let mut entry_relative = match relative {
             Some(base) => base.join(&name_path),
-            None => name_path.clone(),
+            None => name_path,
         };
-        let is_dir = matches!(entry.kind, DeleteEntryKind::Dir);
-
         let file_type = match fs::symlink_metadata(&path) {
             Ok(metadata) => metadata.file_type(),
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(LocalCopyError::io(
                     "inspect extraneous destination entry",
-                    path.clone(),
+                    path,
                     error,
                 ));
             }
         };
-
-        if is_dir {
-            // Reusable buffers for recursive subtree traversal - avoids
-            // per-entry Path::join allocations inside the recursion.
-            let mut subtree_path = path.clone();
-            let mut subtree_relative = entry_relative.clone();
-            record_directory_subtree(context, &mut subtree_path, &mut subtree_relative)?;
-        }
-
-        // upstream: delete.c:228 - back up an extraneous file before deletion
-        // only when `backup_dir || !is_backup_file(fbuf)`. A name that already
-        // ends in the backup suffix is unlinked directly (no re-backup to
-        // `<name><suffix><suffix>`); the emitter below performs that unlink.
-        if !context.mode().is_dry_run()
-            && context
-                .options()
-                .should_backup_before_delete(entry.name.as_os_str())
-        {
-            // upstream: delete.c:230 - prefer_rename=True; the item is
-            // unlinked outright right after, so skip the hard-link tier.
-            context.backup_existing_entry(
-                &path,
-                Some(entry_relative.as_path()),
-                file_type,
-                true,
-            )?;
+        if file_type.is_dir() {
+            record_directory_subtree(context, &mut path, &mut entry_relative)?;
         }
         context.summary_mut().record_deletion(file_type);
         context.record(
@@ -1211,11 +1297,251 @@ fn apply_delete_side_effects(
                 Duration::default(),
                 None,
             )
-            .with_directory(is_dir),
+            .with_directory(file_type.is_dir()),
         );
         context.register_progress();
     }
     Ok(())
+}
+
+/// Removes the extraneous directories of `plan`, reporting each entry as its
+/// own removal succeeds, and returns the plan's remaining extras.
+///
+/// The walk is fast_io's dirfd-anchored remover, in upstream's delete order;
+/// it holds one listing per directory level. It is anchored on the
+/// destination opened once as a [`fast_io::DirSandbox`], as the emitter's
+/// removals are; if that open fails, each directory resolves through the
+/// confined path walk instead, the emitter's own fallback. Failures inside the
+/// subtree are reported with upstream's `delete_file` line and count toward
+/// exit 23.
+#[cfg(unix)]
+fn remove_extraneous_directories(
+    context: &mut CopyContext,
+    destination: &Path,
+    relative: Option<&Path>,
+    mut plan: DeletePlan,
+) -> DeletePlan {
+    let base = relative.map(Path::to_path_buf).unwrap_or_default();
+    let mut anchor = None;
+    plan.extras.retain(|entry| {
+        if !matches!(entry.kind, DeleteEntryKind::Dir) {
+            return true;
+        }
+        let anchor = anchor.get_or_insert_with(|| fast_io::DirSandbox::open_root(destination).ok());
+        let path = destination.join(entry.name.as_os_str());
+        let mut display = base.clone();
+        let on_event = |event: fast_io::RemovalEvent<'_>| match event {
+            fast_io::RemovalEvent::Enter(name) => display.push(name),
+            fast_io::RemovalEvent::Leave => {
+                display.pop();
+            }
+            fast_io::RemovalEvent::Removed { name, mode } => {
+                display.push(name);
+                record_removed_entry(
+                    context,
+                    display.clone(),
+                    DeletedKind::new(
+                        mode.is_dir(),
+                        mode.is_symlink(),
+                        mode.is_file(),
+                        mode.is_device(),
+                    ),
+                );
+                display.pop();
+            }
+        };
+        let result = match anchor {
+            Some(sandbox) => fast_io::recursive_unlinkat_observed(
+                sandbox.root_dirfd(),
+                entry.name.as_os_str(),
+                on_event,
+            ),
+            None => DELETE_REMOVAL.remove_dir_all_observed(&path, on_event),
+        };
+        finish_directory_removal(context, destination, relative, &path, result);
+        false
+    });
+    plan
+}
+
+/// Portable form of the directory removal above: a post-order walk in
+/// upstream's delete order that reports each entry once it is gone.
+#[cfg(not(unix))]
+fn remove_extraneous_directories(
+    context: &mut CopyContext,
+    destination: &Path,
+    relative: Option<&Path>,
+    mut plan: DeletePlan,
+) -> DeletePlan {
+    plan.extras.retain(|entry| {
+        if !matches!(entry.kind, DeleteEntryKind::Dir) {
+            return true;
+        }
+        let mut path = destination.join(entry.name.as_os_str());
+        let mut display = match relative {
+            Some(base) => base.join(entry.name.as_os_str()),
+            None => PathBuf::from(entry.name.as_os_str()),
+        };
+        let mut residue = PortableResidue::default();
+        remove_tree_reporting(context, &mut path, &mut display, &mut residue);
+        if residue.removed_root {
+            record_removed_entry(context, display, DeletedKind::Dir);
+        }
+        for (failed, is_dir, error) in &residue.failures {
+            let name = transfer_name(destination, relative, failed);
+            report_delete_failure(*is_dir, &name, error);
+        }
+        if !residue.failures.is_empty() {
+            context.record_delete_io_error();
+        }
+        if residue.not_empty {
+            report_not_empty(destination, relative, &path);
+        }
+        false
+    });
+    plan
+}
+
+/// What the portable walk left behind.
+#[cfg(not(unix))]
+#[derive(Default)]
+struct PortableResidue {
+    removed_root: bool,
+    not_empty: bool,
+    failures: Vec<(PathBuf, bool, io::Error)>,
+}
+
+/// Empties and removes the directory at `path`, reporting each child as it
+/// goes; the directory itself is left for the caller to report.
+#[cfg(not(unix))]
+fn remove_tree_reporting(
+    context: &mut CopyContext,
+    path: &mut PathBuf,
+    display: &mut PathBuf,
+    residue: &mut PortableResidue,
+) {
+    let read_dir = match fs::read_dir(path.as_path()) {
+        Ok(iter) => iter,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => {
+            residue.failures.push((path.clone(), true, error));
+            return;
+        }
+    };
+    let mut children: Vec<(OsString, fs::FileType)> = read_dir
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            entry
+                .file_type()
+                .ok()
+                .map(|file_type| (entry.file_name(), file_type))
+        })
+        .collect();
+    children.sort_unstable_by(|a, b| {
+        cmp_child_delete_order((&a.0, a.1.is_dir()), (&b.0, b.1.is_dir()))
+    });
+    for (name, file_type) in children.iter().rev() {
+        path.push(name);
+        display.push(name);
+        let removed = if file_type.is_dir() {
+            let mut child = PortableResidue::default();
+            remove_tree_reporting(context, path, display, &mut child);
+            residue.failures.append(&mut child.failures);
+            child.removed_root
+        } else {
+            match fs::remove_file(path.as_path()) {
+                Ok(()) => true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                Err(error) => {
+                    residue.failures.push((path.clone(), false, error));
+                    false
+                }
+            }
+        };
+        if removed {
+            record_removed_entry(
+                context,
+                display.clone(),
+                DeletedKind::new(
+                    file_type.is_dir(),
+                    file_type.is_symlink(),
+                    file_type.is_file(),
+                    is_device(*file_type),
+                ),
+            );
+        }
+        display.pop();
+        path.pop();
+    }
+    match fs::remove_dir(path.as_path()) {
+        Ok(()) => residue.removed_root = true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => residue.not_empty = true,
+        Err(error) => residue.failures.push((path.clone(), true, error)),
+    }
+}
+
+/// Reports the outcome of one extraneous directory's removal: stepped-over
+/// failures with upstream's `delete_file` line (exit 23), a directory that
+/// kept entries with the non-empty notice, and a failure of the walk itself.
+#[cfg(unix)]
+fn finish_directory_removal(
+    context: &mut CopyContext,
+    destination: &Path,
+    relative: Option<&Path>,
+    path: &Path,
+    result: io::Result<fast_io::UnlinkResidue>,
+) {
+    let parent = path.parent().unwrap_or(destination);
+    match result {
+        Ok(residue) => {
+            for failure in &residue.failures {
+                let name = transfer_name(destination, relative, &parent.join(&failure.path));
+                report_delete_failure(failure.is_dir, &name, &failure.error);
+            }
+            if residue.had_errors {
+                context.record_delete_io_error();
+            }
+            if residue.not_empty {
+                report_not_empty(destination, relative, path);
+            }
+        }
+        Err(error) => {
+            let name = transfer_name(destination, relative, path);
+            report_delete_failure(true, &name, &error);
+            context.record_delete_io_error();
+        }
+    }
+}
+
+/// Reads a doomed directory's children with their types, in the order
+/// upstream `delete_in_dir` walks a directory (reverse of `get_dirlist`'s
+/// sorted order), so the `*deleting` lines match upstream byte-for-byte.
+fn sorted_delete_children(
+    context: &mut CopyContext,
+    path_buf: &Path,
+    read_dir: fs::ReadDir,
+) -> Result<Vec<(OsString, fs::FileType)>, LocalCopyError> {
+    let mut children: Vec<(OsString, fs::FileType)> = Vec::new();
+    for entry in read_dir {
+        context.enforce_timeout()?;
+        let entry = entry.map_err(|error| {
+            LocalCopyError::io("read extraneous directory entry", path_buf, error)
+        })?;
+        let file_type = entry.file_type().map_err(|error| {
+            LocalCopyError::io(
+                "inspect extraneous directory entry",
+                path_buf.join(entry.file_name()),
+                error,
+            )
+        })?;
+        children.push((entry.file_name(), file_type));
+    }
+    children.sort_unstable_by(|a, b| {
+        cmp_child_delete_order((&a.0, a.1.is_dir()), (&b.0, b.1.is_dir()))
+    });
+    children.reverse();
+    Ok(children)
 }
 
 /// Recurses through `dir_path`'s contents, emitting per-leaf records and
@@ -1233,37 +1559,14 @@ pub(crate) fn record_directory_subtree(
     let read_dir = match fs::read_dir(path_buf.as_path()) {
         Ok(iter) => iter,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // upstream: delete.c:109 - an unlistable doomed directory records
+        // no children; its removal then fails with ENOTEMPTY.
         Err(error) => {
-            return Err(LocalCopyError::io(
-                "read extraneous directory",
-                path_buf.clone(),
-                error,
-            ));
+            report_listing_failure(context, path_buf, &error);
+            return Ok(());
         }
     };
-    // Collect the children with their type, then order them the way upstream
-    // `delete_in_dir` walks a directory (reverse of `get_dirlist`'s sorted
-    // order), so the emitted `*deleting` lines match upstream byte-for-byte.
-    let mut children: Vec<(OsString, fs::FileType)> = Vec::new();
-    for entry in read_dir {
-        context.enforce_timeout()?;
-        let entry = entry.map_err(|error| {
-            LocalCopyError::io("read extraneous directory entry", path_buf.as_path(), error)
-        })?;
-        let file_type = entry.file_type().map_err(|error| {
-            LocalCopyError::io(
-                "inspect extraneous directory entry",
-                path_buf.join(entry.file_name()),
-                error,
-            )
-        })?;
-        children.push((entry.file_name(), file_type));
-    }
-    children.sort_unstable_by(|a, b| {
-        cmp_child_delete_order((&a.0, a.1.is_dir()), (&b.0, b.1.is_dir()))
-    });
-    children.reverse();
-
+    let children = sorted_delete_children(context, path_buf, read_dir)?;
     for (name, file_type) in children {
         path_buf.push(&name);
         relative_buf.push(&name);

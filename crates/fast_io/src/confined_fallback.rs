@@ -257,6 +257,41 @@ impl ConfinedFallback {
         }
     }
 
+    /// [`Self::remove_dir_all_at`] that reports each removal to `on_event`,
+    /// in rsync's delete order, through [`crate::recursive_unlinkat_observed`].
+    ///
+    /// Both arms use the dirfd walk, so the events are the same either way;
+    /// arm 1 anchors it on the path's parent, opened without the walk.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::remove_dir_all_at`].
+    pub fn remove_dir_all_observed<F>(&self, path: &Path, on_event: F) -> io::Result<UnlinkResidue>
+    where
+        F: FnMut(crate::RemovalEvent<'_>),
+    {
+        match self.resolve(path)? {
+            Resolved::Unconfined => {
+                let leaf = path
+                    .file_name()
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+                match path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
+                    Some(parent) => {
+                        let parent = File::open(parent)?;
+                        crate::recursive_unlinkat_observed(parent.as_fd(), leaf, on_event)
+                    }
+                    None => crate::recursive_unlinkat_observed(rustix::fs::CWD, leaf, on_event),
+                }
+            }
+            Resolved::Confined { parent, leaf } => {
+                crate::recursive_unlinkat_observed(parent.as_fd(), leaf.as_os_str(), on_event)
+            }
+        }
+    }
+
     /// Rename `old_path` to `new_path`.
     ///
     /// Each endpoint is resolved independently, mirroring upstream: an absolute

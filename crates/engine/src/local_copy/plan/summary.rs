@@ -989,25 +989,70 @@ impl LocalCopySummary {
     /// counters (main.c write_del_stats) so `Number of deleted files` renders
     /// the `(reg: .., dir: ..)` breakdown via `output_itemized_counts`.
     pub(in crate::local_copy) fn record_deletion(&mut self, file_type: std::fs::FileType) {
+        // Block/char devices vs FIFOs/sockets: upstream splits these into
+        // `dev` and `special` (main.c write_del_stats). Reuse the shared
+        // platform-specific classifier used elsewhere in the executor.
+        self.record_deleted_kind(DeletedKind::new(
+            file_type.is_dir(),
+            file_type.is_symlink(),
+            file_type.is_file(),
+            super::super::is_device(file_type),
+        ));
+    }
+
+    pub(in crate::local_copy) const fn record_deleted_kind(&mut self, kind: DeletedKind) {
         self.items_deleted = self.items_deleted.saturating_add(1);
-        if file_type.is_dir() {
-            self.deleted_dirs = self.deleted_dirs.saturating_add(1);
-        } else if file_type.is_symlink() {
-            self.deleted_symlinks = self.deleted_symlinks.saturating_add(1);
-        } else if !file_type.is_file() {
-            // Block/char devices vs FIFOs/sockets: upstream splits these into
-            // `dev` and `special` (main.c write_del_stats). Reuse the shared
-            // platform-specific classifier used elsewhere in the executor.
-            if super::super::is_device(file_type) {
-                self.deleted_devices = self.deleted_devices.saturating_add(1);
-            } else {
+        match kind {
+            DeletedKind::Dir => self.deleted_dirs = self.deleted_dirs.saturating_add(1),
+            DeletedKind::Symlink => {
+                self.deleted_symlinks = self.deleted_symlinks.saturating_add(1);
+            }
+            DeletedKind::Device => self.deleted_devices = self.deleted_devices.saturating_add(1),
+            DeletedKind::Special => {
                 self.deleted_specials = self.deleted_specials.saturating_add(1);
             }
+            DeletedKind::File => {}
         }
     }
 
     pub(in crate::local_copy) const fn record_source_removed(&mut self) {
         self.sources_removed = self.sources_removed.saturating_add(1);
+    }
+}
+
+/// The counter a deleted entry falls under in the `--stats` deletion line.
+///
+/// upstream: main.c write_del_stats() - files, dirs, symlinks, devices,
+/// specials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::local_copy) enum DeletedKind {
+    File,
+    Dir,
+    Symlink,
+    Device,
+    Special,
+}
+
+impl DeletedKind {
+    /// Classifies an entry from its type bits; a non-regular, non-directory,
+    /// non-symlink entry is a device or a special.
+    pub(in crate::local_copy) const fn new(
+        is_dir: bool,
+        is_symlink: bool,
+        is_file: bool,
+        is_device: bool,
+    ) -> Self {
+        if is_dir {
+            Self::Dir
+        } else if is_symlink {
+            Self::Symlink
+        } else if is_file {
+            Self::File
+        } else if is_device {
+            Self::Device
+        } else {
+            Self::Special
+        }
     }
 }
 

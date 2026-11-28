@@ -632,7 +632,7 @@ pub struct ReceiverContext {
     ///
     /// upstream: generator.c:339-346 - `delete_in_dir()` returns early (printing
     /// once) whenever `io_error & IOERR_GENERAL && !ignore_errors`.
-    pub(in crate::receiver) io_error_delete_warning_emitted: bool,
+    pub(in crate::receiver) io_error_delete_warning_emitted: std::cell::Cell<bool>,
     /// Deletions `--max-delete` refused anywhere in the run - every delete sweep
     /// and every directory emptied to make room - reported once at the end of
     /// the generator by `finish_delete_limit`.
@@ -846,7 +846,7 @@ impl ReceiverContext {
             got_xfer_error: std::cell::Cell::new(false),
             delayed_delete_victims: Vec::new(),
             delayed_capped_deletions: std::cell::RefCell::new(Vec::new()),
-            io_error_delete_warning_emitted: false,
+            io_error_delete_warning_emitted: std::cell::Cell::new(false),
             skipped_deletes: std::cell::Cell::new(0),
             // upstream: read_batch defaults off; the network path never sets it.
             local_replay: false,

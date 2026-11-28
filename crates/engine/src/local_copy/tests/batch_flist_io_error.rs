@@ -60,3 +60,13 @@ fn batch_flist_io_error_is_zero_under_ignore_errors() {
     // upstream: flist.c:3077 - `write_int(f, ignore_errors ? 0 : io_error)`.
     assert_eq!(context.batch_flist_io_error(), 0);
 }
+
+#[test]
+fn batch_flist_io_error_leaves_out_a_failed_delete_listing() {
+    let temp = create_tempdir();
+    let mut context = batch_recording_context(temp.path(), LocalCopyOptions::new());
+    // upstream: a delete sweep's failed opendir (generator.c:364 ->
+    // flist.c:2384) sets the generator's io_error, never the sender's.
+    context.record_delete_listing_io_error();
+    assert_eq!(context.batch_flist_io_error(), 0);
+}

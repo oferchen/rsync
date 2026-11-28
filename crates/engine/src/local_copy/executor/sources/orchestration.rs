@@ -991,6 +991,7 @@ fn completed_run_exit_error(
         || context.make_way_error_occurred()
         || context.create_error_occurred()
         || context.source_read_error_occurred()
+        || context.delete_listing_io_error_occurred()
         || context.io_error_requires_partial_exit();
     match first_io_error {
         Some(error) if !error.is_vanished_error() && error.is_reported() => {

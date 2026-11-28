@@ -733,17 +733,7 @@ impl ReceiverContext {
         if io_error & IOERR_GENERAL == 0 || self.config.deletion.ignore_errors {
             return false;
         }
-        if !self.io_error_delete_warning_emitted {
-            self.io_error_delete_warning_emitted = true;
-            // upstream: log.c:rwrite() - a server frames the FINFO notice
-            // as MSG_INFO for the client; only a client prints it locally.
-            // A level-0 event: no `--info` setting hides it, only `--quiet`.
-            if self.config.connection.client_mode {
-                info_log!(Misc, 0, "IO error encountered -- skipping file deletion");
-            } else {
-                let _ = writer.send_msg_info(b"IO error encountered -- skipping file deletion\n");
-            }
-        }
+        self.emit_io_error_skip_notice(writer);
         true
     }
 

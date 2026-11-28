@@ -54,7 +54,7 @@ pub use create::{
 };
 pub(crate) use create::{fake_super_placeholder_at, mknodat_with_retry};
 pub use lstat::{lstat_via_sandbox_or_fallback, stat_via_sandbox_or_fallback};
-pub use metadata::{AtMetadata, fstatat_follow, fstatat_nofollow};
+pub use metadata::{AtMetadata, EntryMode, fstatat_follow, fstatat_nofollow};
 pub(crate) use metadata_ops::utimensat_path;
 pub use metadata_ops::{
     fchmodat, fchmodat_via_sandbox_or_fallback, fchownat, fchownat_via_sandbox_or_fallback,
@@ -73,9 +73,9 @@ pub use rename::{
     confined_copy_then_unlink, confined_rename, renameat, renameat_via_sandbox_or_fallback,
 };
 pub use unlink::{
-    UnlinkFailure, UnlinkFlags, UnlinkResidue, recursive_unlinkat,
-    recursive_unlinkat_via_sandbox_or_fallback, unlink_path, unlink_via_sandbox_or_fallback,
-    unlinkat,
+    RemovalEvent, UnlinkFailure, UnlinkFlags, UnlinkResidue, delete_child_order,
+    recursive_unlinkat, recursive_unlinkat_observed, recursive_unlinkat_via_sandbox_or_fallback,
+    unlink_path, unlink_via_sandbox_or_fallback, unlinkat,
 };
 
 // Bring the leaf types the `#[cfg(test)]` module references via

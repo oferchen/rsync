@@ -24,6 +24,7 @@ pub use plan_impl::LocalCopyPlan;
 pub use progress::LocalCopyProgress;
 pub use record::{LocalCopyRecord, LocalCopyRecordHandler};
 pub use report::LocalCopyReport;
+pub(in crate::local_copy) use summary::DeletedKind;
 pub use summary::{CopyMethodKind, FileTypeTotals, LocalCopySummary};
 
 #[cfg(test)]

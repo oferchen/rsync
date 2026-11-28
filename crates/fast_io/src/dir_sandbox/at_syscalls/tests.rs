@@ -2891,3 +2891,73 @@ fn linkat_via_sandbox_held_parent_is_not_redirected_by_a_symlink_swap() {
         "nothing is created outside the destination"
     );
 }
+
+/// Runs [`recursive_unlinkat_observed`] on `root/leaf` and returns every
+/// reported removal as a path relative to `root`, in the order reported.
+fn observed_removals(
+    root: &Path,
+    leaf: &str,
+) -> (std::io::Result<UnlinkResidue>, Vec<std::path::PathBuf>) {
+    let parent = std::fs::File::open(root).expect("open root");
+    let mut current = std::path::PathBuf::new();
+    let mut removed = Vec::new();
+    let result =
+        recursive_unlinkat_observed(parent.as_fd(), OsStr::new(leaf), |event| match event {
+            RemovalEvent::Enter(name) => current.push(name),
+            RemovalEvent::Leave => {
+                current.pop();
+            }
+            RemovalEvent::Removed { name, .. } => removed.push(current.join(name)),
+        });
+    (result, removed)
+}
+
+/// upstream: delete.c:141 walks the sorted dirlist from the end, so
+/// directories come before files and names descend; a directory is reported
+/// after its contents (delete.c:241-243 logs once the rmdir succeeded).
+#[test]
+fn observed_removal_reports_each_entry_in_upstream_delete_order() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let tree = root.join("t");
+    std::fs::create_dir_all(tree.join("d1")).expect("mkdir d1");
+    std::fs::create_dir(tree.join("d2")).expect("mkdir d2");
+    for file in ["a", "b", "d1/x"] {
+        std::fs::write(tree.join(file), b"x").expect("write");
+    }
+    symlink("a", tree.join("c")).expect("symlink");
+
+    let (result, removed) = observed_removals(&root, "t");
+
+    let residue = result.expect("observed removal");
+    assert!(!residue.not_empty && !residue.had_errors && residue.failures.is_empty());
+    let expected: Vec<std::path::PathBuf> = ["t/d2", "t/d1/x", "t/d1", "t/c", "t/b", "t/a", "t"]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect();
+    assert_eq!(removed, expected);
+    assert!(!tree.exists(), "tree must be gone");
+}
+
+/// The plain entry point and the observed one remove the same tree.
+#[test]
+fn observed_removal_leaves_what_the_plain_removal_leaves() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    build_three_deep_tree(&root, "plain");
+    build_three_deep_tree(&root, "observed");
+    let parent = std::fs::File::open(&root).expect("open root");
+    recursive_unlinkat(parent.as_fd(), OsStr::new("plain")).expect("plain removal");
+    let (result, removed) = observed_removals(&root, "observed");
+    result.expect("observed removal");
+    assert!(!root.join("plain").exists() && !root.join("observed").exists());
+    assert_eq!(removed.last(), Some(&std::path::PathBuf::from("observed")));
+}
+
+/// A root that is already gone reports nothing.
+#[test]
+fn observed_removal_of_a_missing_root_reports_nothing() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let (result, removed) = observed_removals(&root, "missing");
+    let residue = result.expect("missing root is success");
+    assert!(!residue.not_empty && residue.failures.is_empty());
+    assert!(removed.is_empty());
+}

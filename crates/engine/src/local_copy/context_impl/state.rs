@@ -92,6 +92,7 @@ impl<'a> CopyContext<'a> {
             skipped_deletes: 0,
             create_error: false,
             delete_io_error: false,
+            delete_listing_io_error: false,
             multi_source: false,
             cross_source_keep: HashMap::new(),
             cross_source_ready: false,
@@ -956,6 +957,22 @@ impl<'a> CopyContext<'a> {
         self.delete_io_error = true;
     }
 
+    /// Records that the delete pass could not list a destination directory.
+    /// Every later sweep is skipped unless `--ignore-errors`, and the run
+    /// exits `RERR_PARTIAL` either way.
+    ///
+    /// upstream: flist.c:2384 sets `io_error |= IOERR_GENERAL`; the
+    /// `rsyserr(FERROR_XFER, ...)` beside it sets `got_xfer_error`, so
+    /// cleanup.c:218 exits 23 even under `--ignore-errors`.
+    pub(crate) fn record_delete_listing_io_error(&mut self) {
+        self.delete_listing_io_error = true;
+    }
+
+    /// Reports whether the delete pass failed to list a directory.
+    pub(super) const fn delete_listing_io_error_occurred(&self) -> bool {
+        self.delete_listing_io_error
+    }
+
     /// Reports whether a swallowed delete-pass error must force
     /// `RERR_PARTIAL` (exit 23). `--ignore-errors` suppresses it.
     ///
@@ -967,15 +984,18 @@ impl<'a> CopyContext<'a> {
     }
 
     /// Reports whether a delete pass decided during the walk may proceed: no
-    /// walk-time general I/O error, or `--ignore-errors`.
+    /// walk-time general I/O error and no failed delete listing, or
+    /// `--ignore-errors`.
     pub(super) const fn deletions_allowed(&self) -> bool {
-        !self.walk_io_error || self.options.ignore_errors_enabled()
+        !(self.walk_io_error || self.delete_listing_io_error)
+            || self.options.ignore_errors_enabled()
     }
 
     /// Reports whether the `--delete-after` pass may proceed: no general I/O
-    /// error from either the walk or the send, or `--ignore-errors`.
+    /// error from the walk, the send or a delete listing, or `--ignore-errors`.
     const fn after_pass_deletions_allowed(&self) -> bool {
-        !(self.walk_io_error || self.transfer_io_error) || self.options.ignore_errors_enabled()
+        !(self.walk_io_error || self.transfer_io_error || self.delete_listing_io_error)
+            || self.options.ignore_errors_enabled()
     }
 
     /// Returns `true` when the delete pass must be skipped because a general

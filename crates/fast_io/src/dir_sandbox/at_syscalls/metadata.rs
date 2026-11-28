@@ -40,7 +40,50 @@ pub struct AtMetadata {
     stat: libc::stat,
 }
 
+/// The `st_mode` of an [`AtMetadata`] without the rest of its `struct stat`:
+/// four bytes per entry instead of the whole record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryMode(u32);
+
+impl EntryMode {
+    fn file_type(self) -> u32 {
+        self.0 & widen_mode(libc::S_IFMT)
+    }
+
+    /// Returns `true` when the entry is a symbolic link.
+    #[must_use]
+    pub fn is_symlink(self) -> bool {
+        self.file_type() == widen_mode(libc::S_IFLNK)
+    }
+
+    /// Returns `true` when the entry is a directory.
+    #[must_use]
+    pub fn is_dir(self) -> bool {
+        self.file_type() == widen_mode(libc::S_IFDIR)
+    }
+
+    /// Returns `true` when the entry is a regular file.
+    #[must_use]
+    pub fn is_file(self) -> bool {
+        self.file_type() == widen_mode(libc::S_IFREG)
+    }
+
+    /// Returns `true` when the entry is a block or character device.
+    #[must_use]
+    pub fn is_device(self) -> bool {
+        let file_type = self.file_type();
+        file_type == widen_mode(libc::S_IFBLK) || file_type == widen_mode(libc::S_IFCHR)
+    }
+}
+
 impl AtMetadata {
+    /// The entry's file-type bits, small enough to keep for every child of a
+    /// large directory.
+    #[must_use]
+    pub fn entry_mode(&self) -> EntryMode {
+        EntryMode(widen_mode(self.stat.st_mode))
+    }
+
     /// Returns `true` when the entry is a symbolic link.
     ///
     /// Because [`fstatat_nofollow`] passes `AT_SYMLINK_NOFOLLOW`, a
@@ -48,19 +91,25 @@ impl AtMetadata {
     /// resolved to its target.
     #[must_use]
     pub fn is_symlink(&self) -> bool {
-        (self.stat.st_mode & libc::S_IFMT) == libc::S_IFLNK
+        self.entry_mode().is_symlink()
     }
 
     /// Returns `true` when the entry is a directory.
     #[must_use]
     pub fn is_dir(&self) -> bool {
-        (self.stat.st_mode & libc::S_IFMT) == libc::S_IFDIR
+        self.entry_mode().is_dir()
     }
 
     /// Returns `true` when the entry is a regular file.
     #[must_use]
     pub fn is_file(&self) -> bool {
-        (self.stat.st_mode & libc::S_IFMT) == libc::S_IFREG
+        self.entry_mode().is_file()
+    }
+
+    /// Returns `true` when the entry is a block or character device.
+    #[must_use]
+    pub fn is_device(&self) -> bool {
+        self.entry_mode().is_device()
     }
 
     /// Device id of the filesystem containing the entry.

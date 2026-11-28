@@ -137,6 +137,56 @@ impl ReceiverContext {
         verdict
     }
 
+    /// Reports a destination directory the delete pass could not list, as
+    /// `send_directory()` reports it, naming it the way `full_fname()` does.
+    ///
+    /// The `FERROR_XFER` line sets `got_xfer_error`, so the run exits
+    /// `RERR_PARTIAL` (23) even under `--ignore-errors`. A failed write of the
+    /// line is ignored, as upstream's `rsyserr()` ignores it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2384-2385` - `io_error |= IOERR_GENERAL;
+    ///   rsyserr(FERROR_XFER, errno, "opendir %s failed", full_fname(fbuf))`
+    pub(in crate::receiver) fn report_listing_failure<W>(
+        &self,
+        writer: &mut W,
+        dest_dir: &Path,
+        failure: &super::deletion::ListingFailure,
+    ) where
+        W: crate::writer::MsgInfoSender + ?Sized,
+    {
+        let _ = self.emit_generator_error_xfer(
+            writer,
+            &format!(
+                "opendir {} failed",
+                self.full_fname_in_dest(dest_dir, &failure.path)
+            ),
+            &failure.error,
+        );
+    }
+
+    /// Prints `IO error encountered -- skipping file deletion` the first
+    /// time a sweep is withheld.
+    ///
+    /// upstream: generator.c:339-346 - delete_in_dir() prints it once (the
+    /// static `already_warned`). log.c:rwrite() frames the FINFO notice as
+    /// MSG_INFO on a server; only a client prints it locally. A level-0
+    /// event: no `--info` setting hides it, only `--quiet`.
+    pub(in crate::receiver) fn emit_io_error_skip_notice<W>(&self, writer: &mut W)
+    where
+        W: crate::writer::MsgInfoSender + ?Sized,
+    {
+        if self.io_error_delete_warning_emitted.replace(true) {
+            return;
+        }
+        if self.config.connection.client_mode {
+            logging::info_log!(Misc, 0, "IO error encountered -- skipping file deletion");
+        } else {
+            let _ = writer.send_msg_info(b"IO error encountered -- skipping file deletion\n");
+        }
+    }
+
     /// Prints the notice for a directory the delete pass had to keep.
     ///
     /// upstream: delete.c:178-180 and :260-263 - `rprintf(FINFO, "cannot

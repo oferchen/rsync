@@ -727,6 +727,9 @@ pub(crate) fn apply_pre_transfer_deletions(
         // do_delete_pass), and the first visit already folds the sibling
         // operands' entries into the keep set (cross_source_keep in
         // build_plan_for_directory), so revisits skip the sweep.
+        // upstream: generator.c:339-346 - each delete_in_dir() sweep is
+        // skipped after a general I/O error unless --ignore-errors.
+        && !context.delete_pass_blocked_by_io_error()
         && context.mark_directory_swept(destination)
     {
         delete_extraneous_entries(context, destination, relative, &plan.keep_names)?;
