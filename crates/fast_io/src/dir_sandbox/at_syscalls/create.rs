@@ -388,6 +388,18 @@ pub fn mkdirat_via_sandbox_or_fallback(
 /// process cwd through the confined walk, as upstream's `make_path()` does for
 /// a receiver that has not entered its destination yet.
 ///
+/// [`make_path_beneath`] with the cwd as the anchor.
+///
+/// # Errors
+///
+/// As [`make_path_beneath`].
+pub fn make_path_beneath_cwd(path: &Path, mode: u32) -> io::Result<()> {
+    make_path_beneath(rustix::fs::CWD, path, mode)
+}
+
+/// Create every missing directory of the relative `path`, each beneath the
+/// directory `anchor` holds through the confined walk.
+///
 /// Each new component is `mkdirat` against its parent, and that parent is
 /// reached with the walk that follows an in-tree relative symlink and refuses
 /// one that leaves the tree, such as an absolute target, with `ELOOP`. No
@@ -410,29 +422,29 @@ pub fn mkdirat_via_sandbox_or_fallback(
 /// `EINVAL` for an absolute `path`, the walk's `ELOOP` for an escaping
 /// component, or the first `mkdirat` error other than `EEXIST` on an existing
 /// directory (util1.c:244-246).
-pub fn make_path_beneath_cwd(path: &Path, mode: u32) -> io::Result<()> {
+pub fn make_path_beneath(anchor: BorrowedFd<'_>, path: &Path, mode: u32) -> io::Result<()> {
     if path.is_absolute() {
         return Err(io::Error::from_raw_os_error(libc::EINVAL));
     }
     let names: Vec<&OsStr> = path.iter().collect();
     let mut present = names.len();
     while present > 0 {
-        match mkdir_beneath_cwd(&names[..present], mode) {
+        match mkdir_beneath(anchor, &names[..present], mode) {
             Ok(()) => break,
             Err(e) if e.kind() == io::ErrorKind::NotFound => present -= 1,
             Err(e) => return Err(e),
         }
     }
     for depth in present + 1..=names.len() {
-        mkdir_beneath_cwd(&names[..depth], mode)?;
+        mkdir_beneath(anchor, &names[..depth], mode)?;
     }
     Ok(())
 }
 
 /// One `do_mkdir_at()` of `make_path()`: `mkdirat` the last of `names` against
-/// its parent, reached by the walk beneath the cwd. `EEXIST` on a directory is
-/// success; on anything else it stays `EEXIST` (util1.c:244-246).
-fn mkdir_beneath_cwd(names: &[&OsStr], mode: u32) -> io::Result<()> {
+/// its parent, reached by the walk beneath `anchor`. `EEXIST` on a directory
+/// is success; on anything else it stays `EEXIST` (util1.c:244-246).
+fn mkdir_beneath(anchor: BorrowedFd<'_>, names: &[&OsStr], mode: u32) -> io::Result<()> {
     let Some((leaf, parent)) = names.split_last() else {
         return Ok(());
     };
@@ -440,9 +452,9 @@ fn mkdir_beneath_cwd(names: &[&OsStr], mode: u32) -> io::Result<()> {
     let dirfd = if parent.as_os_str().is_empty() {
         None
     } else {
-        Some(walk_parent_beneath_cwd(&parent)?)
+        Some(walk_parent_beneath(anchor, &parent)?)
     };
-    let at = dirfd.as_ref().map_or(rustix::fs::CWD, AsFd::as_fd);
+    let at = dirfd.as_ref().map_or(anchor, AsFd::as_fd);
     match mkdirat(at, leaf, mode) {
         Err(e)
             if e.kind() == io::ErrorKind::AlreadyExists
@@ -455,18 +467,18 @@ fn mkdir_beneath_cwd(names: &[&OsStr], mode: u32) -> io::Result<()> {
     }
 }
 
-/// Walks to `parent` beneath the cwd with the errno upstream's secure relative
-/// walk reports: a non-directory as the last component is `ENOTDIR`, one
-/// before it is `ELOOP`.
+/// Walks to `parent` beneath `anchor` with the errno upstream's secure
+/// relative walk reports: a non-directory as the last component is `ENOTDIR`,
+/// one before it is `ELOOP`.
 ///
 /// upstream: syscall.c:3279-3281 `secure_relative_open()` - an intermediate
 /// component that fails to descend with `ENOTDIR` is reported as `ELOOP`.
-fn walk_parent_beneath_cwd(parent: &Path) -> io::Result<std::os::fd::OwnedFd> {
-    crate::dir_sandbox::walk_beneath(rustix::fs::CWD, parent).map_err(|error| {
+fn walk_parent_beneath(anchor: BorrowedFd<'_>, parent: &Path) -> io::Result<std::os::fd::OwnedFd> {
+    crate::dir_sandbox::walk_beneath(anchor, parent).map_err(|error| {
         let intermediate = error.raw_os_error() == Some(libc::ENOTDIR)
             && parent.parent().is_some_and(|above| {
                 !above.as_os_str().is_empty()
-                    && crate::dir_sandbox::walk_beneath(rustix::fs::CWD, above)
+                    && crate::dir_sandbox::walk_beneath(anchor, above)
                         .is_err_and(|e| e.raw_os_error() == Some(libc::ENOTDIR))
             });
         if intermediate {
@@ -475,6 +487,92 @@ fn walk_parent_beneath_cwd(parent: &Path) -> io::Result<std::os::fd::OwnedFd> {
             error
         }
     })
+}
+
+/// Open the directory `path` names beneath the directory `anchor` holds
+/// through the confined walk, as a daemon serving an unchrooted module enters
+/// a destination beneath the module root.
+///
+/// An in-tree relative symlink is followed; one that leaves the tree, such as
+/// an absolute target, is refused with `ELOOP`. No ownership is judged and no
+/// refusal line is printed. `.` components are skipped, so `.` itself opens
+/// the anchor.
+///
+/// The anchor is the module root's own descriptor, never the process cwd: oc
+/// does not `chdir()` into an unchrooted module, so a session is not tied to a
+/// process-wide working directory another session could also be using.
+///
+/// # Upstream Reference
+///
+/// - `rsync-3.5.2/util1.c:1430-1446` `change_dir()` - the `am_daemon &&
+///   (!am_chrooted || module_dirlen) && !symlink_optout_allowed()` arm,
+///   `secure_relative_dirfd(NULL, dir)` then `fchdir()`.
+/// - `rsync-3.5.2/syscall.c:3477-3484` - an absolute path or a `..`
+///   component is `EINVAL`.
+///
+/// # Errors
+///
+/// `EINVAL` for an absolute path or a `..` component, `ELOOP` for an escape
+/// or a non-directory before the last component, otherwise the walk's
+/// `openat`/`readlinkat` errno.
+pub fn open_dir_beneath(anchor: BorrowedFd<'_>, path: &Path) -> io::Result<std::os::fd::OwnedFd> {
+    let relative = plain_relative(path)?;
+    if relative.as_os_str().is_empty() {
+        return rustix::fs::openat(
+            anchor,
+            ".",
+            rustix::fs::OFlags::RDONLY
+                | rustix::fs::OFlags::DIRECTORY
+                | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(io::Error::from);
+    }
+    walk_parent_beneath(anchor, &relative)
+}
+
+/// One `do_mkdir()` of the directory `path` names beneath the directory
+/// `anchor` holds: its parent is reached through the confined walk first,
+/// then the last component is `mkdirat` against it.
+///
+/// Deliberate deviation: upstream's `do_mkdir()` (`syscall.c:2254-2261`) is a
+/// plain `mkdir()` that follows a parent symlink leaving the tree and makes
+/// the directory outside it; only the `change_dir#2` that follows
+/// (`main.c:836-840`) refuses it. Here the escape is refused with `ELOOP`
+/// before anything is made. Every other parent failure is the walk's plain
+/// errno, the one that `mkdir()` would have reported.
+///
+/// # Errors
+///
+/// `EINVAL` for an absolute path, a `..` component or no name; `ELOOP` for an
+/// escaping parent; otherwise the walk's or the `mkdirat` errno.
+pub fn create_dir_beneath(anchor: BorrowedFd<'_>, path: &Path, mode: u32) -> io::Result<()> {
+    let relative = plain_relative(path)?;
+    let Some(leaf) = relative.file_name() else {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    };
+    let parent = relative
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| crate::dir_sandbox::walk_beneath(anchor, parent))
+        .transpose()?;
+    mkdirat(parent.as_ref().map_or(anchor, AsFd::as_fd), leaf, mode)
+}
+
+/// `path` as the plain names of a walk beneath an anchor, without `.`.
+///
+/// upstream: syscall.c:3477-3484 - an absolute path or a `..` component is
+/// `EINVAL`.
+fn plain_relative(path: &Path) -> io::Result<std::path::PathBuf> {
+    let mut relative = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(name) => relative.push(name),
+            std::path::Component::CurDir => {}
+            _ => return Err(io::Error::from_raw_os_error(libc::EINVAL)),
+        }
+    }
+    Ok(relative)
 }
 
 /// Create every missing directory of `dir_path`, which is

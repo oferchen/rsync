@@ -2,9 +2,11 @@
 
 mod builder;
 mod error;
+mod served_root;
 
 pub use builder::ServerConfigBuilder;
 pub use error::BuilderError;
+pub use served_root::ServedRoot;
 
 use std::ffi::OsString;
 use std::num::NonZeroU32;
@@ -230,22 +232,24 @@ pub struct ConnectionConfig {
     /// - `clientserver.c:1059` - `change_dir(module_chdir, CD_NORMAL)`
     /// - `util1.c:1543` - `p1 = curr_dir + module_dirlen`
     pub daemon_module_root: Option<PathBuf>,
-    /// Upstream's `module_dir`: the root the daemon re-rooted the peer's
-    /// absolute `--backup-dir`, `--partial-dir` and alt-basis dirs at.
+    /// The module root this session serves, upstream's `module_dir`, recorded
+    /// once at session setup. `None` outside a daemon server process.
     ///
-    /// It differs from [`daemon_module_root`](Self::daemon_module_root) when
-    /// the daemon entered the module before its privilege drop and serves the
-    /// transfer as `.`: upstream's `chdir()` leaves `module_dir` the real path,
-    /// so those option values still carry it, and matching them against the
-    /// module's filter must strip it. `None` outside a daemon server process.
+    /// [`daemon_module_root`](Self::daemon_module_root) is how the transfer
+    /// spells its paths; this is where the module is. They differ when the
+    /// daemon entered the module before its privilege drop and serves the
+    /// transfer as `.`: upstream's `chdir()` leaves `module_dir` the real
+    /// path, and every diagnostic and every name built from the root reads
+    /// it here rather than from the cwd spelling.
     ///
     /// # Upstream Reference
     ///
     /// - `util1.c:1242-1249` - `sanitize_path()` roots a leading `/` at
     ///   `module_dir`
+    /// - `util1.c:1540-1547` - `full_fname()` strips `module_dirlen`
     /// - `main.c:1266-1279`, `options.c:2423-2431` - the filter check strips
     ///   `module_dirlen`
-    pub daemon_module_dir: Option<PathBuf>,
+    pub served_root: Option<ServedRoot>,
     /// The served module's `insecure links` setting, carried per connection.
     ///
     /// This is the daemon arm of upstream's `symlink_optout_allowed()`:

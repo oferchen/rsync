@@ -39,7 +39,10 @@ pub(in crate::receiver) fn dest_lstat(
     follow: bool,
 ) -> std::io::Result<fast_io::EntryMetadata> {
     match path.strip_prefix(dest_dir) {
-        Ok(relative) if follow => {
+        // The destination root is the directory change_dir() entered, so a
+        // symlink naming it is followed: upstream stats "." there.
+        // upstream: main.c:776-781, generator.c:1782 gen_entry_stat()
+        Ok(relative) if follow || relative.as_os_str().is_empty() => {
             fast_io::stat_via_sandbox_or_fallback(sandbox, dest_dir, relative, path)
         }
         Ok(relative) => fast_io::lstat_via_sandbox_or_fallback(sandbox, dest_dir, relative, path),

@@ -926,11 +926,20 @@ fn process_approved_module(
     } else {
         &config_module.path
     };
+    // The session's one record of where the module is, set here and read by
+    // every diagnostic and every name built from the root.
+    let served_root =
+        core::server::ServedRoot::new(module_dir.clone(), privilege_outcome.served_root.is_some());
+    #[cfg(unix)]
+    let served_root = match privilege_outcome.root_fd.clone() {
+        Some(fd) => served_root.with_fd(fd),
+        None => served_root,
+    };
     let mut config = match build_server_config(
         ctx,
         &client_args,
         config_module,
-        module_dir,
+        &served_root,
         negotiated_protocol,
     )? {
         Some(cfg) => cfg,
@@ -961,12 +970,14 @@ fn process_approved_module(
     // `-M`). It runs after the module root is entered and privileges are
     // dropped, which is when these files are read here too, and every one is
     // gated by the module's own rules installed above.
-    let module_root = config
-        .connection
-        .daemon_module_root
-        .clone()
-        .unwrap_or_else(|| config_module.path.clone());
-    match build_argv_filter_rules(&client_args, &config.daemon_filter_rules, &module_root) {
+    // upstream: exclude.c:735-746 parse_merge_name() - a relative merge name
+    // is joined onto the module-rooted `dirbuf`, so a refusal names the file
+    // under the absolute `module_dir`, never under the cwd spelling.
+    match build_argv_filter_rules(
+        &client_args,
+        &config.daemon_filter_rules,
+        served_root.path(),
+    ) {
         Ok(rules) => config.argv_filter_rules = rules,
         Err(refusal) => {
             refuse_argv_filters(ctx, &refusal, negotiated_protocol, &client_args)?;

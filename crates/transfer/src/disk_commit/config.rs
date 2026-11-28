@@ -246,7 +246,7 @@ pub struct DiskCommitConfig {
     /// - `util1.c:1387` - `if (module_id >= 0)` in `full_fname()`.
     /// - `receiver.c:310` - `rsyserr(FERROR_XFER, errno, "mkstemp %s failed", ...)`
     pub daemon_module: Option<String>,
-    /// Absolute on-disk root of the daemon module this server process serves.
+    /// The module root the session serves.
     ///
     /// Paired with [`daemon_module`](Self::daemon_module) and
     /// [`dest_dir`](Self::dest_dir) it lets the `mkstemp` diagnostic render its
@@ -257,7 +257,7 @@ pub struct DiskCommitConfig {
     ///
     /// - `clientserver.c:993` - `change_dir(module_chdir, CD_NORMAL)`
     /// - `util1.c:1382` - `p1 = curr_dir + module_dirlen`
-    pub daemon_module_root: Option<PathBuf>,
+    pub served_root: Option<crate::config::ServedRoot>,
 }
 
 impl DiskCommitConfig {
@@ -265,7 +265,7 @@ impl DiskCommitConfig {
     pub(crate) fn full_fname_paths(&self) -> crate::full_fname::FullFnamePaths<'_> {
         crate::full_fname::FullFnamePaths::receiver(
             self.daemon_module.as_deref(),
-            self.daemon_module_root.as_deref(),
+            self.served_root.as_ref(),
             self.dest_dir.as_deref(),
         )
     }
@@ -294,7 +294,7 @@ impl Default for DiskCommitConfig {
             delay_updates: false,
             append_verify: false,
             daemon_module: None,
-            daemon_module_root: None,
+            served_root: None,
         }
     }
 }

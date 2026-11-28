@@ -342,13 +342,17 @@ impl GeneratorContext {
     ///   unconditionally; `util1.c:1548` - `if (module_id >= 0)` gating only
     ///   the suffix.
     pub(crate) fn full_fname_paths(&self) -> crate::full_fname::FullFnamePaths<'_> {
-        let module_root = self.config.connection.daemon_module_root.as_deref();
-        match (self.config.connection.daemon_module.as_deref(), module_root) {
-            (Some(module), Some(root)) => crate::full_fname::FullFnamePaths::daemon(
+        let connection = &self.config.connection;
+        match (
+            connection.daemon_module.as_deref(),
+            connection.served_root.as_ref(),
+        ) {
+            (Some(module), Some(served)) => crate::full_fname::FullFnamePaths::daemon(
                 module,
-                root,
-                self.curr_dir.as_deref().unwrap_or(root),
-            ),
+                served,
+                self.curr_dir.as_deref().unwrap_or(served.path()),
+            )
+            .sender(),
             _ => crate::full_fname::FullFnamePaths::non_daemon(),
         }
     }

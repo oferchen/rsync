@@ -18,6 +18,8 @@ use protocol::filters::{FilterRuleWireFormat, read_filter_list};
 use filters::FilterChain;
 
 use crate::flist_banner::{FlistBanner, FlistSide, with_client_stream};
+#[cfg(unix)]
+use crate::receiver::dest_root::ModuleRoot;
 use crate::receiver::dest_root::{DestRoot, EnteredRoot, Entry, ensure_dest_root};
 use crate::receiver::{
     PHASE1_CHECKSUM_LENGTH, PipelineSetup, ReceiverContext, dest_arg_has_trailing_slash,
@@ -489,8 +491,10 @@ impl ReceiverContext {
     fn daemon_filter_name(&self, path: &Path) -> PathBuf {
         let cleaned = filters::sanitize_path::sanitize_path_rooted(path, Path::new("/"), 0);
         let connection = &self.config.connection;
+        let served = connection.served_root.as_ref();
         [
-            connection.daemon_module_dir.as_deref(),
+            served.map(crate::config::ServedRoot::canonical),
+            served.map(crate::config::ServedRoot::path),
             connection.daemon_module_root.as_deref(),
         ]
         .into_iter()
@@ -1122,14 +1126,29 @@ impl ReceiverContext {
 
     /// How this receiver enters its destination.
     ///
-    /// upstream: util1.c:1351-1392 change_dir() - a non-daemon receiver walks
-    /// unless `--insecure-links` restores the plain chdir. The daemon server's
-    /// destination is anchored by its own confined walk, so it is searched
-    /// here and not walked.
+    /// upstream: util1.c:1351-1446 change_dir() - a non-daemon receiver walks
+    /// unless `--insecure-links` restores the plain chdir. A daemon serving an
+    /// unchrooted module is in the module root already (clientserver.c:1063)
+    /// and enters the client's destination beneath it through the confined
+    /// walk unless `insecure links = yes`; a chrooted one takes the plain
+    /// chdir.
     fn destination_entry(&self) -> Entry {
         #[cfg(unix)]
-        if self.config.connection.served_module_root().is_none() && !confinement_opted_out() {
-            return Entry::Walked;
+        if !confinement_opted_out() {
+            let connection = &self.config.connection;
+            return match (
+                connection.served_module_root(),
+                connection.served_root.as_ref(),
+            ) {
+                (None, _) => Entry::Walked,
+                (Some(_), Some(served)) => served.fd().map_or(Entry::Searched, |fd| {
+                    Entry::Confined(ModuleRoot::new(
+                        std::sync::Arc::clone(fd),
+                        served.path().to_path_buf(),
+                    ))
+                }),
+                (Some(_), None) => Entry::Searched,
+            };
         }
         Entry::Searched
     }

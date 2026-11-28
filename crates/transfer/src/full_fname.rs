@@ -68,10 +68,15 @@
 //! `clientserver.c:922-923` forces `module_dirlen` back to `0`, so nothing is
 //! stripped and the absolute name is what upstream prints.
 //!
-//! oc-rsync never `chdir()`s - it carries the operand spelling it was given -
-//! so [`FullFnamePaths`] supplies the directories upstream keeps in globals and
-//! the helper recovers upstream's `curr_dir`-relative `fn` before re-attaching
-//! the prefix.
+//! oc-rsync keeps no `curr_dir` global. Only a privileged daemon session enters
+//! its module root, before its privilege drop as upstream does
+//! (`clientserver.c:1063` before `:1102`, `:1127`); every other process never
+//! `chdir()`s and carries the operand spelling it was given. Either way
+//! [`FullFnamePaths`] supplies the directories upstream keeps in globals - the
+//! module root always as its absolute path, and the working directory as the
+//! anchor of a relative spelling when the session entered it - and the helper
+//! recovers upstream's `curr_dir`-relative `fn` before re-attaching the
+//! prefix.
 //!
 //! # Upstream Reference
 //!
@@ -93,8 +98,11 @@
 //!   slash and the rendered name stays absolute.
 //! - `util1.c:1321` - `getcwd(curr_dir, ...)` seeds the working directory once.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
+
+use crate::config::ServedRoot;
 use std::sync::OnceLock;
 
 /// The path context upstream keeps in globals, as seen by [`full_fname`].
@@ -125,6 +133,16 @@ pub(crate) struct FullFnamePaths<'a> {
     /// the receiver's destination, the sender's per-arg `dir` from the
     /// `flist.c:2853-2868` split, or the process working directory.
     pub curr_dir: &'a Path,
+    /// The directory a relative spelling is rooted at: the module root while a
+    /// privileged daemon session serves it from its working directory.
+    /// `curr_dir`, and with [`full_paths`](Self::full_paths) the rendered path,
+    /// are rooted here before rendering, so the cwd spelling never decides
+    /// what is stripped.
+    pub cwd_root: Option<&'a Path>,
+    /// Whether a relative path is spelled from the working directory, as the
+    /// sender's walk spells the paths it opens, rather than relative to
+    /// `curr_dir`, as the receiver names a file in its destination.
+    pub full_paths: bool,
 }
 
 impl<'a> FullFnamePaths<'a> {
@@ -137,6 +155,17 @@ impl<'a> FullFnamePaths<'a> {
             module: None,
             module_root: None,
             curr_dir: process_curr_dir(),
+            cwd_root: None,
+            full_paths: false,
+        }
+    }
+
+    /// A non-daemon context rendered against `curr_dir`.
+    #[must_use]
+    pub(crate) fn rooted_at(curr_dir: &'a Path) -> Self {
+        Self {
+            curr_dir,
+            ..Self::non_daemon()
         }
     }
 
@@ -146,11 +175,23 @@ impl<'a> FullFnamePaths<'a> {
     /// `module_dirlen` to `0` for that module (`clientserver.c:922-923`) and
     /// then prints the absolute name.
     #[must_use]
-    pub(crate) fn daemon(module: &'a str, module_root: &'a Path, curr_dir: &'a Path) -> Self {
+    pub(crate) fn daemon(module: &'a str, served: &'a ServedRoot, curr_dir: &'a Path) -> Self {
         Self {
             module: Some(module),
-            module_root: strip_prefix_root(module_root),
+            module_root: strip_prefix_root(served.path()),
             curr_dir,
+            cwd_root: served.cwd_anchor(),
+            full_paths: false,
+        }
+    }
+
+    /// This context for the sender, whose relative paths are spelled from the
+    /// working directory, like the paths it opens.
+    #[must_use]
+    pub(crate) const fn sender(self) -> Self {
+        Self {
+            full_paths: true,
+            ..self
         }
     }
 
@@ -162,11 +203,13 @@ impl<'a> FullFnamePaths<'a> {
     #[must_use]
     pub(crate) fn receiver(
         module: Option<&'a str>,
-        module_root: Option<&'a Path>,
+        served: Option<&'a ServedRoot>,
         dest_dir: Option<&'a Path>,
     ) -> Self {
-        match (module, module_root) {
-            (Some(module), Some(root)) => Self::daemon(module, root, dest_dir.unwrap_or(root)),
+        match (module, served) {
+            (Some(module), Some(served)) => {
+                Self::daemon(module, served, dest_dir.unwrap_or(served.path()))
+            }
             _ => Self::non_daemon(),
         }
     }
@@ -182,10 +225,16 @@ impl<'a> FullFnamePaths<'a> {
         // helper either an absolute path (the daemon and every wire-side
         // caller) or the operand spelling the user typed, which is already
         // relative to the working directory - so recover `fn` from both.
-        let tail = if is_rooted(path) {
-            slash_path(path.strip_prefix(self.curr_dir).ok()?)
+        let curr_dir = self.rooted(self.curr_dir);
+        let path = if self.full_paths {
+            self.rooted(path)
         } else {
-            slash_path(path)
+            Cow::Borrowed(path)
+        };
+        let tail = if is_rooted(&path) {
+            slash_path(path.strip_prefix(&*curr_dir).ok()?)
+        } else {
+            slash_path(&path)
         };
         // A DOTDIR source arg leaves `fn` as ".", never empty
         // (`flist.c:2912-2913`).
@@ -198,14 +247,14 @@ impl<'a> FullFnamePaths<'a> {
         // `curr_dir`, so `module_dirlen == 0` leaves the whole of it.
         let p1 = match self.module_root {
             Some(root) => {
-                let below = slash_path(self.curr_dir.strip_prefix(root).ok()?);
+                let below = slash_path(curr_dir.strip_prefix(root).ok()?);
                 if below.is_empty() {
                     String::new()
                 } else {
                     format!("/{below}")
                 }
             }
-            None => slash_path(self.curr_dir),
+            None => slash_path(&curr_dir),
         };
         // upstream: `for (p2 = p1; *p2 == '/'; p2++) {}` then
         // `if (*p2) p2 = "/";` - a separator only when something survives the
@@ -216,6 +265,15 @@ impl<'a> FullFnamePaths<'a> {
             "/"
         };
         Some(format!("{p1}{p2}{tail}"))
+    }
+
+    /// `path` rooted at [`cwd_root`](Self::cwd_root) when it is spelled
+    /// relative, unchanged otherwise.
+    fn rooted<'p>(&self, path: &'p Path) -> Cow<'p, Path> {
+        match self.cwd_root {
+            Some(root) if !is_rooted(path) => Cow::Owned(root.join(path)),
+            _ => Cow::Borrowed(path),
+        }
     }
 }
 
@@ -246,8 +304,9 @@ fn is_rooted(path: &Path) -> bool {
 /// Upstream's `curr_dir[]` for a process that never selected a module.
 ///
 /// Upstream seeds the global once with `getcwd()` (`util1.c:1321`) and moves it
-/// with `change_dir()`. oc-rsync never `chdir()`s, so the process working
-/// directory is that value for the whole run.
+/// with `change_dir()`. An oc-rsync process that selected no module never
+/// `chdir()`s, so the process working directory is that value for the whole
+/// run.
 ///
 /// A failed `getcwd()` yields an empty path, which renders `p1` and `p2` empty
 /// and prints the bare name - the same output as before this prefix existed,
@@ -342,21 +401,26 @@ fn quote(fname: &str, module: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{FullFnamePaths, full_fname, full_fname_path};
-    use std::path::Path;
+    use crate::config::ServedRoot;
+    use std::path::{Path, PathBuf};
+
+    /// A served module root that lives for the test, so a context can borrow it.
+    fn served(module_root: &str, from_cwd: bool) -> &'static ServedRoot {
+        Box::leak(Box::new(ServedRoot::new(
+            PathBuf::from(module_root),
+            from_cwd,
+        )))
+    }
 
     fn paths<'a>(module_root: &'a str, curr_dir: &'a str) -> FullFnamePaths<'a> {
-        FullFnamePaths::daemon("mymod", Path::new(module_root), Path::new(curr_dir))
+        FullFnamePaths::daemon("mymod", served(module_root, false), Path::new(curr_dir))
     }
 
     /// A context with no module and an explicit `curr_dir`, so the non-daemon
     /// prefix rule can be asserted without depending on the test process's own
     /// working directory.
     fn no_module(curr_dir: &str) -> FullFnamePaths<'_> {
-        FullFnamePaths {
-            module: None,
-            module_root: None,
-            curr_dir: Path::new(curr_dir),
-        }
+        FullFnamePaths::rooted_at(Path::new(curr_dir))
     }
 
     #[test]
@@ -460,7 +524,7 @@ mod tests {
         assert_eq!(
             full_fname(
                 "/srv/mod/f",
-                FullFnamePaths::daemon("", Path::new("/srv/mod"), Path::new("/srv/mod"))
+                FullFnamePaths::daemon("", served("/srv/mod", false), Path::new("/srv/mod"))
             ),
             "\"f\" (in )"
         );
@@ -472,15 +536,50 @@ mod tests {
     /// platform's own separator.
     #[test]
     fn rendered_name_uses_slash_separators_on_every_platform() {
-        use std::path::PathBuf;
-
-        let root = PathBuf::from("/srv/mod");
-        let curr = root.join("sub");
+        let root = ServedRoot::new(PathBuf::from("/srv/mod"), false);
+        let curr = root.path().join("sub");
         let path = curr.join("deep").join("denied.txt");
         assert_eq!(
             full_fname_path(&path, FullFnamePaths::daemon("mymod", &root, &curr)),
             "\"/sub/deep/denied.txt\" (in mymod)"
         );
+    }
+
+    /// A privileged session serves the module from its working directory,
+    /// so the sender spells both the walk's `curr_dir` and the path it opens
+    /// from the cwd. Both are rooted at the module before the strip, and the
+    /// name renders as upstream's `curr_dir + module_dirlen` does
+    /// (util1.c:1540-1547): once below the root, never twice.
+    #[test]
+    fn a_session_served_from_its_cwd_renders_the_sender_path_once_below_the_root() {
+        let root = served("/srv/mod", true);
+        let paths = FullFnamePaths::daemon("m", root, Path::new("./d")).sender();
+        assert_eq!(
+            full_fname_path(Path::new("./d/a1"), paths),
+            "\"/d/a1\" (in m)"
+        );
+        assert_eq!(
+            full_fname_path(Path::new("d/a1"), paths),
+            "\"/d/a1\" (in m)"
+        );
+    }
+
+    /// The receiver names a file relative to the destination it entered, so
+    /// only its `curr_dir` is rooted at the cwd root; the name is not.
+    #[test]
+    fn a_receiver_served_from_its_cwd_roots_only_its_destination() {
+        let root = served("/srv/mod", true);
+        let paths = FullFnamePaths::daemon("m", root, Path::new("./sub"));
+        assert_eq!(full_fname_path(Path::new("f"), paths), "\"/sub/f\" (in m)");
+    }
+
+    /// A session that names the module by its path roots nothing: a relative
+    /// name stays relative to `curr_dir`, as it was before the cwd root.
+    #[test]
+    fn a_session_not_served_from_its_cwd_roots_nothing() {
+        let root = served("/srv/mod", false);
+        let paths = FullFnamePaths::daemon("m", root, Path::new("/srv/mod/sub")).sender();
+        assert_eq!(full_fname_path(Path::new("f"), paths), "\"/sub/f\" (in m)");
     }
 
     #[test]

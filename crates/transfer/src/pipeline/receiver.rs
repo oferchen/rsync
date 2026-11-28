@@ -157,7 +157,7 @@ pub struct PipelinedReceiver {
     /// name its temp file relative to the module root.
     ///
     /// upstream: util1.c:1543 - `p1 = curr_dir + module_dirlen`.
-    daemon_module_root: Option<PathBuf>,
+    served_root: Option<crate::config::ServedRoot>,
     dest_dir: Option<PathBuf>,
     /// Session state behind the verification-failure report, seeded by
     /// [`Self::with_verify_report`].
@@ -260,7 +260,7 @@ impl PipelinedReceiver {
     pub fn new(config: DiskCommitConfig) -> io::Result<Self> {
         let partial_mode = config.partial_mode.clone();
         let daemon_module = config.daemon_module.clone();
-        let daemon_module_root = config.daemon_module_root.clone();
+        let served_root = config.served_root.clone();
         let dest_dir = config.dest_dir.clone();
         let h = spawn_disk_thread(config)?;
         Ok(Self {
@@ -278,7 +278,7 @@ impl PipelinedReceiver {
             delayed_updates: Vec::new(),
             partial_mode,
             daemon_module,
-            daemon_module_root,
+            served_root,
             dest_dir,
             verify_report: VerifyReport::default(),
         })
@@ -304,7 +304,7 @@ impl PipelinedReceiver {
     fn full_fname_paths(&self) -> crate::full_fname::FullFnamePaths<'_> {
         crate::full_fname::FullFnamePaths::receiver(
             self.daemon_module.as_deref(),
-            self.daemon_module_root.as_deref(),
+            self.served_root.as_ref(),
             self.dest_dir.as_deref(),
         )
     }
@@ -2106,13 +2106,13 @@ mod tests {
     #[cfg(unix)]
     fn denied_mkstemp_warning(
         readonly_dir: &std::path::Path,
-        daemon_module_root: Option<PathBuf>,
+        served_root: Option<crate::config::ServedRoot>,
         dest_dir: Option<PathBuf>,
     ) -> String {
         let file_path = readonly_dir.join("denied.dat");
         let mut pr = PipelinedReceiver::new(DiskCommitConfig {
             daemon_module: Some("mymod".to_string()),
-            daemon_module_root,
+            served_root,
             dest_dir,
             ..DiskCommitConfig::default()
         })
@@ -2189,7 +2189,7 @@ mod tests {
         // equals module_dir, so p1 is empty and the temp name is bare.
         let at_root = denied_mkstemp_warning(
             &readonly_dir,
-            Some(readonly_dir.clone()),
+            Some(crate::config::ServedRoot::new(readonly_dir.clone(), false)),
             Some(readonly_dir.clone()),
         );
         assert!(
@@ -2203,7 +2203,10 @@ mod tests {
         // at the module root with a leading slash.
         let in_subdir = denied_mkstemp_warning(
             &readonly_dir,
-            Some(dir.path().to_path_buf()),
+            Some(crate::config::ServedRoot::new(
+                dir.path().to_path_buf(),
+                false,
+            )),
             Some(readonly_dir.clone()),
         );
         assert!(
