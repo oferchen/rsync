@@ -5,7 +5,7 @@ use std::fmt;
 use std::io::{self, Write};
 
 use core::branding::Brand;
-use core::message::Role;
+use core::message::{ProcessPhase, Role};
 use core::rsync_error;
 use engine::local_copy::{ReferenceDirectory, ReferenceDirectoryKind};
 use logging_sink::MessageSink;
@@ -1105,7 +1105,7 @@ where
         report_server_failure(
             &mut report,
             program_brand,
-            server_who(role),
+            core::exit_code::server_who(role, &fork_point, error),
             error,
             signalled,
             false,
@@ -1129,7 +1129,14 @@ where
         )
     };
     #[cfg(not(unix))]
-    let outcome = run_server_stdio(config, &mut stdin, stdout, None, Some(&fatal_report));
+    let outcome = run_server_stdio(
+        config,
+        &mut stdin,
+        stdout,
+        None,
+        Some(std::sync::Arc::clone(&fork_point)),
+        Some(&fatal_report),
+    );
     match outcome {
         // upstream: cleanup.c:211-219 - a clean finish still exits with the
         // code the accumulated io_error bits select (23/24/25).
@@ -1173,34 +1180,21 @@ where
                 }
                 return core::exit_code::ExitCode::StreamIo.as_i32();
             }
+            // upstream: rsync.c:987-995 who_am_i() - a receiving server is the
+            // lone `Receiver` until do_recv() forks (main.c:1077).
+            let who = core::exit_code::server_who(role, &fork_point, &e);
             if report_framed {
                 return report_server_failure(
                     &mut std::io::sink(),
                     program_brand,
-                    server_who(role),
+                    who,
                     &e,
                     signalled,
                     false,
                 );
             }
-            report_server_failure(
-                stderr,
-                program_brand,
-                server_who(role),
-                &e,
-                signalled,
-                false,
-            )
+            report_server_failure(stderr, program_brand, who, &e, signalled, false)
         }
-    }
-}
-
-/// The role a server's fatal report names: the sender, or the receiver
-/// side's generator, which is the process left to report.
-const fn server_who(role: core::server::ServerRole) -> Role {
-    match role {
-        core::server::ServerRole::Generator => Role::Sender,
-        core::server::ServerRole::Receiver => Role::Generator,
     }
 }
 
@@ -1234,16 +1228,18 @@ fn report_server_failure<Err: Write>(
     let exit_code = core::exit_code::ExitCode::from_io_error(error);
     // upstream: receiver.c:658-660 and the other RERR_FILEIO sites of
     // the receive path print their own line first; log_exit() then
-    // prints only the code's description (cleanup.c:248).
-    let text = if matches!(
+    // prints only the code's description (cleanup.c:248), under the role of
+    // the process that hit it: 3.5.2 ends a failed write with
+    // `error in file IO (code 11) at receiver.c(660) [receiver=3.5.2]`.
+    if matches!(
         core::server::temp_guard::CommitDisposition::of(error),
         core::server::temp_guard::CommitDisposition::Abort(_)
     ) {
-        exit_code.description().to_owned()
+        write_exit_trailer(stderr, brand, who, exit_code);
     } else {
-        format!("server error: {error}")
-    };
-    write_server_error_with_code(stderr, brand, exit_code, text);
+        let text = format!("server error: {error}");
+        write_server_error_with_code(stderr, brand, exit_code, text);
+    }
     exit_code.as_i32()
 }
 
@@ -1600,7 +1596,8 @@ fn apply_value_flags<Err: Write>(
 ///
 /// upstream: options.c:933 `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`, then
 /// main.c:1911 `exit_cleanup(RERR_SYNTAX)`. The trailer's role is `client`
-/// until `--server` has been parsed, because am_server is set by that option.
+/// until `--server` has been parsed, because am_server is set by that option,
+/// and `am_starting_up` is still set either way (rsync.c:989-990).
 ///
 /// The server writes this before multiplexing starts, so log.c:499 escapes it
 /// through filtered_fwrite(.., !allow_8bit_chars, ..): a control byte in the
@@ -1610,11 +1607,7 @@ fn write_argv_refusal<Err: Write>(stderr: &mut Err, brand: Brand, refusal: &Argv
         stderr,
         &format!("{}: {}", brand.client_program_name(), refusal.text),
     );
-    let role = if refusal.after_server {
-        Role::Server
-    } else {
-        Role::Client
-    };
+    let role = Role::who_am_i(refusal.after_server, false, ProcessPhase::StartingUp);
     let trailer = exit_trailer(SYNTAX_ERROR, role);
     let mut sink = MessageSink::with_brand(&mut *stderr, brand);
     if super::super::write_message(&trailer, &mut sink).is_err() {

@@ -4,12 +4,39 @@
 use std::io;
 
 use engine::local_copy::upstream_io_error;
-use transfer::{DestRootMkdirError, DestRootSelectError, PeerWriteError};
+use transfer::{DestRootMkdirError, DestRootSelectError, ForkPoint, PeerWriteError, ServerRole};
 
 use crate::branding::Brand;
 
 use super::ExitCode;
-use crate::message::Role;
+use crate::message::{ProcessPhase, Role};
+
+/// The process a server's fatal report names: upstream's `who_am_i()` at the
+/// moment `error` ended the transfer.
+///
+/// A sending server is the sender throughout. A receiving server is the lone
+/// `Receiver` until `fork_point` is marked - through `setup_protocol()`, the
+/// file list, `get_local_name()` and do_recv()'s `--backup-dir` and
+/// `--temp-dir` checks (main.c:1036-1074) - and two processes after it. Of
+/// those the receiver child reports the failures of its own commit path
+/// (receiver.c:545-548, :658-660, :679-681, :1296-1300, rsync.c:897-900); the
+/// generator, the parent, reports everything else.
+///
+/// upstream: rsync.c:987-995 who_am_i(), main.c:1077 do_recv()
+#[must_use]
+pub fn server_who(role: ServerRole, fork_point: &ForkPoint, error: &io::Error) -> Role {
+    let phase = if fork_point.total_read_at_fork().is_none() {
+        ProcessPhase::BeforeFork
+    } else if matches!(
+        transfer::temp_guard::CommitDisposition::of(error),
+        transfer::temp_guard::CommitDisposition::Abort(_)
+    ) {
+        ProcessPhase::ForkedReceiver
+    } else {
+        ProcessPhase::ForkedGenerator
+    };
+    Role::who_am_i(true, role == ServerRole::Generator, phase)
+}
 
 /// The exit code of a failure upstream reports as `rprintf(FERROR, cause)`
 /// followed by `exit_cleanup(code)`, or `None` for any other failure.
@@ -65,9 +92,8 @@ pub fn fatal_report_lines(
         .is_some_and(|violation| violation.cause_line().is_none());
     if let Some(failed) = DestRootMkdirError::of(error) {
         // upstream: main.c:1248 - do_server_recv() runs get_local_name() before
-        // do_recv() forks, so who_am_i() names neither half (rsync.c:987-995)
+        // do_recv() forks, so `role` is the lone Receiver (rsync.c:987-995),
         // and rsyserr() prefixes the program name (log.c:450-468).
-        role = Role::PreForkReceiver;
         lines.push(
             format!(
                 "{}: [{role}] mkdir {} failed: {}\n",
@@ -81,7 +107,6 @@ pub fn fatal_report_lines(
         // upstream: main.c:798-803 and :865-869 - the same get_local_name()
         // call, so the same pre-fork role and rsyserr() program prefix as the
         // mkdir above.
-        role = Role::PreForkReceiver;
         lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
     } else if let Some(failed) = PeerWriteError::of(error) {
         // upstream: io.c:961-967 perform_io() - `rsyserr(FERROR_SOCKET, errno,
@@ -159,6 +184,52 @@ pub fn generator_eof_report_lines(total_read: u64, brand: Brand) -> Vec<Vec<u8>>
 mod tests {
     use super::*;
 
+    fn forked() -> ForkPoint {
+        let point = ForkPoint::default();
+        point.mark(0);
+        point
+    }
+
+    /// WHY: a receiving server is one process, `Receiver`, until do_recv()
+    /// forks (main.c:1077, rsync.c:994), so a refusal from setup_protocol()
+    /// (compat.c:691-697 `--fuzzy requires protocol 29 or higher`) is never
+    /// the generator's. Measured on 3.5.2: `[Receiver=3.5.2]` on a push to a
+    /// remote-shell server and in a daemon's log, where oc said `[generator=`.
+    #[test]
+    fn a_receiving_server_is_the_lone_receiver_until_it_forks() {
+        let cause = "--fuzzy requires protocol 29 or higher (negotiated 28).";
+        let refusal = protocol::protocol_violation(cause);
+        let who = server_who(ServerRole::Receiver, &ForkPoint::default(), &refusal);
+        assert_eq!(who, Role::PreForkReceiver);
+        let lines = fatal_report_lines(&refusal, ExitCode::Protocol, who, Brand::Upstream);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], format!("{cause}\n").into_bytes());
+        let trailer = String::from_utf8(lines[1].clone()).expect("utf-8");
+        assert!(
+            trailer.starts_with("rsync error: protocol incompatibility (code 2) at "),
+            "{trailer}"
+        );
+        assert!(trailer.contains(" [Receiver="), "{trailer}");
+    }
+
+    /// Once forked the generator, the parent, is the process left to report
+    /// (main.c:1142), and a sending server is the sender on either side of a
+    /// fork it never makes (rsync.c:991).
+    #[test]
+    fn after_the_fork_the_generator_reports_and_a_sender_never_changes() {
+        let refusal = protocol::protocol_violation("refused");
+        assert_eq!(
+            server_who(ServerRole::Receiver, &forked(), &refusal),
+            Role::Generator
+        );
+        for point in [ForkPoint::default(), forked()] {
+            assert_eq!(
+                server_who(ServerRole::Generator, &point, &refusal),
+                Role::Sender
+            );
+        }
+    }
+
     /// A bare exit_cleanup(RERR_PROTOCOL) prints the code-2 trailer alone
     /// (sender.c:409-411).
     #[test]
@@ -223,7 +294,8 @@ mod tests {
             io::Error::from_raw_os_error(raw),
         );
         assert_eq!(cause_line_exit_code(&failed), Some(ExitCode::FileIo));
-        let lines = fatal_report_lines(&failed, ExitCode::FileIo, Role::Generator, Brand::Upstream);
+        let who = server_who(ServerRole::Receiver, &ForkPoint::default(), &failed);
+        let lines = fatal_report_lines(&failed, ExitCode::FileIo, who, Brand::Upstream);
         assert_eq!(lines.len(), 2);
         assert_eq!(
             String::from_utf8(lines[0].clone()).expect("utf-8"),

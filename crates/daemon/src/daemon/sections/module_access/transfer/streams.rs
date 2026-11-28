@@ -335,11 +335,23 @@ fn build_handshake_result(
     }
 }
 
+/// What a daemon transfer records for the report of a failure that ends it.
+#[derive(Default)]
+struct FatalReportState {
+    /// Set once the transfer itself has logged the cause and trailer.
+    logged: AtomicBool,
+    /// Marked when a receiving module crosses upstream's receiver/generator
+    /// fork, which decides the process the trailer names.
+    /// upstream: main.c:1077 do_recv()
+    fork_point: Arc<core::server::ForkPoint>,
+}
+
 /// Runs the daemon server body via the threaded
 /// [`run_server_with_handshake_adopting`].
 ///
 /// `daemon_log` carries the per-file FLOG sink for a module with
-/// `transfer logging = yes`; every other hook stays `None` on the daemon path.
+/// `transfer logging = yes`; `report` receives the fork marker and whether
+/// the failure was logged. Every other hook stays `None` on the daemon path.
 fn run_daemon_transfer(
     config: ServerConfig,
     handshake: HandshakeResult,
@@ -347,23 +359,21 @@ fn run_daemon_transfer(
     write_stream: &mut dyn Write,
     daemon_log: Option<DaemonLog>,
     log_sink: Option<&SharedLogSink>,
-    fatal_logged: &AtomicBool,
+    report: &FatalReportState,
 ) -> ServerResult {
     // upstream: clientserver.c:1182 - a socket daemon clears `msgs2stderr`, so
     // its fatal cause and log_exit() trailer travel to the client as MSG_ERROR
-    // frames. A receiver's trailer names the generator, the process upstream's
-    // fatal stat and %stat errors come from. The brand is the daemon binary's
-    // own, from argv[0].
+    // frames. The brand is the daemon binary's own, from argv[0].
     let role = config.role;
     // upstream: log.c:390-407 - rwrite() hands a daemon's message to logit()
     // before it frames it for the peer, so the log keeps the cause and trailer
     // even when the client exits on the first frame and its remote shell
     // takes this process down with it (cleanup.c:203-204 kill_all()).
     let fatal_report = move |error: &io::Error, code: i32| {
-        let lines = fatal_lines(error, code, role);
+        let lines = fatal_lines(error, code, role, &report.fork_point);
         if let Some(log) = log_sink {
             log_fatal_lines(log, &lines);
-            fatal_logged.store(true, Ordering::Relaxed);
+            report.logged.store(true, Ordering::Relaxed);
         }
         lines
     };
@@ -374,6 +384,7 @@ fn run_daemon_transfer(
         write_stream,
         ServerTransferHooks {
             daemon_log,
+            fork_point: Some(Arc::clone(&report.fork_point)),
             fatal_report: Some(&fatal_report),
             ..ServerTransferHooks::default()
         },
@@ -390,15 +401,21 @@ fn log_fatal_lines(log: &SharedLogSink, lines: &[Vec<u8>]) {
 /// The lines a daemon server reports for a transfer that `error` ended with
 /// `code`: the cause, when upstream prints one, then the `rsync error:` trailer.
 ///
-/// A receiver's trailer names the generator, the process upstream's fatal
-/// stat and %stat errors come from. The brand is the daemon binary's own,
-/// from argv[0].
-fn fatal_lines(error: &io::Error, code: i32, role: ServerRole) -> Vec<Vec<u8>> {
+/// The trailer names the process upstream's `who_am_i()` would: a receiver is
+/// the lone `Receiver` until `fork_point` is marked, and after it the
+/// generator, the process upstream's fatal stat and %stat errors come from,
+/// or the receiver child for its own commit failures. The brand is the daemon
+/// binary's own, from argv[0].
+///
+/// upstream: rsync.c:987-995 who_am_i(), main.c:1077 do_recv()
+fn fatal_lines(
+    error: &io::Error,
+    code: i32,
+    role: ServerRole,
+    fork_point: &core::server::ForkPoint,
+) -> Vec<Vec<u8>> {
     let brand = branding::detect_brand(std::env::args_os().next().as_deref());
-    let role = match role {
-        ServerRole::Generator => Role::Sender,
-        ServerRole::Receiver => Role::Generator,
-    };
+    let role = core::exit_code::server_who(role, fork_point, error);
     let code = core::exit_code::ExitCode::from_raw(code);
     core::exit_code::fatal_report_lines(error, code, role, brand)
 }
@@ -579,7 +596,7 @@ fn execute_transfer(
     // exchanges (NDX_DONE, stats, goodbye) when TCP backpressure occurs,
     // causing 10-second hangs. Standard I/O handles partial writes correctly,
     // matching upstream rsync's socket I/O model.
-    let fatal_logged = AtomicBool::new(false);
+    let report = FatalReportState::default();
     let result = run_daemon_transfer(
         config,
         handshake,
@@ -587,7 +604,7 @@ fn execute_transfer(
         write_stream,
         daemon_log,
         ctx.log_sink,
-        &fatal_logged,
+        &report,
     );
 
     // Diagnostics emitted while the transfer ran go to the daemon log.
@@ -663,9 +680,9 @@ fn execute_transfer(
                 .unwrap_or_else(|| core::server::error::rerr_for_io_error(&err));
             if let Some(log) = ctx.log_sink
                 && code != 0
-                && !fatal_logged.load(Ordering::Relaxed)
+                && !report.logged.load(Ordering::Relaxed)
             {
-                log_fatal_lines(log, &fatal_lines(&err, code, role));
+                log_fatal_lines(log, &fatal_lines(&err, code, role, &report.fork_point));
             }
             Err(code)
         }

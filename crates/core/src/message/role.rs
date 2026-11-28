@@ -27,7 +27,63 @@ pub enum Role {
     Daemon,
 }
 
+/// How far a transfer process has come, as upstream's `who_am_i()` sees it.
+///
+/// oc runs the generator and the receiver as threads of one process; the
+/// phase names the process upstream would be in at the same point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ProcessPhase {
+    /// `parse_arguments()` has not returned yet.
+    ///
+    /// upstream: options.c:98 `am_starting_up = 1`, cleared at options.c:2735
+    /// (options.c:1635 for a daemon's own command line).
+    StartingUp,
+    /// Options are parsed and a receiving side is still one process.
+    ///
+    /// upstream: main.c:117-118 - `am_receiver` and `am_generator` are "only
+    /// set to 1 after the receiver/generator fork".
+    BeforeFork,
+    /// The parent `do_recv()` leaves running after its fork.
+    ///
+    /// upstream: main.c:1142 `am_generator = 1`.
+    ForkedGenerator,
+    /// The child `do_recv()` forks to receive the file data.
+    ///
+    /// upstream: main.c:1083-1084 `am_receiver = 1`.
+    ForkedReceiver,
+}
+
 impl Role {
+    /// The role upstream's `who_am_i()` names for a process on the server
+    /// (`am_server`) or the client side that sends (`am_sender`) or receives,
+    /// at `phase`.
+    ///
+    /// The remote-shell server, the daemon and the client pick the tag of a
+    /// failure whose reporter depends on the phase through this one mapping,
+    /// so all three name the process upstream would. A sender never forks:
+    /// its tag is the same in every phase past start-up.
+    ///
+    /// upstream: rsync.c:987-995 who_am_i() - `am_starting_up` answers
+    /// `"server"` or `"client"`; past it `am_sender`, `am_generator` and
+    /// `am_receiver` are tested in that order and `"Receiver"` is what is left
+    /// for the pre-forked receiver.
+    #[must_use]
+    pub const fn who_am_i(am_server: bool, am_sender: bool, phase: ProcessPhase) -> Self {
+        match (phase, am_sender) {
+            (ProcessPhase::StartingUp, _) => {
+                if am_server {
+                    Self::Server
+                } else {
+                    Self::Client
+                }
+            }
+            (_, true) => Self::Sender,
+            (ProcessPhase::BeforeFork, false) => Self::PreForkReceiver,
+            (ProcessPhase::ForkedGenerator, false) => Self::Generator,
+            (ProcessPhase::ForkedReceiver, false) => Self::Receiver,
+        }
+    }
+
     /// All trailer roles in the canonical ordering used by upstream diagnostics.
     ///
     /// The ordering mirrors how rsync labels emit trailer roles when rendering
@@ -262,6 +318,42 @@ mod tests {
         let err = "invalid".parse::<Role>().unwrap_err();
         let msg = format!("{err}");
         assert!(msg.contains("unrecognised"));
+    }
+
+    /// WHY: the tag is upstream's `who_am_i()` (rsync.c:987-995), row for row.
+    /// `am_starting_up` wins over everything and only then does `am_server`
+    /// matter; past it a sender is `sender` whatever the phase, and a
+    /// receiving side is the capitalised `Receiver` until `do_recv()` forks
+    /// (main.c:1077), then `generator` in the parent (main.c:1142) and
+    /// `receiver` in the child (main.c:1084). A receiving server that fails
+    /// before the fork is therefore never `generator`.
+    #[test]
+    fn who_am_i_follows_upstream_row_for_row() {
+        use ProcessPhase::{BeforeFork, ForkedGenerator, ForkedReceiver, StartingUp};
+        // (am_server, am_sender, phase, who_am_i())
+        let table = [
+            (false, false, StartingUp, "client"),
+            (false, true, StartingUp, "client"),
+            (true, false, StartingUp, "server"),
+            (true, true, StartingUp, "server"),
+            (false, true, BeforeFork, "sender"),
+            (true, true, BeforeFork, "sender"),
+            (false, true, ForkedGenerator, "sender"),
+            (true, true, ForkedReceiver, "sender"),
+            (false, false, BeforeFork, "Receiver"),
+            (true, false, BeforeFork, "Receiver"),
+            (false, false, ForkedGenerator, "generator"),
+            (true, false, ForkedGenerator, "generator"),
+            (false, false, ForkedReceiver, "receiver"),
+            (true, false, ForkedReceiver, "receiver"),
+        ];
+        for (am_server, am_sender, phase, expected) in table {
+            assert_eq!(
+                Role::who_am_i(am_server, am_sender, phase).as_str(),
+                expected,
+                "am_server={am_server} am_sender={am_sender} {phase:?}"
+            );
+        }
     }
 
     #[test]

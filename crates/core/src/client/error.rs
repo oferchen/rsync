@@ -9,7 +9,7 @@ use thiserror::Error;
 use super::summary::ClientSummary;
 use crate::auth::supported_daemon_digest_list;
 use crate::exit_code::{ErrorCodification, ExitCode, HasExitCode};
-use crate::message::{Message, Role};
+use crate::message::{Message, ProcessPhase, Role};
 use crate::rsync_error;
 use engine::local_copy::{
     DestinationEntry, LocalCopyError, LocalCopyErrorKind, LocalCopySide, upstream_io_error,
@@ -747,8 +747,9 @@ fn full_fname_as_given(path: &Path) -> String {
 ///
 /// `tmpdir` is a receiver-only option (options.c:3106-3109 forwards `--temp-dir`
 /// to the remote only when `am_sender`), so callers invoke this only when the
-/// local process receives - a local copy or a pull, never a push. The receiver
-/// role tags the diagnostic to match upstream's `who_am_i()` in `do_recv()`.
+/// local process receives - a local copy or a pull, never a push. The
+/// diagnostic is tagged `Receiver`, upstream's `who_am_i()` in `do_recv()`
+/// before its fork.
 #[cold]
 pub(crate) fn validate_temp_dir(temp_dir: &Path) -> Result<(), ClientError> {
     match std::fs::metadata(temp_dir) {
@@ -790,9 +791,12 @@ pub(crate) fn validate_backup_dir(backup_dir: &Path, dest_dir: &Path) -> Result<
     })
 }
 
+/// upstream: main.c:1036-1074 - do_recv() makes both checks before it forks
+/// (main.c:1077), so the receiving client is still the lone `Receiver`.
 #[cold]
 fn temp_dir_error(text: String, code: ExitCode) -> ClientError {
-    let message = rsync_error!(code.as_i32(), text).with_role(Role::Receiver);
+    let role = Role::who_am_i(false, false, ProcessPhase::BeforeFork);
+    let message = rsync_error!(code.as_i32(), text).with_role(role);
     ClientError::with_code(code, message)
 }
 
@@ -1352,6 +1356,9 @@ mod tests {
             let msg = error.to_string();
             assert!(msg.contains("The temp-dir does not exist:"), "{msg}");
             assert!(msg.contains(&missing.display().to_string()), "{msg}");
+            // upstream: main.c:1069 is reached before do_recv() forks; 3.5.2
+            // prints `... at main.c(1069) [Receiver=3.5.2]`.
+            assert!(msg.contains("[Receiver="), "{msg}");
         }
 
         /// upstream: main.c:1063-1065 do_recv() - an existing non-directory
