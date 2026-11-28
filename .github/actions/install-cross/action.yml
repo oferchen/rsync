@@ -1,0 +1,46 @@
+name: cross (pinned)
+description: >-
+  Install the cross release pinned in tools/ci/cross-pin.toml and fail unless
+  `cross --version` reports it. The pin lives outside .github/workflows and is
+  resolved by tools/ci/cross_images.py.
+outputs:
+  version:
+    description: The pinned cross release that was installed
+    value: ${{ steps.pin.outputs.version }}
+runs:
+  using: composite
+  steps:
+    # cross_images.py needs tomllib (Python 3.11+); update-environment off
+    # leaves the job's own python untouched.
+    - name: Python for the pin resolver
+      id: py
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+        update-environment: 'false'
+
+    - name: Resolve the cross pin
+      id: pin
+      shell: bash
+      env:
+        PIN_PYTHON: ${{ steps.py.outputs.python-path }}
+      run: |
+        "$PIN_PYTHON" tools/ci/cross_images.py resolve
+
+    - name: Install cross ${{ steps.pin.outputs.version }}
+      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+      with:
+        tool: cross@${{ steps.pin.outputs.version }}
+
+    - name: Verify cross ${{ steps.pin.outputs.version }}
+      shell: bash
+      env:
+        PIN_VERSION: ${{ steps.pin.outputs.version }}
+      run: |
+        reported="$(cross --version)"
+        printf '%s\n' "$reported"
+        release="$(sed -n 's/^cross \([0-9][0-9.]*\).*/\1/p' <<<"$reported")"
+        if [[ "$release" != "$PIN_VERSION" ]]; then
+          echo "::error::the cross pin is $PIN_VERSION, but cross reports ${release:-nothing}"
+          exit 1
+        fi

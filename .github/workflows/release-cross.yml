@@ -318,10 +318,8 @@ jobs:
           channel: ${{ matrix.toolchain }}
           targets: ${{ matrix.target }}
 
-      - name: Install cross
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
-        with:
-          tool: cross
+      - name: Install cross (pinned)
+        uses: ./.github/actions/install-cross
 
       - name: Cache cargo builds
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2

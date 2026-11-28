@@ -1,0 +1,69 @@
+# Weekly refresh of the pinned cross-rs musl base images and cross release.
+#
+# Reads the digest each ghcr.io/cross-rs/<arch>-unknown-linux-musl:main tag
+# points at and the latest cross release and, when a pin moved, opens (or
+# updates) one pull request. The edits touch only docker/Dockerfile.*-musl
+# and tools/ci/cross-pin.toml, never .github/workflows, so the merge train can
+# merge the pull request once the musl-release-images workflow on it passes.
+#
+# Pushes and pull requests made with the default GITHUB_TOKEN do not start CI,
+# so the job pushes and opens the pull request with the TOOLCHAIN_REFRESH_TOKEN
+# secret (contents and pull-requests write) and fails when it is not set.
+name: Cross image refresh
+
+on:
+  schedule:
+  - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: cross-image-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: refresh pinned cross images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BRANCH: chore/cross-image-refresh
+    steps:
+    - name: Require the refresh token
+      env:
+        REFRESH_TOKEN: ${{ secrets.TOOLCHAIN_REFRESH_TOKEN }}
+      run: |
+        if [[ -z "$REFRESH_TOKEN" ]]; then
+          echo "::error::the TOOLCHAIN_REFRESH_TOKEN secret is not set; a refresh pull request opened with GITHUB_TOKEN would never run CI"
+          exit 1
+        fi
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        token: ${{ secrets.TOOLCHAIN_REFRESH_TOKEN }}
+    - name: Refresh pins from the registry and the cross release feed
+      id: refresh
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: python3 tools/ci/cross_images.py refresh --summary "$RUNNER_TEMP/refresh-body.md"
+    - name: Open or update the refresh pull request
+      if: steps.refresh.outputs.changed == 'true'
+      env:
+        GH_TOKEN: ${{ secrets.TOOLCHAIN_REFRESH_TOKEN }}
+      run: |
+        set -euo pipefail
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git switch -C "$BRANCH"
+        git commit -qam "chore: refresh pinned cross images"
+        git push --force origin "$BRANCH"
+        if [[ "$(gh pr view "$BRANCH" --json state --jq .state 2>/dev/null || true)" == OPEN ]]; then
+          gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/refresh-body.md"
+        else
+          gh pr create --head "$BRANCH" --base master \
+            --title "chore: refresh pinned cross images" \
+            --body-file "$RUNNER_TEMP/refresh-body.md"
+        fi

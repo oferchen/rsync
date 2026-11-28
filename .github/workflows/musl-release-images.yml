@@ -1,0 +1,96 @@
+# Builds the release musl images and a static oc-rsync in each, the way the
+# linux-musl release job does, before a tag ever needs them.
+#
+# The base images are pinned by digest in docker/Dockerfile.<arch>-musl and
+# cross by tools/ci/cross-pin.toml; the weekly cross-image-refresh pull
+# request moves those pins, and this workflow is what proves a move before
+# it merges. Not a required check: it runs only when the files that make the
+# images change.
+name: Musl release images
+
+on:
+  pull_request:
+    paths:
+    - docker/Dockerfile.*-musl
+    - Cross.toml
+    - tools/ci/cross-pin.toml
+    - tools/ci/cross_images.py
+    - tools/ci/install_musl_libacl.sh
+    - tools/ci/musl-libacl.sha256
+    - .github/actions/install-cross/**
+    - .github/workflows/musl-release-images.yml
+  push:
+    branches: [master]
+    paths:
+    - docker/Dockerfile.*-musl
+    - Cross.toml
+    - tools/ci/cross-pin.toml
+    - tools/ci/cross_images.py
+    - tools/ci/install_musl_libacl.sh
+    - tools/ci/musl-libacl.sha256
+    - .github/actions/install-cross/**
+    - .github/workflows/musl-release-images.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: musl-release-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: musl release image (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: x86_64
+          target: x86_64-unknown-linux-musl
+        - arch: aarch64
+          target: aarch64-unknown-linux-musl
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install Rust toolchain
+      uses: ./.github/actions/rust-toolchain
+      with:
+        channel: stable
+        targets: ${{ matrix.target }}
+
+    - name: Install cross (pinned)
+      uses: ./.github/actions/install-cross
+
+    # The same command as the linux-musl release job, so the image cross
+    # builds from docker/Dockerfile.<arch>-musl is the one a tag would use.
+    - name: Build static musl binary
+      run: cross build --locked --profile dist --target ${{ matrix.target }} --features quic
+
+    - name: Check the binary is static and carries ACL and xattr support
+      env:
+        ARCH: ${{ matrix.arch }}
+        TARGET: ${{ matrix.target }}
+      run: |
+        set -euo pipefail
+        bin="target/$TARGET/dist/oc-rsync"
+        kind="$(file -b "$bin")"
+        printf '%s\n' "$kind"
+        if ! grep -Eq 'statically linked|static-pie linked' <<<"$kind"; then
+          echo "::error::$bin is not statically linked"
+          exit 1
+        fi
+        # Run the built binary inside the pinned base image through its
+        # /qemu-runner (emulated for aarch64), so both arches check the artifact.
+        image="$(sed -n 's/^FROM //p' "docker/Dockerfile.$ARCH-musl")"
+        version="$(docker run --rm -v "$PWD/target:/target:ro" --entrypoint /qemu-runner "$image" "$ARCH" "/target/$TARGET/dist/oc-rsync" --version)"
+        printf '%s\n' "$version"
+        for feature in ACLs xattrs; do
+          if ! grep -qw "$feature" <<<"$version"; then
+            echo "::error::oc-rsync --version for $TARGET does not list $feature"
+            exit 1
+          fi
+        done
