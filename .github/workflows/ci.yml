@@ -449,7 +449,7 @@ jobs:
     - name: Install musl toolchain
       run: bash tools/ci/apt_update.sh && sudo apt-get install -y musl-tools
     - name: Install musl libacl (release image packages)
-      run: sudo bash tools/ci/install_musl_libacl.sh docker/Dockerfile.x86_64-musl tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
+      run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       with:
@@ -792,7 +792,7 @@ jobs:
       run: bash tools/ci/apt_update.sh && sudo apt-get install -y musl-tools
     - name: Install musl libacl (release image packages)
       if: needs.changes.outputs.docs_only != 'true'
-      run: sudo bash tools/ci/install_musl_libacl.sh docker/Dockerfile.x86_64-musl tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
+      run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache
       if: needs.changes.outputs.docs_only != 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0

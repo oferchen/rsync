@@ -1,46 +1,15 @@
 # Custom cross image for x86_64-unknown-linux-musl with ACL and xattr support
-# Uses Alpine packages for musl-native libacl and libattr
+# Installs musl-native static libacl and libattr from Alpine packages, verified
+# against tools/ci/musl-libacl.sha256 (the same list the musl CI jobs use)
 
 FROM ghcr.io/cross-rs/x86_64-unknown-linux-musl:main
 
-# Install wget for downloading Alpine packages
-RUN apt-get update && apt-get install -y wget && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y curl ca-certificates && rm -rf /var/lib/apt/lists/*
 
-# Set up Alpine package download location
-WORKDIR /tmp/alpine-packages
+COPY tools/ci/install_musl_libacl.sh tools/ci/musl-libacl.sha256 /tmp/libacl/
 
-# Download Alpine packages directly for x86_64 target architecture
-# APK files are tar.gz archives that can be extracted directly
-RUN wget -q https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/acl-2.3.2-r1.apk && \
-    wget -q https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/acl-dev-2.3.2-r1.apk && \
-    wget -q https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/acl-static-2.3.2-r1.apk && \
-    wget -q https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/attr-2.5.2-r2.apk && \
-    wget -q https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/attr-dev-2.5.2-r2.apk && \
-    wget -q https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/attr-static-2.5.2-r2.apk && \
-    wget -q https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/libattr-2.5.2-r2.apk && \
-    ls -la *.apk
-
-# Extract the packages
-RUN mkdir -p /tmp/extracted && \
-    for pkg in *.apk; do \
-        echo "Extracting $pkg..." && \
-        tar -xzf "$pkg" -C /tmp/extracted; \
-    done && \
-    echo "=== Extracted contents ===" && \
-    find /tmp/extracted -type f \( -name "*.a" -o -name "*.so*" -o -name "*.h" \)
-
-# Copy headers to the cross-compiler's sysroot (preserve directory structure)
-RUN cp -rv /tmp/extracted/usr/include/* /usr/local/x86_64-linux-musl/include/
-
-# Copy static libraries to the cross-compiler's sysroot
-RUN cp -v /tmp/extracted/usr/lib/*.a /usr/local/x86_64-linux-musl/lib/
-
-# Copy shared libraries for completeness (optional, may not exist)
-RUN cp -v /tmp/extracted/usr/lib/*.so* /usr/local/x86_64-linux-musl/lib/ 2>/dev/null || true && \
-    cp -v /tmp/extracted/lib/*.so* /usr/local/x86_64-linux-musl/lib/ 2>/dev/null || true
-
-# Cleanup
-RUN rm -rf /tmp/alpine-packages /tmp/extracted
+RUN bash /tmp/libacl/install_musl_libacl.sh x86_64 /tmp/libacl/musl-libacl.sha256 /usr/local/x86_64-linux-musl && \
+    rm -r /tmp/libacl
 
 # Verify the installation
 RUN echo "=== Verifying installation ===" && \
