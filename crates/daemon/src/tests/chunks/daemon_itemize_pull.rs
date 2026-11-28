@@ -1,8 +1,12 @@
 /// End-to-end test for itemize (`-i`) output in daemon pull mode.
 ///
-/// Verifies that when verbosity is enabled during a pull transfer from an
-/// oc-rsync daemon, the client collects events with correct kinds and relative
-/// paths for both newly created and updated files.
+/// Verifies that a pull from an oc-rsync daemon with a custom `--out-format`
+/// hands the client one event per itemized entry, carrying the `%i` string
+/// rsync 3.5.2 prints for `rsync -rt --out-format='%i %n%L'`.
+///
+/// A remote transfer collects events only under a custom `--out-format`.
+/// Plain `-v` / `-i` rows are written straight to stdout as they are produced
+/// (upstream `log_item(FCLIENT, ...)`), so they never reach the summary.
 ///
 /// # Scenario
 ///
@@ -14,16 +18,23 @@
 /// Destination (client side):
 ///   existing.txt      (stale content, backdated mtime)
 ///
-/// After pull with verbosity=1, the client should report DataCopied events for
-/// all three files and a DirectoryCreated event for subdir.
+/// The client should report DataCopied events for all three files and a
+/// DirectoryCreated event for subdir:
+///
+/// ```text
+/// >f.st...... existing.txt
+/// >f+++++++++ new_file.txt
+/// cd+++++++++ subdir/
+/// >f+++++++++ subdir/nested.txt
+/// ```
 ///
 /// # Upstream Reference
 ///
-/// - `log.c:log_item()` - formats itemize output
-/// - `receiver.c` - emits MSG_INFO frames carrying itemize strings
+/// - `log.c:950-955` - `log_item()` renders `stdout_format` on the client
+/// - `generator.c:625-630` - `itemize()` reports each significant entry; on a
+///   pull the generator runs in the client
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: pull of a new file emits no DataCopied itemize event"]
 fn daemon_itemize_pull_reports_events() {
     use core::client::ClientEventKind;
 
@@ -85,7 +96,9 @@ fn daemon_itemize_pull_reports_events() {
             OsString::from(&rsync_url),
             OsString::from(dest_dir.as_os_str()),
         ])
-        .verbosity(1)
+        .times(true)
+        .out_format_forwards_i(true)
+        .render_out_format_locally(true)
         .force_event_collection(true)
         .build();
 
@@ -116,6 +129,23 @@ fn daemon_itemize_pull_reports_events() {
     );
 
     let events = summary.events();
+
+    // The `./` row is left out: it depends on the two roots' mtimes.
+    let rows: Vec<(&std::path::Path, Option<&str>)> = events
+        .iter()
+        .map(|e| (e.relative_path(), e.itemize_override()))
+        .collect();
+    for (name, itemize) in [
+        ("existing.txt", ">f.st......"),
+        ("new_file.txt", ">f+++++++++"),
+        ("subdir", "cd+++++++++"),
+        ("subdir/nested.txt", ">f+++++++++"),
+    ] {
+        assert!(
+            rows.contains(&(std::path::Path::new(name), Some(itemize))),
+            "expected `{itemize} {name}`, got: {rows:?}"
+        );
+    }
 
     // Collect DataCopied events by relative path
     let data_copied_paths: Vec<&std::path::Path> = events
