@@ -825,6 +825,29 @@ impl ReceiverContext {
                                 }
                                 continue;
                             }
+                            // upstream: generator.c:2355-2357 - `rsyserr(FERROR,
+                            // errno, "failed to open %s, continuing",
+                            // full_fname(fnamecmp))`. `FERROR` leaves
+                            // `got_xfer_error` clear (log.c:417-418), so the
+                            // exit code is unchanged. Emitted here, on the
+                            // session thread and in request order, ahead of the
+                            // whole-file request for the same entry.
+                            if let Some(error) = basis_result.open_failure.take() {
+                                // upstream: syscall.c:2991-3002 - a confinement
+                                // refusal prints as ELOOP.
+                                let shown = fast_io::refusal_errno::reported_refusal(&error);
+                                let _ = self.emit_error_line(
+                                    writer,
+                                    &format!(
+                                        "rsync: [{}] failed to open {}, continuing: {}\n",
+                                        crate::role_trailer::GENERATOR,
+                                        self.full_fname_in_dest(dest_dir, &file_path),
+                                        logging::upstream_errno_text(
+                                            shown.as_ref().unwrap_or(&error)
+                                        ),
+                                    ),
+                                );
+                            }
                             // upstream: generator.c:606,598 - before requesting
                             // the file the generator diffs the sender's xattrs
                             // against the basis (fnamecmp) and requests every

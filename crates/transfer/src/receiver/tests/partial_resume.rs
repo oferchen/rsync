@@ -61,6 +61,7 @@ fn basis_file_result_is_empty_when_no_signature() {
         fnamecmp_type: protocol::FnameCmpType::Fname,
         xname: None,
         backup_notice: None,
+        open_failure: None,
     };
     assert!(result.is_empty());
 }
@@ -83,6 +84,7 @@ fn basis_file_result_is_not_empty_when_has_signature() {
         fnamecmp_type: protocol::FnameCmpType::Fname,
         xname: None,
         backup_notice: None,
+        open_failure: None,
     };
     assert!(!result.is_empty());
 }

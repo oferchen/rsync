@@ -10,7 +10,7 @@ use metadata::ModifyWindow;
 
 use crate::delta::{DeltaSignatureIndex, SignatureLayoutParams, calculate_signature_layout};
 use crate::local_copy::executor::directory::pair_checksums_match;
-use crate::local_copy::{DeltaBasis, LocalCopyError};
+use crate::local_copy::{DeltaBasis, LocalCopyError, full_fname, upstream_io_error};
 use crate::signature::{
     PARALLEL_THRESHOLD_BYTES, SignatureAlgorithm, SignatureError, generate_file_signature,
     generate_file_signature_windowed,
@@ -180,13 +180,20 @@ pub(crate) fn build_basis_signature(
         return Ok(None);
     };
 
-    let basis = role.open(destination).map_err(|error| {
-        LocalCopyError::io(
-            "read existing destination",
-            destination.to_path_buf(),
-            error,
-        )
-    })?;
+    // upstream: generator.c:2355-2368 - a basis that does not open is reported
+    // with `rsyserr(FERROR, ...)`, which leaves the exit code alone
+    // (log.c:417-418), and the file is then sent whole as if it were missing.
+    let basis = match role.open(destination) {
+        Ok(basis) => basis,
+        Err(error) => {
+            eprintln!(
+                "rsync: [generator] failed to open {}, continuing: {}",
+                full_fname(destination),
+                upstream_io_error(&error)
+            );
+            return Ok(None);
+        }
+    };
 
     // Computing the basis block checksums (the delta signature) is the
     // single-threaded hot path of a delta transfer: perf shows md4::compress
