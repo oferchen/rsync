@@ -49,6 +49,8 @@
 //! assert_eq!(summary.files_copied(), 1);
 //! ```
 
+mod batch_list_mode;
+mod batch_order;
 pub mod buffer_pool;
 pub mod clonefile;
 mod context;
@@ -68,6 +70,7 @@ mod dir_merge;
 mod error;
 mod executor;
 mod filter_program;
+mod generator_reads;
 mod hard_links;
 mod metadata_sync;
 mod operands;

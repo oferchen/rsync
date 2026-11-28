@@ -6,7 +6,9 @@
 //!
 //! upstream: generator.c:873 `find_fuzzy()`.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,19 +17,163 @@ use super::trace::{trace_fuzzy_distance, trace_fuzzy_size_mtime_match};
 use super::{FUZZY_LEVEL_2, FuzzyMatch, FuzzyMatcher};
 
 /// A destination-directory file eligible to be a fuzzy basis.
+#[derive(Debug)]
 struct Candidate {
-    /// Basename as raw OS bytes. Distance scoring and the candidate sort both
-    /// run on these bytes, never a lossy-UTF8 rendering, so non-UTF8 filenames
-    /// score and order exactly as upstream's byte-oriented `fuzzy_distance()`
-    /// and bytewise `f_name_cmp()` dictate. upstream: util1.c:1854
-    /// `fuzzy_distance()`, flist.c `f_name_cmp()`.
-    name: Vec<u8>,
-    /// Absolute path to the candidate file.
-    path: PathBuf,
+    /// Basename as raw OS bytes, a range of [`DirCandidates::names`].
+    /// Distance scoring and the candidate sort both run on these bytes, never
+    /// a lossy-UTF8 rendering, so non-UTF8 filenames score and order exactly
+    /// as upstream's byte-oriented `fuzzy_distance()` and bytewise
+    /// `f_name_cmp()` dictate. upstream: util1.c:1854 `fuzzy_distance()`,
+    /// flist.c `f_name_cmp()`.
+    name: Range<usize>,
     /// File length in bytes.
     size: u64,
     /// Modification time in whole seconds since the Unix epoch, if available.
     mtime_secs: Option<i64>,
+    /// Set once the file itself is about to be rewritten, so it no longer
+    /// serves as a basis. upstream: generator.c:2348-2351 FLAG_FILE_SENT.
+    sent: bool,
+}
+
+/// The candidates of one scanned directory, their names packed in one buffer
+/// that is reused when the next directory is read.
+#[derive(Debug, Default)]
+struct DirCandidates {
+    dir: PathBuf,
+    names: Vec<u8>,
+    candidates: Vec<Candidate>,
+}
+
+impl DirCandidates {
+    fn name(&self, candidate: &Candidate) -> &[u8] {
+        &self.names[candidate.name.clone()]
+    }
+
+    /// Replaces the candidates with those of `dir`, sorted by basename to
+    /// mirror upstream's sorted dirlist ordering (flist.c:3572
+    /// `flist_sort_and_clean`). Skips non-regular and zero-length files.
+    ///
+    /// The directory is listed beneath the pinned destination, so a
+    /// destination swapped after the receiver entered it cannot offer another
+    /// directory's files as candidates.
+    ///
+    /// upstream: generator.c:894-898,888 - `F_IS_ACTIVE`, `S_ISREG`, and
+    /// `!F_LENGTH(fp)` screening; generator.c:2230 reads the dirlist by a name
+    /// relative to the entered destination.
+    fn fill(&mut self, dir: &Path) {
+        self.dir.clear();
+        self.dir.push(dir);
+        self.names.clear();
+        self.candidates.clear();
+        let Ok(entries) = fast_io::destination_at::read_dir(dir) else {
+            return;
+        };
+        for (file_name, metadata) in entries {
+            // upstream: generator.c:897 - skip zero-length files.
+            if !metadata.is_file() || metadata.is_empty() {
+                continue;
+            }
+            let start = self.names.len();
+            self.names.extend_from_slice(&os_str_bytes(&file_name));
+            self.candidates.push(Candidate {
+                name: start..self.names.len(),
+                size: metadata.len(),
+                mtime_secs: metadata.modified().ok().map(system_time_to_secs),
+                sent: false,
+            });
+        }
+        // upstream: flist.c `f_name_cmp()` sorts the dirlist bytewise; a
+        // bytewise sort here keeps the tie-break scan order identical for
+        // non-UTF8 names.
+        let names = &self.names;
+        self.candidates
+            .sort_unstable_by(|a, b| names[a.name.clone()].cmp(&names[b.name.clone()]));
+    }
+
+    /// The path of `candidate`, for the basis the scan picked.
+    fn path(&self, candidate: &Candidate) -> PathBuf {
+        self.dir.join(bytes_os_str(self.name(candidate)))
+    }
+}
+
+/// The fuzzy candidate lists of one destination directory, read once.
+///
+/// upstream: generator.c:2222-2238 reads `fuzzy_dirlist[]` at the first file of
+/// a directory that has no basis, and generator.c:1765-1773 frees it when the
+/// next directory entry is processed. Files the run writes afterwards are
+/// therefore never candidates, and a file the generator decides to update is
+/// marked sent (generator.c:2348-2351) so it stops being one.
+///
+/// Reading another directory reuses the buffers of the last one, so a walk
+/// holds one name buffer per scanned directory, not one allocation per name.
+#[derive(Debug, Default)]
+pub struct FuzzyDirlist {
+    /// Candidates per scanned directory: the destination directory first, then
+    /// each level-2 basis directory (generator.c:2226-2234). Only the first
+    /// `read` slots are current.
+    dirs: Vec<DirCandidates>,
+    read: usize,
+}
+
+impl FuzzyDirlist {
+    /// Reads the candidates `matcher` scans for a file in `dest_dir`.
+    #[must_use]
+    pub fn read(matcher: &FuzzyMatcher, dest_dir: &Path) -> Self {
+        let mut dirlist = Self::default();
+        dirlist.reread(matcher, dest_dir);
+        dirlist
+    }
+
+    /// Replaces the candidates with those `matcher` scans for a file in
+    /// `dest_dir`, reusing the buffers.
+    pub fn reread(&mut self, matcher: &FuzzyMatcher, dest_dir: &Path) {
+        let basis_dirs: &[PathBuf] = if matcher.fuzzy_level >= FUZZY_LEVEL_2 {
+            &matcher.fuzzy_basis_dirs
+        } else {
+            &[]
+        };
+        self.read = 1 + basis_dirs.len();
+        if self.dirs.len() < self.read {
+            self.dirs.resize_with(self.read, DirCandidates::default);
+        }
+        self.dirs[0].fill(dest_dir);
+        for (slot, dir) in self.dirs[1..].iter_mut().zip(basis_dirs) {
+            slot.fill(dir);
+        }
+    }
+
+    /// Drops the candidates, keeping the buffers for the next read.
+    pub fn clear(&mut self) {
+        self.read = 0;
+    }
+
+    /// The destination directory the candidates were read from, if any.
+    #[must_use]
+    pub fn dir(&self) -> Option<&Path> {
+        self.scanned().first().map(|dir| dir.dir.as_path())
+    }
+
+    fn scanned(&self) -> &[DirCandidates] {
+        &self.dirs[..self.read]
+    }
+
+    /// Stops offering the destination-directory file `name` as a basis.
+    ///
+    /// upstream: generator.c:2348-2351 marks only `fuzzy_dirlist[0]`.
+    pub fn mark_sent(&mut self, name: &OsStr) {
+        let name = os_str_bytes(name);
+        let Some(dir) = self.dirs[..self.read].first_mut() else {
+            return;
+        };
+        let names = &dir.names;
+        if let Some(candidate) = dir
+            .candidates
+            .iter_mut()
+            .find(|candidate| names[candidate.name.clone()] == *name)
+        {
+            candidate.sent = true;
+        }
+    }
 }
 
 /// Returns the raw OS bytes of a filename component.
@@ -36,19 +182,37 @@ struct Candidate {
 /// byte-oriented fuzzy comparison. On other platforms filenames are valid
 /// Unicode, so the UTF-8 encoding is a lossless, deterministic stand-in.
 #[cfg(unix)]
-fn os_str_bytes(s: &OsStr) -> Vec<u8> {
+fn os_str_bytes(s: &OsStr) -> Cow<'_, [u8]> {
     use std::os::unix::ffi::OsStrExt;
-    s.as_bytes().to_vec()
+    Cow::Borrowed(s.as_bytes())
 }
 
 /// Returns the raw OS bytes of a filename component (non-Unix fallback).
 #[cfg(not(unix))]
-fn os_str_bytes(s: &OsStr) -> Vec<u8> {
-    s.to_string_lossy().into_owned().into_bytes()
+fn os_str_bytes(s: &OsStr) -> Cow<'_, [u8]> {
+    match s.to_string_lossy() {
+        Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
+        Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+    }
+}
+
+/// The filename component [`os_str_bytes`] produced `bytes` from.
+#[cfg(unix)]
+fn bytes_os_str(bytes: &[u8]) -> &OsStr {
+    use std::os::unix::ffi::OsStrExt;
+    OsStr::from_bytes(bytes)
+}
+
+/// The filename component [`os_str_bytes`] produced `bytes` from (non-Unix
+/// fallback: the bytes are UTF-8).
+#[cfg(not(unix))]
+fn bytes_os_str(bytes: &[u8]) -> &OsStr {
+    OsStr::new(std::str::from_utf8(bytes).unwrap_or_default())
 }
 
 impl FuzzyMatcher {
-    /// Finds the best fuzzy basis for `target_name` in `dest_dir`.
+    /// Finds the best fuzzy basis for `target_name` in `dest_dir`, reading the
+    /// directory now.
     ///
     /// Mirrors upstream `find_fuzzy()`: an exact size + mtime match (when
     /// `target_mtime` is known) returns immediately; otherwise the candidate
@@ -68,120 +232,73 @@ impl FuzzyMatcher {
         target_size: u64,
         target_mtime: Option<i64>,
     ) -> Option<FuzzyMatch> {
+        self.find_in(
+            &FuzzyDirlist::read(self, dest_dir),
+            target_name,
+            target_size,
+            target_mtime,
+        )
+    }
+
+    /// Finds the best fuzzy basis for `target_name` among `dirlist`'s
+    /// candidates, skipping the exact-name file and any file marked sent.
+    ///
+    /// upstream: generator.c:873 `find_fuzzy()`.
+    pub fn find_in(
+        &self,
+        dirlist: &FuzzyDirlist,
+        target_name: &OsStr,
+        target_size: u64,
+        target_mtime: Option<i64>,
+    ) -> Option<FuzzyMatch> {
         let target_bytes = os_str_bytes(target_name);
-        let target_suffix = find_filename_suffix(&target_bytes).to_vec();
-
-        // upstream: generator.c:885/873 - iterate dirlist_array[0..fuzzy_basis],
-        // the destination directory first then each reference directory.
-        let mut dirs: Vec<&Path> = Vec::with_capacity(1 + self.fuzzy_basis_dirs.len());
-        dirs.push(dest_dir);
-        if self.fuzzy_level >= FUZZY_LEVEL_2 {
-            dirs.extend(self.fuzzy_basis_dirs.iter().map(PathBuf::as_path));
-        }
-
-        let per_dir: Vec<Vec<Candidate>> = dirs
-            .iter()
-            .map(|dir| collect_candidates(dir, &target_bytes))
-            .collect();
+        let target_suffix = find_filename_suffix(&target_bytes);
+        // The exact-name file is used as the direct basis (FNAMECMP_FNAME)
+        // before fuzzy matching runs, never as a fuzzy candidate.
+        // upstream: generator.c:894-898 - F_IS_ACTIVE and FLAG_FILE_SENT.
+        let eligible = || {
+            dirlist
+                .scanned()
+                .iter()
+                .flat_map(|dir| dir.candidates.iter().map(move |candidate| (dir, candidate)))
+                .filter(|(dir, candidate)| !candidate.sent && dir.name(candidate) != &*target_bytes)
+        };
 
         // Pass 1: exact size + mtime fast-path. upstream: generator.c:884-908.
         if let Some(target_secs) = target_mtime {
-            for candidates in &per_dir {
-                for candidate in candidates {
-                    if candidate.size == target_size && candidate.mtime_secs == Some(target_secs) {
-                        trace_fuzzy_size_mtime_match(&String::from_utf8_lossy(&candidate.name));
-                        return Some(FuzzyMatch {
-                            path: candidate.path.clone(),
-                            distance: 0,
-                        });
-                    }
+            for (dir, candidate) in eligible() {
+                if candidate.size == target_size && candidate.mtime_secs == Some(target_secs) {
+                    trace_fuzzy_size_mtime_match(&String::from_utf8_lossy(dir.name(candidate)));
+                    return Some(FuzzyMatch {
+                        path: dir.path(candidate),
+                        distance: 0,
+                    });
                 }
             }
         }
 
         // Pass 2: lowest-distance wins. upstream: generator.c:910-950.
         let mut lowest_dist = self.max_distance;
-        let mut best: Option<FuzzyMatch> = None;
-        for candidates in &per_dir {
-            for candidate in candidates {
-                let dist = fuzzy_name_distance(
-                    &candidate.name,
-                    &target_bytes,
-                    &target_suffix,
-                    lowest_dist,
-                );
-                // upstream: generator.c:938-941 - emit each candidate's distance
-                // as fixed-point `%d.%05d` for --debug=FUZZY parsers.
-                trace_fuzzy_distance(&String::from_utf8_lossy(&candidate.name), dist);
-                // upstream: generator.c:942 - `<=` lets a later equal-distance
-                // candidate win; the sorted scan order makes this deterministic.
-                if dist <= lowest_dist {
-                    lowest_dist = dist;
-                    best = Some(FuzzyMatch {
-                        path: candidate.path.clone(),
-                        distance: dist,
-                    });
-                }
+        let mut best = None;
+        for (dir, candidate) in eligible() {
+            let name = dir.name(candidate);
+            let dist = fuzzy_name_distance(name, &target_bytes, target_suffix, lowest_dist);
+            // upstream: generator.c:938-941 - emit each candidate's distance
+            // as fixed-point `%d.%05d` for --debug=FUZZY parsers.
+            trace_fuzzy_distance(&String::from_utf8_lossy(name), dist);
+            // upstream: generator.c:942 - `<=` lets a later equal-distance
+            // candidate win; the sorted scan order makes this deterministic.
+            if dist <= lowest_dist {
+                lowest_dist = dist;
+                best = Some((dir, candidate));
             }
         }
 
-        best
+        best.map(|(dir, candidate)| FuzzyMatch {
+            path: dir.path(candidate),
+            distance: lowest_dist,
+        })
     }
-}
-
-/// Collects the eligible fuzzy candidates in `dir`, sorted by basename to
-/// mirror upstream's sorted dirlist ordering (flist.c:3572
-/// `flist_sort_and_clean`).
-///
-/// Skips non-regular files, zero-length files, and the exact-name file (which,
-/// when present, is used as the direct basis before fuzzy matching runs).
-///
-/// The directory is listed beneath the pinned destination, so a destination
-/// swapped after the receiver entered it cannot offer another directory's
-/// files as candidates.
-///
-/// upstream: generator.c:894-898,888 - `F_IS_ACTIVE`, `S_ISREG`, and
-/// `!F_LENGTH(fp)` screening; generator.c:2230 reads the dirlist by a name
-/// relative to the entered destination.
-fn collect_candidates(dir: &Path, target_name: &[u8]) -> Vec<Candidate> {
-    let Ok(entries) = fast_io::destination_at::read_dir(dir) else {
-        return Vec::new();
-    };
-
-    let mut out = Vec::new();
-    for (file_name, metadata) in entries {
-        if !metadata.is_file() {
-            continue;
-        }
-
-        // upstream: generator.c:897 - skip zero-length files.
-        if metadata.is_empty() {
-            continue;
-        }
-
-        let name = os_str_bytes(&file_name);
-        let path = dir.join(&file_name);
-
-        // The exact-name file is used as the direct basis (FNAMECMP_FNAME)
-        // before fuzzy matching runs, never as a fuzzy candidate. Compare raw
-        // bytes so a non-UTF8 basename is not conflated with the target via
-        // U+FFFD replacement.
-        if name == target_name {
-            continue;
-        }
-
-        out.push(Candidate {
-            name,
-            path,
-            size: metadata.len(),
-            mtime_secs: metadata.modified().ok().map(system_time_to_secs),
-        });
-    }
-
-    // upstream: flist.c `f_name_cmp()` sorts the dirlist bytewise; a bytewise
-    // sort here keeps the tie-break scan order identical for non-UTF8 names.
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
 }
 
 /// Converts a [`SystemTime`] to whole seconds since the Unix epoch, matching
@@ -461,6 +578,65 @@ mod tests {
                 "bytewise sort orders 0xF1 before 0xF3, so 0xF3 wins the <= tie"
             );
             assert_eq!(result.distance, (1 << 16) + 1);
+        }
+    }
+
+    mod dirlist_tests {
+        use super::*;
+
+        /// Reading a second directory replaces the first one's candidates in
+        /// the same buffers, so no file of the first directory is offered:
+        /// upstream frees `fuzzy_dirlist[]` before it reads the next one
+        /// (generator.c:1765-1773).
+        #[test]
+        fn rereading_offers_only_the_new_directory() {
+            let first = test_support::create_tempdir();
+            let second = test_support::create_tempdir();
+            fs::write(first.path().join("report_v1.txt"), b"first").unwrap();
+            fs::write(second.path().join("notes_v1.txt"), b"second").unwrap();
+            let matcher = FuzzyMatcher::new();
+            let mut dirlist = FuzzyDirlist::read(&matcher, first.path());
+            dirlist.reread(&matcher, second.path());
+
+            assert_eq!(dirlist.dir(), Some(second.path()));
+            let found = matcher
+                .find_in(&dirlist, OsStr::new("notes_v2.txt"), 6, None)
+                .expect("the new directory's file is a basis");
+            assert_eq!(found.path, second.path().join("notes_v1.txt"));
+            let other = matcher.find_in(&dirlist, OsStr::new("report_v2.txt"), 5, None);
+            assert!(other.is_none_or(|m| m.path.starts_with(second.path())));
+        }
+
+        /// A file marked sent is no basis, and a cleared dirlist offers none.
+        ///
+        /// upstream: generator.c:2348-2351 FLAG_FILE_SENT, generator.c:894-898.
+        #[test]
+        fn a_sent_file_and_a_cleared_dirlist_offer_no_basis() {
+            let dir = test_support::create_tempdir();
+            fs::write(dir.path().join("data_v1.bin"), b"payload").unwrap();
+            let matcher = FuzzyMatcher::new();
+            let mut dirlist = FuzzyDirlist::read(&matcher, dir.path());
+            assert!(
+                matcher
+                    .find_in(&dirlist, OsStr::new("data_v2.bin"), 7, None)
+                    .is_some()
+            );
+
+            dirlist.mark_sent(OsStr::new("data_v1.bin"));
+            assert!(
+                matcher
+                    .find_in(&dirlist, OsStr::new("data_v2.bin"), 7, None)
+                    .is_none()
+            );
+
+            dirlist.reread(&matcher, dir.path());
+            dirlist.clear();
+            assert_eq!(dirlist.dir(), None);
+            assert!(
+                matcher
+                    .find_in(&dirlist, OsStr::new("data_v2.bin"), 7, None)
+                    .is_none()
+            );
         }
     }
 

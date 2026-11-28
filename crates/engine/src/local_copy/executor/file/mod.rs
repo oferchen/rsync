@@ -26,9 +26,9 @@ pub use backup_trace::{
 #[cfg(test)]
 pub(crate) use comparison::files_checksum_match;
 pub(crate) use comparison::{CopyComparison, should_skip_copy, system_time_within_window};
-pub(crate) use copy::copy_file;
 #[cfg(test)]
 pub(crate) use copy::take_fsync_call_count;
+pub(crate) use copy::{copy_file, hard_link_member_has_basis};
 pub use guard::{
     DestinationWriteGuard, remove_existing_destination, remove_incomplete_destination,
 };

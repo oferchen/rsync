@@ -539,10 +539,16 @@ pub(super) fn process_links(
         // columns blank when the alias is identical to its leader, even though
         // the alias path itself is being created this run. Fall back to the
         // prior-destination comparison when the leader stat is unavailable.
+        //
+        // upstream: hlink.c:541-566 and :224-252 maybe_hard_link() - an alias
+        // whose own name already exists (statret == 0) is itemized against
+        // that name's stat, so a differing mode or size shows on its row.
         let leader_metadata = fast_io::destination_at::symlink_metadata(&existing_target).ok();
-        let (compare_against, compare_existed) = match leader_metadata.as_ref() {
-            Some(leader) => (Some(leader), true),
-            None => (existing_metadata, destination_previously_existed),
+        let (compare_against, compare_existed) = match (existing_metadata, leader_metadata.as_ref())
+        {
+            (Some(existing), _) if destination_previously_existed => (Some(existing), true),
+            (_, Some(leader)) => (Some(leader), true),
+            (existing, None) => (existing, destination_previously_existed),
         };
         let mut change_set = LocalCopyChangeSet::for_file(
             metadata,

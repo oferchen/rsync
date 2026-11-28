@@ -180,6 +180,15 @@ pub(in crate::local_copy) fn execute_transfer_once(
     {
         return Ok(TransferOutcome::Complete);
     }
+    // upstream: generator.c:2320-2346 - a dry run and a whole-file transfer
+    // leave through notify_others before the FLAG_FILE_SENT mark (:2348).
+    if existing_metadata.is_some() {
+        if !whole_file_enabled && !context.mode().is_dry_run() {
+            context.note_fuzzy_update(destination);
+        }
+    } else if let Some(dir) = destination.parent() {
+        context.prime_fuzzy_dirlist(dir);
+    }
 
     // When the exact destination is absent and --fuzzy is active, look for a
     // similarly-named file in the destination directory to serve as the delta

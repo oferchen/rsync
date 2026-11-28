@@ -20,6 +20,7 @@ use crate::local_copy::{
     CopyContext, LocalCopyAction, LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
 };
 
+pub(crate) use transfer::hard_link_member_has_basis;
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use transfer::take_fsync_call_count;
@@ -77,11 +78,17 @@ pub(crate) fn copy_file(
         return Ok(true);
     }
 
-    // Reuse the destination lstat gathered by the checksum-mode prefetch when
-    // present; otherwise lstat here. This keeps checksum mode at one generator
-    // link_stat per destination instead of two. upstream: generator.c:recv_generator().
-    let mut existing_metadata = match context.take_cached_destination_metadata(destination) {
-        Some(cached) => Some(cached),
+    // Reuse the destination lstat a hard-link member check or the
+    // checksum-mode prefetch took for this entry; otherwise lstat here. This
+    // keeps one generator link_stat per destination. upstream:
+    // generator.c:1782 recv_generator().
+    let handed = context.take_member_destination_stat(destination);
+    let mut existing_metadata = match handed.or_else(|| {
+        context
+            .take_cached_destination_metadata(destination)
+            .map(Some)
+    }) {
+        Some(stat) => stat,
         None => match fast_io::destination_at::symlink_metadata(destination) {
             Ok(existing) => Some(existing),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,

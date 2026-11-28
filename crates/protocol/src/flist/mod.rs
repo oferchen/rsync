@@ -48,6 +48,7 @@ mod read;
 mod sort;
 mod state;
 mod sublist_plan;
+mod sublist_stream;
 mod trace;
 mod wire_mode;
 mod wire_path;
@@ -62,9 +63,9 @@ pub use find::flist_find_name;
 pub use flags::{FileFlags, XMIT_HLINK_FIRST, XMIT_HLINKED, XMIT_SAME_RDEV_PRE28, XMIT_TOP_DIR};
 pub use growth::{FLIST_START_LARGE, FlistGrowth};
 pub use hardlink::{
-    DevIno, HardlinkEntry, HardlinkLookup, HardlinkTable, trace_found_flist_match,
-    trace_hashtable_for_dev, trace_leader_is, trace_looking_for_leader, trace_virtual_first,
-    trace_waiting_for,
+    DevIno, HardLinkGroups, HardLinkStep, HardlinkEntry, HardlinkLookup, HardlinkTable,
+    trace_found_flist_match, trace_hashtable_for_dev, trace_leader_is, trace_looking_for_leader,
+    trace_virtual_first, trace_waiting_for,
 };
 pub use incremental::{
     FinalizationResult, FinalizationStats, IncrementalFileList, IncrementalFileListBuilder,
@@ -82,6 +83,7 @@ pub use sort::{
 };
 pub use state::{FileListCompressionState, FileListStats};
 pub use sublist_plan::{MIN_FILECNT_LOOKAHEAD, SubList, SubListLookahead, SubListPlan};
+pub use sublist_stream::{StreamedList, SubListPlanError, SubListPlanner};
 pub use trace::{
     ProcessRole, output_flist, trace_file_list_sent, trace_flist_eof, trace_make_file,
     trace_received_names, trace_receiving_flist_for_dir, trace_recv_file_list_done,

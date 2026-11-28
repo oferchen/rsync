@@ -158,7 +158,7 @@ impl SubListPlan {
     /// request belongs to; a request for a list not yet sent waits until it is.
     /// Sub-lists left over after the last record go out after it.
     ///
-    /// upstream: sender.c:523-555 (`send_extra_file_list()` around each
+    /// upstream: sender.c:524, :558 (`send_extra_file_list()` around each
     /// `read_ndx_and_attrs()`), flist.c:2651 (`file_total - file_old_total`),
     /// rsync.c:396-401 (`file_old_total` recounted through the request's list)
     #[must_use]
@@ -188,7 +188,7 @@ impl SubListPlan {
     /// at its own NDX the generator only pre-creates it.
     ///
     /// upstream: generator.c:1669 (`ndx != cur_flist->ndx_start - 1 ? -1`: `is_dir` is -1 off the gap),
-    /// generator.c:2780-2788 (the gap itemize), rsync.c:flist_for_ndx() (the
+    /// generator.c:2866-2887 (the gap itemize), rsync.c:flist_for_ndx() (the
     /// receiver maps a gap NDX back to the owning directory).
     #[must_use]
     pub fn wire_ndx(&self, entries: &[FileEntry]) -> Vec<i32> {
@@ -216,16 +216,21 @@ impl SubListPlan {
 /// [`MIN_FILECNT_LOOKAHEAD`] entries are queued beyond the list the request
 /// belongs to; a request for a list not yet sent waits until it is.
 ///
-/// upstream: sender.c:523-555 (`send_extra_file_list()` around each
+/// upstream: sender.c:524, :558 (`send_extra_file_list()` around each
 /// `read_ndx_and_attrs()`), flist.c:2651 (`file_total - file_old_total`),
 /// rsync.c:396-401 (`file_old_total` recounted through the request's list)
 #[derive(Clone, Debug)]
 pub struct SubListLookahead {
     used: Vec<usize>,
+    /// Entries in each list and every list before it.
+    prefix: Vec<usize>,
     file_total: usize,
     file_old_total: usize,
     current: usize,
     sent: usize,
+    /// Whether every list's size is known. An open lookahead learns sizes as
+    /// a streaming writer plans them.
+    closed: bool,
 }
 
 impl SubListLookahead {
@@ -237,31 +242,98 @@ impl SubListLookahead {
             used.push(0);
         }
         let initial = used[0];
+        let prefix = used
+            .iter()
+            .scan(0, |total, &n| {
+                *total += n;
+                Some(*total)
+            })
+            .collect();
         Self {
             used,
+            prefix,
             file_total: initial,
             file_old_total: initial,
             current: 0,
             sent: 0,
+            closed: true,
         }
+    }
+
+    /// Starts an open lookahead that knows only the initial list's size;
+    /// [`push_list`](Self::push_list) adds each later list as it is planned
+    /// and [`close`](Self::close) marks the last one.
+    #[must_use]
+    pub fn open(initial: usize) -> Self {
+        let mut lookahead = Self::new(vec![initial]);
+        lookahead.closed = false;
+        lookahead
+    }
+
+    /// Records the size of the next list in send order.
+    pub fn push_list(&mut self, used: usize) {
+        debug_assert!(!self.closed, "a closed lookahead knows every list");
+        self.used.push(used);
+        let through = self.prefix.last().copied().unwrap_or(0) + used;
+        self.prefix.push(through);
+    }
+
+    /// Marks every list as known.
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+
+    /// Like [`serve`](Self::serve), but returns `None` while the decision
+    /// depends on a list whose size is not known yet. Sub-lists counted as
+    /// sent before returning `None` stay sent: the sender would have sent them
+    /// regardless of what follows.
+    pub fn try_serve(&mut self, list: usize) -> Option<usize> {
+        if !self.closed && list >= self.used.len() {
+            return None;
+        }
+        let list = list.min(self.used.len() - 1);
+        if list != self.current {
+            self.current = list;
+            self.file_old_total = self.prefix[list];
+        }
+        loop {
+            let wants_more =
+                self.sent < list || self.file_total < self.file_old_total + MIN_FILECNT_LOOKAHEAD;
+            if !wants_more {
+                return Some(self.sent);
+            }
+            if self.sent + 1 < self.used.len() {
+                self.sent += 1;
+                self.file_total += self.used[self.sent];
+            } else if self.closed {
+                return Some(self.sent);
+            } else {
+                return None;
+            }
+        }
+    }
+
+    /// Whether [`try_serve`](Self::try_serve) for `list` would return `None`,
+    /// without sending anything: the lookahead is open and the lists known so
+    /// far hold fewer than [`MIN_FILECNT_LOOKAHEAD`] entries past `list`.
+    #[must_use]
+    pub fn waits_for_lists(&self, list: usize) -> bool {
+        if self.closed {
+            return false;
+        }
+        let Some(&through) = self.prefix.get(list) else {
+            return true;
+        };
+        self.prefix.last().copied().unwrap_or(0) < through + MIN_FILECNT_LOOKAHEAD
     }
 
     /// Sends what the sender sends before handling a request from `list`, and
     /// returns how many sub-lists have been sent. A `list` past the last one
     /// is treated as the last.
     pub fn serve(&mut self, list: usize) -> usize {
-        let list = list.min(self.used.len() - 1);
-        if list != self.current {
-            self.current = list;
-            self.file_old_total = self.used[..=list].iter().sum();
-        }
-        while self.sent + 1 < self.used.len()
-            && (self.sent < list || self.file_total < self.file_old_total + MIN_FILECNT_LOOKAHEAD)
-        {
-            self.sent += 1;
-            self.file_total += self.used[self.sent];
-        }
-        self.sent
+        debug_assert!(self.closed, "serve() needs every list's size");
+        self.try_serve(list)
+            .expect("a closed lookahead always decides")
     }
 
     /// Number of sub-lists sent so far.
@@ -274,6 +346,36 @@ impl SubListLookahead {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        /// `waits_for_lists` says exactly when `try_serve` would wait, and
+        /// sends nothing itself.
+        #[test]
+        fn waits_for_lists_predicts_try_serve(
+            sizes in proptest::collection::vec(0usize..700, 1..40),
+            known in 1usize..40,
+            close in proptest::bool::ANY,
+            requests in proptest::collection::vec(0usize..45, 0..20),
+        ) {
+            let known = known.min(sizes.len());
+            let mut lookahead = SubListLookahead::open(sizes[0]);
+            for &size in &sizes[1..known] {
+                lookahead.push_list(size);
+            }
+            if close {
+                lookahead.close();
+            }
+            for &list in &requests {
+                for probe in 0..known + 2 {
+                    let sent = lookahead.sent();
+                    let waits = lookahead.waits_for_lists(probe);
+                    proptest::prop_assert_eq!(waits, lookahead.clone().try_serve(probe).is_none());
+                    proptest::prop_assert_eq!(lookahead.sent(), sent);
+                }
+                let _ = lookahead.try_serve(list);
+            }
+        }
+    }
     use crate::flist::sort_file_list;
 
     fn tree(paths: &[(&str, bool)]) -> Vec<FileEntry> {

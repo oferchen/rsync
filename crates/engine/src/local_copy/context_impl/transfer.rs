@@ -540,11 +540,26 @@ impl<'a> CopyContext<'a> {
         // existing destination carries the same report bits in the iflags word
         // ahead of its data (sender.c:477 write_ndx_and_attrs()), so an upstream
         // `--read-batch -i` prints `>f.st......` for it, not `>f.........`.
-        if self.batch_report_slot.is_some()
+        if self.batch_awaits_report()
             && !record.was_created()
             && matches!(record.action(), LocalCopyAction::DataCopied)
         {
             self.record_batch_transfer_report(batch_report_iflags(&record.change_set(), true));
+        }
+        if matches!(record.action(), LocalCopyAction::DataCopied) {
+            self.batch_hlink_data_copied = true;
+            self.note_batch_generator_request();
+        }
+        // upstream: hlink.c:244-248 - a linked hardlink member is itemized
+        // against the name it replaces (generator.c:554-585).
+        if matches!(
+            record.action(),
+            LocalCopyAction::HardLink | LocalCopyAction::DataCopied
+        ) {
+            self.note_batch_hlink_report(
+                batch_report_iflags(&record.change_set(), true),
+                record.is_hardlink_uptodate(),
+            );
         }
         self.tally_item(&record);
         if let Some(observer) = &mut self.observer {

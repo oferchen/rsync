@@ -68,20 +68,50 @@ fn whole_unix_seconds() -> u64 {
 /// operand. A copy-contents operand splays its CONTENTS across the destination
 /// root, which upstream interleaves across operands by content name; that is
 /// handled by [`merged_contents_worklist`] instead, so those transfers never
-/// reach this comparator. `--relative` operands carry implied parent
-/// directories whose ordering is handled during emission, so they are left
-/// untouched. Reordering is a pure output-ordering change: the destination
-/// result is byte-identical, the `--delete` keep-set is order-independent, and
-/// dir creation simply follows the same sorted order upstream uses.
+/// reach this comparator. A `--relative` operand (and every `--files-from`
+/// entry, which implies `--relative`) is named in the list by its relative
+/// path, so it sorts by that path: upstream sorts the whole list, implied
+/// parents included, so a root-level file precedes every relative directory
+/// (flist.c:3070 flist_sort_and_clean(), f_name_cmp's files-before-directories
+/// rule). Reordering is a pure output-ordering change: the destination result
+/// is byte-identical, the `--delete` keep-set is order-independent, and dir
+/// creation simply follows the same sorted order upstream uses.
 fn ordered_operands(sources: &[SourceSpec], relative_paths: bool) -> Vec<&SourceSpec> {
     let mut ordered: Vec<&SourceSpec> = sources.iter().collect();
-    let reorderable = sources.len() > 1
-        && !relative_paths
-        && sources.iter().all(|source| !source.copy_contents());
-    if reorderable {
+    if sources.len() < 2 {
+        return ordered;
+    }
+    if relative_paths {
+        ordered.sort_by(|a, b| compare_relative_operands(a, b));
+    } else if sources.iter().all(|source| !source.copy_contents()) {
         ordered.sort_by(|a, b| compare_operand_names(a, b));
     }
     ordered
+}
+
+/// Compares two `--relative` operands by the list name each contributes. An
+/// operand with no relative remainder (`src/./`) names the transfer root `.`,
+/// which f_name_cmp sorts first (flist.c:3820).
+fn compare_relative_operands(a: &SourceSpec, b: &SourceSpec) -> Ordering {
+    match (relative_sort_entry(a), relative_sort_entry(b)) {
+        (Some(a), Some(b)) => compare_file_entries(&a, &b),
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+    }
+}
+
+/// Models a `--relative` operand as the list entry upstream builds for it: its
+/// relative path, a directory when the operand is one on disk (lstat).
+fn relative_sort_entry(source: &SourceSpec) -> Option<FileEntry> {
+    let name = source.relative_root()?;
+    Some(
+        if fs::symlink_metadata(source.path()).is_ok_and(|meta| meta.is_dir()) {
+            FileEntry::new_directory(name, 0o755)
+        } else {
+            FileEntry::new_file(name, 0, 0o644)
+        },
+    )
 }
 
 /// Compares two named operands with the flist sort comparator upstream applies
@@ -549,6 +579,7 @@ pub(crate) fn copy_sources(
     let destination_root = plan.destination_spec().path().to_path_buf();
     let mut context = CopyContext::new(mode, options, handler, destination_root);
     context.set_multi_source(plan.sources().len() > 1);
+    context.decide_batch_list_mode(plan.sources().len());
 
     // upstream: generator.c:2850-2851 - the generator prints the
     // delta-transmission status once at DEBUG_GTE(FLIST, 1) (first active at
@@ -831,6 +862,10 @@ pub(crate) fn copy_sources(
             // upstream: flist.c:3074-3078 - without INC_RECURSE, send_id_lists()
             // writes uid/gid name mappings after the flist end marker, and
             // protocol < 30 follows them with write_int(io_error).
+            // upstream: generator.c:2932-2937 - the generator reads every
+            // remaining completion at the end of the pass and links the
+            // members still waiting.
+            super::super::directory::link_waiting_hard_links(context, None)?;
             context.finalize_batch_flist()?;
             context.write_batch_id_lists()?;
             context.write_batch_flist_io_error()?;

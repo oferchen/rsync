@@ -27,6 +27,45 @@ mod tests;
 pub(crate) use open::take_fsync_call_count;
 pub(super) use verify_redo::execute_transfer;
 
+/// Whether a missing hard-link group member at `destination` has a basis to
+/// stand on, so it is handled where it stands rather than parked for the
+/// group's last member: a regular file in a basis directory, a
+/// `--partial-dir` file, or a fuzzy basis. The caller has already found the
+/// destination itself missing.
+///
+/// upstream: generator.c:2195-2207 (try_dests_reg() sets statret to 0),
+/// :2214-2218 (a partial file jumps to prepare_to_open), :2222-2248 (a fuzzy
+/// basis sets statret to 0) - all ahead of the park at :2253-2259.
+pub(crate) fn hard_link_member_has_basis(
+    context: &mut crate::local_copy::CopyContext,
+    destination: &std::path::Path,
+    relative: Option<&std::path::Path>,
+    metadata: &std::fs::Metadata,
+) -> bool {
+    let in_basis_dir = relative.is_some_and(|relative| {
+        context.reference_directories().iter().any(|reference| {
+            let candidate = crate::local_copy::executor::resolve_reference_candidate(
+                reference.path(),
+                relative,
+                destination,
+            );
+            std::fs::metadata(candidate).is_ok_and(|meta| meta.is_file())
+        })
+    });
+    if in_basis_dir || write_strategy::one_inplace_partial_file(context, destination).is_some() {
+        return true;
+    }
+    if context.fuzzy_level_enabled() == 0 || !metadata.is_file() {
+        return false;
+    }
+    let mtime = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_secs() as i64);
+    context.fuzzy_dirlist_has_basis(destination, metadata.len(), mtime)
+}
+
 /// Whether a single transfer pass completed or must be redone.
 ///
 /// Mirrors upstream's `recv_ok` for the two outcomes the local executor can

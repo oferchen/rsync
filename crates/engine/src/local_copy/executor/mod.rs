@@ -22,8 +22,12 @@ pub(crate) use create_failure::{report_link_failure, report_symlink_failure};
 pub(crate) use directory::ChecksumCache;
 pub(crate) use directory::ScanRoot;
 pub(crate) use directory::{
-    capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level, is_device,
-    is_fifo, wire_order_key,
+    BatchPrescan, capture_batch_file_entry, copy_directory_recursive,
+    copy_directory_walk_one_level, is_device, is_fifo, wire_order_key,
+};
+#[cfg(test)]
+pub(crate) use directory::{
+    PrescanPolicy, last_peak_listed_entries, set_before_waiting_link, set_prescan_policy,
 };
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -38,8 +42,8 @@ pub use file::{
 };
 pub(crate) use file::{
     CopyComparison, LiteralLatch, PartialPromotion, SparseWriteState, copy_entry_to_backup,
-    copy_file, create_backup_parents, should_skip_copy, skip_matched_sparse,
-    system_time_within_window, write_sparse_chunk,
+    copy_file, create_backup_parents, hard_link_member_has_basis, should_skip_copy,
+    skip_matched_sparse, system_time_within_window, write_sparse_chunk,
 };
 #[cfg(test)]
 pub(crate) use file::{
@@ -56,6 +60,7 @@ pub(crate) use obstacle::{
 pub(crate) use reference::{
     AltCopySource, AltDestBasis, ReferenceDecision, ReferenceQuery, find_compare_dest_symlink,
     find_copy_dest_basis, find_copy_dest_symlink, find_reference_action, reference_attrs_unchanged,
+    resolve_reference_candidate,
 };
 pub(crate) use sources::copy_sources;
 pub(crate) use special::{

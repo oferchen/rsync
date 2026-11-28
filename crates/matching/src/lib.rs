@@ -32,8 +32,8 @@ mod script;
 pub mod trace_deltasum;
 
 pub use fuzzy::{
-    FUZZY_LEVEL_1, FUZZY_LEVEL_2, FuzzyMatch, FuzzyMatcher, trace_fuzzy_basis_selected,
-    trace_fuzzy_distance, trace_fuzzy_size_mtime_match,
+    FUZZY_LEVEL_1, FUZZY_LEVEL_2, FuzzyDirlist, FuzzyMatch, FuzzyMatcher,
+    trace_fuzzy_basis_selected, trace_fuzzy_distance, trace_fuzzy_size_mtime_match,
 };
 pub use generator::{DeltaGenerator, ScanCounters, generate_delta};
 pub use index::{

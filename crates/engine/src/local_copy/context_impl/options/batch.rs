@@ -40,6 +40,9 @@ impl<'a> CopyContext<'a> {
     /// - `flist.c:send_file_list()` writes the end-of-list marker after all
     ///   entries via `write_byte(f, 0)` (pre-varint) or the varint equivalent.
     pub(crate) fn finalize_batch_flist(&mut self) -> Result<(), crate::local_copy::LocalCopyError> {
+        if self.batch_streams() {
+            return self.close_batch_stream();
+        }
         if self.batch_inc_recurse() {
             return self.write_incremental_batch_flist();
         }
@@ -99,6 +102,14 @@ impl<'a> CopyContext<'a> {
     /// Must be called after `finalize_batch_flist()` and before
     /// `flush_batch_delta_to_batch()`.
     pub(crate) fn write_batch_id_lists(&mut self) -> Result<(), crate::local_copy::LocalCopyError> {
+        if self.batch_lists_flat() {
+            return Ok(());
+        }
+        self.emit_batch_id_lists()
+    }
+
+    /// Writes the id lists now.
+    pub(super) fn emit_batch_id_lists(&mut self) -> Result<(), crate::local_copy::LocalCopyError> {
         let batch_writer_arc = match self.options.get_batch_writer() {
             Some(w) => w.clone(),
             None => return Ok(()),
@@ -329,6 +340,16 @@ impl<'a> CopyContext<'a> {
     pub(crate) fn write_batch_flist_io_error(
         &mut self,
     ) -> Result<(), crate::local_copy::LocalCopyError> {
+        if self.batch_lists_flat() {
+            return Ok(());
+        }
+        self.emit_batch_flist_io_error()
+    }
+
+    /// Writes the protocol 28-29 `io_error` word now.
+    pub(super) fn emit_batch_flist_io_error(
+        &mut self,
+    ) -> Result<(), crate::local_copy::LocalCopyError> {
         let Some(batch_writer_arc) = self.options.get_batch_writer().cloned() else {
             return Ok(());
         };
@@ -380,15 +401,49 @@ impl<'a> CopyContext<'a> {
             if let Some(tally) = self.wire_tally.as_mut() {
                 tally.compressed_tokens(bytes);
             }
+            self.stream_batch_record_through()?;
+            self.drop_deferred_tokens();
             return Ok(bytes);
         }
         if let Some(tally) = self.wire_tally.as_mut() {
             tally.literal_data(chunk);
         }
+        if self.write_direct_batch_literal(chunk).map_err(io_err)? {
+            return Ok(chunk.len() as u64);
+        }
         if let Some(delta_file) = self.batch_delta_buf.as_mut() {
             protocol::wire::delta::write_token_literal(delta_file, chunk).map_err(io_err)?;
         }
+        self.stream_batch_record_through()?;
+        self.drop_deferred_tokens();
         Ok(chunk.len() as u64)
+    }
+
+    /// The end of the current record's head: iflags, basis and sum_head.
+    const fn batch_record_head_end(&self) -> usize {
+        self.batch_delta_sum_head_offset + protocol::wire::SumHead::WIRE_LEN
+    }
+
+    /// Whether the current record is a whole-file one of a batch written
+    /// after the walk, so its tokens are rebuilt from the source later.
+    const fn batch_defers_current(&self) -> bool {
+        !self.batch_streams() && self.batch_whole_file_sum.is_some()
+    }
+
+    /// Drops the tokens a deferred record has built so far, keeping its
+    /// head, once they pass [`DEFERRED_TOKEN_SLACK`]: they are rebuilt from
+    /// the source at the record's NDX.
+    fn drop_deferred_tokens(&mut self) {
+        if !self.batch_defers_current() {
+            return;
+        }
+        let head_end = self.batch_record_head_end();
+        if let Some(buf) = self.batch_delta_buf.as_mut()
+            && buf.get_ref().len() > head_end + DEFERRED_TOKEN_SLACK
+        {
+            buf.get_mut().truncate(head_end);
+            buf.set_position(head_end as u64);
+        }
     }
 
     /// Appends a block-match token for the current file to the batch delta
@@ -432,7 +487,7 @@ impl<'a> CopyContext<'a> {
             if let Some(tally) = self.wire_tally.as_mut() {
                 tally.compressed_tokens(bytes);
             }
-            return Ok(());
+            return self.stream_batch_record_through();
         }
         if let Some(tally) = self.wire_tally.as_mut() {
             tally.block_match(block_index);
@@ -441,7 +496,7 @@ impl<'a> CopyContext<'a> {
             protocol::wire::delta::write_token_block_match(delta_file, block_index)
                 .map_err(io_err)?;
         }
-        Ok(())
+        self.stream_batch_record_through()
     }
 
     /// Appends the end-of-file token for the current file to the batch delta
@@ -497,6 +552,11 @@ impl<'a> CopyContext<'a> {
         if let Some(tally) = self.wire_tally.as_mut() {
             tally.begin_transfer();
         }
+        self.submit_batch_pending()?;
+        if let Some(stream) = self.batch_stream.as_mut() {
+            stream.direct = None;
+        }
+        self.batch_delta_head_final = false;
         // upstream: token.c:390 - send_deflated_token() reinitialises the
         // deflate context at the start of every file, so each file's token
         // stream stays independently decodable.
@@ -515,7 +575,7 @@ impl<'a> CopyContext<'a> {
 
         // NDX is remapped to sorted order at flush time; record the
         // traversal index here.
-        self.batch_current_delta_idx = self.batch_flist_index - 1;
+        self.batch_current_delta_idx = self.batch_entry_index;
 
         // upstream: rsync.c:384 - write iflags (u16 LE) for protocol >= 29.
         // ITEM_TRANSFER (0x8000) indicates delta data follows.
@@ -588,6 +648,7 @@ impl<'a> CopyContext<'a> {
         }
         if self.batch_delta_buf.is_some() {
             self.batch_delta_sum_head = head;
+            self.batch_delta_head_final = true;
         }
     }
 
@@ -704,11 +765,9 @@ impl<'a> CopyContext<'a> {
     /// [`Self::begin_batch_file_delta`] and carries `ITEM_TRANSFER` plus a
     /// sum_head and token body. A created non-regular entry moves no data, so
     /// upstream writes only its `NDX` and the 16-bit iflags word. This records
-    /// that same two-byte entry, keyed to the traversal index the preceding
-    /// `capture_batch_file_entry` assigned (`batch_flist_index - 1`, stable
-    /// because the itemize record is emitted before any child entry is
-    /// captured), so [`Self::flush_batch_delta_to_batch`] ships it under the
-    /// sorted `NDX`.
+    /// that same two-byte entry, keyed to the traversal index of the entry
+    /// being itemized ([`Self::set_batch_entry_index`]), so
+    /// [`Self::flush_batch_delta_to_batch`] ships it under the sorted `NDX`.
     ///
     /// A no-op when batch mode is inactive, the protocol predates iflags
     /// (< 29), or `iflags` carries nothing the upstream emit gate keeps.
@@ -764,9 +823,15 @@ impl<'a> CopyContext<'a> {
         if iflags & (SIGNIFICANT_ITEM_FLAGS | ITEM_REPORT_XATTR) == 0 {
             return;
         }
-        let idx = self.batch_flist_index - 1;
+        let idx = self.batch_entry_index;
         let mut record = iflags.to_le_bytes().to_vec();
         record.extend(xattr_report.unwrap_or_default());
+        if self.batch_streams() {
+            if let Err(e) = self.stream_batch_record(idx, record, None, false) {
+                self.defer_batch_stream_error(e);
+            }
+            return;
+        }
         self.batch_delta_entries.push((idx, record));
     }
 
@@ -848,6 +913,7 @@ impl<'a> CopyContext<'a> {
 
         self.write_batch_token_end(source)?;
 
+        let deferred = self.batch_defers_current();
         // upstream: match.c:439-488 - sum the source file content. A
         // whole-file run was summed as it was recorded; a delta reads it here.
         let file_sum = if let Some(sum) = self.batch_whole_file_sum.take() {
@@ -888,9 +954,30 @@ impl<'a> CopyContext<'a> {
             )
         })?;
 
-        // Move the completed per-file data to batch_delta_entries.
-        // The NDX will be written at flush time using the sort-order mapping.
-        let mut data = std::mem::take(delta_file.get_mut());
+        if self.batch_record_is_direct() {
+            // The head and body went out already; only the tail is left.
+            self.batch_report_slot = None;
+            let delta_file = self.batch_delta_buf.as_mut().expect("checked above");
+            let tail = std::mem::take(delta_file.get_mut());
+            delta_file.set_position(0);
+            let result = self.finish_batch_record_through(&tail);
+            if let Some(delta_file) = self.batch_delta_buf.as_mut() {
+                let mut tail = tail;
+                tail.clear();
+                *delta_file.get_mut() = tail;
+            }
+            return result;
+        }
+        // Move the completed per-file data to the record order (or to
+        // batch_delta_entries), building the next record in the buffer of
+        // one already written.
+        let spare = self
+            .batch_stream
+            .as_mut()
+            .map(|stream| std::mem::take(&mut stream.spare))
+            .unwrap_or_default();
+        let delta_file = self.batch_delta_buf.as_mut().expect("checked above");
+        let mut data = std::mem::replace(delta_file.get_mut(), spare);
         delta_file.set_position(0);
 
         // Patch the reserved sum_head with the geometry the body was built
@@ -917,6 +1004,25 @@ impl<'a> CopyContext<'a> {
         slot.copy_from_slice(&head.encode());
 
         let idx = self.batch_current_delta_idx;
+        // Only the head is held; the tokens and sum are rebuilt from the
+        // source when the record's NDX comes up. A source that cannot be
+        // stated now could not be rebuilt, so its record is kept whole.
+        if deferred && let Ok(listed) = std::fs::metadata(source) {
+            data.truncate(start + protocol::wire::SumHead::WIRE_LEN);
+            self.batch_deferred.insert(
+                idx,
+                DeferredRecord {
+                    source: source.to_path_buf(),
+                    len: listed.len(),
+                    modified: listed.modified().ok(),
+                    sum: file_sum,
+                },
+            );
+        }
+        if self.batch_streams() {
+            self.batch_report_slot = None;
+            return self.stream_batch_record(idx, data, self.batch_delta_iflags_offset, true);
+        }
         self.batch_delta_entries.push((idx, data));
         self.batch_report_slot = self
             .batch_delta_iflags_offset
@@ -932,6 +1038,21 @@ impl<'a> CopyContext<'a> {
     /// upstream: `generator.c:554-585 itemize()` sets these bits in the word
     /// `sender.c:469 write_ndx_and_attrs()` echoes into the batch.
     pub(crate) fn record_batch_transfer_report(&mut self, report: u16) {
+        if self.batch_streams() {
+            let report = report & !ITEM_REPORT_XATTR;
+            if let Some((_, data, Some(offset))) =
+                self.batch_stream.as_mut().and_then(|s| s.pending.as_mut())
+                && let Some(word) = data.get_mut(*offset..*offset + 2)
+            {
+                let iflags = u16::from_le_bytes([word[0], word[1]]) | report;
+                word.copy_from_slice(&iflags.to_le_bytes());
+            } else if self.batch_record_is_direct()
+                && let Err(e) = self.patch_batch_record_through(report)
+            {
+                self.defer_batch_stream_error(e);
+            }
+            return;
+        }
         let Some((entry, offset)) = self.batch_report_slot.take() else {
             return;
         };
@@ -967,13 +1088,25 @@ impl<'a> CopyContext<'a> {
             return Ok(());
         }
 
-        let mut reader = std::fs::File::open(source).map_err(|e| {
+        let reader = std::fs::File::open(source).map_err(|e| {
             crate::local_copy::LocalCopyError::io(
                 "open source for batch capture",
                 source.to_path_buf(),
                 e,
             )
         })?;
+        self.capture_batch_literals(reader, source, file_size)
+            .map(|_| ())
+    }
+
+    /// Records up to `file_size` bytes of `reader` as whole-file literals and
+    /// returns how many it read.
+    pub(super) fn capture_batch_literals(
+        &mut self,
+        mut reader: impl std::io::Read,
+        source: &std::path::Path,
+        file_size: u64,
+    ) -> Result<u64, crate::local_copy::LocalCopyError> {
         self.batch_whole_file_sum = Some(self.new_batch_file_sum());
 
         let mut buf = vec![0u8; BATCH_LITERAL_CHUNK];
@@ -981,7 +1114,6 @@ impl<'a> CopyContext<'a> {
 
         while remaining > 0 {
             let to_read = (remaining as usize).min(buf.len());
-            use std::io::Read;
             let n = reader.read(&mut buf[..to_read]).map_err(|e| {
                 crate::local_copy::LocalCopyError::io(
                     "read source for batch capture",
@@ -997,7 +1129,7 @@ impl<'a> CopyContext<'a> {
             self.write_batch_literal_token(&buf[..n], source)?;
         }
 
-        Ok(())
+        Ok(file_size - remaining)
     }
 
     /// Accounts one chunk the whole-file read loop has just copied.
@@ -1151,6 +1283,9 @@ impl<'a> CopyContext<'a> {
         if self.batch_delta_buf.is_none() {
             return Ok(());
         }
+        if self.batch_streams() {
+            return self.write_batch_ndx_done();
+        }
 
         let batch_writer_arc = match self.options.get_batch_writer() {
             Some(w) => w.clone(),
@@ -1178,6 +1313,8 @@ impl<'a> CopyContext<'a> {
         // other member leaves the real data-holder without data and breaks
         // cross-implementation replay (task #18).
         let cluster_leader_ndx = self.batch_hlink_cluster_leader_ndx(&traversal_to_sorted);
+        let mut followers =
+            self.batch_hlink_follower_records(&traversal_to_sorted, &cluster_leader_ndx)?;
         let emit_ndx = |traversal_idx: i32| -> i32 {
             if let Some(Some(gnum)) = self.batch_entry_hlink_gnum.get(traversal_idx as usize)
                 && let Some(&leader) = cluster_leader_ndx.get(gnum)
@@ -1193,25 +1330,28 @@ impl<'a> CopyContext<'a> {
         // Resolve each kept entry to the NDX it will ship under before borrowing
         // the codec, so the sorted-last-leader remap above and the codec's
         // mutable borrow do not contend for `self`.
-        let mut entries: Vec<(i32, Vec<u8>)> = std::mem::take(&mut self.batch_delta_entries)
-            .into_iter()
-            .filter(|(traversal_idx, _)| !suppressed.contains(traversal_idx))
-            .map(|(traversal_idx, data)| (emit_ndx(traversal_idx), data))
-            .collect();
+        let mut deferred = std::mem::take(&mut self.batch_deferred);
+        let mut entries: Vec<(i32, Vec<u8>, Option<DeferredRecord>)> =
+            std::mem::take(&mut self.batch_delta_entries)
+                .into_iter()
+                .filter(|(traversal_idx, _)| !suppressed.contains(traversal_idx))
+                .map(|(traversal_idx, data)| {
+                    (
+                        emit_ndx(traversal_idx),
+                        data,
+                        deferred.remove(&traversal_idx),
+                    )
+                })
+                .collect();
 
-        // Write each file's delta data with the correct sorted NDX.
-        let codec = self
-            .batch_ndx_codec
-            .as_mut()
-            .expect("batch_ndx_codec must exist when batch_delta_buf is set");
         // Sort entries by their post-sort NDX so the delta stream is in
         // ascending NDX order, matching what upstream's recv_files() expects.
-        entries.sort_by_key(|(sorted_idx, _)| *sorted_idx);
-        // upstream: sender.c:523-555 - under INC_RECURSE the sub-lists go out
+        entries.sort_by_key(|(sorted_idx, _, _)| *sorted_idx);
+        // upstream: sender.c:524, :558 - under INC_RECURSE the sub-lists go out
         // between file-data records, as far ahead as the lookahead allows.
         let mut pending_sublists = std::mem::take(&mut self.batch_pending_sublists).into_iter();
         let schedule = self.batch_list_plan.as_ref().map(|plan| {
-            let ndxs: Vec<i32> = entries.iter().map(|(ndx, _)| *ndx).collect();
+            let ndxs: Vec<i32> = entries.iter().map(|(ndx, _, _)| *ndx).collect();
             plan.lookahead_schedule(&ndxs)
         });
         let mut sublists_sent = 0usize;
@@ -1228,8 +1368,7 @@ impl<'a> CopyContext<'a> {
                     )
                 })
         };
-        for (record, (sorted_idx, data)) in entries.iter().enumerate() {
-            let sorted_idx = *sorted_idx;
+        for (record, (sorted_idx, data, deferred)) in entries.into_iter().enumerate() {
             if let Some(schedule) = &schedule {
                 for chunk in pending_sublists
                     .by_ref()
@@ -1241,6 +1380,10 @@ impl<'a> CopyContext<'a> {
             }
 
             let mut ndx_buf = Vec::with_capacity(4);
+            let codec = self
+                .batch_ndx_codec
+                .as_mut()
+                .expect("batch_ndx_codec must exist when batch_delta_buf is set");
             protocol::codec::NdxCodec::write_ndx(codec, &mut ndx_buf, sorted_idx).map_err(|e| {
                 crate::local_copy::LocalCopyError::io(
                     "write batch NDX",
@@ -1248,28 +1391,168 @@ impl<'a> CopyContext<'a> {
                     e,
                 )
             })?;
-            let mut writer_guard = batch_writer_arc
-                .lock()
-                .expect("batch writer mutex poisoned");
-            writer_guard.write_data(&ndx_buf).map_err(|e| {
-                crate::local_copy::LocalCopyError::io(
-                    "write batch NDX",
-                    std::path::PathBuf::new(),
-                    std::io::Error::other(e),
-                )
-            })?;
-            writer_guard.write_data(data).map_err(|e| {
-                crate::local_copy::LocalCopyError::io(
-                    "write batch delta data",
-                    std::path::PathBuf::new(),
-                    std::io::Error::other(e),
-                )
-            })?;
+            write_raw(&ndx_buf, "write batch NDX")?;
+            write_raw(&data, "write batch delta data")?;
+            if let Some(deferred) = deferred {
+                self.write_deferred_record(&deferred, &write_raw)?;
+            }
+            for (ndx, body) in followers.remove(&sorted_idx).unwrap_or_default() {
+                ndx_buf.clear();
+                let codec = self
+                    .batch_ndx_codec
+                    .as_mut()
+                    .expect("batch_ndx_codec must exist when batch_delta_buf is set");
+                protocol::codec::NdxCodec::write_ndx(codec, &mut ndx_buf, ndx).map_err(|e| {
+                    crate::local_copy::LocalCopyError::io(
+                        "write batch NDX",
+                        std::path::PathBuf::new(),
+                        e,
+                    )
+                })?;
+                write_raw(&ndx_buf, "write batch NDX")?;
+                write_raw(&body, "write batch hard-link record")?;
+            }
         }
 
         for chunk in pending_sublists {
             write_raw(&chunk, "write batch sub-list")?;
         }
+        self.write_batch_ndx_done()
+    }
+
+    /// Writes a deferred record's tokens and file sum, rebuilt from its
+    /// source, after the head already written.
+    ///
+    /// The source must still be the file the copy read: its size and mtime
+    /// as recorded, and the rebuilt sum equal to the copy's. Anything else
+    /// would give a record that disagrees with the destination, so it fails
+    /// as a read error. The wire tally counted the tokens during the copy and
+    /// is left out here.
+    ///
+    /// upstream: sender.c:719-733 opens the file at its NDX; sender.c:801-803
+    /// reports a short read as `read errors mapping`.
+    fn write_deferred_record(
+        &mut self,
+        record: &DeferredRecord,
+        write_raw: &RawWrite<'_>,
+    ) -> Result<(), crate::local_copy::LocalCopyError> {
+        let tally = self.wire_tally.take();
+        let result = self.rebuild_deferred_tokens(record, write_raw);
+        self.wire_tally = tally;
+        result
+    }
+
+    fn rebuild_deferred_tokens(
+        &mut self,
+        record: &DeferredRecord,
+        write_raw: &RawWrite<'_>,
+    ) -> Result<(), crate::local_copy::LocalCopyError> {
+        use std::io::{Read, Write};
+
+        let source = record.source.as_path();
+        let mapping_error = |kind: std::io::ErrorKind| {
+            crate::local_copy::LocalCopyError::io(
+                "read errors mapping",
+                source.to_path_buf(),
+                std::io::Error::from(kind),
+            )
+        };
+        let open_error = |e: std::io::Error| {
+            crate::local_copy::LocalCopyError::io(
+                "open source for batch capture",
+                source.to_path_buf(),
+                e,
+            )
+        };
+        let mut file = std::fs::File::open(source).map_err(open_error)?;
+        let now = file.metadata().map_err(open_error)?;
+        if now.len() != record.len || now.modified().ok() != record.modified {
+            return Err(mapping_error(std::io::ErrorKind::InvalidData));
+        }
+        // upstream: token.c:390 - each file's token stream starts afresh.
+        if let Some(stream) = self.token_stream.as_mut() {
+            stream.reset();
+        }
+        self.batch_whole_file_sum = Some(self.new_batch_file_sum());
+        // A member the live copy linked began a record it never finished;
+        // its head is still in the buffer and belongs to no record.
+        if let Some(buf) = self.batch_delta_buf.as_mut() {
+            buf.get_mut().clear();
+            buf.set_position(0);
+        }
+        let mut chunk = vec![0u8; BATCH_LITERAL_CHUNK];
+        let mut remaining = record.len;
+        while remaining > 0 {
+            let want = (remaining as usize).min(chunk.len());
+            let mut got = 0;
+            while got < want {
+                let n = file.read(&mut chunk[got..want]).map_err(|e| {
+                    crate::local_copy::LocalCopyError::io(
+                        "read source for batch capture",
+                        source.to_path_buf(),
+                        e,
+                    )
+                })?;
+                if n == 0 {
+                    return Err(mapping_error(std::io::ErrorKind::UnexpectedEof));
+                }
+                got += n;
+            }
+            remaining -= want as u64;
+            self.write_batch_literal_token(&chunk[..want], source)?;
+            self.drain_batch_scratch(write_raw)?;
+        }
+        self.finish_token_stream(source)?;
+        self.write_batch_token_end(source)?;
+        let sum = self
+            .batch_whole_file_sum
+            .take()
+            .expect("set above")
+            .finalize();
+        if sum != record.sum {
+            return Err(mapping_error(std::io::ErrorKind::InvalidData));
+        }
+        self.batch_delta_buf
+            .as_mut()
+            .expect("batch delta buffer exists on the write-batch path")
+            .write_all(&sum)
+            .map_err(|e| {
+                crate::local_copy::LocalCopyError::io(
+                    "write batch file checksum",
+                    std::path::PathBuf::new(),
+                    e,
+                )
+            })?;
+        self.drain_batch_scratch(write_raw)
+    }
+
+    /// Writes what the batch delta buffer holds and empties it.
+    fn drain_batch_scratch(
+        &mut self,
+        write_raw: &RawWrite<'_>,
+    ) -> Result<(), crate::local_copy::LocalCopyError> {
+        let buf = self
+            .batch_delta_buf
+            .as_mut()
+            .expect("batch delta buffer exists on the write-batch path");
+        if !buf.get_ref().is_empty() {
+            write_raw(buf.get_ref(), "write batch delta data")?;
+            buf.get_mut().clear();
+            buf.set_position(0);
+        }
+        Ok(())
+    }
+
+    /// Writes the `NDX_DONE` markers that end the delta stream.
+    fn write_batch_ndx_done(&mut self) -> Result<(), crate::local_copy::LocalCopyError> {
+        let batch_writer_arc = match self.options.get_batch_writer() {
+            Some(w) => w.clone(),
+            None => return Ok(()),
+        };
+        let codec = self
+            .batch_ndx_codec
+            .as_mut()
+            .expect("batch_ndx_codec must exist when batch_delta_buf is set");
 
         // Write NDX_DONE markers for phase transitions.
         //
@@ -1420,6 +1703,54 @@ impl<'a> CopyContext<'a> {
         leader_ndx
     }
 
+    /// The records of the hardlink members linked to their group's sorted-LAST
+    /// member, keyed by that member's NDX, each with its own NDX, last first.
+    ///
+    /// upstream: hlink.c:510 finish_hard_link() walks the F_HL_PREV chain
+    /// back from the transferred member (:541-566) and hard_link_one()
+    /// itemizes each one (hlink.c:244-248); the sender copies the record into
+    /// the batch (sender.c:592-594).
+    fn batch_hlink_follower_records(
+        &self,
+        traversal_to_sorted: &[i32],
+        leader_ndx: &HashMap<i32, i32>,
+    ) -> Result<FollowerRecords, crate::local_copy::LocalCopyError> {
+        let mut records = FollowerRecords::new();
+        if !self
+            .batch_hard_link_context()
+            .is_some_and(|(protocol, _)| protocol >= 29)
+        {
+            return Ok(records);
+        }
+        let sorted = |idx: usize| traversal_to_sorted.get(idx).copied().unwrap_or(idx as i32);
+        let mut names: HashMap<i32, &[u8]> = HashMap::new();
+        let mut members: Vec<(i32, i32, &crate::local_copy::batch_order::Follower)> = Vec::new();
+        for (idx, gnum) in self.batch_entry_hlink_gnum.iter().enumerate() {
+            let Some(leader) = gnum.and_then(|gnum| leader_ndx.get(&gnum).copied()) else {
+                continue;
+            };
+            let ndx = sorted(idx);
+            if ndx == leader {
+                if let Some((name, _)) = self.batch_entry_sort_data.get(idx) {
+                    names.insert(leader, name);
+                }
+            } else if let Some(member) = self.batch_hlink_members.get(&(idx as i32)) {
+                members.push((leader, ndx, member));
+            }
+        }
+        members.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        let optim = self.batch_xattr_optim();
+        for (leader, ndx, member) in members {
+            let Some(name) = names.get(&leader) else {
+                continue;
+            };
+            if let Some(bytes) = hlink_follower_record(member, name, optim)? {
+                records.entry(leader).or_default().push((ndx, bytes));
+            }
+        }
+        Ok(records)
+    }
+
     /// Traversal indices whose recorded delta data must not reach the batch
     /// because a hardlink cluster mate carries it instead.
     ///
@@ -1529,22 +1860,10 @@ impl<'a> CopyContext<'a> {
                 e,
             )
         };
-        let traversal_to_sorted = self.build_batch_sort_mapping();
-        let mut sorted_to_traversal = vec![0usize; traversal_to_sorted.len()];
-        for (traversal, &sorted) in traversal_to_sorted.iter().enumerate() {
-            sorted_to_traversal[sorted as usize] = traversal;
-        }
-        let mut entries: Vec<Option<protocol::flist::FileEntry>> =
-            std::mem::take(&mut self.batch_pending_entries)
-                .into_iter()
-                .map(Some)
-                .collect();
         let mut acls = std::mem::take(&mut self.batch_pending_acls);
-        let sorted: Vec<protocol::flist::FileEntry> = sorted_to_traversal
-            .iter()
-            .map(|&t| entries[t].take().expect("each entry is sorted once"))
-            .collect();
-        let plan = protocol::flist::SubListPlan::new(&sorted);
+        // `sorted[i]` is the entry the plan indexes as `i` and
+        // `sorted_to_traversal[i]` its traversal index.
+        let (plan, sorted, sorted_to_traversal) = self.plan_batch_lists_once();
         if let Some(&orphan) = plan.orphans.first() {
             return Err(err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1665,11 +1984,58 @@ impl<'a> CopyContext<'a> {
             .map_err(|e| err(std::io::Error::other(e)))
     }
 
-    /// Increments the batch flist index counter.
-    ///
-    /// Called after each flist entry is captured to the batch file.
-    pub(super) fn increment_batch_flist_index(&mut self) {
+    /// Plans the held entries' lists in one pass over the whole sorted list;
+    /// plan indices are sorted positions.
+    fn plan_batch_lists_once(&mut self) -> BatchListPlan {
+        let traversal_to_sorted = self.build_batch_sort_mapping();
+        let mut sorted_to_traversal = vec![0usize; traversal_to_sorted.len()];
+        for (traversal, &sorted) in traversal_to_sorted.iter().enumerate() {
+            sorted_to_traversal[sorted as usize] = traversal;
+        }
+        let mut entries: Vec<Option<protocol::flist::FileEntry>> =
+            std::mem::take(&mut self.batch_pending_entries)
+                .into_iter()
+                .map(Some)
+                .collect();
+        let sorted: Vec<protocol::flist::FileEntry> = sorted_to_traversal
+            .iter()
+            .map(|&t| entries[t].take().expect("each entry is sorted once"))
+            .collect();
+        let plan = protocol::flist::SubListPlan::new(&sorted);
+        (plan, sorted, sorted_to_traversal)
+    }
+
+    /// Takes the next traversal index for a file-list entry just captured.
+    pub(super) fn next_batch_flist_index(&mut self) -> i32 {
+        let index = self.batch_flist_index;
         self.batch_flist_index += 1;
+        index
+    }
+
+    /// Names the entry whose delta and itemize records follow: the one at
+    /// traversal index `index`.
+    pub(super) fn set_batch_entry_index(&mut self, index: i32) {
+        self.batch_entry_index = index;
+    }
+
+    /// Decides, once per run, how the batch file lists are built for
+    /// `operands` source operands, and starts the stream when they stream.
+    pub(crate) fn decide_batch_list_mode(&mut self, operands: usize) {
+        use crate::local_copy::batch_list_mode::{BatchListMode, ListFirstReason, batch_list_mode};
+        use crate::local_copy::batch_order::BatchStream;
+        if self.options.get_batch_writer().is_none() {
+            self.batch_stream = None;
+            return;
+        }
+        self.batch_stream = match batch_list_mode(&self.options, operands) {
+            BatchListMode::Stream => Some(BatchStream::new()),
+            BatchListMode::ListFirst(ListFirstReason::IncRecurseOff)
+                if operands == 1 && !self.options.relative_paths_enabled() =>
+            {
+                Some(BatchStream::flat())
+            }
+            _ => None,
+        };
     }
 
     /// Records sort metadata for a batch flist entry.
@@ -1682,6 +2048,14 @@ impl<'a> CopyContext<'a> {
     }
 }
 
+/// A planned incremental layout, the entries it indexes, and the traversal
+/// index of each.
+type BatchListPlan = (
+    protocol::flist::SubListPlan,
+    Vec<protocol::flist::FileEntry>,
+    Vec<usize>,
+);
+
 /// Compares two batch flist entries for sorting, matching upstream's
 /// `flist.c:f_name_cmp()` semantics.
 ///
@@ -1690,7 +2064,7 @@ impl<'a> CopyContext<'a> {
 /// 2. Files sort before directories at the same level
 /// 3. Directories are compared as if they have a trailing '/'
 /// 4. Within the same type, sort by unsigned byte comparison
-fn batch_entry_compare(
+pub(crate) fn batch_entry_compare(
     name_a: &[u8],
     is_dir_a: bool,
     name_b: &[u8],
@@ -1787,6 +2161,30 @@ fn batch_hlink_key(metadata: &fs::Metadata, preserve_hard_links: bool) -> Option
 fn batch_hlink_key(metadata: &fs::Metadata, preserve_hard_links: bool) -> Option<(u64, u64)> {
     let _ = (metadata, preserve_hard_links);
     None
+}
+
+/// Token bytes a deferred whole-file record may build before they are
+/// Writes bytes to the batch file, naming what is written for its error.
+type RawWrite<'w> =
+    dyn Fn(&[u8], &'static str) -> Result<(), crate::local_copy::LocalCopyError> + 'w;
+
+/// Hardlink follower records by the NDX of the member they follow, each with
+/// its own NDX.
+type FollowerRecords = HashMap<i32, Vec<(i32, Vec<u8>)>>;
+
+/// dropped: the record is rebuilt from its source at its NDX.
+const DEFERRED_TOKEN_SLACK: usize = 1 << 20;
+
+/// A whole-file record held as its head only, with what rebuilding it from
+/// the source needs and checks.
+struct DeferredRecord {
+    /// The file the copy read.
+    source: std::path::PathBuf,
+    /// Its size and mtime once the copy had read it.
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    /// The file sum the copy computed; the rebuild must reproduce it.
+    sum: [u8; 16],
 }
 
 /// The whole-file checksum a batch records after each file's tokens.

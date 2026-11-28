@@ -79,6 +79,7 @@ impl<'a> CopyContext<'a> {
             deferred_sync,
             checksum_cache: None,
             destination_metadata_cache: HashMap::new(),
+            member_destination_stat: None,
             walk_io_error: false,
             transfer_io_error: false,
             io_error_delete_warning_emitted: false,
@@ -109,6 +110,10 @@ impl<'a> CopyContext<'a> {
             batch_delta_iflags_offset: None,
             batch_report_slot: None,
             batch_whole_file_sum: None,
+            batch_deferred: HashMap::new(),
+            batch_hlink_members: HashMap::new(),
+            batch_hlink_member: None,
+            batch_hlink_data_copied: false,
             batch_owner_ids: [Vec::new(), Vec::new()],
             batch_listing_dir: PathBuf::from("."),
             batch_flist_error_dirs: Vec::new(),
@@ -124,6 +129,11 @@ impl<'a> CopyContext<'a> {
             batch_pending_sublists: Vec::new(),
             batch_list_plan: None,
             batch_current_delta_idx: 0,
+            batch_entry_index: 0,
+            batch_stream: None,
+            fuzzy_dirlist: matching::FuzzyDirlist::default(),
+            batch_prescan: None,
+            batch_delta_head_final: false,
             batch_flist_index: 0,
             batch_ndx_codec,
             token_stream,
@@ -683,6 +693,33 @@ impl<'a> CopyContext<'a> {
         dest: &Path,
     ) -> Option<fast_io::EntryMetadata> {
         self.destination_metadata_cache.remove(dest)
+    }
+
+    /// Hands a hard-link member check's destination `lstat` to the
+    /// `copy_file` that follows for the same entry.
+    pub(crate) fn hand_member_destination_stat(
+        &mut self,
+        dest: &Path,
+        stat: Option<fast_io::EntryMetadata>,
+    ) {
+        self.member_destination_stat = Some((dest.to_path_buf(), stat));
+    }
+
+    /// Takes the handed-over stat if it was taken for `dest`; one taken for
+    /// any other name is dropped, never used.
+    pub(crate) fn take_member_destination_stat(
+        &mut self,
+        dest: &Path,
+    ) -> Option<Option<fast_io::EntryMetadata>> {
+        match self.member_destination_stat.take() {
+            Some((path, stat)) if path == dest => Some(stat),
+            _ => None,
+        }
+    }
+
+    /// Drops a handed-over stat its copy returned without reaching.
+    pub(crate) fn drop_member_destination_stat(&mut self) {
+        self.member_destination_stat = None;
     }
 
     /// Borrows the reusable readdir buffer and the anchor the directory scan

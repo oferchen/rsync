@@ -121,6 +121,7 @@ pub(in crate::local_copy) fn execute_transfer(
             )?
         }
         TransferOutcome::SourceChanged | TransferOutcome::ChecksumMismatch => {
+            context.note_batch_generator_redo();
             // The staged result was discarded: either the source shrank while
             // the first pass was reading it, so it carried a stale tail, or a
             // block the short strong sum matched was not the basis block. Warn

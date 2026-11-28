@@ -185,12 +185,13 @@ fn single_directory_source_subtree_stays_sorted() {
     );
 }
 
-/// `--relative` operands are intentionally NOT reordered by this fix (their
-/// implied-parent emission ordering is handled separately), so a `-R`
-/// multi-source copy keeps command-line operand order. This pins the scope
-/// boundary: the fix must leave `-R` behaviour exactly as it was.
+/// `--relative` operands are named in the list by their relative path, and
+/// upstream sorts the whole list (flist.c:3070 flist_sort_and_clean()), so a
+/// `-R` copy given `zdir` before `adir` still emits `adir` first. rsync 3.5.2
+/// on this shape (`-rR -i /x/zdir /x/adir dst/`) itemizes `.../adir/` before
+/// `.../zdir/`; oc before this change kept command-line order.
 #[test]
-fn relative_operands_are_left_in_command_line_order() {
+fn relative_operands_follow_the_sorted_list_order() {
     let (operands, _dst, _temp) = two_named_dirs();
 
     let report = apply(
@@ -207,9 +208,9 @@ fn relative_operands_are_left_in_command_line_order() {
     let zdir = order.iter().position(|p| p.ends_with("zdir"));
     let adir = order.iter().position(|p| p.ends_with("adir"));
     assert!(
-        matches!((zdir, adir), (Some(z), Some(a)) if z < a),
-        "under --relative the operands keep command-line order (zdir before \
-         adir); reordering -R is out of scope for this fix. Order was {order:?}",
+        matches!((zdir, adir), (Some(z), Some(a)) if a < z),
+        "under --relative the operands follow the sorted list (adir before \
+         zdir), as rsync 3.5.2 emits them. Order was {order:?}",
     );
 }
 

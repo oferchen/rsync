@@ -23,6 +23,7 @@ use super::super::{
     emit_cannot_convert_filename, name_is_convertible, non_empty_path, symlink_target_is_safe,
     transcode_filename_component,
 };
+use super::recursive::ListedEntry;
 use super::support::{DirectoryEntry, is_device, is_fifo};
 
 /// Action to take for a directory entry during recursive copy.
@@ -54,16 +55,22 @@ pub(crate) struct PlannedEntry<'a> {
     pub(crate) entry: &'a DirectoryEntry,
     pub(crate) relative: PathBuf,
     pub(crate) action: EntryAction,
-    pub(crate) metadata_override: Option<fs::Metadata>,
+    /// The followed symlink's target, when the entry is copied as it. Boxed:
+    /// almost no entry has one, and planned entries wait in listings held
+    /// ahead of the walk.
+    pub(crate) metadata_override: Option<Box<fs::Metadata>>,
     /// The ACL and xattrs the sender half read when it listed the entry.
     pub(crate) attrs: SourceAttrs,
+    /// The entry's batch file-list record, when the walk listed it as it read
+    /// the directory; its itemize half runs when the entry is transferred.
+    pub(crate) listed: Option<ListedEntry>,
 }
 
 impl<'a> PlannedEntry<'a> {
     /// Returns the effective metadata, preferring the override when present.
     pub(crate) fn metadata(&self) -> &fs::Metadata {
         self.metadata_override
-            .as_ref()
+            .as_deref()
             .unwrap_or(&self.entry.metadata)
     }
 }
@@ -529,8 +536,9 @@ pub(crate) fn plan_directory_entries<'a>(
             entry,
             relative: relative_path,
             action,
-            metadata_override,
+            metadata_override: metadata_override.map(Box::new),
             attrs,
+            listed: None,
         });
         if let Some(buf) = &mut relative_buf {
             buf.pop();
@@ -858,6 +866,7 @@ mod tests {
             action: EntryAction::CopyFile,
             metadata_override: None,
             attrs: SourceAttrs::default(),
+            listed: None,
         }
     }
 

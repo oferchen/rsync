@@ -239,6 +239,13 @@ pub(crate) struct CopyContext<'a> {
     /// matching upstream's single generator `link_stat` per destination. Empty
     /// outside checksum mode, so the non-checksum path keeps its own lstat.
     destination_metadata_cache: HashMap<PathBuf, fast_io::EntryMetadata>,
+    /// The confined destination `lstat` a hard-link group member's check
+    /// just took (`None` inside: the name is missing), handed to the
+    /// `copy_file` that follows for that same entry and dropped after it.
+    ///
+    /// upstream: generator.c:1782 - one stat per entry serves the hard-link
+    /// park at generator.c:2253-2258 and the transfer.
+    member_destination_stat: Option<(PathBuf, Option<fast_io::EntryMetadata>)>,
     /// Set by a general I/O error found while walking the source (the
     /// file-list phase). It gates every delete pass, because upstream's
     /// generator sees file-list errors as each list arrives.
@@ -454,6 +461,18 @@ pub(crate) struct CopyContext<'a> {
     ///
     /// upstream: match.c:439-488 sums the file in the pass that sends it.
     batch_whole_file_sum: Option<FileSum>,
+    /// Whole-file records of a batch that is written after the walk, kept as
+    /// their head only and rebuilt from the source when their NDX comes up,
+    /// keyed by traversal index.
+    batch_deferred: HashMap<i32, DeferredRecord>,
+    /// What itemize() reports for each hardlink member, by traversal index,
+    /// for the follower records of a batch written after the walk.
+    batch_hlink_members: HashMap<i32, crate::local_copy::batch_order::Follower>,
+    /// The hardlink member being copied without capture, until its copy
+    /// reports how its destination changed.
+    batch_hlink_member: Option<crate::local_copy::batch_order::Follower>,
+    /// Whether the copy of the current hardlink member moved its data.
+    batch_hlink_data_copied: bool,
     /// Owner uids, then group gids, in first-seen send order, for the id lists
     /// that follow a non-INC_RECURSE batch file list.
     ///
@@ -516,6 +535,21 @@ pub(crate) struct CopyContext<'a> {
     batch_list_plan: Option<protocol::flist::SubListPlan>,
     /// Traversal index of the current file being delta-captured.
     batch_current_delta_idx: i32,
+    /// Traversal index of the entry being itemized, set when its file-list
+    /// entry is matched to its transfer; delta and itemize records go out
+    /// under it.
+    batch_entry_index: i32,
+    /// The streamed incremental file lists and their records, when the run's
+    /// list mode streams.
+    batch_stream: Option<super::batch_order::BatchStream>,
+    /// The `--fuzzy` candidates of the destination directory the walk is in,
+    /// read once per directory for the hard-link group decisions.
+    pub(super) fuzzy_dirlist: matching::FuzzyDirlist,
+    /// Directories a streamed batch listed ahead of the walk.
+    batch_prescan: Option<crate::local_copy::BatchPrescan>,
+    /// Whether the current file's sum_head is final: the delta path has
+    /// recorded its basis geometry.
+    batch_delta_head_final: bool,
     /// Zero-based file-list index counter for batch NDX framing.
     /// Incremented in `capture_batch_file_entry()` for every entry (dirs,
     /// files, symlinks, etc.) to match the upstream flist numbering.
@@ -936,6 +970,7 @@ include!("context_impl/options/transfer.rs");
 include!("context_impl/options/dirs.rs");
 include!("context_impl/options/filter.rs");
 include!("context_impl/options/batch.rs");
+include!("context_impl/options/batch_stream.rs");
 include!("context_impl/data_mover.rs");
 include!("context_impl/wire_tally.rs");
 include!("context_impl/transfer.rs");
@@ -1042,6 +1077,15 @@ impl DirectoryFilterHandles {
             layers: Rc::new(RefCell::new(vec![Vec::new(); layer_count])),
             ephemeral: Rc::new(RefCell::new(Vec::new())),
             dynamic: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+
+    /// An independent stack in this one's current state.
+    pub(crate) fn detached_copy(&self) -> Self {
+        Self {
+            layers: Rc::new(RefCell::new(self.layers.borrow().clone())),
+            ephemeral: Rc::new(RefCell::new(self.ephemeral.borrow().clone())),
+            dynamic: Rc::new(RefCell::new(self.dynamic.borrow().clone())),
         }
     }
 }
@@ -1444,9 +1488,11 @@ mod tests {
             dir.join("bf").to_string_lossy().into_owned(),
             29,
         );
-        let writer = std::sync::Arc::new(std::sync::Mutex::new(
-            crate::batch::BatchWriter::new(config).expect("batch writer"),
-        ));
+        let mut writer = crate::batch::BatchWriter::new(config).expect("batch writer");
+        writer
+            .write_header(crate::batch::BatchFlags::default())
+            .expect("batch header");
+        let writer = std::sync::Arc::new(std::sync::Mutex::new(writer));
         let mut context = CopyContext::new(
             LocalCopyExecution::Apply,
             LocalCopyOptions::new().batch_writer(Some(writer)),
@@ -1454,6 +1500,7 @@ mod tests {
             dir.join("dst"),
         );
         context.batch_flist_index = 1;
+        context.batch_entry_index = 0;
         context.begin_batch_file_delta().expect("begin file delta");
         context
     }
@@ -1516,6 +1563,265 @@ mod tests {
         md4.update(&content);
         let (_, entry) = context.batch_delta_entries.last().expect("file entry");
         assert_eq!(entry[entry.len() - 16..], md4.finalize());
+    }
+
+    /// A hard-link group's data built from its source at the last member:
+    /// the source the walk listed is recorded whole.
+    #[test]
+    fn a_listed_source_is_recorded_whole() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut context = batch_file_context(dir.path());
+        let source = dir.path().join("member");
+        std::fs::write(&source, b"group data\n").expect("write");
+        let listed = std::fs::metadata(&source).expect("stat");
+        context
+            .record_batch_from_source(&source, &listed)
+            .expect("record from source");
+        context.flush_batch_delta_to_batch().expect("flush");
+        drop(context);
+        let batch = std::fs::read(dir.path().join("bf")).expect("read batch");
+        assert!(
+            batch.windows(11).any(|w| w == b"group data\n"),
+            "the record carries the file's bytes"
+        );
+    }
+
+    /// A source that changed after the walk listed it would give a record
+    /// that disagrees with the copy already made from it, so the build fails
+    /// as a read error and records nothing.
+    ///
+    /// upstream: sender.c:801-803 reports `read errors mapping` and
+    /// fileio.c:401-408 notes a file that changed mid-transfer.
+    #[test]
+    fn a_source_changed_since_listing_fails_the_record() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut context = batch_file_context(dir.path());
+        let source = dir.path().join("member");
+        std::fs::write(&source, b"before\n").expect("write");
+        let listed = std::fs::metadata(&source).expect("stat");
+        std::fs::write(&source, b"after, and longer\n").expect("rewrite");
+        let error = context
+            .record_batch_from_source(&source, &listed)
+            .expect_err("a changed source must not be recorded");
+        assert!(error.to_string().contains("read errors mapping"), "{error}");
+        assert!(context.batch_delta_entries.is_empty(), "no record written");
+    }
+
+    /// A source that vanished after listing fails the same way.
+    #[test]
+    fn a_vanished_source_fails_the_record() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut context = batch_file_context(dir.path());
+        let source = dir.path().join("member");
+        std::fs::write(&source, b"gone soon\n").expect("write");
+        let listed = std::fs::metadata(&source).expect("stat");
+        std::fs::remove_file(&source).expect("remove");
+        let error = context
+            .record_batch_from_source(&source, &listed)
+            .expect_err("a vanished source must not be recorded");
+        assert_eq!(
+            error.kind().as_io().map(|(_, _, io)| io.kind()),
+            Some(std::io::ErrorKind::NotFound),
+            "{error}"
+        );
+        assert!(context.batch_delta_entries.is_empty(), "no record written");
+    }
+
+    /// A whole-file record of a batch written after the walk is held as its
+    /// head only, and its buffer never grows past the slack while the file
+    /// is recorded: the tokens are rebuilt at the record's NDX.
+    #[test]
+    fn a_whole_file_record_is_held_as_its_head() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut context = batch_file_context(dir.path());
+        let source = dir.path().join("big");
+        std::fs::write(&source, vec![7u8; 3 << 20]).expect("write");
+        context
+            .capture_batch_whole_file(&source, 3 << 20)
+            .expect("capture");
+        let building = context
+            .batch_delta_buf
+            .as_ref()
+            .expect("buffer")
+            .get_ref()
+            .len();
+        assert!(
+            building
+                <= context.batch_record_head_end() + DEFERRED_TOKEN_SLACK + BATCH_LITERAL_CHUNK + 8,
+            "tokens are dropped while recording: {building} bytes"
+        );
+        context
+            .finalize_batch_file_delta(&source)
+            .expect("finalize");
+        let (idx, entry) = context.batch_delta_entries.last().expect("file entry");
+        assert_eq!(
+            entry.len(),
+            context.batch_record_head_end(),
+            "only the head is held"
+        );
+        assert!(
+            context.batch_deferred.contains_key(idx),
+            "the record is rebuilt later"
+        );
+    }
+
+    /// Every whole-file record is held as its head, however small the file:
+    /// the bytes held for N records grow by the head size per record, never by
+    /// the files' data.
+    #[test]
+    fn held_bytes_for_many_small_records_do_not_grow_with_their_data() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut context = batch_file_context(dir.path());
+        let head = context.batch_record_head_end();
+        let records = 200;
+        for i in 0..records {
+            let source = dir.path().join(format!("f{i}"));
+            std::fs::write(&source, vec![i as u8; 10_000]).expect("write");
+            if i > 0 {
+                context.batch_entry_index = i;
+                context.begin_batch_file_delta().expect("begin file delta");
+            }
+            context
+                .capture_batch_whole_file(&source, 10_000)
+                .expect("capture");
+            context
+                .finalize_batch_file_delta(&source)
+                .expect("finalize");
+        }
+        let held: usize = context
+            .batch_delta_entries
+            .iter()
+            .map(|(_, data)| data.len())
+            .sum();
+        assert_eq!(context.batch_delta_entries.len(), records as usize);
+        assert_eq!(held, records as usize * head, "only heads are held");
+        assert_eq!(context.batch_deferred.len(), records as usize);
+    }
+
+    /// A linked member's record is the iflags word, then its group's
+    /// transferred member as a vstring: the bytes 3.5.2 writes for
+    /// `hf+++++++++ b/x => c/x` (`70` is ITEM_LOCAL_CHANGE|ITEM_IS_NEW|
+    /// ITEM_XNAME_FOLLOWS in the high byte).
+    #[test]
+    fn a_linked_member_record_names_the_transferred_member() {
+        use crate::local_copy::batch_order::Follower;
+        let created = Follower {
+            created: true,
+            ..Follower::default()
+        };
+        // An existing name with a different mtime: ITEM_REPORT_TIME, no IS_NEW.
+        let replaced = Follower {
+            report: 1 << 3,
+            ..Follower::default()
+        };
+        let uptodate = Follower {
+            uptodate: true,
+            ..Follower::default()
+        };
+        assert_eq!(
+            hlink_follower_record(&created, b"c/x", false).expect("record"),
+            Some(vec![0x00, 0x70, 0x03, b'c', b'/', b'x'])
+        );
+        // An existing name is replaced, not created: no ITEM_IS_NEW.
+        assert_eq!(
+            hlink_follower_record(&replaced, b"c/x", false).expect("record"),
+            Some(vec![0x08, 0x50, 0x03, b'c', b'/', b'x'])
+        );
+        // A name already linked to the group carries no name and is written
+        // only when something about it changed (generator.c:625-627).
+        assert_eq!(
+            hlink_follower_record(&uptodate, b"c/x", false).expect("record"),
+            None
+        );
+        // upstream: sender.c:488-490 - the xattr answer follows the name
+        // unless want_xattr_optim skips it; the values already went out with
+        // the transferred member, so it is the bare end-of-list byte.
+        let with_xattr = Follower {
+            created: true,
+            xattr: true,
+            ..Follower::default()
+        };
+        assert_eq!(
+            hlink_follower_record(&with_xattr, b"c/x", false).expect("record"),
+            Some(vec![0x00, 0x71, 0x03, b'c', b'/', b'x', 0])
+        );
+        assert_eq!(
+            hlink_follower_record(&with_xattr, b"c/x", true).expect("record"),
+            Some(vec![0x00, 0x71, 0x03, b'c', b'/', b'x'])
+        );
+    }
+
+    /// A delta record cannot be rebuilt once the copy has replaced its basis,
+    /// so it is held whole: the residual the deferral does not cover.
+    #[test]
+    fn a_delta_record_is_held_whole() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut context = batch_file_context(dir.path());
+        let source = dir.path().join("changed");
+        std::fs::write(&source, b"delta body\n").expect("write");
+        context
+            .write_batch_literal_token(b"delta body\n", &source)
+            .expect("literal");
+        context
+            .finalize_batch_file_delta(&source)
+            .expect("finalize");
+        let (idx, entry) = context.batch_delta_entries.last().expect("file entry");
+        assert!(
+            entry.len() > context.batch_record_head_end(),
+            "tokens are kept"
+        );
+        assert!(
+            !context.batch_deferred.contains_key(idx),
+            "nothing to rebuild"
+        );
+    }
+
+    /// The rebuilt record carries the file's bytes, and the batch matches
+    /// what the copy recorded.
+    #[test]
+    fn a_deferred_record_is_rebuilt_at_flush() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut context = batch_file_context(dir.path());
+        let source = dir.path().join("member");
+        let content: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&source, &content).expect("write");
+        context
+            .capture_batch_whole_file(&source, content.len() as u64)
+            .expect("capture");
+        context
+            .finalize_batch_file_delta(&source)
+            .expect("finalize");
+        context.flush_batch_delta_to_batch().expect("flush");
+        drop(context);
+        let batch = std::fs::read(dir.path().join("bf")).expect("read batch");
+        assert!(
+            batch.windows(4096).any(|w| w == &content[..4096]),
+            "the rebuilt tokens carry the source bytes"
+        );
+    }
+
+    /// A deferred file that changes between the copy and its NDX slot would
+    /// give a record that disagrees with the destination, so the flush fails
+    /// as a read error.
+    ///
+    /// upstream: sender.c:801-803 `read errors mapping`; fileio.c:401-408.
+    #[test]
+    fn a_deferred_file_changed_before_its_slot_fails_the_flush() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut context = batch_file_context(dir.path());
+        let source = dir.path().join("member");
+        std::fs::write(&source, b"as copied\n").expect("write");
+        context
+            .capture_batch_whole_file(&source, 10)
+            .expect("capture");
+        context
+            .finalize_batch_file_delta(&source)
+            .expect("finalize");
+        std::fs::write(&source, b"changed afterwards\n").expect("rewrite");
+        let error = context
+            .flush_batch_delta_to_batch()
+            .expect_err("a changed source must not be rebuilt");
+        assert!(error.to_string().contains("read errors mapping"), "{error}");
     }
 
     /// Runs a local copy of a three-file tree and returns each token stream

@@ -13,12 +13,14 @@
 //! - `flist.c:send_file_entry()` - protocol 30+ sends the follower's leader as a
 //!   file-list index (`first_hlink_ndx`)
 
+mod groups;
 mod table;
 #[cfg(test)]
 mod tests;
 mod trace;
 mod types;
 
+pub use groups::{HardLinkGroups, HardLinkStep};
 pub use table::HardlinkTable;
 pub use trace::{
     trace_found_flist_match, trace_hashtable_for_dev, trace_leader_is, trace_looking_for_leader,
