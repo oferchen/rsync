@@ -24,16 +24,18 @@
 ///
 /// After pull with `--files-from`, the destination should contain dir/one.txt
 /// and dir/three.txt but NOT dir/two.txt - the unlisted file is excluded from
-/// the transfer.
+/// the transfer. The listed names keep their `dir/` parent because
+/// `--files-from` turns `--relative` on; a client that leaves it off sends
+/// `--no-relative` and the files land flat as `one.txt` and `three.txt`.
 ///
 /// # Upstream Reference
 ///
-/// - `io.c:forward_filesfrom_data()` - client reads stdin/file, writes to socket
-/// - `main.c:1428-1430` - `start_filesfrom_forwarding(filesfrom_fd)`
-/// - `options.c:3143-3154` - server_options() forwarding of files-from to remote
+/// - `io.c:455 forward_filesfrom_data()` - client reads stdin/file, writes to socket
+/// - `main.c:1432-1435` - `start_filesfrom_forwarding(filesfrom_fd)`
+/// - `options.c:2386-2387` - `relative_paths = files_from? 1 : 0`
+/// - `options.c:3211-3223` - server_options() forwarding of files-from to remote
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: files-from stdin pull transfers none of the listed files"]
 fn daemon_files_from_stdin_pull_limits_transferred_files() {
     let _lock = ENV_LOCK.lock().expect("env lock");
     let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));
@@ -102,6 +104,9 @@ fn daemon_files_from_stdin_pull_limits_transferred_files() {
         .files_from(core::client::FilesFromSource::LocalFile(
             files_from_path.clone(),
         ))
+        // upstream: options.c:2386-2387 - `--files-from` defaults
+        // `relative_paths` to 1; the option parser applies that default.
+        .relative_paths(true)
         .build();
 
     let result = core::client::run_client(client_config);

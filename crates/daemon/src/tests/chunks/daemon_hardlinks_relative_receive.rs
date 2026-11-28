@@ -7,6 +7,13 @@
 /// sorted-order leaders. The fix in `match_hard_links()` reassigns leader and
 /// follower roles after sorting, mirroring upstream `hlink.c:match_hard_links()`.
 ///
+/// The client runs `-r -H -R <source>/./ <module>/`. `-R` alone does not
+/// recurse: without `-r` both rsync 3.5.2 and oc-rsync print
+/// `skipping directory <source>` and transfer nothing (`flist.c:2974-2976`).
+/// The `/./` marker makes the names relative to `<source>`; without it `-R`
+/// recreates the whole absolute source path below the module
+/// (`flist.c:2873-2886`).
+///
 /// # Scenario
 ///
 /// Source (client side):
@@ -32,7 +39,6 @@
 /// - `options.c` - `-H` sets `preserve_hard_links`, `-R` sets `relative_paths`
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: relative push with hard links lands no files at the destination"]
 fn daemon_hardlinks_relative_receive_preserves_links() {
     use std::os::unix::fs::MetadataExt;
 
@@ -103,12 +109,15 @@ fn daemon_hardlinks_relative_receive_preserves_links() {
     let (probe_stream, daemon_handle) = start_daemon(daemon_config, port, held_listener);
     drop(probe_stream);
 
+    // upstream: flist.c:2873-2886 - the `/./` marker splits the operand into
+    // the directory to enter and the relative name to send.
     let mut source_arg = source_dir.clone().into_os_string();
-    source_arg.push("/");
+    source_arg.push("/./");
     let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 
     let client_config = core::client::ClientConfig::builder()
         .transfer_args([source_arg, OsString::from(&rsync_url)])
+        .recursive(true)
         .hard_links(true)
         .relative_paths(true)
         .build();
