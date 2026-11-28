@@ -79,7 +79,7 @@ impl<'a> CopyContext<'a> {
         _relative: Option<&Path>,
         file_type: impl Into<fast_io::EntryFileType>,
         prefer_rename: bool,
-    ) -> Result<(), LocalCopyError> {
+    ) -> Result<(), BackupFailure> {
         if !self.options.backup_enabled() || self.mode.is_dry_run() {
             return Ok(());
         }
@@ -209,7 +209,7 @@ impl<'a> CopyContext<'a> {
                     }
                 }
                 Err(error) => {
-                    return Err(LocalCopyError::io("create backup", backup_path, error));
+                    return Err(LocalCopyError::io("create backup", backup_path, error).into());
                 }
             }
         };

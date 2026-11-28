@@ -18,7 +18,7 @@ pub use backup::{
     BackupCopyError, BackupCopyStep, BackupDirCache, compute_backup_path, copy_pre_image_to_backup,
     create_backup_dir_parents,
 };
-pub(crate) use backup::{copy_entry_to_backup, create_backup_parents};
+pub(crate) use backup::{BackupFailure, copy_entry_to_backup, create_backup_parents};
 pub use backup_trace::{
     trace_make_backup_copy, trace_make_backup_device, trace_make_backup_hlink,
     trace_make_backup_rename, trace_make_backup_symlink,

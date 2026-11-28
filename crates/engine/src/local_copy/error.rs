@@ -314,6 +314,14 @@ impl LocalCopyError {
             message: message.into(),
         })
     }
+
+    /// Constructs the fatal error for a `--backup-dir` that could not be
+    /// created when a replaced file needed backing up (exit code 11,
+    /// `RERR_FILEIO`).
+    #[must_use]
+    pub const fn backup_dir_failed() -> Self {
+        Self::new(LocalCopyErrorKind::BackupDirFailed)
+    }
     /// Constructs a filter syntax error (exit code 1, `RERR_SYNTAX`).
     ///
     /// upstream: exclude.c:133-137 `filter_rule_err()` - unrecognised filter rules exit with
@@ -355,6 +363,7 @@ impl LocalCopyError {
             LocalCopyErrorKind::DeleteLimitExceeded { .. } => MAX_DELETE_EXIT_CODE,
             LocalCopyErrorKind::FilterSyntax { .. } => MISSING_OPERANDS_EXIT_CODE,
             LocalCopyErrorKind::FileIo { .. }
+            | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => FILE_IO_EXIT_CODE,
             LocalCopyErrorKind::DestinationEntryFailed { .. }
             | LocalCopyErrorKind::DestinationConflict(_) => FILE_SELECT_EXIT_CODE,
@@ -387,6 +396,7 @@ impl LocalCopyError {
             LocalCopyErrorKind::DeleteLimitExceeded { .. } => "RERR_DEL_LIMIT",
             LocalCopyErrorKind::FilterSyntax { .. } => "RERR_SYNTAX",
             LocalCopyErrorKind::FileIo { .. }
+            | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => "RERR_FILEIO",
             LocalCopyErrorKind::DestinationEntryFailed { .. }
             | LocalCopyErrorKind::DestinationConflict(_) => "RERR_FILESELECT",
@@ -638,6 +648,15 @@ pub enum LocalCopyErrorKind {
         /// Human-readable error message (already formatted to match upstream).
         message: String,
     },
+    /// The `--backup-dir` could not be created when a replaced file needed
+    /// backing up, which aborts the transfer with `RERR_FILEIO` (exit 11) and
+    /// no diagnostic beyond the exit line.
+    ///
+    /// upstream: backup.c:206-208 `get_backup_name()` returns NULL without a
+    /// message when `make_path()` fails; rsync.c:898-900 `finish_transfer()`
+    /// then calls `exit_cleanup(RERR_FILEIO)`.
+    #[error("error in file IO")]
+    BackupDirFailed,
     /// One or more entries were skipped, so the transfer completes with
     /// `RERR_PARTIAL` (exit 23). The per-entry cause was already reported at
     /// the skip site (e.g. an unconvertible `--iconv` filename).

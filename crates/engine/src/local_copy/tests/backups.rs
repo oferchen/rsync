@@ -4426,3 +4426,104 @@ fn fake_super_device_backup_leaving_an_unconfined_session_is_created_outside() {
          the placeholder outside the tree"
     );
 }
+
+/// `--backup-dir=..` names the directory above the destination, and the
+/// backup is made there.
+///
+/// upstream: options.c:2514-2530 keeps `..` as `../`; backup.c:206
+/// `make_path("..")` reaches `mkdirat(dfd, "..")`, whose EEXIST is accepted
+/// for a directory (util1.c:244-246). Measured against rsync 3.5.2: exit 0,
+/// `backed up f to ../f`.
+#[cfg(unix)]
+#[test]
+fn backup_dir_naming_the_parent_directory_receives_the_backup() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    let dest = temp.path().join("out").join("dest");
+    fs::create_dir_all(&source).expect("create source");
+    fs::create_dir_all(dest.join("source")).expect("create dest tree");
+    fs::write(source.join("file.txt"), b"new").expect("write source");
+    write_stale_dest(dest.join("source/file.txt"), b"old");
+
+    let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    let options = LocalCopyOptions::default().with_backup_directory(Some(PathBuf::from("..")));
+
+    plan.execute_with_options(LocalCopyExecution::Apply, options)
+        .expect("copy succeeds");
+
+    let backup = temp.path().join("out/source/file.txt~");
+    assert_eq!(fs::read(&backup).expect("read backup"), b"old");
+    assert_eq!(
+        fs::read(dest.join("source/file.txt")).expect("read dest"),
+        b"new"
+    );
+}
+
+/// A `--backup-dir` that climbs out of the confinement root is still refused:
+/// accepting a trailing `..` must not let the backup tree be built above the
+/// root.
+///
+/// upstream: syscall.c:232-291 `abspath_outside_confinement()`. Measured
+/// against rsync 3.5.2 with `--confine-root=<dest> --backup-dir=..`: exit 11.
+#[cfg(unix)]
+#[test]
+fn backup_dir_climbing_out_of_the_confinement_root_is_refused() {
+    let fx = backup_confinement_fixture();
+    let above_root = fx.outside.parent().expect("fixture base").to_path_buf();
+
+    let plan = LocalCopyPlan::from_operands(&fx.operands()).expect("plan");
+    let options = LocalCopyOptions::default()
+        .backup(true)
+        .with_backup_directory(Some(PathBuf::from("../..")));
+
+    let _session = install_backup_confinement(Some(&fx.confine_root));
+    let error = plan
+        .execute_with_options(LocalCopyExecution::Apply, options)
+        .expect_err("a backup dir above the confinement root must fail closed");
+
+    assert_eq!(error.exit_code(), 11, "{error:?}");
+    assert!(
+        !above_root.join("source").exists(),
+        "the backup tree was built above the confinement root"
+    );
+    assert_eq!(fs::read(fx.existing()).expect("read dest"), b"original");
+}
+
+/// A `--backup-dir` that cannot be created ends the copy at the first file
+/// that needs backing up, with `RERR_FILEIO` rather than a partial transfer.
+///
+/// upstream: backup.c:206-208 `get_backup_name()` returns NULL when
+/// `make_path()` fails; rsync.c:898-900 `finish_transfer()` then calls
+/// `exit_cleanup(RERR_FILEIO)`. Measured against rsync 3.5.2 with a backup dir
+/// below an unwritable directory: exit 11, the destination file untouched.
+#[test]
+fn an_uncreatable_backup_dir_ends_the_copy_with_file_io() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    let dest = temp.path().join("dest");
+    fs::create_dir_all(&source).expect("create source");
+    fs::create_dir_all(dest.join("source")).expect("create dest tree");
+    fs::write(source.join("file.txt"), b"new").expect("write source");
+    write_stale_dest(dest.join("source/file.txt"), b"old");
+    let blocker = temp.path().join("blocker");
+    fs::write(&blocker, b"x").expect("write the regular file in the way");
+
+    let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    let options = LocalCopyOptions::default().with_backup_directory(Some(blocker.join("bak")));
+
+    let error = plan
+        .execute_with_options(LocalCopyExecution::Apply, options)
+        .expect_err("a backup dir below a regular file cannot be created");
+
+    assert!(
+        matches!(error.kind(), LocalCopyErrorKind::BackupDirFailed),
+        "{error:?}"
+    );
+    assert_eq!(error.exit_code(), 11);
+    assert_eq!(
+        fs::read(dest.join("source/file.txt")).expect("read dest"),
+        b"old"
+    );
+}

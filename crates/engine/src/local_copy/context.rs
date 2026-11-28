@@ -29,7 +29,7 @@ use super::sync_xattrs_if_requested;
 use super::{apply_source_acls_if_requested, sync_acls_if_requested};
 
 use super::{
-    BackupCopyError, BackupCopyStep, BackupDirCache, CopyComparison, DeleteTiming,
+    BackupCopyError, BackupCopyStep, BackupDirCache, BackupFailure, CopyComparison, DeleteTiming,
     DestinationWriteGuard, HardLinkTracker, LiteralLatch, LocalCopyAction, LocalCopyArgumentError,
     LocalCopyError, LocalCopyErrorKind, LocalCopyExecution, LocalCopyFileKind, LocalCopyMetadata,
     LocalCopyOptions, LocalCopyProgress, LocalCopyRecord, LocalCopyRecordHandler, LocalCopyReport,

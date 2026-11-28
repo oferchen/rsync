@@ -610,6 +610,16 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             };
             file_io_error(message, role)
         }
+        // upstream: rsync.c:898-900 finish_transfer() - the receiver calls
+        // exit_cleanup(RERR_FILEIO) with nothing printed first, because
+        // get_backup_name() fails silently (backup.c:206-208), so log_exit()'s
+        // line is the whole diagnostic.
+        LocalCopyErrorKind::BackupDirFailed => {
+            let code = ExitCode::FileIo;
+            let message =
+                rsync_error!(code.as_i32(), "{}", code.description()).with_role(Role::Receiver);
+            ClientError::with_code(code, message)
+        }
         LocalCopyErrorKind::Interrupted => signal_interrupt_error(Role::Sender),
     }
 }
