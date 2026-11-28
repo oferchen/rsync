@@ -275,6 +275,15 @@ where
                 eight_bit_output,
             )
         });
+        // The local copy prints a source operand's failed `link_stat` itself
+        // and has the notices buffered before it written first, so that
+        // `skipping directory` for an earlier operand stays ahead of it.
+        let _flushable = in_process_local.then(|| {
+            crate::frontend::progress::diagnostic::FlushableDiagnostics::install(
+                msgs_to_stderr,
+                eight_bit_output,
+            )
+        });
         let observer = live_progress
             .as_mut()
             .map(|observer| observer as &mut dyn ClientProgressObserver);

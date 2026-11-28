@@ -85,6 +85,33 @@ fn ordered_operands(sources: &[SourceSpec], relative_paths: bool) -> Vec<&Source
     ordered
 }
 
+/// Builds the work list of a transfer whose operands are not merged by content.
+///
+/// upstream: flist.c:2948-2977 - send_file_list() stats each operand in
+/// command-line order and reports one it cannot read (`link_stat ... failed`)
+/// or a directory it will not send (`skipping directory`) right there, once
+/// per occurrence, before the list is sorted (flist.c:3070) and before
+/// anything is transferred. An operand that reaches no file list contributes
+/// nothing but that notice, so those run first, in the order given and a
+/// repeated one each time; the listed operands follow in [`ordered_operands`]
+/// order. A repeat costs the one `link_stat()` upstream also spends on it.
+fn operand_worklist(
+    plan: &LocalCopyPlan,
+    listed: &HashSet<&Path>,
+    relative_paths: bool,
+) -> Vec<SourceSpec> {
+    let sources = plan.sources();
+    let unlisted = plan
+        .operand_order()
+        .iter()
+        .map(|&index| &sources[index])
+        .filter(|source| !listed.contains(source.path()));
+    let ordered = ordered_operands(sources, relative_paths)
+        .into_iter()
+        .filter(|source| listed.contains(source.path()));
+    unlisted.chain(ordered).cloned().collect()
+}
+
 /// Compares two named operands with the flist sort comparator upstream applies
 /// to top-level entries: directories compare as `name/` and a file sorts before
 /// a same-prefixed directory, exactly as `compare_file_entries` orders the
@@ -767,13 +794,11 @@ pub(crate) fn copy_sources(
                         )?;
                         entries
                     }
-                    None => ordered_operands(
-                        plan.sources(),
+                    None => operand_worklist(
+                        plan,
+                        &listed_sources,
                         context.sender_options().relative_paths_enabled(),
-                    )
-                    .into_iter()
-                    .cloned()
-                    .collect(),
+                    ),
                 };
 
             let mut first_io_error: Option<LocalCopyError> = None;
@@ -828,7 +853,11 @@ pub(crate) fn copy_sources(
                         // argument prints `link_stat "%s" failed: %s` to stderr,
                         // sets IOERR_GENERAL (exit 23), and the transfer
                         // continues with the remaining sources. log.c:476 /
-                        // log.c:499 escape the name like any other line.
+                        // log.c:499 escape the name like any other line. A
+                        // `skipping directory` notice of an earlier operand is
+                        // still buffered and upstream has written it by now
+                        // (flist.c:2975, log.c:499-501), so it goes out first.
+                        logging::flush_buffered();
                         logging::escape::eprint_terminal_fmt(format_args!("{error}"));
                         context.record_io_error();
                         if first_io_error.is_none() {
@@ -1790,4 +1819,60 @@ pub(super) fn delete_missing_source_entry(
     // contents first when the directory may be emptied, the cap leaf by leaf,
     // one itemized row per removal, and nothing removed under --dry-run.
     delete_named_entry(context, &target, &relative)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The paths of [`operand_worklist`] for `operands` (the last one is the
+    /// destination) when `listed` are the operands that reach the file list.
+    fn worklist(operands: &[&str], listed: &[&str]) -> Vec<PathBuf> {
+        let operands: Vec<OsString> = operands.iter().copied().map(OsString::from).collect();
+        let plan = LocalCopyPlan::from_operands(&operands).expect("plan builds");
+        let listed: HashSet<&Path> = listed.iter().map(Path::new).collect();
+        operand_worklist(&plan, &listed, false)
+            .iter()
+            .map(|source| source.path().to_path_buf())
+            .collect()
+    }
+
+    /// upstream: flist.c:2948-2957 - `send_file_list()` reports a failed
+    /// `link_stat()` as it reaches the operand, so `zz b aa a zz` prints `zz`,
+    /// `aa`, `zz`: command-line order, not the sorted order of the file list
+    /// (flist.c:3070), and a repeated operand once per occurrence.
+    #[test]
+    fn unlisted_operands_run_first_in_command_line_order_once_per_occurrence() {
+        assert_eq!(
+            worklist(
+                &[
+                    "zz_missing",
+                    "listed_b",
+                    "aa_missing",
+                    "listed_a",
+                    "zz_missing",
+                    "dst"
+                ],
+                &["listed_b", "listed_a"],
+            ),
+            [
+                "zz_missing",
+                "aa_missing",
+                "zz_missing",
+                "listed_a",
+                "listed_b"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    /// A listed operand keeps upstream's duplicate removal: it is transferred
+    /// once however often it was given (flist.c:3070 flist_sort_and_clean).
+    #[test]
+    fn a_repeated_listed_operand_is_worked_once() {
+        assert_eq!(
+            worklist(&["listed", "missing", "listed", "dst"], &["listed"]),
+            ["missing", "listed"].map(PathBuf::from)
+        );
+    }
 }

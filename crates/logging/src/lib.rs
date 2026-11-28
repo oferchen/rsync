@@ -108,8 +108,9 @@ pub use context::{
     apply_info_flag, current, debug_gte, discard_events_from, drain_error_events, drain_events,
     drain_events_coded, drain_events_for_daemon_log, drain_events_for_peer,
     drain_stamped_events_for_client, emit_debug, emit_debug_coded, emit_info, emit_info_bytes,
-    emit_info_coded, emit_line, emit_warning, enter, finfo_suppressed, groups_counts, info_gte,
-    init, limit_output_verbosity, set_groups_counts, set_quiet, xfer_error_reported,
+    emit_info_coded, emit_line, emit_warning, enter, finfo_suppressed, flush_buffered,
+    groups_counts, info_gte, init, limit_output_verbosity, set_groups_counts, set_quiet,
+    xfer_error_reported,
 };
 #[cfg(windows)]
 pub use cygwin_errno::ERROR_DISK_FULL;
