@@ -1,8 +1,10 @@
 # Custom cross image for x86_64-unknown-linux-musl with ACL and xattr support
 # Installs musl-native static libacl and libattr from Alpine packages, verified
 # against tools/ci/musl-libacl.sha256 (the same list the musl CI jobs use)
+# The base image is pinned by index digest; the weekly cross-image-refresh
+# workflow moves it with `python3 tools/ci/cross_images.py refresh`.
 
-FROM ghcr.io/cross-rs/x86_64-unknown-linux-musl:main
+FROM ghcr.io/cross-rs/x86_64-unknown-linux-musl:main@sha256:793f4e51a12e5cf2513000b16c39c0665cc9c1db23d82ddf2e4cf3e6a3a86376
 
 RUN apt-get update && apt-get install -y curl ca-certificates && rm -rf /var/lib/apt/lists/*
 

@@ -1,0 +1,8 @@
+# Pinned cross-rs/cross release for the musl release builds.
+# Workflows install it through .github/actions/install-cross; the weekly
+# cross-image-refresh workflow rewrites it with
+# `python3 tools/ci/cross_images.py refresh`. The base images are pinned by
+# digest in docker/Dockerfile.<arch>-musl.
+
+[cross]
+version = "0.2.5"
