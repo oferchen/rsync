@@ -20,21 +20,6 @@ use logging::warn_log;
 
 use super::{ReferenceDirectory, ReferenceDirectoryKind};
 
-/// Names the alt-dest option a basis directory came from.
-///
-/// upstream: `options.c:1468` `alt_dest_opt()`. Upstream reads the single
-/// `alt_dest_type` in effect rather than a per-entry kind, which it can do
-/// because combining two alt-dest options is rejected outright
-/// (`options.c:1854-1858`, exit 1) - so at most one kind is ever present and the
-/// per-entry kind carries exactly the same information.
-fn alt_dest_opt(kind: ReferenceDirectoryKind) -> &'static str {
-    match kind {
-        ReferenceDirectoryKind::Compare => "--compare-dest",
-        ReferenceDirectoryKind::Copy => "--copy-dest",
-        ReferenceDirectoryKind::Link => "--link-dest",
-    }
-}
-
 /// Returns an anchored basis as upstream prints it, below its absolute
 /// `curr_dir`.
 ///
@@ -131,7 +116,7 @@ fn alt_basis_dir_warning(
     stat_path: &Path,
     reported: &Path,
 ) -> Option<String> {
-    let option = alt_dest_opt(kind);
+    let option = kind.option_name();
     match fs::metadata(stat_path) {
         Ok(metadata) if metadata.is_dir() => None,
         Ok(_) => Some(format!("{option} arg is not a dir: {}", reported.display())),

@@ -431,7 +431,7 @@ fn run_client_internal(
             protocol,
             &crate::server::setup::ProtocolRestrictionFlags {
                 fuzzy_basis: config.fuzzy_level() > 0,
-                basis_dir_count: config.reference_directories().len(),
+                basis_dirs: config.reference_directories(),
                 inplace: config.inplace(),
                 prune_empty_dirs: config.prune_empty_dirs(),
                 delay_symlinks: config.delay_symlinks(),

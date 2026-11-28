@@ -1072,7 +1072,7 @@ fn run_server_on_core(
             preserve_acls: config.flags.acls,
             preserve_xattrs: config.flags.xattrs,
             fuzzy_basis: config.flags.fuzzy_level > 0,
-            basis_dir_count: config.reference_directories.len(),
+            basis_dirs: &config.reference_directories,
             inplace: config.write.inplace,
             prune_empty_dirs: config.flags.prune_empty_dirs,
             delay_symlinks: config.write.delay_symlinks,
