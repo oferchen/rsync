@@ -22,13 +22,15 @@ use crate::progress::ItemizeRow;
 /// Borrows the entry's path/target and the caller-owned `line`/`itemize`
 /// strings, and copies out the scalar metadata a client needs to render an
 /// arbitrary `--out-format` template (`%l`/`%M`/`%B`/`%U`/`%G`) without touching
-/// the sender's `FileEntry` internals.
+/// the sender's `FileEntry` internals. `byte_counts` is the `(%b, %c)` pair
+/// for the entry's transfer.
 pub(crate) fn build_itemize_row<'a>(
     entry: &'a FileEntry,
     iflags: &ItemFlags,
     line: &'a str,
     itemize: &'a str,
     source_prefix: Option<&'a std::path::Path>,
+    byte_counts: (u64, u64),
 ) -> ItemizeRow<'a> {
     let raw = iflags.raw();
     ItemizeRow {
@@ -50,6 +52,8 @@ pub(crate) fn build_itemize_row<'a>(
         hardlink_leader: None,
         is_new: raw & ItemFlags::ITEM_IS_NEW != 0,
         is_deletion: raw & ItemFlags::ITEM_DELETED != 0,
+        bytes_transferred: byte_counts.0,
+        bytes_checksummed: byte_counts.1,
     }
 }
 

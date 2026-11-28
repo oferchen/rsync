@@ -990,7 +990,32 @@ impl ReceiverContext {
             hardlink_leader,
             is_new: raw & crate::generator::ItemFlags::ITEM_IS_NEW != 0,
             is_deletion: raw & crate::generator::ItemFlags::ITEM_DELETED != 0,
+            // The row is built when the file is requested; its transfer's
+            // count arrives with the response (`note_event_row_data_read`).
+            bytes_transferred: 0,
+            bytes_checksummed: 0,
         })
+    }
+
+    /// Records the payload bytes read for entry `flist_idx`'s transfer on its
+    /// buffered `--out-format` row.
+    ///
+    /// upstream: log.c:789-796 - a receiver's `%b` is `total_data_read -
+    /// initial_data_read`; its `%c` counts data written, and the receiver
+    /// writes none between remember_initial_stats() (receiver.c:995) and
+    /// log_item() (receiver.c:1290), so `bytes_checksummed` stays 0.
+    pub(in crate::receiver) fn note_event_row_data_read(&self, flist_idx: usize, data_read: u64) {
+        if !self.collect_out_format_events() {
+            return;
+        }
+        if let Some(row) = self
+            .event_rows
+            .borrow_mut()
+            .get_mut(&flist_idx)
+            .and_then(|rows| rows.last_mut())
+        {
+            row.bytes_transferred = data_read;
+        }
     }
 
     /// Drains every buffered `--out-format` event row in generator walk order

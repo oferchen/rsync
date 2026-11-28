@@ -87,6 +87,11 @@ pub struct RemoteItemizeFields {
     pub is_new: bool,
     /// Whether the entry is a deletion.
     pub is_deletion: bool,
+    /// `%b`: payload bytes moved for the entry's transfer, 0 when none.
+    pub bytes_transferred: u64,
+    /// `%c`: payload bytes of checksum data moved for the entry's transfer,
+    /// 0 when none.
+    pub bytes_checksummed: u64,
 }
 
 /// Kind of entry described by [`ClientEntryMetadata`].

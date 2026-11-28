@@ -470,6 +470,22 @@ impl GeneratorContext {
     pub fn set_daemon_log_sink(&mut self, log: crate::progress::SharedDaemonLog) {
         self.daemon_log_sink = Some(log);
     }
+    /// The `(%b, %c)` pair a log line prints for the entry carrying `iflags`.
+    ///
+    /// upstream: log.c:789-796 - both are 0 without `ITEM_TRANSFER`; a
+    /// sender's `%b` is the data written and its `%c` the data read since
+    /// `remember_initial_stats()` (sender.c:645).
+    pub(crate) fn transfer_byte_counts(
+        &self,
+        iflags: &super::item_flags::ItemFlags,
+    ) -> (u64, u64) {
+        if iflags.raw() & super::item_flags::ItemFlags::ITEM_TRANSFER != 0 {
+            self.daemon_log_byte_counts.get()
+        } else {
+            (0, 0)
+        }
+    }
+
     /// Collects one per-file daemon-log row when daemon transfer logging is armed.
     ///
     /// The daemon sender's own FLOG write, independent of the client's `-i`.
@@ -509,11 +525,7 @@ impl GeneratorContext {
         // so the entry's gid (present only under -g) is logged as is.
         // upstream: log.c `case 'b'`/`case 'c'` - a sender's `%b` is the data
         // written and its `%c` the data read (the block sums) for a transfer.
-        let (written, read) = if is_transfer {
-            self.daemon_log_byte_counts.get()
-        } else {
-            (0, 0)
-        };
+        let (written, read) = self.transfer_byte_counts(iflags);
         let row = crate::progress::DaemonLogRow::new(
             entry,
             itemize,

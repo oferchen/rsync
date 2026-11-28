@@ -68,6 +68,8 @@ impl crate::server::ItemizeCallback for ItemizeEventSink {
                     hardlink_leader: row.hardlink_leader.map(std::path::Path::to_path_buf),
                     is_new: row.is_new,
                     is_deletion: row.is_deletion,
+                    bytes_transferred: row.bytes_transferred,
+                    bytes_checksummed: row.bytes_checksummed,
                 }));
         } else {
             Self::write_line(row.line);

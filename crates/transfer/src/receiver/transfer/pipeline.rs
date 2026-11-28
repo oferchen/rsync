@@ -1048,6 +1048,7 @@ impl ReceiverContext {
                     ));
                     self.daemon_log_data_read.set(result.data_read);
                 }
+                self.note_event_row_data_read(file_idx, result.data_read);
                 pipelined_receiver.note_commit_sent(
                     result.expected_checksum,
                     result.checksum_len,

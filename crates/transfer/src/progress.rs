@@ -442,6 +442,16 @@ pub struct ItemizeRow<'a> {
     pub is_new: bool,
     /// Whether the row reports a deletion (`ITEM_DELETED`).
     pub is_deletion: bool,
+    /// `%b`: payload bytes moved for this file's transfer, 0 when none.
+    ///
+    /// upstream: log.c:789-796 - the sender's `total_data_written` or the
+    /// receiver's `total_data_read`, counted from `remember_initial_stats()`.
+    pub bytes_transferred: u64,
+    /// `%c`: payload bytes of checksum data moved for this file, 0 when none.
+    ///
+    /// upstream: log.c:789-796 - the sender's `total_data_read` or the
+    /// receiver's `total_data_written`, counted from `remember_initial_stats()`.
+    pub bytes_checksummed: u64,
 }
 
 /// Owned counterpart of [`ItemizeRow`] for buffering a client-visible row until
@@ -486,6 +496,10 @@ pub struct OwnedItemizeRow {
     pub is_new: bool,
     /// See [`ItemizeRow::is_deletion`].
     pub is_deletion: bool,
+    /// See [`ItemizeRow::bytes_transferred`].
+    pub bytes_transferred: u64,
+    /// See [`ItemizeRow::bytes_checksummed`].
+    pub bytes_checksummed: u64,
 }
 
 impl OwnedItemizeRow {
@@ -509,6 +523,8 @@ impl OwnedItemizeRow {
             hardlink_leader: self.hardlink_leader.as_deref(),
             is_new: self.is_new,
             is_deletion: self.is_deletion,
+            bytes_transferred: self.bytes_transferred,
+            bytes_checksummed: self.bytes_checksummed,
         }
     }
 }

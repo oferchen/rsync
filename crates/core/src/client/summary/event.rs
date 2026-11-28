@@ -152,6 +152,9 @@ pub struct ClientEvent {
     /// (upstream `hlink.c:244-248 maybe_hard_link()`) rides here instead. `None`
     /// on every path that is not a remote-pull hard-link follower.
     hardlink_leader: Option<PathBuf>,
+    /// The `(%b, %c)` pair a remote transfer counted on the wire for this
+    /// entry; see [`Self::wire_byte_counts()`].
+    wire_byte_counts: Option<(u64, u64)>,
 }
 
 impl ClientEvent {
@@ -257,6 +260,7 @@ impl ClientEvent {
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
+            wire_byte_counts: None,
         }
     }
 
@@ -286,6 +290,7 @@ impl ClientEvent {
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
+            wire_byte_counts: None,
         }
     }
 
@@ -329,6 +334,7 @@ impl ClientEvent {
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
+            wire_byte_counts: None,
         }
     }
 
@@ -370,6 +376,7 @@ impl ClientEvent {
             precomputed_itemize: Some(fields.itemize),
             source_prefix: fields.source_prefix,
             hardlink_leader: fields.hardlink_leader,
+            wire_byte_counts: Some((fields.bytes_transferred, fields.bytes_checksummed)),
         }
     }
 
@@ -431,6 +438,18 @@ impl ClientEvent {
     #[must_use]
     pub const fn bytes_transferred(&self) -> u64 {
         self.bytes_transferred
+    }
+
+    /// Returns the `(%b, %c)` payload byte counts of a remote transfer's row,
+    /// or `None` for an event of the in-process local engine, which has no
+    /// wire to count.
+    ///
+    /// upstream: log.c:789-796 - `%b` and `%c` are the logging role's
+    /// `total_data_written` / `total_data_read` deltas since
+    /// `remember_initial_stats()`, so under `-z` they count compressed bytes.
+    #[must_use]
+    pub const fn wire_byte_counts(&self) -> Option<(u64, u64)> {
+        self.wire_byte_counts
     }
 
     /// Returns the total number of bytes expected for this event, when known.
@@ -623,6 +642,7 @@ impl ClientEvent {
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
+            wire_byte_counts: None,
         }
     }
 
@@ -700,7 +720,11 @@ mod tests {
             hardlink_leader: None,
             is_new: true,
             is_deletion: false,
+            bytes_transferred: 85,
+            bytes_checksummed: 16,
         });
+        // The sender's wire counts ride along for `%b` / `%c`.
+        assert_eq!(event.wire_byte_counts(), Some((85, 16)));
         assert_eq!(event.itemize_override(), Some(">f+++++++++"));
         assert_eq!(event.relative_path(), Path::new("sub/f.txt"));
         // A push sender's full source path rides along for the `%f` placeholder.
@@ -733,6 +757,8 @@ mod tests {
             hardlink_leader: None,
             is_new: false,
             is_deletion: true,
+            bytes_transferred: 0,
+            bytes_checksummed: 0,
         });
         assert!(matches!(event.kind(), ClientEventKind::EntryDeleted));
         assert_eq!(event.itemize_override(), Some("*deleting  "));
