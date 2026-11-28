@@ -791,6 +791,7 @@ The other seven have no PR to list: CVE-2026-53801, 70455, 70457 and 70460 are f
 - A receiver now reports each file's success confirmation, verification warning and `--backup` notice in file order, as upstream does (`receiver.c:1345-1376`); confirmations used to go out ahead of the warnings between them (#8363)
 - Fatal filter refusals print in upstream's two-line layout on the client, the remote-shell server and the daemon: the cause line, then the exit trailer tagged with the reporting role; rule-parse errors and unreadable filter files print as bare lines (#8393)
 - A daemon opens a client's `-M` merge file through the ownership walk from the module root, as rsync 3.5.2 does: `..` and symlinks that leave the module are refused with `ELOOP`, symlinks inside it are followed, and a refusal names the sanitized path (#8394)
+- A refused command line prints its cause on one line and the `syntax or usage error (code 1)` trailer on the next, as rsync 3.5.2's `option_error()` does. A value joined to a switch and a value-taking option that ends the command line print popt's lines (`--version=extra: option does not take an argument`, `--port: missing argument`), and mixing `--compare-dest`, `--copy-dest` and `--link-dest` prints `ERROR: the --link-dest option conflicts with the --compare-dest option`, naming the options in command-line order (#PRNUM)
 
 ### Removed
 

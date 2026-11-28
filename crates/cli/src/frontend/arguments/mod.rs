@@ -9,6 +9,7 @@ mod bandwidth;
 mod env;
 mod parsed_args;
 mod parser;
+mod popt_error;
 mod program_name;
 mod short_options;
 mod stop;

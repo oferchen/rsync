@@ -905,11 +905,11 @@ fn alt_dest_limit_enforced_for_each_type() {
 }
 
 /// The `basis_dir[]` array is shared, but upstream forbids mixing the three
-/// alt-dest types (options.c:1853-1859), a rule oc mirrors with
-/// `conflicts_with_all`. So a "combined" total spanning types (here 10
-/// `--compare-dest` + 11 `--link-dest`) can never reach the count check - it is
-/// rejected first by the conflict rule. This proves only one type ever populates
-/// the shared array, which is why the cap is enforced per type in effect.
+/// alt-dest types (options.c:1889-1895). So a "combined" total spanning types
+/// (here 10 `--compare-dest` + 11 `--link-dest`) can never reach the count
+/// check - the first arg of a second type is refused before it. This proves
+/// only one type ever populates the shared array, which is why the cap is
+/// enforced per type in effect.
 #[test]
 fn alt_dest_types_cannot_be_mixed() {
     let mut args: Vec<String> = (0..10).map(|i| format!("--compare-dest=c{i}")).collect();
@@ -919,10 +919,106 @@ fn alt_dest_types_cannot_be_mixed() {
 
     let err = parse_test_args(args).expect_err("mixed alt-dest types must be rejected");
     assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
-    assert!(
-        err.to_string().contains("cannot be used with"),
-        "expected a conflict diagnostic, got: {err}"
+    assert_eq!(
+        err.to_string(),
+        "error: rsync: ERROR: the --link-dest option conflicts with the --compare-dest option\n"
     );
+}
+
+/// upstream: options.c:1889-1903 checks each alt-dest arg as it is parsed, the
+/// type first and the count second, so the refusal a user sees is the one the
+/// earliest offending arg triggers. The type line names the offending arg's
+/// option and then the option the first alt-dest arg fixed
+/// (`alt_dest_opt(want_dest_type)`, `alt_dest_opt(0)`); swapping the two would
+/// tell the user to drop the wrong option. Each line was measured on rsync
+/// 3.5.2.
+#[test]
+fn alt_dest_refusals_follow_command_line_order() {
+    let repeat = |flag: &str, count: usize| -> Vec<String> {
+        (0..count).map(|i| format!("{flag}=d{i}")).collect()
+    };
+    let rows: [(Vec<String>, &str); 5] = [
+        (
+            vec!["--compare-dest=a".into(), "--link-dest=b".into()],
+            "ERROR: the --link-dest option conflicts with the --compare-dest option",
+        ),
+        (
+            vec!["--link-dest=b".into(), "--compare-dest=a".into()],
+            "ERROR: the --compare-dest option conflicts with the --link-dest option",
+        ),
+        (
+            vec!["--copy-dest=a".into(), "--link-dest=b".into()],
+            "ERROR: the --link-dest option conflicts with the --copy-dest option",
+        ),
+        (
+            [repeat("--link-dest", 20), repeat("--copy-dest", 1)].concat(),
+            "ERROR: the --copy-dest option conflicts with the --link-dest option",
+        ),
+        (
+            [repeat("--link-dest", 21), repeat("--copy-dest", 1)].concat(),
+            "ERROR: at most 20 --link-dest args may be specified",
+        ),
+    ];
+    for (mut argv, expected) in rows {
+        argv.extend(["src/".to_string(), "dst/".to_string()]);
+        let err = parse_test_args(&argv).expect_err("the alt-dest args must be refused");
+        assert_eq!(
+            err.to_string(),
+            format!("error: rsync: {expected}\n"),
+            "{argv:?}"
+        );
+    }
+}
+
+/// A `clap` failure that popt also refuses is reworded as popt's line, naming
+/// the token as typed, so a script that matches rsync's stderr keeps working.
+///
+/// upstream: options.c:2087-2090 formats `poptBadOption()`: `poptStrerror()`,
+/// and option_error() (options.c:933) prints it behind `rsync: `. A value
+/// joined to a switch is `POPT_ERROR_UNWANTEDARG` (popt/popt.c:1367-1369,
+/// text at popt.c:1640); a value-taking option with no token left is
+/// `POPT_ERROR_NOARG` (popt.c:1392-1394, text at popt.c:1638), and
+/// `poptBadOption()` (popt.c:1627) names the whole cluster it sat in. Each
+/// line was measured on rsync 3.5.2.
+#[test]
+fn popt_refusals_replace_clap_wording() {
+    let rows: [(&[&str], &str); 6] = [
+        (
+            &["--version=extra"],
+            "--version=extra: option does not take an argument",
+        ),
+        (
+            &["--verbose=1", "src/", "dst/"],
+            "--verbose=1: option does not take an argument",
+        ),
+        (
+            &["src/", "dst/", "--delete=x"],
+            "--delete=x: option does not take an argument",
+        ),
+        (&["--port"], "--port: missing argument"),
+        (&["-e"], "-e: missing argument"),
+        (&["-ve"], "-ve: missing argument"),
+    ];
+    for (argv, expected) in rows {
+        let err = parse_test_args(argv).expect_err("popt refuses this command line");
+        assert_eq!(
+            err.to_string(),
+            format!("error: rsync: {expected}\n"),
+            "{argv:?}"
+        );
+    }
+}
+
+/// popt takes the token after a value-taking option as its value whatever it
+/// looks like (popt/popt.c:1392-1412), so `--port --verbose` is not a missing
+/// argument there: rsync 3.5.2 prints `--verbose: invalid numeric value`.
+/// `clap` reads `--verbose` as the next option instead, so its failure must not
+/// be reworded as a line popt would not print.
+#[test]
+fn a_value_that_looks_like_an_option_is_not_a_missing_argument() {
+    let err = parse_test_args(["--port", "--verbose", "src/", "dst/"])
+        .expect_err("--port has no usable value");
+    assert!(!err.to_string().contains("missing argument"), "{err}");
 }
 
 /// upstream: options.c:2350 uses `strlen(batch_name) > MAX_BATCH_NAME_LEN`, so a

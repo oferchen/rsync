@@ -39,15 +39,63 @@ fn a_local_source_after_a_remote_one_prints_two_cause_lines() {
     );
 }
 
-/// A command-line parse error spans several lines; each stays its own line
-/// instead of being escaped into one (log.c:460).
+/// upstream: main.c:1916-1917 - a refused command line is option_error()'s
+/// cause line (options.c:933, `rsync: %s`) and then log_exit()'s trailer on a
+/// line of its own, exit 1. The cause lines are rsync 3.5.2's, measured; a
+/// wrapper that greps stderr for them must match oc too.
+#[test]
+fn an_option_error_prints_popts_line_then_the_trailer() {
+    let rows: [(&[&[u8]], &str); 3] = [
+        (
+            &[b"--version=extra"],
+            "rsync: --version=extra: option does not take an argument",
+        ),
+        (&[b"--port"], "rsync: --port: missing argument"),
+        (
+            &[b"--compare-dest=a", b"--link-dest=b", b"src/", b"dst/"],
+            "rsync: ERROR: the --link-dest option conflicts with the --compare-dest option",
+        ),
+    ];
+    for (options, expected) in rows {
+        let mut args: Vec<&[u8]> = vec![RSYNC.as_bytes()];
+        args.extend_from_slice(options);
+        let (status, stderr) = stderr_of(&args);
+        let text = String::from_utf8(stderr).expect("escaped stderr is ASCII");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(status, 1, "{text}");
+        assert_eq!(lines.len(), 2, "{text}");
+        assert_eq!(lines[0], expected);
+        assert!(
+            lines[1].starts_with("rsync error: syntax or usage error (code 1) at "),
+            "{text}"
+        );
+        assert_contains_client_trailer(lines[1]);
+    }
+}
+
+/// A command-line parse error of several lines keeps each as its own line
+/// instead of escaping them into one (log.c:460), and the trailer follows on a
+/// line of its own.
+///
+/// upstream: options.c:1602-1606 and options.c:1621-1623 print the daemon-mode
+/// refusal and its hint with two `rprintf(FERROR, ...)` calls before
+/// `exit_cleanup(RERR_SYNTAX)`; both lines measured on rsync 3.5.2.
 #[test]
 fn a_parse_error_keeps_its_lines() {
-    let (status, stderr) = stderr_of(&[RSYNC.as_bytes(), b"--version=extra"]);
+    let (status, stderr) = stderr_of(&[RSYNC.as_bytes(), b"-a", b"--dparam=x=1", b"a", b"b"]);
     let text = String::from_utf8(stderr).expect("escaped stderr is ASCII");
+    let lines: Vec<&str> = text.lines().collect();
     assert_eq!(status, 1, "{text}");
-    assert!(!text.contains("\\#012"), "{text}");
-    assert!(text.lines().count() > 1, "{text}");
+    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(lines[0], "rsync: -a: unknown option (in daemon mode)");
+    assert_eq!(
+        lines[1],
+        "(Type \"rsync --daemon --help\" for assistance with daemon mode.)"
+    );
+    assert!(
+        lines[2].starts_with("rsync error: syntax or usage error (code 1) at "),
+        "{text}"
+    );
 }
 
 /// upstream: options.c:933 option_error() prints the rejected token through

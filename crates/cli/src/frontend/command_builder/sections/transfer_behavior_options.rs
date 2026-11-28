@@ -562,8 +562,7 @@ pub(crate) fn add_transfer_behavior_options(command: ClapCommand) -> ClapCommand
                     .value_name("DIR")
                     .help("Skip creating destination files that match DIR.")
                     .value_parser(OsStringValueParser::new())
-                    .action(ArgAction::Append)
-                    .conflicts_with_all(["copy-dest", "link-dest"]),
+                    .action(ArgAction::Append),
             )
             .arg(
                 Arg::new("copy-dest")
@@ -571,8 +570,7 @@ pub(crate) fn add_transfer_behavior_options(command: ClapCommand) -> ClapCommand
                     .value_name("DIR")
                     .help("Copy matching files from DIR instead of the source.")
                     .value_parser(OsStringValueParser::new())
-                    .action(ArgAction::Append)
-                    .conflicts_with_all(["compare-dest", "link-dest"]),
+                    .action(ArgAction::Append),
             )
             .arg(
                 Arg::new("link-dest")
@@ -580,8 +578,7 @@ pub(crate) fn add_transfer_behavior_options(command: ClapCommand) -> ClapCommand
                     .value_name("DIR")
                     .help("Hard-link matching files from DIR into the destination.")
                     .value_parser(OsStringValueParser::new())
-                    .action(ArgAction::Append)
-                    .conflicts_with_all(["compare-dest", "copy-dest"]),
+                    .action(ArgAction::Append),
             )
             .arg(
                 Arg::new("cvs-exclude")

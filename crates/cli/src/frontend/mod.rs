@@ -83,7 +83,7 @@ use core::{
     message::{Message, Role, strings},
     rsync_error,
 };
-use execution::execute;
+use execution::{execute, exit_trailer};
 use logging_sink::MessageSink;
 use outbuf::{OutbufAdapter, parse_outbuf_mode};
 use progress::diagnostic::flush_diagnostics;
@@ -365,19 +365,20 @@ where
         }
         Err(error) => {
             let code = clap_parse_error_exit_code(&error);
-            let detail = clap_error_detail(&error);
-            let mut message = strings::exit_code_message_with_detail(code, detail.as_str())
-                .unwrap_or_else(|| rsync_error!(code, "{}", detail));
-            message = message
-                .with_role(Role::Client)
-                .with_brand(stderr_sink.brand());
-            // clap renders its error over several lines. Each is written as
-            // its own escaped terminal line, as upstream prints every option
-            // error line with its own rprintf(FERROR, ...) (options.c:2087-2090,
-            // main.c:1916-1917), so a control byte in the user's argument is
-            // escaped while clap's own line breaks stay raw.
-            for line in message.to_string().lines() {
+            // upstream: main.c:1916-1917 - option_error() prints the cause
+            // with rprintf(FERROR, ...) (options.c:933), then
+            // exit_cleanup(RERR_SYNTAX) has log_exit() print the trailer on a
+            // line of its own. Each cause line is written as its own escaped
+            // terminal line, so a control byte in the user's argument is
+            // escaped while the line breaks stay raw.
+            for line in clap_error_detail(&error).lines() {
                 let _ = stderr_sink.write_escaped_line(line);
+            }
+            if let Some(template) = strings::exit_code_message(code) {
+                let trailer = exit_trailer(template, Role::Client);
+                if write_message(&trailer, &mut stderr_sink).is_err() {
+                    let _ = writeln!(stderr_sink.writer_mut(), "{trailer}");
+                }
             }
             code
         }
@@ -422,17 +423,15 @@ fn latched_run_exit(
     code
 }
 
-/// Renders a `clap` parse failure into the detail text used to compose an
-/// rsync-style diagnostic, stripping clap's own leading `error: ` header.
+/// Renders a `clap` parse failure into the cause lines printed ahead of the
+/// exit trailer, stripping clap's own leading `error: ` header.
 ///
 /// `clap::Error`'s `Display` prepends a stock `error: ` prefix to every
-/// message. oc then wraps the detail with the canonical `rerr_names` category
-/// (e.g. `syntax or usage error: `), so leaving clap's prefix in place doubles
-/// the wording into `syntax or usage error: error: ...`. Upstream rsync emits
-/// the category exactly once, so the redundant clap header is removed here at
-/// the single rendering site. The match is intentionally exact and
-/// case-sensitive: clap is built without the `color` feature, so the header is
-/// always the literal `error: ` with no ANSI styling.
+/// message. Upstream's option_error() (options.c:933) prints the cause with
+/// no such header, so it is removed here at the single rendering site. The
+/// match is intentionally exact and case-sensitive: clap is built without the
+/// `color` feature, so the header is always the literal `error: ` with no ANSI
+/// styling.
 fn clap_error_detail(error: &clap::Error) -> String {
     let rendered = error.to_string();
     match rendered.strip_prefix("error: ") {
