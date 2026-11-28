@@ -1,5 +1,7 @@
 # NET-RIO.4: bench harness design - RIO vs IOCP `WSASend`/`WSARecv`
 
+> **Status: removed, unwired.** The `fast_io::iocp::rio` code this document describes was deleted because no production path used it. Restore it from git history if the work resumes.
+
 Status: DESIGN. Feeds NET-RIO.4.a (impl), .b (baseline run), .c (RIO run),
 .d (synthesis), and gates NET-RIO.5 (default-on decision).
 

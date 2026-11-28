@@ -222,7 +222,7 @@ after:  let f = sandbox.with_parent_dirfd(&path, |dirfd, leaf|
                 .map(File::from))?;
 ```
 
-**readlink / readlinkat** (audit rows `crates/engine/src/local_copy/context_impl/state.rs:546`, `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:116`, `crates/transfer/src/receiver/directory/links.rs:74`):
+**readlink / readlinkat** (audit rows `crates/engine/src/local_copy/context_impl/state.rs:546`, `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:116`, `crates/transfer/src/receiver/directory/links.rs:74`): (removed, unwired)
 
 ```text
 before: let target = fs::read_link(&path)?;
@@ -292,7 +292,7 @@ entries.par_iter().try_for_each(|entry| {
 
 `BorrowedFd<'_>` is `Copy + Send + Sync` (it is a transparent wrapper around `RawFd` with a phantom lifetime), so each worker captures it by value at no synchronisation cost. The lifetime constraint - the borrow must outlive the closure - is satisfied because `par_iter().try_for_each` is a blocking call: it returns only after every worker has dropped its closure, and the `sandbox` outlives that call.
 
-For the parallel-planner site at `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:110`, where the workers need three syscalls (`statat`, `readlinkat`, `statat` follow) and each must anchor at the parent dirfd, the same `BorrowedFd<'_>` capture covers all three. No `Arc` clone, no per-task open.
+For the parallel-planner site at `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:110`, where the workers need three syscalls (`statat`, `readlinkat`, `statat` follow) and each must anchor at the parent dirfd, the same `BorrowedFd<'_>` capture covers all three. No `Arc` clone, no per-task open. (removed, unwired)
 
 Where a worker needs to descend further (open a sub-directory and stat its children), it issues a fresh `openat` against the captured parent dirfd to get a worker-local `OwnedFd`, walks it, and drops it on closure exit. The `DirSandbox` stack is not mutated from worker threads.
 

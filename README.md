@@ -150,7 +150,6 @@ cargo build --workspace --release
 | `macos-kqueue` | `daemon` | no | macOS daemon accept loop on one `kqueue(2)` wait over all listeners. | experimental |
 | `transmitfile` | `fast_io` | no | Windows `TransmitFile()` file-to-socket primitive. | experimental |
 | `iouring-data-reads` / `iouring-data-writes` | `engine`, `fast_io` | no | Route large file reads or writes through io_uring. | experimental |
-| `adaptive-basis-dispatch` | `fast_io` | no | Per-file basis-read dispatch between mmap and io_uring by recent throughput; on Windows it also selects the IOCP file reader. | experimental |
 | `async-ssh` | `core`, `rsync_io` | no | Async SSH transport; enable at runtime with `OC_RSYNC_ASYNC_SSH=1`. | experimental |
 | `async-daemon` | `cli`, `daemon` | no | tokio accept loop dispatching sync workers. | experimental |
 | `concurrent-sessions` | `daemon` | no | Shared session state for multi-session daemons. | experimental |
@@ -265,7 +264,7 @@ oc-rsync warns when it sees `-C` or `-o Compression=yes` in the SSH argv, and (w
 - **Two buffer pools.** `OC_RSYNC_BUFFER_POOL_SIZE`, `OC_RSYNC_BUFFER_POOL_MEMORY_CAP` and `OC_BUFFER_POOL_BLOCK_SIZE` tune the engine `BufferPool` only. The io_uring registered buffer pool is sized statically and does not adapt. Its cost has not been measured separately.
 - **io_uring buffer-group IDs** are a 16-bit namespace, and allocation returns `BgidAllocError::Exhausted` rather than wrapping. No transfer path allocates one today. See [`docs/audits/bgid-lifecycle.md`](./docs/audits/bgid-lifecycle.md).
 - **Daemon traffic over TCP is plaintext**, like upstream (authentication, no encryption). There is no TLS over TCP. Use SSH, QUIC between two oc-rsync peers, or a TLS proxy in front of the daemon (`stunnel`, HAProxy, nginx) with a wrapper such as `rsync-ssl` or `stunnel`.
-- **Windows IOCP** covers sockets and disk writes. The IOCP file reader is only selected under the experimental `adaptive-basis-dispatch` feature.
+- **Windows IOCP** covers sockets and disk writes. No transfer path uses the IOCP file reader.
 
 ---
 

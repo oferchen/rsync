@@ -188,7 +188,7 @@ for source in plan.sources() {
 Each source is fully walked, copied, and committed before the next
 source starts. Within a single source, parallelism happens via
 `rayon::par_iter` over directory entries (see
-`crates/engine/src/local_copy/executor/directory/parallel_planner.rs:101`
+`crates/engine/src/local_copy/executor/directory/parallel_planner.rs:101` (removed, unwired)
 and the matrix in `docs/parallelism_audit.md`). Cross-source
 parallelism does not exist in the local-copy path. `WorkQueue` is
 not used here at all (see

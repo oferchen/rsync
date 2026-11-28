@@ -1,5 +1,7 @@
 # NET-RIO.1 - Windows Registered I/O API surface audit
 
+> **Status: removed, unwired.** The `fast_io::iocp::rio` code this document describes was deleted because no production path used it. Restore it from git history if the work resumes.
+
 Status: scaffolding shipped under PR #5821 on branch `feat/windows-rio-socket-io`.
 This document audits the primitive surface, identifies the daemon socket I/O
 call sites that NET-RIO.3 would migrate, defines the gap matrix between the two,

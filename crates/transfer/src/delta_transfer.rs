@@ -279,7 +279,7 @@
 //! ```rust
 //! # use protocol::wire::DeltaOp;
 //! # use engine::delta::{DeltaScript, DeltaToken};
-//! # fn wire_delta_to_script(ops: Vec<DeltaOp>) -> DeltaScript {
+//! # fn wire_delta_to_script(ops: Vec<DeltaOp>) -> DeltaScript<'static> {
 //! #     let mut tokens = Vec::with_capacity(ops.len());
 //! #     let mut total_bytes = 0u64;
 //! #     let mut literal_bytes = 0u64;
@@ -288,7 +288,7 @@
 //! #             DeltaOp::Literal(data) => {
 //! #                 total_bytes += data.len() as u64;
 //! #                 literal_bytes += data.len() as u64;
-//! #                 tokens.push(DeltaToken::Literal(data));
+//! #                 tokens.push(DeltaToken::Literal(data.into()));
 //! #             }
 //! #             DeltaOp::Copy { block_index, length } => {
 //! #                 total_bytes += length as u64;

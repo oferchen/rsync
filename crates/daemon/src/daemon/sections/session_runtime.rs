@@ -158,10 +158,12 @@ fn handle_session(
 /// upstream: clientserver.c:1453-1456 - `start_daemon()` runs this for every
 /// daemon session, the inetd one included, before any rsync protocol data:
 ///
-///     if (lp_proxy_protocol()) {
-///             if (!proxy_peer_allowed(f_in) || !read_proxy_protocol_header(f_in))
-///                     return -1;
-///     }
+/// ```c
+/// if (lp_proxy_protocol()) {
+///         if (!proxy_peer_allowed(f_in) || !read_proxy_protocol_header(f_in))
+///                 return -1;
+/// }
+/// ```
 ///
 /// The gate is the security property, not a nicety. A PROXY header names the
 /// address the daemon then treats as the peer - it feeds `hosts allow` /

@@ -31,7 +31,7 @@ All `par_iter().map().collect()` chains preserve input order (rayon guarantees p
 | `crates/fast_io/src/parallel.rs:191` | `ParallelExecutor::process_files` | `par_iter().fold().reduce()` | **NOT preserved** | No - errors carry index | Callers must not assume positional order of successes |
 | `crates/transfer/src/parallel_io.rs:124` | `map_blocking` | `into_par_iter().map().collect()` | Preserved | No - 1:1 positional | Sequential fallback below threshold |
 | `crates/transfer/src/receiver/transfer/pipeline.rs:182` | `run_pipeline_loop_decoupled` (signature batch) | `par_iter().map().collect()` | Preserved | No - zipped with batch for sequential send | None |
-| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:101` | `prefetch_entry_data` | `par_iter().enumerate().map().collect()` | Preserved | No - 1:1 with entries | None |
+| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:101` | `prefetch_entry_data` | `par_iter().enumerate().map().collect()` | Preserved | No - 1:1 with entries | None | (removed, unwired)
 | `crates/engine/src/local_copy/executor/directory/support.rs:107` | directory metadata fetch | `into_par_iter().map().collect()` | Preserved by collect | Yes - `sort_unstable_by()` post-sort | None |
 | `crates/engine/src/local_copy/executor/directory/parallel_checksum.rs:95` | `prefetch_checksums` | `par_iter().map().collect()` | Preserved | No - collected into HashMap by source path | I/O contention on HDD |
 

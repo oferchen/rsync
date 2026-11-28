@@ -33,7 +33,7 @@ Acceleration features that are **not** in any default set (opt-in only):
 | `vmsplice` | fast_io | vmsplice disk writer |
 | `dontcache` | fast_io | `RWF_DONTCACHE` read + write |
 | `transmitfile` | fast_io | Windows `TransmitFile` |
-| `mmap-free-basis`, `adaptive-basis-dispatch` | fast_io | experimental basis-read |
+| `mmap-free-basis`, `adaptive-basis-dispatch` | fast_io | experimental basis-read | (removed, unwired)
 
 `copy_file_range` is in defaults but is a no-op alias: the module is always
 compiled with runtime detection.
@@ -115,7 +115,7 @@ is plain blocking `TcpStream`.
 | IOCP `WSARecv` (`IocpSocketReader`) | n/a | n/a | BUILT-UNWIRED | `iocp` | yes (built) | no prod caller |
 | GCD / kqueue recv | n/a | BUILT-UNWIRED (generic `EVFILT_READ` readiness only) | n/a | runtime | - | `KqueueLoop` is generic readiness, no recv specialization |
 | kTLS RX | ABSENT | ABSENT | ABSENT | - | - | - |
-| RIO (Windows registered I/O) | n/a | n/a | BUILT-UNWIRED | `iocp` | yes (built) | env probe `OC_RSYNC_WINDOWS_RIO`; no prod caller |
+| RIO (Windows registered I/O) | n/a | n/a | BUILT-UNWIRED | `iocp` | yes (built) | env probe `OC_RSYNC_WINDOWS_RIO`; no prod caller | (removed, unwired)
 
 ## Accept
 

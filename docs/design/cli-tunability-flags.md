@@ -107,7 +107,7 @@ is withdrawn from this design. Two findings drove the decision:
   flags: `--io-uring` / `--no-io-uring` force the io_uring path on or
   off, `--no-io-uring-sqpoll` disables SQPOLL, and `--io-uring-depth`
   tunes the ring (section 3.7). IOCP is selected automatically on
-  Windows, with `OC_RSYNC_WINDOWS_RIO` opting into Registered I/O.
+  Windows.
   Together these cover the force-on, force-off, and tuning cases the
   unified selector promised, with no new flag surface.
 - The `kqueue`, `poll`, and `epoll` arms name backends that do not

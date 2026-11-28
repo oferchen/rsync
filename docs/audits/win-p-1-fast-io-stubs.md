@@ -164,7 +164,7 @@ shipping Windows equivalents rather than auditing risk.
 
 - **Audit verdict (carry from WIN-S.4 + windows-splice-vmsplice-equivalents.md):** Even more restrictive than splice. `vmsplice` writes user pages directly into a kernel pipe; the closest Windows analogues are `WriteFileGather` (vectored writes) and Registered I/O `RIO_BUF` (already audited under WPG-9). Both target socket I/O, not file writes.
 - **Production reach today:** Zero. `Writer::Vmsplice` enum variant is cfg-gated out on Windows entirely.
-- **WIN-P.3 recommendation:** **Document as permanent gap.** WPG-9 already shipped the Registered I/O equivalent for socket sends. WIN-P.8 should be closed with no implementation.
+- **WIN-P.3 recommendation:** **Document as permanent gap.** WPG-9 already shipped the Registered I/O equivalent for socket sends. WIN-P.8 should be closed with no implementation. (removed, unwired)
 
 ### WIN-P.4 - Landlock (#3685)
 

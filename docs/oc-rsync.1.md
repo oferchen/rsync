@@ -1184,9 +1184,6 @@ values, defaults, and required build features.
 **OC_RSYNC_WIN_CHUNK_BYTES**
 :   Windows chunked-reader chunk size (power of two, 4 KiB to 64 MiB).
 
-**OC_RSYNC_WINDOWS_RIO**
-:   Windows daemon Registered I/O socket path (**off**, **auto**, **on**).
-
 **OC_RSYNC_DAEMON_ADDRESS_FAMILY**
 :   Force the daemon listener address family (**ipv4**, **ipv6**,
     **both**).

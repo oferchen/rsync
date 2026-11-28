@@ -127,7 +127,7 @@
 //!
 //! let config = DaemonConfig::builder()
 //!     .disable_default_paths()
-//!     .arguments(["--port", &port.to_string(), "--once"])
+//!     .arguments(["--port", &port.to_string(), "--once", "--no-detach"])
 //!     .build();
 //!
 //! let handle = thread::spawn(move || run_daemon(config));

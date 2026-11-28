@@ -29,7 +29,7 @@ collects through rayon's built-in reducer.
 | `crates/transfer/src/parallel_io.rs:186` (`map_blocking`) | `items.into_par_iter().map(f).collect()` | rayon reducer (the single dispatcher used by the receiver and generator parallel-stat code) |
 | `crates/transfer/src/receiver/transfer/pipeline.rs:188` (signature pre-fetch) | `.par_iter().map(...).collect()` | rayon reducer |
 | `crates/engine/src/local_copy/executor/directory/support.rs:106` (parallel directory stat) | `.into_par_iter().map(...).collect()` | rayon reducer |
-| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:100` (parallel planning) | `.par_iter().enumerate().map(...).collect()` | rayon reducer |
+| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:100` (parallel planning) | `.par_iter().enumerate().map(...).collect()` | rayon reducer | (removed, unwired)
 
 None of these allocate an `Arc<Mutex<Vec<_>>>` and push into it from
 workers. Rayon's `collect::<Vec<_>>()` implementation builds per-thread

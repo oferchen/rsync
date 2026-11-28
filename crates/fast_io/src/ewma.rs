@@ -1,15 +1,7 @@
 //! Shared exponentially-weighted moving average (EWMA) primitive.
 //!
-//! A single, unit-tested EWMA type with two call sites: the adaptive
-//! basis-read dispatcher (`crate::adaptive_dispatch`) folds per-backend
-//! throughput samples through it today, and the drum-buffer-rope throughput
-//! governor's per-stage telemetry will fold stage samples through the same
-//! type. One implementation, one smoothing rule, no drift between consumers.
-//!
-//! `adaptive_dispatch` is named without an intra-doc link throughout this
-//! module: it is gated behind the off-by-default `adaptive-basis-dispatch`
-//! feature, so a link would be unresolvable in a default build and
-//! `#![deny(rustdoc::broken_intra_doc_links)]` would fail `cargo doc`.
+//! A single, unit-tested EWMA type. The drum-buffer-rope throughput
+//! governor's per-stage telemetry folds stage samples through it.
 //!
 //! # Smoothing rule
 //!
@@ -32,8 +24,7 @@
 ///
 /// The type is deliberately storage-agnostic: it holds the smoothing factor and
 /// the current value only. Callers that need lock-free or atomic persistence
-/// (e.g. `crate::adaptive_dispatch`, which stores the value in an `AtomicU64`)
-/// reconstruct an `Ewma` from their own storage via [`Ewma::with_seed`], fold a
+/// (for example a value kept in an `AtomicU64`) reconstruct an `Ewma` from their own storage via [`Ewma::with_seed`], fold a
 /// sample, and write the result back.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ewma {
@@ -131,8 +122,7 @@ mod tests {
     }
 
     /// The second sample blends with the seed using exactly the documented
-    /// smoothing rule. This pins the arithmetic that adaptive_dispatch relied
-    /// on before the extraction so decisions cannot shift.
+    /// smoothing rule.
     #[test]
     fn second_sample_blends_per_alpha() {
         let alpha = 0.2;
@@ -177,7 +167,7 @@ mod tests {
 
     /// `with_seed(alpha, Some(v))` behaves as if `v` had already been folded in:
     /// the next update blends against `v`. This is the reconstruction contract
-    /// adaptive_dispatch depends on.
+    /// for callers that persist the value in their own storage.
     #[test]
     fn with_seed_reconstructs_running_estimate() {
         let alpha = 0.2;

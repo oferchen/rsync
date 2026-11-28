@@ -10,13 +10,3 @@
 # stale.  To renew an expiry, do it deliberately, with a reason that still
 # holds.  Baseline generated 2026-09-08 from the tree; rows not tied to a
 # ledger task are marked "unreviewed baseline row" and expire together.
-plan_directory_entries_parallel	crates/engine/src/local_copy/executor/directory/planner.rs	2026-12-10	unreviewed baseline row
-current_ceiling	crates/engine/src/throughput/rope.rs	2026-12-10	unreviewed baseline row
-into_parts_with_rope	crates/engine/src/throughput/work_queue.rs	2026-12-10	unreviewed baseline row
-pick	crates/fast_io/src/adaptive_dispatch.rs	2026-12-10	unreviewed baseline row
-as_rio_buf	crates/fast_io/src/iocp/rio.rs	2026-12-10	unreviewed baseline row
-as_rio_buf_with_len	crates/fast_io/src/iocp/rio.rs	2026-12-10	unreviewed baseline row
-rio_send	crates/fast_io/src/iocp/rio.rs	2026-12-10	unreviewed baseline row
-rio_recv	crates/fast_io/src/iocp/rio.rs	2026-12-10	unreviewed baseline row
-rio_create_request_queue	crates/fast_io/src/iocp/rio.rs	2026-12-10	unreviewed baseline row
-rio_notify	crates/fast_io/src/iocp/rio.rs	2026-12-10	unreviewed baseline row

@@ -50,8 +50,7 @@ impl GovernorMode {
     /// Recognises `on` / `observe` / `1` / `true` (case-insensitive) as
     /// [`GovernorMode::Observe`]; every other value, including `off`, `0`, the
     /// empty string, and an absent variable, is [`GovernorMode::Off`]. The
-    /// governor is default-off for now, mirroring the opt-out precedent of
-    /// `OC_RSYNC_ADAPTIVE_BASIS_DISPATCH`.
+    /// governor is default-off for now.
     #[must_use]
     pub fn from_env_value(value: Option<&str>) -> Self {
         match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {

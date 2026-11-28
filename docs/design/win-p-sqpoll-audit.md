@@ -69,7 +69,7 @@ Verdict: not analogous. Matches the non-SQPOLL Linux baseline, not SQPOLL.
 
 Every site is `#[cfg(target_os = "linux")]`. The IOCP layer
 (`crates/fast_io/src/iocp/`) has no SQPOLL counterpart today; the RIO
-scaffolding in `iocp/rio.rs` is opt-in (`OC_RSYNC_WINDOWS_RIO=auto|on`)
+scaffolding in `iocp/rio.rs` is opt-in (`OC_RSYNC_WINDOWS_RIO=auto|on`) (removed, unwired)
 and not yet bound into `iocp/socket.rs`.
 
 ## 3. Comparison
@@ -80,7 +80,7 @@ and not yet bound into `iocp/socket.rs`.
 | Completion syscall removed | yes | yes (`RIODequeueCompletion`) | no | no |
 | Scope | files + sockets + pipes | sockets only | any overlapped handle | any overlapped handle |
 | Idle-CPU cost | configurable `idle` param | caller-implemented backoff | none | none |
-| oc-rsync wiring today | shipped + observable | scaffolding in `iocp/rio.rs` only | not used | not used |
+| oc-rsync wiring today | shipped + observable | scaffolding in `iocp/rio.rs` only | not used | not used | (removed, unwired)
 
 RIO POLLED is the only candidate that matches SQPOLL's savings model.
 

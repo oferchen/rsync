@@ -189,27 +189,12 @@ io_uring+SQPOLL over mmap. Base-10 unsigned integer. Default: 65536
 (64 KiB). Malformed or empty values fall back to the default. Only
 meaningful on Linux hosts where the io_uring basis-read path is active.
 
-### OC_RSYNC_ADAPTIVE_BASIS_DISPATCH
-
-Opt-out for the experimental throughput-adaptive basis-read dispatcher.
-Requires the `adaptive-basis-dispatch` Cargo feature, which is off by
-default - on a default build this variable is inert. When the feature is
-compiled in, setting `0`, `off`, `false`, or `no` disables the adaptive
-path at runtime and reverts to the static size-threshold rule above.
-
 ### OC_RSYNC_WIN_CHUNK_BYTES
 
 Windows only. Chunk size for the chunked basis-file reader that caps
 peak RSS at chunk size instead of file size. Must be a power of two in
 4096..=67108864 (4 KiB to 64 MiB). Default: 4194304 (4 MiB). Invalid
 values warn (via tracing) and fall back to the default.
-
-### OC_RSYNC_WINDOWS_RIO
-
-Windows only. Selects the Registered I/O (RIO) socket path for the TCP
-daemon: `off` (default - standard IOCP socket path), `auto` (attempt
-RIO, fall back to IOCP when unavailable), or `on` (require RIO).
-Case-insensitive; unknown values mean `off`. Experimental.
 
 ### OC_RSYNC_FORCE_ROOTLESS_CONTAINER
 
