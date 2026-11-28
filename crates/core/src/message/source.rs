@@ -234,7 +234,7 @@ pub(super) fn workspace_root_path() -> Option<&'static Path> {
     WORKSPACE_ROOT
         .get_or_init(|| {
             compute_workspace_root(
-                option_env!("RSYNC_WORKSPACE_ROOT"),
+                Some(branding::WORKSPACE_ROOT),
                 option_env!("CARGO_WORKSPACE_DIR"),
             )
         })

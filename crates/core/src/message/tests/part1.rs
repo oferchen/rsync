@@ -302,7 +302,7 @@ fn retains_absolute_paths_outside_workspace() {
 
 #[test]
 fn strips_workspace_prefix_after_normalization() {
-    let workspace_root = std::path::Path::new(env!("RSYNC_WORKSPACE_ROOT"));
+    let workspace_root = std::path::Path::new(branding::WORKSPACE_ROOT);
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
 
     let crate_relative = manifest_dir
@@ -332,7 +332,7 @@ fn strips_workspace_prefix_after_normalization() {
 
 #[test]
 fn workspace_prefix_match_requires_separator_boundary() {
-    let workspace_root = Path::new(env!("RSYNC_WORKSPACE_ROOT"));
+    let workspace_root = Path::new(branding::WORKSPACE_ROOT);
 
     let Some(root_name) = workspace_root.file_name() else {
         // When the workspace lives at the filesystem root (e.g. `/`), every absolute path

@@ -7,7 +7,6 @@ authors.workspace = true
 license.workspace = true
 description = "Core utilities shared by the Rust rsync implementation"
 repository.workspace = true
-build = "build.rs"
 
 # Doctests are disabled because the crate name "core" shadows the standard
 # library's core, causing thiserror's derive macros to fail when they generate
