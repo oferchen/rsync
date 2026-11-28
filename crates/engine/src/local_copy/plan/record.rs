@@ -18,6 +18,10 @@ pub struct LocalCopyRecord {
     change_set: LocalCopyChangeSet,
     hardlink_uptodate: bool,
     is_directory: bool,
+    /// Whether the sender's name for this entry begins with `/`, as it does
+    /// under `--relative` for an absolute operand. `relative_path` is always
+    /// the receiver's stripped form.
+    sender_name_rooted: bool,
     /// When this action was recorded, relative to every other message.
     ///
     /// `None` until the record reaches the one site that logs it. The key is
@@ -48,8 +52,30 @@ impl LocalCopyRecord {
             change_set: LocalCopyChangeSet::new(),
             hardlink_uptodate: false,
             is_directory: false,
+            sender_name_rooted: false,
             sequence: None,
         }
+    }
+
+    /// Marks the sender's name for this entry as beginning with `/`.
+    ///
+    /// Called by the context method that logs the record, which knows the
+    /// operand the entry came from.
+    pub(in crate::local_copy) const fn mark_sender_name_rooted(&mut self) {
+        self.sender_name_rooted = true;
+    }
+
+    /// Returns whether the sender's name for this entry begins with `/`.
+    ///
+    /// rsync's sender keeps the leading slash of an absolute `--relative`
+    /// operand in every name it prints (upstream: flist.c:2887-2888,
+    /// flist.c:3070), while the receiver strips it (flist.c:3316-3319). The
+    /// lines a local copy's sender prints - the `-i` rows, the `-v` names and
+    /// the `--out-format` `%n` - therefore read `/home/u/f`, while
+    /// [`Self::relative_path`] stays `home/u/f`.
+    #[must_use]
+    pub const fn sender_name_is_rooted(&self) -> bool {
+        self.sender_name_rooted
     }
 
     /// Fixes this record's place in the output stream.

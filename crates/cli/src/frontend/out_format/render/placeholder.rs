@@ -278,9 +278,10 @@ fn escape_render_path(path: &Path, escape: EscapeStyle) -> Vec<u8> {
 }
 
 /// Renders `%n`: the transfer-relative name, with a trailing slash for a
-/// directory (upstream `log.c:756-757`).
+/// directory (upstream `log.c:756-757`). It is the sender's name, which keeps
+/// the leading `/` of an absolute `--relative` operand (`flist.c:2887-2888`).
 fn render_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
-    let mut rendered = escape_render_path(event.relative_path(), escape);
+    let mut rendered = escape_render_path(&event.sender_name(), escape);
     if rendered.last() != Some(&b'/')
         && event.metadata().map(ClientEntryMetadata::kind).map_or_else(
             // `EntryDeleted` rows carry no metadata snapshot, so fall back to the

@@ -4,6 +4,7 @@
 //! [`ClientEventKind`] variants. The event kinds correspond to the
 //! itemize change indicators emitted by upstream `log.c:log_item()`.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -117,6 +118,9 @@ pub struct ClientEvent {
     change_set: LocalCopyChangeSet,
     hardlink_uptodate: bool,
     is_directory: bool,
+    /// Whether the sender's name for the entry begins with `/`; see
+    /// [`Self::sender_name`].
+    sender_name_rooted: bool,
     /// When the underlying action was recorded, relative to every other
     /// message, carried so the renderer can interleave these events with the
     /// diagnostic channel in production order.
@@ -159,6 +163,7 @@ impl ClientEvent {
         // honest: `into_parts` is called in a `.map()` over a whole Vec at two
         // of the three call sites.
         let sequence = record.sequence();
+        let sender_name_rooted = record.sender_name_is_rooted();
         let (
             relative_path,
             action,
@@ -248,6 +253,7 @@ impl ClientEvent {
             change_set,
             hardlink_uptodate,
             is_directory,
+            sender_name_rooted,
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
@@ -276,6 +282,7 @@ impl ClientEvent {
             change_set: LocalCopyChangeSet::new(),
             hardlink_uptodate: false,
             is_directory: false,
+            sender_name_rooted: false,
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
@@ -318,6 +325,7 @@ impl ClientEvent {
             change_set: LocalCopyChangeSet::new(),
             hardlink_uptodate: false,
             is_directory,
+            sender_name_rooted: false,
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
@@ -358,6 +366,7 @@ impl ClientEvent {
             change_set: LocalCopyChangeSet::new(),
             hardlink_uptodate: false,
             is_directory: fields.is_dir,
+            sender_name_rooted: false,
             precomputed_itemize: Some(fields.itemize),
             source_prefix: fields.source_prefix,
             hardlink_leader: fields.hardlink_leader,
@@ -368,6 +377,21 @@ impl ClientEvent {
     #[must_use]
     pub fn relative_path(&self) -> &Path {
         &self.relative_path
+    }
+
+    /// Returns the entry's name as the sender prints it.
+    ///
+    /// Under `--relative` rsync's sender keeps the leading `/` of an absolute
+    /// operand in every name it logs (upstream: flist.c:2887-2888,
+    /// flist.c:3070), while [`Self::relative_path`] is the receiver's stripped
+    /// form (flist.c:3316-3319). The two are equal for every other entry.
+    #[must_use]
+    pub fn sender_name(&self) -> Cow<'_, Path> {
+        if self.sender_name_rooted {
+            Cow::Owned(Path::new("/").join(&self.relative_path))
+        } else {
+            Cow::Borrowed(self.relative_path.as_path())
+        }
     }
 
     /// Returns the full source-side path for the `%f` placeholder, when a remote
@@ -595,6 +619,7 @@ impl ClientEvent {
             change_set,
             hardlink_uptodate: false,
             is_directory: false,
+            sender_name_rooted: false,
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,

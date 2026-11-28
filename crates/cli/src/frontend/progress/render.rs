@@ -651,7 +651,7 @@ pub(crate) fn emit_progress<W: Write + ?Sized>(
         xfr_index += 1;
         let remaining = total.saturating_sub(checked);
 
-        let name = normalize_progress_separators(escape_path(event.relative_path(), escape));
+        let name = normalize_progress_separators(escape_path(&event.sender_name(), escape));
         stdout.write_all(&name)?;
         stdout.write_all(b"\n")?;
 
@@ -1053,9 +1053,11 @@ fn reports_uptodate_wording(event: &ClientEvent) -> bool {
 /// local-copy `-v`/`--info=name` listing agrees with upstream.
 ///
 /// upstream: log.c:756-757 - the `%n` token strlcat()s a `/` for S_ISDIR
-/// entries; the transfer root is listed as `./`.
+/// entries; the transfer root is listed as `./`. The name is the sender's,
+/// which keeps the leading `/` of an absolute `--relative` operand
+/// (flist.c:2887-2888).
 fn verbose_listing_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
-    let path = event.relative_path();
+    let path = event.sender_name();
     let is_dir = matches!(
         event.metadata().map(ClientEntryMetadata::kind),
         Some(ClientEntryKind::Directory)
@@ -1063,7 +1065,7 @@ fn verbose_listing_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
     if is_dir && path.as_os_str() == "." {
         return b"./".to_vec();
     }
-    let mut rendered = escape_path(path, escape);
+    let mut rendered = escape_path(&path, escape);
     // upstream: flist.c f_name() emits POSIX forward-slash separators
     // regardless of host OS. Normalize Windows native backslashes at the
     // rendering boundary; storage retains the platform-native form.

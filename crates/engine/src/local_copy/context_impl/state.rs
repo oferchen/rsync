@@ -101,6 +101,7 @@ impl<'a> CopyContext<'a> {
             verified_parents: HashMap::new(),
             emitted_implied_dirs: HashSet::new(),
             expanded_source_roots: Vec::new(),
+            sender_names_rooted: false,
             batch_flist_writer,
             batch_delta_buf,
             batch_delta_entries: Vec::new(),

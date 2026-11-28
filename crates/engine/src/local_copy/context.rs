@@ -394,6 +394,11 @@ pub(crate) struct CopyContext<'a> {
     /// because the covering test is an ancestor (path-prefix) match, not an exact
     /// lookup, and the operand count is tiny.
     expanded_source_roots: Vec<PathBuf>,
+    /// Whether the operand being processed is an absolute `--relative` one,
+    /// whose names the sender prints with their leading `/`
+    /// (`SourceSpec::relative_name_is_rooted`). Stamped onto every record
+    /// logged while it is set.
+    sender_names_rooted: bool,
     /// Protocol flist encoder for batch mode.
     ///
     /// When batch mode is active, file entries are encoded using the protocol

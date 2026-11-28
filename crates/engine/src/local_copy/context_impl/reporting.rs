@@ -194,6 +194,12 @@ impl<'a> CopyContext<'a> {
         self.emitted_implied_dirs.insert(relative.to_path_buf())
     }
 
+    /// Sets whether the records logged from here on belong to an absolute
+    /// `--relative` operand, whose names the sender prints with a leading `/`.
+    pub(super) const fn set_sender_names_rooted(&mut self, rooted: bool) {
+        self.sender_names_rooted = rooted;
+    }
+
     /// Reports whether the `--relative` operand whose source is `source_path` is
     /// wholly covered by an earlier operand whose subtree was already walked
     /// recursively. `true` means every flist entry this operand would emit (its

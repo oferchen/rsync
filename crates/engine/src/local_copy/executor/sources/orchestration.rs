@@ -1087,6 +1087,7 @@ fn process_single_source(
     let metadata_start = Instant::now();
 
     let (relative_root, relative_parent) = compute_relative_paths(context, source);
+    context.set_sender_names_rooted(relative_root.is_some() && source.relative_name_is_rooted());
 
     // upstream: flist.c:3070 flist_sort_and_clean() - after every source arg is
     // merged into one shared flist, an operand that duplicates a subtree already

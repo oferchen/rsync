@@ -460,6 +460,14 @@ impl<'a> CopyContext<'a> {
         // output channels are drained at different times.
         record.stamp();
 
+        // upstream: flist.c:3070 - the sender never strips the leading slash
+        // of an absolute `--relative` name, so every row it logs carries it.
+        // A deletion is logged by the generator (log.c:977 log_delete()),
+        // whose list had the slash stripped (flist.c:3316-3319).
+        if self.sender_names_rooted && !matches!(record.action(), LocalCopyAction::EntryDeleted) {
+            record.mark_sender_name_rooted();
+        }
+
         // upstream: receiver.c:924-938 / sender.c:595-608 - every ITEM_IS_NEW
         // entry bumps `stats.created_*` for its type, whether or not file data
         // moved. `was_created()` is the ITEM_IS_NEW mirror; classify by action
