@@ -14,7 +14,7 @@ pub mod validation;
 /// Workspace metadata exported as compile-time constants.
 pub mod workspace;
 
-pub use generated::{BUILD_REVISION, BUILD_TOOLCHAIN};
+pub use generated::{BUILD_REVISION, BUILD_TOOLCHAIN, WORKSPACE_ROOT};
 
 /// Returns the sanitized build revision embedded in the binaries.
 #[must_use]
@@ -36,5 +36,19 @@ mod tests {
     fn build_helpers_expose_generated_constants() {
         assert_eq!(build_toolchain(), BUILD_TOOLCHAIN);
         assert_eq!(build_revision(), BUILD_REVISION);
+    }
+
+    #[test]
+    fn workspace_root_is_the_manifest_that_declares_the_workspace() {
+        let root = std::path::Path::new(WORKSPACE_ROOT);
+        assert!(root.is_absolute(), "{WORKSPACE_ROOT}");
+        assert!(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).starts_with(root),
+            "{WORKSPACE_ROOT} must contain the branding crate"
+        );
+        let manifest =
+            std::fs::read_to_string(root.join("Cargo.toml")).expect("workspace Cargo.toml");
+        let table: toml::Table = manifest.parse().expect("workspace Cargo.toml parses");
+        assert!(table.get("workspace").is_some_and(toml::Value::is_table));
     }
 }

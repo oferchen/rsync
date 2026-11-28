@@ -3,7 +3,11 @@
 //! Resolves the build revision - `OC_RSYNC_BUILD_OVERRIDE` first so packagers
 //! and reproducible builds can pin it, then `git describe`, then a fallback -
 //! and reads the workspace `Cargo.toml` for the branding metadata the binary
-//! reports in `--version`.
+//! reports in `--version`. The workspace root is found by walking up from the
+//! crate to the first `Cargo.toml` with a `[workspace]` table, so a tree
+//! without `.git` (a release tarball, vendored sources, a container that does
+//! not mount the repository's git directory) still builds; git only supplies
+//! the optional revision stamp.
 //!
 //! Every input is registered with `cargo:rerun-if-changed` /
 //! `cargo:rerun-if-env-changed`, because a stale revision baked into a cached
@@ -16,6 +20,9 @@ use std::{
 };
 
 use toml::Table;
+
+#[path = "build_support/workspace_root.rs"]
+mod workspace_root;
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -31,7 +38,12 @@ fn main() {
         emit_rerun_if_exists(&git_dir.join("packed-refs"));
     }
 
-    let workspace_root = workspace_root(&manifest_dir).unwrap_or_else(|| manifest_dir.clone());
+    let workspace_root = workspace_root::find_workspace_root(&manifest_dir).unwrap_or_else(|| {
+        panic!(
+            "no Cargo.toml with a [workspace] table at or above {}",
+            manifest_dir.display()
+        )
+    });
     emit_rerun_if_exists(&workspace_root.join("Cargo.toml"));
 
     let metadata = load_workspace_metadata(&workspace_root);
@@ -42,7 +54,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let dest = out_dir.join("workspace_generated.rs");
 
-    fs::write(&dest, metadata.render(&build_revision))
+    fs::write(&dest, metadata.render(&build_revision, &workspace_root))
         .unwrap_or_else(|err| panic!("failed to write {}: {err}", dest.display()));
 }
 
@@ -70,10 +82,6 @@ fn git_directory(manifest_dir: &Path) -> Option<PathBuf> {
             path
         }
     })
-}
-
-fn workspace_root(manifest_dir: &Path) -> Option<PathBuf> {
-    run_git(manifest_dir, &["rev-parse", "--show-toplevel"]).map(PathBuf::from)
 }
 
 fn run_git(manifest_dir: &Path, args: &[&str]) -> Option<String> {
@@ -301,7 +309,7 @@ impl WorkspaceMetadata {
         }
     }
 
-    fn render(&self, build_revision: &str) -> String {
+    fn render(&self, build_revision: &str, workspace_root: &Path) -> String {
         let mut output = String::new();
         output.push_str("pub const BRAND: &str = \"");
         output.push_str(&self.brand);
@@ -354,6 +362,14 @@ impl WorkspaceMetadata {
         output.push_str("pub const BUILD_REVISION: &str = \"");
         output.push_str(&sanitize_revision(build_revision));
         output.push_str("\";\n");
+        output.push_str("/// Absolute path of the workspace root this build was compiled from.\n");
+        // Debug formatting yields a valid Rust string literal, escaping the
+        // backslashes of a Windows path. A non-UTF-8 root is rendered lossily:
+        // consumers only strip it as a prefix for display.
+        output.push_str(&format!(
+            "pub const WORKSPACE_ROOT: &str = {:?};\n",
+            workspace_root.to_string_lossy()
+        ));
         output
     }
 }

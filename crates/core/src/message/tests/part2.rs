@@ -61,7 +61,7 @@ fn compute_workspace_root_prefers_explicit_env() {
 
 #[test]
 fn compute_workspace_root_falls_back_to_manifest_ancestors() {
-    let expected = canonicalize_or_fallback(Path::new(env!("RSYNC_WORKSPACE_ROOT")));
+    let expected = canonicalize_or_fallback(Path::new(branding::WORKSPACE_ROOT));
     let computed =
         compute_workspace_root(None, None).expect("ancestor scan should locate the workspace root");
 
@@ -71,7 +71,7 @@ fn compute_workspace_root_falls_back_to_manifest_ancestors() {
 #[test]
 fn compute_workspace_root_handles_relative_workspace_dir() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = Path::new(env!("RSYNC_WORKSPACE_ROOT"));
+    let workspace_root = Path::new(branding::WORKSPACE_ROOT);
 
     let relative_from_root = match manifest_dir.strip_prefix(workspace_root) {
         Ok(relative) => relative,
