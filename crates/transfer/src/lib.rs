@@ -695,12 +695,19 @@ pub fn run_server_fds<'p>(
     fork_point: Option<Arc<ForkPoint>>,
     fatal_report: Option<&'p FatalReport<'p>>,
 ) -> ServerResult {
-    let transport = fast_io::transport::FdTransport::pair(stdin, stdout)?;
+    let transport: Box<dyn fast_io::transport::Transport> = if test_io_model() == Some(b'c') {
+        Box::new(fast_io::transport::DrainTransport::new(
+            std::os::fd::OwnedFd::from(stdin),
+            stdout,
+        )?)
+    } else {
+        Box::new(fast_io::transport::FdTransport::pair(stdin, stdout)?)
+    };
     let timeout = iobuf::IoTimeout::new(
         config.connection.io_timeout.map(u64::from),
         io_timeout_who(config.role),
     );
-    let core = iobuf::Core::new(Box::new(transport), Vec::new(), timeout);
+    let core = iobuf::Core::new(transport, Vec::new(), timeout);
     let handshake = server_stdio_handshake(
         &config,
         &mut iobuf::CoreReader::new(&core),
@@ -717,6 +724,48 @@ pub fn run_server_fds<'p>(
             ..ServerTransferHooks::default()
         },
     )
+}
+
+/// Test-only: the `OC_RSYNC_TEST_IO_MODEL` selector, read once.
+#[cfg(unix)]
+pub use fast_io::transport::test_io_model;
+
+/// Test-only I/O model C: a duplicate of a connection's input descriptor for
+/// the drain thread, plus bytes an outer reader already buffered.
+#[cfg(unix)]
+pub struct DrainSource {
+    fd: std::os::fd::OwnedFd,
+    pending: Vec<u8>,
+}
+
+/// Test-only: `Some` when model C is selected.
+#[cfg(unix)]
+pub fn drain_source(fd: std::os::fd::BorrowedFd<'_>, pending: &[u8]) -> Option<DrainSource> {
+    (test_io_model() == Some(b'c')).then(|| DrainSource {
+        fd: fd.try_clone_to_owned().expect("dup input for the drain thread"),
+        pending: pending.to_vec(),
+    })
+}
+
+/// Test-only: [`run_server_with_handshake_adopting`], or model C's drained
+/// transport when `drain` is given.
+#[cfg(unix)]
+pub fn run_server_with_handshake_adopting_or_draining<W: Write>(
+    config: ServerConfig,
+    mut handshake: HandshakeResult,
+    drain: Option<DrainSource>,
+    stdin: &mut dyn Read,
+    stdout: W,
+    hooks: ServerTransferHooks<'_, '_>,
+) -> ServerResult {
+    match drain {
+        None => run_server_with_handshake_adopting(config, handshake, stdin, stdout, hooks),
+        Some(source) => {
+            handshake.buffered.extend_from_slice(&source.pending);
+            let transport = fast_io::transport::DrainTransport::new(source.fd, stdout)?;
+            run_server_over_transport(config, handshake, Box::new(transport), hooks)
+        }
+    }
 }
 
 /// The role name `--timeout` reports, as upstream's who_am_i() does before the

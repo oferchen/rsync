@@ -50,7 +50,7 @@ impl DaemonStreamReader {
     /// Returns the descriptor a bounded read waits on, or `None` for a QUIC
     /// stream, which has no descriptor of its own.
     #[cfg(unix)]
-    fn readiness_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+    pub(crate) fn readiness_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
         use std::os::fd::AsFd;
         match self {
             Self::Tcp(stream) => Some(stream.as_fd()),

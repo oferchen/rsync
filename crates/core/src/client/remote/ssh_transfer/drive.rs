@@ -385,9 +385,11 @@ fn run_server_over_ssh_connection(
     let fork_point = Arc::new(crate::server::ForkPoint::default());
     let wake_guard = wire_shutdown
         .and_then(|wire| crate::signal::register_io_waker(Arc::new(move || wire.shutdown())));
-    let transfer_result = crate::server::run_server_with_handshake_adopting(
+    let drain = crate::server::drain_source(reader.get_ref().readiness_fd(), reader.buffer());
+    let transfer_result = crate::server::run_server_with_handshake_adopting_or_draining(
         config,
         handshake,
+        drain,
         &mut reader,
         &mut writer,
         crate::server::ServerTransferHooks {

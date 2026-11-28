@@ -301,6 +301,15 @@ impl WireReader {
     }
 }
 
+impl WireReader {
+    /// Test-only: the descriptor the wire is read from.
+    #[cfg(unix)]
+    pub(super) fn readiness_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        use std::os::fd::AsFd;
+        self.end.as_fd()
+    }
+}
+
 impl Read for WireReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         #[cfg(unix)]

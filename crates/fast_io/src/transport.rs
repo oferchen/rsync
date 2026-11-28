@@ -326,6 +326,242 @@ mod unix {
     }
 }
 
+#[cfg(unix)]
+pub use drain::{DrainTransport, test_io_model};
+
+/// Test-only I/O model C: a thread drains the input descriptor into an
+/// unbounded queue while the wire thread reads from the queue and writes with
+/// blocking calls. Not for merge.
+#[cfg(unix)]
+mod drain {
+    use std::collections::VecDeque;
+    use std::fs::File;
+    use std::io::{self, Read, Write};
+    use std::os::fd::{AsFd, OwnedFd};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, OnceLock};
+    use std::thread::JoinHandle;
+    use std::time::Duration;
+
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+    use super::{Readiness, Transport, retry_interrupted};
+
+    /// The value of `OC_RSYNC_TEST_IO_MODEL`, read once: its first byte,
+    /// lower-cased.
+    pub fn test_io_model() -> Option<u8> {
+        static MODEL: OnceLock<Option<u8>> = OnceLock::new();
+        *MODEL.get_or_init(|| {
+            std::env::var("OC_RSYNC_TEST_IO_MODEL")
+                .ok()
+                .and_then(|v| v.bytes().next())
+                .map(|b| b.to_ascii_lowercase())
+        })
+    }
+
+    struct State {
+        chunks: VecDeque<Vec<u8>>,
+        front_pos: usize,
+        queued: usize,
+        eof: bool,
+        error: Option<io::Error>,
+    }
+
+    struct Shared {
+        state: Mutex<State>,
+        ready: Condvar,
+        stop: AtomicBool,
+        peak: AtomicUsize,
+    }
+
+    /// A transport whose input is drained by its own thread.
+    pub struct DrainTransport<W> {
+        shared: Arc<Shared>,
+        thread: Option<JoinHandle<()>>,
+        writer: W,
+    }
+
+    impl<W: Write> DrainTransport<W> {
+        /// Starts draining `input` (a duplicate the transport owns) and writes
+        /// through `writer`.
+        ///
+        /// # Errors
+        ///
+        /// Returns the thread spawn error.
+        pub fn new(input: OwnedFd, writer: W) -> io::Result<Self> {
+            let shared = Arc::new(Shared {
+                state: Mutex::new(State {
+                    chunks: VecDeque::new(),
+                    front_pos: 0,
+                    queued: 0,
+                    eof: false,
+                    error: None,
+                }),
+                ready: Condvar::new(),
+                stop: AtomicBool::new(false),
+                peak: AtomicUsize::new(0),
+            });
+            let for_thread = Arc::clone(&shared);
+            let thread = std::thread::Builder::new()
+                .name("io-model-c-drain".into())
+                .spawn(move || drain_loop(File::from(input), &for_thread))?;
+            Ok(Self {
+                shared,
+                thread: Some(thread),
+                writer,
+            })
+        }
+    }
+
+    fn drain_loop(mut input: File, shared: &Shared) {
+        let slice = Timespec::try_from(Duration::from_millis(100)).ok();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            if shared.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let ready = {
+                let mut fds = [PollFd::from_borrowed_fd(input.as_fd(), PollFlags::IN)];
+                match poll(&mut fds, slice.as_ref()) {
+                    Ok(0) => false,
+                    Ok(_) => true,
+                    Err(rustix::io::Errno::INTR) => false,
+                    Err(e) => {
+                        finish(shared, Some(e.into()));
+                        return;
+                    }
+                }
+            };
+            if !ready {
+                continue;
+            }
+            match input.read(&mut buf) {
+                Ok(0) => {
+                    finish(shared, None);
+                    return;
+                }
+                Ok(n) => {
+                    let mut state = shared.state.lock().expect("drain state");
+                    state.chunks.push_back(buf[..n].to_vec());
+                    state.queued += n;
+                    shared.peak.fetch_max(state.queued, Ordering::Relaxed);
+                    drop(state);
+                    shared.ready.notify_all();
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ) => {}
+                Err(e) => {
+                    finish(shared, Some(e));
+                    return;
+                }
+            }
+        }
+    }
+
+    fn finish(shared: &Shared, error: Option<io::Error>) {
+        let mut state = shared.state.lock().expect("drain state");
+        state.eof = error.is_none();
+        state.error = error;
+        drop(state);
+        shared.ready.notify_all();
+    }
+
+    impl<W: Write> Transport for DrainTransport<W> {
+        fn try_read(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+            let mut state = self.shared.state.lock().expect("drain state");
+            let pos = state.front_pos;
+            if let Some(front) = state.chunks.front() {
+                let n = (front.len() - pos).min(buf.len());
+                buf[..n].copy_from_slice(&front[pos..pos + n]);
+                if pos + n == front.len() {
+                    state.chunks.pop_front();
+                    state.front_pos = 0;
+                } else {
+                    state.front_pos = pos + n;
+                }
+                state.queued -= n;
+                return Ok(Some(n));
+            }
+            if let Some(error) = state.error.take() {
+                return Err(error);
+            }
+            Ok(state.eof.then_some(0))
+        }
+
+        fn try_write(&mut self, buf: &[u8]) -> io::Result<Option<usize>> {
+            retry_interrupted(|| self.writer.write(buf)).map(Some)
+        }
+
+        fn wait(
+            &mut self,
+            input: bool,
+            output: bool,
+            timeout: Option<Duration>,
+        ) -> io::Result<Readiness> {
+            let has_input = |s: &State| !s.chunks.is_empty() || s.eof || s.error.is_some();
+            let mut state = self.shared.state.lock().expect("drain state");
+            if output {
+                return Ok(Readiness {
+                    readable: input && has_input(&state),
+                    writable: true,
+                });
+            }
+            if !input {
+                return Ok(Readiness::default());
+            }
+            match timeout {
+                None => {
+                    while !has_input(&state) {
+                        state = self.shared.ready.wait(state).expect("drain state");
+                    }
+                }
+                Some(limit) => {
+                    let (guard, _) = self
+                        .shared
+                        .ready
+                        .wait_timeout_while(state, limit, |s| !has_input(s))
+                        .expect("drain state");
+                    state = guard;
+                }
+            }
+            Ok(Readiness {
+                readable: has_input(&state),
+                writable: false,
+            })
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.writer.flush()
+        }
+    }
+
+    impl<W> Drop for DrainTransport<W> {
+        fn drop(&mut self) {
+            self.shared.stop.store(true, Ordering::Relaxed);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+            if let Ok(path) = std::env::var("OC_RSYNC_TEST_IO_PEAK_FILE") {
+                if let Ok(mut file) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                {
+                    let _ = writeln!(
+                        file,
+                        "pid={} peak_drain_queue_bytes={}",
+                        std::process::id(),
+                        self.shared.peak.load(Ordering::Relaxed)
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 pub use windows::SocketTransport;
 

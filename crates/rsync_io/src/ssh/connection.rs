@@ -333,6 +333,14 @@ pub struct SshReader {
     stall: Option<StallHandle>,
 }
 
+impl SshReader {
+    /// Test-only: the descriptor the connection is read from.
+    #[cfg(unix)]
+    pub fn readiness_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.stdout.readiness_fd()
+    }
+}
+
 impl Read for SshReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let res = self.stdout.read(buf);

@@ -132,9 +132,13 @@ pub(crate) fn run_pull_transfer(
     } else {
         None
     };
-    let server_stats = crate::server::run_server_with_handshake_adopting(
+    let drain = reader
+        .readiness_fd()
+        .and_then(|fd| crate::server::drain_source(fd, &[]));
+    let server_stats = crate::server::run_server_with_handshake_adopting_or_draining(
         server_config,
         handshake,
+        drain,
         reader,
         writer,
         crate::server::ServerTransferHooks {
@@ -242,9 +246,13 @@ pub(crate) fn run_push_transfer(
         || render_out_format;
     let mut itemize_sink = ItemizeEventSink::new(render_out_format);
 
-    let result = crate::server::run_server_with_handshake_adopting(
+    let drain = reader
+        .readiness_fd()
+        .and_then(|fd| crate::server::drain_source(fd, &[]));
+    let result = crate::server::run_server_with_handshake_adopting_or_draining(
         server_config,
         handshake,
+        drain,
         reader,
         writer,
         crate::server::ServerTransferHooks {
