@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use logging::info_log;
 use protocol::flist::{FileEntry, compare_file_entries};
 
+use crate::local_copy::alt_basis::check_alt_basis_dirs;
 use crate::local_copy::overrides::device_identifier;
 use crate::local_copy::{
     CopyContext, CopyOutcome, DeleteTiming, DestinationConflict, DestinationEntry, LocalCopyAction,
@@ -661,6 +662,32 @@ pub(crate) fn copy_sources(
             // get_local_name(), so nothing is entered and nothing is refused.
             if operands.is_empty() {
                 entry_error = None;
+            }
+            // upstream: main.c:1446 - check_alt_basis_dirs() follows
+            // get_local_name(), so a basis named relative to a destination this
+            // run created is stat'ed through that directory. An empty list
+            // (main.c:1443) or a refused destination never reaches it.
+            if entry_error.is_none() && !operands.is_empty() {
+                let dry_run = context.mode().is_dry_run();
+                let (curr_dir, dest_dir_pending) = if context.list_only_enabled() {
+                    (Path::new(""), false)
+                } else if destination_state.is_dir {
+                    (destination_path, dry_run && destination_root_created)
+                } else {
+                    // upstream: main.c:843-863 - a single entry is written from
+                    // its parent, which a `--mkpath` dry run did not create.
+                    let parent = destination_path.parent().unwrap_or(Path::new(""));
+                    let pending = dry_run
+                        && mkpath
+                        && !parent.as_os_str().is_empty()
+                        && !parent.is_dir();
+                    (parent, pending)
+                };
+                check_alt_basis_dirs(
+                    context.options().reference_directories(),
+                    curr_dir,
+                    dest_dir_pending,
+                );
             }
             let listed_sources: HashSet<&Path> = operands
                 .iter()

@@ -198,6 +198,10 @@ impl ReceiverContext {
         // upstream: main.c:1443-1445 - client_run() reaches do_recv(), and with
         // it the fork, only for a non-empty list.
         if !self.is_empty_client_flist(file_count) {
+            // upstream: main.c:1259, main.c:1446 - check_alt_basis_dirs() runs
+            // right after get_local_name(), so a basis named relative to a
+            // destination this run created is stat'ed through that directory.
+            self.warn_unusable_basis_dirs(writer)?;
             self.mark_fork();
             // upstream: generator.c:2836-2854 - generate_files() runs in the
             // child do_recv() forks, so its first lines follow the file list
@@ -356,6 +360,34 @@ impl ReceiverContext {
             trimmed
         };
         self.emit_info_line(writer, &format!("created directory {trimmed}\n"))
+    }
+
+    /// Warns about each `--compare-dest` / `--copy-dest` / `--link-dest`
+    /// directory that is missing or is not a directory.
+    ///
+    /// The basis dirs were anchored on the destination when `get_local_name()`
+    /// finished, so this must follow the pre-flight mkdir: `dst/../basis` does
+    /// not resolve until `dst` exists. A daemon module is skipped because it
+    /// warned about its sanitized args when it resolved them.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `main.c:1259`, `main.c:1446` - `check_alt_basis_dirs()` follows
+    ///   `get_local_name()` in both receiver entry points.
+    /// - `main.c:913-916` - the two `FWARNING` lines; the exit code is untouched.
+    fn warn_unusable_basis_dirs<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+    ) -> io::Result<()> {
+        if self.config.connection.daemon_module_root.is_some() {
+            return Ok(());
+        }
+        for reference in &self.config.reference_directories {
+            if let Some(warning) = engine::local_copy::anchored_basis_dir_warning(reference) {
+                self.emit_warning_line(writer, &format!("{warning}\n"))?;
+            }
+        }
+        Ok(())
     }
 
     /// The file-list banner this receiver prints on its own client-visible
@@ -1624,6 +1656,138 @@ mod created_directory_notice_tests {
         logging::init(VerbosityConfig::from_verbose_level(1));
         let ctx = server_ctx(false, false);
         assert!(run(&ctx, "dst/").is_empty());
+    }
+}
+
+/// The receiver warns about an unusable `--link-dest` / `--copy-dest` /
+/// `--compare-dest` directory only from inside the destination it entered.
+///
+/// upstream: main.c:1259, main.c:1446 - `check_alt_basis_dirs()` follows
+/// `get_local_name()`, so `--link-dest=../basis` beside a destination that this
+/// run creates is found and nothing is printed.
+#[cfg(all(test, unix))]
+mod basis_dir_warning_tests {
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    use protocol::ProtocolVersion;
+
+    use crate::config::{ReferenceDirectory, ReferenceDirectoryKind, ServerConfig};
+    use crate::flags::ParsedServerFlags;
+    use crate::handshake::HandshakeResult;
+    use crate::receiver::ReceiverContext;
+    use crate::role::ServerRole;
+
+    /// Captures the `MSG_WARNING` frames a server-mode receiver emits.
+    #[derive(Default)]
+    struct CaptureWriter {
+        warnings: Vec<String>,
+    }
+
+    impl io::Write for CaptureWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl crate::writer::MsgInfoSender for CaptureWriter {
+        fn send_msg_info(&mut self, _data: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+        fn send_msg_warning(&mut self, data: &[u8]) -> io::Result<()> {
+            self.warnings.push(String::from_utf8_lossy(data).into_owned());
+            Ok(())
+        }
+    }
+
+    /// The frames a server-mode (push) receiver sends for `--link-dest=<basis>`
+    /// once `get_local_name()` left it in `dest_dir`.
+    fn warnings(dest_dir: &Path, basis: &str, module_root: Option<PathBuf>) -> Vec<String> {
+        let mut config = ServerConfig {
+            role: ServerRole::Receiver,
+            protocol: ProtocolVersion::try_from(32u8).unwrap(),
+            flags: ParsedServerFlags::default(),
+            ..Default::default()
+        };
+        config.connection.client_mode = false;
+        config.connection.daemon_module_root = module_root;
+        let basis = ReferenceDirectory::new(ReferenceDirectoryKind::Link, basis);
+        config.reference_directories = vec![basis.anchored_at(dest_dir, false)];
+
+        let hs = HandshakeResult {
+            protocol: ProtocolVersion::try_from(32u8).unwrap(),
+            buffered: Vec::new(),
+            compat_exchanged: false,
+            client_args: None,
+            io_timeout: None,
+            negotiated_algorithms: None,
+            compat_flags: None,
+            checksum_seed: 0,
+        };
+        let ctx = ReceiverContext::new_for_test(&hs, config);
+        let mut writer = CaptureWriter::default();
+        ctx.warn_unusable_basis_dirs(&mut writer).expect("warn");
+        writer.warnings
+    }
+
+    /// The fixture of the report: `basis` beside a `dst` that does not exist
+    /// yet. Checked before the mkdir the path through `dst` cannot resolve and
+    /// the receiver would claim the basis is missing; checked after it, where
+    /// upstream checks, the basis is found.
+    #[test]
+    fn a_sibling_basis_is_found_once_the_destination_was_created() {
+        let temp = test_support::create_tempdir();
+        fs::create_dir(temp.path().join("basis")).expect("basis");
+        let dest_dir = temp.path().join("dst");
+
+        assert_eq!(
+            warnings(&dest_dir, "../basis", None),
+            vec![format!(
+                "--link-dest arg does not exist: {}\n",
+                dest_dir.join("../basis").display()
+            )],
+            "non-vacuity: the stat really goes through the destination"
+        );
+
+        fs::create_dir(&dest_dir).expect("pre-flight mkdir");
+        assert!(
+            warnings(&dest_dir, "../basis", None).is_empty(),
+            "after get_local_name() the sibling basis exists, as for upstream"
+        );
+    }
+
+    /// upstream: main.c:913-916 - a basis that is still missing from inside
+    /// the destination is reported with the destination-anchored path, as one
+    /// `MSG_WARNING` frame carrying its newline (log.c:355-366).
+    #[test]
+    fn a_missing_basis_is_framed_as_a_warning() {
+        let temp = test_support::create_tempdir();
+        let dest_dir = temp.path().join("dst");
+        fs::create_dir(&dest_dir).expect("dst");
+
+        assert_eq!(
+            warnings(&dest_dir, "../absent", None),
+            vec![format!(
+                "--link-dest arg does not exist: {}\n",
+                dest_dir.join("../absent").display()
+            )]
+        );
+    }
+
+    /// A daemon module reported its sanitized basis args when it resolved
+    /// them (main.c:898 skips the `curr_dir` join under `sanitize_paths`), so
+    /// the receiver must not report them a second time.
+    #[test]
+    fn a_daemon_module_is_not_warned_twice() {
+        let temp = test_support::create_tempdir();
+        let dest_dir = temp.path().join("dst");
+        fs::create_dir(&dest_dir).expect("dst");
+
+        assert!(warnings(&dest_dir, "../absent", Some(temp.path().to_path_buf())).is_empty());
     }
 }
 
