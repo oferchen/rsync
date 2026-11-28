@@ -214,7 +214,7 @@ fn report_verification_failure(
         inplace: in_place,
     };
     if let Some((_, line)) = logging::verification_failure(record_path, state) {
-        eprintln!("{line}");
+        logging::escape::eprint_terminal_line(&line);
     }
 }
 
@@ -267,10 +267,10 @@ fn warn_verification_failed(context: &CopyContext, record_path: &Path) {
     if !logging::info_gte(logging::InfoFlag::Name, 1) && !context.options().is_itemize_active() {
         return;
     }
-    eprintln!(
+    logging::escape::eprint_terminal_fmt(format_args!(
         "WARNING: {} failed verification -- update retained (will try again).",
         record_path.display()
-    );
+    ));
 }
 
 #[cfg(test)]

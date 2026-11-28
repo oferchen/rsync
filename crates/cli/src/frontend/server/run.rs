@@ -1616,8 +1616,15 @@ fn apply_value_flags<Err: Write>(
 /// upstream: options.c:933 `rprintf(FERROR, RSYNC_NAME ": %s", err_buf)`, then
 /// main.c:1911 `exit_cleanup(RERR_SYNTAX)`. The trailer's role is `client`
 /// until `--server` has been parsed, because am_server is set by that option.
+///
+/// The server writes this before multiplexing starts, so log.c:499 escapes it
+/// through filtered_fwrite(.., !allow_8bit_chars, ..): a control byte in the
+/// refused token prints as `\#ooo`.
 fn write_argv_refusal<Err: Write>(stderr: &mut Err, brand: Brand, refusal: &ArgvRefusal) {
-    let _ = writeln!(stderr, "{}: {}", brand.client_program_name(), refusal.text);
+    let _ = logging::escape::write_terminal_line(
+        stderr,
+        &format!("{}: {}", brand.client_program_name(), refusal.text),
+    );
     let role = if refusal.after_server {
         Role::Server
     } else {
@@ -1647,8 +1654,10 @@ fn write_fatal_cause<Err: Write>(
     cause: &std::io::Error,
     code: core::exit_code::ExitCode,
 ) {
+    // upstream: log.c:499 escapes the cause line, which names a path.
     for line in core::exit_code::fatal_report_lines(cause, code, role, brand) {
-        let _ = stderr.write_all(&line);
+        let line = line.strip_suffix(b"\n").unwrap_or(&line);
+        let _ = logging::escape::write_terminal_line_bytes(stderr, line);
     }
 }
 
@@ -1664,6 +1673,8 @@ fn write_server_error_with_code<Err: Write>(
     text: impl fmt::Display,
 ) {
     let mut sink = MessageSink::with_brand(stderr, brand);
+    // upstream: log.c:499 - the cause can echo an option value.
+    sink.set_terminal_escaping(true);
     let mut message = rsync_error!(code.as_i32(), "{}", text);
     message = message.with_role(Role::Server);
     if super::super::write_message(&message, &mut sink).is_err() {
@@ -1748,6 +1759,70 @@ mod failure_report_tests {
         assert!(
             lines[1].starts_with("rsync error: protocol incompatibility (code 2) at "),
             "{stderr}"
+        );
+    }
+
+    /// A server refuses an unknown option before multiplexing, so its line
+    /// goes to stderr through log.c:499 filtered_fwrite(): rsync 3.5.2 prints
+    /// `rsync: on remote machine: --bo\#001gus: unknown option`.
+    #[test]
+    fn an_argv_refusal_escapes_a_control_byte_in_the_token() {
+        let refusal = ArgvRefusal {
+            text: "on remote machine: --bo\u{1}gus: unknown option".to_owned(),
+            after_server: true,
+        };
+        let mut stderr = Vec::new();
+        write_argv_refusal(&mut stderr, Brand::Upstream, &refusal);
+        let stderr = String::from_utf8(stderr).expect("utf-8");
+        assert_eq!(
+            stderr.lines().next(),
+            Some("rsync: on remote machine: --bo\\#001gus: unknown option"),
+            "{stderr:?}"
+        );
+        assert_eq!(stderr.lines().count(), 2, "{stderr:?}");
+    }
+
+    /// A server's own error cause can echo an option value; log.c:499
+    /// escapes it on the server's stderr like any other line.
+    #[test]
+    fn a_server_error_escapes_a_control_byte_in_its_cause() {
+        let mut stderr = Vec::new();
+        write_server_error(
+            &mut stderr,
+            Brand::Upstream,
+            "--min-size=1\u{1}k is invalid",
+        );
+        let stderr = String::from_utf8(stderr).expect("utf-8");
+        assert!(!stderr.contains('\u{1}'), "{stderr:?}");
+        assert!(
+            stderr.contains("--min-size=1\\#001k is invalid"),
+            "{stderr:?}"
+        );
+    }
+
+    /// A fatal cause line is one rprintf(), escaped on the server's stderr by
+    /// log.c:499; its trailer keeps its own line.
+    #[test]
+    fn a_fatal_cause_escapes_a_control_byte() {
+        let refusal = protocol::protocol_violation(
+            "received request to transfer non-regular file: \u{1} [sender]",
+        );
+        let mut stderr = Vec::new();
+        let code = report_server_failure(
+            &mut stderr,
+            Brand::Upstream,
+            Role::Sender,
+            &refusal,
+            false,
+            false,
+        );
+        let stderr = String::from_utf8(stderr).expect("utf-8");
+        assert_eq!(code, 2);
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(lines.len(), 2, "{stderr:?}");
+        assert_eq!(
+            lines[0],
+            "received request to transfer non-regular file: \\#001 [sender]"
         );
     }
 }

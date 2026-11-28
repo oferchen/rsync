@@ -762,7 +762,7 @@ pub(crate) fn copy_sources(
                 // ownership walk, so the operand fails rather than falling back
                 // to the path-following open the walk exists to replace.
                 if let Err(error) = context.set_files_from_base(source) {
-                    logging::escape::eprint_terminal_line(&error.to_string());
+                    logging::escape::eprint_terminal_fmt(format_args!("{error}"));
                     context.record_io_error();
                     first_io_error.get_or_insert(error);
                     continue;
@@ -785,7 +785,7 @@ pub(crate) fn copy_sources(
                         // vanish from inside its tree already reported it.
                         // full_fname() wraps the path in double quotes (util1.c:1528).
                         let error = if error.vanished_path() == Some(source.path()) {
-                            logging::escape::eprint_terminal_line(&format!(
+                            logging::escape::eprint_terminal_fmt(format_args!(
                                 "file has vanished: \"{}\"",
                                 source.path().display()
                             ));
@@ -802,7 +802,7 @@ pub(crate) fn copy_sources(
                         // sets IOERR_GENERAL (exit 23), and the transfer
                         // continues with the remaining sources. log.c:476 /
                         // log.c:499 escape the name like any other line.
-                        logging::escape::eprint_terminal_line(&error.to_string());
+                        logging::escape::eprint_terminal_fmt(format_args!("{error}"));
                         context.record_io_error();
                         if first_io_error.is_none() {
                             first_io_error = Some(error);
@@ -980,10 +980,10 @@ fn completed_run_exit_error(
 ) -> Option<LocalCopyError> {
     let skipped = context.skipped_deletes();
     if skipped > 0 {
-        eprintln!(
+        logging::escape::eprint_terminal_fmt(format_args!(
             "Deletions stopped due to --max-delete limit ({} skipped)",
             logging::comma_num(skipped)
-        );
+        ));
     }
     let general = context.flist_io_error_occurred()
         || context.unsupported_operation_skipped()

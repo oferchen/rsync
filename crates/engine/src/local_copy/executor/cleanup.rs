@@ -675,12 +675,12 @@ fn transfer_name(destination: &Path, relative: Option<&Path>, path: &Path) -> Pa
 /// %s(%s) failed", what, fbuf)`, from the generator, with the
 /// transfer-relative name.
 fn report_delete_failure(is_dir: bool, name: &Path, error: &io::Error) {
-    eprintln!(
+    logging::escape::eprint_terminal_fmt(format_args!(
         "rsync: [generator] delete_file: {}({}) failed: {}",
         if is_dir { "rmdir" } else { "unlink" },
         name.display().to_string().replace('\\', "/"),
         crate::local_copy::upstream_io_error(error),
-    );
+    ));
 }
 
 /// Peels `path`'s children depth-first under the `--max-delete` cap, in
@@ -1335,11 +1335,11 @@ pub(crate) fn remove_source_entry_if_requested(
         // upstream: sender.c:438-439,179-180 - any other re-lstat failure is an
         // FERROR_XFER: leave the source in place and finish RERR_PARTIAL (23).
         Err(error) => {
-            eprintln!(
+            logging::escape::eprint_terminal_fmt(format_args!(
                 "rsync: [sender] sender failed to re-lstat \"{}\": {}",
                 source.display(),
                 crate::local_copy::upstream_io_error(&error),
-            );
+            ));
             context.record_sender_remove_error();
             return Ok(());
         }
@@ -1359,10 +1359,10 @@ pub(crate) fn remove_source_entry_if_requested(
         if let Ok(destination_meta) = fs::symlink_metadata(destination)
             && is_destination_inode(&current, &destination_meta)
         {
-            eprintln!(
+            logging::escape::eprint_terminal_fmt(format_args!(
                 "ERROR: Skipping sender remove of destination file: {}",
                 source.display()
-            );
+            ));
             context.record_sender_remove_error();
             return Ok(());
         }
@@ -1373,10 +1373,10 @@ pub(crate) fn remove_source_entry_if_requested(
     // upstream: sender.c:451-460 - refuse to remove a source that changed size
     // or modification time since it was copied.
     if source_identity_changed(recorded, &current) {
-        eprintln!(
+        logging::escape::eprint_terminal_fmt(format_args!(
             "ERROR: Skipping sender remove for changed file: {}",
             source.display()
-        );
+        ));
         context.record_sender_remove_error();
         return Ok(());
     }
@@ -1404,11 +1404,11 @@ pub(crate) fn remove_source_entry_if_requested(
         // upstream: sender.c:463,179-180 - a failed unlink is an FERROR_XFER:
         // record the soft error so the run finishes RERR_PARTIAL (23).
         Err(error) => {
-            eprintln!(
+            logging::escape::eprint_terminal_fmt(format_args!(
                 "rsync: [sender] sender failed to remove \"{}\": {}",
                 source.display(),
                 crate::local_copy::upstream_io_error(&error),
-            );
+            ));
             context.record_sender_remove_error();
             Ok(())
         }

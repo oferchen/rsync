@@ -262,9 +262,10 @@ fn refuse_argv_filters(
                 .log_sink
                 .and_then(|log| log.lock().ok().map(|sink| sink.brand()))
                 .unwrap_or(Brand::Oc);
-            // Raw: the log sink below escapes each line itself, as upstream
-            // escapes a daemon line once, in logit() (log.c:143); escaping
-            // here too would turn `\#013` into `\#134#013`.
+            // Raw: the log sink and the stderr copy below each escape a line
+            // once, as upstream's logit() (log.c:143) and filtered_fwrite()
+            // (log.c:499) do; escaping here too would turn `\#013` into
+            // `\#134#013`.
             let mut lines = Vec::new();
             let _ = core::client::filter_args::write_refusal(
                 &mut lines,
@@ -277,7 +278,7 @@ fn refuse_argv_filters(
             // parse_arguments() returns (options.c:103, clientserver.c:1164-1182),
             // so rwrite() puts these lines on the daemon's own stderr as well as
             // in its log; the client reads only EOF.
-            let _ = io::stderr().write_all(&lines);
+            write_stderr_copy(&mut io::stderr().lock(), &lines);
             if let Some(log) = ctx.log_sink {
                 for line in lines
                     .split(|byte| *byte == b'\n')
@@ -290,6 +291,21 @@ fn refuse_argv_filters(
             }
             Ok(())
         }
+    }
+}
+
+/// Writes the refusal `lines` to the daemon's stderr, one escaped line each.
+///
+/// upstream: log.c:437-499 - while `parse_arguments()` runs, `am_server` is
+/// set and `msgs2stderr` is still 2, so rwrite() falls through to
+/// filtered_fwrite(stderr, .., !allow_8bit_chars, ..) and a control byte in
+/// the echoed rule prints as `\#ooo`.
+fn write_stderr_copy<W: Write>(out: &mut W, lines: &[u8]) {
+    for line in lines
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let _ = logging::escape::write_terminal_line_bytes(out, line);
     }
 }
 
@@ -309,6 +325,22 @@ fn argv_parse_role(client_args: &[String]) -> Role {
 #[cfg(test)]
 mod argv_parse_role_tests {
     use super::*;
+
+    /// rsync 3.5.2's daemon prints `invalid modifier '\#001' at position 1 in
+    /// filter rule: +\#001x` on its stderr: each refusal line is escaped
+    /// there once, and each keeps its own line.
+    #[test]
+    fn the_stderr_copy_escapes_each_refusal_line() {
+        let lines = b"invalid modifier '\x01' at position 1 in filter rule: +\x01x\n\
+                      rsync error: syntax or usage error (code 1)\n";
+        let mut stderr = Vec::new();
+        write_stderr_copy(&mut stderr, lines);
+        assert_eq!(
+            String::from_utf8(stderr).expect("utf-8"),
+            "invalid modifier '\\#001' at position 1 in filter rule: +\\#001x\n\
+             rsync error: syntax or usage error (code 1)\n"
+        );
+    }
 
     #[test]
     fn a_name_with_a_slash_is_never_bare() {

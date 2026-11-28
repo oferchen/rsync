@@ -29,12 +29,12 @@ impl CopyContext<'_> {
             ) {
                 Ok(acls) => attrs.acls = Some(acls),
                 Err(error) => {
-                    eprintln!(
+                    logging::escape::eprint_terminal_fmt(format_args!(
                         "rsync: [sender] get_acl: sys_acl_get_file({}, {}): {}",
                         name.display(),
                         error.acl_type(),
                         crate::local_copy::upstream_io_error(&error.error)
-                    );
+                    ));
                     self.record_flist_io_error();
                     return None;
                 }
@@ -53,7 +53,7 @@ impl CopyContext<'_> {
                                 format!("{call}: {}", crate::local_copy::upstream_io_error(cause))
                             },
                         );
-                    eprintln!("rsync: [sender] {line}");
+                    logging::escape::eprint_terminal_fmt(format_args!("rsync: [sender] {line}"));
                     self.record_flist_io_error();
                     return None;
                 }

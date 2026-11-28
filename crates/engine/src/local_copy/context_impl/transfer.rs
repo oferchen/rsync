@@ -630,11 +630,11 @@ impl<'a> CopyContext<'a> {
             return;
         }
         self.record_source_read_error();
-        eprintln!(
+        logging::escape::eprint_terminal_fmt(format_args!(
             "rsync: [sender] read errors mapping \"{}\": {}",
             source.display(),
             crate::local_copy::upstream_io_error(&Self::premature_eof_error()),
-        );
+        ));
     }
 
     /// Copies file contents from `reader` to `writer`, dispatching to a delta,

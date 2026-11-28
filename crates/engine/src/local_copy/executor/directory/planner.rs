@@ -240,13 +240,16 @@ fn drop_unfollowable_symlink(
         return;
     }
     if error.kind() == io::ErrorKind::NotFound {
-        eprintln!("symlink has no referent: {}", full_fname(path));
+        logging::escape::eprint_terminal_fmt(format_args!(
+            "symlink has no referent: {}",
+            full_fname(path)
+        ));
     } else {
-        eprintln!(
+        logging::escape::eprint_terminal_fmt(format_args!(
             "rsync: [sender] readlink_stat({}) failed: {}",
             full_fname(path),
             upstream_io_error(error)
-        );
+        ));
     }
     context.record_flist_io_error();
 }
@@ -271,14 +274,17 @@ pub(crate) fn report_unstatable_entry(
         return None;
     }
     if error.kind() == io::ErrorKind::NotFound {
-        eprintln!("file has vanished: {}", full_fname(path));
+        logging::escape::eprint_terminal_fmt(format_args!(
+            "file has vanished: {}",
+            full_fname(path)
+        ));
         return Some(LocalCopyError::io("inspect directory entry", path, error).reported());
     }
-    eprintln!(
+    logging::escape::eprint_terminal_fmt(format_args!(
         "rsync: [sender] readlink_stat({}) failed: {}",
         full_fname(path),
         upstream_io_error(&error)
-    );
+    ));
     context.record_flist_io_error();
     None
 }
@@ -451,7 +457,10 @@ pub(crate) fn plan_directory_entries<'a>(
                                 // upstream: flist.c:1680-1685 - dangling symlink
                                 // whose target was to be dereferenced by
                                 // --copy-unsafe-links; log and skip.
-                                eprintln!("symlink has no referent: {}", entry.path.display());
+                                logging::escape::eprint_terminal_fmt(format_args!(
+                                    "symlink has no referent: {}",
+                                    entry.path.display()
+                                ));
                                 context.record_io_error();
                                 keep_name = false;
                                 action = EntryAction::SkipNonRegular;
@@ -461,7 +470,10 @@ pub(crate) fn plan_directory_entries<'a>(
                 }
                 Err(_) => {
                     // Cannot read symlink target - skip with I/O error.
-                    eprintln!("symlink has no referent: {}", entry.path.display());
+                    logging::escape::eprint_terminal_fmt(format_args!(
+                        "symlink has no referent: {}",
+                        entry.path.display()
+                    ));
                     context.record_io_error();
                     keep_name = false;
                     action = EntryAction::SkipNonRegular;

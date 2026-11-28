@@ -188,7 +188,9 @@ fn copy_directory_recursive_inner(
                         &format!("recv_generator: mkdir {} failed", full_fname(destination)),
                         source,
                     );
-                    eprintln!("*** Skipping any contents from this failed directory ***");
+                    logging::escape::eprint_terminal_fmt(format_args!(
+                        "*** Skipping any contents from this failed directory ***"
+                    ));
                 }
                 return Err(error.reported());
             }
@@ -295,7 +297,10 @@ fn copy_directory_recursive_inner(
         Ok(entries) => entries,
         Err(error) => {
             if error.is_vanished_error() {
-                eprintln!("directory has vanished: {}", full_fname(source));
+                logging::escape::eprint_terminal_fmt(format_args!(
+                    "directory has vanished: {}",
+                    full_fname(source)
+                ));
             } else {
                 let detail = match error.kind() {
                     crate::local_copy::LocalCopyErrorKind::Io { source, .. } => {
@@ -311,7 +316,9 @@ fn copy_directory_recursive_inner(
                 } else {
                     full_fname(source)
                 };
-                eprintln!("rsync: [sender] opendir {name} failed: {detail}");
+                logging::escape::eprint_terminal_fmt(format_args!(
+                    "rsync: [sender] opendir {name} failed: {detail}"
+                ));
                 context.record_io_error();
             }
             first_entry_io_error = Some(error);
@@ -550,7 +557,9 @@ fn copy_directory_recursive_inner(
                         &format!("recv_generator: mkdir {} failed", full_fname(destination)),
                         shown.as_ref().unwrap_or(&error),
                     );
-                    eprintln!("*** Skipping any contents from this failed directory ***");
+                    logging::escape::eprint_terminal_fmt(format_args!(
+                        "*** Skipping any contents from this failed directory ***"
+                    ));
                 }
                 return Err(LocalCopyError::io("create directory", destination, error).reported());
             }
@@ -740,7 +749,10 @@ fn copy_directory_recursive_inner(
                 // frame re-raising its child's vanish must not report itself.
                 // full_fname() wraps the path in double quotes (util1.c:1528).
                 let error = if error.vanished_path() == Some(planned.entry.path.as_path()) {
-                    eprintln!("file has vanished: \"{}\"", planned.entry.path.display());
+                    logging::escape::eprint_terminal_fmt(format_args!(
+                        "file has vanished: \"{}\"",
+                        planned.entry.path.display()
+                    ));
                     error.reported()
                 } else {
                     error
