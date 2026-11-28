@@ -573,6 +573,16 @@ pub fn discard_events_from<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
+/// Reports whether a [`discard_events_from`] scope is open on the current
+/// context.
+///
+/// For a producer that writes a line of its own outside the buffer: inside
+/// the scope that line is no part of the run and must not be written.
+#[must_use]
+pub fn discarding_events() -> bool {
+    current().discarding.load(Ordering::Acquire) != 0
+}
+
 /// Writes the client-bound events buffered so far through the flush sink, in
 /// production order.
 ///
@@ -1051,6 +1061,15 @@ mod tests {
             })
             .collect();
         assert_eq!(kept, ["before"]);
+    }
+
+    /// A line the preview would print straight to stderr is gated on this, or
+    /// the real run prints it a second time.
+    #[test]
+    fn discarding_events_holds_only_inside_the_closure() {
+        assert!(!discarding_events());
+        assert!(discard_events_from(discarding_events));
+        assert!(!discarding_events());
     }
 
     #[test]

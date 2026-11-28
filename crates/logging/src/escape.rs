@@ -481,7 +481,12 @@ pub fn write_terminal_line_bytes<W: Write>(out: &mut W, line: &[u8]) -> std::io:
 /// Prints `line` on stderr as one escaped terminal line; see
 /// [`write_terminal_line`]. A failed write to stderr is ignored, as
 /// `eprintln!` would panic and upstream's `rwrite()` has no one to report to.
+/// Nothing is printed inside `discard_events_from`, whose lines are no part
+/// of the run.
 pub fn eprint_terminal_line(line: &str) {
+    if crate::context::discarding_events() {
+        return;
+    }
     let _ = write_terminal_line(&mut std::io::stderr().lock(), line);
 }
 
@@ -536,9 +541,12 @@ pub fn write_terminal_fmt<W: Write>(
 }
 
 /// Prints `args` on stderr as one escaped terminal line; see
-/// [`write_terminal_fmt`]. A failed write is ignored, as in
-/// [`eprint_terminal_line`].
+/// [`write_terminal_fmt`]. A failed write is ignored and nothing is printed
+/// inside `discard_events_from`, as in [`eprint_terminal_line`].
 pub fn eprint_terminal_fmt(args: std::fmt::Arguments<'_>) {
+    if crate::context::discarding_events() {
+        return;
+    }
     let _ = write_terminal_fmt(&mut std::io::stderr().lock(), args);
 }
 

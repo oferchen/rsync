@@ -313,10 +313,20 @@ impl<'a> ClientProgressForwarder<'a> {
 
         // upstream makes no preview pass, so its notices (e.g. `skipping
         // directory`) must not repeat the real run's.
-        let preview_report = logging::discard_events_from(|| {
+        let preview = logging::discard_events_from(|| {
             plan.execute_with_report(LocalCopyExecution::DryRun, options)
-        })
-        .map_err(map_local_copy_error)?;
+        });
+        // A preview that processed every entry but owes an exit code (e.g. a
+        // missing source operand) still sizes the copy: upstream reports the
+        // operand and transfers the rest (flist.c:2950-2957), so the real run
+        // has to happen and is the one that returns the exit code.
+        let preview_report = match preview {
+            Ok(report) => report,
+            Err(mut error) => match error.take_completed_report() {
+                Some(report) => report,
+                None => return Err(map_local_copy_error(error)),
+            },
+        };
 
         let (summary, records, destination_root) = preview_report.into_parts();
         let destination_root: Arc<Path> = Arc::from(destination_root);
