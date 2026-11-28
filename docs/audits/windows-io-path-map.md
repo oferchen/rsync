@@ -39,7 +39,7 @@ These are built and exported but nothing outside `crates/fast_io/src/iocp/`
 calls them, so they do not affect a transfer:
 
 - `iocp::socket` (overlapped `WSARecv`/`WSASend`) and `iocp::rio`
-  (Registered I/O): `crates/fast_io/src/iocp/mod.rs:40-42`.
+  (Registered I/O): `crates/fast_io/src/iocp/mod.rs:40-42`. (removed, unwired)
 - `try_transmit_file` (`TransmitFile`), behind the non-default
   `transmitfile` feature: `crates/fast_io/src/lib.rs:611-612`.
 - `IocpWriterFactory`, `IocpReaderFactory`, `iocp_writer_from_file`:

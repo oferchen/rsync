@@ -366,12 +366,6 @@ impl Rope {
         }
     }
 
-    /// The semaphore's current ceiling.
-    #[must_use]
-    pub fn current_ceiling(&self) -> usize {
-        self.semaphore.current_cap()
-    }
-
     /// A shared handle to the admission semaphore this rope drives.
     ///
     /// Lets a caller observe live admission state ([`in_flight`], [`current_cap`])

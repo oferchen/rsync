@@ -1,5 +1,7 @@
 # SQM-1.c: workaround specification for SQPOLL + mmap race
 
+> **Status: removed, unwired.** The `fast_io::adaptive_dispatch` module (`adaptive-basis-dispatch` feature) this document describes was deleted because no production path used it. Restore it from git history if the work resumes.
+
 Tracking task: SQM-1.c (audit-only). Predecessors:
 
 - SQM-1.a / SQM-1.b - reproducer + symptom doc

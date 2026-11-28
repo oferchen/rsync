@@ -316,6 +316,10 @@ axis. Step 2 (the hardware run) gates steps 3-5.
 
 ## Addendum: Option 3 prototype behind a feature flag (SMR-3c, #2290)
 
+> **Status: removed, unwired.** The `adaptive-basis-dispatch` feature and the
+> `fast_io::adaptive_dispatch` module described below were deleted because no
+> production path used them. Restore them from git history if the work resumes.
+
 Option 3 (per-file dispatch on observed throughput) is now available
 behind the `adaptive-basis-dispatch` Cargo feature on the `fast_io`
 crate. The feature is **not** in the default set; default builds remain

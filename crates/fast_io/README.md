@@ -23,7 +23,6 @@ platforms and filesystem types (NFS, FUSE, etc.).
 - `DirSandbox` - path-traversal-safe directory operations
 - `landlock` - Landlock LSM allowlist (Linux 5.13+)
 - `kqueue` - macOS readiness-driven event loop
-- `adaptive_dispatch` - runtime I/O backend selection with throughput feedback
 - `zero_detect` - 16-byte u128 zero-run detection for sparse writes
 
 ## Dependencies (upstream)

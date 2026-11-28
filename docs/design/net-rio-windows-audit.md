@@ -1,5 +1,7 @@
 # NET-RIO.1: Windows Registered I/O (RIO) API surface audit for daemon socket I/O
 
+> **Status: removed, unwired.** The `fast_io::iocp::rio` code this document describes was deleted because no production path used it. Restore it from git history if the work resumes.
+
 Status: AUDIT (feeds NET-RIO.2 impl / NET-RIO.3 wire / NET-RIO.4 bench).
 
 Registered I/O (RIO) is a Winsock extension that registers user-mode buffer

@@ -14,11 +14,9 @@ use super::sample::{Constraint, StageSample};
 
 /// Smoothing factor for per-stage throughput averages.
 ///
-/// Reuses the α the adaptive basis dispatcher was tuned with
-/// (`fast_io::adaptive_dispatch`, α = 0.2): a fresh sample contributes 20% and
-/// history 80%, which rejects per-file jitter while still tracking a genuine
-/// stage slowdown within a handful of windows. Sharing the constant keeps the
-/// two EWMA consumers from drifting apart.
+/// A fresh sample contributes 20% and history 80% (α = 0.2), which rejects
+/// per-file jitter while still tracking a genuine stage slowdown within a
+/// handful of windows.
 pub const STAGE_ALPHA: f64 = 0.2;
 
 /// Folds telemetry samples into a smoothed bytes/second estimate per stage and

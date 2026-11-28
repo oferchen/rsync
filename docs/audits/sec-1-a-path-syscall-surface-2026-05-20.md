@@ -62,9 +62,9 @@ Columns: file:line | current call | `*at` replacement | notes.
 
 | file:line | current call | `*at` replacement | notes |
 |---|---|---|---|
-| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:110` | `fs::metadata(&entry.path)` | `fstatat(parent_fd, leaf, 0)` | per-symlink target stat (follow); inside `par_iter`, dirfd must be `Send` |
-| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:116` | `fs::read_link(&entry.path)` | `readlinkat(parent_fd, leaf, ...)` | symlink-target read |
-| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:145` | `fs::metadata(path).ok().map(...)` | `fstatat(parent_fd, leaf, 0)` | device-id helper used for `--one-file-system` |
+| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:110` | `fs::metadata(&entry.path)` | `fstatat(parent_fd, leaf, 0)` | per-symlink target stat (follow); inside `par_iter`, dirfd must be `Send` | (removed, unwired)
+| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:116` | `fs::read_link(&entry.path)` | `readlinkat(parent_fd, leaf, ...)` | symlink-target read | (removed, unwired)
+| `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:145` | `fs::metadata(path).ok().map(...)` | `fstatat(parent_fd, leaf, 0)` | device-id helper used for `--one-file-system` | (removed, unwired)
 | `crates/engine/src/local_copy/executor/directory/recursive/checksum.rs:56` | `fs::metadata(&target_path)` | `fstatat(parent_fd, leaf, 0)` | size lookup for checksum prefetch budget |
 | `crates/engine/src/local_copy/executor/directory/recursive/deletion.rs:64` | `fs::remove_dir(destination)` | `unlinkat(parent_fd, leaf, AT_REMOVEDIR)` | prune empty directory after dry-fail or empty-source recursion |
 | `crates/engine/src/local_copy/executor/directory/recursive/destination.rs:38` | `fs::symlink_metadata(destination)` | `fstatat(parent_fd, leaf, AT_SYMLINK_NOFOLLOW)` | destination state probe before recursive descent |

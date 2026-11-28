@@ -200,13 +200,6 @@ impl GovernedWorkQueue {
     pub fn into_parts(self) -> (WorkQueueSender, WorkQueueReceiver) {
         (self.sender, self.receiver)
     }
-
-    /// Splits the queue into its halves and the optional rope, so the caller can
-    /// keep driving the ceiling after wiring the halves into a pipeline.
-    #[must_use]
-    pub fn into_parts_with_rope(self) -> (WorkQueueSender, WorkQueueReceiver, Option<Rope>) {
-        (self.sender, self.receiver, self.rope)
-    }
 }
 
 /// Builds a work queue whose admission ceiling is chosen by governor `mode`.

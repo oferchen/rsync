@@ -1,5 +1,7 @@
 # SQM-2.a: scoring the three SQPOLL+mmap workaround candidates
 
+> **Status: removed, unwired.** The `fast_io::adaptive_dispatch` module (`adaptive-basis-dispatch` feature) this document describes was deleted because no production path used it. Restore it from git history if the work resumes.
+
 Tracking task: SQM-2.a (audit-only). Predecessors: SQM-1.c candidate
 enumeration; SMR-2 decision framework
 (`docs/design/mmap-vs-sqpoll-decision.md`); SMR resolution catalogue

@@ -1,5 +1,7 @@
 # SQM-2.b: implementation design for the SQPOLL + mmap mlock workaround
 
+> **Status: removed, unwired.** The `fast_io::adaptive_dispatch` module (`adaptive-basis-dispatch` feature) this document describes was deleted because no production path used it. Restore it from git history if the work resumes.
+
 Tracking task: SQM-2.b (design-only). Predecessors:
 
 - SQM-1.a / SQM-1.b - reproducer and symptom doc

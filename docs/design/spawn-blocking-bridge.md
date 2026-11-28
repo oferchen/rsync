@@ -84,7 +84,7 @@ them as anchors, not contracts.
 - `crates/engine/src/local_copy/executor/directory/support.rs:106`
   - `pending.into_par_iter().map(symlink_metadata)` for directory
   entry metadata fetch. Sort applied after collection.
-- `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:100`
+- `crates/engine/src/local_copy/executor/directory/parallel_planner.rs:100` (removed, unwired)
   - `entries.par_iter().enumerate().map(...)` to prefetch symlink
   targets and device metadata.
 

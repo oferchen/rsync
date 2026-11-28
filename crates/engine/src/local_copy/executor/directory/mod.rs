@@ -5,7 +5,6 @@ mod recursive;
 mod support;
 
 mod parallel_checksum;
-mod parallel_planner;
 
 pub(crate) use parallel_checksum::{ChecksumCache, pair_checksums_match};
 pub(crate) use recursive::capture_batch_file_entry;
