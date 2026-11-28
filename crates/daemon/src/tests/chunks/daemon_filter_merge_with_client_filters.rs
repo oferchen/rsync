@@ -174,15 +174,28 @@ fn daemon_exclude_directory_blocks_subtree() {
     drop(daemon_handle);
 }
 
-/// Daemon `include = important/` followed by `exclude = *` keeps only the
-/// explicitly-included subtree reachable.
+/// Daemon `include = important/ important/**` followed by `exclude = *` keeps
+/// only the explicitly-included subtree reachable.
 ///
-/// Verifies the daemon's include-then-exclude pattern: the leading include
-/// wins for matching paths, then the trailing `exclude = *` strips everything
+/// Verifies the daemon's include-then-exclude pattern: the leading includes
+/// win for matching paths, then the trailing `exclude = *` strips everything
 /// else.
+///
+/// Both include patterns sit on ONE `include` line. The parameter is a plain
+/// string, so a second `include =` line replaces the first instead of adding
+/// to it, and the value is split on whitespace into one rule per word. The
+/// directory rule is required: `important/**` does not match `important`
+/// itself, and only a directory EXCLUDE gets the implicit `/***` suffix, so
+/// without `important/` the trailing `*` hides the directory and nothing
+/// below it is ever scanned.
+///
+/// # Upstream Reference
+///
+/// - `loadparm.c:571-572` - `P_STRING` assigns with `string_set()`, last wins
+/// - `clientserver.c:945-948` - `include` is parsed with `FILTRULE_WORD_SPLIT`
+/// - `exclude.c:308-314` - `XFLG_DIR2WILD3` applies to dir-exclude rules only
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: include-then-exclude-all filter drops the explicitly included subtree"]
 fn daemon_include_then_exclude_all_keeps_only_included() {
     let _lock = ENV_LOCK.lock().expect("env lock");
     let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));
@@ -200,17 +213,16 @@ fn daemon_include_then_exclude_all_keeps_only_included() {
     let dest_dir = temp.path().join("dest");
     fs::create_dir(&dest_dir).expect("create dest");
 
-    // Daemon module says: include important/ subtree, exclude everything else.
-    // The trailing `*` strips noise/ and toplevel.txt; important/ survives
-    // because the include rule was matched first.
+    // Daemon module says: include important/ and its subtree, exclude
+    // everything else. The trailing `*` strips noise/ and toplevel.txt;
+    // important/ survives because the include rules are matched first.
     let config_file = temp.path().join("rsyncd.conf");
     let config_content = format!(
         "[mod]\n\
          path = {}\n\
          read only = true\n\
          use chroot = false\n\
-         include = important/\n\
-         include = important/**\n\
+         include = important/ important/**\n\
          exclude = *\n",
         source_dir.display()
     );
