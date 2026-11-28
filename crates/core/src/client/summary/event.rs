@@ -401,6 +401,13 @@ impl ClientEvent {
         }
     }
 
+    /// Records whether the sender prints this entry's name with a leading
+    /// `/`, as a push's sender does for an absolute `--relative` operand; see
+    /// [`Self::sender_name`].
+    pub(crate) const fn set_sender_name_rooted(&mut self, rooted: bool) {
+        self.sender_name_rooted = rooted;
+    }
+
     /// Returns the full source-side path for the `%f` placeholder, when a remote
     /// push sender supplied one. `None` on a pull or local copy.
     #[must_use]

@@ -410,6 +410,10 @@ pub struct ItemizeRow<'a> {
     pub itemize: &'a str,
     /// Transfer-relative path of the entry.
     pub name: &'a std::path::Path,
+    /// Whether the sender prints `name` with a leading `/`: an absolute
+    /// `--relative` name, which only the receiver strips (upstream:
+    /// flist.c:3070, flist.c:3316-3319). Always `false` on a receiver's row.
+    pub name_rooted: bool,
     /// Full source-side path of the entry (upstream `F_PATHNAME` joined with the
     /// file name), set only on a push where the local side is the sender. Renders
     /// the `%f` placeholder; `None` on a pull, where `%f` falls back to `name`.
@@ -510,6 +514,7 @@ impl OwnedItemizeRow {
             line: &self.line,
             itemize: &self.itemize,
             name: &self.name,
+            name_rooted: false,
             source_prefix: self.source_prefix.as_deref(),
             size: self.size,
             mtime: self.mtime,

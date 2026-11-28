@@ -206,6 +206,15 @@ impl ReceiverContext {
                 initial_segment_parent_dir_ndx(&self.file_list[seg_start..], self.dir_flist.used());
         }
 
+        // upstream: flist.c:3662-3674 - the strip_root pass that ends
+        // flist_sort_and_clean(flist, relative_paths). The list is sorted, so
+        // a `--relative` name gives up its leading slash.
+        if self.config.flags.relative {
+            for entry in self.file_list.whole_mut() {
+                entry.set_rooted(false);
+            }
+        }
+
         // upstream: flist.c:3339 - dump the received flist at
         // DEBUG_GTE(FLIST, 3), after flist_sort_and_clean(). uid only shows
         // for a root receiver (flist.c:3744 `(am_root || am_sender)`).

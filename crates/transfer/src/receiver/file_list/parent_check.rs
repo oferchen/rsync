@@ -89,9 +89,21 @@ impl ReceiverContext {
             view.sort_by(|a, b| sort_order(a, b, pre29));
             view
         });
+        // upstream: flist.c:3319, flist.c:3662-3674 - a `--relative` list is
+        // sorted with its leading slashes in place and searched after they are
+        // stripped. A list that mixes absolute and relative operands is then
+        // out of order for the search, so a miss there is settled by a scan.
+        let relative = self.config.flags.relative;
         let find = |name: &Path| match &sorted_view {
             Some(view) => flist_find_name(view, name, pre29),
-            None => flist_find_name(list, name, pre29),
+            None => {
+                let found = flist_find_name(list, name, pre29);
+                if found.is_none() && relative {
+                    find_unsorted(list, name)
+                } else {
+                    found
+                }
+            }
         };
         let delete_missing_args = self.config.file_selection.delete_missing_args;
         let mut daemon_filters = self.daemon_filter_gate(dest_dir);
@@ -276,6 +288,21 @@ fn is_below(entry: &FileEntry, dir: &FileEntry, implied_dirs_missing: bool) -> b
 /// of its own: it is never missing on a dry run that reaches this walk.
 fn depth(name: &[u8]) -> usize {
     name.iter().filter(|&&b| b == b'/').count() + 1
+}
+
+/// Finds the entry named `name` without relying on the list's order, looking
+/// for a non-directory first and then a directory as `flist_find_name` does.
+fn find_unsorted<'a>(list: &'a [FileEntry], name: &Path) -> Option<&'a FileEntry> {
+    let mut directory = None;
+    for entry in list {
+        if entry.is_active() && entry.path().as_path() == name {
+            if !entry.is_dir() {
+                return Some(entry);
+            }
+            directory = directory.or(Some(entry));
+        }
+    }
+    directory
 }
 
 /// The order the receiver sorts its list in (flist.c:3814 `f_name_cmp`).

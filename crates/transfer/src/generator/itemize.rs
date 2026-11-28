@@ -37,6 +37,7 @@ pub(crate) fn build_itemize_row<'a>(
         line,
         itemize,
         name: entry.path().as_path(),
+        name_rooted: entry.is_rooted(),
         source_prefix,
         size: entry.size(),
         mtime: entry.mtime(),
@@ -178,7 +179,12 @@ pub(crate) fn format_name_line(
 
     let mut buf = String::with_capacity(40);
 
-    // upstream: log.c:750-759 - %n expansion
+    // upstream: log.c:750-759 - %n expansion. f_name() on a sender returns
+    // an absolute `--relative` name with its leading slash, which only the
+    // receiver strips (flist.c:3070, flist.c:3316-3319).
+    if entry.is_rooted() {
+        buf.push('/');
+    }
     let path = entry.path();
     let _ = write!(buf, "{}", path.display());
 

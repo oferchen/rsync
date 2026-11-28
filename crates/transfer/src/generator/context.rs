@@ -110,6 +110,10 @@ pub struct GeneratorContext {
     /// - `flist.c:1908-1909` - `file->dirname = lastdir` aliases that one
     ///   string from every entry in the directory.
     last_dirname: Option<Arc<Path>>,
+    /// Whether the operand being walked is an absolute `--relative` one, whose
+    /// names are sent with their leading `/` (upstream: flist.c:2887-2888).
+    /// Stamped onto every entry pushed while it is set.
+    pub(crate) rooted_names: bool,
     /// Per-directory scoped filter chain for file list building and deletion.
     ///
     /// Combines global filter rules (from command-line or wire) with per-directory
@@ -413,6 +417,7 @@ impl GeneratorContext {
             send_positions: Vec::new(),
             last_source_base: None,
             last_dirname: None,
+            rooted_names: false,
             filter_chain: FilterChain::empty(),
             negotiated_algorithms: handshake.negotiated_algorithms,
             compat_flags: handshake.compat_flags,
@@ -927,6 +932,9 @@ impl GeneratorContext {
         );
         let base = self.intern_source_base(&full_path, entry.path());
         self.intern_dirname(&mut entry);
+        if self.rooted_names {
+            entry.set_rooted(true);
+        }
         self.file_list.push(entry);
         self.source_bases.push(base);
     }

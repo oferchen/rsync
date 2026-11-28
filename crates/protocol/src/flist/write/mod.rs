@@ -159,6 +159,9 @@ pub struct FileListWriter {
     /// Checksum seed for xattr abbreviated value digests.
     /// upstream: xattrs.c - `sum_init(xattr_sum_nni, checksum_seed)`
     checksum_seed: i32,
+    /// Buffer a rooted name is assembled in (see [`FileEntry::is_rooted`]),
+    /// reused across entries so sending the leading `/` allocates nothing.
+    rooted_name: Vec<u8>,
 }
 
 impl FileListWriter {
@@ -186,6 +189,7 @@ impl FileListWriter {
             id_sightings: IdSightings::default(),
             xattr_cache: XattrCache::new(),
             checksum_seed: 0,
+            rooted_name: Vec::new(),
         }
     }
 
@@ -214,6 +218,7 @@ impl FileListWriter {
             id_sightings: IdSightings::default(),
             xattr_cache: XattrCache::new(),
             checksum_seed: 0,
+            rooted_name: Vec::new(),
         }
     }
 
@@ -537,7 +542,20 @@ impl FileListWriter {
     ///
     /// See `flist.c:send_file_entry()` lines 470-750 for the complete wire encoding.
     pub fn write_entry<W: Write>(&mut self, writer: &mut W, entry: &FileEntry) -> io::Result<()> {
-        let raw_name = entry.name_bytes();
+        // upstream: flist.c:2887-2888 - an absolute `--relative` operand's
+        // names are sent with their leading slash (`fn = fbuf`), and
+        // flist.c:3070 never strips it on the sender. The entry stores the
+        // name without it, so it is put back here, ahead of the iconv and
+        // prefix-compression steps that work on the sent bytes.
+        let raw_name = if entry.is_rooted() {
+            let mut rooted = std::mem::take(&mut self.rooted_name);
+            rooted.clear();
+            rooted.push(b'/');
+            rooted.extend_from_slice(&entry.name_bytes());
+            std::borrow::Cow::Owned(rooted)
+        } else {
+            entry.name_bytes()
+        };
         // upstream: flist.c send_file_entry() iconv_buf(ic_send, ...) - when
         // --iconv is in effect, the filename is transcoded from local to
         // remote charset before any prefix-compression bookkeeping or wire
@@ -632,6 +650,13 @@ impl FileListWriter {
 
         self.update_stats(entry);
         self.pending_owner_names = (None, None);
+
+        drop(name);
+        if entry.is_rooted()
+            && let std::borrow::Cow::Owned(buffer) = raw_name
+        {
+            self.rooted_name = buffer;
+        }
 
         Ok(())
     }

@@ -51,26 +51,29 @@ impl crate::server::ItemizeCallback for ItemizeEventSink {
 
     fn on_itemize_row(&mut self, row: &crate::server::ItemizeRow<'_>) {
         if self.collect {
-            self.events
-                .push(ClientEvent::from_remote_itemize(RemoteItemizeFields {
-                    relative_path: row.name.to_path_buf(),
-                    source_prefix: row.source_prefix.map(std::path::Path::to_path_buf),
-                    itemize: row.itemize.to_owned(),
-                    mode: row.mode,
-                    size: row.size,
-                    mtime: row.mtime,
-                    mtime_nsec: row.mtime_nsec,
-                    uid: row.uid,
-                    gid: row.gid,
-                    is_dir: row.is_dir,
-                    is_symlink: row.is_symlink,
-                    symlink_target: row.symlink_target.map(std::path::Path::to_path_buf),
-                    hardlink_leader: row.hardlink_leader.map(std::path::Path::to_path_buf),
-                    is_new: row.is_new,
-                    is_deletion: row.is_deletion,
-                    bytes_transferred: row.bytes_transferred,
-                    bytes_checksummed: row.bytes_checksummed,
-                }));
+            let mut event = ClientEvent::from_remote_itemize(RemoteItemizeFields {
+                relative_path: row.name.to_path_buf(),
+                source_prefix: row.source_prefix.map(std::path::Path::to_path_buf),
+                itemize: row.itemize.to_owned(),
+                mode: row.mode,
+                size: row.size,
+                mtime: row.mtime,
+                mtime_nsec: row.mtime_nsec,
+                uid: row.uid,
+                gid: row.gid,
+                is_dir: row.is_dir,
+                is_symlink: row.is_symlink,
+                symlink_target: row.symlink_target.map(std::path::Path::to_path_buf),
+                hardlink_leader: row.hardlink_leader.map(std::path::Path::to_path_buf),
+                is_new: row.is_new,
+                is_deletion: row.is_deletion,
+                bytes_transferred: row.bytes_transferred,
+                bytes_checksummed: row.bytes_checksummed,
+            });
+            // upstream: flist.c:3070 - a push's sender keeps the leading slash of
+            // an absolute `--relative` name in every row it prints.
+            event.set_sender_name_rooted(row.name_rooted);
+            self.events.push(event);
         } else {
             Self::write_line(row.line);
         }

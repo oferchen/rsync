@@ -46,6 +46,16 @@ pub(super) const PRESENT_HLINK_FIRST: u8 = 1 << 5;
 /// internal to the sender's file-list build - it is never encoded on the wire
 /// (the wire encoder reads only `top_dir()`/`content_dir()`).
 pub(super) const PRESENT_DUPLICATE: u8 = 1 << 6;
+/// Presence bit: the entry's name is sent with a leading `/`.
+///
+/// Under `--relative` upstream's sender sends an absolute operand's names with
+/// their leading slash (upstream: flist.c:2887-2888 `fn = fbuf`) and sorts them
+/// that way (flist.c:3070). The receiver sorts the names as they arrived and
+/// only then strips the slash (flist.c:3316-3319, flist.c:3662-3674). `name`
+/// always holds the stripped form, so no path is ever built from a rooted
+/// name; this bit stands for the slash wherever upstream still has it: in the
+/// name bytes on the wire, in the sort order and in the names a sender prints.
+pub(super) const PRESENT_ROOTED: u8 = 1 << 7;
 
 /// A single entry in the rsync file list.
 ///
@@ -134,7 +144,7 @@ pub struct FileEntry {
     /// that survive past decoding - the rest are transient delta-encoding
     /// state recomputed during send.
     /// Bit 6: internal sender-only `PRESENT_DUPLICATE` (never wire-encoded).
-    /// Bit 7: reserved.
+    /// Bit 7: `PRESENT_ROOTED`, the leading `/` of a `--relative` name.
     pub(super) present: u8,
 }
 

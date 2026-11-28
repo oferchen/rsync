@@ -36,6 +36,8 @@ use super::FileEntry;
 struct SortKey {
     index: u32,
     is_dir: bool,
+    /// Whether the name is sent with a leading '/' ([`FileEntry::is_rooted`]).
+    rooted: bool,
     /// Precomputed position of last '/' in name bytes, or `u32::MAX` if none.
     last_slash: u32,
 }
@@ -47,6 +49,7 @@ impl SortKey {
         Self {
             index: index as u32,
             is_dir: entry.is_dir(),
+            rooted: entry.is_rooted(),
             last_slash,
         }
     }
@@ -56,6 +59,7 @@ impl SortKey {
         Self {
             index: 0,
             is_dir,
+            rooted: false,
             last_slash: memrchr(b'/', bytes).map_or(u32::MAX, |p| p as u32),
         }
     }
@@ -110,9 +114,12 @@ pub(super) fn compare_entry_with_name(
 ) -> Ordering {
     let bytes = entry.name_bytes();
     if protocol_pre29 {
-        return compare_with_keys_pre29(&bytes, name);
+        return compare_names_pre29(&bytes, entry.is_rooted(), name, false);
     }
-    let key_a = SortKey::for_name(&bytes, entry.is_dir());
+    let key_a = SortKey {
+        rooted: entry.is_rooted(),
+        ..SortKey::for_name(&bytes, entry.is_dir())
+    };
     compare_with_keys(&bytes, &key_a, name, &SortKey::for_name(name, name_is_dir))
 }
 
@@ -126,7 +133,54 @@ pub(super) fn compare_entry_with_name(
 /// below protocol 29, to search it as upstream searches `flist->sorted`.
 #[must_use]
 pub fn compare_file_entries_pre29(a: &FileEntry, b: &FileEntry) -> Ordering {
-    compare_with_keys_pre29(&a.name_bytes(), &b.name_bytes())
+    compare_names_pre29(
+        &a.name_bytes(),
+        a.is_rooted(),
+        &b.name_bytes(),
+        b.is_rooted(),
+    )
+}
+
+/// Protocol < 29 comparison of two names of which either may be rooted.
+///
+/// A rooted name is compared as the bytes it was sent as, leading '/'
+/// included. Two rooted names share the slash, so their order is that of the
+/// rest.
+///
+/// upstream: flist.c:3861-3864 - the dirname of a rooted top-level name is
+/// empty, and `f_name_cmp()` supplies the '/' that follows it.
+fn compare_names_pre29(a: &[u8], rooted_a: bool, b: &[u8], rooted_b: bool) -> Ordering {
+    match (rooted_a, rooted_b) {
+        (true, false) => compare_rooted_with_unrooted_pre29(a, b),
+        (false, true) => compare_rooted_with_unrooted_pre29(b, a).reverse(),
+        _ => compare_with_keys_pre29(a, b),
+    }
+}
+
+/// Plain byte order of the rooted name `/` + `rooted` against `other`.
+fn compare_rooted_with_unrooted_pre29(rooted: &[u8], other: &[u8]) -> Ordering {
+    match other.split_first() {
+        Some((first, rest)) => b'/'.cmp(first).then_with(|| rooted.cmp(rest)),
+        None => Ordering::Greater,
+    }
+}
+
+/// Protocol 29+ order of a rooted name - one sent with a leading '/' - against
+/// the unrooted `other`. Returns where the rooted name sorts.
+///
+/// The receiver strips the slash only after its sort (upstream:
+/// flist.c:3662-3674), so both sides order the two names with it in place.
+fn compare_rooted_with_unrooted(other: &[u8], other_key: &SortKey) -> Ordering {
+    // upstream: flist.c:3828-3840, flist.c:3855-3856 - a rooted name has a
+    // dirname, which makes it a t_PATH. The "." root and a top-level
+    // non-directory are t_ITEMs, and an item sorts ahead of a path.
+    let other_is_path = other_key.is_dir || other_key.last_slash != u32::MAX;
+    if other == b"." || !other_is_path {
+        return Ordering::Greater;
+    }
+    // upstream: flist.c:3861-3864, flist.c:3922 - the rooted name's first
+    // byte is its '/', compared with the first byte of the other path.
+    b'/'.cmp(other.first().unwrap_or(&0))
 }
 
 /// Protocol < 29 comparison: plain byte-for-byte comparison without
@@ -156,6 +210,14 @@ fn compare_with_keys_pre29(bytes_a: &[u8], bytes_b: &[u8]) -> Ordering {
 /// Separated from `compare_file_entries` so the sort loop can pass cached
 /// `SortKey` values without recomputing `memrchr` and `is_dir` per call.
 fn compare_with_keys(bytes_a: &[u8], key_a: &SortKey, bytes_b: &[u8], key_b: &SortKey) -> Ordering {
+    // Two rooted names share their leading '/', so they fall through and
+    // sort as the rest of their bytes does.
+    match (key_a.rooted, key_b.rooted) {
+        (true, false) => return compare_rooted_with_unrooted(bytes_b, key_b),
+        (false, true) => return compare_rooted_with_unrooted(bytes_a, key_a).reverse(),
+        _ => {}
+    }
+
     // "." always comes first
     match (bytes_a == b".", bytes_b == b".") {
         (true, true) => return Ordering::Equal,
@@ -263,7 +325,7 @@ pub fn sort_file_list(file_list: &mut [FileEntry], use_qsort: bool, protocol_pre
         let cmp = |a: &SortKey, b: &SortKey| {
             let bytes_a = file_list[a.index as usize].name_bytes();
             let bytes_b = file_list[b.index as usize].name_bytes();
-            compare_with_keys_pre29(&bytes_a, &bytes_b)
+            compare_names_pre29(&bytes_a, a.rooted, &bytes_b, b.rooted)
         };
         if use_qsort {
             keys.sort_unstable_by(cmp);
@@ -396,6 +458,11 @@ fn find_regfile_dup(file_list: &[FileEntry], dir_idx: usize) -> Option<usize> {
         if !file_list[k].is_active() {
             continue;
         }
+        // A name of the other rootedness is a different name, and it lies
+        // outside the zone.
+        if file_list[k].is_rooted() != file_list[dir_idx].is_rooted() {
+            break;
+        }
         let name = file_list[k].name_bytes();
         let name = name.as_ref();
         if name == dir_name {
@@ -499,7 +566,9 @@ pub fn flist_clean(
         // the previous kept entry, or (for a directory) an earlier same-named
         // non-dir found via flist_find(). Names compare as raw bytes
         // (`f_name_cmp()`), so distinct non-UTF-8 names never collide.
-        let dup = if file_list[i].name_bytes() == file_list[prev].name_bytes() {
+        let dup = if file_list[i].is_rooted() == file_list[prev].is_rooted()
+            && file_list[i].name_bytes() == file_list[prev].name_bytes()
+        {
             Some(prev)
         } else if file_list[i].is_dir() {
             find_regfile_dup(&file_list, i)
@@ -1190,6 +1259,145 @@ mod tests {
                 "b.txt",
                 "z"
             ]
+        );
+    }
+
+    /// An entry whose name is sent with a leading slash.
+    fn rooted(mut entry: FileEntry) -> FileEntry {
+        entry.set_rooted(true);
+        entry
+    }
+
+    fn names_with_roots(list: &[FileEntry]) -> Vec<(&str, bool)> {
+        list.iter().map(|e| (e.name(), e.is_rooted())).collect()
+    }
+
+    /// WHY: both sides number the list by this order, and rsync 3.5.2 sorts a
+    /// `--relative` list before the receiver strips the leading slashes
+    /// (flist.c:3319, flist.c:3662-3674). The order below is the one a 3.5.2
+    /// receiver itemized for `rsync -aR /tmp/x/src/ abc/b zzz/c host:dst/`:
+    /// the rooted names first, because '/' sorts ahead of 'a'. Sorting the
+    /// stripped names instead puts `abc` ahead of `tmp` and shifts every NDX.
+    #[test]
+    fn rooted_names_sort_with_their_leading_slash() {
+        let mut list = vec![
+            make_dir("zzz"),
+            make_file("zzz/c"),
+            make_dir("abc"),
+            make_file("abc/b"),
+            rooted(make_dir("tmp/x/src/sub")),
+            rooted(make_file("tmp/x/src/sub/f")),
+            rooted(make_file("tmp/x/src/t")),
+            rooted(make_dir("tmp/x/src")),
+            rooted(make_dir("tmp/x")),
+            rooted(make_dir("tmp")),
+        ];
+
+        sort_file_list(&mut list, false, false);
+
+        assert_eq!(
+            names_with_roots(&list),
+            [
+                ("tmp", true),
+                ("tmp/x", true),
+                ("tmp/x/src", true),
+                ("tmp/x/src/t", true),
+                ("tmp/x/src/sub", true),
+                ("tmp/x/src/sub/f", true),
+                ("abc", false),
+                ("abc/b", false),
+                ("zzz", false),
+                ("zzz/c", false),
+            ]
+        );
+    }
+
+    /// WHY: a rooted name has a dirname, so `f_name_cmp()` makes it a t_PATH
+    /// (flist.c:3837-3840). The `.` root and a top-level non-directory are
+    /// t_ITEMs and sort ahead of it (flist.c:3855-3856), and against another
+    /// path its '/' is compared as a byte (flist.c:3861-3864), which puts a
+    /// directory whose name starts below '/' ahead of it.
+    #[test]
+    fn rooted_names_sort_after_items_and_as_a_slash_among_paths() {
+        let mut list = vec![
+            rooted(make_dir("tmp")),
+            make_dir("abc"),
+            make_dir("-d"),
+            make_file("top"),
+            make_dir("."),
+        ];
+
+        sort_file_list(&mut list, false, false);
+
+        assert_eq!(
+            names_with_roots(&list),
+            [
+                (".", false),
+                ("top", false),
+                ("-d", false),
+                ("tmp", true),
+                ("abc", false),
+            ]
+        );
+    }
+
+    /// WHY: the `/.` a sender lists for `-R /` leads the rooted names, as `.`
+    /// leads the unrooted ones (flist.c:3831-3834), but it is still a t_PATH
+    /// against an unrooted name.
+    #[test]
+    fn rooted_dot_leads_only_the_rooted_names() {
+        let mut list = vec![
+            rooted(make_file("vmlinuz")),
+            rooted(make_dir("etc")),
+            rooted(make_dir(".")),
+            make_file("top"),
+        ];
+
+        sort_file_list(&mut list, false, false);
+
+        assert_eq!(
+            names_with_roots(&list),
+            [
+                ("top", false),
+                (".", true),
+                ("vmlinuz", true),
+                ("etc", true),
+            ]
+        );
+    }
+
+    /// WHY: below protocol 29 every name is a plain byte string, so a rooted
+    /// name sorts as the bytes it was sent as, '/' included.
+    #[test]
+    fn pre29_rooted_names_sort_as_their_sent_bytes() {
+        let mut list = vec![
+            make_dir("b"),
+            rooted(make_dir("tmp")),
+            make_dir("."),
+            make_dir("-d"),
+        ];
+
+        sort_file_list(&mut list, false, true);
+
+        assert_eq!(
+            names_with_roots(&list),
+            [("-d", false), (".", false), ("tmp", true), ("b", false)]
+        );
+    }
+
+    /// WHY: `/tmp` and `tmp` are two names until the receiver strips the
+    /// first, so the clean pass must not tombstone either as a duplicate.
+    #[test]
+    fn flist_clean_keeps_a_rooted_and_an_unrooted_twin() {
+        let mut list = vec![make_dir("tmp"), rooted(make_dir("tmp"))];
+        sort_file_list(&mut list, false, false);
+
+        let (cleaned, _stats) = flist_clean(list, false, false);
+
+        assert_eq!(
+            names_with_roots(&cleaned),
+            [("tmp", true), ("tmp", false)],
+            "both entries stay active"
         );
     }
 }
