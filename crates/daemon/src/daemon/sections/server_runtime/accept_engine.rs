@@ -55,20 +55,22 @@ enum AcceptOutcome {
     Idle,
 }
 
-/// Signal-check cadence for the portable engines' readiness wait, in
-/// milliseconds.
+/// Signal-check cadence for the portable engines' readiness wait.
 ///
 /// Bounds the `poll(2)` park so shutdown/reload/graceful-exit flags are
 /// re-inspected every 50ms.
-const READINESS_WAIT_MILLIS: u16 = 50;
+const READINESS_WAIT: Duration = Duration::from_millis(50);
 
-/// Parks until at least one listener has a pending connection or
-/// `timeout_millis` elapses, reporting which listeners became readable.
+/// Parks until at least one listener has a pending connection or `timeout`
+/// elapses (`None` waits without a bound), recording which listeners became
+/// readable in `ready`.
 ///
-/// Returns the indices of the ready listeners, or an empty vector on timeout or
-/// `EINTR` (the caller re-checks signal flags and parks again). Parking on
-/// readiness rather than spinning on a non-blocking `accept` means `accept` is
-/// invoked roughly once per connection instead of once per wakeup.
+/// `ready` is left empty on timeout or `EINTR` (the caller re-checks signal
+/// flags and parks again). A listener reporting an error or hang-up counts as
+/// ready: `accept(2)` reports the error itself, and the transient-failure arm
+/// logs it. Parking on readiness rather than spinning on a non-blocking
+/// `accept` means `accept` is invoked roughly once per connection instead of
+/// once per wakeup.
 ///
 /// One `poll(2)` covers every listener, so an N-family daemon parks in a single
 /// kernel wait rather than one wait per family. That is what lets the accept
@@ -83,34 +85,19 @@ const READINESS_WAIT_MILLIS: u16 = 50;
 fn poll_ready(
     listeners: &[(TcpListener, SocketAddr)],
     relay: Option<std::os::fd::BorrowedFd<'_>>,
-    timeout: nix::poll::PollTimeout,
-) -> io::Result<Vec<usize>> {
-    use nix::poll::{PollFd, PollFlags, poll};
+    timeout: Option<Duration>,
+    ready: &mut Vec<usize>,
+) -> io::Result<()> {
     use std::os::fd::AsFd;
 
-    let mut fds: Vec<PollFd<'_>> = listeners
-        .iter()
-        .map(|(listener, _)| PollFd::new(listener.as_fd(), PollFlags::POLLIN))
-        .chain(relay.map(|fd| PollFd::new(fd, PollFlags::POLLIN)))
-        .collect();
-    match poll(&mut fds, timeout) {
-        Ok(0) => Ok(Vec::new()),
-        Ok(_) => Ok(fds
+    fast_io::readiness::poll_readable(
+        listeners
             .iter()
-            .enumerate()
-            .filter(|(_, fd)| {
-                // POLLERR/POLLHUP also warrant an accept attempt: the error is
-                // reported by accept(2) itself, which the transient-failure arm
-                // then logs. Ignoring them would spin on a permanently ready fd.
-                fd.revents().is_some_and(|events| {
-                    events.intersects(PollFlags::POLLIN | PollFlags::POLLERR | PollFlags::POLLHUP)
-                })
-            })
-            .map(|(index, _)| index)
-            .collect()),
-        Err(nix::errno::Errno::EINTR) => Ok(Vec::new()),
-        Err(errno) => Err(io::Error::from(errno)),
-    }
+            .map(|(listener, _)| listener.as_fd())
+            .chain(relay),
+        timeout,
+        ready,
+    )
 }
 
 /// Portable fallback for targets without `poll(2)`: sleep the signal-check
@@ -121,10 +108,15 @@ fn poll_ready(
 #[cfg(not(unix))]
 fn poll_ready(
     listeners: &[(TcpListener, SocketAddr)],
-    timeout_millis: u16,
-) -> io::Result<Vec<usize>> {
-    thread::sleep(Duration::from_millis(u64::from(timeout_millis)));
-    Ok((0..listeners.len()).collect())
+    timeout: Option<Duration>,
+    ready: &mut Vec<usize>,
+) -> io::Result<()> {
+    if let Some(timeout) = timeout {
+        thread::sleep(timeout);
+    }
+    ready.clear();
+    ready.extend(0..listeners.len());
+    Ok(())
 }
 
 /// Accept engine for any number of bound listeners: one `poll(2)` over every
@@ -174,6 +166,9 @@ struct PollAcceptEngine {
     /// Index to begin the next ready-listener scan at, rotated after each
     /// accept so no family can monopolise the loop.
     next_start: usize,
+    /// Ready-listener indices from the last wait, kept so the accept loop
+    /// does not allocate a result per wait.
+    ready: Vec<usize>,
     log_sink: Option<SharedLogSink>,
     /// The QUIC front process, whose channel is polled alongside the
     /// listeners as one more source of connections. `None` when QUIC is not
@@ -201,6 +196,7 @@ impl PollAcceptEngine {
         Ok(Self {
             listeners: paired,
             next_start: 0,
+            ready: Vec::new(),
             log_sink,
             #[cfg(all(unix, feature = "quic"))]
             quic_front: None,
@@ -251,6 +247,24 @@ impl PollAcceptEngine {
         }
     }
 
+    /// Picks the ready source to serve, scanning from one past the source
+    /// served last so a continuously busy family cannot starve its sibling.
+    ///
+    /// The QUIC front channel, when present, takes the slot after the last
+    /// listener and joins the same rotation. Returns `None` when nothing in
+    /// `ready` is a current source.
+    fn next_ready(&mut self, ready: &[usize]) -> Option<usize> {
+        #[cfg(unix)]
+        let count = self.listeners.len() + usize::from(self.relay_fd().is_some());
+        #[cfg(not(unix))]
+        let count = self.listeners.len();
+        let index = (0..count)
+            .map(|offset| (self.next_start + offset) % count)
+            .find(|index| ready.contains(index))?;
+        self.next_start = (index + 1) % count;
+        Some(index)
+    }
+
     /// Takes one connection from the listener at `index`, mapping every
     /// `accept(2)` failure to [`AcceptOutcome::Idle`] so the loop re-checks
     /// signal flags and retries.
@@ -285,16 +299,23 @@ impl PollAcceptEngine {
 
 impl AcceptEngine for PollAcceptEngine {
     fn poll(&mut self) -> Result<AcceptOutcome, DaemonError> {
+        let mut ready = std::mem::take(&mut self.ready);
         #[cfg(unix)]
-        let ready = poll_ready(
+        let polled = poll_ready(
             &self.listeners,
             self.relay_fd(),
-            nix::poll::PollTimeout::from(READINESS_WAIT_MILLIS),
+            Some(READINESS_WAIT),
+            &mut ready,
         );
         #[cfg(not(unix))]
-        let ready = poll_ready(&self.listeners, READINESS_WAIT_MILLIS);
-        let ready = match ready {
-            Ok(ready) => ready,
+        let polled = poll_ready(&self.listeners, Some(READINESS_WAIT), &mut ready);
+        let next = polled.map(|()| self.next_ready(&ready));
+        self.ready = ready;
+        let index = match next {
+            Ok(Some(index)) => index,
+            // Timeout or EINTR: the wait itself parked, so the caller adds no
+            // sleep of its own before re-checking signal flags.
+            Ok(None) => return Ok(AcceptOutcome::Idle),
             Err(error) => {
                 // A poll(2) failure over valid listener fds is as transient as
                 // an accept(2) failure: log, back off so a persistent error
@@ -307,31 +328,11 @@ impl AcceptEngine for PollAcceptEngine {
                 return Ok(AcceptOutcome::Idle);
             }
         };
-        if ready.is_empty() {
-            // Timeout or EINTR: the wait itself parked, so the caller adds no
-            // sleep of its own before re-checking signal flags.
-            return Ok(AcceptOutcome::Idle);
+        #[cfg(all(unix, feature = "quic"))]
+        if index == self.listeners.len() {
+            return Ok(self.accept_relayed());
         }
-
-        // The QUIC front channel, when present, takes the slot after the last
-        // listener and joins the same rotation.
-        #[cfg(unix)]
-        let count = self.listeners.len() + usize::from(self.relay_fd().is_some());
-        #[cfg(not(unix))]
-        let count = self.listeners.len();
-        for offset in 0..count {
-            let index = (self.next_start + offset) % count;
-            if !ready.contains(&index) {
-                continue;
-            }
-            self.next_start = (index + 1) % count;
-            #[cfg(all(unix, feature = "quic"))]
-            if index == self.listeners.len() {
-                return Ok(self.accept_relayed());
-            }
-            return Ok(self.accept_from(index));
-        }
-        Ok(AcceptOutcome::Idle)
+        Ok(self.accept_from(index))
     }
 
     fn shutdown(&mut self) {}

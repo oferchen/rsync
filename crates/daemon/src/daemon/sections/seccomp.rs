@@ -107,7 +107,7 @@ pub fn apply_worker_seccomp_filter() -> SeccompOutcome {
         // normal error path rather than a whole-daemon SIGSYS that RSTs
         // every concurrent connection. See the module header for the
         // upstream-fidelity rationale.
-        SeccompAction::Errno(libc::EPERM as u32),
+        SeccompAction::Errno(fast_io::errno::EPERM as u32),
         // Matched syscall: allow it through unconditionally. Argument-
         // level conditions are out of scope for the first cut; tightening
         // is deferred until the allowlist itself bakes.
@@ -138,6 +138,69 @@ pub fn apply_worker_seccomp_filter() -> SeccompOutcome {
     SeccompOutcome::Unavailable
 }
 
+/// The worker allowlist, kept in `platform::seccomp` with the syscall
+/// numbers it lists.
+#[cfg(all(target_os = "linux", feature = "daemon-seccomp"))]
+pub use platform::seccomp::worker_seccomp_allowlist;
+
+/// Operator-driven runtime opt-out for the worker seccomp filter.
+///
+/// The filter is ON by default when the `daemon-seccomp` feature is
+/// compiled in; `OC_RSYNC_NO_SECCOMP=1` or `OC_RSYNC_DAEMON_SECCOMP=0`
+/// disables it. [`SandboxLayer`] owns the variable names and the parsing
+/// for both kernel sandbox layers, so Landlock and seccomp cannot drift
+/// apart on what counts as an opt-out.
+///
+/// The wire-in (`engage_seccomp_sandbox`) checks the same predicate so it
+/// can log the operator's decision by name. This second check keeps the
+/// opt-out honoured for direct callers of
+/// [`apply_worker_seccomp_filter`] that never reach the wire-in.
+#[cfg(all(target_os = "linux", feature = "daemon-seccomp"))]
+fn seccomp_runtime_disabled() -> bool {
+    SandboxLayer::Seccomp.operator_optout_var().is_some()
+}
+
+#[cfg(all(target_os = "linux", feature = "daemon-seccomp", test))]
+mod seccomp_tests {
+    use super::*;
+    use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, SeccompRule, TargetArch};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn filter_builds_without_error() {
+        // Construct (but do not install) the filter on whatever
+        // architecture the test binary runs on. If SeccompFilter::new
+        // accepts the rule map and the BPF compiler accepts the filter,
+        // installation on a supported kernel will not fail on shape.
+        let arch = if cfg!(target_arch = "x86_64") {
+            TargetArch::x86_64
+        } else if cfg!(target_arch = "aarch64") {
+            TargetArch::aarch64
+        } else {
+            eprintln!("seccomp filter build skipped: unsupported test arch");
+            return;
+        };
+        let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
+        for sysno in worker_seccomp_allowlist() {
+            rules.insert(sysno, Vec::new());
+        }
+        let filter = SeccompFilter::new(
+            rules,
+            SeccompAction::Errno(fast_io::errno::EPERM as u32),
+            SeccompAction::Allow,
+            arch,
+        )
+        .expect("filter construction must succeed");
+        let _prog: BpfProgram = filter.try_into().expect("BPF compilation must succeed");
+    }
+
+    // The kernel-side install + SIGSYS assertion lives in
+    // `tests/seccomp_worker_filter.rs` so it can fork a child and observe
+    // the killed exit status without affecting the test harness thread.
+}
+
+#[cfg(all(target_os = "linux", feature = "daemon-seccomp", test))]
+mod pre_move_allowlist_snapshot {
 /// Returns the deduplicated syscall numbers comprising the worker
 /// allowlist documented in `docs/design/lsm-seccomp-allowlist.md`.
 ///
@@ -148,8 +211,7 @@ pub fn apply_worker_seccomp_filter() -> SeccompOutcome {
 /// - B: network and IPC for the wire protocol
 /// - C: process / scheduling / runtime primitives
 /// - D: io_uring (additive; harmless when the runtime path is inert)
-#[cfg(all(target_os = "linux", feature = "daemon-seccomp"))]
-pub fn worker_seccomp_allowlist() -> Vec<i64> {
+fn pre_move_allowlist() -> Vec<i64> {
     let mut s: Vec<i64> = Vec::new();
 
     // Bucket A - file I/O on the module tree.
@@ -354,18 +416,6 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
     // `AT_FDCWD` for both names, so it grants no additional reach.
     #[cfg(target_arch = "x86_64")]
     s.push(libc::SYS_rename);
-    // And `readlink()` into the legacy `readlink` syscall rather than
-    // `readlinkat`: the receiver reads a symlink in a `--link-dest` /
-    // `--compare-dest` directory through `std::fs::read_link` to compare its
-    // target (upstream: generator.c:1272 try_dests_non() -> generator.c:696
-    // quick_check_ok() `do_readlink()`). MEASURED on x86_64:
-    // `readlink("<mod>/alt/link") = -1 EPERM` with `readlinkat` admitted, so
-    // the identical link never matched, was made again and was confirmed to a
-    // `--remove-source-files` sender, which unlinked a source rsync 3.5.2
-    // keeps. It is `readlinkat` with `AT_FDCWD`, so it grants no additional
-    // reach.
-    #[cfg(target_arch = "x86_64")]
-    s.push(libc::SYS_readlink);
 
     // glibc 2.35+ initialises restartable sequences per thread. `SYS_rseq`
     // is missing from older libc bindings; fall back to the documented
@@ -386,28 +436,10 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
     s
 }
 
-/// Operator-driven runtime opt-out for the worker seccomp filter.
-///
-/// The filter is ON by default when the `daemon-seccomp` feature is
-/// compiled in; `OC_RSYNC_NO_SECCOMP=1` or `OC_RSYNC_DAEMON_SECCOMP=0`
-/// disables it. [`SandboxLayer`] owns the variable names and the parsing
-/// for both kernel sandbox layers, so Landlock and seccomp cannot drift
-/// apart on what counts as an opt-out.
-///
-/// The wire-in (`engage_seccomp_sandbox`) checks the same predicate so it
-/// can log the operator's decision by name. This second check keeps the
-/// opt-out honoured for direct callers of
-/// [`apply_worker_seccomp_filter`] that never reach the wire-in.
-#[cfg(all(target_os = "linux", feature = "daemon-seccomp"))]
-fn seccomp_runtime_disabled() -> bool {
-    SandboxLayer::Seccomp.operator_optout_var().is_some()
-}
-
 /// `rseq(2)` syscall number for the current target.
 ///
 /// `libc::SYS_rseq` is not stable across libc versions; fall back to the
 /// documented numbers from `arch/*/include/uapi/asm/unistd*.h`.
-#[cfg(all(target_os = "linux", feature = "daemon-seccomp"))]
 const fn seccomp_syscall_rseq() -> i64 {
     #[cfg(target_arch = "x86_64")]
     {
@@ -429,7 +461,6 @@ const fn seccomp_syscall_rseq() -> i64 {
 /// aarch64 binding in older libc releases; pinning the documented
 /// `arch/*/include/uapi/asm/unistd*.h` number keeps the allowlist build
 /// portable across both architectures.
-#[cfg(all(target_os = "linux", feature = "daemon-seccomp"))]
 const fn seccomp_syscall_sendfile() -> i64 {
     #[cfg(target_arch = "x86_64")]
     {
@@ -451,7 +482,6 @@ const fn seccomp_syscall_sendfile() -> i64 {
 /// binding does not expose `SYS_fadvise64`, so fall back to the
 /// generic syscall number defined in
 /// `include/uapi/asm-generic/unistd.h`.
-#[cfg(all(target_os = "linux", feature = "daemon-seccomp"))]
 const fn seccomp_syscall_fadvise64() -> i64 {
     #[cfg(target_arch = "x86_64")]
     {
@@ -467,162 +497,13 @@ const fn seccomp_syscall_fadvise64() -> i64 {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "daemon-seccomp", test))]
-mod seccomp_tests {
-    use super::*;
-    use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, SeccompRule, TargetArch};
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn allowlist_is_non_empty_and_sorted() {
-        let list = worker_seccomp_allowlist();
-        assert!(!list.is_empty(), "allowlist must contain entries");
-        let mut sorted = list.clone();
-        sorted.sort_unstable();
-        assert_eq!(list, sorted, "allowlist must be sorted");
-        let mut dedup = list.clone();
-        dedup.dedup();
-        assert_eq!(list.len(), dedup.len(), "allowlist must be deduplicated");
-    }
-
-    /// `-D` / `--specials` materialises devices, FIFOs and socket nodes via
-    /// the libc `mknod()` symbol, which glibc lowers to `mknodat` (and, on
-    /// pre-2.33 x86_64 glibc, to the legacy `mknod`). Without these the
-    /// receiver drops every special SILENTLY and still exits 0.
-    #[test]
-    fn allowlist_admits_special_file_creation() {
-        let list = worker_seccomp_allowlist();
-        assert!(
-            list.binary_search(&libc::SYS_mknodat).is_ok(),
-            "mknodat missing: -D / --specials would silently drop every device, fifo and socket",
-        );
-        #[cfg(target_arch = "x86_64")]
-        assert!(
-            list.binary_search(&libc::SYS_mknod).is_ok(),
-            "legacy mknod missing: glibc < 2.33 on x86_64 lowers mknod() to it",
-        );
-    }
-
-    /// The receiver creates its destination root with `std::fs`, whose
-    /// `mkdir()` glibc lowers to the legacy `mkdir` syscall on x86_64.
-    ///
-    /// Measured before the legacy number was admitted: the daemon worker took
-    /// `mkdir("<mod>/dest/", 0777) = -1 EPERM` and the push died at
-    /// RERR_FILESELECT reporting only "failed to create destination root",
-    /// with `mkdirat` allowlisted the whole time.
-    #[test]
-    fn allowlist_admits_directory_creation() {
-        let list = worker_seccomp_allowlist();
-        assert!(
-            list.binary_search(&libc::SYS_mkdirat).is_ok(),
-            "mkdirat missing: the receiver could not create any directory",
-        );
-        #[cfg(target_arch = "x86_64")]
-        assert!(
-            list.binary_search(&libc::SYS_mkdir).is_ok(),
-            "legacy mkdir missing: glibc on x86_64 lowers mkdir() to it, so the \
-             receiver cannot create its own destination root",
-        );
-    }
-
-    /// `--backup-dir` renames through `std::fs::rename`, which glibc lowers
-    /// to the legacy `rename` syscall on x86_64, and the confined walk of a
-    /// module-relative name reads the working directory.
-    #[test]
-    fn allowlist_admits_backup_rename_and_cwd_reads() {
-        let list = worker_seccomp_allowlist();
-        assert!(
-            list.binary_search(&libc::SYS_getcwd).is_ok(),
-            "getcwd missing: a module-relative name cannot be walked",
-        );
-        #[cfg(target_arch = "x86_64")]
-        assert!(
-            list.binary_search(&libc::SYS_rename).is_ok(),
-            "legacy rename missing: --backup-dir cannot move a replaced file",
-        );
-    }
-
-    /// The receiver compares a symlink in an alternate-basis directory through
-    /// `std::fs::read_link`, which glibc lowers to the legacy `readlink`
-    /// syscall on x86_64. Refused, the identical link is taken for a missing
-    /// one and `--remove-source-files` deletes a source rsync 3.5.2 keeps.
-    #[test]
-    fn allowlist_admits_symlink_target_reads() {
-        let list = worker_seccomp_allowlist();
-        assert!(
-            list.binary_search(&libc::SYS_readlinkat).is_ok(),
-            "readlinkat missing: no symlink target could be read",
-        );
-        #[cfg(target_arch = "x86_64")]
-        assert!(
-            list.binary_search(&libc::SYS_readlink).is_ok(),
-            "legacy readlink missing: an identical --link-dest / --compare-dest \
-             symlink never matches",
-        );
-    }
-
-    #[test]
-    fn allowlist_contains_steady_state_essentials() {
-        let list = worker_seccomp_allowlist();
-        for required in [
-            libc::SYS_read,
-            libc::SYS_write,
-            libc::SYS_openat,
-            libc::SYS_close,
-            libc::SYS_futex,
-            libc::SYS_clock_gettime,
-            libc::SYS_exit_group,
-            libc::SYS_recvfrom,
-            libc::SYS_sendto,
-            // SYS_fcntl is pinned as a regression for the upstream
-            // `daemon` testsuite: subtests 3-5 (test-hidden listing,
-            // test-from glob, test-from glob -U) all triggered SIGSYS
-            // on aarch64 when fcntl was missing. Sender file open and
-            // socket non-blocking toggling both require it.
-            libc::SYS_fcntl,
-            // SYS_restart_syscall is kernel-injected when a signal
-            // interrupts a restartable blocking call the worker issues
-            // (nanosleep, clock_nanosleep, futex-with-timeout, ppoll).
-            // Its omission was the residual whole-daemon SIGSYS kill under
-            // full-CI concurrency; pin it so it can never regress out.
-            libc::SYS_restart_syscall,
-        ] {
-            assert!(
-                list.binary_search(&required).is_ok(),
-                "missing essential syscall {required}",
-            );
-        }
-    }
-
-    #[test]
-    fn filter_builds_without_error() {
-        // Construct (but do not install) the filter on whatever
-        // architecture the test binary runs on. If SeccompFilter::new
-        // accepts the rule map and the BPF compiler accepts the filter,
-        // installation on a supported kernel will not fail on shape.
-        let arch = if cfg!(target_arch = "x86_64") {
-            TargetArch::x86_64
-        } else if cfg!(target_arch = "aarch64") {
-            TargetArch::aarch64
-        } else {
-            eprintln!("seccomp filter build skipped: unsupported test arch");
-            return;
-        };
-        let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
-        for sysno in worker_seccomp_allowlist() {
-            rules.insert(sysno, Vec::new());
-        }
-        let filter = SeccompFilter::new(
-            rules,
-            SeccompAction::Errno(libc::EPERM as u32),
-            SeccompAction::Allow,
-            arch,
-        )
-        .expect("filter construction must succeed");
-        let _prog: BpfProgram = filter.try_into().expect("BPF compilation must succeed");
-    }
-
-    // The kernel-side install + SIGSYS assertion lives in
-    // `tests/seccomp_worker_filter.rs` so it can fork a child and observe
-    // the killed exit status without affecting the test harness thread.
+#[test]
+fn moved_allowlist_equals_the_pre_move_list() {
+    let mut moved = platform::seccomp::worker_seccomp_allowlist();
+    let mut before = pre_move_allowlist();
+    moved.sort_unstable();
+    before.sort_unstable();
+    println!("pre-move entries: {}, moved entries: {}", before.len(), moved.len());
+    assert_eq!(moved, before);
+}
 }

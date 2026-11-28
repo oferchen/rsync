@@ -31,9 +31,9 @@ const SLOT_LEN: u64 = 4;
 /// upstream: connection.c:26 `claim_connection()` opens the lock file and calls
 /// `lock_range(fd, i*4, 4)` for each slot, returning success on the first range
 /// it locks. util1.c:712-723 `lock_range()` issues `fcntl(fd, F_SETLK, &lock)` with
-/// `l_type = F_WRLCK`. Windows takes the same ranges with `LockFileEx`
-/// (`fast_io::range_lock`), which the system likewise releases when the
-/// handle closes or the process dies.
+/// `l_type = F_WRLCK`. Every platform takes the same ranges through
+/// `fast_io::range_lock`, whose locks the system likewise releases when the
+/// file closes or the process dies.
 pub(crate) struct ConnectionLimiter {
     path: PathBuf,
 }
@@ -116,7 +116,6 @@ impl ConnectionLimiter {
     }
 }
 
-#[cfg(unix)]
 impl ConnectionLimiter {
     /// Acquires a connection slot for the named module, enforcing the limit.
     ///
@@ -131,100 +130,11 @@ impl ConnectionLimiter {
     /// first range that locks; a failed lock (`errno` unset) means capacity. A
     /// disabling (negative) limit scans nothing and refuses here, matching the
     /// `close(fd); errno = 0; return 0` fall-through at connection.c:44-48.
-    pub(crate) fn acquire(
-        self: &Arc<Self>,
-        module: &str,
-        limit: MaxConnections,
-    ) -> Result<ConnectionLockGuard, ModuleConnectionError> {
-        let _ = module;
-        let file = self.open_file().map_err(ModuleConnectionError::io)?;
-
-        for slot in 0..limit.slot_count() {
-            let lock = slot_lock(u64::from(slot) * SLOT_LEN);
-            loop {
-                match nix::fcntl::fcntl(&file, setlk_arg(&lock)) {
-                    Ok(_) => return Ok(ConnectionLockGuard { _file: file }),
-                    // The range is held by another connection or process; try the
-                    // next slot. upstream: util1.c:722 - `fcntl` returns non-zero
-                    // with EACCES/EAGAIN when the lock is contended.
-                    Err(nix::errno::Errno::EACCES | nix::errno::Errno::EAGAIN) => break,
-                    // A signal interrupted the lock request before it resolved;
-                    // retry the same slot rather than treating it as an error or
-                    // as spurious capacity.
-                    Err(nix::errno::Errno::EINTR) => continue,
-                    Err(err) => {
-                        return Err(ModuleConnectionError::io(io::Error::from_raw_os_error(
-                            err as i32,
-                        )));
-                    }
-                }
-            }
-        }
-
-        // Every slot in `[0, slot_count)` was held, so that count is exactly
-        // how many connections the lock file - the cross-process owner of the
-        // decision - observes.
-        Err(ModuleConnectionError::limit(limit))
-    }
-}
-
-/// Builds an `F_WRLCK` description for the slot beginning at `offset`.
-///
-/// upstream: util1.c:716-722 sets `l_type = F_WRLCK`, `l_whence = SEEK_SET`,
-/// `l_start = offset`, `l_len = len`.
-#[cfg(unix)]
-fn slot_lock(offset: u64) -> nix::libc::flock {
-    nix::libc::flock {
-        l_type: nix::libc::F_WRLCK as nix::libc::c_short,
-        l_whence: nix::libc::SEEK_SET as nix::libc::c_short,
-        l_start: offset as nix::libc::off_t,
-        l_len: SLOT_LEN as nix::libc::off_t,
-        l_pid: 0,
-    }
-}
-
-/// Selects the non-blocking `F_SETLK` command for the current platform.
-///
-/// Linux prefers open file description locks (`F_OFD_SETLK`) so that two
-/// connection threads in this single daemon process - which upstream would fork
-/// into separate processes - contend on distinct slots rather than sharing one
-/// process-owned lock. OFD locks conflict with traditional POSIX locks, so
-/// coordination with an upstream `rsync --daemon` sharing the file is retained.
-#[cfg(target_os = "linux")]
-fn setlk_arg(lock: &nix::libc::flock) -> nix::fcntl::FcntlArg<'_> {
-    nix::fcntl::FcntlArg::F_OFD_SETLK(lock)
-}
-
-/// Selects the non-blocking `F_SETLK` command on non-Linux unix platforms.
-///
-/// upstream: util1.c:722 uses `fcntl(fd, F_SETLK, &lock)`. Where OFD locks are
-/// unavailable the in-process slot count is enforced by the caller's atomic
-/// counter; `F_SETLK` still coordinates across separate daemon processes.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn setlk_arg(lock: &nix::libc::flock) -> nix::fcntl::FcntlArg<'_> {
-    nix::fcntl::FcntlArg::F_SETLK(lock)
-}
-
-/// RAII guard whose held file keeps the connection's slot locked.
-///
-/// Dropping the guard closes the file, which releases the range lock. The same
-/// release happens automatically if the process dies, so no explicit decrement
-/// is required and a crash cannot leak the slot.
-pub(crate) struct ConnectionLockGuard {
-    _file: File,
-}
-
-#[cfg(windows)]
-impl ConnectionLimiter {
-    /// Acquires a connection slot, enforcing the limit across processes.
     ///
-    /// Mirrors the Unix scan: the lock file is opened first for every non-zero
-    /// limit (connection.c:35), then `[0, max_connections)` is scanned for the
-    /// first 4-byte range that locks (connection.c:39-42). `LockFileEx` locks
-    /// belong to the file handle, so concurrent sessions - each a separate
-    /// process on Windows - contend exactly as upstream's forked children do,
-    /// and a killed session frees its slot. The `module` name is unused for
-    /// the same reason as on Unix: slots are keyed by lock file.
+    /// Each slot lock belongs to the open lock file, not the process, so two
+    /// connection threads contend exactly as upstream's forked children do
+    /// (see `fast_io::range_lock`), and a closed or killed session frees its
+    /// slot.
     pub(crate) fn acquire(
         self: &Arc<Self>,
         module: &str,
@@ -242,6 +152,18 @@ impl ConnectionLimiter {
             }
         }
 
+        // Every slot in `[0, slot_count)` was held, so that count is exactly
+        // how many connections the lock file - the cross-process owner of the
+        // decision - observes.
         Err(ModuleConnectionError::limit(limit))
     }
+}
+
+/// RAII guard whose held file keeps the connection's slot locked.
+///
+/// Dropping the guard closes the file, which releases the range lock. The same
+/// release happens automatically if the process dies, so no explicit decrement
+/// is required and a crash cannot leak the slot.
+pub(crate) struct ConnectionLockGuard {
+    _file: File,
 }

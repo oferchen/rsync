@@ -236,6 +236,20 @@ pub fn is_effective_root() -> bool {
     false
 }
 
+/// Sets the process's no-new-privileges bit (`prctl(PR_SET_NO_NEW_PRIVS)`).
+///
+/// The bit is one-way and inherited by every child: afterwards an `execve()`
+/// of a setuid, setgid or file-capability binary gains no privileges.
+/// Linux-only; upstream rsync has no equivalent.
+///
+/// # Errors
+///
+/// Returns the `prctl(2)` error.
+#[cfg(target_os = "linux")]
+pub fn set_no_new_privs() -> io::Result<()> {
+    nix::sys::prctl::set_no_new_privs().map_err(io::Error::from)
+}
+
 /// Returns the process's current effective uid.
 ///
 /// Non-Unix platforms have no POSIX uid and return `0`.
@@ -393,6 +407,16 @@ mod tests {
     fn chroot_rejects_nonexistent_path() {
         let result = apply_chroot(Path::new("/nonexistent_path_xyz_99999"));
         assert!(result.is_err());
+    }
+
+    /// The daemon relies on the bit actually being set, not on the call
+    /// returning: read it back from the kernel. nextest runs each test in its
+    /// own process, so the one-way bit cannot leak into other tests.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn set_no_new_privs_sets_the_kernel_bit() {
+        set_no_new_privs().expect("prctl(PR_SET_NO_NEW_PRIVS)");
+        assert!(nix::sys::prctl::get_no_new_privs().expect("prctl(PR_GET_NO_NEW_PRIVS)"));
     }
 
     #[test]
