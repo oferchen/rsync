@@ -1,32 +1,41 @@
-/// End-to-end test for `--safe-links` filtering over daemon push protocol.
+/// End-to-end test for `--safe-links` on a push to a munging daemon module.
 ///
-/// Verifies that when a client pushes files with `--safe-links` to a daemon
-/// module, symlinks whose targets escape the transfer tree are filtered out
-/// by the receiver while safe symlinks are preserved.
+/// WHY: a module with `use chroot = false` munges symlinks by default, and
+/// the receiver evaluates `--safe-links` on the munged target. Munging
+/// prepends `/rsyncd-munged/`, `unsafe_symlink()` refuses every absolute
+/// target, so the daemon skips every symlink of the push - the in-tree ones
+/// included. Creating any of them here would mean the check ran on the wire
+/// target and the daemon no longer matches rsync.
+///
+/// Measured against rsync 3.5.2 as the daemon and as the client, in all four
+/// daemon/client pairings: only the regular file arrives, and each link is
+/// reported as `ignoring unsafe symlink "safe_link" ->
+/// "/rsyncd-munged/file.txt"`.
 ///
 /// # Scenario
 ///
 /// Source (client side):
 ///   file.txt          (regular file, "hello")
-///   safe_link         -> file.txt           (within tree - preserved)
-///   subdir/inner_link -> ../file.txt        (within tree - preserved)
-///   unsafe_link       -> /etc/passwd        (absolute, outside - filtered)
-///   escape_link       -> ../../outside.txt  (relative escape - filtered)
+///   safe_link         -> file.txt
+///   subdir/inner_link -> ../file.txt
+///   unsafe_link       -> /etc/passwd
+///   escape_link       -> ../../outside.txt
 ///
 /// Destination (daemon module, initially empty):
 ///   file.txt          - present
-///   safe_link         - present (target within tree)
-///   subdir/inner_link - present (target within tree)
-///   unsafe_link       - absent  (target outside tree)
-///   escape_link       - absent  (target outside tree)
+///   subdir/           - present, empty
+///   every symlink     - absent
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:1951` - skip unsafe symlinks when `--safe-links` is set
-/// - `util1.c:1664` - `unsafe_symlink(dest, src)` classification
+/// - `clientserver.c:1074-1075` - `munge_symlinks` defaults to `!use_chroot`.
+/// - `flist.c:1525-1528` - the receiver prepends `SYMLINK_PREFIX` while
+///   decoding the file list.
+/// - `generator.c:1988` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
+///   the munged target.
+/// - `util1.c:1670` - every absolute target is unsafe.
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: safe-links push drops the safe in-tree symlink along with unsafe ones"]
 fn daemon_safe_links_filters_unsafe_symlinks_on_push() {
     use std::os::unix::fs as unix_fs;
 
@@ -107,40 +116,16 @@ fn daemon_safe_links_filters_unsafe_symlinks_on_push() {
         }
     }
 
-    let safe_link_path = dest_dir.join("safe_link");
+    for link in ["safe_link", "subdir/inner_link", "unsafe_link", "escape_link"] {
+        assert!(
+            dest_dir.join(link).symlink_metadata().is_err(),
+            "{link} must not exist: its munged target is absolute, which \
+             --safe-links refuses"
+        );
+    }
     assert!(
-        safe_link_path.symlink_metadata().is_ok(),
-        "safe_link should be present (target is within transfer tree)"
-    );
-    let safe_target = fs::read_link(&safe_link_path).expect("read safe_link target");
-    assert_eq!(
-        safe_target.to_str().unwrap(),
-        "file.txt",
-        "safe_link target should be preserved"
-    );
-
-    let inner_link_path = dest_dir.join("subdir/inner_link");
-    assert!(
-        inner_link_path.symlink_metadata().is_ok(),
-        "subdir/inner_link should be present (target resolves within transfer tree)"
-    );
-    let inner_target = fs::read_link(&inner_link_path).expect("read inner_link target");
-    assert_eq!(
-        inner_target.to_str().unwrap(),
-        "../file.txt",
-        "inner_link target should be preserved"
-    );
-
-    assert!(
-        !dest_dir.join("unsafe_link").exists()
-            && dest_dir.join("unsafe_link").symlink_metadata().is_err(),
-        "unsafe_link must not exist (absolute path outside transfer tree)"
-    );
-
-    assert!(
-        !dest_dir.join("escape_link").exists()
-            && dest_dir.join("escape_link").symlink_metadata().is_err(),
-        "escape_link must not exist (relative path escapes transfer tree)"
+        dest_dir.join("subdir").is_dir(),
+        "the directory holding a skipped symlink is still created"
     );
 
     let file_content = fs::read_to_string(dest_dir.join("file.txt")).expect("read file.txt");
