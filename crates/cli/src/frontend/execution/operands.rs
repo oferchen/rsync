@@ -16,6 +16,9 @@ use core::{
 /// The `syntax or usage error` trailer (upstream: errcode.h RERR_SYNTAX).
 pub(crate) const SYNTAX_ERROR: ExitCodeMessage = exit_template(1);
 
+/// The `protocol incompatibility` trailer (upstream: errcode.h RERR_PROTOCOL).
+pub(crate) const PROTOCOL_ERROR: ExitCodeMessage = exit_template(2);
+
 /// The `error in rsync protocol data stream` trailer (upstream: errcode.h
 /// RERR_STREAMIO).
 pub(crate) const STREAM_IO_ERROR: ExitCodeMessage = exit_template(12);

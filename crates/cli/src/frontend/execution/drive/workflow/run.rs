@@ -697,7 +697,15 @@ where
     // the protocol-gated `--stats` lines; a legacy (< 28) value is validated
     // against the wire range only when an operand is remote.
     let has_remote_operand = remainder.iter().any(|op| operand_is_remote(op));
-    let desired_protocol = resolve_desired_protocol(protocol.as_ref(), has_remote_operand, stderr)?;
+    // upstream: main.c:1480-1507 start_client() - a remote first operand makes
+    // the client the receiver; anything else leaves it the sender.
+    let client_role = if remainder.first().is_some_and(|op| operand_is_remote(op)) {
+        Role::PreForkReceiver
+    } else {
+        Role::Sender
+    };
+    let desired_protocol =
+        resolve_desired_protocol(protocol.as_ref(), has_remote_operand, client_role, stderr)?;
 
     // upstream: options.c:2225-2229 `if (do_stats) parse_output_words("stats2", ...)`
     // (or "stats3" with `-vv`). The legacy `--stats` flag maps to level 2; with
