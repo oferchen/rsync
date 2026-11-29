@@ -1699,7 +1699,8 @@ mod basis_dir_warning_tests {
             Ok(())
         }
         fn send_msg_warning(&mut self, data: &[u8]) -> io::Result<()> {
-            self.warnings.push(String::from_utf8_lossy(data).into_owned());
+            self.warnings
+                .push(String::from_utf8_lossy(data).into_owned());
             Ok(())
         }
     }

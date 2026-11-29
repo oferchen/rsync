@@ -2211,7 +2211,10 @@ mod alt_basis_check_timing_tests {
     #[test]
     fn a_dry_run_reaches_the_sibling_basis_without_the_destination() {
         let base = test_support::create_tempdir();
-        assert_eq!(basis_warnings(base.path(), "../basis", true), Vec::<String>::new());
+        assert_eq!(
+            basis_warnings(base.path(), "../basis", true),
+            Vec::<String>::new()
+        );
         assert!(!base.path().join("dst").exists());
     }
 

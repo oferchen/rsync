@@ -704,10 +704,8 @@ pub(crate) fn copy_sources(
                     // upstream: main.c:843-863 - a single entry is written from
                     // its parent, which a `--mkpath` dry run did not create.
                     let parent = destination_path.parent().unwrap_or(Path::new(""));
-                    let pending = dry_run
-                        && mkpath
-                        && !parent.as_os_str().is_empty()
-                        && !parent.is_dir();
+                    let pending =
+                        dry_run && mkpath && !parent.as_os_str().is_empty() && !parent.is_dir();
                     (parent, pending)
                 };
                 check_alt_basis_dirs(

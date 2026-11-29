@@ -76,7 +76,11 @@ pub(crate) fn check_alt_basis_dirs(
 /// is why upstream runs the check after it and why the caller must too.
 #[must_use]
 pub fn anchored_basis_dir_warning(reference: &ReferenceDirectory) -> Option<String> {
-    alt_basis_dir_warning(reference.kind, &reference.path, &absolute_basis(&reference.path))
+    alt_basis_dir_warning(
+        reference.kind,
+        &reference.path,
+        &absolute_basis(&reference.path),
+    )
 }
 
 /// Warns about ONE basis directory, given the path to stat and the spelling to
@@ -120,7 +124,10 @@ fn alt_basis_dir_warning(
     match fs::metadata(stat_path) {
         Ok(metadata) if metadata.is_dir() => None,
         Ok(_) => Some(format!("{option} arg is not a dir: {}", reported.display())),
-        Err(_) => Some(format!("{option} arg does not exist: {}", reported.display())),
+        Err(_) => Some(format!(
+            "{option} arg does not exist: {}",
+            reported.display()
+        )),
     }
 }
 

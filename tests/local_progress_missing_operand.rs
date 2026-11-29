@@ -331,7 +331,11 @@ fn progress_copies_the_rest_of_a_tree_with_an_unreadable_directory() {
         scratch.working_dir.display()
     );
     assert_eq!(
-        finished.stderr.lines().filter(|line| *line == expected).count(),
+        finished
+            .stderr
+            .lines()
+            .filter(|line| *line == expected)
+            .count(),
         1,
         "the directory is reported once, not once per pass; stderr:\n{}",
         finished.stderr

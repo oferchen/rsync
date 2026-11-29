@@ -480,10 +480,7 @@ impl GeneratorContext {
     /// upstream: log.c:789-796 - both are 0 without `ITEM_TRANSFER`; a
     /// sender's `%b` is the data written and its `%c` the data read since
     /// `remember_initial_stats()` (sender.c:645).
-    pub(crate) fn transfer_byte_counts(
-        &self,
-        iflags: &super::item_flags::ItemFlags,
-    ) -> (u64, u64) {
+    pub(crate) fn transfer_byte_counts(&self, iflags: &super::item_flags::ItemFlags) -> (u64, u64) {
         if iflags.raw() & super::item_flags::ItemFlags::ITEM_TRANSFER != 0 {
             self.daemon_log_byte_counts.get()
         } else {
