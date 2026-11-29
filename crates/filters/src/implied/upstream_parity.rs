@@ -395,36 +395,28 @@ fn meaning(body: &[u8], wild: bool) -> Meaning {
     Meaning::Literal(literal)
 }
 
-/// The rule set as (meaning, directory-only) pairs. A directory-only rule is
-/// dropped when a plain rule with the same meaning exists, since the plain one
-/// already accepts the directory; upstream's parent walk stops at such a rule
-/// (exclude.c:594-608) where oc adds the parent anyway.
-fn rule_set(rules: impl Iterator<Item = (Meaning, bool)>) -> BTreeSet<(Meaning, bool)> {
-    let all: BTreeSet<(Meaning, bool)> = rules.collect();
-    all.iter()
-        .filter(|(m, dir)| !*dir || !all.contains(&(m.clone(), false)))
-        .cloned()
-        .collect()
-}
-
+/// The rule set as (meaning, directory-only) pairs.
 fn model_rule_set(model: &[ModelRule]) -> BTreeSet<(Meaning, bool)> {
-    rule_set(
-        model
-            .iter()
-            .map(|r| (meaning(&r.pattern[1..], r.wild), r.directory)),
-    )
+    model
+        .iter()
+        .map(|r| (meaning(&r.pattern[1..], r.wild), r.directory))
+        .collect()
 }
 
 /// oc's stored patterns: anchored, a trailing `/` marks directory-only, and
 /// the compiled rule wildmatches exactly when the body holds `*`, `?` or `[`
 /// (compiled/mod.rs, `has_glob_wildcard`).
 fn oc_rule_set(implied: &ImpliedIncludes) -> BTreeSet<(Meaning, bool)> {
-    rule_set(implied.seen.iter().map(|pattern| {
-        let directory = pattern.len() > 1 && pattern.ends_with(b"/");
-        let body = &pattern[1..pattern.len() - usize::from(directory)];
-        let wild = body.iter().any(|b| b"*?[".contains(b));
-        (meaning(body, wild), directory)
-    }))
+    implied
+        .seen
+        .iter()
+        .map(|pattern| {
+            let directory = pattern.len() > 1 && pattern.ends_with(b"/");
+            let body = &pattern[1..pattern.len() - usize::from(directory)];
+            let wild = body.iter().any(|b| b"*?[".contains(b));
+            (meaning(body, wild), directory)
+        })
+        .collect()
 }
 
 /// Asserts oc builds the same rule set as the upstream model and gives the
@@ -581,6 +573,30 @@ fn relative_parent_rules_match_upstream() {
     ] {
         assert_parity(args);
     }
+}
+
+/// Upstream's parent walk stops on a pattern-text match alone (`strcmp`,
+/// exclude.c:599-604), blind to FILTRULE_WILD: the non-wild arg's parent `/\\`
+/// is the directory `\\`, the wild arg's parent `/\\` is the directory `\`, and
+/// whichever arg comes second gets no parent rule. The receiver must refuse
+/// that parent as 3.5.2 does.
+#[test]
+fn relative_parent_walk_stops_on_pattern_text_like_upstream() {
+    for args in [
+        &[&b"\\\\/a"[..], b"\\/a*"][..],
+        &[b"\\/a*", b"\\\\/a"],
+        &[b"\\\\/\\\\/a", b"\\/\\/a*"],
+        &[b"\\\\/]/", b"\\/[[a", b"/..a*?"],
+    ] {
+        assert_parity(args);
+    }
+    let opts = ImpliedIncludeOptions {
+        relative: true,
+        ..Default::default()
+    };
+    let implied = ImpliedIncludes::from_args(opts, [&b"\\\\/a"[..], b"\\/a*"]).unwrap();
+    assert!(oc_covers(&implied, b"\\\\", true));
+    assert!(!oc_covers(&implied, b"\\", true));
 }
 
 /// A live `[` also implies the literal bracketed name; an escaped `\[` does
