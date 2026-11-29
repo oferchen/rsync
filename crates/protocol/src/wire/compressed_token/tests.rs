@@ -1767,10 +1767,8 @@ fn assert_rejects_token_rel_overflow(mut decoder: CompressedTokenDecoder) {
         .recv_token(&mut cursor)
         .expect_err("decoder must reject TOKEN_REL overflow");
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    assert!(
-        err.to_string().contains("token index overflow"),
-        "unexpected error message: {err}"
-    );
+    // upstream token.c:538-539 prints invalid_compressed_token()'s line.
+    assert_eq!(err.to_string(), "invalid token number in compressed stream");
 }
 
 #[test]
@@ -1790,43 +1788,39 @@ fn lz4_decoder_rejects_token_rel_overflow() {
     assert_rejects_token_rel_overflow(CompressedTokenDecoder::new_lz4());
 }
 
-/// CVE-2026-43618 regression: the decoder must reject run emission that
-/// would overflow `rx_token` past `i32::MAX`.
-///
-/// A TOKENRUN_LONG whose run pushes `rx_token` past `MAX_TOKEN_INDEX`
-/// (0x7ffffffe) must abort with a protocol violation rather than wrap the
-/// counter negative and produce a huge `as u32` block index.
-///
-/// upstream: token.c invalid_compressed_token() -> exit_cleanup(RERR_PROTOCOL).
-fn assert_rejects_run_overflow(mut decoder: CompressedTokenDecoder) {
-    // TOKENRUN_LONG with the base token at MAX_TOKEN_INDEX (the largest legal
-    // index) and a run: the base token is valid, the next increment exceeds it.
-    let start: i32 = 0x7fff_fffe; // MAX_TOKEN_INDEX
-    let run_count: u16 = 5;
-    let mut wire = Vec::new();
-    wire.push(TOKENRUN_LONG);
-    wire.extend_from_slice(&start.to_le_bytes());
-    wire.extend_from_slice(&run_count.to_le_bytes());
-
-    let mut cursor = Cursor::new(&wire);
-    // First token: BlockMatch(MAX_TOKEN_INDEX) - the largest legal index.
-    let t1 = decoder.recv_token(&mut cursor).unwrap();
-    assert!(matches!(t1, CompressedToken::BlockMatch(v) if v == 0x7fff_fffe));
-
-    // Next token would be MAX_TOKEN_INDEX + 1 - must be rejected.
-    let err = decoder
-        .recv_token(&mut cursor)
-        .expect_err("decoder must reject run overflow");
-    // upstream aborts with RERR_PROTOCOL(2), not RERR_STREAMIO(12).
+/// Asserts `err` is upstream's `invalid_compressed_token()` abort: its exact
+/// line, tagged so the exit-code mapper yields RERR_PROTOCOL(2) rather than
+/// RERR_STREAMIO(12).
+fn assert_invalid_compressed_token(err: &io::Error) {
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     assert!(
         err.get_ref()
             .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
-        "run overflow must be tagged RERR_PROTOCOL, got: {err}",
+        "must be tagged RERR_PROTOCOL, got: {err}",
     );
-    assert!(
-        err.to_string().contains("token index overflow"),
-        "unexpected error message: {err}"
-    );
+    assert_eq!(err.to_string(), "invalid token number in compressed stream");
+}
+
+/// CVE-2026-43618 regression: the decoder must reject a run that would carry
+/// `rx_token` past `MAX_TOKEN_INDEX` (0x7ffffffe).
+///
+/// upstream: token.c:551-552 recv_compressed_token_num() checks
+/// `rx_token > MAX_TOKEN_INDEX - rx_run` when it parses the run count, so the
+/// whole run is refused before its base token reaches the receiver: no block
+/// of a malformed run is ever copied.
+fn assert_rejects_run_overflow(mut decoder: CompressedTokenDecoder) {
+    // Base token at MAX_TOKEN_INDEX with a one-token run: the base itself is
+    // legal, the run's single follower is not.
+    let start: i32 = 0x7fff_fffe;
+    let mut wire = Vec::new();
+    wire.push(TOKENRUN_LONG);
+    wire.extend_from_slice(&start.to_le_bytes());
+    wire.extend_from_slice(&1u16.to_le_bytes());
+
+    let err = decoder
+        .recv_token(&mut Cursor::new(&wire))
+        .expect_err("decoder must reject the run before emitting its base token");
+    assert_invalid_compressed_token(&err);
 }
 
 #[test]
@@ -1844,6 +1838,87 @@ fn zstd_decoder_rejects_run_overflow() {
 #[test]
 fn lz4_decoder_rejects_run_overflow() {
     assert_rejects_run_overflow(CompressedTokenDecoder::new_lz4());
+}
+
+/// A relative run (`TOKENRUN_REL`) whose base is legal but whose run passes
+/// `MAX_TOKEN_INDEX` is refused at parse time, like the long form.
+///
+/// upstream: token.c:536-552 - the TOKEN_REL increment and the run check share
+/// recv_compressed_token_num(), so both encodings take the same bound.
+#[test]
+fn decoder_rejects_relative_run_overflow() {
+    let mut decoder = CompressedTokenDecoder::new();
+    let mut wire = Vec::new();
+    wire.push(TOKEN_LONG);
+    wire.extend_from_slice(&(0x7fff_fffe_i32 - 3).to_le_bytes());
+    // +1 lands on MAX_TOKEN_INDEX - 2; a run of 3 would end at MAX + 1.
+    wire.extend_from_slice(&[TOKENRUN_REL | 1, 3, 0]);
+    let mut cursor = Cursor::new(&wire);
+
+    decoder.recv_token(&mut cursor).unwrap();
+    let err = decoder
+        .recv_token(&mut cursor)
+        .expect_err("decoder must reject a relative run past MAX_TOKEN_INDEX");
+    assert_invalid_compressed_token(&err);
+}
+
+/// A run ending exactly on `MAX_TOKEN_INDEX` is legal and fully emitted: the
+/// bound is `rx_token > MAX_TOKEN_INDEX - rx_run`, not `>=`.
+///
+/// upstream: token.c:551 recv_compressed_token_num() and token.c:561
+/// recv_compressed_token_run().
+#[test]
+fn decoder_accepts_run_ending_on_max_token_index() {
+    let mut decoder = CompressedTokenDecoder::new();
+    let mut wire = Vec::new();
+    wire.push(TOKENRUN_LONG);
+    wire.extend_from_slice(&(0x7fff_fffe_i32 - 2).to_le_bytes());
+    wire.extend_from_slice(&2u16.to_le_bytes());
+    wire.push(END_FLAG);
+    let mut cursor = Cursor::new(&wire);
+
+    let mut blocks = Vec::new();
+    loop {
+        match decoder.recv_token(&mut cursor).unwrap() {
+            CompressedToken::BlockMatch(b) => blocks.push(b),
+            CompressedToken::End => break,
+            CompressedToken::Literal(_) => panic!("unexpected literal"),
+        }
+    }
+    assert_eq!(blocks, vec![0x7fff_fffc, 0x7fff_fffd, 0x7fff_fffe]);
+}
+
+/// A `TOKEN_LONG` index above `MAX_TOKEN_INDEX` (0x7fffffff) is refused.
+///
+/// upstream: token.c:544-545 recv_compressed_token_num() rejects
+/// `rx_token > MAX_TOKEN_INDEX` as well as negative values. Accepting it would
+/// hand the receiver a block index upstream never produces.
+fn assert_rejects_absolute_token_above_max(mut decoder: CompressedTokenDecoder) {
+    let mut wire = Vec::new();
+    wire.push(TOKEN_LONG);
+    wire.extend_from_slice(&i32::MAX.to_le_bytes());
+
+    let err = decoder
+        .recv_token(&mut Cursor::new(&wire))
+        .expect_err("decoder must reject a TOKEN_LONG above MAX_TOKEN_INDEX");
+    assert_invalid_compressed_token(&err);
+}
+
+#[test]
+fn zlib_decoder_rejects_absolute_token_above_max() {
+    assert_rejects_absolute_token_above_max(CompressedTokenDecoder::new());
+}
+
+#[cfg(feature = "zstd")]
+#[test]
+fn zstd_decoder_rejects_absolute_token_above_max() {
+    assert_rejects_absolute_token_above_max(CompressedTokenDecoder::new_zstd().unwrap());
+}
+
+#[cfg(feature = "lz4")]
+#[test]
+fn lz4_decoder_rejects_absolute_token_above_max() {
+    assert_rejects_absolute_token_above_max(CompressedTokenDecoder::new_lz4());
 }
 
 /// A whole-file `-z` transfer whose compressed literal run exceeds the old

@@ -17,8 +17,12 @@
 //!    decoder uses `saturating_add`, so a malformed stream that exhausts
 //!    the underlying reader must not produce a counter value greater than
 //!    the actual output written into the caller-supplied buffer.
-//! 3. Output never exceeds the 100x expansion ceiling enforced by the
-//!    sibling `decompressor_zlib` target. Mirrors the same zip-bomb cap.
+//! 3. Output never exceeds the raw-deflate format's own expansion bound
+//!    (see [`MAX_RATIO`]). The decoder imposes no cap of its own, just as
+//!    upstream token.c:recv_deflated_token() keeps inflating each
+//!    DEFLATED_DATA block into its AVAIL_OUT_SIZE(CHUNK_SIZE) dbuf until the
+//!    input is consumed; that buffer bounds each returned chunk, never the
+//!    total.
 //!
 //! No new public APIs are introduced by this target - it only consumes
 //! existing entry points (`CountingZlibDecoder::new`, `Read::read`,
@@ -36,8 +40,17 @@ use libfuzzer_sys::fuzz_target;
 
 use compress::zlib::CountingZlibDecoder;
 
-/// Hard cap on the expansion ratio. See `decompressor_zlib` for rationale.
-const MAX_RATIO: u64 = 100;
+/// Longest back-reference a deflate match can copy (RFC 1951 section 3.2.5).
+const DEFLATE_MAX_MATCH: u64 = 258;
+
+/// Fewest input bits one match can cost: a 1-bit length code plus a 1-bit
+/// distance code in a dynamic-Huffman block (RFC 1951 section 3.2.7).
+const DEFLATE_MIN_MATCH_BITS: u64 = 2;
+
+/// Largest output-per-input-byte ratio any raw-deflate stream can reach
+/// (1032). Literals and stored blocks expand less, and block headers only
+/// consume input, so no valid or malformed stream can exceed it.
+const MAX_RATIO: u64 = DEFLATE_MAX_MATCH * 8 / DEFLATE_MIN_MATCH_BITS;
 
 /// Absolute cap on bytes pulled out of the streaming decoder so the fuzzer
 /// cannot stall when an input expands without bound before the ratio check
@@ -104,9 +117,9 @@ fuzz_target!(|data: &[u8]| {
     assert_expansion_bounded(data.len(), sink.len());
 });
 
-/// Enforce the 100x expansion ceiling. Zero-length input is allowed to
-/// produce up to a single byte of output before the ratio check kicks in,
-/// matching the sibling `decompressor_zlib` target.
+/// Enforce the deflate format's [`MAX_RATIO`] expansion bound. Zero-length
+/// input is allowed to produce up to a single byte of output before the
+/// ratio check kicks in, matching the sibling `decompressor_zlib` target.
 fn assert_expansion_bounded(input_len: usize, output_len: usize) {
     let allowed = (input_len as u64)
         .saturating_mul(MAX_RATIO)
