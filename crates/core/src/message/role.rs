@@ -35,7 +35,8 @@ pub enum Role {
 pub enum ProcessPhase {
     /// `parse_arguments()` has not returned yet.
     ///
-    /// upstream: options.c:98 `am_starting_up = 1`, cleared at options.c:2735
+    /// upstream: options.c:98 `am_starting_up = 1`.
+    /// It is cleared by `am_starting_up = 0` at options.c:2735
     /// (options.c:1635 for a daemon's own command line).
     StartingUp,
     /// Options are parsed and a receiving side is still one process.
