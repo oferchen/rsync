@@ -217,7 +217,8 @@ where
         .with_itemize_repeated(itemize_repeated)
         .with_escape_style(EscapeStyle::terminal(eight_bit_output))
         .with_preserve_links(preserve_links)
-        .with_full_checksum(full_checksum_algorithm, always_checksum);
+        .with_full_checksum(full_checksum_algorithm, always_checksum)
+        .with_dry_run(dry_run);
 
     // upstream: log.c:425 / rput_progress() - --quiet suppresses all FINFO/progress output.
     let mut live_progress = if logging::finfo_suppressed() {
@@ -271,6 +272,15 @@ where
         // diagnostics buffered so they merge into its post-hoc listing below.
         let _live = (is_pull || is_sender).then(|| {
             crate::frontend::progress::diagnostic::LiveDiagnostics::install(
+                msgs_to_stderr,
+                eight_bit_output,
+            )
+        });
+        // The local copy prints a source operand's failed `link_stat` itself
+        // and has the notices buffered before it written first, so that
+        // `skipping directory` for an earlier operand stays ahead of it.
+        let _flushable = in_process_local.then(|| {
+            crate::frontend::progress::diagnostic::FlushableDiagnostics::install(
                 msgs_to_stderr,
                 eight_bit_output,
             )
@@ -386,6 +396,7 @@ where
                 preserve_links,
                 full_checksum_algorithm,
                 always_checksum,
+                dry_run,
             })
         {
             let _ = with_output_writer(stdout, stderr, msgs_to_stderr, |writer| {
@@ -565,6 +576,8 @@ struct EmitLogOutputParams<'a> {
     /// `--checksum` / `-c` (upstream `always_checksum`), gating `%C` for
     /// untransferred regular files.
     always_checksum: bool,
+    /// `--dry-run` / `-n`: `%b` and `%c` render 0 (upstream sender.c:647-648).
+    dry_run: bool,
 }
 
 /// Writes the transfer summary to the configured log file.
@@ -589,6 +602,7 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
         preserve_links,
         full_checksum_algorithm,
         always_checksum,
+        dry_run,
     } = params;
     // upstream: generator.c:625-626 - mirror the `INFO_GTE(NAME, 2)` arm of
     // the itemize emit gate in the log-file renderer so `-vv` / `--info=name2`
@@ -602,7 +616,8 @@ fn emit_log_output(params: EmitLogOutputParams<'_>) -> io::Result<()> {
         .with_itemize_repeated(itemize_repeated)
         .with_escape_style(EscapeStyle::passthrough())
         .with_preserve_links(preserve_links)
-        .with_full_checksum(full_checksum_algorithm, always_checksum);
+        .with_full_checksum(full_checksum_algorithm, always_checksum)
+        .with_dry_run(dry_run);
     // upstream: log.c:392-414 - FLOG messages are written to the log file
     // before any client-stream output and never reach stdout. The queue holds
     // them in emission order, so "building file list" (flist.c:2760) or

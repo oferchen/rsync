@@ -635,6 +635,7 @@ impl GeneratorContext {
                     &line,
                     &itemize,
                     source_prefix.as_deref(),
+                    self.transfer_byte_counts(iflags),
                 );
                 cb.on_itemize_row(&row);
             }
@@ -754,6 +755,7 @@ impl GeneratorContext {
                 &line,
                 &itemize,
                 source_prefix.as_deref(),
+                self.transfer_byte_counts(iflags),
             );
             cb.on_itemize_row(&row);
         }

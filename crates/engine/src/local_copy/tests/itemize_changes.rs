@@ -940,3 +940,123 @@ fn itemize_existing_root_dir_emits_metadata_reused() {
     assert!(!root_record.was_created());
     assert_eq!(root_record.action(), &LocalCopyAction::MetadataReused);
 }
+
+/// Copies `<root>/src/sub/f` under `--relative` with `source` as the operand
+/// and returns the records. When `stale` names a path below `<root>/dst`, a
+/// file is planted there first and the copy runs with `--delete`.
+#[cfg(unix)]
+fn relative_copy_records(
+    root: &Path,
+    source: OsString,
+    stale: Option<&Path>,
+) -> Vec<LocalCopyRecord> {
+    fs::create_dir_all(root.join("src/sub")).expect("source tree");
+    fs::write(root.join("src/sub/f"), b"hi\n").expect("leaf file");
+    let destination = root.join("dst");
+    fs::create_dir_all(&destination).expect("destination root");
+    if let Some(stale) = stale {
+        let stale = destination.join(stale);
+        fs::create_dir_all(stale.parent().expect("stale parent")).expect("stale parent dir");
+        fs::write(&stale, b"stale\n").expect("stale file");
+    }
+
+    let operands = vec![source, destination.into_os_string()];
+    let plan = LocalCopyPlan::from_operands_with_relative(&operands, true).expect("plan");
+    let options = LocalCopyOptions::default()
+        .recursive(true)
+        .relative_paths(true)
+        .delete(stale.is_some())
+        .collect_events(true);
+    let report = plan
+        .execute_with_report(LocalCopyExecution::Apply, options)
+        .expect("copy succeeds");
+    report.records().to_vec()
+}
+
+/// Under `--relative` the sender keeps the leading slash of an absolute
+/// operand in every name it prints (upstream: flist.c:2887-2888 `fn = fbuf`,
+/// flist.c:3070 `flist_sort_and_clean(flist, 0)`), so rsync 3.5.2 itemizes
+/// `cd+++++++++ /tmp/` and `>f+++++++++ /tmp/x/src/sub/f`. The receiver's
+/// name, which is where the entry lands, has the slash stripped
+/// (flist.c:3316-3319) and must stay relative.
+#[cfg(unix)]
+#[test]
+fn relative_absolute_operand_marks_sender_names_rooted() {
+    let (_temp, root) = ::test_support::create_canonical_tempdir();
+    let mut source = root.join("src").into_os_string();
+    source.push("/");
+
+    let records = relative_copy_records(&root, source, None);
+
+    assert!(
+        records
+            .iter()
+            .any(|record| record.relative_path().ends_with("src/sub/f")),
+        "the leaf must be recorded: {records:?}"
+    );
+    for record in &records {
+        assert!(
+            record.sender_name_is_rooted(),
+            "the sender prints a leading slash for {record:?}"
+        );
+        assert!(
+            record.relative_path().is_relative(),
+            "the destination-relative path keeps no root: {record:?}"
+        );
+    }
+}
+
+/// A `/./` pivot moves the name past the marker (upstream:
+/// flist.c:2874-2884), so the same absolute operand yields unrooted names:
+/// rsync 3.5.2 itemizes `cd+++++++++ src/`. Guards against marking every
+/// `--relative` record.
+#[cfg(unix)]
+#[test]
+fn relative_pivoted_absolute_operand_leaves_sender_names_unrooted() {
+    let (_temp, root) = ::test_support::create_canonical_tempdir();
+    let mut source = root.clone().into_os_string();
+    source.push("/./src/");
+
+    let records = relative_copy_records(&root, source, None);
+
+    assert!(
+        records
+            .iter()
+            .any(|record| record.relative_path() == Path::new("src/sub/f")),
+        "the leaf must be recorded: {records:?}"
+    );
+    for record in &records {
+        assert!(
+            !record.sender_name_is_rooted(),
+            "a pivoted operand prints no leading slash for {record:?}"
+        );
+    }
+}
+
+/// A deletion is logged by the generator from the receiver's list (upstream:
+/// log.c:977 `log_delete()`), whose root was stripped (flist.c:3316-3319):
+/// rsync 3.5.2 prints `*deleting   tmp/x/src/stale` between rooted rows.
+#[cfg(unix)]
+#[test]
+fn relative_absolute_operand_deletion_keeps_the_stripped_name() {
+    let (_temp, root) = ::test_support::create_canonical_tempdir();
+    let mut source = root.join("src").into_os_string();
+    source.push("/");
+    let stale = root
+        .strip_prefix("/")
+        .expect("absolute root")
+        .join("src/stale");
+
+    let records = relative_copy_records(&root, source, Some(&stale));
+
+    let deleted: Vec<_> = records
+        .iter()
+        .filter(|record| matches!(record.action(), LocalCopyAction::EntryDeleted))
+        .collect();
+    assert_eq!(deleted.len(), 1, "one stale file is deleted: {records:?}");
+    assert_eq!(deleted[0].relative_path(), stale);
+    assert!(
+        !deleted[0].sender_name_is_rooted(),
+        "the generator's deletion line has no leading slash: {deleted:?}"
+    );
+}

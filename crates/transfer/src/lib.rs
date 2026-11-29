@@ -645,14 +645,18 @@ fn sender_bandwidth_limiter(config: &ServerConfig) -> Option<bandwidth::Bandwidt
 /// - Reading from or writing to the streams fails
 /// - The receiver or generator role encounters a transfer error
 ///
-/// `fatal_report` renders the cause and trailer of a fatal failure, which go
-/// out ahead of the `MSG_ERROR_EXIT` frame (see [`ServerTransferHooks`]).
-#[cfg_attr(feature = "tracing", instrument(skip(stdin, stdout, progress, fatal_report), fields(role = ?config.role)))]
+/// `fork_point` is marked when a receiving server crosses upstream's
+/// receiver/generator fork, so the caller can name the process that reports a
+/// failure. `fatal_report` renders the cause and trailer of a fatal failure,
+/// which go out ahead of the `MSG_ERROR_EXIT` frame (see
+/// [`ServerTransferHooks`]).
+#[cfg_attr(feature = "tracing", instrument(skip(stdin, stdout, progress, fork_point, fatal_report), fields(role = ?config.role)))]
 pub fn run_server_stdio<'p>(
     config: ServerConfig,
     stdin: &mut dyn Read,
     stdout: &mut dyn Write,
     progress: Option<&'p mut dyn TransferProgressCallback>,
+    fork_point: Option<Arc<ForkPoint>>,
     fatal_report: Option<&'p FatalReport>,
 ) -> ServerResult {
     let handshake = server_stdio_handshake(&config, stdin, stdout)?;
@@ -663,6 +667,7 @@ pub fn run_server_stdio<'p>(
         stdout,
         ServerTransferHooks {
             progress,
+            fork_point,
             fatal_report,
             ..ServerTransferHooks::default()
         },
@@ -1072,7 +1077,7 @@ fn run_server_on_core(
             preserve_acls: config.flags.acls,
             preserve_xattrs: config.flags.xattrs,
             fuzzy_basis: config.flags.fuzzy_level > 0,
-            basis_dir_count: config.reference_directories.len(),
+            basis_dirs: &config.reference_directories,
             inplace: config.write.inplace,
             prune_empty_dirs: config.flags.prune_empty_dirs,
             delay_symlinks: config.write.delay_symlinks,

@@ -54,8 +54,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::super::super::{
-    ProtocolArg, UNSUPPORTED_ERROR, exit_trailer, legacy_remote_rejection,
-    parse_bind_address_argument, parse_protocol_version_arg, parse_timeout_argument,
+    PROTOCOL_ERROR, ProtocolArg, ProtocolArgError, SYNTAX_ERROR, UNSUPPORTED_ERROR, exit_trailer,
+    legacy_remote_rejection, parse_bind_address_argument, parse_protocol_version_arg,
+    parse_timeout_argument,
 };
 #[cfg(any(
     not(all(any(unix, windows), feature = "acl")),
@@ -93,16 +94,21 @@ where
 
 /// Parses and resolves the `--protocol` argument into a [`ProtocolVersion`].
 ///
-/// upstream: `setup_protocol` (compat.c:632-641) runs for local copies too, so
+/// upstream: `setup_protocol` (compat.c:601-641) runs for local copies too, so
 /// upstream accepts `--protocol` on a local transfer (protocol `20..=33` all
 /// exit 0; local output is identical regardless). This build never negotiates a
 /// protocol for a local copy, so any accepted value is simply ignored there
 /// (`Ok(None)`). Only a remote transfer carries a concrete version, and it must
 /// fall within this build's wire range (`28..=33`); a legacy value (`20..=27`)
 /// that upstream would negotiate is refused because this build cannot speak it.
+///
+/// `client_role` is the role `setup_protocol` runs under on the client, which
+/// tags the trailer of a refused value: the sender, or the receiver before it
+/// forks when the first operand is remote (main.c:1480-1507 `start_client()`).
 pub(crate) fn resolve_desired_protocol<Err>(
     protocol: Option<&OsString>,
     has_remote_operand: bool,
+    client_role: Role,
     stderr: &mut MessageSink<Err>,
 ) -> Result<Option<ProtocolVersion>, i32>
 where
@@ -111,7 +117,7 @@ where
     let Some(value) = protocol else {
         return Ok(None);
     };
-    match parse_protocol_version_arg(value.as_os_str()) {
+    match parse_protocol_version_arg(value.as_os_str(), has_remote_operand) {
         // A local copy negotiates nothing, but upstream still runs it at the
         // requested protocol, which gates its `--stats` lines (compat.c:631-640,
         // main.c:434-448), so the version is kept for both.
@@ -123,7 +129,31 @@ where
                 Ok(None)
             }
         }
-        Err(message) => Err(fail_with_message(message, stderr)),
+        Ok(ProtocolArg::PeerLimited) => Ok(None),
+        // upstream: options.c:2087-2090 formats popt's refusal as
+        // `"%s%s: %s\n"` behind the program name (options.c:933), and
+        // main.c:1916-1917 exits RERR_SYNTAX as the client.
+        Err(ProtocolArgError::NotAnInt(reason)) => {
+            let program = stderr.brand().client_program_name();
+            let value = value.to_string_lossy();
+            let refusal = format!("{program}: --protocol={value}: {reason}");
+            let _ = stderr.write_escaped_line(&refusal);
+            Err(fail_with_message(
+                exit_trailer(SYNTAX_ERROR, Role::Client),
+                stderr,
+            ))
+        }
+        // upstream: compat.c:624-626, :633-635, :638-640 - each line is its own
+        // rprintf(FERROR, ...) ahead of exit_cleanup(RERR_PROTOCOL).
+        Err(ProtocolArgError::Refused(lines)) => {
+            for line in lines {
+                let _ = writeln!(stderr.writer_mut(), "{line}");
+            }
+            Err(fail_with_message(
+                exit_trailer(PROTOCOL_ERROR, client_role),
+                stderr,
+            ))
+        }
     }
 }
 

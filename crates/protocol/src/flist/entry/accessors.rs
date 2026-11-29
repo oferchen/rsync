@@ -577,6 +577,39 @@ impl FileEntry {
         }
     }
 
+    /// Returns `true` when the entry's name is sent with a leading `/`.
+    ///
+    /// Set for the names of an absolute `--relative` operand. [`Self::path`]
+    /// never carries the slash; the file-list writer sends it, the sort
+    /// honours it and a sender prints it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2887-2888` - `fn = fbuf`: the whole operand is the name.
+    /// - `flist.c:3070` - the sender sorts without stripping the root.
+    #[inline]
+    #[must_use]
+    pub const fn is_rooted(&self) -> bool {
+        self.present & super::core::PRESENT_ROOTED != 0
+    }
+
+    /// Marks (or clears) the leading `/` of the entry's name.
+    ///
+    /// A receiver clears it once its list is sorted, which is upstream's
+    /// `strip_root` pass.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:3662-3674` - `flist_sort_and_clean()` strips the leading
+    ///   slashes after the sort.
+    pub const fn set_rooted(&mut self, rooted: bool) {
+        if rooted {
+            self.present |= super::core::PRESENT_ROOTED;
+        } else {
+            self.present &= !super::core::PRESENT_ROOTED;
+        }
+    }
+
     /// Returns the hardlink device number (for protocol < 30).
     #[inline]
     pub fn hardlink_dev(&self) -> Option<i64> {

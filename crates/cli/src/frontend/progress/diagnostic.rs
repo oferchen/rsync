@@ -321,6 +321,40 @@ impl Drop for LiveDiagnostics {
     }
 }
 
+/// Lets the in-process local copy have its buffered diagnostics written
+/// ahead of a line it prints itself, while the rest stay buffered for the
+/// post-hoc listing; dropping it ends that.
+///
+/// upstream: flist.c:2975 prints `skipping directory` on stdout and
+/// flist.c:2956 a failed `link_stat` on stderr from one operand loop, each
+/// flushed as written (log.c:499-501), so the two streams share one order.
+pub(crate) struct FlushableDiagnostics {
+    installed: bool,
+}
+
+impl FlushableDiagnostics {
+    /// Installs the stdio sink as the flush sink when the process owns its
+    /// stdio, else does nothing so the buffered renderer keeps the output.
+    pub(crate) fn install(msgs_to_stderr: bool, eight_bit_output: bool) -> Self {
+        let installed = LIVE_STDIO.load(Ordering::Relaxed);
+        if installed {
+            logging::current().install_flush_sink(std::sync::Arc::new(StdioSink {
+                msgs_to_stderr,
+                style: EscapeStyle::terminal(eight_bit_output),
+            }));
+        }
+        Self { installed }
+    }
+}
+
+impl Drop for FlushableDiagnostics {
+    fn drop(&mut self) {
+        if self.installed {
+            logging::current().remove_flush_sink();
+        }
+    }
+}
+
 /// Drain any pending diagnostic events from the thread-local queue and render them.
 ///
 /// This integrates with `logging::drain_events()` to collect all pending

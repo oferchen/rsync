@@ -926,6 +926,11 @@ enum Exists {
     DirectoryOnly,
 }
 
+/// Whether `path` ends in a `..` component, which names no leaf of its own.
+fn ends_in_parent_dir(path: &Path) -> bool {
+    path.components().next_back() == Some(Component::ParentDir)
+}
+
 /// The body behind [`operator_mkdir`] and the per-component step of
 /// [`operator_create_dir_all_kind`], with the confinement decision handed in
 /// rather than duplicated.
@@ -940,6 +945,15 @@ fn operator_mkdir_kind(
     kind: crate::confinement::PathKind,
     exists: Exists,
 ) -> io::Result<()> {
+    // upstream: syscall.c:779 owner_walk_parent() takes the text after the
+    // last slash as the leaf, so a path ending in `..` reaches
+    // `mkdirat(dfd, "..")`. That reports EEXIST, which both callers accept for
+    // a directory (util1.c:244-246, backup.c:128-132). `Path::file_name()` has
+    // no leaf to hand over for such a path, so the directory is resolved by
+    // the same walk instead, which also judges where the `..` really lands.
+    if ends_in_parent_dir(path) {
+        return owner_walk_open(path, traversal_dir_flags(), Mode::empty(), kind).map(drop);
+    }
     let (parent, leaf) = owner_trusted_parent_kind(path, kind)?;
     match rustix::fs::mkdirat(
         &parent,
@@ -1066,6 +1080,12 @@ fn operator_create_dir_all_kind(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let parent = path.parent().ok_or(error)?;
             operator_create_dir_all_kind(parent, mode, kind, exists)?;
+            // upstream: util1.c:280-281 make_path() - once it has made an
+            // ancestor, every later `do_mkdir_at()` failure is an error, the
+            // EEXIST of a trailing `..` included.
+            if ends_in_parent_dir(path) {
+                return Err(io::Error::from_raw_os_error(libc::EEXIST));
+            }
             operator_mkdir_kind(path, mode, kind, exists)
         }
         Err(error) => Err(error),

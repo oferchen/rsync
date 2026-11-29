@@ -96,8 +96,9 @@ fn client_rejects_option_spellings_upstream_does_not_have() {
 /// upstream: pipe.c:144-149 - the local child runs `parse_arguments()` on
 /// `remote_options[]` with am_server set, so popt's text carries the
 /// `on remote machine: ` prefix (options.c:2053) and the child exits
-/// RERR_SYNTAX as the receiver. The parent then reads EOF on the pipe and
-/// exits RERR_STREAMIO from whine_about_eof() (io.c:303).
+/// RERR_SYNTAX as the unforked `Receiver` (rsync.c:994; 3.5.2 prints
+/// `at pipe.c(149) [Receiver=3.5.2]`). The parent then reads EOF on the pipe
+/// and exits RERR_STREAMIO from whine_about_eof() (io.c:303).
 #[test]
 fn local_transfer_refuses_an_unknown_remote_option_in_the_child() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -122,7 +123,7 @@ fn local_transfer_refuses_an_unknown_remote_option_in_the_child() {
         );
         assert!(
             lines[1].starts_with("oc-rsync error: syntax or usage error (code 1) at ")
-                && lines[1].contains(" [receiver="),
+                && lines[1].contains(" [Receiver="),
             "{stderr}"
         );
         assert_eq!(

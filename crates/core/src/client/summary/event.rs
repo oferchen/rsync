@@ -4,6 +4,7 @@
 //! [`ClientEventKind`] variants. The event kinds correspond to the
 //! itemize change indicators emitted by upstream `log.c:log_item()`.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -117,6 +118,9 @@ pub struct ClientEvent {
     change_set: LocalCopyChangeSet,
     hardlink_uptodate: bool,
     is_directory: bool,
+    /// Whether the sender's name for the entry begins with `/`; see
+    /// [`Self::sender_name`].
+    sender_name_rooted: bool,
     /// When the underlying action was recorded, relative to every other
     /// message, carried so the renderer can interleave these events with the
     /// diagnostic channel in production order.
@@ -148,6 +152,9 @@ pub struct ClientEvent {
     /// (upstream `hlink.c:244-248 maybe_hard_link()`) rides here instead. `None`
     /// on every path that is not a remote-pull hard-link follower.
     hardlink_leader: Option<PathBuf>,
+    /// The `(%b, %c)` pair a remote transfer counted on the wire for this
+    /// entry; see [`Self::wire_byte_counts()`].
+    wire_byte_counts: Option<(u64, u64)>,
 }
 
 impl ClientEvent {
@@ -159,6 +166,7 @@ impl ClientEvent {
         // honest: `into_parts` is called in a `.map()` over a whole Vec at two
         // of the three call sites.
         let sequence = record.sequence();
+        let sender_name_rooted = record.sender_name_is_rooted();
         let (
             relative_path,
             action,
@@ -248,9 +256,11 @@ impl ClientEvent {
             change_set,
             hardlink_uptodate,
             is_directory,
+            sender_name_rooted,
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
+            wire_byte_counts: None,
         }
     }
 
@@ -276,9 +286,11 @@ impl ClientEvent {
             change_set: LocalCopyChangeSet::new(),
             hardlink_uptodate: false,
             is_directory: false,
+            sender_name_rooted: false,
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
+            wire_byte_counts: None,
         }
     }
 
@@ -318,9 +330,11 @@ impl ClientEvent {
             change_set: LocalCopyChangeSet::new(),
             hardlink_uptodate: false,
             is_directory,
+            sender_name_rooted: false,
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
+            wire_byte_counts: None,
         }
     }
 
@@ -358,9 +372,11 @@ impl ClientEvent {
             change_set: LocalCopyChangeSet::new(),
             hardlink_uptodate: false,
             is_directory: fields.is_dir,
+            sender_name_rooted: false,
             precomputed_itemize: Some(fields.itemize),
             source_prefix: fields.source_prefix,
             hardlink_leader: fields.hardlink_leader,
+            wire_byte_counts: Some((fields.bytes_transferred, fields.bytes_checksummed)),
         }
     }
 
@@ -368,6 +384,28 @@ impl ClientEvent {
     #[must_use]
     pub fn relative_path(&self) -> &Path {
         &self.relative_path
+    }
+
+    /// Returns the entry's name as the sender prints it.
+    ///
+    /// Under `--relative` rsync's sender keeps the leading `/` of an absolute
+    /// operand in every name it logs (upstream: flist.c:2887-2888,
+    /// flist.c:3070), while [`Self::relative_path`] is the receiver's stripped
+    /// form (flist.c:3316-3319). The two are equal for every other entry.
+    #[must_use]
+    pub fn sender_name(&self) -> Cow<'_, Path> {
+        if self.sender_name_rooted {
+            Cow::Owned(Path::new("/").join(&self.relative_path))
+        } else {
+            Cow::Borrowed(self.relative_path.as_path())
+        }
+    }
+
+    /// Records whether the sender prints this entry's name with a leading
+    /// `/`, as a push's sender does for an absolute `--relative` operand; see
+    /// [`Self::sender_name`].
+    pub(crate) const fn set_sender_name_rooted(&mut self, rooted: bool) {
+        self.sender_name_rooted = rooted;
     }
 
     /// Returns the full source-side path for the `%f` placeholder, when a remote
@@ -407,6 +445,18 @@ impl ClientEvent {
     #[must_use]
     pub const fn bytes_transferred(&self) -> u64 {
         self.bytes_transferred
+    }
+
+    /// Returns the `(%b, %c)` payload byte counts of a remote transfer's row,
+    /// or `None` for an event of the in-process local engine, which has no
+    /// wire to count.
+    ///
+    /// upstream: log.c:789-796 - `%b` and `%c` are the logging role's
+    /// `total_data_written` / `total_data_read` deltas since
+    /// `remember_initial_stats()`, so under `-z` they count compressed bytes.
+    #[must_use]
+    pub const fn wire_byte_counts(&self) -> Option<(u64, u64)> {
+        self.wire_byte_counts
     }
 
     /// Returns the total number of bytes expected for this event, when known.
@@ -595,9 +645,11 @@ impl ClientEvent {
             change_set,
             hardlink_uptodate: false,
             is_directory: false,
+            sender_name_rooted: false,
             precomputed_itemize: None,
             source_prefix: None,
             hardlink_leader: None,
+            wire_byte_counts: None,
         }
     }
 
@@ -675,7 +727,11 @@ mod tests {
             hardlink_leader: None,
             is_new: true,
             is_deletion: false,
+            bytes_transferred: 85,
+            bytes_checksummed: 16,
         });
+        // The sender's wire counts ride along for `%b` / `%c`.
+        assert_eq!(event.wire_byte_counts(), Some((85, 16)));
         assert_eq!(event.itemize_override(), Some(">f+++++++++"));
         assert_eq!(event.relative_path(), Path::new("sub/f.txt"));
         // A push sender's full source path rides along for the `%f` placeholder.
@@ -708,6 +764,8 @@ mod tests {
             hardlink_leader: None,
             is_new: false,
             is_deletion: true,
+            bytes_transferred: 0,
+            bytes_checksummed: 0,
         });
         assert!(matches!(event.kind(), ClientEventKind::EntryDeleted));
         assert_eq!(event.itemize_override(), Some("*deleting  "));

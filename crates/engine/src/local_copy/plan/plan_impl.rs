@@ -22,6 +22,10 @@ pub struct LocalCopyPlan {
     /// operand toward `file_total` (flist.c:3060) although only one copy of a
     /// repeated name is transferred.
     pub(super) occurrences: Vec<usize>,
+    /// The index into `sources` of every source operand, in the order given.
+    /// Upstream stats and reports each operand as it reaches it
+    /// (flist.c:2948-2977), a repeated one included.
+    pub(super) operand_order: Vec<usize>,
     pub(super) destination: DestinationSpec,
 }
 
@@ -89,10 +93,15 @@ impl LocalCopyPlan {
         let mut index_of = HashMap::with_capacity(all_sources.len());
         let mut sources = Vec::with_capacity(all_sources.len());
         let mut occurrences: Vec<usize> = Vec::with_capacity(all_sources.len());
+        let mut operand_order: Vec<usize> = Vec::with_capacity(all_sources.len());
         for source in all_sources {
             match index_of.entry(source.path().to_path_buf()) {
-                Entry::Occupied(slot) => occurrences[*slot.get()] += 1,
+                Entry::Occupied(slot) => {
+                    occurrences[*slot.get()] += 1;
+                    operand_order.push(*slot.get());
+                }
                 Entry::Vacant(slot) => {
+                    operand_order.push(sources.len());
                     slot.insert(sources.len());
                     sources.push(source);
                     occurrences.push(1);
@@ -124,6 +133,7 @@ impl LocalCopyPlan {
         Ok(Self {
             sources,
             occurrences,
+            operand_order,
             destination,
         })
     }
@@ -138,6 +148,13 @@ impl LocalCopyPlan {
     #[must_use]
     pub(crate) fn source_occurrences(&self) -> &[usize] {
         &self.occurrences
+    }
+
+    /// Returns the index into [`Self::sources`] of every source operand, in
+    /// the order given, a repeated operand once per occurrence.
+    #[must_use]
+    pub(crate) fn operand_order(&self) -> &[usize] {
+        &self.operand_order
     }
 
     /// Returns the planned destination path.
@@ -379,5 +396,23 @@ mod tests {
         assert_eq!(plan.sources()[0].path(), Path::new("src1"));
         assert_eq!(plan.sources()[1].path(), Path::new("src2"));
         assert_eq!(plan.sources()[2].path(), Path::new("src3"));
+    }
+
+    /// upstream: flist.c:2948-2977 - send_file_list() stats and reports every
+    /// operand as it reaches it, so a repeated operand keeps its place in the
+    /// command line even though only one copy of it is transferred.
+    #[test]
+    fn from_operands_keeps_the_command_line_order_of_repeated_sources() {
+        let operands = vec![
+            OsString::from("src1"),
+            OsString::from("src2"),
+            OsString::from("src1"),
+            OsString::from("src3"),
+            OsString::from("src2"),
+            OsString::from("dst"),
+        ];
+        let plan = LocalCopyPlan::from_operands(&operands).unwrap();
+        assert_eq!(plan.operand_order(), [0, 1, 0, 2, 1]);
+        assert_eq!(plan.source_occurrences(), [2, 2, 1]);
     }
 }

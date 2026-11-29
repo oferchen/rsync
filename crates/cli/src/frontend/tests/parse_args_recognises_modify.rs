@@ -69,9 +69,8 @@ fn parse_args_rejects_non_numeric_modify_window() {
         Err(error) => error,
     };
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
-    assert!(
-        error
-            .to_string()
-            .contains("invalid --modify-window value 'fat'")
+    assert_eq!(
+        error.to_string(),
+        "error: rsync: --modify-window=fat: invalid numeric value\n"
     );
 }

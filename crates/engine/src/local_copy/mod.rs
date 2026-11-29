@@ -49,6 +49,7 @@
 //! assert_eq!(summary.files_copied(), 1);
 //! ```
 
+mod alt_basis;
 pub mod buffer_pool;
 pub mod clonefile;
 mod context;
@@ -80,6 +81,7 @@ mod skip_compress;
 pub mod win_copy;
 mod wire_tally;
 
+pub use alt_basis::{anchored_basis_dir_warning, check_alt_basis_dir_at};
 pub use buffer_pool::{
     BorrowedBufferGuard, BufferAllocator, BufferGuard, BufferPool, BufferPoolStats,
     DEFAULT_BUFFER_POOL_BLOCK_SIZE, DEFAULT_BYTE_BUDGET, DefaultAllocator, GlobalBufferPoolConfig,

@@ -25,7 +25,7 @@ mod source;
 mod tests;
 
 pub use message_impl::Message;
-pub use role::{ParseRoleError, Role};
+pub use role::{ParseRoleError, ProcessPhase, Role};
 pub use scratch::MessageScratch;
 pub use segments::{CopyToSliceError, MessageSegments};
 pub use severity::{ParseSeverityError, Severity};

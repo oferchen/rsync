@@ -141,6 +141,8 @@ impl GeneratorContext {
             // upstream: flist.c:2874 - --relative additionally honours the
             // `/./` anchor and emits implied parent directories.
             let (base, path) = if relative_paths {
+                self.rooted_names =
+                    relative_name_is_rooted(base_path, daemon_module_root.as_deref());
                 relative_walk_base(base_path, daemon_module_root.as_deref())
             } else {
                 non_relative_walk_base(base_path)
@@ -201,6 +203,7 @@ impl GeneratorContext {
                 self.move_tail_ahead_of(operand_start, walked);
             }
         }
+        self.rooted_names = false;
 
         // upstream: flist.c:1843-1867 send_file1() - drop entries whose names
         // cannot be strictly transcoded under --iconv before ndx assignment and
@@ -918,6 +921,20 @@ fn operand_sets_implied_dot(path: &Path) -> bool {
     };
     let b = fn_part.as_bytes();
     b.len() > 2 && b[0] == b'.' && b[1] == b'/'
+}
+
+/// Whether a `--relative` operand's names are sent with a leading `/`.
+///
+/// Follows the branch order of [`relative_walk_base`]. A `/./` pivot moves the
+/// name past the marker (upstream: flist.c:2874-2884) and a daemon's
+/// positional is named against its module root, so neither is rooted. What is
+/// left is upstream's `fn = fbuf` (flist.c:2887-2888): the whole operand is
+/// the name, and an absolute one keeps its slash. The sender never strips it
+/// (flist.c:3070); the receiver does, after its sort (flist.c:3316-3319).
+fn relative_name_is_rooted(path: &Path, module_root: Option<&Path>) -> bool {
+    path.has_root()
+        && find_dot_dir_anchor(path).is_none()
+        && !module_root.is_some_and(|root| path.starts_with(root))
 }
 
 /// Locates the byte offset of `/./` in a path, used as the `--relative`

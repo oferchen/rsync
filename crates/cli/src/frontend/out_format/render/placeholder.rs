@@ -65,14 +65,14 @@ pub(super) fn render_placeholder_value(
         }
         OutFormatPlaceholder::BytesTransferred => Some(
             format_numeric_value(
-                transfer_byte_count(event, context.is_sender, false) as i64,
+                transfer_byte_count(event, context, false) as i64,
                 &spec.format,
             )
             .into_bytes(),
         ),
         OutFormatPlaceholder::ChecksumBytes => Some(
             format_numeric_value(
-                transfer_byte_count(event, context.is_sender, true) as i64,
+                transfer_byte_count(event, context, true) as i64,
                 &spec.format,
             )
             .into_bytes(),
@@ -181,39 +181,43 @@ pub(super) fn render_placeholder_value(
 /// the protocol range oc-rsync speaks).
 const SUM_HEAD_WIRE_BYTES: u64 = 16;
 
-/// Resolves the byte count for `%b` / `%c`, selecting the direction the way
-/// upstream does.
+/// Resolves the byte count for `%b` / `%c`.
 ///
-/// upstream: log.c:789-801 - `%b` and `%c` are the two per-file wire byte
-/// deltas. When the entry was not transferred (`!(iflags & ITEM_TRANSFER)`)
-/// both render 0. Otherwise `(!!am_sender) ^ (*p == 'c')` selects between the
-/// bytes written (`total_data_written - initial_data_written`) and the bytes
-/// read (`total_data_read - initial_data_read`). On the sender the written
-/// direction carries the file data and the read direction carries the checksum
-/// header echoed back; on the receiver they swap onto the opposite physical
-/// counters. The net semantic is role-independent: `%b` always reports the
-/// file-data bytes and `%c` always reports the checksum-header bytes.
+/// upstream: log.c:789-796 - both render 0 unless the entry was transferred
+/// (`iflags & ITEM_TRANSFER`). Otherwise `(!!am_sender) ^ (*p == 'c')` picks
+/// `total_data_written - initial_data_written` or `total_data_read -
+/// initial_data_read`, the logging role's payload bytes since
+/// `remember_initial_stats()`: a sender's `%b` is what it wrote (the echoed
+/// index and attributes, the sum head, the token stream and the file sum -
+/// compressed under `-z`) and its `%c` the sum head and block sums it read;
+/// a receiver's `%b` is the sum head, token stream and file sum it read and
+/// its `%c` is 0, since it writes nothing in between.
 ///
-/// oc-rsync's local-copy engine records the file-data bytes as
-/// `bytes_transferred`; the checksum direction is the whole-file empty
-/// [`SUM_HEAD_WIRE_BYTES`] header. `want_checksum` picks between the two, and
-/// the `is_sender` XOR reproduces upstream's counter mapping so `%b`/`%c`
-/// remain correct for either transfer role.
-fn transfer_byte_count(event: &ClientEvent, is_sender: bool, want_checksum: bool) -> u64 {
-    if !matches!(event.kind(), ClientEventKind::DataCopied) {
+/// A remote transfer carries both numbers, counted on the wire by the local
+/// role. The in-process local engine has no wire and does not imitate one:
+/// its `%b` is the file data it copied, where 3.5.2 adds the framing around
+/// it, and its `%c` the empty sum head.
+fn transfer_byte_count(
+    event: &ClientEvent,
+    context: &OutFormatContext,
+    want_checksum: bool,
+) -> u64 {
+    if let Some((transferred, checksummed)) = event.wire_byte_counts() {
+        return if want_checksum {
+            checksummed
+        } else {
+            transferred
+        };
+    }
+    // upstream: sender.c:645-648 - a dry run logs the item straight after
+    // remember_initial_stats(), before anything is read or written.
+    if !matches!(event.kind(), ClientEventKind::DataCopied) || context.dry_run() {
         return 0;
     }
-    // upstream `(!!am_sender) ^ (*p == 'c')`: true -> the bytes-written counter,
-    // false -> the bytes-read counter. On the sender the written counter holds
-    // the file data (read holds the checksum header); on the receiver the roles
-    // of the two physical counters swap. Map each selected counter back to the
-    // quantity oc-rsync tracks per file so the printed value matches upstream.
-    let selects_written = is_sender ^ want_checksum;
-    let written_is_data = is_sender;
-    if selects_written == written_is_data {
-        event.bytes_transferred()
-    } else {
+    if want_checksum {
         SUM_HEAD_WIRE_BYTES
+    } else {
+        event.bytes_transferred()
     }
 }
 
@@ -278,9 +282,10 @@ fn escape_render_path(path: &Path, escape: EscapeStyle) -> Vec<u8> {
 }
 
 /// Renders `%n`: the transfer-relative name, with a trailing slash for a
-/// directory (upstream `log.c:756-757`).
+/// directory (upstream `log.c:756-757`). It is the sender's name, which keeps
+/// the leading `/` of an absolute `--relative` operand (`flist.c:2887-2888`).
 fn render_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
-    let mut rendered = escape_render_path(event.relative_path(), escape);
+    let mut rendered = escape_render_path(&event.sender_name(), escape);
     if rendered.last() != Some(&b'/')
         && event.metadata().map(ClientEntryMetadata::kind).map_or_else(
             // `EntryDeleted` rows carry no metadata snapshot, so fall back to the

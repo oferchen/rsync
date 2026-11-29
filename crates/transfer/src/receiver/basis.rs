@@ -58,6 +58,15 @@ pub struct BasisFileResult {
     /// session thread, whose thread-local verbosity is actually seeded - a
     /// rayon signature worker's is not (upstream: generator.c:2491-2493).
     pub backup_notice: Option<crate::pipeline::messages::BackupNotice>,
+    /// Why the destination file, which exists, could not be opened as the
+    /// basis. The file is then requested whole (`signature` is `None`) and no
+    /// reference directory or fuzzy candidate stands in for it. The caller
+    /// reports it on the session thread, for the same reason as
+    /// `backup_notice`.
+    ///
+    /// upstream: generator.c:2355-2368 - `failed to open %s, continuing`, then
+    /// `statret = real_ret = -1` and `write_sum_head(f_out, NULL)` (:2443).
+    pub open_failure: Option<std::io::Error>,
 }
 
 impl BasisFileResult {
@@ -68,6 +77,7 @@ impl BasisFileResult {
         fnamecmp_type: protocol::FnameCmpType::Fname,
         xname: None,
         backup_notice: None,
+        open_failure: None,
     };
 
     /// Returns true if no basis file was found.
@@ -305,19 +315,32 @@ fn try_open_file(path: &std::path::Path) -> Option<(fs::File, u64, PathBuf)> {
 /// the tree.
 ///
 /// upstream: syscall.c:3926-3939 held_dfd_for() + do_open_atfd()
-fn try_open_dest_basis(config: &BasisFileConfig<'_>) -> Option<(fs::File, u64, PathBuf)> {
+fn open_dest_basis(config: &BasisFileConfig<'_>) -> std::io::Result<(fs::File, u64, PathBuf)> {
     #[cfg(unix)]
     let file = fast_io::open_basis_via_sandbox_or_fallback(
         config.sandbox,
         config.dest_dir,
         config.relative_path,
         config.file_path,
-    )
-    .ok()?;
+    )?;
     #[cfg(not(unix))]
-    let file = fast_io::open_basis_nofollow(config.file_path).ok()?;
-    let size = file.metadata().ok()?.len();
-    Some((file, size, config.file_path.to_path_buf()))
+    let file = fast_io::open_basis_nofollow(config.file_path)?;
+    let size = file.metadata()?.len();
+    Ok((file, size, config.file_path.to_path_buf()))
+}
+
+/// Whether a failed `open_dest_basis` left a regular destination file
+/// standing, which is upstream's `statret == 0` at the failing open.
+///
+/// A missing destination is the common case and costs nothing here; any other
+/// errno is settled by one `lstat`.
+///
+/// upstream: generator.c:2189-2194 (only a regular file keeps `statret == 0`),
+/// :2355 (the open of `fnamecmp`)
+fn destination_file_stands(config: &BasisFileConfig<'_>, error: &std::io::Error) -> bool {
+    error.kind() != std::io::ErrorKind::NotFound
+        && fast_io::destination_at::symlink_metadata(config.file_path)
+            .is_ok_and(|meta| meta.is_file())
 }
 
 /// A fuzzy basis the generator selected, ready to be signed and advertised.
@@ -609,6 +632,7 @@ fn generate_basis_signature(
                 fnamecmp_type,
                 xname,
                 backup_notice: None,
+                open_failure: None,
             }
         }
         Err(_) => BasisFileResult::EMPTY,
@@ -738,7 +762,21 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
     // Then the exact destination, reference dirs, and fuzzy, in that order.
     // The exact destination basis is reported to the sender as FNAMECMP_FNAME
     // (no basis-type byte).
-    if let Some((file, size, path)) = try_open_dest_basis(config) {
+    let dest_basis = match open_dest_basis(config) {
+        Ok(opened) => Some(opened),
+        // upstream: generator.c:2355-2368 - a destination that exists but does
+        // not open is reported and then treated as missing: the file is
+        // requested whole. The reference-dir and fuzzy lookups ran earlier,
+        // under `statret != 0` (:2196,2222), so neither replaces it.
+        Err(error) if destination_file_stands(config, &error) => {
+            return BasisFileResult {
+                open_failure: Some(error),
+                ..BasisFileResult::EMPTY
+            };
+        }
+        Err(_) => None,
+    };
+    if let Some((file, size, path)) = dest_basis {
         // upstream: generator.c:2371-2399 - on the delta path, once the
         // destination basis has opened (`inplace && make_backups > 0 &&
         // fnamecmp_type == FNAMECMP_FNAME`), the generator creates the backup
@@ -879,6 +917,7 @@ fn whole_file_basis(config: &BasisFileConfig<'_>) -> BasisFileResult {
         fnamecmp_type,
         xname,
         backup_notice: None,
+        open_failure: None,
     };
     if let Some((_, _, path)) = try_partial_basis(config) {
         return named(path, protocol::FnameCmpType::PartialDir, None);
@@ -2696,5 +2735,54 @@ mod tests {
                 "{rel:?}"
             );
         }
+    }
+
+    // WHY: upstream consults the reference dirs and the fuzzy search only
+    // while the destination is missing (generator.c:2196,2222). One that
+    // exists but does not open is reported and requested whole (:2355-2368);
+    // quietly signing another basis instead hides the unreadable file from
+    // the operator and changes what goes over the wire.
+    #[cfg(unix)]
+    #[test]
+    fn unopenable_destination_is_requested_whole_without_another_basis() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("dest");
+        let alt = tmp.path().join("alt");
+        fs::create_dir(&dest).unwrap();
+        fs::create_dir(&alt).unwrap();
+        let file_path = dest.join("f");
+        for path in [file_path.clone(), dest.join("f.old"), alt.join("f")] {
+            fs::write(path, vec![7u8; 4096]).unwrap();
+        }
+        fs::set_permissions(&file_path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            fs::File::open(&file_path).is_err(),
+            "precondition: a mode-000 file must not open; run this test as a non-root user"
+        );
+        let reference_directories = [ReferenceDirectory::new(
+            crate::config::ReferenceDirectoryKind::Link,
+            alt.clone(),
+        )];
+        let mut config = exact_basis_config(&dest, &file_path, std::path::Path::new("f"), None);
+        config.fuzzy_level = 1;
+        config.reference_directories = &reference_directories;
+
+        let result = find_basis_file_with_config(&config);
+        assert!(result.signature.is_none(), "no block sums: a whole file");
+        assert!(result.basis_path.is_none(), "got {:?}", result.basis_path);
+        assert_eq!(result.fnamecmp_type, protocol::FnameCmpType::Fname);
+        assert_eq!(
+            result.open_failure.as_ref().map(std::io::Error::kind),
+            Some(std::io::ErrorKind::PermissionDenied)
+        );
+
+        // Non-vacuity: with the destination gone, the same request takes the
+        // reference dir's file and has nothing to report.
+        fs::remove_file(&file_path).unwrap();
+        let result = find_basis_file_with_config(&config);
+        assert_eq!(result.basis_path.as_deref(), Some(alt.join("f").as_path()));
+        assert!(result.open_failure.is_none());
     }
 }

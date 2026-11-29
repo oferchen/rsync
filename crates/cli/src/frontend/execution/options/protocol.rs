@@ -3,25 +3,56 @@
 use std::ffi::OsStr;
 
 use core::{
-    client::{FEATURE_UNAVAILABLE_EXIT_CODE, PROTOCOL_INCOMPATIBLE_EXIT_CODE},
+    client::PROTOCOL_INCOMPATIBLE_EXIT_CODE,
     message::{Message, Role},
     rsync_error,
 };
-use protocol::{ParseProtocolVersionErrorKind, ProtocolVersion};
-use std::str::FromStr;
+use protocol::ProtocolVersion;
 
-/// Lowest protocol version upstream rsync accepts on the command line.
-///
-/// upstream: rsync.h:148 `MIN_PROTOCOL_VERSION 20`. `setup_protocol`
-/// (compat.c:631-635) rejects anything below this with `RERR_PROTOCOL`.
-const UPSTREAM_MIN_PROTOCOL: u8 = 20;
-/// Highest protocol version upstream rsync accepts on the command line.
-///
-/// upstream: rsync.h:115 `PROTOCOL_VERSION 33`. `setup_protocol`
-/// (compat.c:636-640) rejects anything above this with `RERR_PROTOCOL`.
-const UPSTREAM_MAX_PROTOCOL: u8 = 33;
+use crate::frontend::arguments::parse_popt_int;
 
-/// Classification of a validated `--protocol` argument.
+/// upstream: compat.c:624-625 `setup_protocol()` - a peer version outside
+/// `MIN_PROTOCOL_VERSION..=MAX_PROTOCOL_VERSION` (rsync.h:148, :150).
+const SHELL_CLEAN: &[&str] = &[
+    "protocol version mismatch -- is your shell clean?",
+    "(see the rsync manpage for an explanation)",
+];
+/// upstream: compat.c:633-634 `setup_protocol()` with `am_server` unset and
+/// `MIN_PROTOCOL_VERSION` 20 (rsync.h:148).
+const AT_LEAST: &[&str] = &["--protocol must be at least 20 on the Client."];
+/// upstream: compat.c:638-639 `setup_protocol()` with `am_server` unset and
+/// `PROTOCOL_VERSION` 33 (rsync.h:115).
+const NO_MORE_THAN: &[&str] = &["--protocol must be no more than 33 on the Client."];
+
+/// One `REFUSALS` row: the first and last `--protocol` value it covers, then
+/// the lines a local copy and a remote transfer print for it.
+type RefusalRow = (
+    i32,
+    i32,
+    Option<&'static [&'static str]>,
+    Option<&'static [&'static str]>,
+);
+
+/// What the client's `setup_protocol()` prints for a `--protocol` value before
+/// it exits `RERR_PROTOCOL`. `None` is a value the transfer accepts.
+///
+/// upstream: compat.c:601-641. A local copy reads its own value back from the
+/// forked server (`remote_protocol == protocol_version`), so compat.c:622-623
+/// catches a value outside `20..=40` and compat.c:637 one in `34..=40`. Against
+/// a remote peer `remote_protocol` is the peer's own in-range version and
+/// compat.c:609-610 lowers a larger value to it, which leaves only
+/// compat.c:632 for a value below 20.
+///
+/// A value above 40 sent to a remote peer is refused by that peer with the
+/// `SHELL_CLEAN` lines (compat.c:622-626 on the server), so the same lines are
+/// printed for it here, before any connection is made.
+const REFUSALS: [RefusalRow; 3] = [
+    (i32::MIN, 19, Some(SHELL_CLEAN), Some(AT_LEAST)),
+    (34, 40, Some(NO_MORE_THAN), None),
+    (41, i32::MAX, Some(SHELL_CLEAN), Some(SHELL_CLEAN)),
+];
+
+/// Classification of an accepted `--protocol` argument.
 ///
 /// Upstream accepts protocol `20..=33` on the command line, but this build only
 /// speaks `28..=33` over the wire. Values in `20..=27` are valid per upstream
@@ -33,96 +64,51 @@ pub(crate) enum ProtocolArg {
     Supported(ProtocolVersion),
     /// An upstream-valid version in `20..=27`, below this build's wire floor.
     LegacyLocalOnly(u8),
+    /// A version in `34..=40` on a remote transfer, which upstream lowers to
+    /// the peer's version (compat.c:609-610): the transfer runs unpinned.
+    PeerLimited,
+}
+
+/// Why a `--protocol` argument stops the run.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum ProtocolArgError {
+    /// popt cannot read the value as an `int`; holds `poptStrerror()`'s text
+    /// (popt/popt.c:1651-1654). Exits `RERR_SYNTAX`.
+    NotAnInt(&'static str),
+    /// `setup_protocol()` refuses the value; holds the lines it prints ahead
+    /// of the `RERR_PROTOCOL` trailer.
+    Refused(&'static [&'static str]),
 }
 
 /// Parses and classifies the `--protocol` command-line argument.
 ///
-/// Mirrors upstream rsync's command-line bounds (`setup_protocol`,
-/// compat.c:631-640): values outside `20..=33` are protocol errors (exit 4 in
-/// this build is reserved for unsupported actions; a bad protocol number is
-/// `RERR_PROTOCOL` = 2). Non-numeric input is a syntax error (exit 1).
-///
-/// Returns user-friendly errors matching upstream rsync diagnostics:
-/// - Exit code 1 for syntax errors (non-numeric input).
-/// - Exit code 2 for a numeric value outside upstream's `20..=33` range.
-pub(crate) fn parse_protocol_version_arg(value: &OsStr) -> Result<ProtocolArg, Message> {
-    let text = value.to_string_lossy();
-    let trimmed = text.trim_matches(|ch: char| ch.is_ascii_whitespace());
-    let display = if trimmed.is_empty() {
-        text.as_ref()
-    } else {
-        trimmed
-    };
-
-    match ProtocolVersion::from_str(text.as_ref()) {
-        // `from_str` only succeeds for this build's supported range (28..=33).
-        Ok(version) => Ok(ProtocolArg::Supported(version)),
-        Err(error) => match error.kind() {
-            // Non-numeric input is a usage error: exit 1 (RERR_SYNTAX).
-            ParseProtocolVersionErrorKind::Empty => Err(syntax_error(
-                display,
-                "protocol value must not be empty".to_owned(),
-            )),
-            ParseProtocolVersionErrorKind::InvalidDigit => Err(syntax_error(
-                display,
-                "protocol version must be an unsigned integer".to_owned(),
-            )),
-            ParseProtocolVersionErrorKind::Negative => Err(syntax_error(
-                display,
-                "protocol version cannot be negative".to_owned(),
-            )),
-            // A value larger than u8 is necessarily above the upstream ceiling.
-            ParseProtocolVersionErrorKind::Overflow => Err(ceiling_error(display)),
-            ParseProtocolVersionErrorKind::UnsupportedRange(raw) => {
-                if raw < UPSTREAM_MIN_PROTOCOL {
-                    Err(floor_error(display))
-                } else if raw > UPSTREAM_MAX_PROTOCOL {
-                    Err(ceiling_error(display))
-                } else {
-                    // 20..=27: valid upstream, below this build's wire floor.
-                    Ok(ProtocolArg::LegacyLocalOnly(raw))
-                }
-            }
-        },
+/// upstream: options.c:863 binds `--protocol` with `POPT_ARG_INT`, so any `int`
+/// passes the option parser and only `setup_protocol()` (compat.c:601-641)
+/// range-checks it. What that check prints depends on whether the transfer is
+/// `remote`; see `REFUSALS`.
+pub(crate) fn parse_protocol_version_arg(
+    value: &OsStr,
+    remote: bool,
+) -> Result<ProtocolArg, ProtocolArgError> {
+    let requested = parse_popt_int(&value.to_string_lossy()).map_err(ProtocolArgError::NotAnInt)?;
+    if let Some(&(_, _, local, peer)) = REFUSALS
+        .iter()
+        .find(|(first, last, _, _)| (*first..=*last).contains(&requested))
+    {
+        let lines = if remote { peer } else { local };
+        return match lines {
+            Some(lines) => Err(ProtocolArgError::Refused(lines)),
+            None => Ok(ProtocolArg::PeerLimited),
+        };
     }
-}
-
-/// Builds a syntax (exit 1) diagnostic for a non-numeric `--protocol` value.
-fn syntax_error(display: &str, detail: String) -> Message {
-    let supported = supported_protocols_list();
-    rsync_error!(
-        FEATURE_UNAVAILABLE_EXIT_CODE,
-        format!(
-            "invalid protocol version '{display}': {detail}; supported protocols are {supported}"
-        )
-    )
-    .with_role(Role::Client)
-}
-
-/// Builds the exit-2 diagnostic for a value below upstream's minimum (20).
-///
-/// upstream: compat.c:633 "--protocol must be at least %d on the %s."
-fn floor_error(display: &str) -> Message {
-    rsync_error!(
-        PROTOCOL_INCOMPATIBLE_EXIT_CODE,
-        format!(
-            "invalid protocol version '{display}': --protocol must be at least {UPSTREAM_MIN_PROTOCOL} on the client"
-        )
-    )
-    .with_role(Role::Client)
-}
-
-/// Builds the exit-2 diagnostic for a value above upstream's maximum (33).
-///
-/// upstream: compat.c:638 "--protocol must be no more than %d on the %s."
-fn ceiling_error(display: &str) -> Message {
-    rsync_error!(
-        PROTOCOL_INCOMPATIBLE_EXIT_CODE,
-        format!(
-            "invalid protocol version '{display}': --protocol must be no more than {UPSTREAM_MAX_PROTOCOL} on the client"
-        )
-    )
-    .with_role(Role::Client)
+    // `REFUSALS` covers every value outside `20..=33`.
+    let Ok(raw) = u8::try_from(requested) else {
+        return Err(ProtocolArgError::Refused(SHELL_CLEAN));
+    };
+    Ok(match ProtocolVersion::try_from(raw) {
+        Ok(version) => ProtocolArg::Supported(version),
+        Err(_) => ProtocolArg::LegacyLocalOnly(raw),
+    })
 }
 
 /// Builds the exit-2 diagnostic for a legacy protocol requested over the wire.

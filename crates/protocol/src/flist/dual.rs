@@ -286,7 +286,9 @@ impl DualFileList {
         let mut w: usize = 0;
         let mut r: usize = 1;
         while r < len {
-            if self.legacy[w].name_bytes() != self.legacy[r].name_bytes() {
+            if self.legacy[w].is_rooted() != self.legacy[r].is_rooted()
+                || self.legacy[w].name_bytes() != self.legacy[r].name_bytes()
+            {
                 w += 1;
                 if w != r {
                     self.legacy.swap(w, r);

@@ -197,6 +197,8 @@ impl ReceiverContext {
         // applied in place (no removal, segment-safe).
         if relative_paths {
             for entry in &mut self.file_list[flat_start..] {
+                // The sub-list is sorted, so the slash the sort honoured goes.
+                entry.set_rooted(false);
                 if entry.path().has_root() {
                     entry.strip_leading_slashes();
                 }

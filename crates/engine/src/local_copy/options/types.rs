@@ -55,6 +55,24 @@ pub enum ReferenceDirectoryKind {
     Link,
 }
 
+impl ReferenceDirectoryKind {
+    /// Names the command-line option this kind was given as.
+    ///
+    /// upstream: `options.c:1468` `alt_dest_opt()`. Upstream reads the single
+    /// `alt_dest_type` in effect rather than a per-entry kind, which it can do
+    /// because combining two alt-dest options is rejected outright
+    /// (`options.c:1854-1858`, exit 1) - so at most one kind is ever present and the
+    /// per-entry kind carries exactly the same information.
+    #[must_use]
+    pub const fn option_name(self) -> &'static str {
+        match self {
+            Self::Compare => "--compare-dest",
+            Self::Copy => "--copy-dest",
+            Self::Link => "--link-dest",
+        }
+    }
+}
+
 /// Reference directory consulted during copy execution.
 ///
 /// This represents a `--compare-dest`, `--copy-dest`, or `--link-dest` directory

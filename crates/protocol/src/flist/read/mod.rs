@@ -779,6 +779,12 @@ impl FileListReader {
         // upstream: flist.c:1080-1084 - clean_fname(CFN_REFUSE_DOT_DOT_DIRS)
         // then reject leading '/' when !relative_paths.
         // In --relative mode, leading slashes are stripped instead.
+        //
+        // upstream: flist.c:3316-3319, flist.c:3662-3674 - the receiver sorts
+        // a `--relative` name with its leading slash and strips it afterwards.
+        // The name is stored stripped, so no path is ever built from a rooted
+        // one, and the slash is kept as a bit for the sort to honour.
+        let rooted = self.relative_paths && converted_name.first() == Some(&b'/');
         let cleaned_name = self.clean_and_validate_name(converted_name)?;
 
         // upstream: flist.c:1356-1363 recv_file_entry() -
@@ -832,6 +838,7 @@ impl FileListReader {
             metadata.nsec,
             flags,
         );
+        entry.set_rooted(rooted);
 
         // upstream: flist.c:1404-1413 - FLAG_HLINKED is recorded only when
         // preserve_hard_links is on, and generator.c:1943 re-checks the

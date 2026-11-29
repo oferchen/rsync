@@ -754,3 +754,38 @@ fn permission_destination_mkdir_denied_exits_file_io() {
     assert_eq!(error.exit_code(), 11);
     assert!(!dest_root.exists());
 }
+
+/// upstream: generator.c:2355-2368 - a destination that exists but cannot be
+/// opened as the delta basis is reported (`failed to open %s, continuing`,
+/// `FERROR`, so the exit code stays 0) and the file is then sent whole. It
+/// must not end the run: the destination is replaced like any other.
+#[test]
+fn permission_unreadable_destination_basis_is_sent_whole() {
+    let temp = tempdir().expect("tempdir");
+    let source_root = temp.path().join("source");
+    fs::create_dir_all(&source_root).expect("create source");
+    let old: Vec<u8> = (0..32_768).map(|i| (i % 251) as u8).collect();
+    let mut new = old.clone();
+    new.extend_from_slice(b"appended tail");
+    fs::write(source_root.join("data.bin"), &new).expect("write source");
+    let dest_root = temp.path().join("dest");
+    fs::create_dir_all(&dest_root).expect("create dest");
+    let basis = create_unreadable_file(&dest_root, "data.bin", &old);
+    assert!(
+        fs::File::open(&basis).is_err(),
+        "precondition: a mode-000 file must not open; run this test as a non-root user"
+    );
+
+    let mut source_operand = source_root.into_os_string();
+    source_operand.push("/");
+    let operands = vec![source_operand, dest_root.into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    let result = plan.execute_with_options(
+        LocalCopyExecution::Apply,
+        LocalCopyOptions::default().whole_file(false),
+    );
+    restore_permissions(&basis, 0o644);
+
+    result.expect("an unopenable basis is reported, not fatal");
+    assert_eq!(fs::read(&basis).expect("read dest"), new);
+}

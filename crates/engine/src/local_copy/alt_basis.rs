@@ -1,8 +1,9 @@
 //! Operator-supplied alternate-basis directory validation.
 //!
 //! upstream: `main.c:880` `check_alt_basis_dirs()`, called from both receiver
-//! entry points - `main.c:1259` (server receiver) and `main.c:1442` (client
-//! receiver) - once the destination directory is the current directory.
+//! entry points - `main.c:1259` (server receiver) and `main.c:1446` (client
+//! receiver) - right after `get_local_name()` has created and entered the
+//! destination directory.
 //!
 //! The check is advisory: upstream warns and continues, leaving the exit code
 //! untouched. Every `basis_link_stat()` caller in `generator.c` already treats
@@ -15,25 +16,12 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use engine::local_copy::{ReferenceDirectory, ReferenceDirectoryKind};
 use logging::warn_log;
 
-/// Names the alt-dest option a basis directory came from.
-///
-/// upstream: `options.c:1468` `alt_dest_opt()`. Upstream reads the single
-/// `alt_dest_type` in effect rather than a per-entry kind, which it can do
-/// because combining two alt-dest options is rejected outright
-/// (`options.c:1854-1858`, exit 1) - so at most one kind is ever present and the
-/// per-entry kind carries exactly the same information.
-fn alt_dest_opt(kind: ReferenceDirectoryKind) -> &'static str {
-    match kind {
-        ReferenceDirectoryKind::Compare => "--compare-dest",
-        ReferenceDirectoryKind::Copy => "--copy-dest",
-        ReferenceDirectoryKind::Link => "--link-dest",
-    }
-}
+use super::{ReferenceDirectory, ReferenceDirectoryKind};
 
-/// Returns the destination as upstream's absolute `curr_dir`.
+/// Returns an anchored basis as upstream prints it, below its absolute
+/// `curr_dir`.
 ///
 /// upstream: `main.c:898-911` joins a relative basis onto `curr_dir`, which is
 /// the *destination* directory - upstream has already chdir'd there by the
@@ -41,53 +29,58 @@ fn alt_dest_opt(kind: ReferenceDirectoryKind) -> &'static str {
 /// "`../prev` relative to the destination", not to the invocation directory.
 ///
 /// `curr_dir` is absolute for upstream because it is a real working directory,
-/// so a relative destination is absolutised against the process cwd to print
-/// the same text. Deliberately not canonicalised: upstream string-joins and
-/// does not resolve symlinks or `..` for this message.
-fn absolute_destination(destination: &Path) -> PathBuf {
-    if destination.is_absolute() {
-        destination.to_path_buf()
+/// so a basis anchored on a relative destination is absolutised against the
+/// process cwd to print the same text. Deliberately not canonicalised: upstream
+/// string-joins and does not resolve symlinks or `..` for this message.
+fn absolute_basis(anchored: &Path) -> PathBuf {
+    if anchored.is_absolute() {
+        anchored.to_path_buf()
     } else {
         match env::current_dir() {
-            Ok(cwd) => cwd.join(destination),
+            Ok(cwd) => cwd.join(anchored),
             // Without a readable cwd there is no absolute form to report, so
             // fall back to the operator's own spelling rather than dropping
             // the warning entirely.
-            Err(_) => destination.to_path_buf(),
+            Err(_) => anchored.to_path_buf(),
         }
     }
 }
 
-/// Whether the CLIENT should run the basis-dir check for a remote transfer.
+/// Warns about each `--compare-dest` / `--copy-dest` / `--link-dest` argument
+/// that is missing or is not a directory, seen from `curr_dir`.
 ///
-/// upstream: `main.c:1446` runs `check_alt_basis_dirs()` on the client only
-/// when the client is the receiver, i.e. on a pull. On a push the remote server
-/// is the receiver and checks its own forwarded argv (`main.c:1259`), because
-/// `options.c:3114-3123` emits the basis-dir args only in that direction - so
-/// warning here too would double-report.
-///
-/// The remote-operand conjunct keeps a purely local copy out: that path has its
-/// own call once `LocalCopyPlan` resolves the destination, and without this the
-/// same run would warn twice.
-pub(crate) fn client_checks_basis_dirs(is_pull: bool, has_remote_operand: bool) -> bool {
-    is_pull && has_remote_operand
+/// `curr_dir` is the directory `get_local_name()` left the receiver in and
+/// `dest_dir_pending` is upstream's `dry_run > 1`, a dry run that did not
+/// create it. The caller runs this only after it has created the destination,
+/// as upstream does (`main.c:1259`, `main.c:1446`).
+pub(crate) fn check_alt_basis_dirs(
+    references: &[ReferenceDirectory],
+    curr_dir: &Path,
+    dest_dir_pending: bool,
+) {
+    for reference in references {
+        let anchored = reference.anchored_at(curr_dir, dest_dir_pending);
+        if let Some(warning) = anchored_basis_dir_warning(&anchored) {
+            warn_log!("{warning}");
+        }
+    }
 }
 
-/// Warns about each `--compare-dest` / `--copy-dest` / `--link-dest` argument
-/// that is missing or is not a directory.
+/// Returns the warning for a basis directory already anchored on the
+/// receiver's `curr_dir` by [`ReferenceDirectory::anchored_at`], or `None`
+/// when it is a directory.
 ///
-/// upstream: `main.c:913-916` - `%s arg does not exist: %s` when the stat
-/// fails, `%s arg is not a dir: %s` when it succeeds on a non-directory. Both
-/// go to `FWARNING` and neither changes the exit code.
-///
-/// The stat follows symlinks (upstream uses `do_stat`, not `do_lstat`), so a
-/// basis directory reached through a symlink is accepted silently.
-pub fn check_alt_basis_dirs(references: &[ReferenceDirectory], destination: &Path) {
-    let curr_dir = absolute_destination(destination);
-    for reference in references {
-        let anchored = reference.anchored_at(&curr_dir, false);
-        check_alt_basis_dir_at(reference.kind, &anchored.path, &anchored.path);
-    }
+/// upstream: `main.c:913-916` stats and prints the rewritten `basis_dir[j]`.
+/// The stat only means something once `get_local_name()` has created the
+/// destination: `dst/../basis` does not resolve while `dst` is missing, which
+/// is why upstream runs the check after it and why the caller must too.
+#[must_use]
+pub fn anchored_basis_dir_warning(reference: &ReferenceDirectory) -> Option<String> {
+    alt_basis_dir_warning(
+        reference.kind,
+        &reference.path,
+        &absolute_basis(&reference.path),
+    )
 }
 
 /// Warns about ONE basis directory, given the path to stat and the spelling to
@@ -108,20 +101,33 @@ pub fn check_alt_basis_dirs(references: &[ReferenceDirectory], destination: &Pat
 /// anchoring rules; what is shared - and what must not be duplicated - is the
 /// choice between the two diagnostics and their exact wording.
 pub fn check_alt_basis_dir_at(kind: ReferenceDirectoryKind, stat_path: &Path, reported: &Path) {
-    let option = alt_dest_opt(kind);
+    if let Some(warning) = alt_basis_dir_warning(kind, stat_path, reported) {
+        warn_log!("{warning}");
+    }
+}
 
-    // `warn_log!` expands to a statement (it ends in `;`), so each arm keeps
-    // it in statement position. Calling it directly as an arm value puts a
-    // trailing-semicolon macro in expression position, which newer compilers
-    // reject outright - and every other caller in the tree does it this way.
+/// Returns the warning for ONE basis directory that is missing or is not a
+/// directory.
+///
+/// upstream: `main.c:913-916` - `%s arg does not exist: %s` when the stat
+/// fails, `%s arg is not a dir: %s` when it succeeds on a non-directory. Both
+/// go to `FWARNING` and neither changes the exit code.
+///
+/// The stat follows symlinks (upstream uses `do_stat`, not `do_lstat`), so a
+/// basis directory reached through a symlink is accepted silently.
+fn alt_basis_dir_warning(
+    kind: ReferenceDirectoryKind,
+    stat_path: &Path,
+    reported: &Path,
+) -> Option<String> {
+    let option = kind.option_name();
     match fs::metadata(stat_path) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => {
-            warn_log!("{option} arg is not a dir: {}", reported.display());
-        }
-        Err(_) => {
-            warn_log!("{option} arg does not exist: {}", reported.display());
-        }
+        Ok(metadata) if metadata.is_dir() => None,
+        Ok(_) => Some(format!("{option} arg is not a dir: {}", reported.display())),
+        Err(_) => Some(format!(
+            "{option} arg does not exist: {}",
+            reported.display()
+        )),
     }
 }
 
@@ -131,11 +137,21 @@ mod tests {
 
     use logging::{DiagnosticEvent, VerbosityConfig, drain_events, init};
 
-    /// Collects the warning texts `check_alt_basis_dirs` emitted.
+    /// Collects the warning texts `check_alt_basis_dirs` emitted for a
+    /// destination that exists, or would in a live run.
     fn warnings_for(references: &[ReferenceDirectory], destination: &Path) -> Vec<String> {
+        warnings_at(references, destination, false)
+    }
+
+    /// Collects the warning texts `check_alt_basis_dirs` emitted.
+    fn warnings_at(
+        references: &[ReferenceDirectory],
+        destination: &Path,
+        dest_dir_pending: bool,
+    ) -> Vec<String> {
         init(VerbosityConfig::default());
         drain_events();
-        check_alt_basis_dirs(references, destination);
+        check_alt_basis_dirs(references, destination, dest_dir_pending);
         drain_events()
             .into_iter()
             .filter_map(|event| match event {
@@ -257,27 +273,69 @@ mod tests {
         );
     }
 
-    /// The client checks basis dirs only when it is the RECEIVER of a REMOTE
-    /// transfer. Exhaustive over both inputs: a push must stay silent (the
-    /// server reports it) and a local copy must stay silent here (the
-    /// local-copy path reports it), or the same run warns twice.
+    /// The stat goes THROUGH the destination, so a sibling basis is only
+    /// reachable once the destination exists. This is why the check has to run
+    /// after `get_local_name()` created it: the same arguments warn before the
+    /// mkdir and are silent after it.
+    ///
+    /// upstream: `main.c:1259`, `main.c:1446` - called after `get_local_name()`.
+    #[cfg(unix)]
     #[test]
-    fn client_only_checks_basis_dirs_on_a_remote_pull() {
-        assert!(
-            client_checks_basis_dirs(true, true),
-            "remote pull must check"
+    fn a_sibling_basis_resolves_only_once_the_destination_exists() {
+        let temp = test_support::create_tempdir();
+        fs::create_dir(temp.path().join("basis")).expect("create basis");
+        let destination = temp.path().join("dest");
+        let references = [link("../basis")];
+
+        assert_eq!(
+            warnings_for(&references, &destination),
+            vec![format!(
+                "--link-dest arg does not exist: {}",
+                destination.join("../basis").display()
+            )],
+            "before the mkdir the path through the destination cannot resolve"
         );
+
+        fs::create_dir(&destination).expect("create dest");
         assert!(
-            !client_checks_basis_dirs(false, true),
-            "remote push: the server receiver checks its own forwarded argv"
+            warnings_for(&references, &destination).is_empty(),
+            "after the mkdir the sibling basis is found, as upstream finds it"
         );
-        assert!(
-            !client_checks_basis_dirs(true, false),
-            "local copy: checked once the LocalCopyPlan destination resolves"
+    }
+
+    /// A dry run never creates the destination, so upstream drops ONE leading
+    /// `../` and stats the sibling directly instead of through the missing
+    /// directory. upstream: `main.c:900-908` (`dry_run > 1`).
+    #[test]
+    fn a_pending_destination_reaches_a_sibling_basis_without_it() {
+        let temp = test_support::create_tempdir();
+        fs::create_dir(temp.path().join("basis")).expect("create basis");
+        let destination = temp.path().join("dest");
+
+        assert_eq!(
+            warnings_at(&[link("../basis"), link("../absent")], &destination, true),
+            vec![format!(
+                "--link-dest arg does not exist: {}",
+                temp.path().join("absent").display()
+            )],
+            "the existing sibling is silent and the missing one is named \
+             without the destination component"
         );
-        assert!(
-            !client_checks_basis_dirs(false, false),
-            "local push is local"
+    }
+
+    /// A basis anchored on a relative destination is reported below the
+    /// working directory, because upstream's `curr_dir` is always absolute.
+    #[test]
+    fn a_relatively_anchored_basis_is_reported_as_absolute() {
+        let anchored = link("no-such-dest/../no-such-basis");
+        let cwd = env::current_dir().expect("cwd");
+
+        assert_eq!(
+            anchored_basis_dir_warning(&anchored),
+            Some(format!(
+                "--link-dest arg does not exist: {}",
+                cwd.join("no-such-dest/../no-such-basis").display()
+            ))
         );
     }
 

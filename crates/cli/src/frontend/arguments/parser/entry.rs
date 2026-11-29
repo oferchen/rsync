@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use compress::algorithm::CompressionAlgorithm;
 
 use crate::frontend::ProgramName;
+use crate::frontend::arguments::popt_error::{parse_popt_port, popt_error, popt_numbers};
 use crate::frontend::arguments::short_options::{
     expand_short_options, hoist_options_before_operands,
 };
@@ -42,10 +43,9 @@ use super::{
 /// `--copy-dest`, and `--link-dest` combined.
 ///
 /// The three options share a single `basis_dir[]` array, so the cap is on their
-/// combined total. A separate conflict rule (upstream: options.c:1889-1895,
-/// mirrored by `conflicts_with_all` on the args) forbids mixing the types, so in
-/// practice the array only ever holds one type. upstream: rsync.h:204
-/// `#define MAX_BASIS_DIRS 20`.
+/// combined total. A separate conflict rule (upstream: options.c:1889-1895)
+/// forbids mixing the types, so in practice the array only ever holds one
+/// type. upstream: rsync.h:204 `#define MAX_BASIS_DIRS 20`.
 const MAX_BASIS_DIRS: usize = 20;
 
 /// Maximum length of a `--write-batch`/`--only-write-batch`/`--read-batch`
@@ -61,43 +61,58 @@ fn last_index(matches: &clap::ArgMatches, id: &str) -> Option<usize> {
     matches.indices_of(id).and_then(Iterator::max)
 }
 
-/// Enforces upstream's [`MAX_BASIS_DIRS`] cap on alt-dest directories.
+/// Applies upstream's two alt-dest rules in command-line order: the three
+/// options may not be mixed, and together they name at most
+/// [`MAX_BASIS_DIRS`] directories.
 ///
-/// upstream: options.c:1898-1903 rejects the arg that would push the shared
-/// `basis_dir[]` array past `MAX_BASIS_DIRS`, reporting the alt-dest option in
-/// effect and exiting `RERR_SYNTAX` (1). The reported option is the first
-/// alt-dest option on the command line, mirroring upstream's `alt_dest_opt(0)`,
-/// which returns the type fixed by the first alt-dest arg parsed.
-fn check_basis_dir_limit(matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+/// upstream: options.c:1889-1903 runs both checks on every alt-dest arg as it
+/// is parsed, the type check first. The first arg fixes the type that
+/// `alt_dest_opt(0)` reports; an arg of another type is refused naming itself
+/// and then that type, and the arg that would push the shared `basis_dir[]`
+/// array past `MAX_BASIS_DIRS` is refused naming that type. Both exit
+/// `RERR_SYNTAX` (1) through option_error() (options.c:933), which prints
+/// them behind the program name.
+fn check_basis_dirs(matches: &clap::ArgMatches, program: &str) -> Result<(), clap::Error> {
     const ALT_DEST: [(&str, &str); 3] = [
         ("compare-dest", "--compare-dest"),
         ("copy-dest", "--copy-dest"),
         ("link-dest", "--link-dest"),
     ];
 
-    let total: usize = ALT_DEST
+    let mut seen: Vec<(usize, &str)> = ALT_DEST
         .iter()
-        .filter_map(|(id, _)| matches.get_many::<OsString>(id).map(Iterator::count))
-        .sum();
-    if total <= MAX_BASIS_DIRS {
-        return Ok(());
-    }
-
-    let option = ALT_DEST
-        .iter()
-        .filter_map(|(id, label)| {
+        .flat_map(|(id, label)| {
             matches
                 .indices_of(id)
-                .and_then(Iterator::min)
-                .map(|index| (index, *label))
+                .into_iter()
+                .flatten()
+                .map(move |index| (index, *label))
         })
-        .min_by_key(|(index, _)| *index)
-        .map_or("--link-dest", |(_, label)| label);
+        .collect();
+    seen.sort_unstable();
 
-    Err(clap::Error::raw(
-        clap::error::ErrorKind::TooManyValues,
-        format!("ERROR: at most {MAX_BASIS_DIRS} {option} args may be specified\n"),
-    ))
+    let Some(&(_, first)) = seen.first() else {
+        return Ok(());
+    };
+    for (count, &(_, wanted)) in seen.iter().enumerate() {
+        if wanted != first {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                format!(
+                    "{program}: ERROR: the {wanted} option conflicts with the {first} option\n"
+                ),
+            ));
+        }
+        if count >= MAX_BASIS_DIRS {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::TooManyValues,
+                format!(
+                    "{program}: ERROR: at most {MAX_BASIS_DIRS} {first} args may be specified\n"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Rejects `--quic`/`--quic-ca` on a build without the QUIC transport with an
@@ -459,10 +474,20 @@ where
     check_daemon_option_argv(&args, program_name.as_str())?;
 
     let command = apply_last_wins_pairs(popt_last_wins(clap_command(program_name.as_str())));
-    let raw = args;
+    let typed = args;
+    let raw = popt_numbers(&command, &typed, program_name.as_str())?;
     let args = hoist_options_before_operands(&command, raw.clone());
     let mut args = expand_short_options(&command, args);
-    let mut matches = command.try_get_matches_from(args.clone())?;
+    let mut matches = command
+        .try_get_matches_from(args.clone())
+        .map_err(|error| {
+            popt_error(
+                error,
+                &clap_command(program_name.as_str()),
+                &typed,
+                program_name.as_str(),
+            )
+        })?;
 
     // A local transfer applies its `-M` values to its receiver half, exactly as
     // upstream's forked server child does: pipe.c:144-149 local_child() re-runs
@@ -501,7 +526,7 @@ fn parsed_args_from_matches(
     program_name: ProgramName,
     refused_remote_option: Option<OsString>,
 ) -> Result<ParsedArgs, clap::Error> {
-    check_basis_dir_limit(&matches)?;
+    check_basis_dirs(&matches, program_name.as_str())?;
     #[cfg(not(feature = "quic"))]
     check_quic_feature(&matches)?;
 
@@ -552,7 +577,22 @@ fn parsed_args_from_matches(
     let connect_program = matches
         .remove_one::<OsString>("connect-program")
         .filter(|value| !value.is_empty());
-    let daemon_port = matches.remove_one::<u16>("port");
+    // upstream: options.c:855 reads --port into an int and nothing checks its
+    // range: main.c:1613-1614 turns a negative port into the default and
+    // socket.c:395 lets getaddrinfo() wrap a larger one. A port outside
+    // 0-65535 is refused here instead, a deliberate difference from 3.5.2.
+    let daemon_port = match matches.remove_one::<OsString>("port") {
+        Some(value) => {
+            let text = value.to_string_lossy();
+            Some(parse_popt_port(&text).map_err(|reason| {
+                clap::Error::raw(
+                    clap::error::ErrorKind::ValueValidation,
+                    format!("{}: --port={text}: {reason}\n", program_name.as_str()),
+                )
+            })?)
+        }
+        None => None,
+    };
     #[cfg(feature = "quic")]
     let quic = matches.get_flag("quic");
     #[cfg(feature = "quic")]

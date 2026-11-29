@@ -275,6 +275,11 @@ pub(crate) struct OutFormatContext {
     /// (`F_SUM`) for every regular file when this is set; otherwise `%C` is
     /// only populated for a transferred file (`ITEM_TRANSFER`).
     pub(super) always_checksum: bool,
+    /// `--dry-run` / `-n` (upstream `!do_xfers`).
+    ///
+    /// Upstream `sender.c:647-648` logs a dry-run item straight after
+    /// `remember_initial_stats()`, so `%b` and `%c` are both 0.
+    pub(super) dry_run: bool,
 }
 
 impl OutFormatContext {
@@ -400,6 +405,19 @@ impl OutFormatContext {
             Some(algorithm) => algorithm,
             None => StrongChecksumAlgorithm::Auto,
         }
+    }
+
+    /// Records `--dry-run`, under which `%b` and `%c` render 0.
+    #[must_use]
+    pub(crate) fn with_dry_run(mut self, dry_run: bool) -> Self {
+        self.dry_run = dry_run;
+        self
+    }
+
+    /// Returns whether `--dry-run` is in effect.
+    #[must_use]
+    pub(super) const fn dry_run(&self) -> bool {
+        self.dry_run
     }
 
     /// Returns whether `--checksum` (`always_checksum`) is in effect.
@@ -551,6 +569,7 @@ mod tests {
             preserve_links: false,
             full_checksum_algorithm: None,
             always_checksum: false,
+            dry_run: false,
         };
         assert_eq!(ctx.remote_host.as_deref(), Some("server.example.com"));
         assert_eq!(ctx.remote_address.as_deref(), Some("192.168.1.1"));

@@ -20,7 +20,7 @@ use crate::client::error::{
     program_line_error, remote_exit_error,
 };
 use crate::exit_code::ExitCode;
-use crate::message::Role;
+use crate::message::{ProcessPhase, Role};
 use crate::server::{DestRootMkdirError, DestRootSelectError, ForkPoint, SafeReadError};
 
 /// The process that reports a failure, by the client's role and, on a pull,
@@ -51,20 +51,22 @@ impl ReportingSide {
     /// The process whose exit trailer closes the run: after the fork the
     /// generator, the parent, is the last to exit (main.c:1142).
     pub(crate) const fn exit_role(self) -> Role {
-        match self {
-            Self::Sender => Role::Sender,
-            Self::PreFork => Role::PreForkReceiver,
-            Self::PostFork { .. } => Role::Generator,
-        }
+        self.who_am_i(ProcessPhase::ForkedGenerator)
     }
 
     /// The process that hits a failure of the client's own receive: the
     /// receiver child once forked.
     pub(crate) const fn local_role(self) -> Role {
+        self.who_am_i(ProcessPhase::ForkedReceiver)
+    }
+
+    /// upstream's `who_am_i()` on this side of the fork, `forked` being the
+    /// half that reports once there are two.
+    const fn who_am_i(self, forked: ProcessPhase) -> Role {
         match self {
-            Self::Sender => Role::Sender,
-            Self::PreFork => Role::PreForkReceiver,
-            Self::PostFork { .. } => Role::Receiver,
+            Self::Sender => Role::who_am_i(false, true, ProcessPhase::BeforeFork),
+            Self::PreFork => Role::who_am_i(false, false, ProcessPhase::BeforeFork),
+            Self::PostFork { .. } => Role::who_am_i(false, false, forked),
         }
     }
 

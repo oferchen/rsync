@@ -103,6 +103,23 @@ impl SourceSpec {
     pub(crate) fn implied_dot_dir(&self) -> Option<&Path> {
         self.implied_dot_dir.as_deref()
     }
+
+    /// Whether the name rsync's sender keeps for this `--relative` operand
+    /// begins with `/`.
+    ///
+    /// Without a `/./` pivot the whole cleaned operand is the name, so an
+    /// absolute operand keeps its leading slash (upstream: flist.c:2887-2888
+    /// `fn = fbuf`). A pivot moves the name past the marker and any slashes
+    /// that follow it (flist.c:2874-2884), which leaves it unrooted. The
+    /// sender never strips the slash (flist.c:3070
+    /// `flist_sort_and_clean(flist, 0)`), so every name it prints carries it;
+    /// only the receiver strips it (flist.c:3316-3319).
+    /// [`Self::relative_root`] is that stripped form.
+    pub(crate) fn relative_name_is_rooted(&self) -> bool {
+        !self.has_dot_dir_marker
+            && matches!(self.path.components().next(), Some(Component::RootDir))
+    }
+
     pub(crate) fn relative_root(&self) -> Option<PathBuf> {
         let skip = self.relative_prefix_components.unwrap_or(0);
         let mut index = 0;
@@ -823,6 +840,25 @@ mod tests {
         let spec = SourceSpec::from_operand(&OsString::from("/tmp/file.txt"), false).unwrap();
         let root = spec.relative_root();
         assert_eq!(root, Some(PathBuf::from("tmp/file.txt")));
+    }
+
+    /// The sender's name for a `--relative` operand keeps a leading slash
+    /// only when the operand is absolute and has no `/./` pivot
+    /// (flist.c:2874-2888).
+    #[cfg(unix)]
+    #[test]
+    fn relative_name_is_rooted_only_for_an_unpivoted_absolute_operand() {
+        for (operand, rooted) in [
+            ("/tmp/file.txt", true),
+            ("/tmp/dir/", true),
+            ("/tmp/./file.txt", false),
+            ("/./tmp/file.txt", false),
+            ("tmp/file.txt", false),
+            ("./tmp/file.txt", false),
+        ] {
+            let spec = SourceSpec::from_operand(&OsString::from(operand), true).unwrap();
+            assert_eq!(spec.relative_name_is_rooted(), rooted, "{operand}");
+        }
     }
 
     #[test]

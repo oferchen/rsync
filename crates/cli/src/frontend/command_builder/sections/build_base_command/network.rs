@@ -45,7 +45,7 @@ pub(super) fn add_network_args(command: ClapCommand) -> ClapCommand {
                 .help("Use PORT as the default rsync:// daemon TCP port when none is specified.")
                 .num_args(1)
                 .action(ArgAction::Set)
-                .value_parser(clap::value_parser!(u16)),
+                .value_parser(OsStringValueParser::new()),
         )
         .arg(
             Arg::new("remote-option")

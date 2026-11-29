@@ -1417,6 +1417,8 @@ fn remote_event_with_source_prefix(relative: &str, source_prefix: Option<&str>) 
         hardlink_leader: None,
         is_new: true,
         is_deletion: false,
+        bytes_transferred: 0,
+        bytes_checksummed: 0,
     })
 }
 
@@ -1440,6 +1442,8 @@ fn remote_pull_hardlink_follower(relative: &str, leader: &str) -> ClientEvent {
         hardlink_leader: Some(PathBuf::from(leader)),
         is_new: true,
         is_deletion: false,
+        bytes_transferred: 0,
+        bytes_checksummed: 0,
     })
 }
 
@@ -1596,6 +1600,75 @@ fn render_percent_b_and_c_swap_counters_on_receiver() {
     let ctx = OutFormatContext::with_is_sender(false);
     assert_eq!(render_format_with_context("%b", &event, &ctx), "5043\n");
     assert_eq!(render_format_with_context("%c", &event, &ctx), "16\n");
+}
+
+#[test]
+fn render_percent_b_and_c_zero_on_a_local_dry_run() {
+    // upstream: sender.c:645-648 - `!do_xfers` logs the item straight after
+    // remember_initial_stats(). Measured with rsync 3.5.2 `-n`: `%b`=0 `%c`=0.
+    let event = make_event(
+        ClientEventKind::DataCopied,
+        true,
+        Some(ClientEntryKind::File),
+        LocalCopyChangeSet::new(),
+    )
+    .with_bytes_transferred_for_test(5000);
+    let ctx = OutFormatContext::with_is_sender(true).with_dry_run(true);
+    assert_eq!(render_format_with_context("%b", &event, &ctx), "0\n");
+    assert_eq!(render_format_with_context("%c", &event, &ctx), "0\n");
+}
+
+/// Builds a remote transfer row for a 2435595-byte file carrying the local
+/// role's wire counts.
+fn remote_event_with_wire_counts(bytes_transferred: u64, bytes_checksummed: u64) -> ClientEvent {
+    ClientEvent::from_remote_itemize(RemoteItemizeFields {
+        relative_path: PathBuf::from("text.txt"),
+        source_prefix: None,
+        itemize: ">f+++++++++".to_owned(),
+        mode: 0o100_644,
+        size: 2_435_595,
+        mtime: 1_700_000_000,
+        mtime_nsec: 0,
+        uid: None,
+        gid: None,
+        is_dir: false,
+        is_symlink: false,
+        symlink_target: None,
+        hardlink_leader: None,
+        is_new: true,
+        is_deletion: false,
+        bytes_transferred,
+        bytes_checksummed,
+    })
+}
+
+#[test]
+fn render_percent_b_and_c_print_a_remote_rows_wire_counts() {
+    // upstream: log.c:789-796 - the logging role's own counters. Measured with
+    // rsync 3.5.2 on a 2435595-byte text file: a push prints `%b`=2435934
+    // `%c`=16, a pull `%b`=2435931 `%c`=0, and a `-z` (zlib) pull `%b`=227494.
+    // `%l` stays the file's length throughout.
+    for (transferred, checksummed, is_sender) in [
+        (2_435_934, 16, true),
+        (2_435_931, 0, false),
+        (227_494, 0, false),
+    ] {
+        let event = remote_event_with_wire_counts(transferred, checksummed);
+        let ctx = OutFormatContext::with_is_sender(is_sender).with_is_pull(!is_sender);
+        assert_eq!(
+            render_format_with_context("%b %c %l", &event, &ctx),
+            format!("{transferred} {checksummed} 2435595\n")
+        );
+    }
+}
+
+#[test]
+fn render_percent_b_and_c_zero_for_a_remote_row_that_moved_nothing() {
+    // A remote row that is not a transfer (or is a dry run's) carries zero
+    // counts; the local engine's numbers must not be applied to it.
+    let event = remote_event_with_wire_counts(0, 0);
+    let ctx = OutFormatContext::with_is_sender(false).with_is_pull(true);
+    assert_eq!(render_format_with_context("%b %c", &event, &ctx), "0 0\n");
 }
 
 #[test]
@@ -1862,6 +1935,7 @@ fn render_remote_host_with_context_populated() {
         preserve_links: false,
         full_checksum_algorithm: None,
         always_checksum: false,
+        dry_run: false,
     };
     assert_eq!(
         render_format_with_context("%h", &event, &context),
@@ -1892,6 +1966,7 @@ fn render_remote_address_with_context_populated() {
         preserve_links: false,
         full_checksum_algorithm: None,
         always_checksum: false,
+        dry_run: false,
     };
     assert_eq!(
         render_format_with_context("%a", &event, &context),
@@ -1922,6 +1997,7 @@ fn render_module_name_with_context_populated() {
         preserve_links: false,
         full_checksum_algorithm: None,
         always_checksum: false,
+        dry_run: false,
     };
     assert_eq!(render_format_with_context("%m", &event, &context), "data\n");
 }
@@ -1949,6 +2025,7 @@ fn render_module_path_with_context_populated() {
         preserve_links: false,
         full_checksum_algorithm: None,
         always_checksum: false,
+        dry_run: false,
     };
     assert_eq!(
         render_format_with_context("%P", &event, &context),
@@ -1979,6 +2056,7 @@ fn render_all_remote_placeholders_with_full_context() {
         preserve_links: false,
         full_checksum_algorithm: None,
         always_checksum: false,
+        dry_run: false,
     };
     let rendered = render_format_with_context("%h %a %m %P", &event, &context);
     assert_eq!(rendered, "host addr mod /path\n");

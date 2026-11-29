@@ -21,9 +21,10 @@ pub fn run_server_stdio<'p>(
     stdin: &mut dyn Read,
     stdout: &mut dyn Write,
     progress: Option<&'p mut dyn TransferProgressCallback>,
+    fork_point: Option<std::sync::Arc<crate::server::ForkPoint>>,
     fatal_report: Option<&'p FatalReport<'p>>,
 ) -> ServerResult {
-    transfer::run_server_stdio(config, stdin, stdout, progress, fatal_report)
+    transfer::run_server_stdio(config, stdin, stdout, progress, fork_point, fatal_report)
 }
 
 /// Executes the native server over the process's own standard input and

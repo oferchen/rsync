@@ -21,7 +21,9 @@
 //!
 //! Until a sink is installed, events are held in the context's buffer in
 //! production order. The in-process local copy renders that buffer with its
-//! post-hoc listing, and tests read it back through the `drain_*` functions.
+//! post-hoc listing, after having [`flush_buffered`] write it out ahead of any
+//! line it prints itself, and tests read it back through the `drain_*`
+//! functions.
 
 use super::config::VerbosityConfig;
 use super::levels::{DebugFlag, InfoFlag};
@@ -116,6 +118,8 @@ pub struct LogContext {
     /// cached copy.
     generation: AtomicU64,
     sink: RwLock<Option<Arc<dyn DiagnosticSink>>>,
+    /// Where [`flush_buffered`] writes while no sink is installed.
+    flush_sink: RwLock<Option<Arc<dyn DiagnosticSink>>>,
     buffer: Mutex<Vec<Stamped<DiagnosticEvent>>>,
     /// Open [`discard_events_from`] scopes while a sink is installed.
     discarding: AtomicU64,
@@ -140,6 +144,7 @@ impl Default for LogContext {
             groups_counts: AtomicBool::new(true),
             generation: AtomicU64::new(1),
             sink: RwLock::new(None),
+            flush_sink: RwLock::new(None),
             buffer: Mutex::new(Vec::new()),
             discarding: AtomicU64::new(0),
             xfer_error: AtomicBool::new(false),
@@ -168,6 +173,24 @@ impl LogContext {
     /// Removes the installed sink, so later events are buffered again.
     pub fn remove_sink(&self) -> Option<Arc<dyn DiagnosticSink>> {
         self.sink
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Installs the sink [`flush_buffered`] writes through. Events are still
+    /// buffered as they are produced: this is for a client that renders the
+    /// buffer after the run and needs it written early only on request.
+    pub fn install_flush_sink(&self, sink: Arc<dyn DiagnosticSink>) {
+        *self
+            .flush_sink
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(sink);
+    }
+
+    /// Removes the sink installed by [`Self::install_flush_sink`].
+    pub fn remove_flush_sink(&self) -> Option<Arc<dyn DiagnosticSink>> {
+        self.flush_sink
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
@@ -548,6 +571,43 @@ pub fn discard_events_from<R>(f: impl FnOnce() -> R) -> R {
     context.lock_buffer().truncate(mark);
     context.discarding.fetch_sub(1, Ordering::AcqRel);
     result
+}
+
+/// Reports whether a [`discard_events_from`] scope is open on the current
+/// context.
+///
+/// For a producer that writes a line of its own outside the buffer: inside
+/// the scope that line is no part of the run and must not be written.
+#[must_use]
+pub fn discarding_events() -> bool {
+    current().discarding.load(Ordering::Acquire) != 0
+}
+
+/// Writes the client-bound events buffered so far through the flush sink, in
+/// production order.
+///
+/// For a producer about to write a line of its own outside the buffer:
+/// upstream's `rwrite()` has written and flushed every earlier line by then
+/// (upstream: log.c:499-501), so the buffered ones have to reach the client
+/// first. Without a flush sink nothing is written and the buffer is kept, and
+/// likewise inside [`discard_events_from`], whose events are no part of the
+/// run. `FLOG` events stay queued for the log-file sink.
+pub fn flush_buffered() {
+    let context = current();
+    if context.discarding.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    let sink = context
+        .flush_sink
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let Some(sink) = sink else {
+        return;
+    };
+    for event in drain_stamped_events_for_client() {
+        sink.write(&event);
+    }
 }
 
 /// Drain the buffered events whose code `accept` selects, leaving the rest.
@@ -1003,6 +1063,15 @@ mod tests {
         assert_eq!(kept, ["before"]);
     }
 
+    /// A line the preview would print straight to stderr is gated on this, or
+    /// the real run prints it a second time.
+    #[test]
+    fn discarding_events_holds_only_inside_the_closure() {
+        assert!(!discarding_events());
+        assert!(discard_events_from(discarding_events));
+        assert!(!discarding_events());
+    }
+
     #[test]
     fn info_gte_default_config() {
         init(VerbosityConfig::default());
@@ -1308,6 +1377,69 @@ mod sink_tests {
         discard_events_from(|| emit_info(InfoFlag::Copy, 1, "preview".to_owned()));
         emit_info(InfoFlag::Copy, 1, "real".to_owned());
         assert_eq!(recorder.lines(), ["real"]);
+    }
+
+    /// upstream: log.c:499-501 - rwrite() has flushed every earlier line when
+    /// the next one is written, so a producer that writes a line itself can
+    /// have the buffered ones written first, in the order they were produced.
+    #[test]
+    fn flush_buffered_writes_the_backlog_in_order_and_keeps_buffering() {
+        let context = LogContext::new();
+        let _guard = enter(Arc::clone(&context));
+        let recorder = Arc::new(Recorder::default());
+        context.install_flush_sink(recorder.clone());
+        emit_info(InfoFlag::Misc, 0, "skipping directory d".to_owned());
+        emit_line(LogCode::Log, b"for the log file");
+        emit_info(InfoFlag::Misc, 0, "skipping directory e".to_owned());
+        assert!(recorder.lines().is_empty(), "nothing is written unasked");
+
+        flush_buffered();
+        assert_eq!(
+            recorder.lines(),
+            ["skipping directory d", "skipping directory e"]
+        );
+        assert_eq!(
+            drain_events_coded(LogCode::Log).len(),
+            1,
+            "an FLOG line stays queued for the log-file sink"
+        );
+
+        emit_info(InfoFlag::Misc, 0, "later".to_owned());
+        assert_eq!(recorder.lines().len(), 2, "a later line is buffered again");
+        assert_eq!(drain_events().len(), 1);
+    }
+
+    #[test]
+    fn flush_buffered_keeps_the_buffer_without_a_flush_sink() {
+        let context = LogContext::new();
+        let _guard = enter(Arc::clone(&context));
+        emit_info(InfoFlag::Misc, 0, "held".to_owned());
+        flush_buffered();
+        assert_eq!(drain_events().len(), 1);
+
+        let recorder = Arc::new(Recorder::default());
+        context.install_flush_sink(recorder.clone());
+        assert!(context.remove_flush_sink().is_some());
+        emit_info(InfoFlag::Misc, 0, "held again".to_owned());
+        flush_buffered();
+        assert!(recorder.lines().is_empty());
+        assert_eq!(drain_events().len(), 1);
+    }
+
+    /// The local copy's dry-run preview must not write a notice the real run
+    /// writes again.
+    #[test]
+    fn flush_buffered_writes_nothing_inside_a_discard_scope() {
+        let context = LogContext::new();
+        let _guard = enter(Arc::clone(&context));
+        let recorder = Arc::new(Recorder::default());
+        context.install_flush_sink(recorder.clone());
+        discard_events_from(|| {
+            emit_info(InfoFlag::Misc, 0, "preview".to_owned());
+            flush_buffered();
+        });
+        assert!(recorder.lines().is_empty());
+        assert!(drain_events().is_empty());
     }
 
     #[test]

@@ -228,7 +228,7 @@ pub(crate) fn create_backup_parents(
     parent: &Path,
     metadata_options: &::metadata::MetadataOptions,
     cache: &BackupDirCache,
-) -> Result<(), LocalCopyError> {
+) -> Result<(), BackupFailure> {
     if parent.as_os_str().is_empty() {
         return Ok(());
     }
@@ -237,8 +237,9 @@ pub(crate) fn create_backup_parents(
     // parent already exists; upstream runs no copy_valid_path here (backup.c:195
     // vs :218), so a plain create_dir_all suffices with no attribute copy.
     let Some(backup_dir) = backup_dir else {
-        return fs::create_dir_all(parent)
-            .map_err(|error| LocalCopyError::io("create backup directory", parent, error));
+        return fs::create_dir_all(parent).map_err(|error| {
+            BackupFailure::Other(LocalCopyError::io("create backup directory", parent, error))
+        });
     };
 
     // Delegate the `--backup-dir` subtree to the shared helper. The local path
@@ -248,15 +249,70 @@ pub(crate) fn create_backup_parents(
     // (backup.c:128, backup.c:445-447). `ACCESSPERMS` is upstream's mode and
     // 0o777 is what `create_dir_all` passed before, so the umask still decides
     // the bits.
+    //
+    // The root is the one element `get_backup_name()` makes itself, so its
+    // failure is told apart from a failure below it.
+    let backup_root = backup_dir_root(destination_root, backup_dir);
+    let mut root_failed = false;
     create_backup_dir_parents(
         destination_root,
         backup_dir,
         parent,
         metadata_options,
         cache,
-        create_backup_dir_confined,
+        |path| {
+            let created = create_backup_dir_confined(path);
+            root_failed |= created.is_err() && path == backup_root.as_path();
+            created
+        },
     )
-    .map_err(|error| LocalCopyError::io("create backup directory", parent, error))
+    .map_err(|error| {
+        let error = LocalCopyError::io("create backup directory", parent, error);
+        if root_failed {
+            BackupFailure::Root(error)
+        } else {
+            BackupFailure::Other(error)
+        }
+    })
+}
+
+/// Why an existing destination entry could not be backed up.
+///
+/// Every caller but one treats the two alike; `finish_transfer()` is where
+/// upstream ends the run on a backup directory it cannot create.
+#[derive(Debug)]
+pub(crate) enum BackupFailure {
+    /// The `--backup-dir` itself could not be created.
+    ///
+    /// upstream: backup.c:206-208 `get_backup_name()` returns NULL when
+    /// `make_path()` fails, and prints nothing.
+    Root(LocalCopyError),
+    /// Any other step of the backup failed.
+    Other(LocalCopyError),
+}
+
+impl From<LocalCopyError> for BackupFailure {
+    fn from(error: LocalCopyError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<BackupFailure> for LocalCopyError {
+    fn from(failure: BackupFailure) -> Self {
+        match failure {
+            BackupFailure::Root(error) | BackupFailure::Other(error) => error,
+        }
+    }
+}
+
+/// The directory a `--backup-dir` value names: itself when absolute, else
+/// resolved against the destination the receiver entered.
+fn backup_dir_root(destination_root: &Path, backup_dir: &Path) -> PathBuf {
+    if backup_dir.is_absolute() {
+        backup_dir.to_path_buf()
+    } else {
+        destination_root.join(backup_dir)
+    }
 }
 
 /// Creates one element of a local `--backup-dir` chain through the ownership
@@ -330,11 +386,7 @@ pub fn create_backup_dir_parents<F>(
 where
     F: FnMut(&Path) -> io::Result<()>,
 {
-    let backup_root = if backup_dir.is_absolute() {
-        backup_dir.to_path_buf()
-    } else {
-        destination_root.join(backup_dir)
-    };
+    let backup_root = backup_dir_root(destination_root, backup_dir);
     let mut validated = cache
         .validated
         .lock()

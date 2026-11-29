@@ -6,7 +6,7 @@
 //! started anyway and died mid-stream with RERR_STREAMIO (12), while upstream
 //! refuses up front with RERR_PROTOCOL (2).
 //!
-//! upstream: compat.c:665-683 (protocol < 30), compat.c:691-721 (protocol < 29).
+//! upstream: compat.c:665-683 (protocol < 30), compat.c:691-730 (protocol < 29).
 use crate::handshake::HandshakeResult;
 use crate::{ServerConfig, ServerRole, run_server_with_handshake};
 use engine::{ReferenceDirectory, ReferenceDirectoryKind};
@@ -15,8 +15,10 @@ use protocol::ProtocolVersion;
 type Set = fn(&mut ServerConfig);
 
 /// Each refused option, the newest protocol that still refuses it, and
-/// upstream's exact refusal line for that protocol.
-const REFUSALS: [(Set, u8, &str); 6] = [
+/// upstream's exact refusal line for that protocol. A basis dir refusal names
+/// the alt-dest option that was given (options.c:1468 `alt_dest_opt()`), which
+/// is what tells the user which option to drop.
+const REFUSALS: [(Set, u8, &str); 11] = [
     (
         |c| c.flags.acls = true,
         29,
@@ -34,26 +36,60 @@ const REFUSALS: [(Set, u8, &str); 6] = [
     ),
     (
         |c| {
-            c.reference_directories = vec![basis("a")];
+            c.reference_directories = basis(ReferenceDirectoryKind::Compare, 1);
             c.write.inplace = true;
         },
         28,
-        "--compare-dest/--copy-dest/--link-dest with --inplace requires protocol 29 or higher (negotiated 28).",
+        "--compare-dest with --inplace requires protocol 29 or higher (negotiated 28).",
     ),
     (
-        |c| c.reference_directories = vec![basis("a"), basis("b")],
+        |c| {
+            c.reference_directories = basis(ReferenceDirectoryKind::Copy, 1);
+            c.write.inplace = true;
+        },
         28,
-        "Using more than one --compare-dest/--copy-dest/--link-dest option requires protocol 29 or higher (negotiated 28).",
+        "--copy-dest with --inplace requires protocol 29 or higher (negotiated 28).",
+    ),
+    (
+        |c| {
+            c.reference_directories = basis(ReferenceDirectoryKind::Link, 1);
+            c.write.inplace = true;
+        },
+        28,
+        "--link-dest with --inplace requires protocol 29 or higher (negotiated 28).",
+    ),
+    (
+        |c| c.reference_directories = basis(ReferenceDirectoryKind::Compare, 2),
+        28,
+        "Using more than one --compare-dest option requires protocol 29 or higher (negotiated 28).",
+    ),
+    (
+        |c| c.reference_directories = basis(ReferenceDirectoryKind::Copy, 2),
+        28,
+        "Using more than one --copy-dest option requires protocol 29 or higher (negotiated 28).",
+    ),
+    (
+        |c| c.reference_directories = basis(ReferenceDirectoryKind::Link, 2),
+        28,
+        "Using more than one --link-dest option requires protocol 29 or higher (negotiated 28).",
     ),
     (
         |c| c.flags.prune_empty_dirs = true,
         28,
         "--prune-empty-dirs requires protocol 29 or higher (negotiated 28).",
     ),
+    (
+        |c| c.write.delay_symlinks = true,
+        28,
+        "--delay-symlinks requires protocol 29 or higher (negotiated 28).",
+    ),
 ];
 
-fn basis(dir: &str) -> ReferenceDirectory {
-    ReferenceDirectory::new(ReferenceDirectoryKind::Compare, dir)
+/// `count` basis dirs of one alt-dest option.
+fn basis(kind: ReferenceDirectoryKind, count: usize) -> Vec<ReferenceDirectory> {
+    (0..count)
+        .map(|index| ReferenceDirectory::new(kind, format!("basis{index}")))
+        .collect()
 }
 
 /// Runs one session against a silent peer and returns the error together

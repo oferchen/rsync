@@ -23,7 +23,10 @@ use crate::frontend::{
     },
 };
 use core::client::{BatchConfig, BatchMode, HumanReadableMode};
-use core::{message::Role, rsync_error};
+use core::{
+    message::{ProcessPhase, Role},
+    rsync_error,
+};
 use engine::operand::{OperandKind, classify_operand};
 use logging::VerbosityConfig;
 use logging_sink::MessageSink;
@@ -39,8 +42,11 @@ use crate::frontend::execution::resolve_stop_options;
 /// Reports a `-M` value a local transfer's server side does not know.
 ///
 /// upstream: pipe.c:144-149 - the forked child refuses it with the remote
-/// prefix and exits RERR_SYNTAX as the receiver, then the parent reads EOF on
-/// the pipe and exits RERR_STREAMIO from whine_about_eof() (io.c:303).
+/// prefix and exits RERR_SYNTAX, then the parent reads EOF on the pipe and
+/// exits RERR_STREAMIO from whine_about_eof() (io.c:303). The child is past
+/// the parent's own parse_arguments() (options.c:2735 cleared
+/// `am_starting_up`) and has not forked, so it is the lone `Receiver`:
+/// 3.5.2 prints `... at pipe.c(149) [Receiver=3.5.2]`.
 fn refuse_local_remote_option<Err: Write>(
     option: UnsupportedOption,
     stderr: &mut MessageSink<Err>,
@@ -48,7 +54,8 @@ fn refuse_local_remote_option<Err: Write>(
     let program = stderr.brand().client_program_name();
     let refusal = option.remote_refusal_line(program);
     let _ = stderr.write_escaped_line(&refusal);
-    fail_with_message(exit_trailer(SYNTAX_ERROR, Role::Receiver), stderr);
+    let child = Role::who_am_i(true, false, ProcessPhase::BeforeFork);
+    fail_with_message(exit_trailer(SYNTAX_ERROR, child), stderr);
     let _ = writeln!(
         stderr.writer_mut(),
         "{program}: connection unexpectedly closed (0 bytes received so far) [{}]",
@@ -690,7 +697,15 @@ where
     // the protocol-gated `--stats` lines; a legacy (< 28) value is validated
     // against the wire range only when an operand is remote.
     let has_remote_operand = remainder.iter().any(|op| operand_is_remote(op));
-    let desired_protocol = resolve_desired_protocol(protocol.as_ref(), has_remote_operand, stderr)?;
+    // upstream: main.c:1480-1507 start_client() - a remote first operand makes
+    // the client the receiver; anything else leaves it the sender.
+    let client_role = if remainder.first().is_some_and(|op| operand_is_remote(op)) {
+        Role::PreForkReceiver
+    } else {
+        Role::Sender
+    };
+    let desired_protocol =
+        resolve_desired_protocol(protocol.as_ref(), has_remote_operand, client_role, stderr)?;
 
     // upstream: options.c:2225-2229 `if (do_stats) parse_output_words("stats2", ...)`
     // (or "stats3" with `-vv`). The legacy `--stats` flag maps to level 2; with

@@ -557,6 +557,52 @@ fn a_confined_mkdir_inside_the_module_still_creates_the_subtree() {
     assert!(fixture.module.join("bak/a/b").is_dir());
 }
 
+/// A path ending in `..` names a directory that already exists, so creating
+/// it succeeds without making anything: this is `--backup-dir=..`.
+///
+/// upstream: `rsync-3.5.2/syscall.c:779` `owner_walk_parent()` hands
+/// `mkdirat()` the `..` after the last slash, and `util1.c:244-246`
+/// `make_path()` accepts the resulting `EEXIST` for a directory.
+#[test]
+fn a_confined_mkdir_of_a_dot_dot_path_inside_the_module_is_accepted() {
+    let fixture = fixture();
+
+    let _session = serve_module(&fixture.module);
+    fast_io::operator_create_dir_all_confined(&fixture.module.join("backup/sub/.."), 0o777)
+        .expect("a `..` that stays inside the module names an existing directory");
+}
+
+/// The same spelling is judged where the `..` really lands, so it cannot be
+/// used to step above the module.
+#[test]
+fn a_confined_mkdir_of_a_dot_dot_path_leaving_the_module_is_refused() {
+    let fixture = fixture();
+
+    let _session = serve_module(&fixture.module);
+    let error = fast_io::operator_create_dir_all_confined(&fixture.module.join(".."), 0o777)
+        .expect_err("a `..` above the module root must be refused");
+
+    assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+}
+
+/// A missing directory followed by `..` is made and then reported as
+/// existing, which fails the whole path.
+///
+/// upstream: `rsync-3.5.2/util1.c:280-281` `make_path()` - after it has made
+/// an ancestor, the `EEXIST` of the trailing `..` is an error. Measured against
+/// rsync 3.5.2 with `--backup-dir=x/..`: `x` is created and the run exits 11.
+#[test]
+fn a_confined_mkdir_of_a_dot_dot_below_a_missing_directory_fails_after_making_it() {
+    let fixture = fixture();
+
+    let _session = serve_module(&fixture.module);
+    let error = fast_io::operator_create_dir_all_confined(&fixture.module.join("new/.."), 0o777)
+        .expect_err("the trailing `..` of a freshly made directory is EEXIST");
+
+    assert_eq!(error.raw_os_error(), Some(libc::EEXIST));
+    assert!(fixture.module.join("new").is_dir());
+}
+
 /// THE SYMLINK-SIDE PIN, the backup ladder's SYMLINK tier. `symlinkat` never
 /// follows its own leaf - an occupied name is `EEXIST` - so the whole exposure
 /// is the PARENT chain, which is what the walk resolves.

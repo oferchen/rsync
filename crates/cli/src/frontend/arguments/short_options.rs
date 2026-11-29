@@ -170,7 +170,7 @@ fn fragment_needs_value(fragment: Option<&String>, value_shorts: &HashSet<char>)
 /// A hidden alias such as `--time-limit` is an option like any other; treating
 /// it as an operand would hoist it behind every other option and reorder the
 /// command line popt processes left to right.
-fn classify_long_options(command: &ClapCommand) -> HashMap<String, bool> {
+pub(super) fn classify_long_options(command: &ClapCommand) -> HashMap<String, bool> {
     let mut long_options = HashMap::new();
 
     for argument in command.get_arguments() {
@@ -247,7 +247,7 @@ pub(crate) fn expand_short_options(command: &ClapCommand, args: Vec<OsString>) -
     expanded
 }
 
-fn classify_short_options(command: &ClapCommand) -> (HashSet<char>, HashSet<char>) {
+pub(super) fn classify_short_options(command: &ClapCommand) -> (HashSet<char>, HashSet<char>) {
     let mut flag_options = HashSet::new();
     let mut value_options = HashSet::new();
 
