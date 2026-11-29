@@ -152,6 +152,7 @@ impl ReceiverContext {
         // entering the flist read because oc-rsync's reader/writer streams
         // are decoupled (no select() loop fanning across them).
         self.forward_files_from_to_sender(writer)?;
+        self.trace_implied_includes()?;
 
         // upstream: flist.c:3373-3376 recv_file_list() - the first list arrival
         // prints the file-list banner on the client's own output. Write it
