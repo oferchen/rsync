@@ -955,113 +955,112 @@ where
     // `surface_landlock_outcome` rather than silently dropped or (as an
     // earlier revision did) escalated into a hard refusal - the abort arm
     // was explicitly rejected in favour of degrade-visibly.
-    if role == ServerRole::Receiver {
-        if let Some(dest) = config.args.last() {
-            let dest_path = std::path::PathBuf::from(dest);
-            if let Some(root) = landlock_root_for_dest(&dest_path) {
-                use fast_io::landlock::{is_supported, restrict_to_paths};
-                if !is_supported() {
-                    // AVAILABILITY, not failure: pre-5.13 kernels, a build
-                    // without the `landlock` feature, and every non-Linux
-                    // target land here. It is the normal state on those
-                    // hosts, so a warning would be noise - debug only, at
-                    // the level `--debug=landlock` reaches.
-                    logging::debug_log!(
-                        Landlock,
-                        1,
-                        "landlock: unavailable on this kernel or build; SEC-1 *at* helpers remain the sole defense"
-                    );
-                } else {
-                    let canonical_root = root.clone();
-                    let mut allowed = vec![root];
+    if role == ServerRole::Receiver
+        && let Some(dest) = config.args.last()
+    {
+        let dest_path = std::path::PathBuf::from(dest);
+        if let Some(root) = landlock_root_for_dest(&dest_path) {
+            use fast_io::landlock::{is_supported, restrict_to_paths};
+            if !is_supported() {
+                // AVAILABILITY, not failure: pre-5.13 kernels, a build
+                // without the `landlock` feature, and every non-Linux
+                // target land here. It is the normal state on those
+                // hosts, so a warning would be noise - debug only, at
+                // the level `--debug=landlock` reaches.
+                logging::debug_log!(
+                    Landlock,
+                    1,
+                    "landlock: unavailable on this kernel or build; SEC-1 *at* helpers remain the sole defense"
+                );
+            } else {
+                let canonical_root = root.clone();
+                let mut allowed = vec![root];
 
-                    // A remote files-from path (upstream
-                    // `options.c:3145-3146` -> server gets `--files-from <path>`)
-                    // sits outside the destination tree. The receiver
-                    // opens it in `forward_files_from_to_sender` to push
-                    // filenames back to the sender; the landlock allowlist
-                    // must include the file's parent or the open fails
-                    // with EACCES (observed as the
-                    // "Permission denied (os error 13)" branch when the
-                    // receiver reached the new forwarder).
-                    if let Some(path) = config.file_selection.files_from_path.as_deref()
-                        && path != "-"
-                    {
-                        let p = std::path::PathBuf::from(path);
-                        if let Some(canon) = p
-                            .canonicalize()
-                            .ok()
-                            .or_else(|| p.parent().and_then(|d| d.canonicalize().ok()))
-                        {
-                            allowed.push(canon);
-                        }
-                    }
-
-                    // upstream: receiver.c:413 open_tmpfile() - an
-                    // operator `--temp-dir` may sit outside the destination,
-                    // even on another filesystem, and the receiver creates,
-                    // copies and unlinks its temp files there. Without it in
-                    // the allowlist every mkstemp fails EACCES. The path is
-                    // resolved the way the receiver resolves it: as given,
-                    // relative to the working directory.
-                    if let Some(canon) = config
-                        .temp_dir
-                        .as_deref()
-                        .and_then(|dir| dir.canonicalize().ok())
+                // A remote files-from path (upstream
+                // `options.c:3145-3146` -> server gets `--files-from <path>`)
+                // sits outside the destination tree. The receiver
+                // opens it in `forward_files_from_to_sender` to push
+                // filenames back to the sender; the landlock allowlist
+                // must include the file's parent or the open fails
+                // with EACCES (observed as the
+                // "Permission denied (os error 13)" branch when the
+                // receiver reached the new forwarder).
+                if let Some(path) = config.file_selection.files_from_path.as_deref()
+                    && path != "-"
+                {
+                    let p = std::path::PathBuf::from(path);
+                    if let Some(canon) = p
+                        .canonicalize()
+                        .ok()
+                        .or_else(|| p.parent().and_then(|d| d.canonicalize().ok()))
                     {
                         allowed.push(canon);
                     }
-
-                    // upstream: generator.c:1782 - with --keep-dirlinks the
-                    // receiver follows a destination symlink that resolves to a
-                    // directory and writes through it, which upstream permits
-                    // even when the target lives outside the transfer root. The
-                    // Landlock allowlist would otherwise deny those writes
-                    // (EACCES), so extend it with the canonical targets of any
-                    // pre-existing destination symlink-to-directory entries. Only
-                    // symlinks already present before the transfer are added, so
-                    // the escape defense against a mid-transfer symlink swap is
-                    // preserved for paths the user did not pre-establish.
-                    if config.flags.keep_dirlinks {
-                        collect_keep_dirlink_targets(&canonical_root, &mut allowed);
-                    }
-
-                    // upstream: backup.c:65-136 and receiver.c:820-849 - a
-                    // --backup-dir or absolute --partial-dir may sit outside
-                    // the destination; the receiver renames files into it and
-                    // creates it on first use, so it needs write rights.
-                    let anchors = landlock_anchors(&dest_path);
-                    let staging = config
-                        .backup_dir
-                        .iter()
-                        .map(std::path::PathBuf::from)
-                        .chain(
-                            config
-                                .partial_dir
-                                .iter()
-                                .filter(|p| p.is_absolute())
-                                .cloned(),
-                        );
-                    for dir in staging {
-                        allowed.extend(
-                            anchored_candidates(&dir, &anchors)
-                                .iter()
-                                .filter_map(|candidate| staging_write_root(candidate)),
-                        );
-                    }
-
-                    let (readable, link_sources) =
-                        alt_basis_roots(&config.reference_directories, &anchors);
-                    let allowed_refs: Vec<&std::path::Path> =
-                        allowed.iter().map(|p| p.as_path()).collect();
-                    let readable_refs: Vec<&std::path::Path> =
-                        readable.iter().map(|p| p.as_path()).collect();
-                    let link_source_refs: Vec<&std::path::Path> =
-                        link_sources.iter().map(|p| p.as_path()).collect();
-                    let outcome =
-                        restrict_to_paths(&allowed_refs, &readable_refs, &link_source_refs);
-                    surface_landlock_outcome(&outcome, &canonical_root, &allowed_refs);
                 }
+
+                // upstream: receiver.c:413 open_tmpfile() - an
+                // operator `--temp-dir` may sit outside the destination,
+                // even on another filesystem, and the receiver creates,
+                // copies and unlinks its temp files there. Without it in
+                // the allowlist every mkstemp fails EACCES. The path is
+                // resolved the way the receiver resolves it: as given,
+                // relative to the working directory.
+                if let Some(canon) = config
+                    .temp_dir
+                    .as_deref()
+                    .and_then(|dir| dir.canonicalize().ok())
+                {
+                    allowed.push(canon);
+                }
+
+                // upstream: generator.c:1782 - with --keep-dirlinks the
+                // receiver follows a destination symlink that resolves to a
+                // directory and writes through it, which upstream permits
+                // even when the target lives outside the transfer root. The
+                // Landlock allowlist would otherwise deny those writes
+                // (EACCES), so extend it with the canonical targets of any
+                // pre-existing destination symlink-to-directory entries. Only
+                // symlinks already present before the transfer are added, so
+                // the escape defense against a mid-transfer symlink swap is
+                // preserved for paths the user did not pre-establish.
+                if config.flags.keep_dirlinks {
+                    collect_keep_dirlink_targets(&canonical_root, &mut allowed);
+                }
+
+                // upstream: backup.c:65-136 and receiver.c:820-849 - a
+                // --backup-dir or absolute --partial-dir may sit outside
+                // the destination; the receiver renames files into it and
+                // creates it on first use, so it needs write rights.
+                let anchors = landlock_anchors(&dest_path);
+                let staging = config
+                    .backup_dir
+                    .iter()
+                    .map(std::path::PathBuf::from)
+                    .chain(
+                        config
+                            .partial_dir
+                            .iter()
+                            .filter(|p| p.is_absolute())
+                            .cloned(),
+                    );
+                for dir in staging {
+                    allowed.extend(
+                        anchored_candidates(&dir, &anchors)
+                            .iter()
+                            .filter_map(|candidate| staging_write_root(candidate)),
+                    );
+                }
+
+                let (readable, link_sources) =
+                    alt_basis_roots(&config.reference_directories, &anchors);
+                let allowed_refs: Vec<&std::path::Path> =
+                    allowed.iter().map(|p| p.as_path()).collect();
+                let readable_refs: Vec<&std::path::Path> =
+                    readable.iter().map(|p| p.as_path()).collect();
+                let link_source_refs: Vec<&std::path::Path> =
+                    link_sources.iter().map(|p| p.as_path()).collect();
+                let outcome = restrict_to_paths(&allowed_refs, &readable_refs, &link_source_refs);
+                surface_landlock_outcome(&outcome, &canonical_root, &allowed_refs);
             }
         }
     }
