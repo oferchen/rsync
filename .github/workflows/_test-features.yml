@@ -157,6 +157,21 @@ jobs:
         run: |
           cargo nextest run --locked --profile ci ${{ matrix.row.args }} 2>&1 | tee nextest-run.log
           bash tools/ci/nextest_flaky_summary.sh nextest-run.log
+      # A test process killed by a signal (SIGTRAP, SIGSEGV, SIGABRT) leaves no
+      # Rust panic text in the log; macOS writes the faulting frame to a crash
+      # report instead. Keep those reports when the test step fails.
+      - name: Upload macOS crash reports
+        if: failure() && runner.os == 'macOS'
+        # Diagnostic files only: an upload outage must not mask the test failure.
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-crash-reports-${{ matrix.row.name }}
+          path: |
+            ~/Library/Logs/DiagnosticReports/*.ips
+            /Library/Logs/DiagnosticReports/*.ips
+          if-no-files-found: ignore
+          retention-days: 14
 
   # ---------------------------------------------------------------------------
   # Linux-only feature rows.
