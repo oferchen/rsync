@@ -1,26 +1,37 @@
-/// End-to-end test for `--safe-links` push over daemon protocol.
+/// End-to-end test that `--safe-links` is what removes the symlinks from a
+/// push to a munging daemon module.
 ///
-/// Verifies that when a client pushes files with `--safe-links` to a daemon
-/// module, symlinks whose targets escape the transfer tree are filtered out
-/// while safe symlinks (targets within the tree) are preserved.
+/// WHY: on a module that munges symlinks (the default with
+/// `use chroot = false`) every stored target starts with `/rsyncd-munged/`,
+/// so `--safe-links` skips every symlink, in-tree or not. A second push of the
+/// same source without the option is the control: it creates all four links
+/// with munged targets, which pins the skip on `--safe-links` rather than on
+/// a receiver that cannot create symlinks at all.
+///
+/// Measured against rsync 3.5.2 as the daemon and as the client, in all four
+/// daemon/client pairings: the `--safe-links` push leaves only `file.txt` and
+/// `subdir/`, and the push without it creates the munged links.
 ///
 /// # Scenario
 ///
 /// Source (client side):
 ///   file.txt          (regular file, "safe-links content")
-///   safe_link         -> file.txt           (within tree - preserved)
-///   subdir/inner_link -> ../file.txt        (within tree - preserved)
-///   unsafe_abs        -> /etc/passwd        (absolute, outside - filtered)
-///   unsafe_rel        -> ../../outside.txt  (relative escape - filtered)
+///   safe_link         -> file.txt
+///   subdir/inner_link -> ../file.txt
+///   unsafe_abs        -> /etc/passwd
+///   unsafe_rel        -> ../../outside.txt
 ///
 /// # Upstream Reference
 ///
-/// - `generator.c:1951` - skip unsafe symlinks when `--safe-links` is set
-/// - `util1.c:1664` - `unsafe_symlink(dest, src)` classification
+/// - `clientserver.c:1074-1075` - `munge_symlinks` defaults to `!use_chroot`.
+/// - `flist.c:1525-1528` - the receiver prepends `SYMLINK_PREFIX` while
+///   decoding the file list.
+/// - `generator.c:1988` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
+///   the munged target.
+/// - `util1.c:1670` - every absolute target is unsafe.
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: safe-links with copy-links push drops the safe in-tree symlink"]
-fn daemon_safe_links_push_excludes_unsafe_preserves_safe() {
+fn daemon_safe_links_push_to_munging_module_skips_every_symlink() {
     use std::os::unix::fs as unix_fs;
 
     let _lock = ENV_LOCK.lock().expect("env lock");
@@ -71,7 +82,7 @@ fn daemon_safe_links_push_excludes_unsafe_preserves_safe() {
             OsString::from("--port"),
             OsString::from(port.to_string()),
             OsString::from("--max-sessions"),
-            OsString::from("2"),
+            OsString::from("3"),
         ])
         .build();
 
@@ -82,52 +93,49 @@ fn daemon_safe_links_push_excludes_unsafe_preserves_safe() {
     source_arg.push("/");
     let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 
+    let links = [
+        ("safe_link", "/rsyncd-munged/file.txt"),
+        ("subdir/inner_link", "/rsyncd-munged/../file.txt"),
+        ("unsafe_abs", "/rsyncd-munged//etc/passwd"),
+        ("unsafe_rel", "/rsyncd-munged/../../outside.txt"),
+    ];
+
     let client_config = core::client::ClientConfig::builder()
-        .transfer_args([source_arg, OsString::from(&rsync_url)])
+        .transfer_args([source_arg.clone(), OsString::from(&rsync_url)])
         .links(true)
         .safe_links(true)
         .build();
 
-    let result = core::client::run_client(client_config);
-
-    match &result {
-        Ok(_summary) => {}
-        Err(e) => {
-            drop(daemon_handle);
-            panic!("safe-links client push failed: {e}");
-        }
+    if let Err(e) = core::client::run_client(client_config) {
+        drop(daemon_handle);
+        panic!("safe-links client push failed: {e}");
     }
 
-    let safe_link_path = dest_dir.join("safe_link");
-    assert!(
-        safe_link_path.symlink_metadata().is_ok(),
-        "safe_link should be present (target is within transfer tree)"
-    );
-    assert_eq!(
-        fs::read_link(&safe_link_path).expect("read safe_link target"),
-        Path::new("file.txt"),
-        "safe_link target should be preserved"
-    );
+    for (link, _) in links {
+        assert!(
+            dest_dir.join(link).symlink_metadata().is_err(),
+            "{link} must not exist: its munged target is absolute, which \
+             --safe-links refuses"
+        );
+    }
 
-    let inner_link_path = dest_dir.join("subdir/inner_link");
-    assert!(
-        inner_link_path.symlink_metadata().is_ok(),
-        "subdir/inner_link should be present (target resolves within transfer tree)"
-    );
-    assert_eq!(
-        fs::read_link(&inner_link_path).expect("read inner_link target"),
-        Path::new("../file.txt"),
-        "inner_link target should be preserved"
-    );
+    let control_config = core::client::ClientConfig::builder()
+        .transfer_args([source_arg, OsString::from(&rsync_url)])
+        .links(true)
+        .build();
 
-    assert!(
-        dest_dir.join("unsafe_abs").symlink_metadata().is_err(),
-        "unsafe_abs must not exist (absolute path outside transfer tree)"
-    );
-    assert!(
-        dest_dir.join("unsafe_rel").symlink_metadata().is_err(),
-        "unsafe_rel must not exist (relative path escapes transfer tree)"
-    );
+    if let Err(e) = core::client::run_client(control_config) {
+        drop(daemon_handle);
+        panic!("control push without safe-links failed: {e}");
+    }
+
+    for (link, munged) in links {
+        assert_eq!(
+            fs::read_link(dest_dir.join(link)).expect(link),
+            Path::new(munged),
+            "without --safe-links the module creates {link} with a munged target"
+        );
+    }
 
     assert_eq!(
         fs::read_to_string(dest_dir.join("file.txt")).expect("read file.txt"),

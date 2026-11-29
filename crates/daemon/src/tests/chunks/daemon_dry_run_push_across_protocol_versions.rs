@@ -147,7 +147,6 @@ fn daemon_dry_run_push_protocol_29() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: dry-run push fails outright when protocol 28 is forced"]
 fn daemon_dry_run_push_protocol_28() {
     let _lock = ENV_LOCK.lock().expect("env lock");
     let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));

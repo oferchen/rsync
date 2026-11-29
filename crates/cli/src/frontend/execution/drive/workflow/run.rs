@@ -797,7 +797,14 @@ where
     // is NOT a hostspec. Remote files-from (`:path` or `host:path`) are read
     // by the server, so the client never opens them.
     let files_from_resolved = resolve_files_from_source(&files_from);
-    let mut file_list_operands = if files_from_resolved.is_remote() {
+    // upstream: options.c:2678-2679 - `--files-from=-` is the one descriptor 0,
+    // and a remote transfer gives it a single reader: main.c:1432-1435
+    // start_filesfrom_forwarding() on a pull. The transfer reads the list
+    // there, so reading standard input here as well would leave it at end of
+    // file and the sender would be forwarded an empty list.
+    let stdin_list_forwarded =
+        has_remote_operand && matches!(files_from_resolved, core::client::FilesFromSource::Stdin);
+    let mut file_list_operands = if files_from_resolved.is_remote() || stdin_list_forwarded {
         Vec::new()
     } else {
         match pass.file_list_operands(&files_from, from0) {

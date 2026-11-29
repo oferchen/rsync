@@ -7,24 +7,32 @@
 /// # Scenario
 ///
 /// Source (client side):
-///   unchanged.txt  (content matches reference)
-///   changed.txt    (content differs from reference)
+///   unchanged.txt  (size and mtime match reference)
+///   changed.txt    (mtime differs from reference)
 ///
-/// Reference directory (on daemon, sibling of dest):
+/// Reference directory (inside the daemon module, sibling of dest):
 ///   unchanged.txt  (same content as source)
 ///   changed.txt    (different content from source)
 ///
-/// Destination (daemon module, initially empty):
+/// Destination (`dest/` inside the daemon module, initially empty):
 ///   After push, only changed.txt should appear - unchanged.txt is skipped
 ///   because the reference already has an identical copy.
 ///
+/// The reference is named relative to the destination (`../reference`) and
+/// lives inside the module. A non-chroot daemon sanitizes the alt-dest
+/// argument against the module root, so an absolute client-side path is
+/// re-rooted under the module, reported as `--compare-dest arg does not
+/// exist`, and every file is transferred.
+///
 /// # Upstream Reference
 ///
-/// - `generator.c:recv_generator()` - compare_dest lookup before transfer
-/// - `options.c` - `--compare-dest` sets `compare_dest` path list
+/// - `main.c:1252-1259` - `sanitize_path()` on each basis dir, then
+///   `check_alt_basis_dirs()`
+/// - `generator.c:1119-1139` - `try_dests_reg()` quick-check against each
+///   basis dir
+/// - `flist.c:2974-2976` - a directory operand is skipped without `-r`
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: compare-dest push re-sends an unchanged file instead of skipping it"]
 fn daemon_compare_dest_push_skips_unchanged_files() {
     let _lock = ENV_LOCK.lock().expect("env lock");
     let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));
@@ -38,8 +46,9 @@ fn daemon_compare_dest_push_skips_unchanged_files() {
     fs::write(source_dir.join("unchanged.txt"), b"shared content\n").expect("write unchanged");
     fs::write(source_dir.join("changed.txt"), b"new version\n").expect("write changed");
 
-    let ref_dir = temp.path().join("reference");
-    fs::create_dir(&ref_dir).expect("create reference");
+    let module_dir = temp.path().join("module");
+    let ref_dir = module_dir.join("reference");
+    fs::create_dir_all(&ref_dir).expect("create reference");
 
     fs::write(ref_dir.join("unchanged.txt"), b"shared content\n").expect("write ref unchanged");
     fs::write(ref_dir.join("changed.txt"), b"old version\n").expect("write ref changed");
@@ -55,7 +64,7 @@ fn daemon_compare_dest_push_skips_unchanged_files() {
     ::test_support::file_times::set_file_mtime(source_dir.join("unchanged.txt"), old_time)
         .expect("backdate source unchanged");
 
-    let dest_dir = temp.path().join("dest");
+    let dest_dir = module_dir.join("dest");
     fs::create_dir(&dest_dir).expect("create dest");
 
     let config_file = temp.path().join("rsyncd.conf");
@@ -64,7 +73,7 @@ fn daemon_compare_dest_push_skips_unchanged_files() {
          path = {}\n\
          read only = false\n\
          use chroot = false\n",
-        dest_dir.display()
+        module_dir.display()
     );
     fs::write(&config_file, config_content).expect("write daemon config");
 
@@ -87,11 +96,12 @@ fn daemon_compare_dest_push_skips_unchanged_files() {
 
     let mut source_arg = source_dir.clone().into_os_string();
     source_arg.push("/");
-    let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
+    let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/dest/");
 
     let client_config = core::client::ClientConfig::builder()
+        .recursive(true)
         .transfer_args([source_arg, OsString::from(&rsync_url)])
-        .compare_destination(&ref_dir)
+        .compare_destination("../reference")
         .build();
 
     let result = core::client::run_client(client_config);
@@ -138,20 +148,26 @@ fn daemon_compare_dest_push_skips_unchanged_files() {
 ///   unchanged.txt  (content matches reference)
 ///   new_file.txt   (not in reference)
 ///
-/// Reference directory (on daemon, sibling of dest):
+/// Reference directory (inside the daemon module, sibling of dest):
 ///   unchanged.txt  (same content as source)
 ///
-/// Destination (daemon module, initially empty):
+/// Destination (`dest/` inside the daemon module, initially empty):
 ///   After push, unchanged.txt should be a hard link to the reference copy,
 ///   and new_file.txt should be a regular copy.
 ///
+/// The reference is named as the module-rooted absolute path `/reference`:
+/// a non-chroot daemon re-roots an absolute alt-dest argument under the
+/// module, so a client-side absolute path outside the module is reported as
+/// `--link-dest arg does not exist` and every file is transferred instead.
+///
 /// # Upstream Reference
 ///
-/// - `generator.c:recv_generator()` - link_dest hard-links unchanged files
-/// - `receiver.c` - falls back to hard-link when basis matches
+/// - `main.c:1252-1259` - `sanitize_path()` on each basis dir, then
+///   `check_alt_basis_dirs()`
+/// - `generator.c:1151-1193` - `try_dests_reg()` hard-links an exact match
+/// - `flist.c:2974-2976` - a directory operand is skipped without `-r`
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: link-dest push copies the unchanged file instead of hard-linking the reference"]
 fn daemon_link_dest_push_creates_hardlinks() {
     use std::os::unix::fs::MetadataExt;
 
@@ -167,8 +183,9 @@ fn daemon_link_dest_push_creates_hardlinks() {
     fs::write(source_dir.join("unchanged.txt"), b"shared content\n").expect("write unchanged");
     fs::write(source_dir.join("new_file.txt"), b"brand new\n").expect("write new_file");
 
-    let ref_dir = temp.path().join("reference");
-    fs::create_dir(&ref_dir).expect("create reference");
+    let module_dir = temp.path().join("module");
+    let ref_dir = module_dir.join("reference");
+    fs::create_dir_all(&ref_dir).expect("create reference");
 
     fs::write(ref_dir.join("unchanged.txt"), b"shared content\n").expect("write ref unchanged");
 
@@ -181,7 +198,7 @@ fn daemon_link_dest_push_creates_hardlinks() {
     ::test_support::file_times::set_file_mtime(source_dir.join("unchanged.txt"), old_time)
         .expect("backdate source unchanged");
 
-    let dest_dir = temp.path().join("dest");
+    let dest_dir = module_dir.join("dest");
     fs::create_dir(&dest_dir).expect("create dest");
 
     let config_file = temp.path().join("rsyncd.conf");
@@ -190,7 +207,7 @@ fn daemon_link_dest_push_creates_hardlinks() {
          path = {}\n\
          read only = false\n\
          use chroot = false\n",
-        dest_dir.display()
+        module_dir.display()
     );
     fs::write(&config_file, config_content).expect("write daemon config");
 
@@ -213,11 +230,12 @@ fn daemon_link_dest_push_creates_hardlinks() {
 
     let mut source_arg = source_dir.clone().into_os_string();
     source_arg.push("/");
-    let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
+    let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/dest/");
 
     let client_config = core::client::ClientConfig::builder()
+        .recursive(true)
         .transfer_args([source_arg, OsString::from(&rsync_url)])
-        .link_destination(&ref_dir)
+        .link_destination("/reference")
         .build();
 
     let result = core::client::run_client(client_config);

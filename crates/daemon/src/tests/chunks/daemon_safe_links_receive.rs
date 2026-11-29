@@ -1,41 +1,43 @@
-/// End-to-end test for `--safe-links` receiver filtering over daemon protocol.
+/// End-to-end test for `--safe-links` on a push to a daemon module that
+/// sanitizes symlink targets instead of munging them.
 ///
-/// Verifies that the daemon's receiver filters unsafe symlinks when a client
-/// pushes to a module configured with `munge symlinks = false` and
-/// `use chroot = false`. This exercises the receiver-side safe-links check
-/// in `receiver/directory.rs` rather than the generator-side check used
-/// during pull transfers.
+/// WHY: the receiver evaluates `--safe-links` on the target as stored in its
+/// file list, not on the wire bytes. A module with `use chroot = false` and
+/// `munge symlinks = false` sanitizes every received target while decoding
+/// the file list (flist.c:1557), which strips the leading `/` and every `..`
+/// that would climb above the module root. By the time the generator runs
+/// `unsafe_symlink()` (generator.c:1988) the stored target is relative and
+/// in-tree, so no link is skipped and none can resolve outside the module.
+/// This cell fails if the check moves ahead of the sanitize step (the links
+/// with rewritten targets would vanish) or if the sanitize step is lost (the
+/// targets would be stored verbatim).
+///
+/// Measured against rsync 3.5.2 as the daemon and as the client, in all four
+/// daemon/client pairings: the trees are identical to the one asserted here.
 ///
 /// # Scenario
 ///
-/// Source (client side):
+/// Source (client side) and what the daemon module stores:
 ///   file.txt          (regular file, "hello")
 ///   subdir/deep.txt   (regular file, "deep")
-///   safe_link         -> file.txt           (within tree - preserved)
-///   subdir/inner_link -> ../file.txt        (within tree - preserved)
-///   subdir/peer_link  -> deep.txt           (within tree - preserved)
-///   unsafe_link       -> /etc/passwd        (absolute, outside - filtered)
-///   escape_link       -> ../../outside.txt  (relative escape - filtered)
-///   subdir/deep_esc   -> ../../outside.txt  (relative escape from subdir - filtered)
-///
-/// Destination (daemon module with munge symlinks off, initially empty):
-///   file.txt          - present
-///   subdir/deep.txt   - present
-///   safe_link         - present (target within tree)
-///   subdir/inner_link - present (target within tree)
-///   subdir/peer_link  - present (target within tree)
-///   unsafe_link       - absent  (target outside tree)
-///   escape_link       - absent  (target outside tree)
-///   subdir/deep_esc   - absent  (target outside tree)
+///   safe_link         -> file.txt           stored as file.txt
+///   subdir/inner_link -> ../file.txt        stored as ../file.txt
+///   subdir/peer_link  -> deep.txt           stored as deep.txt
+///   unsafe_link       -> /etc/passwd        stored as etc/passwd
+///   escape_link       -> ../../outside.txt  stored as outside.txt
+///   subdir/deep_esc   -> ../../outside.txt  stored as ../outside.txt
 ///
 /// # Upstream Reference
 ///
-/// - `receiver.c` / `generator.c:1951` - skip unsafe symlinks when `--safe-links`
-/// - `util1.c:1664` - `unsafe_symlink(dest, src)` classification
-/// - `clientserver.c` - `munge_symlinks` defaults to `!use_chroot`
+/// - `clientserver.c:1071-1075` - `sanitize_paths` is set for a module whose
+///   path survives the chroot; `munge_symlinks` comes from the module.
+/// - `flist.c:1557` - `sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`
+///   rewrites the target when `sanitize_paths && !munge_symlinks`.
+/// - `generator.c:1988` - `safe_symlinks && unsafe_symlink(sl, fname)` reads
+///   the stored target.
+/// - `util1.c:1664` - `unsafe_symlink(dest, src)` classification.
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: safe-links receive materialises an absolute out-of-tree symlink"]
 fn daemon_safe_links_receive() {
     use std::os::unix::fs as unix_fs;
 
@@ -124,58 +126,39 @@ fn daemon_safe_links_receive() {
         }
     }
 
-    let safe_link_path = dest_dir.join("safe_link");
-    assert!(
-        safe_link_path.symlink_metadata().is_ok(),
-        "safe_link should be present (target is within transfer tree)"
-    );
-    let safe_target = fs::read_link(&safe_link_path).expect("read safe_link target");
+    let stored = |name: &str| fs::read_link(dest_dir.join(name)).expect(name);
+
     assert_eq!(
-        safe_target.to_str().unwrap(),
-        "file.txt",
-        "safe_link target should be preserved"
+        stored("safe_link"),
+        Path::new("file.txt"),
+        "an in-tree target is stored unchanged"
     );
-
-    let inner_link_path = dest_dir.join("subdir/inner_link");
-    assert!(
-        inner_link_path.symlink_metadata().is_ok(),
-        "subdir/inner_link should be present (target resolves within transfer tree)"
-    );
-    let inner_target = fs::read_link(&inner_link_path).expect("read inner_link target");
     assert_eq!(
-        inner_target.to_str().unwrap(),
-        "../file.txt",
-        "inner_link target should be preserved"
+        stored("subdir/inner_link"),
+        Path::new("../file.txt"),
+        "a parent step that stays inside the module is stored unchanged"
     );
-
-    let peer_link_path = dest_dir.join("subdir/peer_link");
-    assert!(
-        peer_link_path.symlink_metadata().is_ok(),
-        "subdir/peer_link should be present (target is sibling in same directory)"
-    );
-    let peer_target = fs::read_link(&peer_link_path).expect("read peer_link target");
     assert_eq!(
-        peer_target.to_str().unwrap(),
-        "deep.txt",
-        "peer_link target should be preserved"
+        stored("subdir/peer_link"),
+        Path::new("deep.txt"),
+        "a sibling target is stored unchanged"
     );
-
-    assert!(
-        !dest_dir.join("unsafe_link").exists()
-            && dest_dir.join("unsafe_link").symlink_metadata().is_err(),
-        "unsafe_link must not exist (absolute path outside transfer tree)"
+    assert_eq!(
+        stored("unsafe_link"),
+        Path::new("etc/passwd"),
+        "an absolute target is made relative to the module root before \
+         --safe-links reads it, so the link is created"
     );
-
-    assert!(
-        !dest_dir.join("escape_link").exists()
-            && dest_dir.join("escape_link").symlink_metadata().is_err(),
-        "escape_link must not exist (relative path escapes transfer tree)"
+    assert_eq!(
+        stored("escape_link"),
+        Path::new("outside.txt"),
+        "parent steps above the module root are dropped before --safe-links \
+         reads the target, so the link is created"
     );
-
-    assert!(
-        !dest_dir.join("subdir/deep_esc").exists()
-            && dest_dir.join("subdir/deep_esc").symlink_metadata().is_err(),
-        "subdir/deep_esc must not exist (relative path escapes from subdirectory)"
+    assert_eq!(
+        stored("subdir/deep_esc"),
+        Path::new("../outside.txt"),
+        "only the parent step that stays inside the module survives"
     );
 
     let file_content = fs::read_to_string(dest_dir.join("file.txt")).expect("read file.txt");

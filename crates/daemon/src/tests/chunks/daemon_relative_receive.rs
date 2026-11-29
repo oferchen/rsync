@@ -4,6 +4,13 @@
 /// source-relative path hierarchy at the destination, including implied
 /// parent directories.
 ///
+/// The client runs `-r -R <source>/./ <module>/`. `-R` alone does not
+/// recurse: without `-r` both rsync 3.5.2 and oc-rsync print
+/// `skipping directory <source>` and transfer nothing (`flist.c:2974-2976`).
+/// The `/./` marker makes the names relative to `<source>`; without it `-R`
+/// recreates the whole absolute source path below the module
+/// (`flist.c:2873-2886`).
+///
 /// # Scenario
 ///
 /// Source (client side):
@@ -21,11 +28,10 @@
 /// # Upstream Reference
 ///
 /// - `options.c` - `--relative` sets `relative_paths`
-/// - `sender.c` - relative path construction in file list
-/// - `receiver.c` - implied directory creation from relative paths
+/// - `flist.c:2873-2886` - `/./` marker split in `send_file_list()`
+/// - `flist.c:2455 send_implied_dirs()` - implied parent directories
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: relative push does not recreate the nested source path"]
 fn daemon_relative_receive_preserves_nested_paths() {
     let _lock = ENV_LOCK.lock().expect("env lock");
     let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));
@@ -77,13 +83,15 @@ fn daemon_relative_receive_preserves_nested_paths() {
     // Drop the probe connection so the daemon worker finishes quickly
     drop(probe_stream);
 
-    // Use trailing slash on source so contents are transferred with relative paths
+    // upstream: flist.c:2873-2886 - the `/./` marker splits the operand into
+    // the directory to enter and the relative name to send.
     let mut source_arg = source_dir.clone().into_os_string();
-    source_arg.push("/");
+    source_arg.push("/./");
     let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 
     let client_config = core::client::ClientConfig::builder()
         .transfer_args([source_arg, OsString::from(&rsync_url)])
+        .recursive(true)
         .relative_paths(true)
         .build();
 

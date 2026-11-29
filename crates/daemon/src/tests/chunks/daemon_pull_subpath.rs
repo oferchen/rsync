@@ -10,8 +10,8 @@
 // Each test stands up a temporary daemon module, issues a pull, and asserts
 // the destination layout. The cases cover the four upstream-supported sub-
 // path shapes: a single file, a sub-directory with trailing slash, a sub-
-// directory without trailing slash (oc-rsync's non-relative-mode dotdir
-// semantics flatten the leaf), and a deeply nested file.
+// directory without trailing slash (the leaf directory itself is sent, so it
+// is recreated under the destination), and a deeply nested file.
 //
 // Upstream reference:
 // - `clientserver.c:1154` - `read_args()` with `mod_name` triggers `glob_expand_module`
@@ -175,7 +175,6 @@ fn daemon_pull_subpath_directory_trailing_slash_flattens_contents() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: directory sub-path pull does not transfer the subtree leaves"]
 fn daemon_pull_subpath_directory_no_trailing_slash_walks_subtree() {
     let _lock = ENV_LOCK.lock().expect("env lock");
     let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));
@@ -194,13 +193,13 @@ fn daemon_pull_subpath_directory_no_trailing_slash_walks_subtree() {
     let (probe, handle) = launch_subpath_daemon(&config_file, port, held);
     drop(probe);
 
-    // upstream: flist.c:2861-2872 - without a trailing slash the source is
-    // still a directory: oc-rsync's non-relative walk emits dot + children
-    // (matching the `non_relative_mode_uses_basename` regression test),
-    // so the destination receives the children directly without a `d2/`
-    // wrapper. The critical regression check is that the unrelated module
-    // root file is NOT transferred - the sub-path constraint must hold even
-    // when the sub-path resolves to a directory.
+    // upstream: flist.c:2861-2871 - without a trailing slash the operand
+    // splits into dir=d1, fn=d2 and stays a NORMAL_NAME (flist.c:2835-2857
+    // promote only a trailing slash or dot to DOTDIR_NAME). The file list
+    // therefore carries `d2` itself and `-r` adds `d2/f2` and
+    // `d2/sibling.txt`, so the destination gains a `d2/` directory. The
+    // unrelated module root file must NOT be transferred - the sub-path
+    // constraint must hold even when the sub-path resolves to a directory.
     let url = format!("rsync://127.0.0.1:{port}/sub/d1/d2");
     let client_config = core::client::ClientConfig::builder()
         .transfer_args([OsString::from(&url), OsString::from(dest.as_os_str())])
@@ -212,17 +211,25 @@ fn daemon_pull_subpath_directory_no_trailing_slash_walks_subtree() {
         panic!("no-trailing-slash sub-path pull failed: {e}");
     }
 
-    // Children of d1/d2 must be present (flattened under dest by oc-rsync's
-    // non-relative dotdir semantics).
+    // Children of d1/d2 must be present below the recreated leaf directory.
     assert_eq!(
-        fs::read(dest.join("f2")).expect("read pulled f2"),
+        fs::read(dest.join("d2").join("f2")).expect("read pulled d2/f2"),
         b"sub-path leaf content\n",
-        "directory sub-path pull must transfer leaf contents",
+        "directory sub-path pull must transfer leaf contents under <dest>/d2",
     );
     assert_eq!(
-        fs::read(dest.join("sibling.txt")).expect("read pulled sibling"),
+        fs::read(dest.join("d2").join("sibling.txt")).expect("read pulled d2/sibling.txt"),
         b"sibling under d2\n",
         "directory sub-path pull must transfer all children of the leaf dir",
+    );
+    // Only a trailing slash sends the contents without the directory.
+    assert!(
+        !dest.join("f2").exists(),
+        "directory sub-path pull without a trailing slash must not flatten the leaf dir",
+    );
+    assert!(
+        !dest.join("d1").exists(),
+        "directory sub-path pull must not recreate the parent components",
     );
     // Files outside the requested sub-path must NOT come along - this is the
     // core invariant the fix establishes.
@@ -283,12 +290,16 @@ fn daemon_pull_subpath_deeply_nested_file_emits_basename() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "task 1246: parent-dir traversal pull is blocked silently instead of erroring"]
 fn daemon_pull_subpath_rejects_parent_dir_traversal() {
-    // A crafted `rsync://h/mod/../etc/passwd` URL must be refused at
-    // the daemon's argument-resolution stage. The chroot / Landlock layer
-    // covers the same ground inside the sandbox, but defense-in-depth here
-    // ensures non-chroot daemons cannot leak files outside the module root.
+    // A crafted `rsync://h/mod/../secret.txt` URL must never reach a file
+    // beside the module root. An unchrooted daemon does not refuse the
+    // request: it clamps the leading `..` at the module root, so the request
+    // names `<module>/secret.txt`.
+    //
+    // upstream: clientserver.c:1071-1072 sets `sanitize_paths` for an
+    // unchrooted module; util1.c:848-849 glob_expand() then runs each request
+    // arg through sanitize_path(NULL, arg, "", 0, ...), whose depth of 0 drops
+    // every `..` that would climb past the top dir (util1.c:1281-1291).
     let _lock = ENV_LOCK.lock().expect("env lock");
     let _primary = EnvGuard::set(DAEMON_FALLBACK_ENV, OsStr::new("0"));
     let _secondary = EnvGuard::set(CLIENT_FALLBACK_ENV, OsStr::new("0"));
@@ -310,23 +321,54 @@ fn daemon_pull_subpath_rejects_parent_dir_traversal() {
     drop(probe);
 
     let url = format!("rsync://127.0.0.1:{port}/sub/../secret.txt");
-    let client_config = core::client::ClientConfig::builder()
-        .transfer_args([OsString::from(&url), OsString::from(dest.as_os_str())])
-        .build();
-    let result = core::client::run_client(client_config);
+    let pull = || {
+        let client_config = core::client::ClientConfig::builder()
+            .transfer_args([OsString::from(&url), OsString::from(dest.as_os_str())])
+            .build();
+        core::client::run_client(client_config)
+    };
 
-    assert!(
-        result.is_err(),
-        "traversal pull must fail; secret file was {}",
-        if dest.join("secret.txt").exists() {
-            "READ THROUGH"
-        } else {
-            "not transferred but client did not error"
-        },
+    // The module holds no `secret.txt`, so the clamped name is missing.
+    // upstream: flist.c:2948-2957 - the sender reports `link_stat "secret.txt"
+    // (in sub) failed: No such file or directory (2)` as FERROR_XFER and
+    // carries on, so the run completes and the client exits RERR_PARTIAL
+    // (main.c:1714-1715).
+    let summary = match pull() {
+        Ok(summary) => summary,
+        Err(e) => {
+            drop(handle);
+            panic!("traversal pull must finish its run and report a partial transfer: {e}");
+        }
+    };
+    assert_eq!(
+        summary.io_error_exit_code(),
+        Some(23),
+        "a `..` request naming nothing inside the module must exit 23",
     );
     assert!(
         !dest.join("secret.txt").exists(),
         "traversal pull must NEVER place a file outside the module on disk",
+    );
+
+    // With a `secret.txt` inside the module the same URL serves that file,
+    // which proves the `..` resolved to the module root and not its parent.
+    fs::write(module_dir.join("secret.txt"), b"module copy\n").expect("write module secret");
+    let summary = match pull() {
+        Ok(summary) => summary,
+        Err(e) => {
+            drop(handle);
+            panic!("clamped traversal pull failed: {e}");
+        }
+    };
+    assert_eq!(
+        summary.io_error_exit_code(),
+        None,
+        "the clamped request names an existing module file",
+    );
+    assert_eq!(
+        fs::read(dest.join("secret.txt")).expect("read pulled secret.txt"),
+        b"module copy\n",
+        "`sub/../secret.txt` must serve the module's own file, never its sibling",
     );
 
     drop(handle);
