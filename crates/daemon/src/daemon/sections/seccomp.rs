@@ -354,6 +354,18 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
     // `AT_FDCWD` for both names, so it grants no additional reach.
     #[cfg(target_arch = "x86_64")]
     s.push(libc::SYS_rename);
+    // And `readlink()` into the legacy `readlink` syscall rather than
+    // `readlinkat`: the receiver reads a symlink in a `--link-dest` /
+    // `--compare-dest` directory through `std::fs::read_link` to compare its
+    // target (upstream: generator.c:1272 try_dests_non() -> generator.c:696
+    // quick_check_ok() `do_readlink()`). MEASURED on x86_64:
+    // `readlink("<mod>/alt/link") = -1 EPERM` with `readlinkat` admitted, so
+    // the identical link never matched, was made again and was confirmed to a
+    // `--remove-source-files` sender, which unlinked a source rsync 3.5.2
+    // keeps. It is `readlinkat` with `AT_FDCWD`, so it grants no additional
+    // reach.
+    #[cfg(target_arch = "x86_64")]
+    s.push(libc::SYS_readlink);
 
     // glibc 2.35+ initialises restartable sequences per thread. `SYS_rseq`
     // is missing from older libc bindings; fall back to the documented
@@ -527,6 +539,25 @@ mod seccomp_tests {
         assert!(
             list.binary_search(&libc::SYS_rename).is_ok(),
             "legacy rename missing: --backup-dir cannot move a replaced file",
+        );
+    }
+
+    /// The receiver compares a symlink in an alternate-basis directory through
+    /// `std::fs::read_link`, which glibc lowers to the legacy `readlink`
+    /// syscall on x86_64. Refused, the identical link is taken for a missing
+    /// one and `--remove-source-files` deletes a source rsync 3.5.2 keeps.
+    #[test]
+    fn allowlist_admits_symlink_target_reads() {
+        let list = worker_seccomp_allowlist();
+        assert!(
+            list.binary_search(&libc::SYS_readlinkat).is_ok(),
+            "readlinkat missing: no symlink target could be read",
+        );
+        #[cfg(target_arch = "x86_64")]
+        assert!(
+            list.binary_search(&libc::SYS_readlink).is_ok(),
+            "legacy readlink missing: an identical --link-dest / --compare-dest \
+             symlink never matches",
         );
     }
 

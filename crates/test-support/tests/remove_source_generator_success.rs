@@ -363,6 +363,35 @@ fn the_generator_confirms_what_rsync_3_5_2_confirms() {
     );
 }
 
+/// A daemon receiver confirms exactly what [`TABLE`] names, with oc-rsync on
+/// both ends and no rsync 3.5.2 binary to compare against.
+///
+/// The test above has nothing to compare where that binary is not installed,
+/// which is how a daemon receiver came to confirm `link_alt`. Its worker runs
+/// behind a seccomp filter; on x86_64 the filter refused the legacy `readlink`
+/// that reads the alternate directory's symlink, so the identical link was
+/// taken for a missing one, made again and confirmed, and the sender unlinked
+/// a source rsync 3.5.2 keeps (generator.c:2030-2031 `goto cleanup`). The
+/// filter exists only on Linux.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_daemon_receiver_confirms_what_the_table_names() {
+    let oc = oc_rsync_bin();
+    for row in TABLE {
+        assert_eq!(
+            run_cell(&oc, (Transport::Daemon, Direction::Push), row),
+            (
+                Some(0),
+                String::new(),
+                String::new(),
+                row.survivors.iter().map(|s| (*s).to_owned()).collect()
+            ),
+            "(Daemon, Push) {:?}",
+            row.flags
+        );
+    }
+}
+
 /// Each spelling reaches the far end as itself and means the same there.
 ///
 /// The client forwards `--remove-source-files` for mode 1 and
