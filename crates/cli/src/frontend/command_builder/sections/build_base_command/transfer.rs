@@ -200,16 +200,14 @@ pub(super) fn add_transfer_args(command: ClapCommand) -> ClapCommand {
                 .long("sparse")
                 .short('S')
                 .help("Preserve sparse files by creating holes in the destination.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("no-sparse"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("no-sparse")
                 .long("no-sparse")
                 .visible_alias("no-S")
                 .help("Disable sparse file handling.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("sparse"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("sparse-detect")

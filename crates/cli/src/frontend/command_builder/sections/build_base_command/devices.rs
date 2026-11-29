@@ -24,15 +24,13 @@ pub(super) fn add_device_args(command: ClapCommand) -> ClapCommand {
             Arg::new("devices")
                 .long("devices")
                 .help("Preserve device files.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("no-devices"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("no-devices")
                 .long("no-devices")
                 .help("Disable device file preservation.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("devices"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("copy-devices")
@@ -44,29 +42,25 @@ pub(super) fn add_device_args(command: ClapCommand) -> ClapCommand {
             Arg::new("write-devices")
                 .long("write-devices")
                 .help("Write file data directly to device files instead of creating nodes.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("no-write-devices"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("no-write-devices")
                 .long("no-write-devices")
                 .help("Do not write file data directly to device files.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("write-devices"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("specials")
                 .long("specials")
                 .help("Preserve special files such as FIFOs.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("no-specials"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("no-specials")
                 .long("no-specials")
                 .help("Disable preservation of special files such as FIFOs.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("specials"),
+                .action(ArgAction::SetTrue),
         )
         // Paired with `overrides_with` rather than `conflicts_with` because
         // upstream declares both as POPT_ARG_VAL assignments to one variable

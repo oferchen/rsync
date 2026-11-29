@@ -30,6 +30,14 @@ pub(crate) fn push_verbose_letters(flags: &mut String, verbosity: u8) {
     flags.extend(std::iter::repeat_n('v', usize::from(count)));
 }
 
+/// Appends `H` once per hard-link level, doubled for `-HH`.
+///
+/// upstream: options.c:2909-2913 - `if (preserve_hard_links) { argstr[x++] = 'H';
+/// if (preserve_hard_links > 1) argstr[x++] = 'H'; }`
+pub(crate) fn push_hard_link_letters(flags: &mut String, level: u8) {
+    flags.extend(std::iter::repeat_n('H', usize::from(level.min(2))));
+}
+
 /// Builds the compact server flag string from client configuration.
 ///
 /// Constructs a single-character flag string (e.g., `-logDtpr`) encoding the
@@ -130,9 +138,7 @@ pub(crate) fn build_server_flag_string(config: &ClientConfig) -> String {
         flags.push('W');
     }
 
-    if config.preserve_hard_links() {
-        flags.push('H');
-    }
+    push_hard_link_letters(&mut flags, config.preserve_hard_links_level());
     if config.preserve_owner() {
         flags.push('o');
     }
@@ -1817,6 +1823,21 @@ mod tests {
             !flags.contains('W'),
             "explicit whole_file(false) must not include 'W': {flags}"
         );
+    }
+
+    /// upstream: options.c:2909-2913 - `-HH` doubles the letter in the
+    /// compact cluster; `-H` sends one and no `-H` sends none.
+    #[test]
+    fn server_flag_string_doubles_h_for_level_two() {
+        for (level, expected) in [(0, 0), (1, 1), (2, 2)] {
+            let config = ClientConfig::builder().hard_links_level(level).build();
+            let flags = build_server_flag_string(&config);
+            assert_eq!(
+                flags.matches('H').count(),
+                expected,
+                "level {level}: {flags}"
+            );
+        }
     }
 
     /// Golden byte-order test: a real rsync server dispatches each compact

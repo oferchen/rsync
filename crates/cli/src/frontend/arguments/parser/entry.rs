@@ -29,8 +29,8 @@ use engine::operand::operand_is_remote;
 use super::coerce::{parse_checksum_threads, parse_thread_count};
 use super::cow::{last_occurrence, parse_reflink_mode, resolve_cow_policy};
 use super::flags::{
-    archive_aware_flag, leveled_flag_pair, tri_state_flag_negative_first,
-    tri_state_flag_positive_first,
+    apply_last_wins_pairs, archive_aware_flag, device_class_flag, leveled_flag_pair,
+    stop_options_in_order, tri_state_flag_negative_first, tri_state_flag_positive_first,
 };
 use super::values::{empty_backup_suffix_error, join_os_values, strip_backup_dir_dot_prefix};
 use super::{
@@ -458,7 +458,7 @@ where
 
     check_daemon_option_argv(&args, program_name.as_str())?;
 
-    let command = popt_last_wins(clap_command(program_name.as_str()));
+    let command = apply_last_wins_pairs(popt_last_wins(clap_command(program_name.as_str())));
     let raw = args;
     let args = hoist_options_before_operands(&command, raw.clone());
     let mut args = expand_short_options(&command, args);
@@ -474,7 +474,7 @@ where
     // double a leading `--` a second time.
     if let Some(folded) = local_remote_option_argv(&matches, &raw) {
         let direct = leftover_tokens(&matches);
-        let command = popt_last_wins(clap_command(program_name.as_str()));
+        let command = apply_last_wins_pairs(popt_last_wins(clap_command(program_name.as_str())));
         let folded = hoist_options_before_operands(&command, folded);
         let folded = expand_short_options(&command, folded);
         let receiver = command.try_get_matches_from(folded.clone())?;
@@ -892,7 +892,7 @@ fn parsed_args_from_matches(
     let acls = tri_state_flag_positive_first(&matches, "acls", "no-acls");
     let xattrs = leveled_flag_pair(&matches, "xattrs", "no-xattrs");
     let numeric_ids = tri_state_flag_positive_first(&matches, "numeric-ids", "no-numeric-ids");
-    let hard_links = tri_state_flag_positive_first(&matches, "hard-links", "no-hard-links");
+    let hard_links = leveled_flag_pair(&matches, "hard-links", "no-hard-links");
     let links = archive_aware_flag(&matches, "links", "no-links", archive_index, true);
     let sparse = tri_state_flag_positive_first(&matches, "sparse", "no-sparse");
     let sparse_detect = match matches.remove_one::<OsString>("sparse-detect") {
@@ -952,12 +952,8 @@ fn parsed_args_from_matches(
     let force = tri_state_flag_positive_first(&matches, "force", "no-force");
     let qsort = matches.get_flag("qsort");
     let copy_devices = matches.get_flag("copy-devices");
-    let archive_devices =
-        tri_state_flag_positive_first(&matches, "archive-devices", "no-archive-devices");
-    let devices = archive_aware_flag(&matches, "devices", "no-devices", archive_index, true)
-        .or(archive_devices);
-    let specials = archive_aware_flag(&matches, "specials", "no-specials", archive_index, true)
-        .or(archive_devices);
+    let devices = device_class_flag(&matches, "devices", "no-devices", archive_index);
+    let specials = device_class_flag(&matches, "specials", "no-specials", archive_index);
     let write_devices =
         tri_state_flag_positive_first(&matches, "write-devices", "no-write-devices");
     // Deliberately NOT derived from `archive_devices`: --drop-D is orthogonal to
@@ -1420,8 +1416,7 @@ fn parsed_args_from_matches(
     let protocol = matches.remove_one::<OsString>("protocol");
     let timeout = matches.remove_one::<OsString>("timeout");
     let contimeout = matches.remove_one::<OsString>("contimeout");
-    let stop_after = matches.remove_one::<OsString>("stop-after");
-    let stop_at_option = matches.remove_one::<OsString>("stop-at");
+    let stop_options = stop_options_in_order(&mut matches);
     let out_format = matches.remove_one::<OsString>("out-format");
     let dparam: Vec<OsString> = matches
         .remove_many::<OsString>("dparam")
@@ -1742,8 +1737,7 @@ fn parsed_args_from_matches(
         protocol,
         timeout,
         contimeout,
-        stop_after,
-        stop_at: stop_at_option,
+        stop_options,
         out_format,
         daemon_port,
         #[cfg(feature = "quic")]

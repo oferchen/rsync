@@ -98,16 +98,14 @@ pub(super) fn add_network_args(command: ClapCommand) -> ClapCommand {
                 .long("ipv4")
                 .short('4')
                 .help("Prefer IPv4 when contacting remote hosts.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("ipv6"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("ipv6")
                 .long("ipv6")
                 .short('6')
                 .help("Prefer IPv6 when contacting remote hosts.")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("ipv4"),
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new("address")

@@ -1106,11 +1106,7 @@ impl<'a> RemoteInvocationBuilder<'a> {
         if self.config.whole_file_raw() == Some(true) {
             flags.push('W');
         }
-        // upstream: options.c:2909-2913 - preserve_hard_links. Deviation from
-        // upstream: a single 'H' is packed; the doubled 'HH' level is not sent.
-        if self.config.preserve_hard_links() {
-            flags.push('H');
-        }
+        flags::push_hard_link_letters(&mut flags, self.config.preserve_hard_links_level());
         // upstream: options.c:2914-2915 - preserve_uid.
         if self.config.preserve_owner() {
             flags.push('o');
