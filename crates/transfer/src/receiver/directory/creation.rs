@@ -91,9 +91,10 @@ fn pre_transfer_stat(
 /// destination directory unwritable and every file transfer into it fails
 /// with `mkstemp ... Permission denied`.
 ///
-/// This `--perms` arm tweaks the flist entry itself, because the `-p` apply
-/// chmods to the entry's bits; the `!preserve_perms` arm instead raises inside
-/// the `dest_mode()` apply (`metadata::apply_permissions_from_entry`) and its
+/// This `--perms` arm is a separate chmod after the `-p` apply, as upstream's
+/// is, so a refusal gets its own line (`raise_dir_for_transfer`); the
+/// `!preserve_perms` arm instead raises inside the `dest_mode()` apply
+/// (`metadata::apply_permissions_from_entry`) and its
 /// restore is recorded via [`ReceiverContext::record_dir_perm_restore`].
 #[cfg(unix)]
 fn dir_needs_writable_transfer_mode(
@@ -678,7 +679,7 @@ impl ReceiverContext {
         // upstream: generator.c:1941-1949 - grant a transient u+rwx to any
         // directory whose final mode is not writable by us so the receiver can
         // create temp files inside it; the real mode is restored in
-        // touch_up_dirs. Captured here so the closure below stays Send.
+        // touch_up_dirs.
         #[cfg(unix)]
         let preserve_perms = metadata_opts.permissions();
         #[cfg(unix)]
@@ -699,15 +700,7 @@ impl ReceiverContext {
             .map(|(((idx, _, dir_path), is_new), pre_mkdir)| {
                 let entry = &self.file_list[idx];
                 let xattr_list = self.resolve_xattr_list(entry);
-                // `mut` is only exercised by the Unix transient-writable-mode
-                // grant below; on other platforms the clone is never mutated.
-                #[cfg_attr(not(unix), allow(unused_mut))]
-                let mut entry = entry.clone();
-                #[cfg(unix)]
-                if dir_needs_writable_transfer_mode(preserve_perms, fake_super, entry.permissions())
-                {
-                    entry.set_mode(entry.mode() | 0o700);
-                }
+                let entry = entry.clone();
                 // upstream: generator.c:1893 dest_mode(..., statret == 0) -
                 // an existing dir keeps its own perms (exists=true), a new
                 // dir gets the source mode masked by dflt_perms
@@ -729,6 +722,17 @@ impl ReceiverContext {
         for (dir_path, entry, _, pre_transfer) in &entry_snapshots {
             self.record_dir_perm_restore(dir_path, entry, metadata_opts, pre_transfer.as_ref());
         }
+        // The `--perms` raise runs after each directory's attributes are set,
+        // in flist order, as `recv_generator()` does.
+        #[cfg(unix)]
+        let mut raises = entry_snapshots
+            .iter()
+            .map(|(dir_path, entry, _, _)| {
+                dir_needs_writable_transfer_mode(preserve_perms, fake_super, entry.permissions())
+                    .then(|| (dir_path.clone(), entry.permissions()))
+            })
+            .collect::<Vec<_>>()
+            .into_iter();
         let dir_creation_errors: Vec<(PathBuf, String)> = failed_dir_paths
             .into_iter()
             .map(|(p, error)| {
@@ -796,14 +800,19 @@ impl ReceiverContext {
         );
 
         let mut all_errors: Vec<(PathBuf, String)> = Vec::new();
-        for failure in results.into_iter().flatten() {
+        for failure in results {
             match failure {
                 // upstream: generator.c:1932 set_file_attrs() on the directory;
                 // its chown/utimes/chmod arms are rsyserr(FERROR_XFER).
-                DirApplyFailure::Attrs(error) => {
+                Some(DirApplyFailure::Attrs(error)) => {
                     let _ = self.emit_generator_attrs_failure(writer, dest_dir, &error);
                 }
-                DirApplyFailure::Other(path, message) => all_errors.push((path, message)),
+                Some(DirApplyFailure::Other(path, message)) => all_errors.push((path, message)),
+                None => {}
+            }
+            #[cfg(unix)]
+            if let Some(Some((dir_path, mode))) = raises.next() {
+                self.raise_dir_for_transfer(writer, sandbox, dest_dir, &dir_path, mode);
             }
         }
         all_errors.extend(dir_creation_errors);
@@ -1214,6 +1223,7 @@ impl ReceiverContext {
                 is_new,
                 acl_cache,
                 acl_id_map,
+                writer,
             );
         }
 
@@ -1231,20 +1241,20 @@ impl ReceiverContext {
     /// Applies metadata, xattrs, and cached ACLs to one directory created or
     /// reused by [`Self::create_directory_incremental`].
     ///
-    /// Every failure is non-fatal and reported as a verbose warning, mirroring
-    /// upstream's `set_file_attrs()` error handling: the transfer continues with
-    /// the remaining entries.
+    /// Every failure is non-fatal: the transfer continues with the remaining
+    /// entries. An attribute failure is a verbose warning; a refused `u+rwx`
+    /// raise is reported by [`Self::raise_dir_for_transfer`].
     ///
     /// # Upstream Reference
     ///
     /// - `generator.c:1895` - `set_file_attrs()` after the directory mkdir
     /// - `generator.c:1856` - `dest_mode(..., statret == 0)` keeps an existing
     ///   directory's own permission bits when `--perms` is not in effect
-    /// - `generator.c:1904-1912` - transient `u+rwx` grant, undone by
-    ///   [`Self::touch_up_dirs`]
+    /// - `generator.c:1941-1949` - transient `u+rwx` grant after the attrs,
+    ///   undone by [`Self::touch_up_dirs`]
     /// - `xattrs.c:set_xattr()` - xattrs are applied after metadata
     #[allow(clippy::too_many_arguments)]
-    fn apply_incremental_dir_metadata(
+    fn apply_incremental_dir_metadata<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
         dest_dir: &Path,
@@ -1254,25 +1264,8 @@ impl ReceiverContext {
         is_new: bool,
         acl_cache: Option<&LiveAclCache>,
         acl_id_map: Option<&AclIdMapper>,
+        writer: &mut W,
     ) {
-        // upstream: generator.c:1941-1949 - grant a transient u+rwx to a
-        // read-only directory so files can be written into it; the real mode
-        // is restored in touch_up_dirs.
-        #[cfg(unix)]
-        let tweaked_entry = dir_needs_writable_transfer_mode(
-            metadata_opts.permissions(),
-            metadata_opts.fake_super_enabled(),
-            entry.permissions(),
-        )
-        .then(|| {
-            let mut e = entry.clone();
-            e.set_mode(e.mode() | 0o700);
-            e
-        });
-        #[cfg(unix)]
-        let apply_entry = tweaked_entry.as_ref().unwrap_or(entry);
-        #[cfg(not(unix))]
-        let apply_entry = entry;
         // upstream: generator.c:1893 dest_mode(..., statret == 0) - supply the
         // pre-transfer stat only for a dir that already existed so the !perms
         // dest_mode() apply keeps its own permission bits (exists=true) instead
@@ -1296,7 +1289,7 @@ impl ReceiverContext {
         // dir's stat, so same_mtime() skips a time it already carries.
         if let Err(e) = apply_metadata_with_pre_transfer_stat(
             dir_path,
-            apply_entry,
+            entry,
             metadata_opts,
             pre_transfer.clone(),
             pre_transfer,
@@ -1357,6 +1350,45 @@ impl ReceiverContext {
                 dir_path.display(),
                 e
             );
+        }
+
+        #[cfg(unix)]
+        if dir_needs_writable_transfer_mode(
+            metadata_opts.permissions(),
+            metadata_opts.fake_super_enabled(),
+            entry.permissions(),
+        ) {
+            self.raise_dir_for_transfer(writer, sandbox, dest_dir, dir_path, entry.permissions());
+        }
+        #[cfg(not(unix))]
+        let _ = writer;
+    }
+
+    /// Raises a directory its owner cannot fully use to `mode | S_IRWXU` so
+    /// entries can be written inside it, reporting a refused chmod the way
+    /// upstream does. [`Self::touch_up_dirs`] restores the real mode.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `generator.c:1941-1949` - after `set_file_attrs()`, a failed
+    ///   `gen_entry_chmod()` is `rsyserr(FERROR_XFER, errno, "failed to modify
+    ///   permissions on %s", full_fname(fname))`; the transfer goes on and
+    ///   exits `RERR_PARTIAL` (23)
+    #[cfg(unix)]
+    fn raise_dir_for_transfer<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        sandbox: Option<&fast_io::DirSandbox>,
+        dest_dir: &Path,
+        dir_path: &Path,
+        mode: u32,
+    ) {
+        if let Err(error) = super::dest_chmod(sandbox, dest_dir, dir_path, mode | 0o700) {
+            let what = format!(
+                "failed to modify permissions on {}",
+                self.full_fname_in_dest(dest_dir, dir_path)
+            );
+            let _ = self.emit_generator_error_xfer(writer, &what, &error);
         }
     }
 
@@ -1948,6 +1980,74 @@ mod touch_up_dirs_tests {
     /// sets `skip_dir` and continues; only the end-of-run exit is 23. The
     /// fixture puts a regular file where a parent belongs, so the stat and the
     /// mkdir of `afile/sub` both fail ENOTDIR.
+    /// A refused `u+rwx` raise is reported as upstream's own `FERROR_XFER`
+    /// line and fails the run with code 23, instead of passing silently and
+    /// leaving every file below the directory to fail with no stated cause.
+    ///
+    /// upstream: generator.c:1941-1949. The chmod is refused here because the
+    /// directory is gone, the one refusal a non-root test can provoke without
+    /// a directory owned by someone else.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_writable_raise_reports_failed_to_modify_permissions() {
+        #[derive(Default)]
+        struct ErrorCapture(Vec<String>);
+        impl std::io::Write for ErrorCapture {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl crate::writer::MsgInfoSender for ErrorCapture {
+            fn send_msg_error_xfer(&mut self, data: &[u8]) -> std::io::Result<()> {
+                self.0.push(String::from_utf8_lossy(data).into_owned());
+                Ok(())
+            }
+        }
+
+        if metadata::am_root() {
+            // upstream raises only when !am_root; root never takes this arm.
+            return;
+        }
+        let dir = test_support::create_tempdir();
+        let dest = dir.path();
+        let gone = dest.join("ro");
+        let entry = FileEntry::new_directory("ro".into(), 0o555);
+
+        let hs = handshake();
+        let mut config = config_with_times(false);
+        config.flags.perms = true;
+        let ctx = ReceiverContext::new_for_test(&hs, config);
+        let opts = metadata::MetadataOptions::default().preserve_permissions(true);
+        let mut writer = ErrorCapture::default();
+        ctx.apply_incremental_dir_metadata(
+            None,
+            dest,
+            &gone,
+            &entry,
+            &opts,
+            true,
+            None,
+            None,
+            &mut writer,
+        );
+
+        assert_eq!(
+            writer.0,
+            vec![format!(
+                "rsync: [generator] failed to modify permissions on \"{}\": \
+                 No such file or directory (2)\n",
+                gone.display()
+            )]
+        );
+        assert!(
+            ctx.got_xfer_error.get(),
+            "the refusal must end the run with code 23"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_failed_directory_stat_marks_it_failed_instead_of_aborting() {
