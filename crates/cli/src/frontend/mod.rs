@@ -73,8 +73,6 @@ mod execution;
 pub(crate) mod outbuf;
 
 #[cfg(test)]
-pub(crate) use command_builder::clap_command;
-#[cfg(test)]
 pub(crate) use core::client::*;
 #[cfg(test)]
 pub(crate) use core::version::VersionInfoReport;
