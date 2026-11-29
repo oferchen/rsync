@@ -116,7 +116,12 @@ fn daemon_safe_links_filters_unsafe_symlinks_on_push() {
         }
     }
 
-    for link in ["safe_link", "subdir/inner_link", "unsafe_link", "escape_link"] {
+    for link in [
+        "safe_link",
+        "subdir/inner_link",
+        "unsafe_link",
+        "escape_link",
+    ] {
         assert!(
             dest_dir.join(link).symlink_metadata().is_err(),
             "{link} must not exist: its munged target is absolute, which \
