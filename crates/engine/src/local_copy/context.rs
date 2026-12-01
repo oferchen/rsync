@@ -1792,4 +1792,82 @@ mod tests {
             .expect("record basis");
         assert_eq!(batch_file_bytes(&context), before);
     }
+
+    /// A refused chown, utimes or chmod costs only that entry: it is reported
+    /// and the copy goes on to finish `RERR_PARTIAL` (23), as rsync 3.5.2's
+    /// `set_file_attrs()` does (rsync.c:685-688, 784-785, 814-817). Before,
+    /// the first refusal stopped the whole local copy with one abort line.
+    /// A failure outside those arms still stops the copy. Each step is refused
+    /// for real: it targets a path that does not exist.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_set_file_attrs_step_is_reported_and_the_copy_goes_on() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("src");
+        std::fs::write(&source, b"x").expect("write source");
+        let source_meta = std::fs::metadata(&source).expect("stat source");
+        let gone = dir.path().join("gone");
+        let context = || {
+            CopyContext::new(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::new(),
+                None,
+                dir.path().join("dst"),
+            )
+        };
+        let apply = |options: ::metadata::MetadataOptions| {
+            ::metadata::apply_file_metadata_with_options(&gone, &source_meta, &options)
+        };
+
+        let mut clean = context();
+        clean
+            .settle_set_file_attrs("generator", Ok(()))
+            .expect("a clean apply passes");
+        assert!(!clean.create_error_occurred());
+
+        for (arm, expected, refused) in [
+            (
+                "chmod",
+                "preserve permissions",
+                apply(
+                    ::metadata::MetadataOptions::new()
+                        .preserve_times(false)
+                        .preserve_permissions(true),
+                ),
+            ),
+            (
+                "utimes",
+                "preserve timestamps",
+                apply(::metadata::MetadataOptions::new().preserve_times(true)),
+            ),
+        ] {
+            let context_name = refused.as_ref().map_err(|e| e.context()).expect_err(arm);
+            assert_eq!(
+                context_name, expected,
+                "{arm}: the fixture must refuse that step"
+            );
+            let mut reported = context();
+            reported
+                .settle_set_file_attrs("receiver", refused)
+                .unwrap_or_else(|e| panic!("{arm} must not stop the copy: {e}"));
+            assert!(
+                reported.create_error_occurred(),
+                "{arm}: a reported step must end the run with code 23"
+            );
+        }
+
+        let other = ::metadata::apply_dest_mode_pre_transfer(
+            &gone,
+            &source_meta,
+            &::metadata::MetadataOptions::new().preserve_permissions(false),
+            None,
+        );
+        assert!(other.is_err(), "the fixture must fail the stat");
+        let mut stopped = context();
+        assert!(
+            stopped.settle_set_file_attrs("generator", other).is_err(),
+            "a failure outside set_file_attrs()'s rsyserr arms still stops the copy"
+        );
+        assert!(!stopped.create_error_occurred());
+    }
 }

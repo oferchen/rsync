@@ -135,7 +135,8 @@ impl MetadataError {
     ///
     /// - `rsync.c:685-687` - `"%s %s failed"` with `chown` or `chgrp`
     /// - `rsync.c:784` - `"failed to set times on %s"`
-    /// - `rsync.c:814-816` - `"failed to set permissions on %s"`
+    /// - `rsync.c:814-816` - `"failed to set permissions on %s"`, for the `-p`
+    ///   chmod and the `dest_mode()` one alike (rsync.c:807-813)
     /// - `log.c:499-500` - `rsyserr()` appends `": %s (%d)"`
     #[must_use]
     pub fn set_file_attrs_text(&self, full_fname: &str) -> Option<String> {
@@ -145,7 +146,9 @@ impl MetadataError {
             "preserve timestamps" | "preserve access time" => {
                 format!("failed to set times on {full_fname}")
             }
-            "preserve permissions" => format!("failed to set permissions on {full_fname}"),
+            "preserve permissions" | "apply dest_mode" => {
+                format!("failed to set permissions on {full_fname}")
+            }
             _ => return None,
         };
         Some(format!(
@@ -161,7 +164,7 @@ impl MetadataError {
     /// `goto cleanup`
     #[must_use]
     pub fn is_set_permissions_failure(&self) -> bool {
-        self.context == "preserve permissions"
+        matches!(self.context, "preserve permissions" | "apply dest_mode")
     }
 
     /// Consumes the error and returns its constituent parts.
@@ -218,6 +221,10 @@ mod tests {
         );
         assert_eq!(
             text("preserve permissions").as_deref(),
+            Some("failed to set permissions on \"/d/x\": Operation not permitted (1)")
+        );
+        assert_eq!(
+            text("apply dest_mode").as_deref(),
             Some("failed to set permissions on \"/d/x\": Operation not permitted (1)")
         );
         assert_eq!(text("set xattr"), None);
