@@ -71,13 +71,20 @@ pub(super) fn apply_final_directory_metadata(
     } else {
         context.metadata_options()
     };
-    apply_directory_metadata_with_options(
+    // upstream: generator.c:1932 - the generator's set_file_attrs() on the
+    // directory. A trailing-slash source root is the flist entry `.`, which
+    // full_fname() renders as `<dest>/.`.
+    let applied = apply_directory_metadata_with_options(
         destination,
         metadata,
         metadata_options.clone(),
         pre_transfer_meta,
-    )
-    .map_err(map_metadata_error)?;
+    );
+    let mut fname = logging::full_fname(destination);
+    if destination == context.destination_root() {
+        fname = format!("{}/.\"", fname.strip_suffix('"').unwrap_or(&fname));
+    }
+    context.settle_set_file_attrs_named("generator", applied, &fname)?;
 
     // upstream: generator.c:1941-1949 - a directory whose real mode lacks owner
     // rwx is kept writable during the transfer so its contents, and the deferred

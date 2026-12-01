@@ -126,9 +126,8 @@ impl FileListReader {
             Err(_) => {
                 // upstream: flist.c:1071-1074 - the FERROR_UTF8 message, then
                 // `outbuf.len = 0` empties the name.
-                eprintln!(
-                    "{}",
-                    crate::iconv::cannot_convert_filename_message("receiver", &name)
+                logging::escape::eprint_terminal_line_bytes(
+                    &crate::iconv::cannot_convert_filename_message("receiver", &name),
                 );
                 // upstream: flist.c:1070 sets `io_error |= IOERR_GENERAL` with
                 // no `ignore_errors` check, so this is a LOCAL error and is

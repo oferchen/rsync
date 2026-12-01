@@ -22,8 +22,7 @@ use crate::local_copy::sync_xattrs_if_requested;
 use crate::local_copy::{
     CopyContext, CreatedEntryKind, LocalCopyAction, LocalCopyArgumentError, LocalCopyChangeSet,
     LocalCopyError, LocalCopyMetadata, LocalCopyRecord, copy_directory_recursive, copy_file,
-    follow_symlink_metadata, map_metadata_error, overrides::create_hard_link,
-    remove_source_entry_if_requested,
+    follow_symlink_metadata, overrides::create_hard_link, remove_source_entry_if_requested,
 };
 use ::metadata::{
     MetadataError, MetadataOptions, apply_symlink_metadata_with_options_and_pre_transfer,
@@ -444,8 +443,9 @@ pub(crate) fn copy_symlink_immediate(
             metadata_options.clone()
         };
         if !mode.is_dry_run() {
-            apply_link_metadata(placeholders, destination, metadata, &symlink_options, None)
-                .map_err(map_metadata_error)?;
+            let attrs =
+                apply_link_metadata(placeholders, destination, metadata, &symlink_options, None);
+            context.settle_set_file_attrs("generator", attrs)?;
         }
         // upstream: generator.c:2000-2007 + receiver.c:925-926 - an existing
         // symlink already pointing at the same target quick-checks equal:
@@ -804,14 +804,14 @@ pub(crate) fn copy_symlink_immediate(
     // default `symlink(2)` gave it, while one that replaced any other obstacle
     // keeps the OBSTACLE's old bits via `pre_transfer_metadata`.
     let symlink_options = symlink_options.with_destination_is_new(pre_transfer_metadata.is_none());
-    apply_link_metadata(
+    let attrs = apply_link_metadata(
         placeholders,
         destination,
         metadata,
         &symlink_options,
         pre_transfer_metadata.as_ref(),
-    )
-    .map_err(map_metadata_error)?;
+    );
+    context.settle_set_file_attrs("generator", attrs)?;
 
     #[cfg(all(unix, feature = "xattr"))]
     sync_xattrs_if_requested(

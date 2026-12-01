@@ -139,8 +139,15 @@ pub(super) fn record_metadata_only_skip(
     // drains after the summary, so emitting via info_log! here would race the
     // banner+totals ordering. Keep the record-based render as the single
     // source of truth.
-    ::metadata::apply_file_metadata_if_changed(destination, metadata, existing, metadata_options)
-        .map_err(crate::local_copy::map_metadata_error)?;
+    // upstream: generator.c:2288 - the generator's set_file_attrs() on an
+    // up-to-date file.
+    let attrs = ::metadata::apply_file_metadata_if_changed(
+        destination,
+        metadata,
+        existing,
+        metadata_options,
+    );
+    context.settle_set_file_attrs("generator", attrs)?;
 
     #[cfg(all(unix, feature = "xattr"))]
     sync_xattrs_if_requested(

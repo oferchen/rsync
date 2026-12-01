@@ -168,28 +168,14 @@ pub(super) fn set_timestamp_like(
         None,
     );
 
-    if let Err(error) = result {
-        // upstream: util1.c set_times() is best-effort. Setting times on a
-        // special file (device/fifo/socket) via utimensat can fail with
-        // ENXIO/EROFS/EOPNOTSUPP on some kernels/filesystems (e.g. a char/block
-        // device node with no backing media); upstream does not treat that as
-        // fatal. Swallow those errnos for non-regular files only.
-        #[cfg(unix)]
-        if is_special_file(metadata) && is_tolerable_special_time_error(&error) {
-            return Ok(());
-        }
-        return Err(MetadataError::new(
-            "preserve timestamps",
-            destination,
-            error,
-        ));
-    }
-
-    Ok(())
+    // upstream: util1.c:125-185 set_times() returns -1 on any utimensat
+    // failure, special files included, and rsync.c:783-785 reports it as
+    // `failed to set times on %s`.
+    result.map_err(|error| MetadataError::new("preserve timestamps", destination, error))
 }
 
 /// Reports whether the metadata describes a device, FIFO, or socket - the
-/// special-file types for which timestamp application is best-effort.
+/// node types whose times are set without opening them.
 #[cfg(unix)]
 fn is_special_file(metadata: &fs::Metadata) -> bool {
     use std::os::unix::fs::FileTypeExt;
@@ -198,15 +184,6 @@ fn is_special_file(metadata: &fs::Metadata) -> bool {
         || file_type.is_char_device()
         || file_type.is_fifo()
         || file_type.is_socket()
-}
-
-/// Errnos upstream tolerates when setting times on a special file.
-#[cfg(unix)]
-fn is_tolerable_special_time_error(error: &io::Error) -> bool {
-    matches!(
-        error.raw_os_error(),
-        Some(libc::ENXIO) | Some(libc::EROFS) | Some(libc::EOPNOTSUPP)
-    )
 }
 
 /// fd-based variant of [`set_timestamp_like`] that uses `futimens` on the open fd.
@@ -453,9 +430,8 @@ pub(super) fn apply_timestamps_from_entry(
 /// receiver materialises via `create_specials` cannot block it, matching
 /// upstream `set_file_attrs()` which applies times through `utimensat` on the
 /// path and never opens the target. Device, FIFO, and socket nodes are never
-/// symlinks, so they take the `AT_SYMLINK_NOFOLLOW` leaf. Tolerable
-/// special-file errnos are swallowed as best-effort, mirroring
-/// [`set_timestamp_like`].
+/// symlinks, so they take the `AT_SYMLINK_NOFOLLOW` leaf. A failure is
+/// returned for every node type, as in [`set_timestamp_like`].
 /// upstream: rsync.c:set_file_attrs() - utimensat on the path, never opens the node
 fn set_entry_times(
     destination: &Path,
@@ -479,14 +455,8 @@ fn set_entry_times(
         parent_dirfd,
     );
 
-    if let Err(error) = result {
-        #[cfg(unix)]
-        if is_special && is_tolerable_special_time_error(&error) {
-            return Ok(());
-        }
-        return Err(MetadataError::new(context, destination, error));
-    }
-    Ok(())
+    // upstream: util1.c:125-185 - no errno is tolerated for a special file.
+    result.map_err(|error| MetadataError::new(context, destination, error))
 }
 
 /// Applies mtime (and atime when `--atimes`) from a protocol `FileEntry`
@@ -893,24 +863,7 @@ mod fifo_hang_regression {
 
 #[cfg(all(test, unix))]
 mod special_time_tests {
-    use super::{is_special_file, is_tolerable_special_time_error};
-    use std::io;
-
-    #[test]
-    fn tolerates_special_file_time_errnos() {
-        for errno in [libc::ENXIO, libc::EROFS, libc::EOPNOTSUPP] {
-            assert!(
-                is_tolerable_special_time_error(&io::Error::from_raw_os_error(errno)),
-                "errno {errno} should be tolerated for special files"
-            );
-        }
-        assert!(!is_tolerable_special_time_error(
-            &io::Error::from_raw_os_error(libc::EACCES)
-        ));
-        assert!(!is_tolerable_special_time_error(
-            &io::Error::from_raw_os_error(libc::ENOENT)
-        ));
-    }
+    use super::is_special_file;
 
     #[test]
     fn regular_file_is_not_special() {

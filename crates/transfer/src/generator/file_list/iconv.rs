@@ -94,9 +94,8 @@ impl GeneratorContext {
         let name = entry.name_bytes();
         if converter.local_to_remote(&name).is_err() {
             // upstream: flist.c:2025 - FERROR_XFER "cannot convert filename".
-            eprintln!(
-                "{}",
-                protocol::iconv::cannot_convert_filename_message("sender", &name)
+            logging::escape::eprint_terminal_line_bytes(
+                &protocol::iconv::cannot_convert_filename_message("sender", &name),
             );
             return false;
         }
@@ -110,9 +109,8 @@ impl GeneratorContext {
             if converter.local_to_remote(&target_bytes).is_err() {
                 // upstream: flist.c:2039 - FERROR_XFER "cannot convert symlink
                 // data for", keyed by the symlink's own path.
-                eprintln!(
-                    "{}",
-                    protocol::iconv::cannot_convert_symlink_message("sender", &name)
+                logging::escape::eprint_terminal_line_bytes(
+                    &protocol::iconv::cannot_convert_symlink_message("sender", &name),
                 );
                 return false;
             }

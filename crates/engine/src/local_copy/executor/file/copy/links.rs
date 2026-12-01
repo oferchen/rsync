@@ -18,8 +18,8 @@ use crate::local_copy::overrides::create_hard_link;
 use crate::local_copy::{
     AltCopySource, AltDestBasis, CopyContext, CreatedEntryKind, LocalCopyAction,
     LocalCopyChangeSet, LocalCopyError, LocalCopyExecution, LocalCopyMetadata, LocalCopyRecord,
-    ReferenceDecision, ReferenceQuery, find_reference_action, map_metadata_error,
-    reference_attrs_unchanged, remove_source_entry_if_requested,
+    ReferenceDecision, ReferenceQuery, find_reference_action, reference_attrs_unchanged,
+    remove_source_entry_if_requested,
 };
 
 #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -252,8 +252,9 @@ pub(super) fn process_links(
         // reference-copy path above, so `attrs_match` is always true here; the
         // non-Unix stub cannot evaluate attrs, so it reapplies as before.
         if !attrs_match || metadata_options.atimes() {
-            apply_file_metadata_with_options(destination, metadata, &metadata_options)
-                .map_err(map_metadata_error)?;
+            // upstream: generator.c:1176 - the generator's set_file_attrs().
+            let attrs = apply_file_metadata_with_options(destination, metadata, &metadata_options);
+            context.settle_set_file_attrs("generator", attrs)?;
             #[cfg(all(unix, feature = "xattr"))]
             sync_xattrs_if_requested(
                 preserve_xattrs,
@@ -292,13 +293,15 @@ pub(super) fn process_links(
         // and unnecessarily removes + re-creates the destination entry.
         if is_already_hardlinked(destination, &existing_target) {
             if let Some(existing) = existing_metadata {
-                ::metadata::apply_file_metadata_if_changed(
+                // upstream: generator.c:2288 - the generator's set_file_attrs()
+                // on an up-to-date file.
+                let attrs = ::metadata::apply_file_metadata_if_changed(
                     destination,
                     metadata,
                     existing,
                     &metadata_options,
-                )
-                .map_err(map_metadata_error)?;
+                );
+                context.settle_set_file_attrs("generator", attrs)?;
             }
             #[cfg(all(unix, feature = "xattr"))]
             sync_xattrs_if_requested(
@@ -832,8 +835,10 @@ pub(super) fn process_links(
                     reference_basis = Some(path.clone());
                     copy_source_override = Some(AltCopySource::unchecked(path));
                 } else if copy_source_override.is_none() {
-                    apply_file_metadata_with_options(destination, metadata, &metadata_options)
-                        .map_err(map_metadata_error)?;
+                    // upstream: generator.c:1176 - the generator's set_file_attrs().
+                    let attrs =
+                        apply_file_metadata_with_options(destination, metadata, &metadata_options);
+                    context.settle_set_file_attrs("generator", attrs)?;
                     #[cfg(all(unix, feature = "xattr"))]
                     sync_xattrs_if_requested(
                         preserve_xattrs,

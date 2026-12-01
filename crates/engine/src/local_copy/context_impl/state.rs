@@ -515,64 +515,61 @@ impl<'a> CopyContext<'a> {
         // `--chmod` without `--perms` rides this call too (the tweak feeds
         // the exists split, per flist.c:1966-1967 + rsync.c:464-486); only
         // `-p` short-circuits, since that path owns the chmod outright.
+        // upstream: rsync.c:907-913 finish_transfer() runs set_file_attrs() in
+        // the receiver; its first refused step ends it (`goto cleanup`), so
+        // the steps below share one result.
         #[cfg(unix)]
-        ::metadata::apply_dest_mode_pre_transfer(
-            destination,
-            metadata,
-            &metadata_options,
-            pre_transfer_meta,
-        )
-        .map_err(map_metadata_error)?;
+        let attrs = (|| {
+            ::metadata::apply_dest_mode_pre_transfer(
+                destination,
+                metadata,
+                &metadata_options,
+                pre_transfer_meta,
+            )?;
 
-        // Use fd-based metadata operations when an open fd is available (Unix).
-        // Stat the destination first to skip redundant chown/chmod/utimensat
-        // when values already match - upstream rsync.c:set_file_attrs() does the
-        // same comparison before calling chown/chmod.
-        #[cfg(unix)]
-        {
-            if let Some(fd) = fd {
-                if let Ok(existing) = fast_io::destination_at::metadata(destination) {
-                    ::metadata::apply_file_metadata_with_fd_if_changed(
+            // Use fd-based metadata operations when an open fd is available (Unix).
+            // Stat the destination first to skip redundant chown/chmod/utimensat
+            // when values already match - upstream rsync.c:set_file_attrs() does the
+            // same comparison before calling chown/chmod.
+            {
+                if let Some(fd) = fd {
+                    if let Ok(existing) = fast_io::destination_at::metadata(destination) {
+                        ::metadata::apply_file_metadata_with_fd_if_changed(
+                            destination,
+                            metadata,
+                            &existing,
+                            &metadata_options,
+                            fd,
+                        )
+                    } else {
+                        ::metadata::apply_file_metadata_with_fd(
+                            destination,
+                            metadata,
+                            &metadata_options,
+                            fd,
+                        )
+                    }
+                } else if let Ok(existing) = fast_io::destination_at::metadata(destination) {
+                    // Mirror the fd branch: hand the chain the destination's
+                    // current stat. The `--chmod` dest_mode() composition (which
+                    // `apply_dest_mode_pre_transfer` above already stamped) then
+                    // takes its exists arm and keeps those bits, where a `None`
+                    // would re-run the fresh-destination arm against a
+                    // pre-existing file.
+                    ::metadata::apply_file_metadata_if_changed(
                         destination,
                         metadata,
                         &existing,
                         &metadata_options,
-                        fd,
                     )
-                    .map_err(map_metadata_error)?;
                 } else {
-                    ::metadata::apply_file_metadata_with_fd(
-                        destination,
-                        metadata,
-                        &metadata_options,
-                        fd,
-                    )
-                    .map_err(map_metadata_error)?;
+                    apply_file_metadata_with_options(destination, metadata, &metadata_options)
                 }
-            } else if let Ok(existing) = fast_io::destination_at::metadata(destination) {
-                // Mirror the fd branch: hand the chain the destination's
-                // current stat. The `--chmod` dest_mode() composition (which
-                // `apply_dest_mode_pre_transfer` above already stamped) then
-                // takes its exists arm and keeps those bits, where a `None`
-                // would re-run the fresh-destination arm against a
-                // pre-existing file.
-                ::metadata::apply_file_metadata_if_changed(
-                    destination,
-                    metadata,
-                    &existing,
-                    &metadata_options,
-                )
-                .map_err(map_metadata_error)?;
-            } else {
-                apply_file_metadata_with_options(destination, metadata, &metadata_options)
-                    .map_err(map_metadata_error)?;
             }
-        }
+        })();
         #[cfg(not(unix))]
-        {
-            apply_file_metadata_with_options(destination, metadata, &metadata_options)
-                .map_err(map_metadata_error)?;
-        }
+        let attrs = apply_file_metadata_with_options(destination, metadata, &metadata_options);
+        self.settle_set_file_attrs("receiver", attrs)?;
 
         #[cfg(all(unix, feature = "xattr"))]
         {
@@ -874,9 +871,9 @@ impl<'a> CopyContext<'a> {
         self.skipped_deletes
     }
 
-    /// Records that `atomic_create()` failed for one entry. The entry is
-    /// skipped, the rest of the transfer continues, and the run finishes
-    /// `RERR_PARTIAL` (23).
+    /// Records an `FERROR_XFER` failure of one entry - an `atomic_create()`
+    /// or a `set_file_attrs()` step. The rest of the transfer continues and
+    /// the run finishes `RERR_PARTIAL` (23).
     ///
     /// upstream: `generator.c:2533-2565` and `hlink.c:500` report the failure
     /// at `FERROR_XFER`, which sets `got_xfer_error` (`log.c:337-338`).
@@ -887,6 +884,48 @@ impl<'a> CopyContext<'a> {
     /// Reports whether any entry could not be created.
     pub(super) const fn create_error_occurred(&self) -> bool {
         self.create_error
+    }
+
+    /// Settles one entry's `set_file_attrs()` result the way upstream does.
+    ///
+    /// A refused chown, chgrp, utimes or chmod is one `FERROR_XFER` line for
+    /// this entry, tagged with `role` (upstream's `who_am_i()` at the call
+    /// site): the run goes on and finishes `RERR_PARTIAL` (23). Any other
+    /// failure still stops the copy.
+    ///
+    /// upstream: rsync.c:685-688 (chown/chgrp), rsync.c:784-785 (times) and
+    /// rsync.c:814-817 (chmod) - `rsyserr(FERROR_XFER, ...)` then
+    /// `goto cleanup`; log.c:337-338 sets `got_xfer_error`
+    pub(crate) fn settle_set_file_attrs(
+        &mut self,
+        role: &str,
+        result: Result<(), ::metadata::MetadataError>,
+    ) -> Result<(), LocalCopyError> {
+        let Err(error) = result else {
+            return Ok(());
+        };
+        let fname = logging::full_fname(error.path());
+        self.settle_set_file_attrs_named(role, Err(error), &fname)
+    }
+
+    /// [`Self::settle_set_file_attrs`] with the `full_fname()` rendering
+    /// supplied by the caller, for a name the destination path cannot carry
+    /// (the `.` of a transfer root).
+    pub(crate) fn settle_set_file_attrs_named(
+        &mut self,
+        role: &str,
+        result: Result<(), ::metadata::MetadataError>,
+        fname: &str,
+    ) -> Result<(), LocalCopyError> {
+        let Err(error) = result else {
+            return Ok(());
+        };
+        let Some(text) = error.set_file_attrs_text(fname) else {
+            return Err(map_metadata_error(error));
+        };
+        logging::escape::eprint_terminal_fmt(format_args!("rsync: [{role}] {text}"));
+        self.record_create_error();
+        Ok(())
     }
 
     /// Records that a source file ended before the length this transfer was

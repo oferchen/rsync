@@ -21,7 +21,7 @@ use crate::local_copy::remove_existing_destination;
 use crate::local_copy::sync_xattrs_if_requested;
 use crate::local_copy::{
     CopyContext, CreatedEntryKind, LocalCopyAction, LocalCopyChangeSet, LocalCopyError,
-    LocalCopyMetadata, LocalCopyRecord, map_metadata_error, overrides::create_hard_link,
+    LocalCopyMetadata, LocalCopyRecord, overrides::create_hard_link,
     remove_source_entry_if_requested,
 };
 #[cfg(unix)]
@@ -248,8 +248,8 @@ pub(crate) fn copy_fifo(
         && let Some(existing) = replaced_special.as_ref()
         && !replaced_content_differs
     {
-        apply_file_metadata_with_options(destination, metadata, metadata_options)
-            .map_err(map_metadata_error)?;
+        let attrs = apply_file_metadata_with_options(destination, metadata, metadata_options);
+        context.settle_set_file_attrs("generator", attrs)?;
         // A placeholder source carries its own record, which the attribute
         // step does not know about.
         // upstream: rsync.c set_file_attrs() -> xattrs.c set_stat_xattr()
@@ -403,8 +403,8 @@ pub(crate) fn copy_fifo(
         }
 
         if existing_hard_link_target.is_none() {
-            apply_file_metadata_with_options(destination, metadata, metadata_options)
-                .map_err(map_metadata_error)?;
+            let attrs = apply_file_metadata_with_options(destination, metadata, metadata_options);
+            context.settle_set_file_attrs("generator", attrs)?;
             // The follower shares the leader's inode, so the attribute step's
             // record of the placeholder's own stat would replace the device's.
             // upstream: hlink.c finish_hard_link() -> rsync.c set_file_attrs()
@@ -529,18 +529,19 @@ pub(crate) fn copy_fifo(
     // faked type back to a regular file. Comparing against the just-created node
     // (rather than an unconditional apply) mirrors upstream and preserves the
     // FIFO type.
-    if let Ok(created_metadata) = fs::symlink_metadata(destination) {
+    // upstream: generator.c:2133 - the generator's set_file_attrs() on the
+    // created node.
+    let attrs = if let Ok(created_metadata) = fs::symlink_metadata(destination) {
         apply_file_metadata_if_changed(
             destination,
             metadata,
             &fast_io::EntryMetadata::from(created_metadata.clone()),
             metadata_options,
         )
-        .map_err(map_metadata_error)?;
     } else {
         apply_file_metadata_with_options(destination, metadata, metadata_options)
-            .map_err(map_metadata_error)?;
-    }
+    };
+    context.settle_set_file_attrs("generator", attrs)?;
 
     #[cfg(all(unix, feature = "xattr"))]
     sync_xattrs_if_requested(

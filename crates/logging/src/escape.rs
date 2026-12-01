@@ -484,10 +484,16 @@ pub fn write_terminal_line_bytes<W: Write>(out: &mut W, line: &[u8]) -> std::io:
 /// Nothing is printed inside `discard_events_from`, whose lines are no part
 /// of the run.
 pub fn eprint_terminal_line(line: &str) {
+    eprint_terminal_line_bytes(line.as_bytes());
+}
+
+/// Byte form of [`eprint_terminal_line`], for a line holding a raw,
+/// possibly non-UTF-8 name.
+pub fn eprint_terminal_line_bytes(line: &[u8]) {
     if crate::context::discarding_events() {
         return;
     }
-    let _ = write_terminal_line(&mut std::io::stderr().lock(), line);
+    let _ = write_terminal_line_bytes(&mut std::io::stderr().lock(), line);
 }
 
 /// Formats `args` straight to `out` as one escaped terminal line, without
