@@ -331,4 +331,43 @@ mod tests {
         );
         assert!(trailer.contains("[sender="), "{trailer}");
     }
+
+    /// WHY: a token index past MAX_TOKEN_INDEX, or a run that would pass it,
+    /// is upstream's invalid_compressed_token(): its line, then log_exit()'s
+    /// code-2 trailer, never the streamio(12) bucket. The error comes from the
+    /// receiver's own token reader, so a re-wrap between the decoder and the
+    /// exit-code mapper that drops the RERR_PROTOCOL tag fails here.
+    ///
+    /// upstream: token.c:528-532, :544-545, :551-552
+    #[test]
+    fn an_out_of_range_compressed_token_is_upstreams_line_and_code_2() {
+        use protocol::wire::{TOKEN_LONG, TOKENRUN_LONG};
+        let above_max = [&[TOKEN_LONG][..], &i32::MAX.to_le_bytes()].concat();
+        let run_overflow = [
+            &[TOKENRUN_LONG][..],
+            &0x7fff_fffe_i32.to_le_bytes(),
+            &1u16.to_le_bytes(),
+        ]
+        .concat();
+        for wire in [above_max, run_overflow] {
+            let mut reader = transfer::token_reader::TokenReader::new(
+                Some(protocol::CompressionAlgorithm::Zlib),
+                31,
+            )
+            .expect("zlib token reader");
+            let Err(err) = reader.read_token(&mut io::Cursor::new(&wire)) else {
+                panic!("token stream {wire:02x?} must be refused");
+            };
+            assert_eq!(cause_line_exit_code(&err), Some(ExitCode::Protocol));
+            let lines =
+                fatal_report_lines(&err, ExitCode::Protocol, Role::Receiver, Brand::Upstream);
+            assert_eq!(lines.len(), 2);
+            assert_eq!(lines[0], b"invalid token number in compressed stream\n");
+            let trailer = String::from_utf8(lines[1].clone()).expect("utf-8");
+            assert!(
+                trailer.starts_with("rsync error: protocol incompatibility (code 2) at "),
+                "{trailer}"
+            );
+        }
+    }
 }
