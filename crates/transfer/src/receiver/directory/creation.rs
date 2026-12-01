@@ -1242,8 +1242,9 @@ impl ReceiverContext {
     /// reused by [`Self::create_directory_incremental`].
     ///
     /// Every failure is non-fatal: the transfer continues with the remaining
-    /// entries. An attribute failure is a verbose warning; a refused `u+rwx`
-    /// raise is reported by [`Self::raise_dir_for_transfer`].
+    /// entries. A refused `-p` chmod and a refused `u+rwx` raise
+    /// ([`Self::raise_dir_for_transfer`]) are `FERROR_XFER` lines; any other
+    /// attribute failure is a verbose warning.
     ///
     /// # Upstream Reference
     ///
@@ -1294,7 +1295,11 @@ impl ReceiverContext {
             pre_transfer.clone(),
             pre_transfer,
         ) {
-            if self.config.flags.verbose && self.config.connection.client_mode {
+            // upstream: rsync.c:812-818 - a refused chmod is FERROR_XFER, as
+            // on the create_directories path.
+            if e.is_set_permissions_failure() {
+                let _ = self.emit_generator_attrs_failure(writer, dest_dir, &e);
+            } else if self.config.flags.verbose && self.config.connection.client_mode {
                 info_log!(
                     Misc,
                     1,
@@ -1360,8 +1365,6 @@ impl ReceiverContext {
         ) {
             self.raise_dir_for_transfer(writer, sandbox, dest_dir, dir_path, entry.permissions());
         }
-        #[cfg(not(unix))]
-        let _ = writer;
     }
 
     /// Raises a directory its owner cannot fully use to `mode | S_IRWXU` so
@@ -1971,25 +1974,19 @@ mod touch_up_dirs_tests {
         );
     }
 
-    /// A directory whose stat fails with anything but ENOENT is not fatal: the
-    /// mkdir that follows fails, is reported, and the directory joins the
-    /// failed set so its contents are skipped.
+    /// On the default incremental path a directory whose `-p` chmod and
+    /// `u+rwx` raise are both refused reports upstream's two `FERROR_XFER`
+    /// lines in upstream's order and fails the run with code 23, instead of
+    /// passing silently and leaving every file below it to fail with no stated
+    /// cause. Root takes no raise, so it reports the first line only.
     ///
-    /// upstream: generator.c:1782-1783 leaves the entry to `gen_entry_mkdir()`
-    /// and generator.c:1873-1887 reports `recv_generator: mkdir %s failed`,
-    /// sets `skip_dir` and continues; only the end-of-run exit is 23. The
-    /// fixture puts a regular file where a parent belongs, so the stat and the
-    /// mkdir of `afile/sub` both fail ENOTDIR.
-    /// A refused `u+rwx` raise is reported as upstream's own `FERROR_XFER`
-    /// line and fails the run with code 23, instead of passing silently and
-    /// leaving every file below the directory to fail with no stated cause.
-    ///
-    /// upstream: generator.c:1941-1949. The chmod is refused here because the
-    /// directory is gone, the one refusal a non-root test can provoke without
-    /// a directory owned by someone else.
+    /// upstream: rsync.c:807-817 (`set_file_attrs()` chmod) and
+    /// generator.c:1941-1949 (the raise, gated on `!am_root`). Both chmods are
+    /// refused because the directory is gone, the one refusal a test can
+    /// provoke without a directory owned by someone else.
     #[cfg(unix)]
     #[test]
-    fn a_refused_writable_raise_reports_failed_to_modify_permissions() {
+    fn a_refused_dir_chmod_reports_set_then_modify_permissions() {
         #[derive(Default)]
         struct ErrorCapture(Vec<String>);
         impl std::io::Write for ErrorCapture {
@@ -2007,10 +2004,6 @@ mod touch_up_dirs_tests {
             }
         }
 
-        if metadata::am_root() {
-            // upstream raises only when !am_root; root never takes this arm.
-            return;
-        }
         let dir = test_support::create_tempdir();
         let dest = dir.path();
         let gone = dest.join("ro");
@@ -2020,7 +2013,9 @@ mod touch_up_dirs_tests {
         let mut config = config_with_times(false);
         config.flags.perms = true;
         let ctx = ReceiverContext::new_for_test(&hs, config);
-        let opts = metadata::MetadataOptions::default().preserve_permissions(true);
+        let opts = metadata::MetadataOptions::default()
+            .preserve_permissions(true)
+            .preserve_times(false);
         let mut writer = ErrorCapture::default();
         ctx.apply_incremental_dir_metadata(
             None,
@@ -2034,20 +2029,32 @@ mod touch_up_dirs_tests {
             &mut writer,
         );
 
-        assert_eq!(
-            writer.0,
-            vec![format!(
-                "rsync: [generator] failed to modify permissions on \"{}\": \
-                 No such file or directory (2)\n",
+        let line = |what: &str| {
+            format!(
+                "rsync: [generator] {what} \"{}\": No such file or directory (2)\n",
                 gone.display()
-            )]
-        );
+            )
+        };
+        let mut expected = vec![line("failed to set permissions on")];
+        if !metadata::am_root() {
+            expected.push(line("failed to modify permissions on"));
+        }
+        assert_eq!(writer.0, expected, "am_root={}", metadata::am_root());
         assert!(
             ctx.got_xfer_error.get(),
             "the refusal must end the run with code 23"
         );
     }
 
+    /// A directory whose stat fails with anything but ENOENT is not fatal: the
+    /// mkdir that follows fails, is reported, and the directory joins the
+    /// failed set so its contents are skipped.
+    ///
+    /// upstream: generator.c:1782-1783 leaves the entry to `gen_entry_mkdir()`
+    /// and generator.c:1873-1887 reports `recv_generator: mkdir %s failed`,
+    /// sets `skip_dir` and continues; only the end-of-run exit is 23. The
+    /// fixture puts a regular file where a parent belongs, so the stat and the
+    /// mkdir of `afile/sub` both fail ENOTDIR.
     #[cfg(unix)]
     #[test]
     fn a_failed_directory_stat_marks_it_failed_instead_of_aborting() {
