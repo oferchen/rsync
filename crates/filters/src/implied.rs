@@ -69,6 +69,9 @@ pub struct ImpliedIncludes {
     /// scans for at `exclude.c:1155-1164`). Only the empty-arg branch of
     /// [`add_arg`](Self::add_arg) can produce them.
     root_content: bool,
+    /// `who_am_i()` for upstream's `--debug=FILTER3` record trace, set only by
+    /// [`trace_args`](Self::trace_args) once that level is active.
+    trace_who: Option<&'static str>,
 }
 
 impl ImpliedIncludes {
@@ -81,6 +84,7 @@ impl ImpliedIncludes {
             seen: HashSet::new(),
             upstream_patterns: HashSet::new(),
             root_content: false,
+            trace_who: None,
         }
     }
 
@@ -106,6 +110,39 @@ impl ImpliedIncludes {
         Ok(this)
     }
 
+    /// Prints upstream's `--debug=FILTER3` trace of recording `args` under
+    /// `opts`: one `[who] add_implied_include(<pattern>)` line per rule
+    /// upstream adds, in upstream's order. Below FILTER3 it returns at once
+    /// without building anything.
+    ///
+    /// The receiver rebuilds its set for every received sub-list, so the trace
+    /// is a separate call made once where upstream records the args.
+    ///
+    /// upstream: `exclude.c:476` `add_implied_include()`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FilterError`] under the same condition as
+    /// [`Self::from_args`].
+    pub fn trace_args<I, S>(
+        opts: ImpliedIncludeOptions,
+        args: I,
+        who: &'static str,
+    ) -> Result<(), FilterError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<[u8]>,
+    {
+        if !logging::debug_gte(logging::DebugFlag::Filter, 3) {
+            return Ok(());
+        }
+        let mut this = Self::new(opts);
+        this.trace_who = Some(who);
+        for arg in args {
+            this.add_arg(arg.as_ref())?;
+        }
+        Ok(())
+    }
     /// Adds the implied-include rules for a single requested source `arg`
     /// (raw bytes, see [`Self::from_args`]).
     ///
@@ -345,7 +382,14 @@ impl ImpliedIncludes {
         upstream: &[u8],
         directory_only: bool,
     ) -> Result<(), FilterError> {
-        if let Some(escaped) = escape_live_brackets(upstream) {
+        let companion = escape_live_brackets(upstream);
+        if let Some(who) = self.trace_who {
+            trace_add_implied_include(who, upstream, directory_only);
+            if let Some(escaped) = &companion {
+                trace_add_implied_include(who, escaped, directory_only);
+            }
+        }
+        if let Some(escaped) = companion {
             self.upstream_patterns.insert(escaped);
         }
         self.upstream_patterns.insert(upstream.to_vec());
@@ -363,6 +407,28 @@ impl ImpliedIncludes {
         }
         Ok(())
     }
+}
+
+/// Emits one `--debug=FILTER3` record line for a rule upstream stores as
+/// `pattern`.
+///
+/// upstream: `exclude.c:589`, `:619` and `:664` print the name, parent and
+/// `/**` / `/*` rules; `exclude.c:444` prints each literal-bracket companion
+/// right after its rule. A parent is stored without its slash and flagged
+/// `FILTRULE_DIRECTORY`, so the parent line (`%s/`) and a parent companion's
+/// line both append `/`. The pattern is raw bytes, so the line is emitted
+/// as bytes.
+fn trace_add_implied_include(who: &str, pattern: &[u8], directory: bool) {
+    let mut line = Vec::with_capacity(who.len() + pattern.len() + 26);
+    line.push(b'[');
+    line.extend_from_slice(who.as_bytes());
+    line.extend_from_slice(b"] add_implied_include(");
+    line.extend_from_slice(pattern);
+    if directory {
+        line.push(b'/');
+    }
+    line.push(b')');
+    logging::emit_line(logging::LogCode::Info, &line);
 }
 
 /// Prepends the anchoring `/` to a pattern body.
@@ -883,6 +949,119 @@ mod tests {
         // Already-escaped `\[` is left alone; no live `[` means no rewrite.
         assert_eq!(escape_live_brackets(b"a\\[b"), None);
         assert_eq!(escape_live_brackets(b"plain/name"), None);
+    }
+}
+
+/// Pins the `--debug=FILTER3` record trace against lines measured from rsync
+/// 3.5.2 (`exclude.c:444,589,619,664`).
+#[cfg(test)]
+mod trace_tests {
+    use super::{ImpliedIncludeOptions, ImpliedIncludes};
+
+    fn trace(level: u8, opts: ImpliedIncludeOptions, args: &[&[u8]]) -> Vec<String> {
+        logging::init(logging::VerbosityConfig::default());
+        for step in 1..=level {
+            logging::apply_debug_flag(&format!("filter{step}")).expect("filter debug flag");
+        }
+        drop(logging::drain_events());
+        ImpliedIncludes::trace_args(opts, args.iter().copied(), "Receiver").expect("trace");
+        logging::drain_events()
+            .into_iter()
+            .map(|event| match event {
+                logging::DiagnosticEvent::Info { message, .. }
+                | logging::DiagnosticEvent::Debug { message, .. } => message,
+                logging::DiagnosticEvent::Bytes { message, .. } => {
+                    String::from_utf8(message).expect("utf-8 trace line")
+                }
+            })
+            .collect()
+    }
+
+    /// The `--files-from` entries of the oracle fixture: a nested path, a
+    /// sibling under the same parents, a name with a live `[`, a name with a
+    /// backslash, and a wild name with a backslash under two parents.
+    const FILES_FROM: [&[u8]; 5] = [
+        b"a/b/c/f",
+        b"a/b/d",
+        b"w[x]y/h",
+        b"back\\sl",
+        b"v[1]\\e/u/o",
+    ];
+
+    /// WHY: `--debug=FILTER3` shows which names the receiver will accept from
+    /// the sender. Every rule upstream adds prints once, in the order it is
+    /// added: the name, each new parent deepest-first with a `/`, the `/**`
+    /// rule, each followed by its literal-bracket twin. A parent already
+    /// recorded ends the walk, so `a/b/d` prints no parents. A wild name
+    /// doubles a plain backslash; a non-wild one doubles it only in `/**`.
+    /// Lines from `rsync -r --files-from` with rsync 3.5.2.
+    #[test]
+    fn filter3_prints_every_recorded_rule_like_upstream() {
+        let opts = ImpliedIncludeOptions {
+            relative: true,
+            recurse: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            trace(3, opts, &FILES_FROM),
+            [
+                "[Receiver] add_implied_include(/a/b/c/f)",
+                "[Receiver] add_implied_include(/a/b/c/)",
+                "[Receiver] add_implied_include(/a/b/)",
+                "[Receiver] add_implied_include(/a/)",
+                "[Receiver] add_implied_include(/a/b/c/f/**)",
+                "[Receiver] add_implied_include(/a/b/d)",
+                "[Receiver] add_implied_include(/a/b/d/**)",
+                "[Receiver] add_implied_include(/w[x]y/h)",
+                "[Receiver] add_implied_include(/w\\[x]y/h)",
+                "[Receiver] add_implied_include(/w[x]y/)",
+                "[Receiver] add_implied_include(/w\\[x]y/)",
+                "[Receiver] add_implied_include(/w[x]y/h/**)",
+                "[Receiver] add_implied_include(/w\\[x]y/h/**)",
+                "[Receiver] add_implied_include(/back\\sl)",
+                "[Receiver] add_implied_include(/back\\\\sl/**)",
+                "[Receiver] add_implied_include(/v[1]\\\\e/u/o)",
+                "[Receiver] add_implied_include(/v\\[1]\\\\e/u/o)",
+                "[Receiver] add_implied_include(/v[1]\\\\e/u/)",
+                "[Receiver] add_implied_include(/v\\[1]\\\\e/u/)",
+                "[Receiver] add_implied_include(/v[1]\\\\e/)",
+                "[Receiver] add_implied_include(/v\\[1]\\\\e/)",
+                "[Receiver] add_implied_include(/v[1]\\\\e/u/o/**)",
+                "[Receiver] add_implied_include(/v\\[1]\\\\e/u/o/**)",
+            ]
+        );
+    }
+
+    /// WHY: without `--relative` the arg is cut to its basename and no parent
+    /// prints; `--dirs` adds `/*` instead of `/**`. Lines from
+    /// `rsync -d host:src/a host:src/back\sl` with rsync 3.5.2.
+    #[test]
+    fn filter3_without_relative_prints_basename_and_dirs_rules() {
+        let opts = ImpliedIncludeOptions {
+            dirs: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            trace(3, opts, &[b"src/a", b"src/back\\sl"]),
+            [
+                "[Receiver] add_implied_include(/a)",
+                "[Receiver] add_implied_include(/a/*)",
+                "[Receiver] add_implied_include(/back\\sl)",
+                "[Receiver] add_implied_include(/back\\\\sl/*)",
+            ]
+        );
+    }
+
+    /// WHY: upstream gates every line on `DEBUG_GTE(FILTER, 3)`; FILTER2 is
+    /// the `add_rule` level and must not print these.
+    #[test]
+    fn filter2_prints_no_implied_include_lines() {
+        let opts = ImpliedIncludeOptions {
+            relative: true,
+            recurse: true,
+            ..Default::default()
+        };
+        assert!(trace(2, opts, &FILES_FROM).is_empty());
     }
 }
 

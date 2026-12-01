@@ -298,15 +298,41 @@ impl ReceiverContext {
             return Ok(None);
         }
 
-        let opts = ImpliedIncludeOptions {
+        let implied = ImpliedIncludes::from_args(self.implied_include_options(), sources)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+        Ok((!implied.is_empty()).then_some(implied))
+    }
+
+    /// Prints the `--debug=FILTER3` trace of recording the implied includes,
+    /// once, before the file list is read.
+    ///
+    /// upstream: `main.c:1585,1609` and `io.c:512,549` call
+    /// `add_implied_include()` before the receiving side forks, so its lines
+    /// carry the pre-fork `Receiver` tag (`rsync.c:994`). A trusted sender
+    /// records nothing (`exclude.c:482`).
+    pub(in crate::receiver) fn trace_implied_includes(&self) -> io::Result<()> {
+        if self.config.trust_sender {
+            return Ok(());
+        }
+        ImpliedIncludes::trace_args(
+            self.implied_include_options(),
+            &self.config.connection.implied_source_args,
+            protocol::flist::ProcessRole::PreForkReceiver.as_str(),
+        )
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))
+    }
+
+    /// The transfer options that shape the implied-include rules.
+    ///
+    /// upstream: `exclude.c:476-668` reads `relative_paths`, `recurse`,
+    /// `xfer_dirs` and the daemon-module flag.
+    fn implied_include_options(&self) -> ImpliedIncludeOptions {
+        ImpliedIncludeOptions {
             relative: self.config.flags.relative,
             recurse: self.config.flags.recursive,
             dirs: self.config.flags.dirs,
             skip_daemon_module: self.config.connection.implied_skip_daemon_module,
-        };
-        let implied = ImpliedIncludes::from_args(opts, sources)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-        Ok((!implied.is_empty()).then_some(implied))
+        }
     }
 
     /// Forces every implied-parent directory entry back to the honest

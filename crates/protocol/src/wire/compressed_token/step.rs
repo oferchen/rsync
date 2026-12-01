@@ -28,6 +28,12 @@ use super::{CHUNK_SIZE, CompressedToken, DEFLATED_DATA, END_FLAG, TOKEN_REL};
 /// `token.c:528 invalid_compressed_token()` -> `exit_cleanup(RERR_PROTOCOL)`.
 const MAX_TOKEN_INDEX: i32 = 0x7fff_fffe;
 
+/// upstream: token.c:528 invalid_compressed_token() - every token index
+/// bounds failure prints this line and exits RERR_PROTOCOL (2).
+fn invalid_compressed_token() -> io::Error {
+    crate::protocol_violation::protocol_violation("invalid token number in compressed stream")
+}
+
 /// The outcome of a single decoder step.
 ///
 /// The state machine that produces these owns all decode state; the driver only
@@ -260,12 +266,25 @@ impl TokenDecodeCore {
             .rx_token
             .checked_add(1)
             .filter(|&t| t <= MAX_TOKEN_INDEX)
-            .ok_or_else(|| {
-                crate::protocol_violation::protocol_violation(
-                    "token index overflow in compressed stream run",
-                )
-            })?;
+            .ok_or_else(invalid_compressed_token)?;
         Ok(CompressedToken::BlockMatch(self.rx_token as u32))
+    }
+
+    /// Starts a run of `count` tokens after the base `token`, emitting the base.
+    ///
+    /// upstream: token.c:551-552 recv_compressed_token_num() - a zero run, or a
+    /// run whose last token would pass MAX_TOKEN_INDEX, is rejected before the
+    /// base token is returned.
+    fn begin_run(&mut self, token: i32, count: [u8; 2]) -> io::Result<TokenStep> {
+        self.rx_token = token;
+        self.rx_run = i32::from(u16::from_le_bytes(count));
+        self.phase = Phase::Idle;
+        if self.rx_run <= 0 || self.rx_token > MAX_TOKEN_INDEX - self.rx_run {
+            return Err(invalid_compressed_token());
+        }
+        Ok(TokenStep::Emit(CompressedToken::BlockMatch(
+            self.rx_token as u32,
+        )))
     }
 
     /// Advances the shared decoder, delegating decompression to `sink`.
@@ -390,33 +409,17 @@ impl TokenDecodeCore {
                     continue;
                 }
                 Phase::RunCount { token } => {
-                    self.rx_token = token;
-                    self.rx_run = u16::from_le_bytes([input[0], input[1]]) as i32;
-                    self.phase = Phase::Idle;
-                    if self.rx_run <= 0 {
-                        // upstream: token.c:551-552 recv_compressed_token_num() -
-                        // `if (rx_run <= 0 ...) invalid_compressed_token()` ->
-                        // exit_cleanup(RERR_PROTOCOL) (exit 2). A zero run count
-                        // is malformed; abort instead of accepting it silently.
-                        return Err(crate::protocol_violation::protocol_violation(
-                            "invalid token number in compressed stream",
-                        ));
-                    }
-                    return Ok(TokenStep::Emit(CompressedToken::BlockMatch(
-                        self.rx_token as u32,
-                    )));
+                    return self.begin_run(token, [input[0], input[1]]);
                 }
                 Phase::LongToken { has_run } => {
                     let token = i32::from_le_bytes([input[0], input[1], input[2], input[3]]);
-                    if token < 0 {
+                    // upstream: token.c:544-545 recv_compressed_token_num() -
+                    // `if (rx_token < 0 || rx_token > MAX_TOKEN_INDEX)`. Tag the
+                    // error so the exit-code mapper yields RERR_PROTOCOL, not
+                    // RERR_STREAMIO(12).
+                    if !(0..=MAX_TOKEN_INDEX).contains(&token) {
                         self.phase = Phase::Idle;
-                        // upstream: token.c:528 invalid_compressed_token() ->
-                        // exit_cleanup(RERR_PROTOCOL) (exit 2). Tag the error so
-                        // the core exit-code mapper yields RERR_PROTOCOL, not
-                        // RERR_STREAMIO(12).
-                        return Err(crate::protocol_violation::protocol_violation(
-                            "invalid token number in compressed stream",
-                        ));
+                        return Err(invalid_compressed_token());
                     }
                     if has_run {
                         self.phase = Phase::LongRunCount { token };
@@ -429,21 +432,7 @@ impl TokenDecodeCore {
                     )));
                 }
                 Phase::LongRunCount { token } => {
-                    self.rx_token = token;
-                    self.rx_run = u16::from_le_bytes([input[0], input[1]]) as i32;
-                    self.phase = Phase::Idle;
-                    if self.rx_run <= 0 {
-                        // upstream: token.c:551-552 recv_compressed_token_num() -
-                        // `if (rx_run <= 0 ...) invalid_compressed_token()` ->
-                        // exit_cleanup(RERR_PROTOCOL) (exit 2). A zero run count
-                        // is malformed; abort instead of accepting it silently.
-                        return Err(crate::protocol_violation::protocol_violation(
-                            "invalid token number in compressed stream",
-                        ));
-                    }
-                    return Ok(TokenStep::Emit(CompressedToken::BlockMatch(
-                        self.rx_token as u32,
-                    )));
+                    return self.begin_run(token, [input[0], input[1]]);
                 }
             }
         }
@@ -469,11 +458,7 @@ impl TokenDecodeCore {
                 .rx_token
                 .checked_add(rel)
                 .filter(|&t| t <= MAX_TOKEN_INDEX)
-                .ok_or_else(|| {
-                    crate::protocol_violation::protocol_violation(
-                        "token index overflow in compressed stream",
-                    )
-                })?;
+                .ok_or_else(invalid_compressed_token)?;
             if (flag >> 6) & 1 != 0 {
                 self.phase = Phase::RunCount {
                     token: self.rx_token,

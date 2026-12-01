@@ -128,10 +128,7 @@ impl MsgDeletedBudget {
                 let entry_bytes = name_len + usize::from(is_dir) + 4;
                 let next = self.used.saturating_add(entry_bytes);
                 if next >= self.limit {
-                    return Err(protocol::malloc_failure(format!(
-                        "[receiver] exceeded --max-alloc={} setting (file=io.c, line=1190)",
-                        self.limit
-                    )));
+                    return Err(protocol::malloc_failure(max_alloc_refusal(self.limit)));
                 }
                 self.used = next;
             }
@@ -141,6 +138,18 @@ impl MsgDeletedBudget {
     }
 }
 
+/// The line upstream prints when growing the `MSG_DELETED` queue would exceed
+/// `--max-alloc`.
+///
+/// upstream: io.c:1127 `send_msg()` grows `iobuf.msg` through
+/// `realloc_xbuf()` (ifuncs.h:30), whose `my_alloc()` refusal (util2.c:78)
+/// names that site and `who_am_i()`: the delete pass runs in the generator.
+fn max_alloc_refusal(limit: usize) -> String {
+    format!(
+        "[{}] exceeded --max-alloc={limit} setting (file=ifuncs.h, line=30)",
+        crate::role_trailer::GENERATOR
+    )
+}
 /// Returns the on-the-wire bytes of a deletion-root-relative name, matching the
 /// raw `fname` upstream passes to `send_msg(MSG_DELETED, ...)` (`log.c:954`).
 pub(in crate::receiver) fn path_wire_bytes(rel: &Path) -> Vec<u8> {
@@ -2979,6 +2988,41 @@ mod emit_notification_tests {
             del_events().is_empty(),
             "server must not emit local Del lines"
         );
+    }
+
+    /// The delete pass runs in upstream's generator, so a `--max-alloc`
+    /// refusal there must carry the `[generator]` tag and the
+    /// `realloc_xbuf()` site rsync 3.5.2 prints, and map to `RERR_MALLOC`.
+    /// A wrong tag misattributes the failing process in the client's stderr.
+    #[test]
+    fn msg_deleted_budget_refusal_matches_upstream_generator_line() {
+        let mut budget = MsgDeletedBudget { used: 0, limit: 16 };
+        let mut w = RecordingWriter::default();
+        budget
+            .emit(&mut w, Path::new("a"), false, true, 32, false, false)
+            .expect("5 queued bytes stay under the 16-byte ceiling");
+        let err = budget
+            .emit(
+                &mut w,
+                Path::new("0123456789"),
+                false,
+                true,
+                32,
+                false,
+                false,
+            )
+            .expect_err("queue growth past --max-alloc must be refused");
+
+        assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+        let refusal = err
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<protocol::MallocFailure>())
+            .expect("refusal must carry the RERR_MALLOC marker");
+        assert_eq!(
+            refusal.0,
+            "[generator] exceeded --max-alloc=16 setting (file=ifuncs.h, line=30)"
+        );
+        assert_eq!(w.deleted, vec![b"a".to_vec()]);
     }
 
     #[test]

@@ -17,8 +17,8 @@
 //!    decoder uses `saturating_add`, so a malformed stream that exhausts
 //!    the underlying reader must not produce a counter value greater than
 //!    the actual output written into the caller-supplied buffer.
-//! 3. Output never exceeds the 100x expansion ceiling enforced by the
-//!    sibling `decompressor_zlib` target. Mirrors the same zip-bomb cap.
+//! 3. Output never exceeds the raw-deflate format's own expansion bound,
+//!    `oc_rsync_fuzz::DEFLATE_MAX_RATIO`.
 //!
 //! No new public APIs are introduced by this target - it only consumes
 //! existing entry points (`CountingZlibDecoder::new`, `Read::read`,
@@ -35,9 +35,7 @@ use std::io::Read;
 use libfuzzer_sys::fuzz_target;
 
 use compress::zlib::CountingZlibDecoder;
-
-/// Hard cap on the expansion ratio. See `decompressor_zlib` for rationale.
-const MAX_RATIO: u64 = 100;
+use oc_rsync_fuzz::{DEFLATE_MAX_RATIO, assert_deflate_expansion_bounded};
 
 /// Absolute cap on bytes pulled out of the streaming decoder so the fuzzer
 /// cannot stall when an input expands without bound before the ratio check
@@ -87,7 +85,7 @@ fuzz_target!(|data: &[u8]| {
             Err(_) => break,
         }
     }
-    assert_expansion_bounded(data.len(), total_written as usize);
+    assert_deflate_expansion_bounded(data.len(), total_written as usize);
 
     // Path B: one-shot read_to_end through the streaming decoder, capped
     // by `take(READ_BUDGET)`. Exercises the inflate engine's
@@ -97,22 +95,9 @@ fuzz_target!(|data: &[u8]| {
     let limit = std::cmp::min(
         READ_BUDGET,
         (data.len() as u64)
-            .saturating_mul(MAX_RATIO)
+            .saturating_mul(DEFLATE_MAX_RATIO)
             .saturating_add(1),
     );
     let _ = (&mut decoder).take(limit).read_to_end(&mut sink);
-    assert_expansion_bounded(data.len(), sink.len());
+    assert_deflate_expansion_bounded(data.len(), sink.len());
 });
-
-/// Enforce the 100x expansion ceiling. Zero-length input is allowed to
-/// produce up to a single byte of output before the ratio check kicks in,
-/// matching the sibling `decompressor_zlib` target.
-fn assert_expansion_bounded(input_len: usize, output_len: usize) {
-    let allowed = (input_len as u64)
-        .saturating_mul(MAX_RATIO)
-        .saturating_add(1);
-    assert!(
-        (output_len as u64) <= allowed,
-        "deflate expansion exceeded {MAX_RATIO}x ceiling: input={input_len} output={output_len}",
-    );
-}

@@ -154,6 +154,16 @@ impl MetadataError {
         ))
     }
 
+    /// Reports whether this is the `-p` chmod failure upstream's
+    /// `set_file_attrs()` prints as `failed to set permissions on %s`.
+    ///
+    /// upstream: rsync.c:812-818 - `rsyserr(FERROR_XFER, ...)`, then
+    /// `goto cleanup`
+    #[must_use]
+    pub fn is_set_permissions_failure(&self) -> bool {
+        self.context == "preserve permissions"
+    }
+
     /// Consumes the error and returns its constituent parts.
     #[must_use]
     pub fn into_parts(self) -> (&'static str, PathBuf, io::Error) {
