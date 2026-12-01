@@ -10,7 +10,7 @@ This document defines the upstream compatibility test scenarios used to validate
 ## Upstream Binaries Tested
 
 - `rsync-2.6.9` (always built from source; protocol-28 cutoff peer)
-- `rsync-3.0.9` (via old-releases.ubuntu.com or source build)
+- `rsync-3.0.9` (built from the release tarball; the patched Ubuntu package moves source lines)
 - `rsync-3.1.3` (built from the release tarball; the patched Ubuntu package moves source lines)
 - `rsync-3.4.4` (built from source; supersedes 3.4.1/3.4.2/3.4.3)
 - `rsync-3.5.0` (built from source)
@@ -119,7 +119,6 @@ When comparing output:
 
 Upstream binaries are obtained via multi-tier fallback:
 1. **Try Debian/Ubuntu packages** (fastest, most reliable)
-   - 3.0.9: old-releases.ubuntu.com
    - 3.4.4: source build (no Debian package yet; falls through to tarball/git)
 2. **Try release tarballs** from rsync.samba.org
 3. **Try git clone** from github.com/RsyncProject/rsync
