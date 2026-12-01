@@ -4,7 +4,7 @@
 # - Tries real, validated package locations for:
 #     2.6.9  -> always source-built (legacy, predates per-arch .deb coverage we care about)
 #     3.0.9  -> old-releases.ubuntu.com
-#     3.1.3  -> archive.ubuntu.com
+#     3.1.3  -> source-built (the release tarball, not the patched Ubuntu package)
 #     3.4.4  -> source-built (no .deb yet)
 #     3.5.0  -> source-built (latest release, no .deb yet); build-and-cache only
 # - Falls back to source build if the exact .deb for this arch is missing
@@ -88,9 +88,13 @@ test_oracle_versions=(3.4.1)
 # Versions with no usable per-arch .deb in any pool we track, so the harness
 # builds them from the release tarball instead. 2.6.9 predates the per-arch
 # pool coverage; 3.4.4 and 3.5.0 are too recent for a distro to have packaged.
+# 3.1.3 is built from source because the archive.ubuntu.com package carries
+# distro patches that move upstream source lines (main.c, clientserver.c), so
+# its error trailers differ from the release, and an unreachable mirror used to
+# swap the oracle between the two builds silently.
 # Both the primary URL builder and the generic fallback consult this list, so
 # the "source-only" fact is stated once.
-source_only_versions=(2.6.3 2.6.9 3.4.1 3.4.4 3.5.0 3.5.1 3.5.2)
+source_only_versions=(2.6.3 2.6.9 3.1.3 3.4.1 3.4.4 3.5.0 3.5.1 3.5.2)
 
 version_is_source_only() {
   local version=$1 candidate
@@ -167,7 +171,6 @@ rsync_repo_url="https://github.com/RsyncProject/rsync.git"
 
 # Mirrors (can be overridden in CI)
 DEBIAN_MIRROR="${DEBIAN_MIRROR:-https://deb.debian.org/debian}"
-UBUNTU_MIRROR="${UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}"
 OLD_UBUNTU_MIRROR="${OLD_UBUNTU_MIRROR:-https://old-releases.ubuntu.com/ubuntu}"
 
 oc_pid=""
@@ -226,9 +229,6 @@ build_version_url() {
   case "$version" in
     3.0.9)
       echo "${OLD_UBUNTU_MIRROR}/pool/main/r/rsync/rsync_3.0.9-1ubuntu1.3_${arch}.deb"
-      ;;
-    3.1.3)
-      echo "${UBUNTU_MIRROR}/pool/main/r/rsync/rsync_3.1.3-8ubuntu0.9_${arch}.deb"
       ;;
     *)
       echo "${DEBIAN_MIRROR}/pool/main/r/rsync/rsync_${version}-1_${arch}.deb"
@@ -305,11 +305,6 @@ try_fetch_deb_generic() {
         "${OLD_UBUNTU_MIRROR}/pool/main/r/rsync/rsync_3.0.9-1ubuntu1_${arch}.deb"
         "${OLD_UBUNTU_MIRROR}/pool/main/r/rsync/rsync_3.0.9-1ubuntu1.1_${arch}.deb"
         "${DEBIAN_MIRROR}/pool/main/r/rsync/rsync_3.0.9-4_${arch}.deb"
-      )
-      ;;
-    3.1.3)
-      candidates+=(
-        "${UBUNTU_MIRROR}/pool/main/r/rsync/rsync_3.1.3-8ubuntu0.8_${arch}.deb"
       )
       ;;
     *)
