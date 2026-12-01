@@ -14,22 +14,20 @@
 //!   strerror(errno))`.
 //! - `flist.c:1065-1069` `recv_file_entry()` - receiver: same message via
 //!   `rprintf(FERROR_UTF8, ...)`.
-//! - `log.c:256` `filtered_fwrite()` - non-printable bytes render as `\#%03o`.
+//! - `log.c:476-499` `rwrite()` - the sink escapes the line through
+//!   `filtered_fwrite()`; `logging::escape` is oc's single port of it.
 
 /// Formats the upstream `cannot convert filename` diagnostic for `name_bytes`.
 ///
 /// `role` is the `who_am_i()` token (`"sender"` or `"receiver"`). The name is
-/// escaped the way upstream renders non-printable bytes on the terminal, and
-/// the parenthetical is `strerror(EILSEQ)` - the errno `iconv(3)` sets when a
-/// byte sequence has no representation in the target charset.
+/// left raw: upstream passes it to `rprintf()` unescaped and `rwrite()` escapes
+/// the whole line once at the sink (log.c:476-499), so the caller prints the
+/// result through `logging::escape::eprint_terminal_line_bytes`. The parenthetical is
+/// `strerror(EILSEQ)` - the errno `iconv(3)` sets when a byte sequence has no
+/// representation in the target charset.
 #[must_use]
-pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8]) -> String {
-    format!(
-        "[{}] cannot convert filename: {} ({})",
-        role,
-        escape_filename(name_bytes),
-        eilseq_strerror()
-    )
+pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8]) -> Vec<u8> {
+    diagnostic_line(role, "cannot convert filename: ", name_bytes, "")
 }
 
 /// Formats the upstream `cannot convert symlink data for` diagnostic.
@@ -38,7 +36,7 @@ pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8]) -> String 
 /// while `CF_SYMLINK_ICONV` is negotiated. Unlike the filename diagnostic,
 /// upstream renders the referenced pathname through `full_fname()`, which wraps
 /// it in double quotes, so `name_bytes` (the symlink's own path) is quoted here
-/// to match.
+/// to match. The name is left raw, as in [`cannot_convert_filename_message`].
 ///
 /// # Upstream Reference
 ///
@@ -48,34 +46,21 @@ pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8]) -> String 
 /// - `flist.c:1540-1545` `recv_file_entry()` - receiver: same message via
 ///   `full_fname(thisname)`.
 #[must_use]
-pub fn cannot_convert_symlink_message(role: &str, name_bytes: &[u8]) -> String {
-    format!(
-        "[{}] cannot convert symlink data for: \"{}\" ({})",
+pub fn cannot_convert_symlink_message(role: &str, name_bytes: &[u8]) -> Vec<u8> {
+    diagnostic_line(
         role,
-        escape_filename(name_bytes),
-        eilseq_strerror()
+        "cannot convert symlink data for: \"",
+        name_bytes,
+        "\"",
     )
 }
 
-/// Escapes non-printable bytes in a filename for terminal output, matching
-/// upstream rsync's `filtered_fwrite()` octal escape (`log.c:322` `"\#%03o"`).
-///
-/// Printable ASCII (`0x20..=0x7e`) and horizontal tab pass through verbatim;
-/// every other byte is rendered as a three-digit octal escape. Deviation from
-/// upstream: `filtered_fwrite()` decides printability with the locale's
-/// `isprint()` and also escapes the backslash of a literal `\#ddd` sequence;
-/// this helper uses a fixed ASCII range and leaves such a backslash as is.
-#[must_use]
-pub fn escape_filename(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len());
-    for &b in bytes {
-        if b == b'\t' || (0x20..=0x7e).contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("\\#{b:03o}"));
-        }
-    }
-    out
+/// Builds `[role] <lead><name><trail> (strerror(EILSEQ))` with `name` raw.
+fn diagnostic_line(role: &str, lead: &str, name: &[u8], trail: &str) -> Vec<u8> {
+    let mut line = format!("[{role}] {lead}").into_bytes();
+    line.extend_from_slice(name);
+    line.extend_from_slice(format!("{trail} ({})", eilseq_strerror()).as_bytes());
+    line
 }
 
 /// Returns the platform `strerror(EILSEQ)` text used in the parenthetical of
@@ -105,13 +90,11 @@ pub fn eilseq_strerror() -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn escape_matches_upstream_octal_form() {
-        // Byte 0xe9 (0o351) renders as "\#351"; printable ASCII is verbatim.
-        assert_eq!(escape_filename(b"caf\xe9.txt"), "caf\\#351.txt");
-        assert_eq!(escape_filename(b"plain.txt"), "plain.txt");
-        // Control byte 0x0a escapes; tab passes through unescaped.
-        assert_eq!(escape_filename(b"a\nb\tc"), "a\\#012b\tc");
+    /// The line as `rwrite()` would print it, through the one escaper.
+    fn printed(line: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        logging::escape::write_terminal_line_bytes(&mut out, line).expect("write to Vec");
+        out
     }
 
     #[test]
@@ -122,13 +105,16 @@ mod tests {
     }
 
     #[test]
-    fn message_shape_matches_upstream() {
+    fn message_carries_the_name_raw_for_the_sink_to_escape() {
+        // WHY: upstream escapes once, at rwrite() (log.c:476-499). A name
+        // escaped here as well would be escaped twice at the sink.
         let msg = cannot_convert_filename_message("sender", b"caf\xe9.txt");
         assert!(
-            msg.starts_with("[sender] cannot convert filename: caf\\#351.txt ("),
-            "{msg}"
+            msg.starts_with(b"[sender] cannot convert filename: caf\xe9.txt ("),
+            "{}",
+            String::from_utf8_lossy(&msg)
         );
-        assert!(msg.ends_with(')'), "{msg}");
+        assert!(msg.ends_with(b")"));
     }
 
     #[test]
@@ -137,9 +123,50 @@ mod tests {
         // wraps it in double quotes; the wording is "symlink data for".
         let msg = cannot_convert_symlink_message("receiver", b"link");
         assert!(
-            msg.starts_with("[receiver] cannot convert symlink data for: \"link\" ("),
-            "{msg}"
+            msg.starts_with(b"[receiver] cannot convert symlink data for: \"link\" ("),
+            "{}",
+            String::from_utf8_lossy(&msg)
         );
-        assert!(msg.ends_with(')'), "{msg}");
+        assert!(msg.ends_with(b")"));
+    }
+
+    /// Without `-8` in the C locale, log.c:499 `filtered_fwrite(.., 1, ..)`
+    /// escapes a high byte and a control byte, and passes a tab.
+    #[test]
+    fn printed_name_escapes_high_and_control_bytes() {
+        let out = printed(&cannot_convert_filename_message("sender", b"caf\xe9\n\tx"));
+        assert!(
+            out.starts_with(b"[sender] cannot convert filename: caf\\#351\\#012\tx ("),
+            "{}",
+            String::from_utf8_lossy(&out)
+        );
+    }
+
+    /// log.c:288-289 escapes the backslash of a literal `\#ddd` in a name, so
+    /// the printed line cannot be mistaken for an escape. The former
+    /// protocol-local escaper printed `a\#123b` unchanged here.
+    #[test]
+    fn printed_name_escapes_a_literal_octal_escape() {
+        let out = printed(&cannot_convert_filename_message("receiver", b"a\\#123b"));
+        assert!(
+            out.starts_with(b"[receiver] cannot convert filename: a\\#134#123b ("),
+            "{}",
+            String::from_utf8_lossy(&out)
+        );
+    }
+
+    /// With `-8`, log.c:499 passes `use_isprint = 0`: a high byte outside
+    /// 0x80-0x9F prints raw and a C1 byte is still escaped (log.c:290-291). The
+    /// former protocol-local escaper ignored `-8` and escaped both.
+    #[test]
+    fn printed_name_honours_eight_bit_output() {
+        logging::escape::set_eight_bit_output(true);
+        let out = printed(&cannot_convert_filename_message("sender", b"caf\xe9\x85"));
+        logging::escape::set_eight_bit_output(false);
+        assert!(
+            out.starts_with(b"[sender] cannot convert filename: caf\xe9\\#205 ("),
+            "{}",
+            String::from_utf8_lossy(&out)
+        );
     }
 }
