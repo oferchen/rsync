@@ -1,9 +1,31 @@
 use std::io::Write;
 
-use core::message::Message;
+use core::message::{Message, Role, strings};
 use logging_sink::MessageSink;
 
-use crate::frontend::write_message;
+use crate::frontend::{execution::exit_trailer, write_message};
+
+/// Reports an option-value refusal the way upstream's `option_error()` does
+/// and returns the exit code.
+///
+/// upstream: options.c:933 option_error() - `RSYNC_NAME ": %s"` on its own
+/// line, then main.c:1916-1917 `exit_cleanup(RERR_SYNTAX)` prints the
+/// trailer, so the cause is never folded into the trailer text.
+pub(super) fn fail_with_option_error<Err>(cause: Message, stderr: &mut MessageSink<Err>) -> i32
+where
+    Err: Write,
+{
+    let line = format!("{}: {}", stderr.brand().client_program_name(), cause.text());
+    let _ = stderr.write_escaped_line(&line);
+    let code = cause.code().unwrap_or(1);
+    if let Some(template) = strings::exit_code_message(code) {
+        let trailer = exit_trailer(template, Role::Client);
+        if write_message(&trailer, stderr).is_err() {
+            let _ = writeln!(stderr.writer_mut(), "{trailer}");
+        }
+    }
+    code
+}
 
 /// Writes a message to stderr, falling back to a plain string on failure.
 pub(super) fn emit_message_with_fallback<Err>(

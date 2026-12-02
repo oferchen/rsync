@@ -14,7 +14,9 @@ fn parse_size_limit_argument_rejects_negative() {
         parse_size_limit_argument(OsStr::new("-2"), "--min-size").expect_err("negative rejected");
     let rendered = error.to_string();
     assert!(
-        rendered.contains("size must be non-negative"),
+        // upstream: options.c:1238-1245 - strtod gives a negative value,
+        // which parse_size_arg() reports as "too large".
+        rendered.contains("--min-size=-2 is too large"),
         "missing detail: {rendered}"
     );
 }
@@ -25,7 +27,7 @@ fn parse_size_limit_argument_rejects_invalid_suffix() {
         .expect_err("invalid suffix rejected");
     let rendered = error.to_string();
     assert!(
-        rendered.contains("expected a size with an optional"),
+        rendered.contains("--max-size=10QB is invalid"),
         "missing message: {rendered}"
     );
 }
@@ -49,10 +51,10 @@ fn parse_block_size_argument_zero_falls_back_to_default() {
 #[test]
 fn parse_block_size_argument_rejects_large_value() {
     // upstream: options.c:1844 - a value above MAX_BLOCK_SIZE (131072) is
-    // "too large (max: 128.00K)".
+    // "too large (max: 128Ki)".
     let error = parse_block_size_argument(OsStr::new("5000000000")).expect_err("overflow rejected");
     assert!(
-        error.to_string().contains("is too large (max: 128.00K)"),
+        error.to_string().contains("is too large (max: 128Ki)"),
         "got: {error}"
     );
 }

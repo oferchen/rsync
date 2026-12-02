@@ -19,7 +19,7 @@ use super::super::{
     parse_info_flags, parse_max_alloc_argument, parse_max_delete_argument,
     parse_modify_window_argument, parse_size_limit_argument,
 };
-use super::messages::fail_with_message;
+use super::messages::{fail_with_message, fail_with_option_error};
 use crate::frontend::{
     arguments::BandwidthArgument,
     defaults::ITEMIZE_CHANGES_FORMAT,
@@ -344,7 +344,7 @@ where
     let bandwidth_limit = match inputs.bwlimit.as_ref() {
         Some(BandwidthArgument::Limit(value)) => match parse_bandwidth_limit(value.as_os_str()) {
             Ok(limit) => limit,
-            Err(message) => return Err(fail_with_message(message, stderr)),
+            Err(message) => return Err(fail_with_option_error(message, stderr)),
         },
         Some(BandwidthArgument::Disabled) | None => None,
     };
@@ -362,7 +362,7 @@ where
             match parse_size_limit_argument(empty_size_means_zero(value.as_os_str()), "--min-size")
             {
                 Ok(limit) => Some(limit),
-                Err(message) => return Err(fail_with_message(message, stderr)),
+                Err(message) => return Err(fail_with_option_error(message, stderr)),
             }
         }
         None => None,
@@ -373,7 +373,7 @@ where
             match parse_size_limit_argument(empty_size_means_zero(value.as_os_str()), "--max-size")
             {
                 Ok(limit) => Some(limit),
-                Err(message) => return Err(fail_with_message(message, stderr)),
+                Err(message) => return Err(fail_with_option_error(message, stderr)),
             }
         }
         None => None,
@@ -385,7 +385,7 @@ where
     let block_size_override = match inputs.block_size.as_ref() {
         Some(value) => match parse_block_size_argument(value.as_os_str()) {
             Ok(size) => size,
-            Err(message) => return Err(fail_with_message(message, stderr)),
+            Err(message) => return Err(fail_with_option_error(message, stderr)),
         },
         None => None,
     };
@@ -393,7 +393,7 @@ where
     let max_alloc_limit = match inputs.max_alloc.as_ref() {
         Some(value) => match parse_max_alloc_argument(value.as_os_str()) {
             Ok(limit) => Some(limit),
-            Err(message) => return Err(fail_with_message(message, stderr)),
+            Err(message) => return Err(fail_with_option_error(message, stderr)),
         },
         None => None,
     };
