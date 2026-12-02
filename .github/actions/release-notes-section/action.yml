@@ -1,0 +1,74 @@
+name: 'Release notes section'
+description: >-
+  Put one benchmark section into a release's notes, replacing an earlier copy,
+  once the tag's Release-cross run has stopped rewriting the body.
+
+# Release-cross renders the whole body from the template when it publishes, so
+# a section appended before that is lost (v0.6.4: appended 22:26, body
+# rewritten 00:23). This waits for the tag's newest Release-cross run to
+# complete instead of only for the release to exist; Release-cross carries
+# the sections already present when it runs again. Jobs that call this share
+# the `release-notes-<ref>` concurrency group, since each reads the body and
+# writes it back.
+#
+# Requires tools/ci checked out and the `gh` CLI.
+
+inputs:
+  tag:
+    description: Release tag, e.g. v0.6.5-rc1.
+    required: true
+  section-file:
+    description: Markdown file whose first line is one of release_notes.BENCHMARK_SECTIONS.
+    required: true
+  token:
+    description: Token with contents:write on the repository.
+    required: true
+  wait-minutes:
+    description: >-
+      Longest wait for Release-cross. v0.6.4's took 137 minutes from the tag
+      push on a loaded runner pool.
+    default: '300'
+
+runs:
+  using: composite
+  steps:
+    - name: Wait for Release-cross
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+        WAIT_MINUTES: ${{ inputs.wait-minutes }}
+      run: |
+        set -euo pipefail
+        sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)
+        for ((minute = 0; ; minute++)); do
+          gh run list --repo "${GITHUB_REPOSITORY}" --workflow release-cross.yml \
+            --branch "${TAG}" --event push --limit 20 \
+            --json workflowName,event,headSha,status,conclusion,createdAt > release_cross_runs.json
+          : > state.txt
+          python3 tools/ci/release_notes.py release-cross --runs-json release_cross_runs.json \
+            --head-sha "${sha}" --output state.txt
+          [ "$(cat state.txt)" != "state=running" ] && break
+          if [ "${minute}" -ge "${WAIT_MINUTES}" ]; then
+            printf '::error::Release-cross for %s still running after %s minutes\n' "${TAG}" "${WAIT_MINUTES}"
+            exit 1
+          fi
+          sleep 60
+        done
+        if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" > /dev/null; then
+          printf '::error::Release %s does not exist; Release-cross %s\n' "${TAG}" "$(cat state.txt)"
+          exit 1
+        fi
+
+    - name: Write the section into the notes
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+        SECTION: ${{ inputs.section-file }}
+      run: |
+        set -euo pipefail
+        gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json body -q .body > release_body_current.md
+        python3 tools/ci/release_notes.py append --body-file release_body_current.md \
+          --section-file "${SECTION}" > release_body_new.md
+        gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file release_body_new.md

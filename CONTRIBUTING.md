@@ -271,8 +271,11 @@ pre-release; the tag must equal `v` plus the workspace `version` exactly.
    pre-release tag is published as a GitHub pre-release and moves neither
    `latest`, the Docker `latest` tag nor the Homebrew formula.
 3. The tag is benchmarked: Benchmark and Criterion Benchmarks attach their
-   files and append their notes sections. This is part of every release,
-   pre-releases included.
+   files and write their notes sections. This is part of every release,
+   pre-releases included. Each section is written only after the tag's
+   Release-cross run has finished, and replaces an earlier copy of itself;
+   a re-run of Release-cross keeps the sections already in the notes
+   (`tools/ci/release_notes.py`).
 4. Release-verify runs after each of the three. Once all have succeeded it
    checks the published release: exactly the manifest's assets, each
    benchmark section once in the notes, and the pre-release flag. A failed

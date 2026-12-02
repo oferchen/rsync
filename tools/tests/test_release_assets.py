@@ -344,9 +344,11 @@ class ReleaseVerifyWiringTest(unittest.TestCase):
         self.assertNotIn("write", json.dumps(wf["permissions"]))
 
     def test_benchmark_workflows_append_the_checked_headings(self):
-        for workflow, heading in zip(("benchmark.yml", "benchmark-release.yml"), assets.BENCHMARK_SECTIONS):
-            with self.subTest(workflow=workflow):
-                self.assertIn(heading, (WORKFLOWS / workflow).read_text(encoding="utf-8"))
+        # benchmark.yml appends benchmark_report.md, whose renderer prints the heading.
+        producers = (REPO / ".github" / "scripts" / "benchmark_report.py", WORKFLOWS / "benchmark-release.yml")
+        for producer, heading in zip(producers, assets.BENCHMARK_SECTIONS):
+            with self.subTest(producer=producer.name):
+                self.assertIn(heading, producer.read_text(encoding="utf-8"))
 
     def test_benchmark_workflows_upload_every_post_tag_asset(self):
         text = "".join((WORKFLOWS / f).read_text(encoding="utf-8")

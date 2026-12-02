@@ -90,13 +90,24 @@ jobs:
     needs: criterion
     if: always() && needs.criterion.result != 'cancelled'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Waits for the tag's Release-cross run (see the release-notes-section action).
+    timeout-minutes: 330
     # Shared with benchmark.yml's publish-release-notes job: both read the
     # release body, append a section, and write it back.
     concurrency:
       group: release-notes-${{ github.ref }}
       cancel-in-progress: false
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            tools/ci
+            .github/actions/release-notes-section
+          sparse-checkout-cone-mode: false
+
       - name: Download all criterion artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -161,62 +172,25 @@ jobs:
             echo "No release tag resolved; skipping release publish steps."
           fi
 
-      - name: Append criterion summary to release notes
+      - name: Write criterion section
         if: steps.release_tag.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.release_tag.outputs.tag }}"
+          {
+            echo "## Criterion Microbenchmarks"
+            echo ""
+            echo "Benchmark suite ran on \`ubuntu-24.04\` (\`x86_64\`), commit \`${GITHUB_SHA::8}\`."
+            echo ""
+            grep -E '(time:|thrpt:)' criterion_output.txt | head -50 || echo 'See CI artifacts for full results.'
+          } > criterion_section.md
 
-          # Wait for the release to exist (created by release-cross workflow).
-          # The release-cross workflow may take 20+ minutes to build all
-          # platform artifacts before creating the GitHub release.
-          MAX_ATTEMPTS=60  # 30 minutes at 30-second intervals
-          for i in $(seq 1 "$MAX_ATTEMPTS"); do
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              echo "Release $TAG found after $((i * 30 - 30)) seconds."
-              break
-            fi
-            if [ "$i" -eq "$MAX_ATTEMPTS" ]; then
-              echo "::error::Release $TAG not found after 30 minutes. Failing."
-              exit 1
-            fi
-            echo "Waiting for release $TAG to be created... (attempt $i/$MAX_ATTEMPTS)"
-            sleep 30
-          done
-
-          CURRENT_BODY=$(gh release view "$TAG" --json body -q .body)
-
-          # Avoid duplicate sections on re-runs
-          if echo "${CURRENT_BODY:-}" | grep -q "Criterion Microbenchmarks"; then
-            echo "Criterion section already present in release notes, skipping."
-            exit 0
-          fi
-
-          # Build criterion summary section
-          TIMING_LINES=$(grep -E '(time:|thrpt:)' criterion_output.txt | head -50 || echo 'See CI artifacts for full results.')
-          CRITERION_SECTION=$(cat <<EOF
-          ## Criterion Microbenchmarks
-
-          Benchmark suite ran on \`ubuntu-24.04\` (\`x86_64\`), commit \`${GITHUB_SHA::8}\`.
-
-          ${TIMING_LINES}
-          EOF
-          )
-          CRITERION_SECTION=$(echo "$CRITERION_SECTION" | sed 's/^          //')
-
-          NEW_BODY=$(cat <<EOF
-          ${CURRENT_BODY}
-
-          ---
-
-          ${CRITERION_SECTION}
-          EOF
-          )
-          NEW_BODY=$(echo "$NEW_BODY" | sed 's/^          //')
-
-          gh release edit "$TAG" --notes "$NEW_BODY"
+      - name: Append criterion summary to release notes
+        if: steps.release_tag.outputs.tag != ''
+        uses: ./.github/actions/release-notes-section
+        with:
+          tag: ${{ steps.release_tag.outputs.tag }}
+          section-file: criterion_section.md
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload criterion results to release
         if: steps.release_tag.outputs.tag != ''
