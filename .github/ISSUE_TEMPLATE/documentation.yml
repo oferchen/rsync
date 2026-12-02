@@ -1,0 +1,29 @@
+name: Documentation
+description: Wrong, missing or out-of-date documentation (README, man pages, help text, docs/).
+labels: [documentation]
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Where
+      description: File and section, man page and option, or the command whose --help is wrong.
+      placeholder: oc-rsync.1.md, --partial-dir
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong
+      description: Quote the current text, then say what is wrong or missing.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: What the binary actually does (command and output), or the rsync 3.5.2 text it should match.
+  - type: input
+    id: version
+    attributes:
+      label: oc-rsync version
+      description: Output of `oc-rsync --version`, first line.

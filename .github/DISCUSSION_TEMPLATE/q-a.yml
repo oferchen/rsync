@@ -1,0 +1,20 @@
+title: "[Q&A] "
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        For a bug or a difference from rsync 3.5.2, open an issue instead.
+        Vulnerabilities go privately to the address in SECURITY.md.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What you are trying to do, and what you tried.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: "`oc-rsync --version`, OS, the command line, and the peer (oc-rsync or rsync version, daemon or remote shell)."
