@@ -484,7 +484,7 @@ where
                 compress_choice_name = Some(choice.to_string_lossy().trim().to_ascii_lowercase());
                 compress = true;
             }
-            Err(message) => return Err(fail_with_message(message, stderr)),
+            Err(message) => return Err(fail_with_ferror_line(message, stderr)),
         }
     }
 

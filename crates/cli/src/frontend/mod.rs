@@ -449,7 +449,7 @@ fn clap_error_detail(error: &clap::Error) -> String {
 /// intended exit code is reconstructed here from the diagnostic text we emit.
 fn clap_parse_error_exit_code(error: &clap::Error) -> i32 {
     if error.kind() == clap::error::ErrorKind::ValueValidation
-        && error.to_string().contains("--checksum-choice")
+        && error.to_string().contains("unknown checksum name: ")
     {
         4
     } else {

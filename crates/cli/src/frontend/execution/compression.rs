@@ -4,7 +4,7 @@
 use std::ffi::OsStr;
 use std::num::NonZeroU8;
 
-use compress::algorithm::{CompressionAlgorithm, CompressionAlgorithmParseError};
+use compress::algorithm::CompressionAlgorithm;
 use compress::zlib::CompressionLevel;
 use core::{
     bandwidth::BandwidthParseError,
@@ -137,11 +137,7 @@ pub(crate) fn parse_compress_choice(argument: &OsStr) -> Result<CompressChoice, 
     let trimmed = original.trim();
 
     if trimmed.is_empty() {
-        // upstream: compat.c:191 - an unparsable compress name returns
-        // RERR_UNSUPPORTED (errcode.h:28), not RERR_SYNTAX.
-        return Err(
-            rsync_error!(4, "--compress-choice={} is invalid", original).with_role(Role::Client)
-        );
+        return Err(unknown_compress_name(&original));
     }
 
     // upstream: options.c:2169 - only the literal `auto` (case-insensitive) is
@@ -157,31 +153,15 @@ pub(crate) fn parse_compress_choice(argument: &OsStr) -> Result<CompressChoice, 
 
     match trimmed.parse::<CompressionAlgorithm>() {
         Ok(algorithm) => Ok(CompressChoice::Codec(algorithm)),
-        Err(err) => Err(render_compress_choice_error(err, trimmed)),
+        Err(_) => Err(unknown_compress_name(&original)),
     }
 }
 
-fn render_compress_choice_error(err: CompressionAlgorithmParseError, trimmed: &str) -> Message {
-    let display = if trimmed.is_empty() {
-        err.input()
-    } else {
-        trimmed
-    };
-    let supported_list = [
-        "zlib",
-        "zlibx",
-        #[cfg(feature = "lz4")]
-        "lz4",
-        #[cfg(feature = "zstd")]
-        "zstd",
-    ]
-    .join(", ");
-    let rendered = format!(
-        "invalid compression algorithm '{display}': supported values include {supported_list}"
-    );
-    // upstream: compat.c:191 - an unknown compress name returns
-    // RERR_UNSUPPORTED (errcode.h:28), not RERR_SYNTAX.
-    rsync_error!(4, rendered).with_role(Role::Client)
+/// upstream: compat.c:190-191 parse_compress_choice() - `rprintf(FERROR,
+/// "unknown compress name: %s\n", compress_choice)` with the name as the user
+/// spelled it, then `exit_cleanup(RERR_UNSUPPORTED)` (errcode.h:28).
+fn unknown_compress_name(name: &str) -> Message {
+    rsync_error!(4, format!("unknown compress name: {name}")).with_role(Role::Client)
 }
 
 /// Parses the client `--bwlimit=RATE` into an optional bandwidth limit.
@@ -391,9 +371,8 @@ mod tests {
     fn parse_compress_choice_rejects_unknown_algorithm() {
         let error =
             parse_compress_choice(OsStr::new("brotli")).expect_err("brotli should be rejected");
-        let message = error.to_string();
-        assert!(message.contains("invalid compression algorithm"));
-        assert!(message.contains("brotli"));
+        assert_eq!(error.text(), "unknown compress name: brotli");
+        assert_eq!(error.code(), Some(4));
     }
 
     #[test]
