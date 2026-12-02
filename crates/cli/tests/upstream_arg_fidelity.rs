@@ -31,6 +31,8 @@
 //! matching `KNOWN_*` guard fails loudly, forcing removal of the stale entry.
 
 use std::ffi::OsString;
+use std::path::Path;
+use std::process::{Command, Output};
 
 use cli::test_utils::{ParsedArgs, parse_args};
 
@@ -778,64 +780,86 @@ fn temp_dir_short_equals_value_is_accepted() {
     recognize(&["-T=/tmp"]).expect("-T=/tmp must bind temp-dir");
 }
 
-// Value-semantics divergences (validated below parse_args)
+// Value semantics (validated below parse_args)
 //
-// These forms parse identically to upstream but are rejected/accepted at the
-// value-validation layer, which `parse_args` does not exercise (it stores the
-// raw string). They are pinned end-to-end against the built binary. The tests
-// are `#[ignore]`d because oc currently diverges; each asserts the
-// upstream-correct outcome. They run only under `--ignored` (never in the
-// default CI test set) and require `cargo build --release --bin oc-rsync`.
+// These forms are accepted or refused at the value-validation layer, which
+// `parse_args` does not exercise (it stores the raw string). They are pinned
+// end-to-end against the built binary.
 
-/// Runs `oc-rsync -n <args...> <tmp-src>/ <tmp-dst>/` over empty temp dirs so
-/// only argument handling (not I/O) determines the exit status.
-fn run_oc(args: &[&str]) -> std::process::ExitStatus {
-    let src = test_support::create_tempdir();
-    let dst = test_support::create_tempdir();
-    std::process::Command::new(test_support::oc_rsync_bin())
-        .arg("-n")
+/// Runs `oc-rsync -r <args...> <src>/ <dst>/` and returns its output.
+fn run_oc(args: &[&str], src: &Path, dst: &Path) -> Output {
+    Command::new(test_support::oc_rsync_bin())
+        .arg("-r")
         .args(args)
-        .arg(format!("{}/", src.path().display()))
-        .arg(format!("{}/", dst.path().display()))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .arg(format!("{}/", src.display()))
+        .arg(format!("{}/", dst.display()))
+        .output()
         .expect("spawn oc-rsync")
 }
 
-/// upstream options.c:1248 - a trailing `+1`/`-1` adjusts a size argument
-/// (`1K-1` == 1023). oc's size parser rejects the modifier.
-#[test]
-#[ignore = "oc divergence: --max-size/--min-size trailing +1/-1 modifier rejected"]
-fn size_trailing_plus_minus_one_modifier_is_accepted() {
+/// Copies a tree of 1023-, 1024- and 1025-byte files under `args` and returns
+/// the names that reached the destination, sorted.
+fn names_copied_under(args: &[&str]) -> Vec<String> {
+    let src = test_support::create_tempdir();
+    let dst = test_support::create_tempdir();
+    for (name, len) in [("a", 1023), ("b", 1024), ("c", 1025)] {
+        std::fs::write(src.path().join(name), vec![b'x'; len]).expect("write source file");
+    }
+    let output = run_oc(args, src.path(), dst.path());
     assert!(
-        run_oc(&["--max-size", "1K-1"]).success(),
-        "upstream accepts --max-size=1K-1 (1023)"
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        run_oc(&["--max-size", "1K+1"]).success(),
-        "upstream accepts --max-size=1K+1 (1025)"
-    );
-    assert!(
-        run_oc(&["--min-size", "1K-1"]).success(),
-        "upstream accepts --min-size=1K-1 (1023)"
-    );
+    let mut names: Vec<String> = std::fs::read_dir(dst.path())
+        .expect("read destination")
+        .map(|entry| {
+            entry
+                .expect("destination entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
 }
 
-/// upstream options.c:2061-2075 - `--stderr` accepts only `errors`, `all`, or
-/// `client`; any other mode is a fatal error. oc silently accepts any string.
+/// A trailing `+1`/`-1` moves a size limit by one byte, so `1K-1` is 1023 and
+/// `1K+1` is 1025. Getting it wrong copies or skips a file at the boundary.
+/// Expected names measured with rsync 3.5.2.
+///
+/// upstream: options.c:1248-1253 parse_size_arg(); generator.c compares the
+/// file length against max_size/min_size.
 #[test]
-#[ignore = "oc divergence: invalid --stderr mode not rejected"]
-fn stderr_invalid_mode_is_rejected() {
+fn size_trailing_plus_minus_one_modifier_moves_the_limit_by_one_byte() {
+    assert_eq!(names_copied_under(&["--max-size=1K-1"]), ["a"]);
+    assert_eq!(names_copied_under(&["--max-size=1K+1"]), ["a", "b", "c"]);
+    assert_eq!(names_copied_under(&["--min-size=1K+1"]), ["c"]);
+    assert_eq!(names_copied_under(&["--min-size=1K-1"]), ["a", "b", "c"]);
+}
+
+/// `--stderr` accepts only `errors`, `all` and `client`. Any other mode is a
+/// syntax error with upstream's wording, so a typo is never silently ignored.
+///
+/// upstream: options.c:2061-2075 (OPT_STDERR), main.c:1916-1917 exit RERR_SYNTAX
+#[test]
+fn stderr_invalid_mode_is_rejected_with_upstream_text() {
+    let src = test_support::create_tempdir();
+    let dst = test_support::create_tempdir();
+    let refused = run_oc(&["--stderr", "bogus"], src.path(), dst.path());
+    assert_eq!(refused.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        !run_oc(&["--stderr", "bogus"]).success(),
-        "upstream rejects an unknown --stderr mode"
+        stderr.contains("--stderr mode \"bogus\" is not one of errors, all, or client\n"),
+        "{stderr}"
     );
-    // The valid modes must still be accepted.
     for mode in ["errors", "all", "client"] {
+        let accepted = run_oc(&["--stderr", mode], src.path(), dst.path());
         assert!(
-            run_oc(&["--stderr", mode]).success(),
-            "--stderr {mode} must be accepted"
+            accepted.status.success(),
+            "--stderr {mode}: {}",
+            String::from_utf8_lossy(&accepted.stderr)
         );
     }
 }
