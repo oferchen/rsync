@@ -15,4 +15,6 @@ permission_denied_write = 3
 protocol_version_mismatch = 2
 dry_run_success = 0
 source_not_found = 23
-remote_not_found = 14
+# upstream: cleanup.c reaps the remote-shell child with WNOHANG, so a
+# failed exec ends 14 (child reaped) or 12 (stream EOF seen first).
+remote_not_found = [12, 14]

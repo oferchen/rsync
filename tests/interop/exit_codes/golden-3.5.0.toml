@@ -1,7 +1,9 @@
 version = "3.5.0"
 
 [exit_codes]
-remote_not_found = 14
+# upstream: cleanup.c reaps the remote-shell child with WNOHANG, so a
+# failed exec ends 14 (child reaped) or 12 (stream EOF seen first).
+remote_not_found = [12, 14]
 daemon_connection_refused = 10
 protocol_version_mismatch = 2
 permission_denied_read = 23
