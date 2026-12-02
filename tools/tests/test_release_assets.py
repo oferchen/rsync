@@ -51,11 +51,13 @@ def _quiet(fn, *args):
 class ReleaseKindTest(unittest.TestCase):
     def test_final_and_pre_release_tags(self):
         self.assertEqual(release_kind.parse_tag("v0.6.5"), ("0.6.5", False))
-        self.assertEqual(release_kind.parse_tag("v0.6.5-rc.1"), ("0.6.5-rc.1", True))
         self.assertEqual(release_kind.parse_tag("v0.6.5-rc1"), ("0.6.5-rc1", True))
+        self.assertEqual(release_kind.parse_tag("v1.10.0-rc12"), ("1.10.0-rc12", True))
 
     def test_malformed_tags_are_refused(self):
-        for tag in ("0.6.5", "v0.6", "v0.6.5-", "v0.6.5.1", "v0.6.5 ", "release-0.6.5"):
+        # The owner's format is N.N.N-rcN: no dotted rc, no other pre-release names.
+        for tag in ("0.6.5", "v0.6", "v0.6.5-", "v0.6.5.1", "v0.6.5 ", "release-0.6.5",
+                    "v0.6.5-rc.1", "v0.6.5-rc", "v0.6.5-beta1", "v0.6.5-RC1", "v0.6.5-rc1a"):
             with self.subTest(tag=tag), self.assertRaises(release_kind.ReleaseKindError):
                 release_kind.parse_tag(tag)
 
@@ -65,12 +67,12 @@ class ReleaseKindTest(unittest.TestCase):
             "version": "0.6.5", "tag": "v0.6.5", "publish": "true", "prerelease": "false"})
 
     def test_pre_release_tag_publishes_as_pre_release(self):
-        kind = release_kind.resolve("tag", "v0.6.5-rc.1", "0.6.5-rc.1")
+        kind = release_kind.resolve("tag", "v0.6.5-rc1", "0.6.5-rc1")
         self.assertTrue(kind.publish)
         self.assertTrue(kind.prerelease)
 
     def test_tag_must_equal_the_cargo_version_suffix_included(self):
-        for tag, cargo in (("v0.6.5", "0.6.4"), ("v0.6.5-rc.1", "0.6.5"), ("v0.6.5", "0.6.5-rc.1")):
+        for tag, cargo in (("v0.6.5", "0.6.4"), ("v0.6.5-rc1", "0.6.5"), ("v0.6.5", "0.6.5-rc1")):
             with self.subTest(tag=tag, cargo=cargo), self.assertRaises(release_kind.ReleaseKindError):
                 release_kind.resolve("tag", tag, cargo)
 
@@ -88,7 +90,7 @@ class ReleaseKindTest(unittest.TestCase):
             out.touch()
             cargo = Path(tmp) / "Cargo.toml"
             cargo.write_text('[workspace.package]\nversion = "0.6.5"\n')
-            code, _ = _quiet(release_kind.main, ["--ref-type", "tag", "--ref-name", "v0.6.5-rc.1",
+            code, _ = _quiet(release_kind.main, ["--ref-type", "tag", "--ref-name", "v0.6.5-rc1",
                                                  "--cargo-toml", str(cargo), "--output", str(out)])
             self.assertEqual(code, 1)
             self.assertEqual(out.read_text(), "")
@@ -182,7 +184,7 @@ class PublishedCheckTest(unittest.TestCase):
 
     def test_complete_release_passes(self):
         self.assertEqual(assets.check_published("v0.6.5", self.release()), [])
-        self.assertEqual(assets.check_published("v0.6.5-rc.1", self.release("v0.6.5-rc.1")), [])
+        self.assertEqual(assets.check_published("v0.6.5-rc1", self.release("v0.6.5-rc1")), [])
 
     def test_missing_benchmark_file_fails(self):
         release = self.release()
@@ -198,8 +200,8 @@ class PublishedCheckTest(unittest.TestCase):
         ])
 
     def test_pre_release_flag_must_follow_the_tag(self):
-        self.assertEqual(assets.check_published("v0.6.5-rc.1", self.release("v0.6.5-rc.1", isPrerelease=False)),
-                         ["v0.6.5-rc.1 must be published as a pre-release"])
+        self.assertEqual(assets.check_published("v0.6.5-rc1", self.release("v0.6.5-rc1", isPrerelease=False)),
+                         ["v0.6.5-rc1 must be published as a pre-release"])
         self.assertEqual(assets.check_published("v0.6.5", self.release(isPrerelease=True)),
                          ["v0.6.5 must be published as a full release"])
 

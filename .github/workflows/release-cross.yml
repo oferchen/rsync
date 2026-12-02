@@ -71,7 +71,7 @@ jobs:
       # false on a pull request or a manual run from a branch: build and
       # verify every asset, publish nothing.
       publish: ${{ steps.extract.outputs.publish }}
-      # true for a tag with a suffix (v0.6.5-rc.1): published as a GitHub
+      # true for a release-candidate tag (v0.6.5-rc1): published as a GitHub
       # pre-release that moves neither `latest` nor the Homebrew formula.
       prerelease: ${{ steps.extract.outputs.prerelease }}
 

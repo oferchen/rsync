@@ -48,7 +48,7 @@ library; tests for them live in `tests/` and run through
 ## ci (release)
 
 - `release_kind.py` - classifies a Release-cross run: a tag run publishes and
-  must equal `v` plus the workspace version; a suffix (`v0.6.5-rc.1`) makes it
+  must equal `v` plus the workspace version; an `-rcN` suffix (`v0.6.5-rc1`) makes it
   a pre-release; any other run is a dry run at the workspace version.
 - `verify_release_assets.py build|published` - compares asset names, not
   counts, with `release_assets.txt`: `build` checks the built files before the

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Decide what a Release-cross run builds and whether it publishes.
 
-A tag run publishes. Its tag must be `v` + the Cargo.toml version exactly; a
-suffix after the X.Y.Z core (`v0.6.5-rc.1`) marks a pre-release, which must
-not move `latest`, the Docker `latest` tag or the Homebrew formula. Any other
+A tag run publishes. Its tag must be `v` + the Cargo.toml version exactly, and
+that version is either a release `N.N.N` or a release candidate `N.N.N-rcN`
+(every N a number). A release candidate is published as a GitHub pre-release
+that does not move `latest`, the Docker `latest` tag or the stable Homebrew
+formula. Any other
 run (a pull request or a manual run from a branch) is a dry run: it builds and
 verifies every asset at the Cargo.toml version and publishes nothing.
 """
@@ -17,7 +19,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-TAG_PATTERN = re.compile(r"v(?P<core>\d+\.\d+\.\d+)(?P<suffix>-[0-9A-Za-z][0-9A-Za-z.-]*)?")
+TAG_PATTERN = re.compile(r"v(?P<core>\d+\.\d+\.\d+)(?P<rc>-rc\d+)?")
 CARGO_VERSION_PATTERN = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
 
 
@@ -48,8 +50,8 @@ def parse_tag(tag: str) -> tuple[str, bool]:
     """Return the version a release tag names and whether it is a pre-release."""
     match = TAG_PATTERN.fullmatch(tag)
     if match is None:
-        raise ReleaseKindError(f"tag {tag} is not vX.Y.Z or vX.Y.Z-<pre-release>")
-    return tag[1:], match["suffix"] is not None
+        raise ReleaseKindError(f"tag {tag} is not vN.N.N or vN.N.N-rcN")
+    return tag[1:], match["rc"] is not None
 
 
 def resolve(ref_type: str, ref_name: str, cargo_version: str) -> ReleaseKind:
