@@ -772,7 +772,7 @@ mod daemon_max_alloc_arg_tests {
     fn a_value_below_one_mib_is_refused() {
         assert_eq!(
             invalid_value_text(&["--max-alloc=512K"]),
-            "--max-alloc=512K is too small (min: 1.00M or 0 for unlimited)",
+            "--max-alloc=512K is too small (min: 1.00Mi or 0 for unlimited)",
         );
     }
 

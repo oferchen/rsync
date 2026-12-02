@@ -76,11 +76,12 @@ pub fn validate_max_alloc(limit: u64, display: &str) -> Result<u64, String> {
     }
 
     // upstream: options.c:1268-1271 - a value below the 1 MiB minimum is "too
-    // small"; do_big_num renders the constant as "1.00M", and `unlimited_0`
-    // adds the "or 0 for unlimited" clause.
+    // small"; do_big_num renders the constant as "1.00Mi" (lib/compat.c:212-213
+    // appends "i" to a 1024-based unit), and `unlimited_0` adds the "or 0 for
+    // unlimited" clause.
     if limit < MIN_MAX_ALLOC {
         return Err(format!(
-            "--max-alloc={display} is too small (min: 1.00M or 0 for unlimited)"
+            "--max-alloc={display} is too small (min: 1.00Mi or 0 for unlimited)"
         ));
     }
 

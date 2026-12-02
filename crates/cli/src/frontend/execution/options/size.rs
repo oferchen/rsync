@@ -74,6 +74,12 @@ pub(crate) fn empty_size_means_zero(value: &OsStr) -> &OsStr {
 /// Returns a client-role `Message` with exit code 1 when the value is empty,
 /// negative, malformed, or too large.
 pub(crate) fn parse_size_limit_argument(value: &OsStr, flag: &str) -> Result<u64, Message> {
+    parse_bounded_size(value, flag, None)
+}
+
+/// [`parse_size_limit_argument`] for an option whose refusal names its
+/// ceiling as `(max: {max})`.
+fn parse_bounded_size(value: &OsStr, flag: &str, max: Option<&str>) -> Result<u64, Message> {
     let text = value.to_string_lossy();
     let trimmed = text.trim_matches(|ch: char| ch.is_ascii_whitespace());
     let display = if trimmed.is_empty() {
@@ -82,22 +88,27 @@ pub(crate) fn parse_size_limit_argument(value: &OsStr, flag: &str) -> Result<u64
         trimmed
     };
 
-    parse_size_spec(trimmed).map_err(|error| size_parse_error(flag, display, error))
+    parse_size_spec(trimmed).map_err(|error| size_parse_error(flag, display, error, max))
 }
 
 /// Renders a size parse failure as the client diagnostic for `flag`.
-fn size_parse_error(flag: &str, display: &str, error: SizeParseError) -> Message {
+///
+/// upstream: options.c:1277-1282 parse_size_arg() failure - `"--%s=%s is %s"`
+/// with `err` defaulting to "invalid"; a negative value fails the `strtod`
+/// range check and is "too large" (:1238-1245). `max` is the option's
+/// `(max: ...)` text, present only when upstream passes a `max_value`.
+fn size_parse_error(
+    flag: &str,
+    display: &str,
+    error: SizeParseError,
+    max: Option<&str>,
+) -> Message {
     let text = match error {
-        SizeParseError::Empty => format!("{flag} value must not be empty"),
-        SizeParseError::Negative => {
-            format!("invalid {flag} '{display}': size must be non-negative")
-        }
-        SizeParseError::Invalid => {
-            format!("invalid {flag} '{display}': expected a size with an optional K/M/G/T/P suffix")
-        }
-        SizeParseError::TooLarge => {
-            format!("invalid {flag} '{display}': size exceeds the supported range")
-        }
+        SizeParseError::Empty | SizeParseError::Invalid => format!("{flag}={display} is invalid"),
+        SizeParseError::Negative | SizeParseError::TooLarge => match max {
+            Some(max) => format!("{flag}={display} is too large (max: {max})"),
+            None => format!("{flag}={display} is too large"),
+        },
     };
     rsync_error!(1, text).with_role(Role::Client)
 }
@@ -112,6 +123,13 @@ fn size_parse_error(flag: &str, display: &str, error: SizeParseError) -> Message
 /// enforced by options.c:1801-1811 `parse_size_arg(arg, 'b', "block-size", 0,
 /// max_blength, False)`.
 const MAX_BLOCK_SIZE: u64 = 1 << 17;
+
+/// [`MAX_BLOCK_SIZE`] as upstream prints it in a refusal.
+///
+/// upstream: options.c:1281 `do_big_num(limit, 3, NULL)` and
+/// lib/compat.c:204-213 - 128 needs no decimals, and a 1024-based unit gains
+/// an "i".
+const MAX_BLOCK_SIZE_TEXT: &str = "128Ki";
 
 /// Parses the `--max-alloc` argument as a byte ceiling.
 ///
@@ -146,7 +164,7 @@ pub(crate) fn parse_max_alloc_argument(value: &OsStr) -> Result<u64, Message> {
         // scaled is "too large", the same verdict as one past the ceiling, so
         // hand the shared rule a value it rejects on that ground.
         Err(SizeParseError::TooLarge) => u64::MAX,
-        Err(error) => return Err(size_parse_error("--max-alloc", display, error)),
+        Err(error) => return Err(size_parse_error("--max-alloc", display, error, None)),
     };
 
     // The zero / too-small / too-large rules are NOT restated here: the daemon
@@ -167,7 +185,7 @@ pub(crate) fn parse_max_alloc_argument(value: &OsStr) -> Result<u64, Message> {
 ///   block size (upstream stores `block_size = 0`, later replaced with the
 ///   computed default).
 /// - A value above [`MAX_BLOCK_SIZE`] (131072 at protocol >= 30) is rejected
-///   with "is too large (max: 128.00K)".
+///   with "is too large (max: 128Ki)".
 /// - Empty, negative, and non-numeric input is rejected.
 pub(crate) fn parse_block_size_argument(value: &OsStr) -> Result<Option<NonZeroU32>, Message> {
     let text = value.to_string_lossy();
@@ -178,7 +196,11 @@ pub(crate) fn parse_block_size_argument(value: &OsStr) -> Result<Option<NonZeroU
         trimmed
     };
 
-    let limit = parse_size_limit_argument(empty_size_means_zero(value), "--block-size")?;
+    let limit = parse_bounded_size(
+        empty_size_means_zero(value),
+        "--block-size",
+        Some(MAX_BLOCK_SIZE_TEXT),
+    )?;
 
     // upstream: options.c:1837-1847 - min_value 0 accepts `--block-size=0`,
     // which stores block_size = 0 and later falls back to the default.
@@ -187,14 +209,14 @@ pub(crate) fn parse_block_size_argument(value: &OsStr) -> Result<Option<NonZeroU
     }
 
     // upstream: options.c:1837-1847,1259-1264 - a value above MAX_BLOCK_SIZE is
-    // rejected with "is too large (max: ...)". do_big_num renders the constant
-    // 131072 ceiling as "128.00K".
+    // rejected with "is too large (max: ...)".
     if limit > MAX_BLOCK_SIZE {
-        return Err(rsync_error!(
-            1,
-            format!("--block-size={display} is too large (max: 128.00K)")
-        )
-        .with_role(Role::Client));
+        return Err(size_parse_error(
+            "--block-size",
+            display,
+            SizeParseError::TooLarge,
+            Some(MAX_BLOCK_SIZE_TEXT),
+        ));
     }
 
     let block_size = u32::try_from(limit).expect("value <= MAX_BLOCK_SIZE fits in u32");
@@ -573,7 +595,7 @@ mod tests {
             let err = parse_max_alloc_argument(&os(value)).unwrap_err();
             let rendered = err.to_string();
             assert!(
-                rendered.contains("is too small (min: 1.00M or 0 for unlimited)"),
+                rendered.contains("is too small (min: 1.00Mi or 0 for unlimited)"),
                 "expected too-small error for {value}, got: {rendered}"
             );
         }
@@ -638,10 +660,10 @@ mod tests {
     #[test]
     fn parse_block_size_argument_rejects_above_maximum() {
         // upstream: options.c:1837-1847 - a value above MAX_BLOCK_SIZE is "too
-        // large (max: 128.00K)".
+        // large (max: 128Ki)".
         let err = parse_block_size_argument(&os("200000")).unwrap_err();
         assert!(
-            err.to_string().contains("is too large (max: 128.00K)"),
+            err.to_string().contains("is too large (max: 128Ki)"),
             "expected too-large error, got: {err}"
         );
     }

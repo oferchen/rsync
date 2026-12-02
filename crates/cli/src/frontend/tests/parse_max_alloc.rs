@@ -200,8 +200,8 @@ fn max_alloc_rejects_negative() {
         .expect_err("negative should fail");
     let rendered = error.to_string();
     assert!(
-        rendered.contains("size must be non-negative"),
-        "expected non-negative error, got: {rendered}"
+        rendered.contains("--max-alloc=-1M is too large"),
+        "expected too-large error, got: {rendered}"
     );
 }
 
@@ -211,7 +211,7 @@ fn max_alloc_rejects_invalid_suffix() {
         .expect_err("invalid suffix should fail");
     let rendered = error.to_string();
     assert!(
-        rendered.contains("expected a size with an optional"),
+        rendered.contains("--max-alloc=100X is invalid"),
         "expected suffix error, got: {rendered}"
     );
 }
@@ -222,7 +222,7 @@ fn max_alloc_rejects_empty() {
         parse_size_limit_argument(OsStr::new(""), "--max-alloc").expect_err("empty should fail");
     let rendered = error.to_string();
     assert!(
-        rendered.contains("must not be empty"),
+        rendered.contains("--max-alloc= is invalid"),
         "expected empty error, got: {rendered}"
     );
 }
@@ -233,7 +233,7 @@ fn max_alloc_rejects_non_numeric() {
         .expect_err("non-numeric should fail");
     let rendered = error.to_string();
     assert!(
-        rendered.contains("expected a size with an optional"),
+        rendered.contains("--max-alloc=abc is invalid"),
         "expected format error, got: {rendered}"
     );
 }
@@ -263,7 +263,7 @@ fn max_alloc_argument_resolution_rejects_below_one_mib() {
     let error = parse_max_alloc_argument(OsStr::new("512K")).expect_err("below 1 MiB rejected");
     let rendered = error.to_string();
     assert!(
-        rendered.contains("is too small (min: 1.00M or 0 for unlimited)"),
+        rendered.contains("is too small (min: 1.00Mi or 0 for unlimited)"),
         "expected too-small error, got: {rendered}"
     );
 }
@@ -404,9 +404,19 @@ fn max_alloc_below_one_mib_produces_error_exit() {
     ]);
     let stderr_text = String::from_utf8_lossy(&stderr);
     assert_eq!(code, 1, "below-minimum --max-alloc should exit 1");
+    // upstream: options.c:933 option_error() prints the cause on its own line,
+    // then exit_cleanup(RERR_SYNTAX) prints the trailer below it.
+    let mut lines = stderr_text.lines();
+    assert_eq!(
+        lines.next(),
+        Some("rsync: --max-alloc=512K is too small (min: 1.00Mi or 0 for unlimited)"),
+        "cause line, got: {stderr_text}"
+    );
     assert!(
-        stderr_text.contains("is too small (min: 1.00M or 0 for unlimited)"),
-        "error should mention the 1 MiB minimum, got: {stderr_text}"
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("rsync error: syntax or usage error (code 1)")),
+        "trailer line, got: {stderr_text}"
     );
 }
 
@@ -438,8 +448,10 @@ fn max_alloc_negative_value_produces_error_exit() {
     ]);
     let stderr_text = String::from_utf8_lossy(&stderr);
     assert_ne!(code, 0, "should exit with error for negative --max-alloc");
+    // upstream: options.c:1238-1245 - strtod gives a negative value, which
+    // parse_size_arg() reports as "too large".
     assert!(
-        stderr_text.contains("non-negative"),
-        "error should mention non-negative, got: {stderr_text}"
+        stderr_text.starts_with("rsync: --max-alloc=-512M is too large\n"),
+        "cause line, got: {stderr_text}"
     );
 }
