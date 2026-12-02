@@ -1242,9 +1242,9 @@ impl ReceiverContext {
     /// reused by [`Self::create_directory_incremental`].
     ///
     /// Every failure is non-fatal: the transfer continues with the remaining
-    /// entries. A refused `-p` chmod and a refused `u+rwx` raise
-    /// ([`Self::raise_dir_for_transfer`]) are `FERROR_XFER` lines; any other
-    /// attribute failure is a verbose warning.
+    /// entries. A refused chown, chgrp, utimes or chmod and a refused `u+rwx`
+    /// raise ([`Self::raise_dir_for_transfer`]) are `FERROR_XFER` lines; any
+    /// other attribute failure is a verbose warning.
     ///
     /// # Upstream Reference
     ///
@@ -1295,9 +1295,10 @@ impl ReceiverContext {
             pre_transfer.clone(),
             pre_transfer,
         ) {
-            // upstream: rsync.c:812-818 - a refused chmod is FERROR_XFER, as
-            // on the create_directories path.
-            if e.is_set_permissions_failure() {
+            // upstream: rsync.c:685-687, :784, :814-816 - a refused chown,
+            // chgrp, utimes or chmod is FERROR_XFER, as on the
+            // create_directories path.
+            if e.is_set_file_attrs_failure() {
                 let _ = self.emit_generator_attrs_failure(writer, dest_dir, &e);
             } else if self.config.flags.verbose && self.config.connection.client_mode {
                 info_log!(
