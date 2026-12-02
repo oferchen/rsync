@@ -359,12 +359,10 @@ jobs:
         cargo fetch
         cargo update --workspace --offline
       continue-on-error: true
-    - name: Fetch upstream rsync 3.5.2
-      uses: ./.github/actions/fetch-upstream-rsync
-      with:
-        versions: '3.5.2'
     - name: Build upstream rsync 3.5.2 (oracle)
-      run: bash tools/ci/run_interop.sh build-only --only-version=3.5.2
+      uses: ./.github/actions/build-upstream-rsync
+      with:
+        only-version: '3.5.2'
     - name: Set up SSH loopback
       run: |
         sudo systemctl start ssh

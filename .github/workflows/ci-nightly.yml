@@ -105,12 +105,10 @@ jobs:
       with:
         install_nextest: 'true'
         apt_packages: build-essential pkg-config zlib1g-dev curl autoconf automake libtool acl libacl1-dev libattr1-dev libzstd-dev liblz4-dev libxxhash-dev libidn2-dev
-    - name: Fetch upstream rsync 3.5.2
-      uses: ./.github/actions/fetch-upstream-rsync
-      with:
-        versions: '3.5.2'
     - name: Build upstream rsync 3.5.2 (oracle)
-      run: bash tools/ci/run_interop.sh build-only --only-version=3.5.2
+      uses: ./.github/actions/build-upstream-rsync
+      with:
+        only-version: '3.5.2'
     - name: Build oc-rsync
       run: cargo build --locked -p bin --bin oc-rsync
     # The seed is drawn per run and printed; the failure message names the
