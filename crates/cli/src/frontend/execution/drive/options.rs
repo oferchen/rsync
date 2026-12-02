@@ -19,7 +19,7 @@ use super::super::{
     parse_info_flags, parse_max_alloc_argument, parse_max_delete_argument,
     parse_modify_window_argument, parse_size_limit_argument,
 };
-use super::messages::{fail_with_message, fail_with_option_error};
+use super::messages::{fail_with_ferror_line, fail_with_message, fail_with_option_error};
 use crate::frontend::{
     arguments::BandwidthArgument,
     defaults::ITEMIZE_CHANGES_FORMAT,
@@ -265,7 +265,7 @@ where
                 info_flags_list,
             })
         }
-        Err(message) => Err(fail_with_message(message, stderr)),
+        Err(message) => Err(fail_with_ferror_line(message, stderr)),
     }
 }
 
@@ -307,7 +307,7 @@ where
 
             Ok(flags)
         }
-        Err(message) => Err(fail_with_message(message, stderr)),
+        Err(message) => Err(fail_with_ferror_line(message, stderr)),
     }
 }
 

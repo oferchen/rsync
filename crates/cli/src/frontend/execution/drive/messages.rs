@@ -16,7 +16,27 @@ where
     Err: Write,
 {
     let line = format!("{}: {}", stderr.brand().client_program_name(), cause.text());
-    let _ = stderr.write_escaped_line(&line);
+    fail_with_cause_line(&line, &cause, stderr)
+}
+
+/// Reports a parse refusal printed with a bare `rprintf(FERROR, ...)` before
+/// `exit_cleanup()`, and returns the exit code.
+///
+/// upstream: options.c:484-487 parse_output_words() - the cause line carries
+/// no program-name prefix, then the syntax trailer follows on its own line.
+pub(super) fn fail_with_ferror_line<Err>(cause: Message, stderr: &mut MessageSink<Err>) -> i32
+where
+    Err: Write,
+{
+    let line = cause.text().to_owned();
+    fail_with_cause_line(&line, &cause, stderr)
+}
+
+fn fail_with_cause_line<Err>(line: &str, cause: &Message, stderr: &mut MessageSink<Err>) -> i32
+where
+    Err: Write,
+{
+    let _ = stderr.write_escaped_line(line);
     let code = cause.code().unwrap_or(1);
     if let Some(template) = strings::exit_code_message(code) {
         let trailer = exit_trailer(template, Role::Client);

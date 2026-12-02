@@ -27,9 +27,19 @@ fn run_reports_invalid_chmod_specification() {
         assert_eq!(code, 1, "`--chmod={spec}` must exit RERR_SYNTAX");
         assert!(stdout.is_empty());
         let rendered = String::from_utf8(stderr).expect("diagnostic utf8");
+        // upstream: options.c:933 option_error() prints the cause on its own
+        // `rsync: ` line; main.c:1916-1917 then prints the syntax trailer.
+        let mut lines = rendered.lines();
+        assert_eq!(
+            lines.next(),
+            Some(format!("rsync: Invalid argument passed to --chmod ({spec})").as_str()),
+            "cause line for `{spec}` was: {rendered}"
+        );
         assert!(
-            rendered.contains(&format!("Invalid argument passed to --chmod ({spec})")),
-            "diagnostic for `{spec}` was: {rendered}"
+            lines
+                .next()
+                .is_some_and(|line| line.starts_with("rsync error: syntax or usage error (code 1)")),
+            "trailer for `{spec}` was: {rendered}"
         );
     }
 }

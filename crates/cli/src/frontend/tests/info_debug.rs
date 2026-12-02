@@ -109,7 +109,20 @@ fn info_rejects_unknown_flag() {
     assert_eq!(code, 1);
     assert!(stdout.is_empty());
     let rendered = String::from_utf8(stderr).expect("stderr utf8");
-    assert!(rendered.contains(r#"Unknown --info item: ""#));
+    // upstream: options.c:484-487 - a bare rprintf(FERROR) with no program-name
+    // prefix, then exit_cleanup(RERR_SYNTAX) prints the trailer on its own line.
+    let mut lines = rendered.lines();
+    assert_eq!(
+        lines.next(),
+        Some(r#"Unknown --info item: "unknown""#),
+        "got: {rendered}"
+    );
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("rsync error: syntax or usage error (code 1)")),
+        "got: {rendered}"
+    );
 }
 
 #[test]
@@ -546,7 +559,20 @@ fn debug_rejects_unknown_flag() {
         run_with_args([OsStr::new(RSYNC), OsStr::new("--debug=notaflag")]);
     assert_eq!(code, 1);
     let rendered = String::from_utf8(stderr).expect("stderr utf8");
-    assert!(rendered.contains(r#"Unknown --debug item: ""#));
+    // upstream: options.c:484-487 - a bare rprintf(FERROR) with no program-name
+    // prefix, then exit_cleanup(RERR_SYNTAX) prints the trailer on its own line.
+    let mut lines = rendered.lines();
+    assert_eq!(
+        lines.next(),
+        Some(r#"Unknown --debug item: "notaflag""#),
+        "got: {rendered}"
+    );
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("rsync error: syntax or usage error (code 1)")),
+        "got: {rendered}"
+    );
 }
 
 // End-to-end companion for the parser-level pin in
