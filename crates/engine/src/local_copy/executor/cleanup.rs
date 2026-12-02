@@ -318,8 +318,22 @@ where
     // published plan. `DeleteContext::new` would leave the cursor at the empty
     // relative path; use `with_cursor_root` to seat it on the absolute
     // destination the plan is keyed on.
+    // Run side-effects (records, summary, backup) BEFORE dispatch so the
+    // dry-run path is observably identical to a live unlink. Then
+    // (unless dry-run) hand the plan to the emitter for the actual
+    // syscalls.
+    let (kept, mut rows) = apply_delete_side_effects(context, destination, relative, &plan)?;
+    if context.mode().is_dry_run() {
+        commit_deletion_rows(context, rows, &[]);
+        return Ok(());
+    }
+    // A directory a failed listing keeps is emptied entry by entry below;
+    // the emitter's wholesale removal would stop at the unlistable child.
+    let mut plan = plan;
+    plan.extras
+        .retain(|entry| !kept.contains(&destination.join(entry.name.as_os_str())));
     let plans_map = Arc::new(DeletePlanMap::new());
-    plans_map.insert(plan.clone());
+    plans_map.insert(plan);
     let ctx = DeleteContext::with_cursor_root(
         plans_map,
         destination.to_path_buf(),
@@ -332,39 +346,83 @@ where
     // multi-segment delete flow.
     ctx.observe_directory(destination.to_path_buf(), &[]);
 
-    // Run side-effects (records, summary, backup) BEFORE dispatch so the
-    // dry-run path is observably identical to a live unlink. Then
-    // (unless dry-run) hand the plan to the emitter for the actual
-    // syscalls.
-    let (kept, rows) = apply_delete_side_effects(context, destination, relative, &plan)?;
-
-    if context.mode().is_dry_run() {
-        commit_deletion_rows(context, rows, &[]);
-    } else {
-        let outcome = ctx.emit_one(fs).map_err(|error| {
-            LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
-        })?;
-        // The emitter never aborts on a per-entry errno; a swallowed
-        // unlink/rmdir error surfaces as exit code 23 in the outcome. Fold
-        // it into the copy context so the run finishes RERR_PARTIAL while the
-        // pass keeps deleting the rest of the tree (upstream delete.c:141-273
-        // FERROR_XFER + `io_error |= IOERR_GENERAL`).
-        if outcome.exit_code == EMITTER_PARTIAL_EXIT_CODE {
-            context.record_delete_io_error();
-        }
-        commit_deletion_rows(context, rows, &outcome.failures);
-        // A directory kept because part of it could not be listed was
-        // reported as non-empty already; its failed removal is that notice.
-        for failure in outcome.failures.iter().filter(|f| !kept.contains(&f.path)) {
-            let name = transfer_name(destination, relative, &failure.path);
-            report_delete_failure(failure.is_dir, &name, &failure.error);
-        }
-        for directory in outcome.not_empty.iter().filter(|d| !kept.contains(d)) {
-            report_non_empty_dir(&transfer_name(destination, relative, directory));
-        }
+    let mut failures = remove_pinned_victims(&fs, &kept, &mut rows);
+    let outcome = ctx.emit_one(fs).map_err(|error| {
+        LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
+    })?;
+    // The emitter never aborts on a per-entry errno; a swallowed
+    // unlink/rmdir error surfaces as exit code 23 in the outcome. Fold
+    // it into the copy context so the run finishes RERR_PARTIAL while the
+    // pass keeps deleting the rest of the tree (upstream delete.c:141-273
+    // FERROR_XFER + `io_error |= IOERR_GENERAL`).
+    if outcome.exit_code == EMITTER_PARTIAL_EXIT_CODE || !failures.is_empty() {
+        context.record_delete_io_error();
+    }
+    failures.extend(outcome.failures);
+    commit_deletion_rows(context, rows, &failures);
+    for failure in &failures {
+        let name = transfer_name(destination, relative, &failure.path);
+        report_delete_failure(failure.is_dir, &name, &failure.error);
+    }
+    for directory in &outcome.not_empty {
+        report_non_empty_dir(&transfer_name(destination, relative, directory));
     }
 
     Ok(())
+}
+
+/// Removes, one at a time and in walk order, the recorded victims inside each
+/// directory a failed listing keeps. A directory whose removal finds it
+/// non-empty becomes a `cannot delete non-empty directory` row in place.
+/// Returns the removals that failed otherwise.
+///
+/// upstream: delete.c:141-183 delete_dir_contents() deletes every listed
+/// child through delete_item() and leaves the directory; delete.c:260-263
+/// reports an rmdir that met ENOTEMPTY as a non-empty directory.
+fn remove_pinned_victims<F: DeleteFs>(
+    fs: &F,
+    kept: &[PathBuf],
+    rows: &mut [DeletionRow],
+) -> Vec<DeleteFailure> {
+    let mut failures = Vec::new();
+    if kept.is_empty() {
+        return failures;
+    }
+    for row in rows.iter_mut() {
+        let DeletionRow::Deleted {
+            path,
+            relative,
+            file_type,
+        } = row
+        else {
+            continue;
+        };
+        if !kept.iter().any(|dir| path.starts_with(dir)) {
+            continue;
+        }
+        let is_dir = file_type.is_dir();
+        let result = if is_dir {
+            fs.rmdir(path)
+        } else if file_type.is_symlink() {
+            fs.unlink_symlink(path)
+        } else if file_type.is_file() {
+            fs.unlink_file(path)
+        } else {
+            fs.unlink_device(path)
+        };
+        match result {
+            Ok(()) => {}
+            Err(error) if is_dir && error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                *row = DeletionRow::NotEmpty(relative.clone());
+            }
+            Err(error) => failures.push(DeleteFailure {
+                path: path.clone(),
+                is_dir,
+                error,
+            }),
+        }
+    }
+    failures
 }
 
 /// `--delete-delay` decision hook: computes the delete plan for `destination`
@@ -1726,5 +1784,73 @@ mod mount_boundary_tests {
                 );
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod pinned_victim_tests {
+    use super::*;
+
+    fn row(root: &Path, name: &str) -> DeletionRow {
+        let path = root.join(name);
+        let file_type = fs::symlink_metadata(&path).expect("stat").file_type();
+        DeletionRow::deleted(path, PathBuf::from(name), file_type)
+    }
+
+    /// The wholesale removal of a kept directory stops at whichever child it
+    /// cannot open first, so a sibling that sorts after it in readdir order
+    /// survived while its `deleting` row printed. Each victim must go on its
+    /// own (upstream: delete.c:141-183 delete_dir_contents()).
+    #[test]
+    fn a_kept_directory_loses_each_recorded_victim() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("x/locked")).expect("mkdir");
+        fs::write(root.join("x/locked/f"), "d").expect("write");
+        fs::write(root.join("x/sib"), "y").expect("write");
+        fs::create_dir(root.join("x/empty")).expect("mkdir");
+        let mut rows = vec![
+            DeletionRow::NotEmpty(PathBuf::from("x/locked")),
+            row(root, "x/sib"),
+            row(root, "x/empty"),
+        ];
+
+        let failures = remove_pinned_victims(&RealDeleteFs, &[root.join("x")], &mut rows);
+
+        assert!(failures.is_empty(), "{failures:?}");
+        assert!(!root.join("x/sib").exists());
+        assert!(!root.join("x/empty").exists());
+        assert!(root.join("x/locked/f").exists());
+    }
+
+    /// Rows outside a kept directory belong to the emitter and stay untouched.
+    #[test]
+    fn victims_outside_a_kept_directory_are_left_to_the_emitter() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        fs::create_dir(root.join("x")).expect("mkdir");
+        fs::write(root.join("other"), "o").expect("write");
+        let mut rows = vec![row(root, "other")];
+
+        let failures = remove_pinned_victims(&RealDeleteFs, &[root.join("x")], &mut rows);
+
+        assert!(failures.is_empty());
+        assert!(root.join("other").exists());
+    }
+
+    /// A subdirectory that still holds an entry is named non-empty in its own
+    /// place in the walk (upstream: delete.c:260-263).
+    #[test]
+    fn a_subdirectory_left_non_empty_becomes_a_not_empty_row() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("x/sub")).expect("mkdir");
+        fs::write(root.join("x/sub/stays"), "s").expect("write");
+        let mut rows = vec![row(root, "x/sub")];
+
+        let failures = remove_pinned_victims(&RealDeleteFs, &[root.join("x")], &mut rows);
+
+        assert!(failures.is_empty(), "{failures:?}");
+        assert!(matches!(&rows[0], DeletionRow::NotEmpty(rel) if rel == Path::new("x/sub")));
     }
 }
