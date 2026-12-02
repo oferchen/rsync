@@ -93,8 +93,14 @@ jobs:
   # ===========================================================================
   linux-gnu:
     name: linux-gnu-${{ matrix.arch }}-${{ matrix.toolchain }}
-    runs-on: ubuntu-latest
+    # Pinned image: the glibc it ships is the oldest glibc the packages run on
+    # (GLIBC_CEILING). arm64 builds natively; no multiarch cross setup.
+    runs-on: ${{ matrix.runner }}
     needs: validate-version
+    env:
+      # Newest GLIBC_x.y symbol a package may need: v0.6.4's packages, built on
+      # Ubuntu 24.04, needed GLIBC_2.39 on both amd64 and arm64.
+      GLIBC_CEILING: "2.39"
     timeout-minutes: 30
 
     strategy:
@@ -104,10 +110,12 @@ jobs:
         arch: [amd64, arm64]
         include:
           - arch: amd64
+            runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             deb_arch: amd64
             rpm_arch: x86_64
           - arch: arm64
+            runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             deb_arch: arm64
             rpm_arch: aarch64
@@ -133,82 +141,15 @@ jobs:
         run: |
           set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive
-
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            # Enable arm64 multiarch for cross-compilation
-            sudo dpkg --add-architecture arm64
-
-            # Discover codename (e.g. noble)
-            . /etc/os-release
-            codename="${UBUNTU_CODENAME:-${VERSION_CODENAME}}"
-            printf 'Ubuntu codename: %s\n' "${codename}"
-
-            # If deb822 ubuntu.sources exists (24.04+), make it amd64-only
-            if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-              sudo awk '
-                BEGIN { in_stanza = 0; had_arch = 0 }
-                /^Types:/ { in_stanza = 1; had_arch = 0 }
-                /^$/     { in_stanza = 0; had_arch = 0 }
-                /^Architectures:/ { had_arch = 1 }
-                {
-                  print
-                  if (in_stanza && /^Components:/ && !had_arch) {
-                    print "Architectures: amd64"
-                    had_arch = 1
-                  }
-                }
-              ' /etc/apt/sources.list.d/ubuntu.sources \
-                | sudo tee /etc/apt/sources.list.d/ubuntu.sources.new >/dev/null
-              sudo mv /etc/apt/sources.list.d/ubuntu.sources.new /etc/apt/sources.list.d/ubuntu.sources
-            fi
-
-            # Add ports.ubuntu.com for arm64
-            sudo sh -c '
-              codename="$1"
-              {
-                printf "Types: deb\n"
-                printf "URIs: http://ports.ubuntu.com/ubuntu-ports/\n"
-                printf "Suites: %s %s-updates %s-backports\n" "$codename" "$codename" "$codename"
-                printf "Components: main restricted universe multiverse\n"
-                printf "Architectures: arm64\n"
-                printf "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
-                printf "\n"
-                printf "Types: deb\n"
-                printf "URIs: http://ports.ubuntu.com/ubuntu-ports/\n"
-                printf "Suites: %s-security\n" "$codename"
-                printf "Components: main restricted universe multiverse\n"
-                printf "Architectures: arm64\n"
-                printf "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
-              } > /etc/apt/sources.list.d/ubuntu-ports-arm64.sources
-            ' sh "$codename"
-
-            bash tools/ci/apt_update.sh
-            sudo apt-get -y install \
-              pkg-config \
-              libssl-dev \
-              libacl1-dev \
-              libattr1-dev \
-              libzstd-dev \
-              zlib1g-dev \
-              libxxhash-dev \
-              gcc-aarch64-linux-gnu \
-              libssl-dev:arm64 \
-              libacl1-dev:arm64 \
-              libattr1-dev:arm64 \
-              libzstd-dev:arm64 \
-              zlib1g-dev:arm64 \
-              libxxhash-dev:arm64
-          else
-            bash tools/ci/apt_update.sh
-            sudo apt-get -y install \
-              pkg-config \
-              libssl-dev \
-              libacl1-dev \
-              libattr1-dev \
-              libzstd-dev \
-              zlib1g-dev \
-              libxxhash-dev
-          fi
+          bash tools/ci/apt_update.sh
+          sudo apt-get -y install \
+            pkg-config \
+            libssl-dev \
+            libacl1-dev \
+            libattr1-dev \
+            libzstd-dev \
+            zlib1g-dev \
+            libxxhash-dev
 
       - name: Install cargo-deb and cargo-generate-rpm
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
@@ -217,15 +158,14 @@ jobs:
 
       - name: Build binary
         shell: bash
-        env:
-          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
-          PKG_CONFIG_ALLOW_CROSS: "1"
-          PKG_CONFIG_SYSROOT_DIR: ${{ matrix.arch == 'arm64' && '/' || '' }}
-          PKG_CONFIG_PATH: ${{ matrix.arch == 'arm64' && '/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/lib/pkgconfig' || '' }}
         run: |
           set -euo pipefail
           printf 'Building %s binary...\n' "${{ matrix.target }}"
           cargo build --locked --profile dist --target ${{ matrix.target }} --features openssl,quic
+
+      - name: Check glibc ceiling
+        shell: bash
+        run: python3 tools/ci/glibc_ceiling.py "target/${{ matrix.target }}/dist/oc-rsync" "${GLIBC_CEILING}"
 
       - name: Build .deb package
         shell: bash
