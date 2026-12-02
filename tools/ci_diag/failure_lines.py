@@ -24,8 +24,11 @@ from tools.ci_diag import gh
 
 KEY_LINE = re.compile(
     r"FAIL \[|TIMEOUT|SIGSEGV|SIGABRT|panicked at|^error(\[|:)|Error:|Diff in |failed to |assertion"
-    r"|error\[vulnerability\]|^\s*(ID|Crate|Version|Solution|Title):"
+    r"|error\[vulnerability\]"
 )
+# cargo-deny prints these fields under an advisory; elsewhere (`Version:` in the
+# runner banner) they are noise.
+ADVISORY_FIELD = re.compile(r"^\s*(ID|Crate|Version|Solution|Title):")
 NOISE = re.compile(r"^warning:|##\[group\]")
 EXIT_LINE = "Process completed with exit code"
 PANIC_CONTEXT = 6
@@ -33,9 +36,33 @@ EXIT_CONTEXT = 12
 MAX_KEY_LINES = 20
 
 
+def step_output(lines: Sequence[str]) -> list[str]:
+    """`lines` without the `##[group]Run` blocks, which echo each step's script
+    and environment, so an `::error::` in a script's source is not taken for output."""
+    out, in_script = [], False
+    for line in lines:
+        if line.startswith("##[group]Run "):
+            in_script = True
+        elif in_script and line.startswith("##[endgroup]"):
+            in_script = False
+        elif not in_script:
+            out.append(line)
+    return out
+
+
 def explain(lines: Sequence[str]) -> list[str]:
     """The lines worth reading in one failed job's log."""
-    key = [line for line in lines if KEY_LINE.search(line) and not NOISE.search(line)][:MAX_KEY_LINES]
+    lines = step_output(lines)
+    key, in_advisory = [], False
+    for line in lines:
+        if NOISE.search(line):
+            continue
+        if KEY_LINE.search(line):
+            key.append(line)
+            in_advisory = "error[vulnerability]" in line
+        elif in_advisory and ADVISORY_FIELD.search(line):
+            key.append(line)
+    key = key[:MAX_KEY_LINES]
     panic = next((i for i, line in enumerate(lines) if "panicked at" in line), None)
     if panic is not None:
         context = lines[panic + 1 : panic + 1 + PANIC_CONTEXT]

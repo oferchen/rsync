@@ -36,6 +36,23 @@ class FailureLinesTest(unittest.TestCase):
         self.assertEqual(out[-1], "Process completed with exit code 2.")
         self.assertEqual(out[1], "line 18")
 
+    def test_advisory_fields_outside_an_advisory_are_noise(self):
+        log = ["Runner Image", "  Version: 20261111.635", "##[error]Process completed with exit code 1."]
+        self.assertEqual(failure_lines.explain(log)[0], "--- no error line matched; the lines before the exit:")
+
+    def test_a_step_script_echo_is_not_taken_for_an_error(self):
+        log = [
+            "##[group]Run rustup toolchain install",
+            '  echo "::error::rustup did not install within 900s"',
+            "##[endgroup]",
+            "Golden file not found for version 3.5.2",
+            "##[error]Process completed with exit code 1.",
+        ]
+        out = failure_lines.explain(log)
+        self.assertEqual(out[0], "--- no error line matched; the lines before the exit:")
+        self.assertIn("Golden file not found for version 3.5.2", out)
+        self.assertFalse(any("rustup" in line for line in out))
+
 
 class PrStatusTest(unittest.TestCase):
     def test_check_runs_and_status_contexts_are_tallied(self):

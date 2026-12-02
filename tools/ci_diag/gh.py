@@ -40,6 +40,10 @@ def api(path: str) -> Any:
 
 
 def job_log(job_id: int | str) -> list[str]:
-    """A job's log lines with the runner timestamps and colour codes removed."""
-    text = gh(["api", f"repos/{repo()}/actions/jobs/{job_id}/logs"])
+    """A job's log lines with the runner timestamps and colour codes removed.
+
+    `gh api` refuses to print a body holding terminal escape sequences, and
+    job logs carry colour codes, so they are allowed through and stripped here.
+    """
+    text = gh(["api", "--allow-escape-sequences", f"repos/{repo()}/actions/jobs/{job_id}/logs"])
     return [LOG_TIMESTAMP.sub("", ANSI.sub("", line)) for line in text.splitlines()]
