@@ -1799,14 +1799,16 @@ fn poll_ready_times_out_on_idle_listener() {
     // ready set after its bounded timeout - the signal-check path.
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let local = listener.local_addr().expect("local addr");
+    let mut ready = vec![0];
+    poll_ready(
+        &[(listener, local)],
+        None,
+        Some(Duration::from_millis(10)),
+        &mut ready,
+    )
+    .expect("poll(2)");
     assert!(
-        poll_ready(
-            &[(listener, local)],
-            None,
-            nix::poll::PollTimeout::from(10u16)
-        )
-        .expect("poll(2)")
-        .is_empty(),
+        ready.is_empty(),
         "an idle listener must time out with no listener reported ready"
     );
 }
@@ -1821,8 +1823,8 @@ fn poll_ready_wakes_on_connection_while_parked() {
     let local = listener.local_addr().expect("local addr");
 
     let client = thread::spawn(move || TcpStream::connect(local).expect("connect"));
-    let ready =
-        poll_ready(&[(listener, local)], None, nix::poll::PollTimeout::NONE).expect("poll(2)");
+    let mut ready = Vec::new();
+    poll_ready(&[(listener, local)], None, None, &mut ready).expect("poll(2)");
 
     assert_eq!(
         ready,

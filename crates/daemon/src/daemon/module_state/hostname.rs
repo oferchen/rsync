@@ -236,7 +236,7 @@ impl NameLookupFailure {
 /// address %s: %s` with `gai_strerror()`.
 pub(in crate::daemon) fn malformed_peer_address(text: &str) -> Option<NameLookupFailure> {
     let hints = dns_lookup::AddrInfoHints {
-        flags: AI_NUMERICHOST,
+        flags: platform::name_resolution::AI_NUMERICHOST,
         socktype: dns_lookup::SockType::Stream.into(),
         ..dns_lookup::AddrInfoHints::default()
     };
@@ -247,15 +247,6 @@ pub(in crate::daemon) fn malformed_peer_address(text: &str) -> Option<NameLookup
             reason: gai_reason(&error),
         })
 }
-
-/// The C library's `AI_NUMERICHOST` hint, which `getaddrinfo` takes as an
-/// `i32` flag on every platform `dns_lookup` supports.
-#[cfg(not(windows))]
-const AI_NUMERICHOST: i32 = libc::AI_NUMERICHOST;
-
-/// WinSock's `AI_NUMERICHOST` hint (4, as in POSIX).
-#[cfg(windows)]
-const AI_NUMERICHOST: i32 = windows::Win32::Networking::WinSock::AI_NUMERICHOST as i32;
 
 /// Performs the PTR (reverse) lookup and strips a trailing root dot.
 ///

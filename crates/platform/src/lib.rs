@@ -45,7 +45,7 @@ pub mod local_time;
 pub mod locale;
 /// Process-wide memory policy applied at startup (transparent huge pages).
 pub mod memory;
-/// Windows account name to RID resolution.
+/// Windows account name to RID resolution and the `AI_NUMERICHOST` hint.
 pub mod name_resolution;
 /// Network interface name and index lookups for IPv6 scope ids.
 pub mod net_interface;
@@ -57,6 +57,9 @@ pub mod privilege;
 /// Process `RLIMIT_NOFILE` access (Unix only).
 #[cfg(unix)]
 pub mod resource;
+/// Linux-only: the syscall allowlist for the daemon worker's seccomp filter.
+#[cfg(target_os = "linux")]
+pub mod seccomp;
 /// Secrets file permission validation.
 pub mod secrets;
 /// Per-connection process splitting for the daemon (Unix only).

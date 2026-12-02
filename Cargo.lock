@@ -1075,7 +1075,6 @@ dependencies = [
  "logging",
  "logging-sink",
  "metadata",
- "nix",
  "platform",
  "protocol",
  "rcgen",
@@ -1087,7 +1086,6 @@ dependencies = [
  "test-support",
  "tokio",
  "tracing",
- "windows",
  "xattr",
 ]
 

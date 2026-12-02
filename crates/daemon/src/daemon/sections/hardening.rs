@@ -33,8 +33,8 @@ fn apply_startup_hardening(log_sink: Option<&SharedLogSink>) {
 
 /// Sets `PR_SET_NO_NEW_PRIVS` for the daemon process.
 ///
-/// On Linux, calls `prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` via the safe
-/// `nix::sys::prctl::set_no_new_privs` wrapper. The flag is a one-way bit:
+/// On Linux, calls `prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` through
+/// `platform::privilege::set_no_new_privs`. The flag is a one-way bit:
 /// once set it cannot be cleared, and it propagates to every child of the
 /// process. After this call any `execve()` of a setuid or setgid binary
 /// (or one with capabilities or a Linux Security Module that grants extra
@@ -44,7 +44,7 @@ fn apply_startup_hardening(log_sink: Option<&SharedLogSink>) {
 /// On non-Linux targets this is a no-op.
 #[cfg(target_os = "linux")]
 fn apply_no_new_privs(log_sink: Option<&SharedLogSink>) {
-    match nix::sys::prctl::set_no_new_privs() {
+    match platform::privilege::set_no_new_privs() {
         Ok(()) => {
             if let Some(log) = log_sink {
                 let message = rsync_info!("PR_SET_NO_NEW_PRIVS active for daemon process")

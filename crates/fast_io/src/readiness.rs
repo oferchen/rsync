@@ -56,15 +56,63 @@ pub fn wait_writable(fd: BorrowedFd<'_>, timeout: Duration) -> io::Result<bool> 
     wait([fd], PollFlags::OUT, timeout)
 }
 
+/// Waits until any of `fds` is readable or `timeout` elapses, and records which.
+///
+/// Clears `ready`, then pushes the position in `fds` of every descriptor that
+/// reported input, an error or a hang-up. An error or hang-up is reported by
+/// the next `read` or `accept` itself, and leaving it out would spin on a
+/// descriptor that stays ready. A timeout or an interrupted wait leaves
+/// `ready` empty, so the caller re-checks its own state and waits again.
+/// `None` waits without a bound.
+///
+/// `ready` belongs to the caller, so a loop that keeps it allocates nothing
+/// for the result once it has grown to the descriptor count.
+///
+/// # Errors
+///
+/// Returns the `poll(2)` error, or [`io::ErrorKind::InvalidInput`] when
+/// `timeout` does not fit a `timespec`.
+pub fn poll_readable<'fd>(
+    fds: impl IntoIterator<Item = BorrowedFd<'fd>>,
+    timeout: Option<Duration>,
+    ready: &mut Vec<usize>,
+) -> io::Result<()> {
+    ready.clear();
+    let timeout = timeout.map(timespec).transpose()?;
+    let mut polled: Vec<PollFd<'fd>> = fds
+        .into_iter()
+        .map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN))
+        .collect();
+    match poll(&mut polled, timeout.as_ref()) {
+        Ok(0) | Err(rustix::io::Errno::INTR) => Ok(()),
+        Ok(_) => {
+            let fired = PollFlags::IN | PollFlags::ERR | PollFlags::HUP;
+            ready.extend(
+                polled
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, fd)| fd.revents().intersects(fired))
+                    .map(|(index, _)| index),
+            );
+            Ok(())
+        }
+        Err(errno) => Err(errno.into()),
+    }
+}
+
 fn wait<const N: usize>(
     fds: [BorrowedFd<'_>; N],
     flags: PollFlags,
     timeout: Duration,
 ) -> io::Result<bool> {
-    let timeout = Timespec::try_from(timeout)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "poll timeout out of range"))?;
+    let timeout = timespec(timeout)?;
     let mut fds = fds.map(|fd| PollFd::from_borrowed_fd(fd, flags));
     Ok(poll(&mut fds, Some(&timeout))? > 0)
+}
+
+fn timespec(timeout: Duration) -> io::Result<Timespec> {
+    Timespec::try_from(timeout)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "poll timeout out of range"))
 }
 
 /// Whether `err` is `EMSGSIZE`: a datagram larger than the socket or path
@@ -76,7 +124,9 @@ pub fn is_message_too_large(err: &io::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_message_too_large, wait_any_readable, wait_readable, wait_writable};
+    use super::{
+        is_message_too_large, poll_readable, wait_any_readable, wait_readable, wait_writable,
+    };
     use std::io::{self, Write};
     use std::os::fd::AsFd;
     use std::os::unix::net::UnixStream;
@@ -139,6 +189,42 @@ mod tests {
         )));
         let eacces = rustix::io::Errno::ACCESS.raw_os_error();
         assert!(!is_message_too_large(&io::Error::from_raw_os_error(eacces)));
+    }
+
+    /// Only the descriptor with input is reported, by its position, and stale
+    /// entries left in the caller's buffer are cleared first.
+    #[test]
+    fn poll_readable_reports_the_ready_position_only() {
+        let (_silent_peer, silent) = UnixStream::pair().expect("socketpair");
+        let (mut writer, readable) = UnixStream::pair().expect("socketpair");
+        writer.write_all(b"x").expect("write");
+        let mut ready = vec![7, 8, 9];
+        poll_readable(
+            [silent.as_fd(), readable.as_fd()],
+            Some(Duration::from_secs(5)),
+            &mut ready,
+        )
+        .expect("poll");
+        assert_eq!(ready, vec![1]);
+    }
+
+    /// A hang-up counts as ready: the accept loop must try the descriptor and
+    /// see the failure, not park on it forever.
+    #[test]
+    fn poll_readable_reports_a_hang_up() {
+        let (peer, ours) = UnixStream::pair().expect("socketpair");
+        drop(peer);
+        let mut ready = Vec::new();
+        poll_readable([ours.as_fd()], None, &mut ready).expect("poll");
+        assert_eq!(ready, vec![0]);
+    }
+
+    #[test]
+    fn poll_readable_times_out_with_nothing_ready() {
+        let (_peer, ours) = UnixStream::pair().expect("socketpair");
+        let mut ready = vec![0];
+        poll_readable([ours.as_fd()], Some(Duration::from_millis(20)), &mut ready).expect("poll");
+        assert!(ready.is_empty(), "a timeout reports no descriptor ready");
     }
 
     #[test]

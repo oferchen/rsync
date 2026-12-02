@@ -59,7 +59,7 @@ fn open_pid_file(path: &Path) -> io::Result<fs::File> {
         .read(true)
         .write(true)
         .create(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(fast_io::open_flags::O_NOFOLLOW)
         .open(path)?;
     let opened = file.metadata()?;
     let named = fs::symlink_metadata(path)?;

@@ -102,12 +102,12 @@ fn module_requires_chown(module: &ModuleRuntime) -> bool {
 ///
 /// Used to detect "module has no explicit `uid` directive and the daemon
 /// process is running as root" - the case where the per-module privilege
-/// drop leaves the worker inheriting root from the daemon. Calling
-/// `nix::unistd::geteuid` here avoids racing with any partial setuid the
+/// drop leaves the worker inheriting root from the daemon. Reading the
+/// effective uid here avoids racing with any partial setuid the
 /// privilege-drop path may have just performed.
 #[cfg(target_os = "linux")]
 fn current_euid_is_zero() -> bool {
-    nix::unistd::geteuid().is_root()
+    platform::privilege::is_effective_root()
 }
 
 /// Drops `CAP_NET_BIND_SERVICE` from the daemon's effective and permitted

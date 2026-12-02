@@ -1,4 +1,5 @@
-//! Windows account name to RID resolution.
+//! Windows account name to RID resolution, and the `getaddrinfo` hint the
+//! daemon's host-name checks pass on every platform.
 //!
 //! # Windows
 //!
@@ -247,9 +248,28 @@ pub fn lookup_account_info(_name: &str) -> Option<(u32, bool)> {
     None
 }
 
+/// The C library's `getaddrinfo` `AI_NUMERICHOST` hint: accept only a
+/// numeric address, never a name to resolve.
+///
+/// upstream: clientname.c:116-123 `client_name()` passes it with
+/// `SOCK_STREAM` to check a peer string is a numeric address.
+#[cfg(not(windows))]
+pub const AI_NUMERICHOST: i32 = libc::AI_NUMERICHOST;
+
+/// WinSock's `AI_NUMERICHOST` hint (4, as in POSIX).
+#[cfg(windows)]
+pub const AI_NUMERICHOST: i32 = windows::Win32::Networking::WinSock::AI_NUMERICHOST as i32;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// POSIX and WinSock both define the hint as 4; a different value would
+    /// make getaddrinfo resolve names the daemon means to reject.
+    #[test]
+    fn numeric_host_hint_is_the_portable_value() {
+        assert_eq!(AI_NUMERICHOST, 4);
+    }
 
     #[test]
     fn nonexistent_account_returns_none() {
