@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-# Ubuntu/Debian-first rsync interop harness
-# - Detects platform architecture and aligns Debian/Ubuntu package arch names
-# - Tries real, validated package locations for:
-#     2.6.9  -> always source-built (legacy, predates per-arch .deb coverage we care about)
-#     3.0.9  -> old-releases.ubuntu.com
-#     3.1.3  -> source-built (the release tarball, not the patched Ubuntu package)
-#     3.4.4  -> source-built (no .deb yet)
-#     3.5.0  -> source-built (latest release, no .deb yet); build-and-cache only
-# - Falls back to source build if the exact .deb for this arch is missing
+# rsync interop harness
+# - Builds every upstream release it runs against from its pinned, checksummed
+#   release tarball (tools/ci/upstream-tarballs.sha256). Distro packages are
+#   never used: their patches move upstream source lines, so their error
+#   trailers differ from the release the goldens are recorded from.
 # - Starts oc-rsync --daemon on a non-privileged port by passing --port on the CLI
 set -euo pipefail
 
 if ! command -v curl >/dev/null 2>&1; then
-  echo "curl is required to fetch Ubuntu/Debian rsync packages" >&2
+  echo "curl is required to fetch upstream rsync release tarballs" >&2
   exit 1
 fi
 
@@ -85,25 +81,6 @@ extra_build_versions=()
 # cells with OC_RSYNC_UPSTREAM_COMPAT=1, where a missing oracle fails the test.
 test_oracle_versions=(3.4.1)
 
-# Versions with no usable per-arch .deb in any pool we track, so the harness
-# builds them from the release tarball instead. 2.6.9 predates the per-arch
-# pool coverage; 3.4.4 and 3.5.0 are too recent for a distro to have packaged.
-# 3.1.3 is built from source because the archive.ubuntu.com package carries
-# distro patches that move upstream source lines (main.c, clientserver.c), so
-# its error trailers differ from the release, and an unreachable mirror used to
-# swap the oracle between the two builds silently.
-# Both the primary URL builder and the generic fallback consult this list, so
-# the "source-only" fact is stated once.
-source_only_versions=(2.6.3 2.6.9 3.1.3 3.4.1 3.4.4 3.5.0 3.5.1 3.5.2)
-
-version_is_source_only() {
-  local version=$1 candidate
-  for candidate in "${source_only_versions[@]}"; do
-    [[ "$version" == "$candidate" ]] && return 0
-  done
-  return 1
-}
-
 # Releases that run the extended scenario matrix and the forced-protocol sweep.
 # 3.0.9 and 3.1.3 stay on the baseline set: they are protocol anchors, not
 # behaviour peers, and several extended scenarios assume modern option support.
@@ -169,9 +146,6 @@ version_has_extended_matrix() {
 
 rsync_repo_url="https://github.com/RsyncProject/rsync.git"
 
-# Mirrors (can be overridden in CI)
-DEBIAN_MIRROR="${DEBIAN_MIRROR:-https://deb.debian.org/debian}"
-OLD_UBUNTU_MIRROR="${OLD_UBUNTU_MIRROR:-https://old-releases.ubuntu.com/ubuntu}"
 
 oc_pid=""
 up_pid=""
@@ -181,23 +155,6 @@ oc_port_current=""
 up_port_current=""
 workdir=""
 hard_timeout=30
-
-detect_deb_arch() {
-  local u
-  u=$(uname -m)
-  case "$u" in
-    x86_64)  echo "amd64" ;;
-    aarch64) echo "arm64" ;;
-    armv7l)  echo "armhf" ;;
-    armv6l)  echo "armhf" ;;
-    i386|i686) echo "i386" ;;
-    ppc64le) echo "ppc64el" ;;
-    riscv64) echo "riscv64" ;;
-    *)
-      echo "amd64"
-      ;;
-  esac
-}
 
 ensure_workspace_binaries() {
   if [[ -x "${target_dir}/oc-rsync" ]]; then
@@ -214,145 +171,6 @@ build_jobs() {
   else
     echo 2
   fi
-}
-
-# Build the most realistic URL for this version+arch using actual distro naming.
-# Returns an empty string for versions that have no usable .deb (e.g. 2.6.9);
-# ensure_upstream_build treats an empty URL as "skip deb fetch, build from source".
-build_version_url() {
-  local version=$1
-  local arch=$2
-  if version_is_source_only "$version"; then
-    echo ""
-    return 0
-  fi
-  case "$version" in
-    3.0.9)
-      echo "${OLD_UBUNTU_MIRROR}/pool/main/r/rsync/rsync_3.0.9-1ubuntu1.3_${arch}.deb"
-      ;;
-    *)
-      echo "${DEBIAN_MIRROR}/pool/main/r/rsync/rsync_${version}-1_${arch}.deb"
-      ;;
-  esac
-}
-
-try_fetch_deb() {
-  local url=$1
-  local install_dir=$2
-
-  local tmp_deb
-  tmp_deb=$(mktemp)
-  if ! retry_curl "$url" "$tmp_deb"; then
-    rm -f "$tmp_deb"
-    return 1
-  fi
-
-  if ! command -v ar >/dev/null 2>&1; then
-    echo "ar not available; cannot extract .deb from ${url}, will fall back to source" >&2
-    rm -f "$tmp_deb"
-    return 1
-  fi
-
-  mkdir -p "${install_dir}"
-  if ! (
-    cd "${install_dir}"
-    if ! ar x "$tmp_deb" >/dev/null 2>&1; then
-      echo "failed to extract archive payload from ${tmp_deb}" >&2
-      exit 1
-    fi
-    if [[ -f data.tar.xz ]]; then
-      tar -xf data.tar.xz
-      rm -f data.tar.xz
-    elif [[ -f data.tar.gz ]]; then
-      tar -xzf data.tar.gz
-      rm -f data.tar.gz
-    else
-      echo "unexpected .deb layout: missing data.tar archive" >&2
-      exit 1
-    fi
-  ); then
-    rm -f "$tmp_deb"
-    return 1
-  fi
-  rm -f "$tmp_deb"
-
-  if [[ -x "${install_dir}/usr/bin/rsync" ]]; then
-    mkdir -p "${install_dir}/bin"
-    cp "${install_dir}/usr/bin/rsync" "${install_dir}/bin/rsync"
-    return 0
-  fi
-
-  return 1
-}
-
-try_fetch_deb_generic() {
-  local version=$1
-  local arch=$2
-  local install_dir=$3
-  local tmp_deb
-  tmp_deb=$(mktemp)
-
-  local candidates=()
-
-  if version_is_source_only "$version"; then
-    rm -f "$tmp_deb"
-    return 1
-  fi
-
-  case "$version" in
-    3.0.9)
-      candidates+=(
-        "${OLD_UBUNTU_MIRROR}/pool/main/r/rsync/rsync_3.0.9-1ubuntu1_${arch}.deb"
-        "${OLD_UBUNTU_MIRROR}/pool/main/r/rsync/rsync_3.0.9-1ubuntu1.1_${arch}.deb"
-        "${DEBIAN_MIRROR}/pool/main/r/rsync/rsync_3.0.9-4_${arch}.deb"
-      )
-      ;;
-    *)
-      candidates+=(
-        "${DEBIAN_MIRROR}/pool/main/r/rsync/rsync_${version}-1_${arch}.deb"
-      )
-      ;;
-  esac
-
-  for url in "${candidates[@]}"; do
-    if retry_curl "$url" "$tmp_deb" 2>/dev/null; then
-      if ! command -v ar >/dev/null 2>&1; then
-        rm -f "$tmp_deb"
-        return 1
-      fi
-      mkdir -p "${install_dir}"
-      if ! (
-        cd "${install_dir}"
-        if ! ar x "$tmp_deb" >/dev/null 2>&1; then
-          echo "failed to extract archive payload from ${tmp_deb}" >&2
-          exit 1
-        fi
-        if [[ -f data.tar.xz ]]; then
-          tar -xf data.tar.xz
-          rm -f data.tar.xz
-        elif [[ -f data.tar.gz ]]; then
-          tar -xzf data.tar.gz
-          rm -f data.tar.gz
-        else
-          echo "unexpected .deb layout: missing data.tar archive" >&2
-          exit 1
-        fi
-      ); then
-        rm -f "$tmp_deb"
-        return 1
-      fi
-      rm -f "$tmp_deb"
-      if [[ -x "${install_dir}/usr/bin/rsync" ]]; then
-        mkdir -p "${install_dir}/bin"
-        cp "${install_dir}/usr/bin/rsync" "${install_dir}/bin/rsync"
-        return 0
-      fi
-      return 1
-    fi
-  done
-
-  rm -f "$tmp_deb"
-  return 1
 }
 
 clone_upstream_source() {
@@ -546,11 +364,14 @@ build_upstream_from_source() {
   popd >/dev/null
 }
 
-# Identifies how an upstream install was produced. CI restores upstream
-# installs through a key prefix, so a binary built by an older recipe can be
-# restored; an install whose stamp differs is rebuilt instead of reused.
+# Identifies how an upstream install was produced: the whole source pipeline,
+# from the verified tarball fetch to the build. CI restores upstream installs
+# through a key prefix, so a binary built by an older recipe (or installed from
+# a distro package) can be restored; an install whose stamp differs is rebuilt
+# instead of reused.
 upstream_build_recipe() {
-  declare -f build_upstream_from_source | sha256sum | cut -c1-16
+  declare -f build_upstream_from_source fetch_upstream_tarball \
+    clone_upstream_source try_upstream_build | sha256sum | cut -c1-16
 }
 
 ensure_upstream_build() {
@@ -568,47 +389,8 @@ ensure_upstream_build() {
   fi
   rm -rf "$install_dir"
   mkdir -p "$install_dir"
-  install_upstream "$version" "$install_dir"
-  printf '%s\n' "$recipe" >"$stamp"
-}
-
-install_upstream() {
-  local version=$1
-  local install_dir=$2
-  local arch="${DEB_ARCH:-$(detect_deb_arch)}"
-
-  local url
-  url=$(build_version_url "$version" "$arch")
-  if [[ -z "$url" ]]; then
-    echo "No .deb candidate for rsync ${version}; building from source ..."
-    build_upstream_from_source "$version"
-    return
-  fi
-  echo "Trying ${url}"
-  if try_fetch_deb "$url" "$install_dir"; then
-    if "${install_dir}/bin/rsync" --version | head -n1 | grep -q "rsync\s\+version\s\+${version}\b"; then
-      echo "Using rsync ${version} from ${url}"
-      return
-    else
-      echo "Version mismatch for ${url}, discarding"
-      rm -rf "$install_dir"
-      mkdir -p "$install_dir"
-    fi
-  fi
-
-  echo "Trying generic pool for ${version} (${arch}) ..."
-  if try_fetch_deb_generic "$version" "$arch" "$install_dir"; then
-    if "${install_dir}/bin/rsync" --version | head -n1 | grep -q "rsync\s\+version\s\+${version}\b"; then
-      echo "Using rsync ${version} from generic pool"
-      return
-    else
-      echo "Version mismatch for generic pool, discarding"
-      rm -rf "$install_dir"
-    fi
-  fi
-
-  echo "No suitable .deb found for rsync ${version} (${arch}); building from source ..."
   build_upstream_from_source "$version"
+  printf '%s\n' "$recipe" >"$stamp"
 }
 
 write_rust_daemon_conf() {
@@ -12007,7 +11789,7 @@ run_comprehensive_interop_case() {
     # compress-choice scenarios gated on upstream binary support.
     # Upstream rsync 3.4.1+ may or may not have SUPPORT_LZ4/SUPPORT_ZSTD
     # compiled in, depending on whether liblz4-dev/libzstd-dev were present
-    # at configure time (Debian package vs source build).
+    # at configure time.
     local up_version_output
     up_version_output=$("$upstream_binary" --version 2>&1 || true)
     if echo "$up_version_output" | grep -qi "zstd"; then

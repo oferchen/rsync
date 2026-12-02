@@ -45,13 +45,13 @@ use std::path::Path;
 /// # Arguments
 ///
 /// * `path` - Any path on the volume to check. Can be a file or directory.
-///   The path must exist (or its parent must exist) for the check to succeed.
+///   The path need not exist: `GetVolumePathNameW` resolves it to the volume
+///   it would live on, so a missing path reports that volume's filesystem.
 ///
 /// # Errors
 ///
-/// Returns `Ok(false)` if detection fails due to missing paths or
-/// insufficient permissions. Only returns `Err` for unexpected I/O failures
-/// that prevent querying the volume information.
+/// Returns `Err` when the volume root cannot be resolved or its filesystem
+/// name cannot be queried.
 pub fn is_refs_filesystem(path: &Path) -> io::Result<bool> {
     platform::is_refs_filesystem_impl(path)
 }
@@ -250,17 +250,13 @@ mod tests {
     }
 
     #[test]
-    fn nonexistent_path_returns_gracefully() {
-        // Non-existent paths should either return Ok(false) or a clean error,
-        // never panic.
-        let result = is_refs_filesystem(Path::new("/nonexistent/path/that/does/not/exist"));
-        // On non-Windows: always Ok(false). On Windows: may error or Ok(false).
-        match result {
-            Ok(val) => assert!(!val, "nonexistent path cannot be on ReFS"),
-            Err(_) => {
-                // Acceptable - the path doesn't exist so volume query may fail
-            }
-        }
+    fn nonexistent_path_reports_the_volume_it_would_live_on() {
+        // A rooted path that does not exist resolves to the current drive's
+        // volume root, which may itself be ReFS (a Dev Drive, for one). The
+        // answer must match that root's, never a fixed `false`.
+        let missing = is_refs_filesystem(Path::new("/nonexistent/path/that/does/not/exist"));
+        let root = is_refs_filesystem(Path::new("/"));
+        assert_eq!(missing.ok(), root.ok());
     }
 
     #[test]

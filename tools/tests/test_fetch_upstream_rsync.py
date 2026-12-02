@@ -165,7 +165,7 @@ class ManifestCoverageTests(unittest.TestCase):
     def test_every_version_run_interop_builds_is_pinned(self) -> None:
         text = (REPO / "tools" / "ci" / "run_interop.sh").read_text()
         wanted: set[str] = set()
-        for name in ("versions", "extra_build_versions", "source_only_versions"):
+        for name in ("versions", "extra_build_versions", "test_oracle_versions"):
             m = re.search(rf"^{name}=\(([^)]*)\)", text, re.M)
             self.assertIsNotNone(m, name)
             wanted.update(m.group(1).split())
