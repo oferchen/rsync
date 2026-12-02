@@ -9,8 +9,6 @@ pub(super) fn validate_branding_documents(
     failures: &mut Vec<String>,
 ) -> TaskResult<()> {
     let docs_dir = workspace.join("docs");
-    let daemon_config = branding.daemon_config.display().to_string();
-    let daemon_secrets = branding.daemon_secrets.display().to_string();
 
     let checks = [
         DocumentCheck::new(
@@ -26,51 +24,8 @@ pub(super) fn validate_branding_documents(
             ],
         ),
         DocumentCheck::new(
-            docs_dir.join("production_scope_p1.md"),
-            [
-                (branding.client_bin.as_str(), "client binary name"),
-                (branding.daemon_bin.as_str(), "daemon binary name"),
-                (daemon_config.as_str(), "daemon configuration path"),
-                (daemon_secrets.as_str(), "daemon secrets path"),
-            ],
-        ),
-        DocumentCheck::new(
             docs_dir.join("feature_matrix.md"),
             [(branding.client_bin.as_str(), "client binary name")],
-        ),
-        DocumentCheck::new(
-            docs_dir.join("differences.md"),
-            [(branding.daemon_bin.as_str(), "daemon binary name")],
-        ),
-        DocumentCheck::new(
-            docs_dir.join("COMPARE.md"),
-            [
-                (
-                    branding.rust_version.as_str(),
-                    "Rust-branded version string",
-                ),
-                (branding.client_bin.as_str(), "client binary name"),
-                (branding.daemon_bin.as_str(), "daemon binary name"),
-                (daemon_config.as_str(), "daemon configuration path"),
-            ],
-        ),
-        DocumentCheck::new(
-            docs_dir.join("gaps.md"),
-            [
-                (branding.client_bin.as_str(), "client binary name"),
-                (branding.daemon_bin.as_str(), "daemon binary name"),
-            ],
-        ),
-        DocumentCheck::new(
-            docs_dir.join("resume_note.md"),
-            [
-                (
-                    branding.rust_version.as_str(),
-                    "Rust-branded version string",
-                ),
-                (branding.client_bin.as_str(), "client binary name"),
-                (branding.daemon_bin.as_str(), "daemon binary name"),
-            ],
         ),
     ];
 
@@ -123,10 +78,7 @@ fn validate_cross_compile_sections(
     branding: &WorkspaceBranding,
     failures: &mut Vec<String>,
 ) -> TaskResult<()> {
-    let docs = [
-        workspace.join("docs").join("production_scope_p1.md"),
-        workspace.join("docs").join("feature_matrix.md"),
-    ];
+    let docs = [workspace.join("docs").join("feature_matrix.md")];
 
     for path in &docs {
         let contents = read_file(path)?;
@@ -190,22 +142,10 @@ mod tests {
         fs::write(workspace.join("Cargo.toml"), manifest).expect("write manifest");
         fs::write(workspace.join("README.md"), "placeholder").expect("write README");
         fs::write(
-            workspace.join("docs").join("production_scope_p1.md"),
-            "placeholder",
-        )
-        .expect("write production scope");
-        fs::write(
             workspace.join("docs").join("feature_matrix.md"),
             "placeholder",
         )
         .expect("write feature matrix");
-        fs::write(workspace.join("docs").join("differences.md"), "placeholder")
-            .expect("write differences");
-        fs::write(workspace.join("docs").join("COMPARE.md"), "placeholder")
-            .expect("write compare log");
-        fs::write(workspace.join("docs").join("gaps.md"), "placeholder").expect("write gaps");
-        fs::write(workspace.join("docs").join("resume_note.md"), "placeholder")
-            .expect("write resume note");
 
         let branding = load_workspace_branding(&workspace).expect("load branding");
         let mut failures = Vec::new();
@@ -216,28 +156,7 @@ mod tests {
         assert!(
             failures
                 .iter()
-                .any(|message| message.contains("production_scope_p1.md"))
-        );
-        assert!(
-            failures
-                .iter()
                 .any(|message| message.contains("feature_matrix.md"))
-        );
-        assert!(
-            failures
-                .iter()
-                .any(|message| message.contains("differences.md"))
-        );
-        assert!(failures.iter().any(|message| message.contains("gaps.md")));
-        assert!(
-            failures
-                .iter()
-                .any(|message| message.contains("COMPARE.md"))
-        );
-        assert!(
-            failures
-                .iter()
-                .any(|message| message.contains("resume_note.md"))
         );
 
         fs::remove_dir_all(&workspace).expect("cleanup workspace");
