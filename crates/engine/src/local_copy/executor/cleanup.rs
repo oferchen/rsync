@@ -22,11 +22,11 @@ use std::sync::Arc;
 /// the matching runs.
 const PARALLEL_DELETION_MATCH_THRESHOLD: usize = 64;
 
-use crate::delete::{
-    DeleteContext, DeleteEntry, DeleteEntryKind, DeleteFs, DeletePlan, DeletePlanMap,
-    EMITTER_PARTIAL_EXIT_CODE, RealDeleteFs,
-};
 use super::{full_fname, report_generator_failure};
+use crate::delete::{
+    DeleteContext, DeleteEntry, DeleteEntryKind, DeleteFailure, DeleteFs, DeletePlan,
+    DeletePlanMap, EMITTER_PARTIAL_EXIT_CODE, RealDeleteFs,
+};
 use crate::local_copy::{CopyContext, LocalCopyAction, LocalCopyError, LocalCopyRecord};
 
 /// Normalizes a filename for cross-platform comparison.
@@ -336,9 +336,11 @@ where
     // dry-run path is observably identical to a live unlink. Then
     // (unless dry-run) hand the plan to the emitter for the actual
     // syscalls.
-    let kept = apply_delete_side_effects(context, destination, relative, &plan)?;
+    let (kept, rows) = apply_delete_side_effects(context, destination, relative, &plan)?;
 
-    if !context.mode().is_dry_run() {
+    if context.mode().is_dry_run() {
+        commit_deletion_rows(context, rows, &[]);
+    } else {
         let outcome = ctx.emit_one(fs).map_err(|error| {
             LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
         })?;
@@ -350,6 +352,7 @@ where
         if outcome.exit_code == EMITTER_PARTIAL_EXIT_CODE {
             context.record_delete_io_error();
         }
+        commit_deletion_rows(context, rows, &outcome.failures);
         // A directory kept because part of it could not be listed was
         // reported as non-empty already; its failed removal is that notice.
         for failure in outcome.failures.iter().filter(|f| !kept.contains(&f.path)) {
@@ -685,7 +688,11 @@ fn report_unlistable_dir(context: &mut CopyContext, path: &Path, error: &io::Err
     if error.kind() == io::ErrorKind::NotFound {
         return false;
     }
-    report_generator_failure(context, &format!("opendir {} failed", full_fname(path)), error);
+    report_generator_failure(
+        context,
+        &format!("opendir {} failed", full_fname(path)),
+        error,
+    );
     context.record_delete_listing_error();
     true
 }
@@ -1179,8 +1186,9 @@ fn apply_delete_side_effects(
     destination: &Path,
     relative: Option<&Path>,
     plan: &DeletePlan,
-) -> Result<Vec<PathBuf>, LocalCopyError> {
+) -> Result<(Vec<PathBuf>, Vec<DeletionRow>), LocalCopyError> {
     let mut kept = Vec::new();
+    let mut rows = Vec::new();
     for entry in &plan.extras {
         let name_path = PathBuf::from(entry.name.as_os_str());
         let path = destination.join(&name_path);
@@ -1207,8 +1215,13 @@ fn apply_delete_side_effects(
             // per-entry Path::join allocations inside the recursion.
             let mut subtree_path = path.clone();
             let mut subtree_relative = entry_relative.clone();
-            if !record_directory_subtree(context, &mut subtree_path, &mut subtree_relative)? {
-                report_non_empty_dir(&entry_relative);
+            if !collect_directory_subtree(
+                context,
+                &mut subtree_path,
+                &mut subtree_relative,
+                &mut rows,
+            )? {
+                rows.push(DeletionRow::NotEmpty(entry_relative));
                 kept.push(path);
                 continue;
             }
@@ -1233,21 +1246,73 @@ fn apply_delete_side_effects(
                 "generator",
             )?;
         }
+        rows.push(DeletionRow::deleted(path, entry_relative, file_type));
+    }
+    Ok((kept, rows))
+}
+
+/// One line of the delete pass, held back until the removals it describes
+/// are done so rows and notices keep upstream's depth-first walk order.
+enum DeletionRow {
+    /// `deleting <name>`, printed only if the removal of `path` succeeded.
+    Deleted {
+        path: PathBuf,
+        relative: PathBuf,
+        file_type: fs::FileType,
+    },
+    /// `cannot delete non-empty directory: <name>` (upstream: delete.c:178-180).
+    NotEmpty(PathBuf),
+}
+
+impl DeletionRow {
+    fn deleted(path: PathBuf, relative: PathBuf, file_type: fs::FileType) -> Self {
+        Self::Deleted {
+            path,
+            relative,
+            file_type,
+        }
+    }
+}
+
+/// Records each held-back deletion whose removal did not fail, in walk order.
+///
+/// upstream: delete.c:delete_item() logs `deleting <name>` and bumps the
+/// deletion stats only after do_unlink()/do_rmdir() succeeds; a failed removal
+/// prints its error instead.
+fn commit_deletion_rows(
+    context: &mut CopyContext,
+    rows: Vec<DeletionRow>,
+    failures: &[DeleteFailure],
+) {
+    for row in rows {
+        let (path, relative, file_type) = match row {
+            DeletionRow::NotEmpty(relative) => {
+                report_non_empty_dir(&relative);
+                continue;
+            }
+            DeletionRow::Deleted {
+                path,
+                relative,
+                file_type,
+            } => (path, relative, file_type),
+        };
+        if failures.iter().any(|failure| failure.path == path) {
+            continue;
+        }
         context.summary_mut().record_deletion(file_type);
         context.record(
             LocalCopyRecord::new(
-                entry_relative,
+                relative,
                 LocalCopyAction::EntryDeleted,
                 0,
                 None,
                 Duration::default(),
                 None,
             )
-            .with_directory(is_dir),
+            .with_directory(file_type.is_dir()),
         );
         context.register_progress();
     }
-    Ok(kept)
 }
 
 /// Recurses through `dir_path`'s contents, emitting per-leaf records and
@@ -1265,6 +1330,20 @@ pub(crate) fn record_directory_subtree(
     context: &mut CopyContext,
     path_buf: &mut PathBuf,
     relative_buf: &mut PathBuf,
+) -> Result<bool, LocalCopyError> {
+    let mut rows = Vec::new();
+    let listed = collect_directory_subtree(context, path_buf, relative_buf, &mut rows)?;
+    commit_deletion_rows(context, rows, &[]);
+    Ok(listed)
+}
+
+/// Walks `dir_path`'s contents in upstream `delete_in_dir` order, appending a
+/// held-back row per entry to `rows`; see [`record_directory_subtree`].
+fn collect_directory_subtree(
+    context: &mut CopyContext,
+    path_buf: &mut PathBuf,
+    relative_buf: &mut PathBuf,
+    rows: &mut Vec<DeletionRow>,
 ) -> Result<bool, LocalCopyError> {
     let read_dir = match fs::read_dir(path_buf.as_path()) {
         Ok(iter) => iter,
@@ -1298,23 +1377,15 @@ pub(crate) fn record_directory_subtree(
         path_buf.push(&name);
         relative_buf.push(&name);
         let is_dir = file_type.is_dir();
-        if is_dir && !record_directory_subtree(context, path_buf, relative_buf)? {
-            report_non_empty_dir(relative_buf);
+        if is_dir && !collect_directory_subtree(context, path_buf, relative_buf, rows)? {
+            rows.push(DeletionRow::NotEmpty(relative_buf.clone()));
             listed = false;
         } else {
-            context.summary_mut().record_deletion(file_type);
-            context.record(
-                LocalCopyRecord::new(
-                    relative_buf.clone(),
-                    LocalCopyAction::EntryDeleted,
-                    0,
-                    None,
-                    Duration::default(),
-                    None,
-                )
-                .with_directory(is_dir),
-            );
-            context.register_progress();
+            rows.push(DeletionRow::deleted(
+                path_buf.clone(),
+                relative_buf.clone(),
+                file_type,
+            ));
         }
         relative_buf.pop();
         path_buf.pop();

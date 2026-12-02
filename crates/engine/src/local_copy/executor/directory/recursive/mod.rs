@@ -655,6 +655,25 @@ fn copy_directory_recursive_inner(
         ensure_directory(context)?;
     }
 
+    let mut plan = plan_directory_entries(context, &entries, relative, root_device)?;
+    context.set_batch_listing_dir(None);
+    // upstream: hlink.c:match_gnums / generator.c:2255-2257 - the last name-sorted
+    // member of a hard-link cohort is the transferred data-holder; earlier members
+    // follow it as `hf ... => <holder>` aliases. Reorder the plan so the executor's
+    // per-inode tracker records the holder first and every alias points at it.
+    reorder_hardlink_group_holders(
+        context.options().hard_links_enabled() && !list_only,
+        !context.reference_directories().is_empty(),
+        context.sender_options().fake_super_enabled(),
+        destination,
+        &mut plan.planned_entries,
+    );
+    // upstream: main.c:do_recv -> generator.c:2840 do_delete_pass() - the
+    // --delete-before sweep runs before generate_files() touches any directory,
+    // so it lists and unlinks under the destination's pre-transfer modes; the
+    // set_file_attrs() chmod and owner-rwx raise below must not precede it.
+    apply_pre_transfer_deletions(context, destination, relative, &plan)?;
+
     // upstream: generator.c:1932-1949 - the generator applies a directory's
     // tweaked mode and re-adds owner-rwx BEFORE writing its contents. For the
     // transfer root ("dst/.") a --chmod that strips owner-execute makes that
@@ -694,20 +713,6 @@ fn copy_directory_recursive_inner(
         keep_preexisting_directory_writable(context, destination, metadata, dir_pre_transfer);
     }
 
-    let mut plan = plan_directory_entries(context, &entries, relative, root_device)?;
-    context.set_batch_listing_dir(None);
-    // upstream: hlink.c:match_gnums / generator.c:2255-2257 - the last name-sorted
-    // member of a hard-link cohort is the transferred data-holder; earlier members
-    // follow it as `hf ... => <holder>` aliases. Reorder the plan so the executor's
-    // per-inode tracker records the holder first and every alias points at it.
-    reorder_hardlink_group_holders(
-        context.options().hard_links_enabled() && !list_only,
-        !context.reference_directories().is_empty(),
-        context.sender_options().fake_super_enabled(),
-        destination,
-        &mut plan.planned_entries,
-    );
-    apply_pre_transfer_deletions(context, destination, relative, &plan)?;
     // upstream: generator.c:1961-1964 - a non-INC_RECURSE `--delete-during`
     // sweep runs while the generator itemizes the directory entry, before it
     // recurses into that directory's children. Emit those `*deleting` rows

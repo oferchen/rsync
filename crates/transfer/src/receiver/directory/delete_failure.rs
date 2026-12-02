@@ -90,9 +90,6 @@ pub(in crate::receiver) enum DeleteNotice {
         /// The error the listing returned.
         error: io::Error,
     },
-    /// A directory kept because something in it was kept; the name is
-    /// relative to the deletion root.
-    NotEmpty(PathBuf),
 }
 
 impl DeleteNotice {
@@ -198,11 +195,13 @@ impl ReceiverContext {
                     bits |= IOERR_GENERAL;
                     let _ = self.emit_generator_error_xfer(
                         writer,
-                        &format!("opendir {} failed", self.full_fname_in_dest(dest_dir, &path)),
+                        &format!(
+                            "opendir {} failed",
+                            self.full_fname_in_dest(dest_dir, &path)
+                        ),
                         &error,
                     );
                 }
-                DeleteNotice::NotEmpty(rel) => self.report_non_empty_dir(writer, &rel),
             }
         }
         self.delete_io_error.set(self.delete_io_error.get() | bits);

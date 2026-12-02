@@ -724,7 +724,11 @@ impl ReceiverContext {
     /// incomplete, so deleting dest files that merely never got listed would
     /// lose data. Every later deletion is skipped and the notice printed once
     /// (the static `already_warned`), unless `--ignore-errors` was given.
-    pub(in crate::receiver) fn io_error_blocks_deletion<W>(&self, io_error: i32, writer: &mut W) -> bool
+    pub(in crate::receiver) fn io_error_blocks_deletion<W>(
+        &self,
+        io_error: i32,
+        writer: &mut W,
+    ) -> bool
     where
         W: crate::writer::MsgInfoSender + ?Sized,
     {

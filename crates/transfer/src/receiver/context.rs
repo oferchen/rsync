@@ -612,6 +612,14 @@ pub struct ReceiverContext {
     /// [`execute_delayed_deletions`]: Self::execute_delayed_deletions
     pub(in crate::receiver) delayed_delete_victims:
         Vec<crate::receiver::directory::deletion::DeletedEntry>,
+    /// Listing failures met while a `--delete-delay` plan was recorded.
+    /// Upstream lists a remembered directory only when the replay deletes it,
+    /// so these are reported, and raise the I/O error, at replay time.
+    ///
+    /// upstream: generator.c:300-313 do_delayed_deletions() -> delete_item()
+    /// -> delete.c:delete_dir_contents() -> flist.c:2376-2385.
+    pub(in crate::receiver) delayed_delete_notices:
+        std::cell::RefCell<Vec<crate::receiver::directory::delete_failure::DeleteNotice>>,
     /// The candidates a `--delete-delay` run remembered while `--max-delete`
     /// or `--one-file-system` routes deletion through the serial executor,
     /// awaiting `execute_remembered_deletions` after the transfer.
@@ -851,6 +859,7 @@ impl ReceiverContext {
             created_stats: std::cell::Cell::new(protocol::stats::CreatedStats::new()),
             got_xfer_error: std::cell::Cell::new(false),
             delayed_delete_victims: Vec::new(),
+            delayed_delete_notices: std::cell::RefCell::new(Vec::new()),
             delayed_capped_deletions: std::cell::RefCell::new(Vec::new()),
             io_error_delete_warning_emitted: std::cell::Cell::new(false),
             delete_io_error: std::cell::Cell::new(0),
