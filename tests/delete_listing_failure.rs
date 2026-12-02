@@ -133,12 +133,8 @@ fn build(root: &Path, shape: Shape) -> String {
             .map(|_| ())
             .expect_err("a 0300 directory must not list for this user")
     };
-    let code = error.raw_os_error().expect("an OS error");
-    let text = error.to_string();
-    let text = text
-        .strip_suffix(&format!(" (os error {code})"))
-        .unwrap_or(&text);
-    format!("{text} ({code})")
+    error.raw_os_error().expect("an OS error");
+    logging::upstream_errno_text(&error)
 }
 
 /// A remote shell that runs the server command on this host.
