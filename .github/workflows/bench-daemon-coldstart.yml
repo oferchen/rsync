@@ -56,9 +56,7 @@ jobs:
           shared-key: bench-daemon-coldstart
 
       - name: Install dependencies
-        run: |
-          bash tools/ci/apt_update.sh
-          sudo apt-get install -y rsync hyperfine jq
+        run: bash tools/ci/ensure_apt_packages.sh rsync hyperfine jq
 
       - name: Build oc-rsync (release)
         uses: ./.github/actions/build-oc-rsync

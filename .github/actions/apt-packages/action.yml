@@ -1,0 +1,36 @@
+name: 'APT packages'
+description: >-
+  Restore the APT package cache, then make sure every package is really
+  installed through tools/ci/ensure_apt_packages.sh.
+
+# The one way a job installs APT packages with a cache. Eight workflow steps
+# each paired the cache action with a hand-written verify step; this action is
+# that pair. The cache is only an optimisation: it can report a hit from its own
+# manifest without delivering anything, so ensure_apt_packages.sh asks dpkg and
+# installs what is missing (see the script's header).
+
+inputs:
+  packages:
+    description: Space-separated APT package names.
+    required: true
+  cache-version:
+    description: Cache version string; change it to drop every cached entry.
+    required: false
+    default: v1
+
+runs:
+  using: composite
+  steps:
+    - name: Cache APT packages
+      id: cache
+      uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
+      with:
+        packages: ${{ inputs.packages }}
+        version: ${{ inputs.cache-version }}
+
+    - name: Verify APT packages are installed
+      shell: bash
+      env:
+        APT_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        PACKAGES: ${{ inputs.packages }}
+      run: bash tools/ci/ensure_apt_packages.sh $PACKAGES

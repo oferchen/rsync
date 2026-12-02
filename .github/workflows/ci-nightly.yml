@@ -262,7 +262,7 @@ jobs:
         channel: ${{ matrix.toolchain }}
         targets: x86_64-unknown-linux-musl
     - name: Install musl toolchain
-      run: bash tools/ci/apt_update.sh && sudo apt-get install -y musl-tools
+      run: bash tools/ci/ensure_apt_packages.sh musl-tools
     - name: Install musl libacl (release image packages)
       run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache

@@ -14,7 +14,7 @@ name: Upstream Testsuite (macOS)
 #
 # The WORKFLOW is the part that is not portable. `_upstream-testsuite.yml`'s job
 # body is Linux-shaped throughout: the `APT_PACKAGES` env, two
-# `cache-apt-pkgs-action` steps, two `ensure_apt_packages.sh` verifications, and
+# `apt-packages` action steps (APT cache plus `ensure_apt_packages.sh`), and
 # a `sudo env` re-exec for the root leg. Threading a `runs-on` input through it
 # would mean guarding every one of those steps on the platform. It also carries
 # ten REQUIRED status contexts, so a mistake there breaks gates that have

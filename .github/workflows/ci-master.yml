@@ -97,7 +97,7 @@ jobs:
     - name: Setup CI environment
       uses: ./.github/actions/ci-setup-linux
     - name: Install PyYAML (required by the check-name uniqueness gate)
-      run: sudo apt-get install -y python3-yaml
+      run: bash tools/ci/ensure_apt_packages.sh python3-yaml
     - name: Check-run name uniqueness
       run: python3 tools/ci/check_pr_check_name_uniqueness.py
     - name: Install Rust (stable)
@@ -130,7 +130,7 @@ jobs:
     - name: Placeholder gate
       run: cargo run --locked -p xtask -- no-placeholders
     - name: Install ripgrep (required by EnvGuard lint)
-      run: sudo apt-get install -y ripgrep
+      run: bash tools/ci/ensure_apt_packages.sh ripgrep
     - name: EnvGuard lint (BPF-5)
       run: bash tools/ci/check_envguard.sh
     - name: Shared-ring removal guard (IUR-6.c)
@@ -425,7 +425,7 @@ jobs:
       with:
         targets: x86_64-unknown-linux-musl
     - name: Install musl toolchain
-      run: bash tools/ci/apt_update.sh && sudo apt-get install -y musl-tools
+      run: bash tools/ci/ensure_apt_packages.sh musl-tools
     - name: Install musl libacl (release image packages)
       run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache
@@ -721,7 +721,7 @@ jobs:
         channel: ${{ matrix.toolchain }}
         targets: x86_64-unknown-linux-musl
     - name: Install musl toolchain
-      run: bash tools/ci/apt_update.sh && sudo apt-get install -y musl-tools
+      run: bash tools/ci/ensure_apt_packages.sh musl-tools
     - name: Install musl libacl (release image packages)
       run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache

@@ -79,9 +79,15 @@ if [ "${#missing[@]}" -eq 0 ]; then
 fi
 
 # A GitHub warning annotation, not a silent repair: a cache that reported a hit
-# and delivered nothing is a defect worth seeing in the run summary.
-printf '::warning::APT cache restored without payload; installing %d missing package(s): %s\n' \
-    "${#missing[@]}" "${missing[*]}"
+# and delivered nothing is a defect worth seeing in the run summary. Without a
+# cache (APT_CACHE_HIT unset, set by .github/actions/apt-packages) a missing
+# package is the normal case and is only logged.
+if [ "${APT_CACHE_HIT:-}" = "true" ]; then
+    printf '::warning::APT cache restored without payload; installing %d missing package(s): %s\n' \
+        "${#missing[@]}" "${missing[*]}"
+else
+    printf 'Installing %d missing APT package(s): %s\n' "${#missing[@]}" "${missing[*]}"
+fi
 
 # Index refresh is best effort; the install below plus the dpkg re-check are the
 # gate. See apt_update.sh for which failures it forwards and which it swallows.

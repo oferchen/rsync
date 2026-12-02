@@ -7,6 +7,10 @@ Two cases are checked here:
   sequences. Four of their cache keys ignored the tarball pins, so a re-pinned
   release kept using the old build. The build-upstream-rsync action is now the
   only place that caches the harness's upstream install.
+- Installing APT packages was a cache step plus a hand-written verify step,
+  copied eight times, and a dozen more steps ran apt-get directly, skipping
+  the dpkg check. The apt-packages action and ensure_apt_packages.sh are now
+  the only ways in.
 - Third-party actions were pinned to different commits in different files,
   because Dependabot only scanned .github/workflows and the composite actions'
   pins lagged months behind.
@@ -24,6 +28,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 GITHUB = REPO / ".github"
 BUILD_ACTION = GITHUB / "actions" / "build-upstream-rsync" / "action.yml"
+APT_ACTION = GITHUB / "actions" / "apt-packages" / "action.yml"
 PIN = re.compile(r"uses:\s*([\w.-]+/[\w./-]+)@([0-9a-f]{40})")
 
 
@@ -57,6 +62,27 @@ class SharedStepTests(unittest.TestCase):
                    ["runs"]["steps"] if s.get("id") == "cache")
         self.assertIn("tools/ci/upstream-tarballs.sha256", key)
         self.assertIn("tools/ci/run_interop.sh", key)
+
+    def test_only_the_apt_action_uses_the_apt_cache(self) -> None:
+        offenders = [
+            f"{path.relative_to(REPO)}: {step.get('name')}"
+            for path in _yaml_files() if path != APT_ACTION
+            for step in _steps(yaml.safe_load(path.read_text()) or {})
+            if str(step.get("uses", "")).startswith("awalsh128/cache-apt-pkgs-action")
+        ]
+        self.assertEqual(offenders, [], "use ./.github/actions/apt-packages")
+
+    def test_packages_are_installed_only_through_the_checked_script(self) -> None:
+        # --download-only only fills the archive cache; it installs nothing.
+        offenders = [
+            f"{path.relative_to(REPO)}: {step.get('name')}"
+            for path in _yaml_files()
+            for step in _steps(yaml.safe_load(path.read_text()) or {})
+            if re.search(r"(?m)^[^#\n]*apt-get\s+install(?![^\n]*--download-only)", str(step.get("run", "")))
+        ]
+        self.assertEqual(offenders, [],
+                         "install APT packages with tools/ci/ensure_apt_packages.sh "
+                         "(or ./.github/actions/apt-packages for a cached install)")
 
     def test_each_third_party_action_has_one_pin(self) -> None:
         pins: dict[str, set[str]] = defaultdict(set)

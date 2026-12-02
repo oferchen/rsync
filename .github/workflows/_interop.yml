@@ -64,17 +64,11 @@ jobs:
           shared-key: ci-${{ runner.os }}-cargo-${{ inputs.cache_version }}-${{ hashFiles('**/Cargo.lock') }}
           key: interop
 
-      - name: Cache APT packages
-        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
+      - name: Install APT packages
+        uses: ./.github/actions/apt-packages
         with:
           packages: ${{ env.APT_PACKAGES }}
-          version: ${{ inputs.cache_version }}
-
-      - name: Verify APT packages are installed
-        # The cache reports a hit from its own manifest, not from
-        # the machine, so a payload-less entry installs nothing
-        # and reports success. Ask dpkg instead. See the script.
-        run: tools/ci/ensure_apt_packages.sh $APT_PACKAGES
+          cache-version: ${{ inputs.cache_version }}
 
       - name: Build upstream rsync
         uses: ./.github/actions/build-upstream-rsync
