@@ -1,8 +1,8 @@
 class OcRsyncATBeta < Formula
   desc "Pure-Rust rsync 3.4.4-compatible implementation (beta toolchain)"
   homepage "https://github.com/oferchen/rsync"
-  license "GPL-3.0-or-later"
   version "0.6.4"
+  license "GPL-3.0-or-later"
 
   on_macos do
     on_intel do

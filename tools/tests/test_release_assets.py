@@ -311,8 +311,10 @@ class ReleaseCrossWiringTest(unittest.TestCase):
         latest = [tag for tag in build["tags"].splitlines() if "latest" in tag]
         self.assertEqual(len(latest), 1)
         self.assertIn(self.FINAL, latest[0])
+        # A release candidate publishes too: its keg-only oc-rsync-rc formula
+        # (tools/ci/brew_formula.py decides which formulas a tag writes).
         for name in ("Commit and push formula branch", "Create pull request"):
-            self.assertEqual(_steps(self.jobs["brew-formula"])[name]["if"], f"{self.PUBLISH} && {self.FINAL}")
+            self.assertEqual(_steps(self.jobs["brew-formula"])[name]["if"], self.PUBLISH)
 
     def test_no_ungated_publishing_step_anywhere(self):
         markers = ("git push", "gh pr create", "gh release", "docker/login-action",

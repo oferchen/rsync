@@ -260,7 +260,7 @@ pushes to master are blocked. Merge via GitHub (`gh pr merge`).
 
 ## Releases
 
-A release is the GitHub release of a `vX.Y.Z` tag, or `vX.Y.Z-rc.N` for a
+A release is the GitHub release of a `vX.Y.Z` tag, or `vX.Y.Z-rcN` for a
 pre-release; the tag must equal `v` plus the workspace `version` exactly.
 
 1. Dry run first: a PR that touches the release inputs runs Release-cross
@@ -269,7 +269,10 @@ pre-release; the tag must equal `v` plus the workspace `version` exactly.
    checked against `tools/ci/release_assets.txt`.
 2. Push the tag. Release-cross publishes the binaries and packages; a
    pre-release tag is published as a GitHub pre-release and moves neither
-   `latest`, the Docker `latest` tag nor the Homebrew formula.
+   `latest`, the Docker `latest` tag nor the stable Homebrew formulas. The
+   Homebrew PR from `tools/ci/brew_formula.py` updates `oc-rsync`,
+   `oc-rsync@beta` and `oc-rsync@nightly` for a release, and only the
+   keg-only `oc-rsync-rc` for a pre-release, so an rc installs beside stable.
 3. The tag is benchmarked: Benchmark and Criterion Benchmarks attach their
    files and append their notes sections. This is part of every release,
    pre-releases included.

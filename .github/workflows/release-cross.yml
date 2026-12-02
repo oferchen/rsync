@@ -72,7 +72,8 @@ jobs:
       # verify every asset, publish nothing.
       publish: ${{ steps.extract.outputs.publish }}
       # true for a release-candidate tag (v0.6.5-rc1): published as a GitHub
-      # pre-release that moves neither `latest` nor the Homebrew formula.
+      # pre-release that moves neither `latest` nor the stable Homebrew
+      # formulas; it gets its own keg-only oc-rsync-rc formula.
       prerelease: ${{ steps.extract.outputs.prerelease }}
 
     steps:
@@ -776,91 +777,23 @@ jobs:
           printf 'upstream_version=%s\n' "${UPSTREAM_VERSION}" >> "${GITHUB_OUTPUT}"
 
       - name: Generate Homebrew formulas
+        id: formulas
         shell: bash
         env:
           UPSTREAM_VERSION: ${{ steps.branding.outputs.upstream_version }}
+          TAG: ${{ needs.validate-version.outputs.tag }}
+          VERSION: ${{ needs.validate-version.outputs.version }}
+          PRERELEASE: ${{ needs.validate-version.outputs.prerelease }}
         run: |
           set -euo pipefail
-
-          TAG="${{ needs.validate-version.outputs.tag }}"
-          VERSION="${{ needs.validate-version.outputs.version }}"
-          REPO="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-
-          mkdir -p Formula
-
-          # Generate formula for each toolchain
-          for TOOLCHAIN in stable beta nightly; do
-            # Determine file pattern and formula name
-            if [ "${TOOLCHAIN}" = "stable" ]; then
-              FORMULA_FILE="Formula/oc-rsync.rb"
-              CLASS_NAME="OcRsync"
-              DESC_SUFFIX=""
-            else
-              FORMULA_FILE="Formula/oc-rsync@${TOOLCHAIN}.rb"
-              # Ruby class names: OcRsyncAT<toolchain> (capitalize first letter)
-              TC_CAP="$(printf '%s' "${TOOLCHAIN}" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "${TOOLCHAIN}" | cut -c2-)"
-              CLASS_NAME="OcRsyncAT${TC_CAP}"
-              DESC_SUFFIX=" (${TOOLCHAIN} toolchain)"
-            fi
-
-            # Find macOS tarballs for this toolchain
-            if [ "${TOOLCHAIN}" = "stable" ]; then
-              AMD64_PATH="$(find dist-macos -maxdepth 1 -type f -name 'oc-rsync-*-darwin-x86_64.tar.gz' ! -name '*-beta*' ! -name '*-nightly*' | sort | head -n1 || true)"
-              ARM64_PATH="$(find dist-macos -maxdepth 1 -type f -name 'oc-rsync-*-darwin-aarch64.tar.gz' ! -name '*-beta*' ! -name '*-nightly*' | sort | head -n1 || true)"
-            else
-              AMD64_PATH="$(find dist-macos -maxdepth 1 -type f -name "oc-rsync-*-darwin-x86_64-${TOOLCHAIN}.tar.gz" | sort | head -n1 || true)"
-              ARM64_PATH="$(find dist-macos -maxdepth 1 -type f -name "oc-rsync-*-darwin-aarch64-${TOOLCHAIN}.tar.gz" | sort | head -n1 || true)"
-            fi
-
-            if [ -z "${AMD64_PATH}" ] || [ -z "${ARM64_PATH}" ]; then
-              printf 'Could not locate both macOS amd64 and arm64 tarballs for %s in dist-macos\n' "${TOOLCHAIN}" >&2
-              ls -R dist-macos || true
-              exit 1
-            fi
-
-            AMD64_TARBALL="$(basename "${AMD64_PATH}")"
-            ARM64_TARBALL="$(basename "${ARM64_PATH}")"
-
-            AMD64_SHA256="$(shasum -a 256 "${AMD64_PATH}" | awk '{print $1}')"
-            ARM64_SHA256="$(shasum -a 256 "${ARM64_PATH}" | awk '{print $1}')"
-
-            {
-              echo "class ${CLASS_NAME} < Formula"
-              echo "  desc \"Pure-Rust rsync ${UPSTREAM_VERSION}-compatible implementation${DESC_SUFFIX}\""
-              echo '  homepage "https://github.com/oferchen/rsync"'
-              echo '  license "GPL-3.0-or-later"'
-              echo "  version \"${VERSION}\""
-              echo
-              echo "  on_macos do"
-              echo "    on_intel do"
-              echo "      url \"${REPO}/${AMD64_TARBALL}\""
-              echo "      sha256 \"${AMD64_SHA256}\""
-              echo "    end"
-              echo
-              echo "    on_arm do"
-              echo "      url \"${REPO}/${ARM64_TARBALL}\""
-              echo "      sha256 \"${ARM64_SHA256}\""
-              echo "    end"
-              echo "  end"
-              echo
-              echo "  def install"
-              echo "    bin.install \"bin/oc-rsync\""
-              echo "  end"
-              echo
-              echo "  test do"
-              echo "    system \"#{bin}/oc-rsync\", \"--version\""
-              echo "  end"
-              echo "end"
-            } > "${FORMULA_FILE}"
-
-            printf 'Formula generated at %s\n' "${FORMULA_FILE}"
-          done
-
-          echo "=== All formulas generated ==="
-          ls -la Formula/
+          # A release writes oc-rsync, oc-rsync@beta and oc-rsync@nightly; a
+          # release candidate writes only the keg-only oc-rsync-rc.
+          python3 tools/ci/brew_formula.py --dist dist-macos --out Formula \
+            --version "${VERSION}" --tag "${TAG}" --repository "${GITHUB_REPOSITORY}" \
+            --upstream-version "${UPSTREAM_VERSION}" --prerelease "${PRERELEASE}"
 
       - name: Commit and push formula branch
-        if: needs.validate-version.outputs.publish == 'true' && needs.validate-version.outputs.prerelease == 'false'
+        if: needs.validate-version.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -883,9 +816,9 @@ jobs:
           # Force checkout to discard local changes from formula generation step
           git checkout --force -B "${BRANCH}" FETCH_HEAD
 
-          # Restore the generated formula files
+          # Restore only the formulas this tag generated
           mkdir -p Formula
-          cp /tmp/Formula/*.rb Formula/
+          for f in ${FORMULAS}; do cp "/tmp/Formula/${f}" Formula/; done
 
           git add Formula/
 
@@ -900,9 +833,10 @@ jobs:
           printf 'Pushed branch %s\n' "${BRANCH}"
         env:
           BREW_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORMULAS: ${{ steps.formulas.outputs.files }}
 
       - name: Create pull request
-        if: needs.validate-version.outputs.publish == 'true' && needs.validate-version.outputs.prerelease == 'false'
+        if: needs.validate-version.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -918,29 +852,28 @@ jobs:
           fi
 
           # Create the pull request
-          BODY="## Formulas Updated
-          - \`oc-rsync.rb\` - stable toolchain (default)
-          - \`oc-rsync@beta.rb\` - beta toolchain
-          - \`oc-rsync@nightly.rb\` - nightly toolchain
-
-          ## Changes
-          - Updates formulas with new version and SHA256 checksums
-          - Auto-generated by CI on tag push
-
-          ## Installation
-          \`\`\`bash
-          brew install --build-from-source ./Formula/oc-rsync.rb
-          brew install --build-from-source ./Formula/oc-rsync@beta.rb
-          brew install --build-from-source ./Formula/oc-rsync@nightly.rb
-          \`\`\`"
+          {
+            echo "## Formulas Updated"
+            for f in ${FORMULAS}; do echo "- \`${f}\`"; done
+            echo
+            echo "## Changes"
+            echo "- Updates formulas with new version and SHA256 checksums"
+            echo "- Auto-generated by CI on tag push"
+            echo
+            echo "## Installation"
+            echo '```bash'
+            for f in ${FORMULAS}; do echo "brew install ./Formula/${f}"; done
+            echo '```'
+          } > formula_pr_body.md
 
           gh pr create \
             --title "chore: update Homebrew formulas for ${TAG}" \
-            --body "${BODY}" \
+            --body-file formula_pr_body.md \
             --base master \
             --head "${BRANCH}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORMULAS: ${{ steps.formulas.outputs.files }}
 
   # ===========================================================================
   # Docker Multi-arch Image

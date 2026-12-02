@@ -81,6 +81,14 @@ brew tap oferchen/rsync https://github.com/oferchen/rsync
 brew install oferchen/rsync/oc-rsync
 ```
 
+A release candidate is the keg-only `oc-rsync-rc` formula. It installs beside
+the stable formula without replacing its `oc-rsync` link:
+
+```bash
+brew install oferchen/rsync/oc-rsync-rc
+"$(brew --prefix oc-rsync-rc)/bin/oc-rsync" --version
+```
+
 ### Prebuilt packages
 
 Download from the [Releases](https://github.com/oferchen/rsync/releases) page:
