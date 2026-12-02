@@ -65,7 +65,7 @@ on:
     # uncontended.
     - cron: '0 8 * * *'
   workflow_dispatch:
-  # Master push CI calls this leg via ci-master.yml.
+  # ci.yml calls this leg on pushes to master.
   workflow_call:
 
 concurrency:

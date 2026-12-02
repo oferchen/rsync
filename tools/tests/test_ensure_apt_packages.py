@@ -85,8 +85,9 @@ class EnsureAptPackagesTests(unittest.TestCase):
     def _installed(self, *packages: str) -> None:
         self.state.write_text("".join(f"{p}\n" for p in packages))
 
-    def _run(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def _run(self, *args: str, cache_hit: str = "") -> subprocess.CompletedProcess[str]:
         env = dict(os.environ)
+        env["APT_CACHE_HIT"] = cache_hit
         env["PATH"] = f"{self.bin}{os.pathsep}{env['PATH']}"
         env["STATE_FILE"] = str(self.state)
         env["LOG_FILE"] = str(self.log)
@@ -130,7 +131,7 @@ class EnsureAptPackagesTests(unittest.TestCase):
         self._write_stub("sudo", SUDO_INSTALL_STUB)
         self._installed("libacl1-dev")
 
-        result = self._run("libacl1-dev", "libxxhash-dev")
+        result = self._run("libacl1-dev", "libxxhash-dev", cache_hit="true")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("::warning::", result.stdout)
@@ -143,6 +144,17 @@ class EnsureAptPackagesTests(unittest.TestCase):
             calls.split("install", 1)[1],
             "an already-installed package must not be reinstalled",
         )
+
+    def test_missing_package_without_a_cache_is_not_a_warning(self) -> None:
+        # Uncached callers (ci-setup-linux, plain workflow steps) install on
+        # every run; flagging that as a poisoned cache would bury the real one.
+        self._write_stub("sudo", SUDO_INSTALL_STUB)
+
+        result = self._run("libxxhash-dev")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("::warning::", result.stdout)
+        self.assertIn("libxxhash-dev", self._calls())
 
     def test_install_that_exits_zero_without_installing_still_fails(self) -> None:
         # The decisive case. The stub exits 0 and installs nothing, so a script

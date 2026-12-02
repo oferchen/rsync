@@ -175,11 +175,11 @@ class ManifestCoverageTests(unittest.TestCase):
         wanted = set()
         for wf in (REPO / ".github").rglob("*.yml"):
             text = wf.read_text()
-            for block in re.findall(r"uses: \./\.github/actions/fetch-upstream-rsync\n"
+            for block in re.findall(r"uses: \./\.github/actions/(?:fetch|build)-upstream-rsync\n"
                                     r"(?:\s+with:\n(?:\s+\S+:.*\n)+)?", text):
                 for m in re.finditer(r"versions?: '?([0-9. ]+)'?$", block, re.M):
                     wanted.update(m.group(1).split())
-        self.assertIn("3.5.0", wanted, "the scan found no literal versions")
+        self.assertIn("3.5.2", wanted, "the scan found no literal versions")
         self.assertLessEqual(wanted, _pinned_versions())
 
     def test_no_ci_site_downloads_a_tarball_itself(self) -> None:

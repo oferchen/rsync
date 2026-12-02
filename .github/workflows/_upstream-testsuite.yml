@@ -86,7 +86,6 @@ env:
   # a missing library is never silently compiled out). Installing it keeps
   # upstream's default (IDN on), so the idn and daemon-access-idn cells run
   # against the same oracle upstream ships. Inert for 3.5.0, which has no IDN.
-  APT_PACKAGES: build-essential pkg-config zlib1g-dev curl autoconf automake libtool libacl1-dev libattr1-dev libzstd-dev liblz4-dev libxxhash-dev libidn2-dev
 
 jobs:
   upstream-testsuite:
@@ -143,17 +142,11 @@ jobs:
           key: upstream-testsuite
           cache-on-failure: true
 
-      - name: Cache APT packages
-        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
+      - name: Install APT packages
+        uses: ./.github/actions/apt-packages
         with:
-          packages: ${{ env.APT_PACKAGES }}
-          version: ${{ env.CACHE_VERSION }}
-
-      - name: Verify APT packages are installed
-        # The cache reports a hit from its own manifest, not from
-        # the machine, so a payload-less entry installs nothing
-        # and reports success. Ask dpkg instead. See the script.
-        run: tools/ci/ensure_apt_packages.sh $APT_PACKAGES
+          packages: libzstd-dev liblz4-dev libxxhash-dev
+          cache-version: ${{ env.CACHE_VERSION }}
 
       - name: Cache upstream rsync source
         id: cache-upstream
@@ -333,17 +326,11 @@ jobs:
           key: upstream-testsuite-root
           cache-on-failure: true
 
-      - name: Cache APT packages
-        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
+      - name: Install APT packages
+        uses: ./.github/actions/apt-packages
         with:
-          packages: ${{ env.APT_PACKAGES }}
-          version: ${{ env.CACHE_VERSION }}
-
-      - name: Verify APT packages are installed
-        # The cache reports a hit from its own manifest, not from
-        # the machine, so a payload-less entry installs nothing
-        # and reports success. Ask dpkg instead. See the script.
-        run: tools/ci/ensure_apt_packages.sh $APT_PACKAGES
+          packages: libzstd-dev liblz4-dev libxxhash-dev
+          cache-version: ${{ env.CACHE_VERSION }}
 
       - name: Cache upstream rsync source
         id: cache-upstream

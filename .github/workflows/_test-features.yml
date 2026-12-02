@@ -299,9 +299,7 @@ jobs:
 
       - name: Install APT packages
         if: matrix.apt != ''
-        run: |
-          bash tools/ci/apt_update.sh
-          sudo apt-get install -y --no-install-recommends ${{ matrix.apt }}
+        run: bash tools/ci/ensure_apt_packages.sh ${{ matrix.apt }}
 
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2

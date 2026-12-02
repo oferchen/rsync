@@ -30,7 +30,10 @@ inputs:
     required: false
     default: 'false'
   apt_packages:
-    description: Space-separated apt packages to install via tools/ci/ensure_apt_packages.sh
+    description: >-
+      Space-separated extra apt packages. When set, they are installed with the
+      build dependencies from tools/ci/apt_build_deps.sh via
+      tools/ci/ensure_apt_packages.sh.
     required: false
     default: ''
   build_openssh:
@@ -52,18 +55,20 @@ runs:
         targets: ${{ inputs.targets }}
 
     - name: Rust cache
-      uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         prefix-key: ${{ inputs.cache_prefix }}-${{ inputs.toolchain }}-${{ inputs.cache_version }}
 
     - name: Install apt packages
       if: ${{ inputs.apt_packages != '' }}
       shell: bash
-      run: bash tools/ci/ensure_apt_packages.sh ${{ inputs.apt_packages }}
+      env:
+        PACKAGES: ${{ inputs.apt_packages }}
+      run: bash tools/ci/ensure_apt_packages.sh $(bash tools/ci/apt_build_deps.sh $PACKAGES)
 
     - name: Install cargo-nextest
       if: ${{ inputs.install_nextest == 'true' }}
-      uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2
+      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
       with:
         tool: cargo-nextest
 

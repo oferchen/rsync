@@ -1,7 +1,31 @@
+# Pull requests and pushes to master run the same jobs, so a check means the
+# same thing on both. A push skips the beta/nightly matrix rows (ci-nightly.yml
+# runs them) and adds the Windows legs that are too slow for every pull request.
 name: CI
 'on':
   pull_request:
   workflow_dispatch:
+  push:
+    branches:
+    - master
+    - main
+    paths:
+    - crates/**
+    - src/**
+    - tests/**
+    - tools/**
+    - xtask/**
+    - fuzz/**
+    - Cargo.toml
+    - Cargo.lock
+    - .github/actions/**
+    - .github/workflows/**
+    - docker/**
+    - Cross.toml
+    - .config/**
+    - rust-toolchain.toml
+    - build.rs
+    - deny.toml
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -21,7 +45,7 @@ jobs:
     uses: ./.github/workflows/_changes.yml
   upstream-testsuite:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/_upstream-testsuite.yml
     with:
       variant: ${{ needs.changes.outputs.docs_only == 'true' && 'none' || 'all' }}
@@ -31,7 +55,7 @@ jobs:
       expect_result_root: tools/ci/upstream-3.5.2-expect.root.txt
   upstream-testsuite-tcp:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/_upstream-testsuite.yml
     with:
       variant: ${{ needs.changes.outputs.docs_only == 'true' && 'none' || 'all' }}
@@ -42,7 +66,7 @@ jobs:
       expect_result_root: tools/ci/upstream-3.5.2-expect.root.tcp.txt
   upstream-testsuite-macos:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/_upstream-testsuite-macos.yml
     with:
       variant: ${{ needs.changes.outputs.docs_only == 'true' && 'none' || 'all' }}
@@ -52,7 +76,7 @@ jobs:
       expect_result_macos_root: tools/ci/upstream-3.5.2-expect.macos.root.txt
   upstream-testsuite-macos-tcp:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/_upstream-testsuite-macos.yml
     with:
       variant: ${{ needs.changes.outputs.docs_only == 'true' && 'none' || 'all' }}
@@ -62,11 +86,21 @@ jobs:
       expect_result_macos: tools/ci/upstream-3.5.2-expect.macos.nonroot.tcp.txt
       expect_result_macos_root: tools/ci/upstream-3.5.2-expect.macos.root.tcp.txt
   windows-long-path:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
     uses: ./.github/workflows/windows-nightly-long-path.yml
   windows-case-insensitive:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
     uses: ./.github/workflows/windows-nightly-case-insensitive.yml
+  windows-iocp-stress:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/windows-nightly-iocp.yml
+  windows-ntfs-acl:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/windows-nightly-ntfs-acl.yml
+  windows-openssh:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/windows-nightly-openssh.yml
+  windows-reparse-symlinks:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/windows-nightly-reparse-symlinks.yml
   lint:
     name: fmt + clippy
     needs: changes
@@ -79,7 +113,7 @@ jobs:
     - name: Setup CI environment
       uses: ./.github/actions/ci-setup-linux
     - name: Install PyYAML (required by the check-name uniqueness gate)
-      run: sudo apt-get install -y python3-yaml
+      run: bash tools/ci/ensure_apt_packages.sh python3-yaml
     - name: Check-run name uniqueness
       run: python3 tools/ci/check_pr_check_name_uniqueness.py
     - name: Install Rust (stable)
@@ -112,7 +146,7 @@ jobs:
     - name: Placeholder gate
       run: cargo run --locked -p xtask -- no-placeholders
     - name: Install ripgrep (required by EnvGuard lint)
-      run: sudo apt-get install -y ripgrep
+      run: bash tools/ci/ensure_apt_packages.sh ripgrep
     - name: EnvGuard lint (BPF-5)
       run: bash tools/ci/check_envguard.sh
     - name: Shared-ring removal guard (IUR-6.c)
@@ -122,7 +156,7 @@ jobs:
   fuzz-workspace-check:
     name: fuzz workspaces check
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && github.event_name != 'push' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -138,7 +172,7 @@ jobs:
     name: unsafe-safety-comment-audit
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     timeout-minutes: 5
     steps:
     - name: Checkout
@@ -184,7 +218,7 @@ jobs:
   clippy-no-default-features:
     name: clippy (no default features)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && github.event_name != 'push' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -211,7 +245,6 @@ jobs:
         fi
   tools-tests:
     name: tools unit tests
-    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -350,7 +383,7 @@ jobs:
       uses: ./.github/actions/ci-setup-linux
       with:
         install_nextest: 'true'
-        apt_packages: build-essential pkg-config zlib1g-dev curl autoconf automake libtool acl libacl1-dev libattr1-dev libzstd-dev liblz4-dev libxxhash-dev libidn2-dev
+        apt_packages: acl libzstd-dev liblz4-dev libxxhash-dev
     - name: Regenerate Cargo.lock
       # A cold cache (new toolchain, new lockfile hash) leaves the registry
       # empty and the offline update cannot resolve anything; fetch the
@@ -359,12 +392,10 @@ jobs:
         cargo fetch
         cargo update --workspace --offline
       continue-on-error: true
-    - name: Fetch upstream rsync 3.5.2
-      uses: ./.github/actions/fetch-upstream-rsync
-      with:
-        versions: '3.5.2'
     - name: Build upstream rsync 3.5.2 (oracle)
-      run: bash tools/ci/run_interop.sh build-only --only-version=3.5.2
+      uses: ./.github/actions/build-upstream-rsync
+      with:
+        only-version: '3.5.2'
     - name: Set up SSH loopback
       run: |
         sudo systemctl start ssh
@@ -380,7 +411,6 @@ jobs:
   feature-flags:
     name: Feature flag combinations
     needs: lint
-    if: github.event_name != 'push'
     uses: ./.github/workflows/_test-features.yml
     with:
       cache_version: ${{ vars.CACHE_VERSION || 'v1' }}
@@ -388,7 +418,6 @@ jobs:
     name: Linux QUIC (--features quic)
     runs-on: ubuntu-latest
     needs: lint
-    if: github.event_name != 'push'
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
@@ -434,7 +463,6 @@ jobs:
     name: Linux musl QUIC (--features quic)
     runs-on: ubuntu-latest
     needs: lint
-    if: github.event_name != 'push'
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
@@ -447,7 +475,7 @@ jobs:
       with:
         targets: x86_64-unknown-linux-musl
     - name: Install musl toolchain
-      run: bash tools/ci/apt_update.sh && sudo apt-get install -y musl-tools
+      run: bash tools/ci/ensure_apt_packages.sh musl-tools
     - name: Install musl libacl (release image packages)
       run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache
@@ -522,7 +550,6 @@ jobs:
     name: Windows IOCP (--features iocp)
     runs-on: windows-latest
     needs: lint
-    if: github.event_name != 'push'
     timeout-minutes: 30
     steps:
     - name: Checkout
@@ -556,7 +583,6 @@ jobs:
     name: Windows ACL/xattr
     runs-on: windows-latest
     needs: lint
-    if: github.event_name != 'push'
     timeout-minutes: 30
     steps:
     - name: Checkout
@@ -606,7 +632,6 @@ jobs:
     name: Windows GNU cross-check
     runs-on: ubuntu-latest
     needs: lint
-    if: github.event_name != 'push'
     timeout-minutes: 20
     steps:
     - name: Checkout
@@ -789,7 +814,7 @@ jobs:
         targets: x86_64-unknown-linux-musl
     - name: Install musl toolchain
       if: needs.changes.outputs.docs_only != 'true'
-      run: bash tools/ci/apt_update.sh && sudo apt-get install -y musl-tools
+      run: bash tools/ci/ensure_apt_packages.sh musl-tools
     - name: Install musl libacl (release image packages)
       if: needs.changes.outputs.docs_only != 'true'
       run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
@@ -839,7 +864,6 @@ jobs:
   interop-upstream-macos:
     name: interop (macOS)
     needs: lint
-    if: github.event_name != 'push'
     uses: ./.github/workflows/_interop-macos.yml
     with:
       cache_version: ${{ vars.CACHE_VERSION || 'v1' }}
@@ -847,7 +871,6 @@ jobs:
   interop-upstream-windows:
     name: interop (Windows, best-effort)
     needs: lint
-    if: github.event_name != 'push'
     uses: ./.github/workflows/_interop-windows.yml
     with:
       cache_version: ${{ vars.CACHE_VERSION || 'v1' }}

@@ -7,6 +7,13 @@
 # - Starts oc-rsync --daemon on a non-privileged port by passing --port on the CLI
 set -euo pipefail
 
+# Associative arrays and mapfile need bash 4. macOS ships bash 3.2, where the
+# first `declare -A` fails with a misleading "unbound variable" error.
+if (( BASH_VERSINFO[0] < 4 )); then
+  echo "run_interop.sh needs bash 4 or later; found ${BASH_VERSION}" >&2
+  exit 1
+fi
+
 if ! command -v curl >/dev/null 2>&1; then
   echo "curl is required to fetch upstream rsync release tarballs" >&2
   exit 1
@@ -275,7 +282,10 @@ build_upstream_from_source() {
   configure_help=$(./configure --help)
   local -a configure_args=("--prefix=${install_dir}")
 
-  if grep -q -- "--disable-xxhash" <<<"$configure_help"; then
+  # The interop matrix builds without xxhash so checksum negotiation is pinned
+  # to MD5. Benchmarks pass --with-xxhash to keep upstream's default build:
+  # timing a peer that was denied its fast checksum would flatter oc.
+  if [[ "$upstream_xxhash" != "true" ]] && grep -q -- "--disable-xxhash" <<<"$configure_help"; then
     configure_args+=("--disable-xxhash")
   fi
   # Do NOT disable lz4 or zstd - needed for compression interop tests.
@@ -370,8 +380,11 @@ build_upstream_from_source() {
 # a distro package) can be restored; an install whose stamp differs is rebuilt
 # instead of reused.
 upstream_build_recipe() {
-  declare -f build_upstream_from_source fetch_upstream_tarball \
-    clone_upstream_source try_upstream_build | sha256sum | cut -c1-16
+  {
+    declare -f build_upstream_from_source fetch_upstream_tarball \
+      clone_upstream_source try_upstream_build
+    printf 'xxhash=%s\n' "$upstream_xxhash"
+  } | if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-16
 }
 
 ensure_upstream_build() {
@@ -12585,7 +12598,8 @@ run_quic_interop_tests() {
 
 # Parse command line arguments
 build_only=false
-only_version=""
+upstream_xxhash=false
+only_versions=()
 # Tracked separately from the value: `--only-version=` (empty) must not be
 # mistaken for "no selector given". Testing `-n "$only_version"` alone would
 # silently run the FULL matrix for a caller who asked to narrow it - the exact
@@ -12597,18 +12611,30 @@ for arg in "$@"; do
       build_only=true
       ;;
     --only-version=*)
-      only_version="${arg#--only-version=}"
+      only_versions+=("${arg#--only-version=}")
       only_version_given=true
+      ;;
+    --with-xxhash)
+      upstream_xxhash=true
       ;;
     *)
       echo "Unknown argument: $arg" >&2
-      echo "Usage: $0 [build-only] [--only-version=VERSION]" >&2
+      echo "Usage: $0 [build-only] [--only-version=VERSION]... [--with-xxhash]" >&2
       exit 1
       ;;
   esac
 done
 
-# Narrow the run to a single upstream peer.
+# Binaries built with xxhash negotiate a different checksum than the scenarios
+# and known-failure baseline assume, so the option is only for build-only
+# callers (benchmarks) that use the binaries outside this harness.
+if [[ "$upstream_xxhash" == "true" && "$build_only" != "true" ]]; then
+  echo "--with-xxhash is only valid with build-only: interop scenarios assume" >&2
+  echo "upstream peers built without xxhash." >&2
+  exit 1
+fi
+
+# Narrow the run to the selected upstream peers (--only-version may repeat).
 #
 # `versions` above stays the source of truth for which peers we interoperate
 # with; CI lifts that same list into a per-version job matrix so a failure names
@@ -12620,41 +12646,43 @@ done
 # execute zero scenarios and still exit 0, which is precisely the vacuous pass
 # this selector exists to make impossible.
 if [[ "$only_version_given" == "true" ]]; then
-  if [[ -z "$only_version" ]]; then
-    echo "--only-version= requires a version; an empty value would run the" >&2
-    echo "full matrix while appearing to narrow it." >&2
-    echo "Known versions: ${versions[*]}" >&2
-    exit 1
-  fi
+  for only_version in "${only_versions[@]}"; do
+    if [[ -z "$only_version" ]]; then
+      echo "--only-version= requires a version; an empty value would run the" >&2
+      echo "full matrix while appearing to narrow it." >&2
+      echo "Known versions: ${versions[*]}" >&2
+      exit 1
+    fi
 
-  selector_matched=false
-  for candidate in "${versions[@]}"; do
-    if [[ "$only_version" == "$candidate" ]]; then
-      selector_matched=true
-      break
+    selector_matched=false
+    for candidate in "${versions[@]}"; do
+      if [[ "$only_version" == "$candidate" ]]; then
+        selector_matched=true
+        break
+      fi
+    done
+
+    if [[ "$selector_matched" != "true" ]]; then
+      # Distinguish "not a peer we test" from "a peer we only build", because the
+      # second is a reasonable thing to ask for and a bare "unknown version" would
+      # send the caller looking for a typo that is not there.
+      for candidate in ${extra_build_versions[@]+"${extra_build_versions[@]}"}; do
+        if [[ "$only_version" == "$candidate" ]]; then
+          echo "--only-version=${only_version} selects a build-only peer: it is in" >&2
+          echo "extra_build_versions and has no scenarios wired, so the run would" >&2
+          echo "execute nothing. Use build-only to cache its binary instead." >&2
+          exit 1
+        fi
+      done
+      echo "--only-version=${only_version} matches no version in the interop set." >&2
+      echo "Known versions: ${versions[*]}" >&2
+      exit 1
     fi
   done
 
-  if [[ "$selector_matched" != "true" ]]; then
-    # Distinguish "not a peer we test" from "a peer we only build", because the
-    # second is a reasonable thing to ask for and a bare "unknown version" would
-    # send the caller looking for a typo that is not there.
-    for candidate in ${extra_build_versions[@]+"${extra_build_versions[@]}"}; do
-      if [[ "$only_version" == "$candidate" ]]; then
-        echo "--only-version=${only_version} selects a build-only peer: it is in" >&2
-        echo "extra_build_versions and has no scenarios wired, so the run would" >&2
-        echo "execute nothing. Use build-only to cache its binary instead." >&2
-        exit 1
-      fi
-    done
-    echo "--only-version=${only_version} matches no version in the interop set." >&2
-    echo "Known versions: ${versions[*]}" >&2
-    exit 1
-  fi
-
-  versions=("$only_version")
+  versions=("${only_versions[@]}")
   # The cache-warming peers exist to put binaries on disk for versions with no
-  # scenarios. A single-version run has no use for them, and building them would
+  # scenarios. A narrowed run has no use for them, and building them would
   # charge every matrix cell for the same work.
   extra_build_versions=()
   test_oracle_versions=()
@@ -12877,7 +12905,7 @@ echo "=== Standalone Interop Tests ==="
 # matrix exists precisely so a failure names the right version.
 standalone_preferred_version="3.5.2"
 if [[ "$only_version_given" == "true" ]]; then
-  standalone_preferred_version="$only_version"
+  standalone_preferred_version="${only_versions[0]}"
 fi
 
 standalone_binary=""

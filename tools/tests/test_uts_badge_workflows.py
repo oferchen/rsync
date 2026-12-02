@@ -120,8 +120,6 @@ class UtsBadgeWorkflowTests(unittest.TestCase):
                         for key, value in job["with"].items()}
             self.assertEqual({k: str(v) for k, v in ci[job_id]["with"].items()},
                              expected, job_id)
-            self.assertIn("github.event_name == 'pull_request'", ci[job_id]["if"], job_id)
-            self.assertIn("github.event_name == 'workflow_dispatch'", ci[job_id]["if"], job_id)
 
     def test_only_ci_and_the_gate_run_the_testsuite(self) -> None:
         # The 3.5.0 corpus was retired rather than kept alongside: its test
@@ -129,7 +127,7 @@ class UtsBadgeWorkflowTests(unittest.TestCase):
         # behaviour that 3.5.2 changed.
         callers = {path.name for path in WORKFLOWS_DIR.glob("*.yml")
                    if not path.name.startswith("_") and _testsuite_callers(path)}
-        self.assertEqual(callers, {CI_YML.name, "ci-master.yml", GATE.name})
+        self.assertEqual(callers, {CI_YML.name, GATE.name})
 
     def test_triggers(self) -> None:
         # ci.yml runs on every pull request, unfiltered, or a required check
@@ -138,8 +136,20 @@ class UtsBadgeWorkflowTests(unittest.TestCase):
         # either run.
         ci, gate = _triggers(_load(CI_YML)), _triggers(_load(GATE))
         self.assertIsNone(ci["pull_request"])
+        self.assertIn("master", ci["push"]["branches"])
         self.assertEqual(set(gate), {"schedule", "workflow_dispatch"})
         self.assertTrue(gate["schedule"], "the gate has no nightly cron")
+
+    def test_a_master_push_runs_every_pull_request_job(self) -> None:
+        # Master pushes used to run a hand-kept copy of ci.yml whose job gates
+        # drifted from it. Now ci.yml runs them, so a job may be pull-request
+        # only by being absent from push runs - which this forbids. A job may
+        # be push-only (the slow Windows legs).
+        for job_id, job in _load(CI_YML)["jobs"].items():
+            gate = str(job.get("if", ""))
+            self.assertNotIn("!= 'push'", gate, job_id)
+            self.assertNotIn("== 'pull_request'", gate, job_id)
+        self.assertEqual(sorted(p.name for p in WORKFLOWS_DIR.glob("ci-master*.yml")), [])
 
     def test_every_pull_request_check_runs_in_one_run_per_pull_request(self) -> None:
         # One group per pull request: a newer push cancels the superseded

@@ -64,9 +64,7 @@ jobs:
           shared-key: bench-daemon-concurrency
 
       - name: Install dependencies
-        run: |
-          bash tools/ci/apt_update.sh
-          sudo apt-get install -y rsync hyperfine jq time
+        run: bash tools/ci/ensure_apt_packages.sh rsync hyperfine jq time
 
       - name: Build oc-rsync (release)
         uses: ./.github/actions/build-oc-rsync

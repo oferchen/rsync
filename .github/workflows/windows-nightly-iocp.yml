@@ -27,7 +27,7 @@ on:
     # benchmark workflows, so the Windows runner pool is not contended.
     - cron: '0 5 * * *'
   workflow_dispatch:
-  # Master push CI calls this leg via ci-master.yml.
+  # ci.yml calls this leg on pushes to master.
   workflow_call:
 
 concurrency:
