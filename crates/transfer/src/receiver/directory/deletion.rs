@@ -1656,7 +1656,7 @@ impl ReceiverContext {
                 // reloads onto its own clone of the merge chain.
                 let mut local_chain = if needs_perdir_merge {
                     let mut chain = (*merge_chain).clone();
-                    chain.reload_for_directory(&dest_dir_owned, &dir_relative);
+                    chain.reload_for_directory(dest_dir_owned, &dir_relative);
                     Some(chain)
                 } else {
                     None
@@ -1792,7 +1792,7 @@ impl ReceiverContext {
                         capture_mode,
                         #[cfg(unix)]
                         sandbox_ref,
-                        &dest_dir_owned,
+                        dest_dir_owned,
                         &entry_rel,
                         &path,
                         is_dir,
