@@ -254,7 +254,7 @@ mod tests {
     fn validate_branding_accepts_protocol_33() {
         let mut branding = sample_branding();
         branding.protocol = 33;
-        validate_branding(&branding).expect("rsync 3.5.1 protocol 33 is supported");
+        validate_branding(&branding).expect("rsync 3.5.2 protocol 33 is supported");
     }
 
     #[test]

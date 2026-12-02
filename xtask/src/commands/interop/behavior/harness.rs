@@ -87,7 +87,7 @@ impl BehaviorHarness {
                 .path
                 .clone()
         } else {
-            // Use latest version (last in list, which is 3.5.1)
+            // Use the reference release, the last entry of UPSTREAM_VERSIONS
             upstream_binaries
                 .last()
                 .ok_or_else(|| {

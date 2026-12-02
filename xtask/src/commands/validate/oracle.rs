@@ -18,9 +18,10 @@ use crate::error::{TaskError, TaskResult};
 
 /// The upstream release the fidelity matrix is defined against (protocol 33).
 ///
-/// `tools/ci/run_interop.sh` builds and installs exactly this version, so the
-/// pinned tree and this constant move together.
-pub const ORACLE_VERSION: &str = "3.5.1";
+/// It is the workspace's `upstream_version`, so moving the reference release in
+/// `Cargo.toml` moves the oracle with it. `tools/ci/run_interop.sh` must build
+/// and install this version.
+pub const ORACLE_VERSION: &str = branding::workspace::UPSTREAM_VERSION;
 
 /// Overrides the oracle binary for deliberate cross-version comparison.
 ///
