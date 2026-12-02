@@ -645,7 +645,7 @@ jobs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/mingw-w64-debs
-        key: mingw-w64-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-v1
+        key: mingw-w64-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-v2
     - name: Install mingw-w64
       run: |
         set -euo pipefail
@@ -673,14 +673,20 @@ jobs:
           sudo apt-get clean
           if ! bash tools/ci/apt_update.sh; then
             echo "apt-get update failed; mingw-w64 cannot be resolved" >&2
-            apt-cache policy gcc-mingw-w64-x86-64 2>&1 | head -30 >&2 || true
+            apt-cache policy gcc-mingw-w64-x86-64-posix 2>&1 | head -30 >&2 || true
             exit 1
           fi
-          # gcc-mingw-w64-x86-64 is the small compiler package, not the large
-          # mingw-w64 metapackage. --download-only pulls it AND its
-          # dependencies, so the cached set is self-sufficient on a later hit.
+          # Only the posix-threads compiler. gcc-mingw-w64-x86-64 depends on
+          # both the posix and the win32 variant (111 MB on resolute); one is
+          # enough here (63 MB), because `cargo check` never links and build
+          # scripts only compile C. Either variant installs the
+          # x86_64-w64-mingw32-gcc alternative. On 2026-11-18 a cold miss
+          # fetched the full set at about 100 kB/s and ran out the job's
+          # 20 minutes on the last package. --download-only pulls the package
+          # AND its dependencies, so the cached set is self-sufficient on a
+          # later hit.
           sudo apt-get install -y --no-install-recommends --download-only \
-            gcc-mingw-w64-x86-64
+            gcc-mingw-w64-x86-64-posix
           mkdir -p "$debs"
           sudo cp /var/cache/apt/archives/*.deb "$debs"/
           sudo chown -R "$(id -u):$(id -g)" "$debs"
