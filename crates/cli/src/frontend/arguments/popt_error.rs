@@ -144,7 +144,7 @@ pub(crate) fn popt_numbers(
 /// Every refusal `parse_arguments()` writes into `err_buf` reaches the user
 /// through this one line, so a cause built here never needs its own prefix.
 ///
-/// upstream: options.c:925-936 option_error() - `RSYNC_NAME ": %s"`,
+/// upstream: options.c:933 option_error() - `RSYNC_NAME ": %s"`,
 /// called from main.c:1916 before exit_cleanup(RERR_SYNTAX)
 pub(crate) fn option_error(
     program: &str,
