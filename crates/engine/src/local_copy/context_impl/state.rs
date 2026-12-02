@@ -787,6 +787,15 @@ impl<'a> CopyContext<'a> {
         self.walk_io_error = true;
     }
 
+    /// Records a destination directory the delete pass could not list. Like
+    /// a walk error it suppresses every later delete pass.
+    ///
+    /// upstream: flist.c:2376-2385 send_directory() sets the generator's
+    /// `io_error |= IOERR_GENERAL` when the delete pass's get_dirlist() fails.
+    pub(super) fn record_delete_listing_error(&mut self) {
+        self.walk_io_error = true;
+    }
+
     /// Records a general I/O error raised while sending an already-listed
     /// entry. Without `--ignore-errors` it suppresses only the
     /// `--delete-after` pass.

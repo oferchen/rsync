@@ -724,17 +724,17 @@ impl ReceiverContext {
     /// incomplete, so deleting dest files that merely never got listed would
     /// lose data. Every later deletion is skipped and the notice printed once
     /// (the static `already_warned`), unless `--ignore-errors` was given.
-    fn io_error_blocks_deletion<W>(&mut self, io_error: i32, writer: &mut W) -> bool
+    pub(in crate::receiver) fn io_error_blocks_deletion<W>(&self, io_error: i32, writer: &mut W) -> bool
     where
-        W: Write + crate::writer::MsgInfoSender + ?Sized,
+        W: crate::writer::MsgInfoSender + ?Sized,
     {
         use crate::generator::io_error_flags::IOERR_GENERAL;
 
+        let io_error = io_error | self.delete_io_error.get();
         if io_error & IOERR_GENERAL == 0 || self.config.deletion.ignore_errors {
             return false;
         }
-        if !self.io_error_delete_warning_emitted {
-            self.io_error_delete_warning_emitted = true;
+        if !self.io_error_delete_warning_emitted.replace(true) {
             // upstream: log.c:rwrite() - a server frames the FINFO notice
             // as MSG_INFO for the client; only a client prints it locally.
             // A level-0 event: no `--info` setting hides it, only `--quiet`.

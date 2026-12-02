@@ -26,6 +26,7 @@ use crate::delete::{
     DeleteContext, DeleteEntry, DeleteEntryKind, DeleteFs, DeletePlan, DeletePlanMap,
     EMITTER_PARTIAL_EXIT_CODE, RealDeleteFs,
 };
+use super::{full_fname, report_generator_failure};
 use crate::local_copy::{CopyContext, LocalCopyAction, LocalCopyError, LocalCopyRecord};
 
 /// Normalizes a filename for cross-platform comparison.
@@ -323,7 +324,7 @@ where
     // dry-run path is observably identical to a live unlink. Then
     // (unless dry-run) hand the plan to the emitter for the actual
     // syscalls.
-    apply_delete_side_effects(context, destination, relative, &plan)?;
+    let kept = apply_delete_side_effects(context, destination, relative, &plan)?;
 
     if !context.mode().is_dry_run() {
         let outcome = ctx.emit_one(fs).map_err(|error| {
@@ -337,23 +338,14 @@ where
         if outcome.exit_code == EMITTER_PARTIAL_EXIT_CODE {
             context.record_delete_io_error();
         }
-        for failure in &outcome.failures {
+        // A directory kept because part of it could not be listed was
+        // reported as non-empty already; its failed removal is that notice.
+        for failure in outcome.failures.iter().filter(|f| !kept.contains(&f.path)) {
             let name = transfer_name(destination, relative, &failure.path);
             report_delete_failure(failure.is_dir, &name, &failure.error);
         }
-        for directory in &outcome.not_empty {
-            // upstream: delete.c:178-180 / delete.c:260-262 - FINFO, shown at
-            // the default verbosity; NONREG is oc's info category present at
-            // verbose level 0.
-            info_log!(
-                Nonreg,
-                1,
-                "cannot delete non-empty directory: {}",
-                transfer_name(destination, relative, directory)
-                    .display()
-                    .to_string()
-                    .replace('\\', "/")
-            );
+        for directory in outcome.not_empty.iter().filter(|d| !kept.contains(d)) {
+            report_non_empty_dir(&transfer_name(destination, relative, directory));
         }
     }
 
@@ -669,6 +661,37 @@ fn transfer_name(destination: &Path, relative: Option<&Path>, path: &Path) -> Pa
     let name = path.strip_prefix(destination).unwrap_or(path);
     relative.map_or_else(|| name.to_path_buf(), |base| base.join(name))
 }
+/// Reports a doomed directory the delete pass could not list and raises the
+/// general I/O error that stops every later deletion unless
+/// `--ignore-errors` is given. Returns `false` for a directory that vanished,
+/// which upstream passes over silently.
+///
+/// upstream: flist.c:2376-2385 send_directory() - `io_error |=
+/// IOERR_GENERAL; rsyserr(FERROR_XFER, errno, "opendir %s failed", ...)`
+/// unless errno is ENOENT; generator.c:339-346 delete_in_dir() then skips.
+fn report_unlistable_dir(context: &mut CopyContext, path: &Path, error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::NotFound {
+        return false;
+    }
+    report_generator_failure(context, &format!("opendir {} failed", full_fname(path)), error);
+    context.record_delete_listing_error();
+    true
+}
+
+/// Prints upstream's notice for a directory that keeps some of its contents.
+///
+/// upstream: delete.c:178-180 / delete.c:260-262 - FINFO with the
+/// transfer-relative name, shown at the default verbosity; NONREG is oc's info
+/// category present at verbose level 0.
+fn report_non_empty_dir(name: &Path) {
+    info_log!(
+        Nonreg,
+        1,
+        "cannot delete non-empty directory: {}",
+        name.display().to_string().replace('\\', "/")
+    );
+}
+
 /// Prints upstream's diagnostic for an entry the delete pass could not remove.
 ///
 /// upstream: delete.c:264-266 - `rsyserr(FERROR_XFER, errno, "delete_file:
@@ -713,14 +736,9 @@ fn remove_children_capped(
                 children.push((child.file_name(), is_dir));
             }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(LocalCopyError::io(
-                "read extraneous directory",
-                path.to_path_buf(),
-                error,
-            ));
-        }
+        // An unlisted directory keeps its contents, so it and its parents
+        // stay as non-empty directories.
+        Err(error) => return Ok(report_unlistable_dir(context, path, &error).then_some(false)),
     }
     // upstream: delete.c:105 - push_local_filters() loads this directory's
     // own merge files before its children are judged; the guard pops them.
@@ -1153,7 +1171,8 @@ fn apply_delete_side_effects(
     destination: &Path,
     relative: Option<&Path>,
     plan: &DeletePlan,
-) -> Result<(), LocalCopyError> {
+) -> Result<Vec<PathBuf>, LocalCopyError> {
+    let mut kept = Vec::new();
     for entry in &plan.extras {
         let name_path = PathBuf::from(entry.name.as_os_str());
         let path = destination.join(&name_path);
@@ -1180,7 +1199,11 @@ fn apply_delete_side_effects(
             // per-entry Path::join allocations inside the recursion.
             let mut subtree_path = path.clone();
             let mut subtree_relative = entry_relative.clone();
-            record_directory_subtree(context, &mut subtree_path, &mut subtree_relative)?;
+            if !record_directory_subtree(context, &mut subtree_path, &mut subtree_relative)? {
+                report_non_empty_dir(&entry_relative);
+                kept.push(path);
+                continue;
+            }
         }
 
         // upstream: delete.c:228 - back up an extraneous file before deletion
@@ -1216,7 +1239,7 @@ fn apply_delete_side_effects(
         );
         context.register_progress();
     }
-    Ok(())
+    Ok(kept)
 }
 
 /// Recurses through `dir_path`'s contents, emitting per-leaf records and
@@ -1226,21 +1249,18 @@ fn apply_delete_side_effects(
 ///
 /// Uses `PathBuf::push`/`pop` on reusable buffers to avoid per-entry
 /// allocations from `Path::join` in the recursive traversal.
+///
+/// Returns `false` when a directory in the subtree could not be listed. Such
+/// a directory and its ancestors keep their unlisted contents, so they are
+/// reported as non-empty instead of deleted (upstream: delete.c:178-180).
 pub(crate) fn record_directory_subtree(
     context: &mut CopyContext,
     path_buf: &mut PathBuf,
     relative_buf: &mut PathBuf,
-) -> Result<(), LocalCopyError> {
+) -> Result<bool, LocalCopyError> {
     let read_dir = match fs::read_dir(path_buf.as_path()) {
         Ok(iter) => iter,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(LocalCopyError::io(
-                "read extraneous directory",
-                path_buf.clone(),
-                error,
-            ));
-        }
+        Err(error) => return Ok(!report_unlistable_dir(context, path_buf, &error)),
     };
     // Collect the children with their type, then order them the way upstream
     // `delete_in_dir` walks a directory (reverse of `get_dirlist`'s sorted
@@ -1265,30 +1285,33 @@ pub(crate) fn record_directory_subtree(
     });
     children.reverse();
 
+    let mut listed = true;
     for (name, file_type) in children {
         path_buf.push(&name);
         relative_buf.push(&name);
         let is_dir = file_type.is_dir();
-        if is_dir {
-            record_directory_subtree(context, path_buf, relative_buf)?;
+        if is_dir && !record_directory_subtree(context, path_buf, relative_buf)? {
+            report_non_empty_dir(relative_buf);
+            listed = false;
+        } else {
+            context.summary_mut().record_deletion(file_type);
+            context.record(
+                LocalCopyRecord::new(
+                    relative_buf.clone(),
+                    LocalCopyAction::EntryDeleted,
+                    0,
+                    None,
+                    Duration::default(),
+                    None,
+                )
+                .with_directory(is_dir),
+            );
+            context.register_progress();
         }
-        context.summary_mut().record_deletion(file_type);
-        context.record(
-            LocalCopyRecord::new(
-                relative_buf.clone(),
-                LocalCopyAction::EntryDeleted,
-                0,
-                None,
-                Duration::default(),
-                None,
-            )
-            .with_directory(is_dir),
-        );
-        context.register_progress();
         relative_buf.pop();
         path_buf.pop();
     }
-    Ok(())
+    Ok(listed)
 }
 
 /// Removes the source entry after a successful copy when `--remove-source-files`

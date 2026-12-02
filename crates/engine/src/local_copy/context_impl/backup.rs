@@ -543,7 +543,8 @@ impl<'a> CopyContext<'a> {
                 .map(PathBuf::from)
                 .unwrap_or_default()
         });
-        record_directory_subtree(self, &mut subtree_path, &mut subtree_relative)
+        record_directory_subtree(self, &mut subtree_path, &mut subtree_relative)?;
+        Ok(())
     }
 }
 
