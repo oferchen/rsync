@@ -54,8 +54,8 @@ interop_log_dir="${workspace_root}/target/interop/logs"
 # releases is redundant once 3.4.4 is green. 3.0.9 (proto 30) and 3.1.3
 # (proto 31, xattrs/ACL wire baseline) remain as protocol-level anchors.
 #
-# 3.5.0 is the current upstream release and runs the full scenario matrix. It
-# does NOT replace 3.4.4: this list is a set of peers we must interoperate
+# The 3.5.x releases run the full scenario matrix; 3.5.2 is the reference
+# release (Cargo.toml upstream_version, protocol 33). They do NOT replace 3.4.4: this list is a set of peers we must interoperate
 # with, not a single "supported version", so an operator still running 3.4.4
 # stays covered. The 3.4.x collapse above was sound because those releases
 # share a wire protocol AND a behaviour baseline; 3.5.0 shares the protocol

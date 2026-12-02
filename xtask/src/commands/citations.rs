@@ -101,8 +101,8 @@
 //! The required `nextest` cell does not fetch the upstream tarball, so a gate
 //! that reads `target/interop/upstream-src/` there would skip - and a gate that
 //! skips in the one place it must run is not a gate. `tools/ci/
-//! upstream-3.5.1-lines.tsv` carries one line count per upstream file. rsync
-//! 3.5.1 is a released tarball and is immutable, so the manifest cannot drift
+//! upstream-3.5.2-lines.tsv` carries one line count per upstream file. rsync
+//! 3.5.2 is a released tarball and is immutable, so the manifest cannot drift
 //! from it; `tests::manifest_matches_the_pinned_source` re-derives it wherever
 //! the source is present.
 //!
@@ -191,9 +191,9 @@ const CITED_EXTENSIONS: [&str; 4] = ["c", "h", "py", "sh"];
 
 /// Header written above the generated counts, explaining why the file exists.
 const MANIFEST_HEADER: &str = "\
-# Line counts for every .c/.h/.py/.sh in rsync 3.5.1, the pinned upstream source.
+# Line counts for every .c/.h/.py/.sh in rsync 3.5.2, the pinned upstream source.
 # Lets the citation gate run where the source tree is absent (the required
-# nextest cell does not fetch it). rsync 3.5.1 is a released tarball and is
+# nextest cell does not fetch it). rsync 3.5.2 is a released tarball and is
 # immutable, so this cannot drift; it is regenerated only when the pin moves.
 # The key set is also the gate's answer to \"does this upstream file exist\", so
 # a name missing here is a citation defect, not a manifest gap.

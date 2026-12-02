@@ -14,7 +14,7 @@ pub(crate) use packaging::validate_packaging_assets;
 
 /// Validates that workspace branding matches the pinned release invariants:
 /// the upstream version compiled into the `branding` crate, protocol 33
-/// (rsync 3.5.1 rsync.h:114 `PROTOCOL_VERSION`), brand-derived binary
+/// (rsync 3.5.2 rsync.h:115 `PROTOCOL_VERSION`), brand-derived binary
 /// and daemon file names, and absolute config/secrets paths within the
 /// configured daemon directory.
 pub(crate) fn validate_branding(branding: &WorkspaceBranding) -> TaskResult<()> {

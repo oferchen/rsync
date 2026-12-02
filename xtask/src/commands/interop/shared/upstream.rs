@@ -3,8 +3,10 @@
 use crate::error::{TaskError, TaskResult};
 use std::path::{Path, PathBuf};
 
-/// Supported upstream rsync versions for interop testing.
-pub const UPSTREAM_VERSIONS: &[&str] = &["3.0.9", "3.1.3", "3.4.4", "3.5.0", "3.5.1"];
+/// Supported upstream rsync versions for interop testing, oldest first. The
+/// last entry is the reference release (the workspace's `upstream_version`),
+/// which commands use when no version is named.
+pub const UPSTREAM_VERSIONS: &[&str] = &["3.0.9", "3.1.3", "3.4.4", "3.5.0", "3.5.1", "3.5.2"];
 
 /// Root under which `tools/ci/run_interop.sh` installs the pinned upstream
 /// builds, one `<version>/bin/rsync` per entry. This is the single place any
@@ -104,5 +106,43 @@ impl UpstreamBinary {
     /// Get path to the binary.
     pub fn binary_path(&self) -> &Path {
         &self.path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Commands run against the last entry when no version is named, so it must
+    /// be the release oc-rsync targets; a stale list silently tests an older peer.
+    #[test]
+    fn newest_interop_version_is_the_reference_release() {
+        assert_eq!(
+            UPSTREAM_VERSIONS.last().copied(),
+            Some(branding::workspace::UPSTREAM_VERSION)
+        );
+    }
+
+    /// Every version listed here is looked up under the install tree that
+    /// `tools/ci/run_interop.sh` builds; one it never builds can never be found.
+    #[test]
+    fn every_interop_version_is_built_by_run_interop() {
+        let workspace = crate::workspace::workspace_root().unwrap();
+        let script = std::fs::read_to_string(workspace.join("tools/ci/run_interop.sh")).unwrap();
+        let line = script
+            .lines()
+            .find(|line| line.starts_with("versions=("))
+            .expect("run_interop.sh declares versions=(...)");
+        let built: Vec<&str> = line
+            .trim_start_matches("versions=(")
+            .trim_end_matches(')')
+            .split_whitespace()
+            .collect();
+        for version in UPSTREAM_VERSIONS {
+            assert!(
+                built.contains(version),
+                "run_interop.sh does not build {version}: {line}"
+            );
+        }
     }
 }
