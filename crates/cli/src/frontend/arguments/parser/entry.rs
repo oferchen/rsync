@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use compress::algorithm::CompressionAlgorithm;
 
 use crate::frontend::ProgramName;
-use crate::frontend::arguments::popt_error::{parse_popt_port, popt_error, popt_numbers};
+use crate::frontend::arguments::popt_error::{
+    option_error, parse_popt_port, popt_error, popt_numbers,
+};
 use crate::frontend::arguments::short_options::{
     expand_short_options, hoist_options_before_operands,
 };
@@ -96,19 +98,17 @@ fn check_basis_dirs(matches: &clap::ArgMatches, program: &str) -> Result<(), cla
     };
     for (count, &(_, wanted)) in seen.iter().enumerate() {
         if wanted != first {
-            return Err(clap::Error::raw(
+            return Err(option_error(
+                program,
                 clap::error::ErrorKind::ArgumentConflict,
-                format!(
-                    "{program}: ERROR: the {wanted} option conflicts with the {first} option\n"
-                ),
+                format_args!("ERROR: the {wanted} option conflicts with the {first} option"),
             ));
         }
         if count >= MAX_BASIS_DIRS {
-            return Err(clap::Error::raw(
+            return Err(option_error(
+                program,
                 clap::error::ErrorKind::TooManyValues,
-                format!(
-                    "{program}: ERROR: at most {MAX_BASIS_DIRS} {first} args may be specified\n"
-                ),
+                format_args!("ERROR: at most {MAX_BASIS_DIRS} {first} args may be specified"),
             ));
         }
     }
@@ -317,13 +317,17 @@ fn check_daemon_option_argv(args: &[OsString], program_name: &str) -> Result<(),
 /// non-UTF-8 value is judged by what the user actually passed. An empty value
 /// has no first byte and is rejected, matching upstream, where `*arg` reads
 /// the NUL terminator.
-fn check_remote_option_dashes(remote_options: &[OsString]) -> Result<(), clap::Error> {
+fn check_remote_option_dashes(
+    remote_options: &[OsString],
+    program: &str,
+) -> Result<(), clap::Error> {
     for option in remote_options {
         if option.as_encoded_bytes().first() != Some(&b'-') {
-            return Err(clap::Error::raw(
+            return Err(option_error(
+                program,
                 clap::error::ErrorKind::ValueValidation,
-                format!(
-                    "Remote option must start with a dash: {}\n",
+                format_args!(
+                    "Remote option must start with a dash: {}",
                     option.to_string_lossy()
                 ),
             ));
@@ -585,9 +589,10 @@ fn parsed_args_from_matches(
         Some(value) => {
             let text = value.to_string_lossy();
             Some(parse_popt_port(&text).map_err(|reason| {
-                clap::Error::raw(
+                option_error(
+                    program_name.as_str(),
                     clap::error::ErrorKind::ValueValidation,
-                    format!("{}: --port={text}: {reason}\n", program_name.as_str()),
+                    format_args!("--port={text}: {reason}"),
                 )
             })?)
         }
@@ -642,7 +647,7 @@ fn parsed_args_from_matches(
         .remove_many::<OsString>("remote-option")
         .map(Iterator::collect)
         .unwrap_or_default();
-    check_remote_option_dashes(&remote_options)?;
+    check_remote_option_dashes(&remote_options, program_name.as_str())?;
     let protect_args = if matches.get_flag("no-protect-args") {
         Some(false)
     } else if matches.get_flag("protect-args") {
@@ -793,9 +798,10 @@ fn parsed_args_from_matches(
     .count();
 
     if delete_mode_conflicts > 1 {
-        return Err(clap::Error::raw(
+        return Err(option_error(
+            program_name.as_str(),
             clap::error::ErrorKind::ArgumentConflict,
-            "You may not combine multiple --delete-WHEN options.\n",
+            "You may not combine multiple --delete-WHEN options.",
         ));
     }
 
@@ -1024,10 +1030,11 @@ fn parsed_args_from_matches(
             .to_str()
             .is_some_and(|text| StderrMode::from_str(text).is_some());
         if !valid {
-            return Err(clap::Error::raw(
+            return Err(option_error(
+                program_name.as_str(),
                 clap::error::ErrorKind::ValueValidation,
-                format!(
-                    "--stderr mode \"{}\" is not one of errors, all, or client\n",
+                format_args!(
+                    "--stderr mode \"{}\" is not one of errors, all, or client",
                     value.to_string_lossy()
                 ),
             ));
@@ -1159,9 +1166,10 @@ fn parsed_args_from_matches(
             match spec {
                 Some(val) => {
                     if opts.parse_into(&val).is_err() {
-                        return Err(clap::Error::raw(
+                        return Err(option_error(
+                            program_name.as_str(),
                             clap::error::ErrorKind::InvalidValue,
-                            format!("Invalid argument passed to --nice ({val})"),
+                            format_args!("Invalid argument passed to --nice ({val})"),
                         ));
                     }
                 }
@@ -1471,9 +1479,10 @@ fn parsed_args_from_matches(
     // upstream: options.c:2291-2302 - `--fake-super` (am_root < 0) conflicts with
     // `-XX` (preserve_xattrs > 1); `-X`/`-XX` map to xattr levels 1/2 here.
     if fake_super == Some(true) && xattrs == Some(2) {
-        return Err(clap::Error::raw(
+        return Err(option_error(
+            program_name.as_str(),
             clap::error::ErrorKind::ArgumentConflict,
-            "--fake-super conflicts with -XX\n",
+            "--fake-super conflicts with -XX",
         ));
     }
 
@@ -1505,9 +1514,10 @@ fn parsed_args_from_matches(
 
     // upstream: options.c:2304-2308 - either write form with `--read-batch`.
     if read_batch.is_some() && (write_batch.is_some() || only_write_batch.is_some()) {
-        return Err(clap::Error::raw(
+        return Err(option_error(
+            program_name.as_str(),
             clap::error::ErrorKind::ArgumentConflict,
-            "--write-batch and --read-batch can not be used together\n",
+            "--write-batch and --read-batch can not be used together",
         ));
     }
 
@@ -1515,16 +1525,18 @@ fn parsed_args_from_matches(
     // `--files-from` or `--remove-source-files`/`--remove-sent-files`.
     if read_batch.is_some() {
         if !files_from.is_empty() {
-            return Err(clap::Error::raw(
+            return Err(option_error(
+                program_name.as_str(),
                 clap::error::ErrorKind::ArgumentConflict,
-                "--read-batch cannot be used with --files-from\n",
+                "--read-batch cannot be used with --files-from",
             ));
         }
         if remove_source_files {
             let which = if remove_sent_files { "sent" } else { "source" };
-            return Err(clap::Error::raw(
+            return Err(option_error(
+                program_name.as_str(),
                 clap::error::ErrorKind::ArgumentConflict,
-                format!("--read-batch cannot be used with --remove-{which}-files\n"),
+                format_args!("--read-batch cannot be used with --remove-{which}-files"),
             ));
         }
     }
@@ -1540,9 +1552,10 @@ fn parsed_args_from_matches(
         .or(read_batch.as_ref())
         && name.len() > MAX_BATCH_NAME_LEN
     {
-        return Err(clap::Error::raw(
+        return Err(option_error(
+            program_name.as_str(),
             clap::error::ErrorKind::ValueValidation,
-            format!("the batch-file name must be {MAX_BATCH_NAME_LEN} characters or less.\n"),
+            format_args!("the batch-file name must be {MAX_BATCH_NAME_LEN} characters or less."),
         ));
     }
 
@@ -1560,10 +1573,11 @@ fn parsed_args_from_matches(
     if let Some(suffix) = backup_suffix.as_ref()
         && suffix.to_string_lossy().contains('/')
     {
-        return Err(clap::Error::raw(
+        return Err(option_error(
+            program_name.as_str(),
             clap::error::ErrorKind::ValueValidation,
-            format!(
-                "--suffix cannot contain slashes: {}\n",
+            format_args!(
+                "--suffix cannot contain slashes: {}",
                 suffix.to_string_lossy()
             ),
         ));
@@ -1577,9 +1591,10 @@ fn parsed_args_from_matches(
             .as_ref()
             .map_or(backup_dir_given, |suffix| suffix.is_empty())
     {
-        return Err(clap::Error::raw(
+        return Err(option_error(
+            program_name.as_str(),
             clap::error::ErrorKind::ValueValidation,
-            format!("{}\n", empty_backup_suffix_error(backup_dir_given)),
+            empty_backup_suffix_error(backup_dir_given),
         ));
     }
 
@@ -1598,9 +1613,10 @@ fn parsed_args_from_matches(
             }
         };
         if !xfer_dirs {
-            return Err(clap::Error::raw(
+            return Err(option_error(
+                program_name.as_str(),
                 clap::error::ErrorKind::MissingRequiredArgument,
-                "--delete does not work without --recursive (-r) or --dirs (-d).\n",
+                "--delete does not work without --recursive (-r) or --dirs (-d).",
             ));
         }
     }
