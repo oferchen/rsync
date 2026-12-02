@@ -129,12 +129,29 @@ pub(crate) fn popt_numbers(
 ) -> Result<Vec<OsString>, clap::Error> {
     let walk = popt_walk(command, argv);
     match walk.refusal {
-        Some((token, text)) if text == BAD_NUMBER || text == OVERFLOW => Err(clap::Error::raw(
+        Some((token, text)) if text == BAD_NUMBER || text == OVERFLOW => Err(option_error(
+            program,
             ErrorKind::ValueValidation,
-            format!("{program}: {token}: {text}\n"),
+            format_args!("{token}: {text}"),
         )),
         _ => Ok(walk.argv),
     }
+}
+
+/// Builds the failure upstream's option_error() prints for an `err_buf`
+/// cause: the program name, then the cause on its own line.
+///
+/// Every refusal `parse_arguments()` writes into `err_buf` reaches the user
+/// through this one line, so a cause built here never needs its own prefix.
+///
+/// upstream: options.c:933 option_error() - `RSYNC_NAME ": %s"`,
+/// called from main.c:1916 before exit_cleanup(RERR_SYNTAX)
+pub(crate) fn option_error(
+    program: &str,
+    kind: ErrorKind,
+    cause: impl std::fmt::Display,
+) -> clap::Error {
+    clap::Error::raw(kind, format!("{program}: {cause}\n"))
 }
 
 /// Replaces a `clap` failure with popt's line for the same `argv`, when popt
@@ -162,7 +179,7 @@ pub(crate) fn popt_error(
     };
     match popt_walk(command, argv).refusal {
         Some((token, text)) if text == expected => {
-            clap::Error::raw(error.kind(), format!("{program}: {token}: {text}\n"))
+            option_error(program, error.kind(), format_args!("{token}: {text}"))
         }
         _ => error,
     }

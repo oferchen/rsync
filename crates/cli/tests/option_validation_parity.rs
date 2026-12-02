@@ -103,13 +103,15 @@ fn delete_with_list_only_is_permitted_without_recursive() {
 }
 
 // upstream: options.c:2411-2415 - without `-r`/`-d` (and no files-from/list-only
-// to resolve xfer_dirs), `--delete` is rejected.
+// to resolve xfer_dirs), `--delete` is rejected. option_error() (options.c:933)
+// prints the cause after the program name, so the prefix is part of the line.
 #[test]
 fn delete_without_dirs_is_rejected() {
     let err = parse_args(["oc-rsync", "--delete", "src", "dest"]).unwrap_err();
     assert!(
-        err.to_string()
-            .contains("--delete does not work without --recursive (-r) or --dirs (-d)."),
+        err.to_string().contains(
+            "oc-rsync: --delete does not work without --recursive (-r) or --dirs (-d).\n"
+        ),
         "wrong wording: {err}"
     );
 }
@@ -188,13 +190,14 @@ fn write_batch_name_length_cap_matches_upstream() {
     );
 }
 
-// upstream: options.c:2505-2510 - a `--suffix` containing a slash is rejected.
+// upstream: options.c:2505-2510 - a `--suffix` containing a slash is rejected,
+// printed through option_error() with the program-name prefix.
 #[test]
 fn suffix_with_slash_is_rejected() {
     let err = parse_args(["oc-rsync", "--suffix=a/b", "src", "dest"]).unwrap_err();
     assert!(
         err.to_string()
-            .contains("--suffix cannot contain slashes: a/b"),
+            .contains("oc-rsync: --suffix cannot contain slashes: a/b\n"),
         "wrong wording: {err}"
     );
 }
