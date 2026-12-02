@@ -667,6 +667,8 @@ jobs:
             .github/RELEASE_TEMPLATE.md
             tools/ci/release_kind.py
             tools/ci/release_assets.txt
+            tools/ci/release_notes.py
+            tools/ci/release_tag_runs.py
             tools/ci/verify_release_assets.py
           sparse-checkout-cone-mode: false
 
@@ -716,6 +718,29 @@ jobs:
         run: >-
           python3 tools/ci/verify_release_assets.py build
           --version "${{ needs.validate-version.outputs.version }}" --dir dist
+
+      - name: Keep the benchmark sections already in the notes
+        if: needs.validate-version.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Publishing replaces the whole body. On a re-run or a moved tag,
+          # Benchmark and Criterion Benchmarks have already appended their
+          # sections (v0.6.4 lost its benchmark section this way): keep them.
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq .body \
+              > release_body_current.md 2> gh_error.txt; then
+            python3 tools/ci/release_notes.py carry --template release_body.md \
+              --body-file release_body_current.md > release_body_carried.md
+            mv release_body_carried.md release_body.md
+          elif grep -q 'HTTP 404' gh_error.txt; then
+            echo "No release ${TAG} yet; publishing the rendered template."
+          else
+            cat gh_error.txt >&2
+            exit 1
+          fi
 
       - name: Upload to GitHub Release
         if: needs.validate-version.outputs.publish == 'true'

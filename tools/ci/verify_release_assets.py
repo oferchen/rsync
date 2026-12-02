@@ -19,13 +19,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_kind import ReleaseKindError, parse_tag  # noqa: E402
+from release_notes import BENCHMARK_SECTIONS  # noqa: E402
 
 MANIFEST = Path(__file__).with_name("release_assets.txt")
 BUILD = "build"
 POST_TAG = "post-tag"
 PUBLISHED_SUFFIXES = (".tar.gz", ".deb", ".rpm", ".apk", ".zip")
-# Headings benchmark.yml and benchmark-release.yml append to the release notes.
-BENCHMARK_SECTIONS = ("## Benchmark Results", "## Criterion Microbenchmarks")
 
 
 def expected_assets(version: str, sections: tuple[str, ...], manifest: Path = MANIFEST) -> set[str]:
