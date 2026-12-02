@@ -603,6 +603,29 @@ fn copy_directory_recursive_inner(
         Ok(())
     };
 
+    let apply_metadata = |context: &mut CopyContext| {
+        apply_final_directory_metadata(
+            context,
+            &DirectoryFinalize {
+                source,
+                destination,
+                metadata,
+                relative,
+                pre_transfer_meta: dir_pre_transfer,
+            },
+            &dir_attrs,
+            #[cfg(any(
+                all(unix, any(feature = "acl", feature = "xattr")),
+                all(windows, feature = "acl")
+            ))]
+            mode,
+            #[cfg(all(unix, feature = "xattr"))]
+            preserve_xattrs,
+            #[cfg(all(any(unix, windows), feature = "acl"))]
+            preserve_acls,
+        )
+    };
+
     // upstream: flist.c:3003 - global recursion off AND not a trailing-slash
     // / DOTDIR source: emit the directory entry only and stop. Trailing-slash
     // sources (`force_walk_one_level`) fall through to walk one level so
@@ -614,26 +637,7 @@ fn copy_directory_recursive_inner(
         }
         record_directory_completion(context, creation_record_pending, None);
         if !context.mode().is_dry_run() {
-            apply_final_directory_metadata(
-                context,
-                &DirectoryFinalize {
-                    source,
-                    destination,
-                    metadata,
-                    relative,
-                    pre_transfer_meta: dir_pre_transfer,
-                },
-                &dir_attrs,
-                #[cfg(any(
-                    all(unix, any(feature = "acl", feature = "xattr")),
-                    all(windows, feature = "acl")
-                ))]
-                mode,
-                #[cfg(all(unix, feature = "xattr"))]
-                preserve_xattrs,
-                #[cfg(all(any(unix, windows), feature = "acl"))]
-                preserve_acls,
-            )?;
+            apply_metadata(context)?;
         }
         // A failed enumeration still has to reach the caller as an I/O error
         // even on this early return, or the run would report success.
@@ -664,6 +668,19 @@ fn copy_directory_recursive_inner(
             enforce_transfer_root_self_lock(context, destination, metadata, dir_pre_transfer)?
     {
         return Err(error);
+    }
+
+    // upstream: generator.c:1932 - recv_generator() runs set_file_attrs() on
+    // the directory before any of its contents, so its refused-attribute lines
+    // print first; touch_up_dirs() later re-sets the mtime its contents bumped,
+    // silently (generator.c:2644-2652). Under -m upstream's sender drops empty
+    // directories, so a pruned frame keeps the apply for after its contents.
+    // A self-locking transfer root has already returned above, with the root
+    // left at its strict mode exactly as upstream leaves it.
+    let metadata_applied_early =
+        !prune_enabled && !list_only && !context.mode().is_dry_run() && directory_ready.get();
+    if metadata_applied_early {
+        apply_metadata(context)?;
     }
 
     // upstream: generator.c:1932-1949 - the strict dest_mode() chmod
@@ -801,27 +818,8 @@ fn copy_directory_recursive_inner(
 
     record_directory_completion(context, creation_record_pending, None);
 
-    if !context.mode().is_dry_run() {
-        apply_final_directory_metadata(
-            context,
-            &DirectoryFinalize {
-                source,
-                destination,
-                metadata,
-                relative,
-                pre_transfer_meta: dir_pre_transfer,
-            },
-            &dir_attrs,
-            #[cfg(any(
-                all(unix, any(feature = "acl", feature = "xattr")),
-                all(windows, feature = "acl")
-            ))]
-            mode,
-            #[cfg(all(unix, feature = "xattr"))]
-            preserve_xattrs,
-            #[cfg(all(any(unix, windows), feature = "acl"))]
-            preserve_acls,
-        )?;
+    if !metadata_applied_early && !context.mode().is_dry_run() {
+        apply_metadata(context)?;
     }
 
     // If there were I/O errors during entry processing, propagate the first
