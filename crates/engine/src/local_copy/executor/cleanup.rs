@@ -159,6 +159,18 @@ pub(crate) fn delete_extraneous_entries<S: AsRef<OsStr>>(
     relative: Option<&Path>,
     source_entries: &[S],
 ) -> Result<(), LocalCopyError> {
+    // upstream: generator.c:339-346 delete_in_dir() holds the one I/O-error
+    // gate and tests it for every directory, so a listing failure in one sweep
+    // stops each later one. The --delete-after pass also counts send-time
+    // errors (do_delete_pass() runs once io_error holds MSG_IO_ERROR).
+    let blocked = if context.delete_timing() == Some(crate::local_copy::DeleteTiming::After) {
+        context.after_pass_blocked_by_io_error()
+    } else {
+        context.delete_pass_blocked_by_io_error()
+    };
+    if blocked {
+        return Ok(());
+    }
     // The `parallel-delete-consumer` feature opts into the parallel consumer.
     // `RealDeleteFs` is passed by value so the parallel consumer's
     // `Sync + Send + 'static` bound is satisfied; the sequential path is
@@ -988,13 +1000,9 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
 
     let read_dir = match fs::read_dir(destination) {
         Ok(iter) => iter,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            return Err(LocalCopyError::io(
-                "read destination directory",
-                destination.to_path_buf(),
-                error,
-            ));
+            report_unlistable_dir(context, destination, &error);
+            return Ok(None);
         }
     };
 
