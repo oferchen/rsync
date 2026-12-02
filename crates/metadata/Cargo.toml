@@ -37,9 +37,6 @@ xattr = { workspace = true, optional = true }
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))'.dependencies]
 exacl = { workspace = true, optional = true }
 
-[target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "tvos", target_os = "watchos"))'.dependencies]
-apple-fs = { path = "../apple-fs" }
-
 # Windows ACL support via Win32 GetSecurityInfo/SetSecurityInfo.
 # Mirrors upstream rsync acls.c semantics over NTFS DACLs.
 # Win32_System_Threading is required for OpenProcessToken/GetCurrentProcess

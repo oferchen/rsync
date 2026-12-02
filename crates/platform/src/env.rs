@@ -24,12 +24,12 @@ pub struct EnvGuard {
 impl EnvGuard {
     /// Sets `key` to `value` for the duration of the guard.
     #[allow(unsafe_code)]
-    pub fn set(key: &'static str, value: &OsStr) -> Self {
+    pub fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
         let key_os = OsString::from(key);
         let previous = env::var_os(&key_os);
         // SAFETY: Caller must ensure no concurrent environment mutations.
         unsafe {
-            env::set_var(&key_os, value);
+            env::set_var(&key_os, value.as_ref());
         }
         Self {
             key: key_os,

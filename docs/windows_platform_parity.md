@@ -171,10 +171,10 @@ Features with no-op stubs that compile and run but do not perform the Unix opera
 - Unix: Tracks inode/dev pairs for hard link detection and creation.
 - Non-Unix: `HardLinkTracker` is a no-op struct. `existing_target()` returns `None`. `record()` does nothing.
 
-### Device Nodes and FIFOs (`crates/metadata/src/special.rs`, `crates/apple-fs/src/lib.rs`)
+### Device Nodes and FIFOs (`crates/metadata/src/special.rs`, `crates/fast_io/src/path_node.rs`)
 
-- Unix: `mkfifo` and `mknod` via `nix` crate.
-- Non-Unix: `create_fifo_inner` and `create_device_node_inner` return `Ok(())` (silently skip). `apple_fs::mkfifo` and `apple_fs::mknod` return `Err(Unsupported)`.
+- Unix: `mkfifo` and `mknod` via `nix` crate (`fast_io::mkfifo` / `fast_io::mknod` on Apple targets).
+- Non-Unix: `create_fifo_inner` and `create_device_node_inner` return `Ok(())` (silently skip).
 
 ### Symlink Safety (`crates/transfer/src/symlink_safety.rs`, `crates/flist/src/symlink_safety.rs`)
 

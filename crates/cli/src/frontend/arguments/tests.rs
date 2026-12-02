@@ -3792,47 +3792,13 @@ mod parsed_args_traits {
 /// (options.c:1491-1492) and `--max-alloc` (options.c:2067-2071) from the
 /// environment so a caller can configure them without repeating the flag.
 #[cfg(test)]
-#[allow(unsafe_code)]
 mod env_option_defaults {
     use super::*;
     use std::sync::Mutex;
 
     static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
-    struct EnvGuard {
-        key: &'static str,
-        previous: Option<OsString>,
-    }
-
-    impl EnvGuard {
-        fn set(key: &'static str, value: &str) -> Self {
-            let previous = std::env::var_os(key);
-            // SAFETY: the test holds ENV_MUTEX, serialising every mutation.
-            unsafe {
-                std::env::set_var(key, value);
-            }
-            Self { key, previous }
-        }
-
-        fn remove(key: &'static str) -> Self {
-            let previous = std::env::var_os(key);
-            // SAFETY: see `set` above.
-            unsafe {
-                std::env::remove_var(key);
-            }
-            Self { key, previous }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            match self.previous.take() {
-                // SAFETY: still holding ENV_MUTEX at scope exit.
-                Some(value) => unsafe { std::env::set_var(self.key, value) },
-                None => unsafe { std::env::remove_var(self.key) },
-            }
-        }
-    }
+    use platform::env::EnvGuard;
 
     // upstream: options.c:1509-1510 - RSYNC_ICONV supplies the default --iconv
     // value when the option is absent; the transfer must honour it exactly as

@@ -184,7 +184,7 @@ fn assert_destination_untouched(root: &Path) {
 fn rsh_push_lists_through_the_oc_server() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);
     // The server renders the times, so its zone must match the oracle's.
-    let _tz = EnvGuard::set("TZ", "UTC".as_ref());
+    let _tz = EnvGuard::set("TZ", "UTC");
     for (flags, expected) in [("-rl", LISTING_RL), ("-r", LISTING_R)] {
         let tmp = create_tempdir();
         fixture(tmp.path());
@@ -218,7 +218,7 @@ fn rsh_push_lists_through_the_oc_server() {
 #[test]
 fn rsh_pull_control_lists_on_the_oc_client() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);
-    let _tz = EnvGuard::set("TZ", "UTC".as_ref());
+    let _tz = EnvGuard::set("TZ", "UTC");
     let tmp = create_tempdir();
     fixture(tmp.path());
     let oc = oc_rsync_bin();
@@ -269,7 +269,7 @@ fn daemon_args(root: &Path, daemon: &InetdServer) -> Vec<String> {
 fn daemon_push_lists_through_the_oc_daemon() {
     require_binaries!("oc-rsync");
     // The daemon inherits the zone and renders the times.
-    let _tz = EnvGuard::set("TZ", "UTC".as_ref());
+    let _tz = EnvGuard::set("TZ", "UTC");
     let tmp = create_tempdir();
     fixture(tmp.path());
     let oc = oc_rsync_bin();
