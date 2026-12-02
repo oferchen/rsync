@@ -24,14 +24,32 @@ description: >-
 inputs:
   only-version:
     description: >-
-      Build just this release (`run_interop.sh build-only --only-version=`).
-      Empty = every release the harness builds.
+      Space-separated releases to build (each becomes a
+      `run_interop.sh build-only --only-version=`). Empty = every release the
+      harness builds.
     required: false
     default: ''
+  xxhash:
+    description: >-
+      'true' keeps upstream's default xxhash support (`--with-xxhash`), for
+      benchmarks. The interop matrix builds without it.
+    required: false
+    default: 'false'
 
 runs:
   using: composite
   steps:
+    - name: Name the build set
+      id: set
+      shell: bash
+      env:
+        ONLY_VERSION: ${{ inputs.only-version }}
+      run: |
+        set -euo pipefail
+        read -r -a selected <<<"$ONLY_VERSION"
+        name=$(IFS=_; printf '%s' "${selected[*]:-}")
+        printf 'name=%s\n' "${name:-all}" >>"$GITHUB_OUTPUT"
+
     - name: Cache upstream rsync build
       id: cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -39,7 +57,7 @@ runs:
         path: |
           target/interop/upstream-src
           target/interop/upstream-install
-        key: upstream-rsync-build-${{ inputs.only-version || 'all' }}-${{ runner.os }}-${{ hashFiles('tools/ci/upstream-tarballs.sha256', 'tools/ci/run_interop.sh') }}
+        key: upstream-rsync-build-${{ steps.set.outputs.name }}-xxhash-${{ inputs.xxhash }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ci/upstream-tarballs.sha256', 'tools/ci/run_interop.sh') }}
 
     - name: Restore upstream rsync tarballs
       if: steps.cache.outputs.cache-hit != 'true'
@@ -50,4 +68,14 @@ runs:
       shell: bash
       env:
         ONLY_VERSION: ${{ inputs.only-version }}
-      run: bash tools/ci/run_interop.sh build-only ${ONLY_VERSION:+--only-version="$ONLY_VERSION"}
+        XXHASH: ${{ inputs.xxhash }}
+      run: |
+        set -euo pipefail
+        args=(build-only)
+        for version in $ONLY_VERSION; do
+          args+=("--only-version=$version")
+        done
+        if [[ "$XXHASH" == "true" ]]; then
+          args+=(--with-xxhash)
+        fi
+        bash tools/ci/run_interop.sh "${args[@]}"

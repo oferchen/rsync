@@ -1,12 +1,13 @@
 """Guards that keep common CI operations in one place.
 
 Copied CI steps drift apart: each copy gets its own fixes, and some miss them.
-Two cases are checked here:
+Three cases are checked here:
 
 - Building upstream rsync went through eight hand-copied cache, fetch and build
   sequences. Four of their cache keys ignored the tarball pins, so a re-pinned
-  release kept using the old build. The build-upstream-rsync action is now the
-  only place that caches the harness's upstream install.
+  release kept using the old build, and the benchmarks configured upstream
+  with flags of their own. The build-upstream-rsync action is now the only
+  place that builds or caches upstream rsync.
 - Installing APT packages was a cache step plus a hand-written verify step,
   copied eight times, and a dozen more steps ran apt-get directly, skipping
   the dpkg check. The apt-packages action and ensure_apt_packages.sh are now
@@ -62,6 +63,20 @@ class SharedStepTests(unittest.TestCase):
                    ["runs"]["steps"] if s.get("id") == "cache")
         self.assertIn("tools/ci/upstream-tarballs.sha256", key)
         self.assertIn("tools/ci/run_interop.sh", key)
+        # An xxhash build restored into the interop matrix would change the
+        # negotiated checksum under every scenario.
+        self.assertIn("inputs.xxhash", key)
+
+    def test_upstream_rsync_is_built_only_by_the_harness(self) -> None:
+        offenders = [
+            f"{path.relative_to(REPO)}: {step.get('name')}"
+            for path in _yaml_files()
+            for step in _steps(yaml.safe_load(path.read_text()) or {})
+            if re.search(r"(?m)^[^#\n]*\./configure\b", str(step.get("run", "")))
+        ]
+        self.assertEqual(offenders, [],
+                         "build upstream rsync with ./.github/actions/build-upstream-rsync "
+                         "(run_interop.sh build-only), not a hand-written configure")
 
     def test_only_the_apt_action_uses_the_apt_cache(self) -> None:
         offenders = [

@@ -152,8 +152,8 @@ if not BASELINES:
     sys.exit(
         "UPSTREAM_RSYNC is not set: name the upstream rsync binaries to "
         "compare against as a comma-separated list, e.g. "
-        "'3.5.2=target/interop/upstream-src/rsync-3.5.2/rsync,"
-        "3.4.4=target/interop/upstream-src/rsync-3.4.4/rsync'. "
+        "'3.5.2=target/interop/upstream-install/3.5.2/bin/rsync,"
+        "3.4.4=target/interop/upstream-install/3.4.4/bin/rsync'. "
         "The caller that builds those binaries owns the versions, so this "
         "script does not name one."
     )
