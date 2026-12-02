@@ -23,6 +23,23 @@ on:
       # Legacy branded: v3.4.1-rust, v3.4.1a-rust
       - "v[0-9]*.[0-9]*.[0-9]*-rust"
       - "v[0-9]*.[0-9]*.[0-9]*[a-z]-rust"
+  # A pull request that changes what a release builds, and a manual run from
+  # any branch, are dry runs: every leg builds and the asset set is verified,
+  # nothing is published (tools/ci/release_kind.py).
+  pull_request:
+    paths:
+      - .github/workflows/release-cross.yml
+      - .github/actions/rust-toolchain/**
+      - .github/actions/install-cross/**
+      - .github/RELEASE_TEMPLATE.md
+      - Cross.toml
+      - tools/ci/cross-pin.toml
+      - tools/ci/release_kind.py
+      - tools/ci/release_assets.txt
+      - tools/ci/verify_release_assets.py
+      - packaging/**
+      - docker/Dockerfile.release
+      - xtask/src/commands/package/**
   workflow_dispatch:
 
 # Cancel in-progress runs when a new run is triggered for the same tag
@@ -31,9 +48,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
-  pull-requests: write
-  packages: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -47,47 +62,31 @@ jobs:
   # Version Validation (fail-fast gate)
   # ===========================================================================
   validate-version:
-    name: validate tag matches Cargo.toml
+    name: classify the run and validate the tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       version: ${{ steps.extract.outputs.version }}
       tag: ${{ steps.extract.outputs.tag }}
+      # false on a pull request or a manual run from a branch: build and
+      # verify every asset, publish nothing.
+      publish: ${{ steps.extract.outputs.publish }}
+      # true for a tag with a suffix (v0.6.5-rc.1): published as a GitHub
+      # pre-release that moves neither `latest` nor the Homebrew formula.
+      prerelease: ${{ steps.extract.outputs.prerelease }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            Cargo.toml
+            tools/ci/release_kind.py
+          sparse-checkout-cone-mode: false
 
-      - name: Extract and validate version
+      - name: Classify the run
         id: extract
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Extract tag from ref (refs/tags/v0.5.1 -> v0.5.1)
-          TAG="${GITHUB_REF##*/}"
-          VERSION="${TAG#v}"  # Strip leading 'v'
-
-          # Extract version from Cargo.toml
-          CARGO_VERSION="$(grep -E '^version\s*=' Cargo.toml | head -1 | sed 's/.*"\([^"]*\)".*/\1/')"
-
-          printf 'Tag: %s\n' "${TAG}"
-          printf 'Tag version: %s\n' "${VERSION}"
-          printf 'Cargo.toml version: %s\n' "${CARGO_VERSION}"
-
-          # Validate versions match
-          if [ "${VERSION}" != "${CARGO_VERSION}" ]; then
-            printf '::error::Version mismatch! Tag %s does not match Cargo.toml version %s\n' "${TAG}" "${CARGO_VERSION}"
-            printf '\nTo fix this:\n'
-            printf '  1. Update Cargo.toml: version = "%s"\n' "${VERSION}"
-            printf '  2. Commit and push\n'
-            printf '  3. Delete and recreate tag: git tag -d %s && git tag %s && git push origin %s --force\n' "${TAG}" "${TAG}" "${TAG}"
-            exit 1
-          fi
-
-          printf '::notice::Version validated: %s\n' "${VERSION}"
-          printf 'version=%s\n' "${VERSION}" >> "${GITHUB_OUTPUT}"
-          printf 'tag=%s\n' "${TAG}" >> "${GITHUB_OUTPUT}"
+        run: python3 tools/ci/release_kind.py
 
   # ===========================================================================
   # Linux GNU Builds (matrix: parallel x86_64 and aarch64, all toolchains)
@@ -709,6 +708,8 @@ jobs:
   release-artifacts:
     name: create GitHub Release and upload assets
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 15
     needs:
       - validate-version
@@ -722,7 +723,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github/RELEASE_TEMPLATE.md
+          sparse-checkout: |
+            .github/RELEASE_TEMPLATE.md
+            tools/ci/release_kind.py
+            tools/ci/release_assets.txt
+            tools/ci/verify_release_assets.py
           sparse-checkout-cone-mode: false
 
       - name: Prepare release notes
@@ -768,64 +773,18 @@ jobs:
           find dist -type f | sort
 
       - name: Verify artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "=== Verifying all expected artifacts are present ==="
-
-          # Count expected artifacts (3 toolchains: stable, beta, nightly)
-          # Each architecture × 3 toolchains (except alpine: stable only)
-          EXPECTED_DEB=6      # 2 arch (amd64, arm64) × 3 toolchains
-          EXPECTED_RPM=6      # 2 arch (x86_64, aarch64) × 3 toolchains
-          EXPECTED_MUSL=12    # 2 arch × 3 toolchains × 2 variants (pure + openssl)
-          EXPECTED_APK=2      # 2 arch (x86_64, aarch64) × 1 (stable only)
-          EXPECTED_MACOS=6    # 2 arch (x86_64, aarch64) × 3 toolchains
-          EXPECTED_WIN_TGZ=3  # 1 arch (x86_64) x 3 toolchains
-          EXPECTED_WIN_ZIP=3  # 1 arch (x86_64) x 3 toolchains
-
-          # Count actual artifacts (stable has no suffix, beta/nightly have suffix)
-          DEB_COUNT=$(find dist -name "*.deb" | wc -l)
-          RPM_COUNT=$(find dist -name "*.rpm" | wc -l)
-          MUSL_COUNT=$(find dist -name "*-musl*.tar.gz" | wc -l)
-          APK_COUNT=$(find dist -name "*.apk" | wc -l)
-          MACOS_COUNT=$(find dist -name "*darwin*.tar.gz" | wc -l)
-          # WINDOWS_COUNT=$(find dist -name "*windows*.tar.gz" | wc -l)
-          WIN_TGZ_COUNT=$(find dist -name "*windows*.tar.gz" | wc -l)
-          WIN_ZIP_COUNT=$(find dist -name "*windows*.zip" | wc -l)
-
-          ERRORS=0
-
-          check() {
-            local label="$1" actual="$2" expected="$3"
-            if [ "${actual}" -lt "${expected}" ]; then
-              echo "::error::Expected ${expected} ${label}, found ${actual}"
-              ERRORS=$((ERRORS + 1))
-            else
-              echo "✓ Found ${actual} ${label} (expected ${expected})"
-            fi
-          }
-
-          check ".deb packages"        "${DEB_COUNT}"     "${EXPECTED_DEB}"
-          check ".rpm packages"        "${RPM_COUNT}"     "${EXPECTED_RPM}"
-          check "musl tarballs"        "${MUSL_COUNT}"    "${EXPECTED_MUSL}"
-          check "Alpine .apk packages" "${APK_COUNT}"     "${EXPECTED_APK}"
-          check "macOS tarballs"       "${MACOS_COUNT}"   "${EXPECTED_MACOS}"
-          check "Windows tarballs"     "${WIN_TGZ_COUNT}" "${EXPECTED_WIN_TGZ}"
-          check "Windows zips"         "${WIN_ZIP_COUNT}" "${EXPECTED_WIN_ZIP}"
-
-          if [ $ERRORS -gt 0 ]; then
-            echo "::error::$ERRORS validation checks failed!"
-            exit 1
-          fi
-
-          echo "=== All required artifacts verified ==="
+        run: >-
+          python3 tools/ci/verify_release_assets.py build
+          --version "${{ needs.validate-version.outputs.version }}" --dir dist
 
       - name: Upload to GitHub Release
+        if: needs.validate-version.outputs.publish == 'true'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v2
         with:
           tag_name: ${{ github.ref_name }}
           body_path: release_body.md
+          prerelease: ${{ needs.validate-version.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.validate-version.outputs.prerelease == 'true' && 'false' || 'true' }}
           # Do NOT auto-generate the full per-PR changelog: a release spanning
           # ~1000+ PRs overflows GitHub's 125000-char release-body limit, which
           # truncates the notes mid-entry and makes later body edits (the
@@ -847,6 +806,9 @@ jobs:
   brew-formula:
     name: update Homebrew formula
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     timeout-minutes: 10
     needs:
       - validate-version
@@ -890,12 +852,10 @@ jobs:
           for TOOLCHAIN in stable beta nightly; do
             # Determine file pattern and formula name
             if [ "${TOOLCHAIN}" = "stable" ]; then
-              PATTERN_SUFFIX=""
               FORMULA_FILE="Formula/oc-rsync.rb"
               CLASS_NAME="OcRsync"
               DESC_SUFFIX=""
             else
-              PATTERN_SUFFIX="-${TOOLCHAIN}"
               FORMULA_FILE="Formula/oc-rsync@${TOOLCHAIN}.rb"
               # Ruby class names: OcRsyncAT<toolchain> (capitalize first letter)
               TC_CAP="$(printf '%s' "${TOOLCHAIN}" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "${TOOLCHAIN}" | cut -c2-)"
@@ -960,6 +920,7 @@ jobs:
           ls -la Formula/
 
       - name: Commit and push formula branch
+        if: needs.validate-version.outputs.publish == 'true' && needs.validate-version.outputs.prerelease == 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -1001,6 +962,7 @@ jobs:
           BREW_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create pull request
+        if: needs.validate-version.outputs.publish == 'true' && needs.validate-version.outputs.prerelease == 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -1050,6 +1012,9 @@ jobs:
   docker:
     name: build and push Docker image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     timeout-minutes: 15
     needs:
       - validate-version
@@ -1094,6 +1059,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
+        if: needs.validate-version.outputs.publish == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -1106,10 +1072,11 @@ jobs:
           context: .
           file: docker/Dockerfile.release
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ needs.validate-version.outputs.publish == 'true' }}
+          # `latest` moves only on a final release.
           tags: |
             ghcr.io/${{ github.repository_owner }}/oc-rsync:${{ needs.validate-version.outputs.version }}
-            ghcr.io/${{ github.repository_owner }}/oc-rsync:latest
+            ${{ needs.validate-version.outputs.prerelease == 'false' && format('ghcr.io/{0}/oc-rsync:latest', github.repository_owner) || '' }}
           labels: |
             org.opencontainers.image.title=oc-rsync
             org.opencontainers.image.description=Pure-Rust rsync implementation

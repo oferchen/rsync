@@ -45,6 +45,18 @@ library; tests for them live in `tests/` and run through
   sender writes. With a fixed `--checksum-seed`, `cmp` on two captures shows
   whether two senders are wire-identical.
 
+## ci (release)
+
+- `release_kind.py` - classifies a Release-cross run: a tag run publishes and
+  must equal `v` plus the workspace version; a suffix (`v0.6.5-rc.1`) makes it
+  a pre-release; any other run is a dry run at the workspace version.
+- `verify_release_assets.py build|published` - compares asset names, not
+  counts, with `release_assets.txt`: `build` checks the built files before the
+  upload, `published` checks a GitHub release after the tag workflows
+  (benchmark files, notes sections, pre-release flag).
+- `release_tag_runs.py` - says whether every workflow a tag starts has
+  succeeded; Release-verify checks the release only then.
+
 ## ci_diag
 
 The repository is taken from `GH_REPO`, or from the checkout's remote.
