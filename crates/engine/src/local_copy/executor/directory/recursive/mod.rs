@@ -655,17 +655,6 @@ fn copy_directory_recursive_inner(
         ensure_directory(context)?;
     }
 
-    // upstream: generator.c:1932 - recv_generator() runs set_file_attrs() on
-    // the directory before any of its contents, so its refused-attribute lines
-    // print first; touch_up_dirs() later re-sets the mtime its contents bumped,
-    // silently (generator.c:2644-2652). Under -m upstream's sender drops empty
-    // directories, so a pruned frame keeps the apply for after its contents.
-    let metadata_applied_early =
-        !prune_enabled && !list_only && !context.mode().is_dry_run() && directory_ready.get();
-    if metadata_applied_early {
-        apply_metadata(context)?;
-    }
-
     // upstream: generator.c:1932-1949 - the generator applies a directory's
     // tweaked mode and re-adds owner-rwx BEFORE writing its contents. For the
     // transfer root ("dst/.") a --chmod that strips owner-execute makes that
@@ -679,6 +668,19 @@ fn copy_directory_recursive_inner(
             enforce_transfer_root_self_lock(context, destination, metadata, dir_pre_transfer)?
     {
         return Err(error);
+    }
+
+    // upstream: generator.c:1932 - recv_generator() runs set_file_attrs() on
+    // the directory before any of its contents, so its refused-attribute lines
+    // print first; touch_up_dirs() later re-sets the mtime its contents bumped,
+    // silently (generator.c:2644-2652). Under -m upstream's sender drops empty
+    // directories, so a pruned frame keeps the apply for after its contents.
+    // A self-locking transfer root has already returned above, with the root
+    // left at its strict mode exactly as upstream leaves it.
+    let metadata_applied_early =
+        !prune_enabled && !list_only && !context.mode().is_dry_run() && directory_ready.get();
+    if metadata_applied_early {
+        apply_metadata(context)?;
     }
 
     // upstream: generator.c:1932-1949 - the strict dest_mode() chmod
