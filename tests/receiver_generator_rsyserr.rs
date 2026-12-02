@@ -508,8 +508,7 @@ fn directory_attr_refusal_prints_before_its_contents() {
         eprintln!("skip: planting root-owned destination directories needs `sudo -n`");
         return;
     }
-    {
-        let direction = Direction::Local;
+    for direction in [Direction::Push, Direction::Pull, Direction::Local] {
         let fx = Fixture::new();
         fs::create_dir_all(fx.src("d/e")).expect("create src/d/e");
         fs::write(fx.src("d/e/f"), b"hi\n").expect("write src/d/e/f");

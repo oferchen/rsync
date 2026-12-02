@@ -157,14 +157,23 @@ impl MetadataError {
         ))
     }
 
-    /// Reports whether this is the `-p` chmod failure upstream's
-    /// `set_file_attrs()` prints as `failed to set permissions on %s`.
+    /// Reports whether upstream's `set_file_attrs()` has an `rsyserr()` arm
+    /// for this failure: chown, chgrp, times or permissions. These are the
+    /// operations [`Self::set_file_attrs_text`] renders.
     ///
-    /// upstream: rsync.c:812-818 - `rsyserr(FERROR_XFER, ...)`, then
-    /// `goto cleanup`
+    /// upstream: rsync.c:685-687, rsync.c:784, rsync.c:814-816 - each
+    /// `rsyserr(FERROR_XFER, ...)`, then `goto cleanup`
     #[must_use]
-    pub fn is_set_permissions_failure(&self) -> bool {
-        matches!(self.context, "preserve permissions" | "apply dest_mode")
+    pub fn is_set_file_attrs_failure(&self) -> bool {
+        matches!(
+            self.context,
+            CHOWN_CONTEXT
+                | CHGRP_CONTEXT
+                | "preserve timestamps"
+                | "preserve access time"
+                | "preserve permissions"
+                | "apply dest_mode"
+        )
     }
 
     /// Consumes the error and returns its constituent parts.
@@ -228,5 +237,30 @@ mod tests {
             Some("failed to set permissions on \"/d/x\": Operation not permitted (1)")
         );
         assert_eq!(text("set xattr"), None);
+    }
+
+    /// A receiver reports exactly the failures that have an upstream
+    /// `rsyserr()` arm. If the predicate and the wording drift apart, a
+    /// refusal is either dropped or printed in oc's own words.
+    #[test]
+    fn set_file_attrs_predicate_matches_the_worded_arms() {
+        for context in [
+            super::CHOWN_CONTEXT,
+            super::CHGRP_CONTEXT,
+            "preserve timestamps",
+            "preserve access time",
+            "preserve permissions",
+            "apply dest_mode",
+            "set xattr",
+            "set acl",
+        ] {
+            let error =
+                MetadataError::new(context, Path::new("/d/x"), io::Error::from_raw_os_error(1));
+            assert_eq!(
+                error.is_set_file_attrs_failure(),
+                error.set_file_attrs_text("\"/d/x\"").is_some(),
+                "{context}"
+            );
+        }
     }
 }
