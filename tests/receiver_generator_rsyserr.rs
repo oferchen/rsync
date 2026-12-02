@@ -491,6 +491,62 @@ fn failed_set_file_attrs_is_reported_and_exits_23() {
     }
 }
 
+/// `recv_generator()` runs `set_file_attrs()` on a directory before any of its
+/// contents, so a parent's refused-times line prints before its
+/// subdirectory's; `touch_up_dirs()` later re-sets the times silently.
+/// Measured on rsync 3.5.2 with root-owned 0777 `dst/d` and `dst/d/e`:
+/// `d` then `d/e`, exit 23.
+///
+/// upstream: generator.c:1932 (recv_generator), generator.c:2644-2652 (touch_up_dirs)
+#[test]
+fn directory_attr_refusal_prints_before_its_contents() {
+    if running_as_root() {
+        eprintln!("skip: root can change a root-owned directory's times");
+        return;
+    }
+    if !sudo(&["true"]) {
+        eprintln!("skip: planting root-owned destination directories needs `sudo -n`");
+        return;
+    }
+    {
+        let direction = Direction::Local;
+        let fx = Fixture::new();
+        fs::create_dir_all(fx.src("d/e")).expect("create src/d/e");
+        fs::write(fx.src("d/e/f"), b"hi\n").expect("write src/d/e/f");
+        backdate(&fx.src("d/e"));
+        backdate(&fx.src("d"));
+        for name in ["d", "d/e"] {
+            let path = fx.dst(name);
+            let path = path.to_str().expect("utf-8 temp path");
+            assert!(
+                sudo(&["mkdir", "-m", "777", path]) && sudo(&["chown", "0:0", path]),
+                "sudo could not plant dst/{name}"
+            );
+        }
+
+        let (status, stderr) = fx.run(&["-rt"], &["d"], direction);
+
+        let refusals: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("failed to set times on"))
+            .collect();
+        let expected: Vec<String> = ["d", "d/e"]
+            .iter()
+            .map(|name| {
+                format!(
+                    "rsync: [generator] failed to set times on {}: Operation not permitted (1)",
+                    fx.full_fname(name)
+                )
+            })
+            .collect();
+        assert_eq!(
+            refusals, expected,
+            "{direction:?}: a directory's own refusal precedes its contents'\nstderr:\n{stderr}"
+        );
+        assert_eq!(status, Some(23), "{direction:?}\nstderr:\n{stderr}");
+    }
+}
+
 /// The receiver applies attributes to the file it wrote through the same
 /// `set_file_attrs()`, so a failure there has the same wording, tagged
 /// `[receiver]`. `--inplace` writes through a root-owned 0666 file: the data
