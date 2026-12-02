@@ -6,7 +6,9 @@ use super::preflight::{
     resolve_desired_protocol, resolve_timeout, validate_feature_support,
     validate_stdin_sources_conflict,
 };
-use crate::frontend::execution::drive::messages::{fail_with_message, fail_with_option_error};
+use crate::frontend::execution::drive::messages::{
+    fail_with_message, fail_with_option_error, fail_with_setup_error,
+};
 use crate::frontend::execution::drive::metadata::MetadataSettings;
 use crate::frontend::execution::drive::module_listing::{
     ModuleListingInputs, maybe_handle_module_listing,
@@ -630,11 +632,6 @@ where
         Err(message) => return Err(fail_with_message(message, stderr)),
     };
 
-    let iconv_setting = match resolve_iconv_setting(iconv.as_deref(), no_iconv) {
-        Ok(setting) => setting,
-        Err(message) => return Err(fail_with_message(message, stderr)),
-    };
-
     if let Some(code) = maybe_print_help_or_version(
         show_help,
         show_version,
@@ -703,6 +700,13 @@ where
         Role::PreForkReceiver
     } else {
         Role::Sender
+    };
+    // upstream: rsync.c:131-140 setup_iconv() runs once the client knows its
+    // role (main.c:664-679, after the transport is set up), so --help and
+    // --version never reach it and its trailer names the sender or Receiver.
+    let iconv_setting = match resolve_iconv_setting(iconv.as_deref(), no_iconv) {
+        Ok(setting) => setting,
+        Err(message) => return Err(fail_with_setup_error(message, client_role, stderr)),
     };
     let desired_protocol =
         resolve_desired_protocol(protocol.as_ref(), has_remote_operand, client_role, stderr)?;
