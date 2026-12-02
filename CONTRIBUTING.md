@@ -224,6 +224,10 @@ pushes to master are blocked. Merge via GitHub (`gh pr merge`).
   72 characters; put detail in the body.
 - **PR body.** Follow
   [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md).
+- **Issues, milestones and releases.** Open issues through the forms in
+  [`.github/ISSUE_TEMPLATE/`](./.github/ISSUE_TEMPLATE/); create milestones from
+  [`.github/MILESTONE_TEMPLATE.md`](./.github/MILESTONE_TEMPLATE.md); release bodies are
+  rendered from [`.github/RELEASE_TEMPLATE.md`](./.github/RELEASE_TEMPLATE.md).
 - **Required checks.** All 16 must pass before merge:
   - `fmt + clippy`
   - `nextest (stable)`

@@ -1,0 +1,53 @@
+name: Bug report
+description: oc-rsync fails, crashes, hangs or corrupts data.
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One or two sentences - what goes wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The exact command line and the smallest source tree that shows it.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual result
+      description: What should happen, what happens instead, the exit code and the exact output lines.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: oc-rsync version
+      description: First line of `oc-rsync --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Transfer mode
+      multiple: true
+      options: [local copy, remote shell push, remote shell pull, daemon push, daemon pull, QUIC, batch]
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS, version and filesystem on each end.
+    validations:
+      required: true
+  - type: textarea
+    id: peer
+    attributes:
+      label: Peer
+      description: The other end's program and version, if not oc-rsync.

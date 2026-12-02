@@ -9,6 +9,11 @@ See CONTRIBUTING.md for the full workflow.
 
 - 1-3 bullets describing what changes and why.
 
+## Upstream reference
+
+For a behaviour change: the rsync 3.5.2 source (`file.c:line`) it mirrors, or why it
+deliberately differs. Otherwise delete this section.
+
 ## Test plan
 
 - [ ] CI: fmt + clippy, nextest (stable), Windows, macOS, Linux musl.
@@ -16,6 +21,7 @@ See CONTRIBUTING.md for the full workflow.
 
 ## Coordination
 
+- Closes #
 - Related PRs / issues:
 - Depends on:
 - Blocked by:

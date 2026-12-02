@@ -54,6 +54,23 @@ See the [CHANGELOG](https://github.com/oferchen/rsync/blob/v{{VERSION}}/CHANGELO
 
 
 
+<!-- Per release: keep each section below that has content, delete the rest.
+
+### Upgrade notes
+
+Changes a user must act on: removed or renamed options, changed defaults, new
+config directives that change behaviour, minimum kernel or OS changes.
+
+### Differences from rsync 3.5.2
+
+Deliberate differences an upstream user would notice, each with its reason and
+issue link.
+
+### Known limitations
+
+Open issues that affect this release, each with its issue link.
+-->
+
 ---
 
 ### Security
