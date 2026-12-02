@@ -1594,6 +1594,17 @@ impl ReceiverContext {
         let plan_dest_dir = dest_dir_owned.clone();
         #[cfg(unix)]
         let plan_sandbox = sandbox_for_workers.clone();
+        // upstream: delete.c:delete_dir_contents() lists a doomed directory
+        // when delete_item() reaches it. A --backup-dir inside the
+        // destination gains entries from earlier victims' backups, so a
+        // doomed directory's planned listing is taken again just before it
+        // is removed.
+        let relist_doomed = backup_enabled
+            && backup_dir_owned
+                .as_deref()
+                .is_some_and(|dir| dir.is_relative() || dir.starts_with(&dest_dir_owned));
+        let apply_flat_chain = Arc::clone(&flat_chain);
+        let apply_merge_chain = Arc::clone(&merge_chain);
         let mut plans: Vec<DirPlan> =
             crate::parallel_io::map_blocking(dirs_to_scan, threshold, move |dir_relative| {
                 let dest_dir_owned = &plan_dest_dir;
@@ -1845,12 +1856,13 @@ impl ReceiverContext {
 
         #[cfg(unix)]
         let exec_sandbox = sandbox_for_workers;
-        let per_dir_results: Vec<(DeleteStats, Vec<DeletedEntry>)> =
+        let per_dir_results: Vec<(DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>)> =
             crate::parallel_io::map_blocking(plans, threshold, move |plan| {
                 #[cfg(unix)]
                 let sandbox_ref = exec_sandbox.as_deref();
                 let mut stats = DeleteStats::new();
                 let mut deleted_paths = Vec::new();
+                let mut notices = Vec::new();
                 for victim in plan.victims {
                     let PlannedVictim {
                         rel: entry_rel,
@@ -1890,6 +1902,34 @@ impl ReceiverContext {
                             },
                         });
                     } else {
+                        let mut emptied = emptied;
+                        if relist_doomed && is_dir && !is_symlink {
+                            subtree.clear();
+                            let parent = entry_rel
+                                .parent()
+                                .filter(|parent| !parent.as_os_str().is_empty())
+                                .unwrap_or(Path::new("."));
+                            let mut chain = needs_perdir_merge.then(|| {
+                                let mut chain = (*apply_merge_chain).clone();
+                                chain.reload_for_directory(&dest_dir_owned, parent);
+                                chain
+                            });
+                            let mut filter = match chain.as_mut() {
+                                Some(chain) => DeletionFilter::PerDir(chain),
+                                None => DeletionFilter::Flat(&apply_flat_chain),
+                            };
+                            emptied = record_doomed_dir_descendants(
+                                #[cfg(unix)]
+                                sandbox_ref,
+                                &dest_dir_owned,
+                                &entry_rel,
+                                &path,
+                                capture_mode,
+                                &mut filter,
+                                &mut notices,
+                                &mut subtree,
+                            );
+                        }
                         let removal = if !emptied {
                             // The directory a protected descendant keeps
                             // stays; only its recorded victims go.
@@ -1965,7 +2005,7 @@ impl ReceiverContext {
                         }
                     }
                 }
-                (stats, deleted_paths)
+                (stats, deleted_paths, notices)
             });
 
         // upstream: generator.c:330-331 - the parallel scan above ran the
@@ -1977,7 +2017,8 @@ impl ReceiverContext {
         let mut combined = DeleteStats::new();
         let mut all_deleted: Vec<DeletedEntry> = Vec::new();
         // (populated below; reordered post-loop by order_deletions_upstream)
-        for (s, deleted_paths) in per_dir_results {
+        for (s, deleted_paths, notices) in per_dir_results {
+            io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
             combined.files = combined.files.saturating_add(s.files);
             combined.dirs = combined.dirs.saturating_add(s.dirs);
             combined.symlinks = combined.symlinks.saturating_add(s.symlinks);
