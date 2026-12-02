@@ -51,7 +51,10 @@ The repository is taken from `GH_REPO`, or from the checkout's remote.
 - `pr_status.py` - one line per open PR: mergeability and pass/fail/pending
   check counts, with failed check names.
 - `failure_lines.py --pr N | --run ID | --job ID` - the lines that explain each
-  failed job (test failures, panics, compiler errors, advisories).
+  failed job (test failures, panics, compiler errors, cargo-deny advisories with
+  their fields). The step scripts GitHub echoes into the log are skipped, so an
+  `::error::` in a script's source is not reported; with no key line it prints
+  the lines before `Process completed with exit code`.
 - `watch_checks.py N...` - waits until no check is pending, printing each new
   failure once; exits 1 if any failed and 2 on `--timeout`.
 - `branch_conflicts.py BASE BRANCH...` - files each branch would conflict on,
