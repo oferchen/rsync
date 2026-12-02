@@ -145,4 +145,18 @@ mod tests {
             );
         }
     }
+
+    /// `interop exit-codes` and `interop messages` validate every listed
+    /// version against its committed golden file, so a version added here
+    /// without its goldens fails both CI jobs.
+    #[test]
+    fn every_interop_version_has_exit_code_and_message_goldens() {
+        let workspace = crate::workspace::workspace_root().unwrap();
+        for dir in ["tests/interop/exit_codes", "tests/interop/messages"] {
+            for version in UPSTREAM_VERSIONS {
+                let golden = workspace.join(dir).join(format!("golden-{version}.toml"));
+                assert!(golden.is_file(), "missing {}", golden.display());
+            }
+        }
+    }
 }
