@@ -19,9 +19,7 @@ use crate::local_copy::LocalCopyExecution;
 use crate::local_copy::apply_source_acls_if_requested;
 #[cfg(all(unix, feature = "xattr"))]
 use crate::local_copy::sync_xattrs_if_requested;
-use crate::local_copy::{
-    CopyContext, LocalCopyError, LocalCopyRecord, SourceAttrs, map_metadata_error,
-};
+use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyRecord, SourceAttrs};
 use ::metadata::apply_directory_metadata_with_options;
 
 /// The directory frame being finalized, with the stats the metadata apply reads.
@@ -119,7 +117,13 @@ pub(super) fn apply_final_directory_metadata(
     if let Some(rel) = relative
         && context.implied_dirs_enabled()
     {
-        apply_relative_intermediate_dir_mtimes(source, destination, rel, &metadata_options)?;
+        apply_relative_intermediate_dir_mtimes(
+            context,
+            source,
+            destination,
+            rel,
+            &metadata_options,
+        )?;
     }
 
     #[cfg(all(unix, feature = "xattr"))]
@@ -330,7 +334,7 @@ pub(super) fn enforce_transfer_root_self_lock(
         &options,
         pre_transfer_meta,
     )
-    .map_err(map_metadata_error)?
+    .map_err(crate::local_copy::map_metadata_error)?
     else {
         return Ok(None);
     };
@@ -402,6 +406,7 @@ pub(super) fn record_directory_completion(
 /// options used for the leaf. The leaf itself is handled by the caller and
 /// is skipped here.
 fn apply_relative_intermediate_dir_mtimes(
+    context: &mut CopyContext,
     source: &Path,
     destination: &Path,
     relative: &Path,
@@ -441,13 +446,16 @@ fn apply_relative_intermediate_dir_mtimes(
         // or just materialized by `create_dir_all`), so its current stat is
         // the best available `dest_mode()` exists input: a `--chmod` without
         // `--perms` keeps its bits rather than rewriting them.
-        apply_directory_metadata_with_options(
+        // upstream: an implied directory is a file-list entry, so a refused
+        // step is the generator's per-entry set_file_attrs() line (rsync.c:
+        // 685-688, 784-785, 814-817) and the walk goes on.
+        let applied = apply_directory_metadata_with_options(
             &dst_dir,
             &src_meta,
             metadata_options.clone(),
             Some(&dst_meta),
-        )
-        .map_err(map_metadata_error)?;
+        );
+        context.settle_set_file_attrs("generator", applied)?;
     }
 
     Ok(())

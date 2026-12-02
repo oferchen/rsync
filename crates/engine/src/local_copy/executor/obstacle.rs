@@ -385,7 +385,7 @@ pub(crate) fn clear_device_obstacle(
         OsStr::to_os_string,
     );
     if context.options().should_backup_before_delete(&name) {
-        context.backup_existing_entry(destination, relative, file_type, true)?;
+        context.backup_existing_entry(destination, relative, file_type, true, "generator")?;
     }
 
     // upstream: delete.c:230-236 - whichever arm ran, the node is gone by the
@@ -491,7 +491,13 @@ fn clear_contents(
             // upstream: delete.c:230 - `make_backup(fbuf, True)`; the item is
             // unlinked outright right after whichever strategy placed the
             // backup, so the hard-link tier is skipped.
-            context.backup_existing_entry(&path, child_relative.as_deref(), file_type, true)?;
+            context.backup_existing_entry(
+                &path,
+                child_relative.as_deref(),
+                file_type,
+                true,
+                "generator",
+            )?;
         }
 
         match fs::remove_file(&path) {

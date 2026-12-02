@@ -843,7 +843,7 @@ fn delete_leaf(
         // upstream: delete.c:230 - the delete pass calls `make_backup(fbuf,
         // True)`, skipping the hard-link tier since the item is unlinked
         // outright right after regardless of which strategy placed it.
-        context.backup_existing_entry(path, Some(entry_relative), file_type, true)?;
+        context.backup_existing_entry(path, Some(entry_relative), file_type, true, "generator")?;
     }
 
     // A directory can survive its own delete when in-place suffix backups
@@ -1199,6 +1199,7 @@ fn apply_delete_side_effects(
                 Some(entry_relative.as_path()),
                 file_type,
                 true,
+                "generator",
             )?;
         }
         context.summary_mut().record_deletion(file_type);

@@ -323,8 +323,13 @@ pub(in crate::local_copy) fn execute_transfer_once(
         } else {
             // upstream: rsync.c:898 - `make_backup(fname, False)` tries a
             // hard link into the backup area before renaming.
-            match context.backup_existing_entry(destination, relative, existing.file_type(), false)
-            {
+            match context.backup_existing_entry(
+                destination,
+                relative,
+                existing.file_type(),
+                false,
+                "receiver",
+            ) {
                 Ok(()) => {}
                 // upstream: rsync.c:899-900 - `if (!ok)
                 // exit_cleanup(RERR_FILEIO)`. A backup directory that
