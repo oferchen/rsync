@@ -23,17 +23,16 @@
 //!   deeper queue only buffers more work behind the bottleneck. The controller
 //!   feeds the limiter an overload signal, halving the target down to `min`.
 //!
-//! # Default-on, with a deterministic escape hatch
+//! # Reachability
 //!
-//! The adaptive path is the default: the parallel receive-delta pipeline builds
-//! a [`bounded_dynamic`](super::bounded_dynamic) queue governed by this
-//! controller, initialised at the same `2 * thread_count` depth the old static
-//! queue used, and adapts from there. Adaptation is internal autotuning, not a
-//! user-facing knob. The single environment escape hatch
-//! `OC_RSYNC_ADAPTIVE_QUEUE` exists only for reproducibility and debugging:
-//! setting it to a disabling value (`0`/`false`/`off`/`no`) pins the
-//! deterministic static [`bounded`](super::bounded()) queue with no controller.
-//! [`adaptive_queue_enabled`] reports the resulting choice.
+//! No production transfer drives this controller. The only caller of
+//! [`bounded_dynamic`](super::bounded_dynamic) is
+//! `throughput::governed_work_queue` in `GovernorMode::Observe`, which no
+//! transfer selects; every live queue uses a fixed capacity. The parallel
+//! receive-delta pipeline that once built an adaptive queue here was removed
+//! (#8220). [`adaptive_queue_enabled`] still parses `OC_RSYNC_ADAPTIVE_QUEUE`
+//! (a disabling value - `0`/`false`/`off`/`no` - pins the static
+//! [`bounded`](super::bounded()) queue), but no production path consults it.
 //!
 //! # Invariants
 //!

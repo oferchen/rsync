@@ -3,9 +3,8 @@
 //! Implements the Additive-Increase / Multiplicative-Decrease control law
 //! described in `docs/design/aimd-concurrency-limiter.md`. It backs the
 //! [`AdaptiveQueueController`](super::controller::AdaptiveQueueController),
-//! which drives the dynamic work-queue depth as internal autotuning - there is
-//! no user-facing flag; the `OC_RSYNC_ADAPTIVE_QUEUE` env var only pins the
-//! deterministic static depth for debugging.
+//! which drives the dynamic work-queue depth. No production transfer reaches
+//! it today; see the controller's module docs.
 //!
 //! Design references:
 //! - RFC 5681 section 3.1 (TCP congestion avoidance, AIMD law).

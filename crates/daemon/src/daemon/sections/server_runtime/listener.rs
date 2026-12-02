@@ -258,8 +258,7 @@ fn bind_with_backlog(
     // lets a second socket co-bind a port an active listener holds, so two
     // daemons would split one port's connections (Cygwin, where upstream runs on
     // Windows, emulates the POSIX meaning). Without it Windows refuses that bind
-    // with WSAEADDRINUSE. Guarding against other processes as well needs
-    // SO_EXCLUSIVEADDRUSE, which is task 601's.
+    // with WSAEADDRINUSE.
     #[cfg(unix)]
     socket.set_reuse_address(true)?;
 
