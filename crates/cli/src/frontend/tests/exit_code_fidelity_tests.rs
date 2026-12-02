@@ -20,6 +20,56 @@ fn assert_unsupported_name(code: i32, stderr: &[u8], cause: &str) {
     );
 }
 
+/// upstream: rsync.c:131-134 setup_iconv() - an unopenable charset prints the
+/// bare `iconv_open(...)` line, then the code-4 trailer tagged with the role
+/// the client already holds: the sender on a local copy or push, the
+/// Receiver on a pull (main.c:664-679 call it after start_client() chose).
+#[cfg(feature = "iconv")]
+fn assert_iconv_refusal(args: &[&str], role_tag: &str) {
+    let mut argv = vec![OsString::from(RSYNC)];
+    argv.extend(args.iter().map(OsString::from));
+    let (code, _stdout, stderr) = run_with_args(argv);
+    assert_unsupported_name(code, &stderr, r#"iconv_open("UTF-8", "bogus") failed"#);
+    let rendered = String::from_utf8_lossy(&stderr);
+    let trailer = rendered.lines().nth(1).unwrap_or_default();
+    assert!(trailer.contains(role_tag), "got: {rendered}");
+    assert_eq!(rendered.lines().count(), 2, "got: {rendered}");
+}
+
+#[cfg(feature = "iconv")]
+#[test]
+fn unopenable_iconv_charset_on_a_local_copy_tags_the_sender() {
+    assert_iconv_refusal(&["--iconv=bogus", "source", "dest"], "[sender=");
+}
+
+/// The local half is opened first (rsync.c:131), so the post-comma peer
+/// charset never reaches the line.
+#[cfg(feature = "iconv")]
+#[test]
+fn unopenable_local_half_of_an_iconv_pair_is_named() {
+    assert_iconv_refusal(&["--iconv=bogus,utf8", "source", "dest"], "[sender=");
+}
+
+#[cfg(feature = "iconv")]
+#[test]
+fn unopenable_iconv_charset_on_a_pull_tags_the_receiver() {
+    assert_iconv_refusal(&["--iconv=bogus", "host:source", "dest"], "[Receiver=");
+}
+
+/// upstream: --help exits from option parsing (options.c usage()) before
+/// setup_iconv() ever runs, so a bad charset cannot mask it.
+#[cfg(feature = "iconv")]
+#[test]
+fn help_wins_over_an_unopenable_iconv_charset() {
+    let (code, stdout, _stderr) = run_with_args([
+        OsString::from(RSYNC),
+        OsString::from("--help"),
+        OsString::from("--iconv=bogus"),
+    ]);
+    assert_eq!(code, 0);
+    assert!(!stdout.is_empty());
+}
+
 /// upstream: compat.c:191 `unknown compress name` -> RERR_UNSUPPORTED
 /// (errcode.h:28 `RERR_UNSUPPORTED 4`), not RERR_SYNTAX.
 #[test]

@@ -16,7 +16,7 @@ where
     Err: Write,
 {
     let line = format!("{}: {}", stderr.brand().client_program_name(), cause.text());
-    fail_with_cause_line(&line, &cause, stderr)
+    fail_with_cause_line(&line, &cause, Role::Client, stderr)
 }
 
 /// Reports a parse refusal printed with a bare `rprintf(FERROR, ...)` before
@@ -29,17 +29,41 @@ where
     Err: Write,
 {
     let line = cause.text().to_owned();
-    fail_with_cause_line(&line, &cause, stderr)
+    fail_with_cause_line(&line, &cause, Role::Client, stderr)
 }
 
-fn fail_with_cause_line<Err>(line: &str, cause: &Message, stderr: &mut MessageSink<Err>) -> i32
+/// Reports a transfer-setup refusal - a bare `rprintf(FERROR, ...)` cause line
+/// followed by a trailer tagged with the role the client has already taken -
+/// and returns the exit code.
+///
+/// upstream: rsync.c:132-134 setup_iconv() - the cause line has no prefix and
+/// `exit_cleanup(RERR_UNSUPPORTED)` tags the trailer with who_am_i(), which is
+/// the sender on a push or local copy and the Receiver on a pull.
+pub(super) fn fail_with_setup_error<Err>(
+    cause: Message,
+    role: Role,
+    stderr: &mut MessageSink<Err>,
+) -> i32
+where
+    Err: Write,
+{
+    let line = cause.text().to_owned();
+    fail_with_cause_line(&line, &cause, role, stderr)
+}
+
+fn fail_with_cause_line<Err>(
+    line: &str,
+    cause: &Message,
+    role: Role,
+    stderr: &mut MessageSink<Err>,
+) -> i32
 where
     Err: Write,
 {
     let _ = stderr.write_escaped_line(line);
     let code = cause.code().unwrap_or(1);
     if let Some(template) = strings::exit_code_message(code) {
-        let trailer = exit_trailer(template, Role::Client);
+        let trailer = exit_trailer(template, role);
         if write_message(&trailer, stderr).is_err() {
             let _ = writeln!(stderr.writer_mut(), "{trailer}");
         }
