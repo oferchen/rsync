@@ -105,18 +105,19 @@ pub struct StrongChecksumChoice {
     file: StrongChecksumAlgorithm,
 }
 
+/// upstream: checksum.c:156-157 parse_csum_name() - `rprintf(FERROR,
+/// "unknown checksum name: %s\n", name)` with the name as the user spelled
+/// it, then `exit_cleanup(RERR_UNSUPPORTED)` (errcode.h:28).
+fn unknown_checksum_name(name: &str) -> Message {
+    rsync_error!(4, format!("unknown checksum name: {name}")).with_role(Role::Client)
+}
+
 impl StrongChecksumChoice {
     /// Parses a `--checksum-choice` argument and resolves the negotiated algorithms.
     pub fn parse(text: &str) -> Result<Self, Message> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
-            // upstream: checksum.c:157 parse_csum_name() exits
-            // RERR_UNSUPPORTED (errcode.h:28) for an unusable name, not RERR_SYNTAX.
-            return Err(rsync_error!(
-                4,
-                "invalid --checksum-choice value '': value must name a checksum algorithm"
-            )
-            .with_role(Role::Client));
+            return Err(unknown_checksum_name(text));
         }
 
         let mut parts = trimmed.splitn(2, ',');
@@ -145,13 +146,7 @@ impl StrongChecksumChoice {
             "xxh64" | "xxhash" => Ok(StrongChecksumAlgorithm::Xxh64),
             "xxh3" | "xxh3-64" => Ok(StrongChecksumAlgorithm::Xxh3),
             "xxh128" | "xxh3-128" => Ok(StrongChecksumAlgorithm::Xxh128),
-            // upstream: checksum.c:157 parse_csum_name() exits
-            // RERR_UNSUPPORTED (errcode.h:28) for an unknown name, not RERR_SYNTAX.
-            _ => Err(rsync_error!(
-                4,
-                format!("invalid --checksum-choice value '{normalized}': unsupported checksum")
-            )
-            .with_role(Role::Client)),
+            _ => Err(unknown_checksum_name(label)),
         }
     }
 

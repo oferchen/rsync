@@ -12,9 +12,5 @@ fn parse_args_rejects_invalid_checksum_choice() {
     };
 
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
-    assert!(
-        error
-            .to_string()
-            .contains("invalid --checksum-choice value 'invalid'")
-    );
+    assert!(error.to_string().contains("unknown checksum name: invalid"));
 }

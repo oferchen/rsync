@@ -4,29 +4,45 @@
 use super::common::*;
 use super::*;
 
+/// upstream: checksum.c:156-157 and compat.c:190-191 print the cause with a
+/// bare `rprintf(FERROR, ...)` - no program-name prefix - and then
+/// `exit_cleanup(RERR_UNSUPPORTED)` prints the code-4 trailer on its own line.
+fn assert_unsupported_name(code: i32, stderr: &[u8], cause: &str) {
+    assert_eq!(code, 4);
+    let rendered = String::from_utf8_lossy(stderr);
+    let mut lines = rendered.lines();
+    assert_eq!(lines.next(), Some(cause), "got: {rendered}");
+    assert!(
+        lines.next().is_some_and(
+            |line| line.starts_with("rsync error: requested action not supported (code 4)")
+        ),
+        "got: {rendered}"
+    );
+}
+
 /// upstream: compat.c:191 `unknown compress name` -> RERR_UNSUPPORTED
 /// (errcode.h:28 `RERR_UNSUPPORTED 4`), not RERR_SYNTAX.
 #[test]
 fn invalid_compress_choice_returns_unsupported() {
-    let (code, _stdout, _stderr) = run_with_args([
+    let (code, _stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
         OsString::from("--compress-choice=invalid"),
         OsString::from("source"),
         OsString::from("dest"),
     ]);
-    assert_eq!(code, 4);
+    assert_unsupported_name(code, &stderr, "unknown compress name: invalid");
 }
 
 /// An empty `--compress-choice=` is likewise an unusable name (exit 4).
 #[test]
 fn empty_compress_choice_returns_unsupported() {
-    let (code, _stdout, _stderr) = run_with_args([
+    let (code, _stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
         OsString::from("--compress-choice="),
         OsString::from("source"),
         OsString::from("dest"),
     ]);
-    assert_eq!(code, 4);
+    assert_unsupported_name(code, &stderr, "unknown compress name: ");
 }
 
 /// upstream: options.c:2169-2172 - `--compress-choice=auto` is nulled out so
@@ -88,25 +104,25 @@ fn files_from_extra_operands_return_syntax_error() {
 /// upstream: checksum.c:156 `unknown checksum name` -> RERR_UNSUPPORTED (4).
 #[test]
 fn invalid_checksum_choice_returns_unsupported() {
-    let (code, _stdout, _stderr) = run_with_args([
+    let (code, _stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
         OsString::from("--checksum-choice=invalid"),
         OsString::from("source"),
         OsString::from("dest"),
     ]);
-    assert_eq!(code, 4);
+    assert_unsupported_name(code, &stderr, "unknown checksum name: invalid");
 }
 
 /// An empty `--checksum-choice=` is likewise an unusable name (exit 4).
 #[test]
 fn empty_checksum_choice_returns_unsupported() {
-    let (code, _stdout, _stderr) = run_with_args([
+    let (code, _stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
         OsString::from("--checksum-choice="),
         OsString::from("source"),
         OsString::from("dest"),
     ]);
-    assert_eq!(code, 4);
+    assert_unsupported_name(code, &stderr, "unknown checksum name: ");
 }
 
 /// upstream: exclude.c:1256-1257 parse_rule_tok returns NULL for an empty rule, so a
