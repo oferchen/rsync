@@ -323,7 +323,13 @@ pub(crate) fn copy_device(
         // upstream: generator.c:2521 atomic_create() - `make_backup(fname,
         // skip_atomic)` with `skip_atomic` false here, so the hard-link tier
         // runs before the rename.
-        context.backup_existing_entry(destination, relative, existing.file_type(), false)?;
+        context.backup_existing_entry(
+            destination,
+            relative,
+            existing.file_type(),
+            false,
+            "generator",
+        )?;
         remove_existing_destination(destination)?;
     }
 

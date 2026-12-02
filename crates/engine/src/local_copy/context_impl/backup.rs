@@ -69,6 +69,11 @@ impl<'a> CopyContext<'a> {
     /// the hard-link tier runs first (`rsync.c:898` `finish_transfer()`,
     /// `receiver.c:710` `handle_delayed_updates()`).
     ///
+    /// `role` is upstream's `who_am_i()` at the call site - `receiver` for
+    /// those two, `generator` for `delete.c:230` and `generator.c:2521` - and
+    /// tags a refused step of the backup's `set_file_attrs()` (backup.c:420),
+    /// which is reported without stopping the copy.
+    ///
     /// Emits an `--info=BACKUP` notice mirroring upstream
     /// (backup.c:432-433) under `INFO_GTE(BACKUP, 1)` once the backup has been
     /// placed successfully. The wording matches upstream byte-for-byte:
@@ -79,6 +84,7 @@ impl<'a> CopyContext<'a> {
         _relative: Option<&Path>,
         file_type: impl Into<fast_io::EntryFileType>,
         prefer_rename: bool,
+        role: &'static str,
     ) -> Result<(), BackupFailure> {
         if !self.options.backup_enabled() || self.mode.is_dry_run() {
             return Ok(());
@@ -231,12 +237,19 @@ impl<'a> CopyContext<'a> {
             let metadata_options = self.metadata_options();
             // upstream: rsync.c:set_file_attrs() skips chmod for symlinks and
             // applies ownership/times with AT_SYMLINK_NOFOLLOW.
+            // upstream: backup.c:420 ignores set_file_attrs()' result - a
+            // refused step is its own FERROR_XFER line and the backup stands.
             if strategy == BackupStrategy::Symlink {
-                apply_symlink_metadata_with_options(&backup_path, &source_meta, &metadata_options)
-                    .map_err(map_metadata_error)?;
+                let applied = apply_symlink_metadata_with_options(
+                    &backup_path,
+                    &source_meta,
+                    &metadata_options,
+                );
+                self.settle_set_file_attrs(role, applied)?;
             } else {
-                apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options)
-                    .map_err(map_metadata_error)?;
+                let applied =
+                    apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options);
+                self.settle_set_file_attrs(role, applied)?;
                 // upstream: backup.c:337-342 - the copy tier reads the
                 // PRE-IMAGE's access ACL off the source leaf (`get_acl_fdat`)
                 // and caches it against the backup's file_struct
@@ -413,8 +426,9 @@ impl<'a> CopyContext<'a> {
         // the copied pre-image's own, read from its descriptor.
         {
             let metadata_options = self.metadata_options();
-            apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options)
-                .map_err(map_metadata_error)?;
+            let applied =
+                apply_file_metadata_with_options(&backup_path, &source_meta, &metadata_options);
+            self.settle_set_file_attrs("generator", applied)?;
             // upstream: generator.c:2473 copy_xattrs() under --fake-super
             // re-records the source stat in `user.rsync.%stat`; no-op otherwise.
             #[cfg(all(unix, feature = "xattr"))]
@@ -477,7 +491,7 @@ impl<'a> CopyContext<'a> {
         // generator.c:2149's DEL_FOR_FILE removal) always calls
         // `make_backup(fbuf, True)`, so the hard-link tier is skipped here
         // exactly as it is for a genuine delete-pass removal.
-        self.backup_existing_entry(destination, relative, file_type, true)?;
+        self.backup_existing_entry(destination, relative, file_type, true, "generator")?;
 
         if file_type.is_dir() {
             self.record_make_room_contents(destination, relative)?;

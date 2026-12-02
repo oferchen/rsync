@@ -10,7 +10,9 @@ dry_run_success = 0
 partial_transfer = 23
 exclude_all_files = 0
 protocol_version_mismatch = 2
-remote_not_found = 14
+# upstream: cleanup.c reaps the remote-shell child with WNOHANG, so a
+# failed exec ends 14 (child reaped) or 12 (stream EOF seen first).
+remote_not_found = [12, 14]
 missing_source = 23
 help_requested = 0
 version_requested = 0
