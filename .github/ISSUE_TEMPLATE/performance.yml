@@ -1,0 +1,42 @@
+name: Performance regression or gap
+description: oc-rsync is slower or uses more memory than rsync 3.5.2 or an earlier oc-rsync.
+labels: [performance]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Measured
+      description: Wall time and peak RSS (median of several runs) for every binary compared, measured in the same session.
+      value: |
+        | binary | wall (median) | peak RSS | runs |
+        |---|---|---|---|
+        | rsync 3.5.2 | | | |
+        | oc-rsync <commit> | | | |
+    validations:
+      required: true
+  - type: textarea
+    id: workload
+    attributes:
+      label: Workload and command
+      description: Tree shape (file count and sizes), mode, flags and how the numbers were taken.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: CPU, core count, OS and filesystem.
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: Profile or syscall counts
+      description: Optional - perf, strace -c or similar.

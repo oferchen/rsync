@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/oferchen/rsync/blob/master/SECURITY.md#reporting-a-vulnerability
+    about: Report vulnerabilities privately as SECURITY.md describes, not in a public issue.
+  - name: Question or usage help
+    url: https://github.com/oferchen/rsync/discussions/categories/q-a
+    about: Ask in Discussions (Q&A) after reading the README and the oc-rsync(1) manual.

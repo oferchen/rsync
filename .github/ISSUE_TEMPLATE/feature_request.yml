@@ -1,0 +1,30 @@
+name: Feature request
+description: A new option or capability.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you cannot do today, and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The behaviour you want, with an example command.
+    validations:
+      required: true
+  - type: dropdown
+    id: upstream
+    attributes:
+      label: Does rsync 3.5.2 have it?
+      options: ["Yes - oc-rsync should match it", "No - oc-rsync only", "Not sure"]
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility
+      description: Effect on the wire protocol and on peers running upstream rsync. oc-only extensions must stay inert against an upstream peer.

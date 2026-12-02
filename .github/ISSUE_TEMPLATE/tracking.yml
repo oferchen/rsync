@@ -1,0 +1,34 @@
+name: Tracking issue
+description: Groups the issues and pull requests that make up one feature, epic or release gate.
+title: "Tracking: "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: The outcome, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Checkable conditions that close this issue.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: parts
+    attributes:
+      label: Parts
+      description: One line per child issue or PR, in the order they should land.
+      value: |
+        - [ ] #
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Open decisions
+      description: Choices the owner still has to make, if any.
