@@ -1158,16 +1158,6 @@ values, defaults, and required build features.
 **OC_RSYNC_BUFFER_POOL_STATS**
 :   Set to **1** to print buffer-pool telemetry to stderr on shutdown.
 
-**OC_RSYNC_ADAPTIVE_QUEUE**
-:   Set to **0** to pin a static work-queue depth instead of the
-    adaptive controller.
-
-**OC_RSYNC_REORDER_RING_CAP**
-:   Pin the per-file reorder-ring capacity of the parallel delta applier.
-
-**OC_RSYNC_DASHMAP_SHARDS**
-:   Pin the shard count of the parallel delta applier's concurrent map.
-
 **OC_RSYNC_PARALLEL_CHECKSUM**
 :   Set to **0** to force the sequential basis-checksum generator;
     overridden by **--checksum-threads**.

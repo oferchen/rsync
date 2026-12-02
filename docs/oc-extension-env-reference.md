@@ -93,14 +93,6 @@ rate) to stderr when a pool is dropped. Default: off.
 
 ## Concurrency
 
-### OC_RSYNC_ADAPTIVE_QUEUE
-
-Escape hatch for the adaptive work-queue depth controller in the parallel
-receive-delta pipeline. Adaptation is the default; setting a disabling
-value (`0`, `false`, `off`, `no` - case-insensitive) pins the
-deterministic static queue depth with no controller, for reproducible
-runs and debugging. Any other value (or unset) keeps adaptation on.
-
 ### OC_RSYNC_DISK_COMMIT_CHANNEL_CAP
 
 Capacity, in messages, of the SPSC channel between the receiver's network
@@ -132,22 +124,6 @@ sits near the default, but networked filesystems (NFS/FUSE) push per-lstat
 cost up 100-1000x and move the crossover; this knob exists to sweep it
 without recompiling. Governs the stat pass specifically - the sibling
 signature/metadata/deletion thresholds keep their compile-time defaults.
-
-### OC_RSYNC_REORDER_RING_CAP
-
-Pins the per-file reorder-ring capacity used by the parallel delta
-applier. Positive integer; no upper clamp by design. Default: 64.
-`0` or unparseable values emit a one-shot stderr warning and fall back to
-the default. Caution: very large values multiply per-file memory.
-
-### OC_RSYNC_DASHMAP_SHARDS
-
-Pins the shard count of the parallel delta applier's concurrent map,
-bypassing the worker-count heuristic
-(`(workers * 4).next_power_of_two()`, clamped to 4..=1024). Positive
-integer, clamped to 4..=1024 and rounded up to the next power of two.
-Invalid values fall back to the heuristic. Useful for micro-benchmarks
-and hosts where sequential file indices cluster into few shards.
 
 ### OC_RSYNC_PARALLEL_CHECKSUM
 
