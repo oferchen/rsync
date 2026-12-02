@@ -284,6 +284,7 @@ pub fn save_golden(workspace: &Path, golden: &GoldenMessages) -> TaskResult<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::interop::messages::matcher::MatchResult;
 
     #[test]
     fn test_stored_message_exact() {
@@ -343,5 +344,41 @@ mod tests {
         let parsed: GoldenMessages = toml::from_str(&toml_str).unwrap();
         assert_eq!(parsed.version, "3.4.1");
         assert_eq!(parsed.message_groups.len(), 1);
+    }
+
+    /// rsync 3.5.2 prints `ACL-libacl-at` only when libacl has the `*_at`
+    /// calls (usage.c:110-124), which moves the wrap of its capability lines.
+    /// The CI runner's libacl lacks them and the build host's has them, so
+    /// the 3.5.2 golden must accept both layouts rather than pin either one.
+    #[test]
+    fn golden_3_5_2_accepts_capability_lines_with_and_without_libacl_at() {
+        let workspace = crate::workspace::workspace_root().unwrap();
+        let golden = load_golden(&workspace, "3.5.2").unwrap();
+        let (exact, groups) = golden.get_matchers_for_scenario("conflicting_options");
+        let line = |s: &str| (s.to_owned(), None);
+        let layouts = [
+            [
+                line("ACL-at, xattrs, optional secluded-args, iconv, prealloc, stop-at,"),
+                line("no crtimes, IDN"),
+            ],
+            [
+                line("ACL-at, ACL-libacl-at, xattrs, optional secluded-args, iconv, prealloc,"),
+                line("stop-at, no crtimes, IDN"),
+            ],
+        ];
+        for layout in &layouts {
+            for (text, _) in layout {
+                assert!(
+                    exact
+                        .iter()
+                        .all(|m| m.matches(text, None) == MatchResult::NotMatched),
+                    "capability line pinned as an exact message: {text}"
+                );
+            }
+            assert!(
+                groups.iter().any(|g| g.is_satisfied(layout)),
+                "no group accepts {layout:?}"
+            );
+        }
     }
 }

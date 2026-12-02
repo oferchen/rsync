@@ -37,6 +37,18 @@ messages = [
     { pattern = "rsync error: error in rsync protocol data stream \\(code 12\\) at io\\.c\\(\\d+\\) \\[sender\\]", role = "sender" },
 ]
 
+# Build- and kernel-dependent: usage.c:110-124 prints "ACL-at, ACL-libacl-at"
+# when libacl has the *_at calls (HAVE_LIBACL_AT), else "ACL-at" or "no ACL-at"
+# from xacl_at_available(); the extra token moves the line wrap.
+[[message_groups]]
+name = "acl_at_capability_lines"
+scenario = "conflicting_options"
+require_at_least = 2
+messages = [
+    { pattern = "^(no )?ACL-at, (ACL-libacl-at, )?xattrs, optional secluded-args, iconv, prealloc,( stop-at,)?$" },
+    { pattern = "^(stop-at, )?no crtimes, IDN$" },
+]
+
 [[messages]]
 text = 'rsync: [sender] change_dir "<path> failed: No such file or directory (2)'
 role = "sender"
@@ -82,14 +94,6 @@ scenario = "conflicting_options"
 
 [[messages]]
 text = "hardlink-symlinks, IPv6, atimes, batchfiles, inplace, append, ACLs,"
-scenario = "conflicting_options"
-
-[[messages]]
-text = "ACL-at, ACL-libacl-at, xattrs, optional secluded-args, iconv, prealloc,"
-scenario = "conflicting_options"
-
-[[messages]]
-text = "stop-at, no crtimes, IDN"
 scenario = "conflicting_options"
 
 [[messages]]
