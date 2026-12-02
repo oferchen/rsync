@@ -98,7 +98,7 @@ runs:
     #   (b) --disable-openssl --xxhash   -> oracle diverges from the Linux legs
     #
     # (a) is what this does. `_upstream-testsuite.yml` installs libxxhash-dev
-    # (APT_PACKAGES) and the ubuntu image supplies openssl, so BOTH Linux legs
+    # (apt-packages step) and the ubuntu image supplies openssl, so BOTH Linux legs
     # build an oracle with openssl and xxhash ENABLED. Disabling them here
     # would mean the macOS oracle advertises a different checksum list from
     # the Linux one, and a macOS-only divergence could then be the oracle

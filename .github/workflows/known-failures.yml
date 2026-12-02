@@ -13,9 +13,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  APT_PACKAGES: build-essential pkg-config zlib1g-dev curl autoconf automake libtool libacl1-dev libattr1-dev libidn2-dev
-
 jobs:
   check-known-failures:
     name: Track known failure status
@@ -44,8 +41,6 @@ jobs:
 
       - name: Install APT packages
         uses: ./.github/actions/apt-packages
-        with:
-          packages: ${{ env.APT_PACKAGES }}
 
       - name: Build upstream rsync
         uses: ./.github/actions/build-upstream-rsync

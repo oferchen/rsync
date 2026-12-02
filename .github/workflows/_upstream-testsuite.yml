@@ -86,7 +86,6 @@ env:
   # a missing library is never silently compiled out). Installing it keeps
   # upstream's default (IDN on), so the idn and daemon-access-idn cells run
   # against the same oracle upstream ships. Inert for 3.5.0, which has no IDN.
-  APT_PACKAGES: build-essential pkg-config zlib1g-dev curl autoconf automake libtool libacl1-dev libattr1-dev libzstd-dev liblz4-dev libxxhash-dev libidn2-dev
 
 jobs:
   upstream-testsuite:
@@ -146,7 +145,7 @@ jobs:
       - name: Install APT packages
         uses: ./.github/actions/apt-packages
         with:
-          packages: ${{ env.APT_PACKAGES }}
+          packages: libzstd-dev liblz4-dev libxxhash-dev
           cache-version: ${{ env.CACHE_VERSION }}
 
       - name: Cache upstream rsync source
@@ -330,7 +329,7 @@ jobs:
       - name: Install APT packages
         uses: ./.github/actions/apt-packages
         with:
-          packages: ${{ env.APT_PACKAGES }}
+          packages: libzstd-dev liblz4-dev libxxhash-dev
           cache-version: ${{ env.CACHE_VERSION }}
 
       - name: Cache upstream rsync source

@@ -11,8 +11,11 @@ description: >-
 
 inputs:
   packages:
-    description: Space-separated APT package names.
-    required: true
+    description: >-
+      Space-separated APT packages this job needs on top of the build
+      dependencies in tools/ci/apt_build_deps.sh, which are always installed.
+    required: false
+    default: ''
   cache-version:
     description: Cache version string; change it to drop every cached entry.
     required: false
@@ -21,16 +24,23 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: List APT packages
+      id: list
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: printf 'packages=%s\n' "$(bash tools/ci/apt_build_deps.sh $PACKAGES)" >>"$GITHUB_OUTPUT"
+
     - name: Cache APT packages
       id: cache
       uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
       with:
-        packages: ${{ inputs.packages }}
+        packages: ${{ steps.list.outputs.packages }}
         version: ${{ inputs.cache-version }}
 
     - name: Verify APT packages are installed
       shell: bash
       env:
         APT_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-        PACKAGES: ${{ inputs.packages }}
+        PACKAGES: ${{ steps.list.outputs.packages }}
       run: bash tools/ci/ensure_apt_packages.sh $PACKAGES

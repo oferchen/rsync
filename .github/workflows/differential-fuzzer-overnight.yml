@@ -38,7 +38,6 @@ permissions:
   contents: read
 
 env:
-  APT_PACKAGES: build-essential pkg-config zlib1g-dev curl autoconf automake libtool libacl1-dev libattr1-dev libidn2-dev
   CARGO_TERM_COLOR: always
   FUZZ_DURATION: ${{ github.event.inputs.duration || '1800' }}
 
@@ -83,8 +82,6 @@ jobs:
 
       - name: Install APT packages
         uses: ./.github/actions/apt-packages
-        with:
-          packages: ${{ env.APT_PACKAGES }}
 
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2

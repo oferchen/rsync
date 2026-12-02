@@ -336,7 +336,7 @@ jobs:
       uses: ./.github/actions/ci-setup-linux
       with:
         install_nextest: 'true'
-        apt_packages: build-essential pkg-config zlib1g-dev curl autoconf automake libtool acl libacl1-dev libattr1-dev libzstd-dev liblz4-dev libxxhash-dev libidn2-dev
+        apt_packages: acl libzstd-dev liblz4-dev libxxhash-dev
     - name: Regenerate Cargo.lock
       # A cold cache (new toolchain, new lockfile hash) leaves the registry
       # empty and the offline update cannot resolve anything; fetch the

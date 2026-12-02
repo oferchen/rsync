@@ -19,7 +19,7 @@ description: >-
 # the network round trip.
 #
 # Requires the repository to be checked out and the build dependencies
-# installed (see APT_PACKAGES in the calling workflow).
+# installed (./.github/actions/apt-packages; tools/ci/apt_build_deps.sh).
 
 inputs:
   only-version:

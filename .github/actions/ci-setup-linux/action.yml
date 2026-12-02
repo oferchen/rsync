@@ -30,7 +30,10 @@ inputs:
     required: false
     default: 'false'
   apt_packages:
-    description: Space-separated apt packages to install via tools/ci/ensure_apt_packages.sh
+    description: >-
+      Space-separated extra apt packages. When set, they are installed with the
+      build dependencies from tools/ci/apt_build_deps.sh via
+      tools/ci/ensure_apt_packages.sh.
     required: false
     default: ''
   build_openssh:
@@ -59,7 +62,9 @@ runs:
     - name: Install apt packages
       if: ${{ inputs.apt_packages != '' }}
       shell: bash
-      run: bash tools/ci/ensure_apt_packages.sh ${{ inputs.apt_packages }}
+      env:
+        PACKAGES: ${{ inputs.apt_packages }}
+      run: bash tools/ci/ensure_apt_packages.sh $(bash tools/ci/apt_build_deps.sh $PACKAGES)
 
     - name: Install cargo-nextest
       if: ${{ inputs.install_nextest == 'true' }}
