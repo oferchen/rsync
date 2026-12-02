@@ -6,7 +6,7 @@ use super::preflight::{
     resolve_desired_protocol, resolve_timeout, validate_feature_support,
     validate_stdin_sources_conflict,
 };
-use crate::frontend::execution::drive::messages::fail_with_message;
+use crate::frontend::execution::drive::messages::{fail_with_message, fail_with_option_error};
 use crate::frontend::execution::drive::metadata::MetadataSettings;
 use crate::frontend::execution::drive::module_listing::{
     ModuleListingInputs, maybe_handle_module_listing,
@@ -1168,7 +1168,7 @@ where
         chmod: &chmod,
     }) {
         Ok(settings) => settings,
-        Err(message) => return Err(fail_with_message(message, stderr)),
+        Err(message) => return Err(fail_with_option_error(message, stderr)),
     };
 
     let MetadataSettings {
@@ -1465,8 +1465,10 @@ where
     }
 
     if let Err(conflict) = builder.validate() {
+        // upstream: options.c snprintf()s each conflict into err_buf and
+        // returns 0, so option_error() prints it as its own line.
         let message = rsync_error!(1, "{}", conflict).with_role(Role::Client);
-        return Err(fail_with_message(message, stderr));
+        return Err(fail_with_option_error(message, stderr));
     }
 
     let config = builder.build();

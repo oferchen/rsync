@@ -276,9 +276,19 @@ fn test_old_args_and_secluded_args_rejected() {
 
     assert_eq!(code, 1, "expected RERR_SYNTAX (exit code 1)");
     let stderr_text = String::from_utf8_lossy(&stderr);
-    assert!(
-        stderr_text.contains("--secluded-args conflicts with --old-args."),
+    // upstream: the conflict goes through option_error() (options.c:933), so
+    // the cause is its own prefixed line and the syntax trailer follows it.
+    let mut lines = stderr_text.lines();
+    assert_eq!(
+        lines.next(),
+        Some("oc-rsync: --secluded-args conflicts with --old-args."),
         "stderr must use upstream's exact phrasing, got: {stderr_text}"
+    );
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("oc-rsync error: syntax or usage error (code 1)")),
+        "syntax trailer must follow the cause, got: {stderr_text}"
     );
 }
 
