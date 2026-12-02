@@ -1,0 +1,73 @@
+name: Release-verify
+
+# A release is complete only when every workflow its tag starts has succeeded
+# and the GitHub release holds exactly the assets and notes they produce: the
+# binaries and packages from Release-cross, and the benchmark files and notes
+# sections from Benchmark and Criterion Benchmarks. This runs after each of
+# them; the run that sees all three succeeded checks the published release
+# against tools/ci/release_assets.txt. Final and pre-release tags alike.
+
+on:
+  workflow_run:
+    workflows: [Release-cross, Benchmark, Criterion Benchmarks]
+    types: [completed]
+
+concurrency:
+  group: release-verify-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tag-runs:
+    name: release workflows finished
+    if: github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.runs.outputs.ready }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/ci
+          sparse-checkout-cone-mode: false
+
+      - name: Check the tag's workflow runs
+        id: runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          gh run list --repo "${GITHUB_REPOSITORY}" --branch "${TAG}" --event push --limit 100 \
+            --json workflowName,event,headSha,status,conclusion,createdAt > runs.json
+          python3 tools/ci/release_tag_runs.py --runs-json runs.json --head-sha "${HEAD_SHA}"
+
+  published:
+    name: published release matches the asset contract
+    needs: tag-runs
+    if: needs.tag-runs.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/ci
+          sparse-checkout-cone-mode: false
+
+      - name: Verify the published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+            --json assets,body,isPrerelease > release.json
+          python3 tools/ci/verify_release_assets.py published --tag "${TAG}" --release-json release.json

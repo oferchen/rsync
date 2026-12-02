@@ -258,6 +258,27 @@ pushes to master are blocked. Merge via GitHub (`gh pr merge`).
 
 ---
 
+## Releases
+
+A release is the GitHub release of a `vX.Y.Z` tag, or `vX.Y.Z-rc.N` for a
+pre-release; the tag must equal `v` plus the workspace `version` exactly.
+
+1. Dry run first: a PR that touches the release inputs runs Release-cross
+   without publishing, and `gh workflow run release-cross.yml --ref BRANCH`
+   does the same for any branch. Every leg builds and the asset names are
+   checked against `tools/ci/release_assets.txt`.
+2. Push the tag. Release-cross publishes the binaries and packages; a
+   pre-release tag is published as a GitHub pre-release and moves neither
+   `latest`, the Docker `latest` tag nor the Homebrew formula.
+3. The tag is benchmarked: Benchmark and Criterion Benchmarks attach their
+   files and append their notes sections. This is part of every release,
+   pre-releases included.
+4. Release-verify runs after each of the three. Once all have succeeded it
+   checks the published release: exactly the manifest's assets, each
+   benchmark section once in the notes, and the pre-release flag. A failed
+   or missing workflow fails it by name; fix the cause and re-run that
+   workflow, never publish without it.
+
 ## Parallel work
 
 Use `git worktree add` so each in-flight branch has its own checkout and build
