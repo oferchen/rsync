@@ -462,63 +462,6 @@ mod tests {
         );
     }
 
-    /// Serializes environment mutations so parallel test threads do not race on
-    /// the same process-global variable.
-    static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct EnvGuard {
-        key: &'static str,
-        original: Option<OsString>,
-    }
-
-    impl EnvGuard {
-        #[allow(unsafe_code)]
-        fn set(key: &'static str, value: &str) -> Self {
-            let original = std::env::var_os(key);
-            // SAFETY: callers hold `ENV_MUTEX`, so no other thread can call
-            // `getenv`/`setenv` concurrently. `set_var` is unsafe in Rust 2024
-            // only because of cross-thread races, which the mutex prevents.
-            unsafe {
-                std::env::set_var(key, value);
-            }
-            Self { key, original }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        #[allow(unsafe_code)]
-        fn drop(&mut self) {
-            // SAFETY: the originating test still holds `ENV_MUTEX` when this
-            // `Drop` runs, so the restoration call cannot race with other env
-            // mutations.
-            match self.original.take() {
-                Some(value) => unsafe {
-                    std::env::set_var(self.key, value);
-                },
-                None => unsafe {
-                    std::env::remove_var(self.key);
-                },
-            }
-        }
-    }
-
-    #[test]
-    fn env_guard_restores_environment() {
-        const KEY: &str = "OC_RSYNC_EMBEDDING_TEST_ENVGUARD";
-        let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
-        let original = std::env::var_os(KEY);
-
-        {
-            let _guard = EnvGuard::set(KEY, "temporary-value");
-            assert_eq!(
-                std::env::var_os(KEY),
-                Some(OsString::from("temporary-value"))
-            );
-        }
-
-        assert_eq!(std::env::var_os(KEY), original);
-    }
-
     #[test]
     fn server_config_can_be_constructed() {
         let config = ServerConfig::from_flag_string_and_args(

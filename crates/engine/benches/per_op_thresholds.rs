@@ -159,24 +159,8 @@ impl Drop for WorkDir {
 /// number, so the probe conservatively returns `true` (treat as
 /// "cannot rule out NFS", warn-only path).
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
 fn looks_like_nfs(path: &Path) -> bool {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-    const NFS_SUPER_MAGIC: libc::__fsword_t = 0x6969;
-    let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else {
-        return true;
-    };
-    // SAFETY: `cpath` is a NUL-terminated C string owned for the call,
-    // and `buf` is a stack-resident `libc::statfs` we own for the call
-    // duration. Both pointers are valid and properly aligned. Standard
-    // `libc::statfs` invocation idiom.
-    let mut buf: libc::statfs = unsafe { std::mem::zeroed() };
-    let rc = unsafe { libc::statfs(cpath.as_ptr(), &mut buf) };
-    if rc != 0 {
-        return true;
-    }
-    buf.f_type == NFS_SUPER_MAGIC
+    rustix::fs::statfs(path).map_or(true, |fs| fs.f_type == rustix::fs::NFS_SUPER_MAGIC)
 }
 
 #[cfg(not(target_os = "linux"))]

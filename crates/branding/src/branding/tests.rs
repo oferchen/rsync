@@ -2,7 +2,7 @@ use super::brand::matches_program_alias;
 use super::*;
 use ::core::str::FromStr;
 use std::env;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -17,32 +17,10 @@ fn acquire_env_lock() -> MutexGuard<'static, ()> {
         .expect("environment lock poisoned during test")
 }
 
-#[allow(unsafe_code)]
-fn set_env_var(key: &'static str, value: impl AsRef<OsStr>) {
-    // SAFETY: callers serialise environment mutation through `env_lock()`, so no
-    // other thread can observe `getenv`/`setenv` mid-update. `set_var` is unsafe
-    // in Rust 2024 only because of cross-thread races, which the lock prevents.
-    unsafe {
-        env::set_var(key, value);
-    }
-    super::override_env::reset_brand_override_cache();
-}
-
-#[allow(unsafe_code)]
-fn remove_env_var(key: &'static str) {
-    // SAFETY: callers serialise environment mutation through `env_lock()`, so no
-    // other thread can observe `getenv`/`unsetenv` mid-update. `remove_var` is
-    // unsafe in Rust 2024 only because of cross-thread races, which the lock
-    // prevents.
-    unsafe {
-        env::remove_var(key);
-    }
-    super::override_env::reset_brand_override_cache();
-}
-
+/// Holds the test env lock, applies one change through `platform`'s guard and
+/// resets the brand cache after the change and after its restoration.
 struct EnvGuard {
-    key: &'static str,
-    previous: Option<OsString>,
+    change: Option<platform::env::EnvGuard>,
     _lock: MutexGuard<'static, ()>,
 }
 
@@ -52,22 +30,18 @@ impl EnvGuard {
         V: AsRef<OsStr>,
     {
         let lock = acquire_env_lock();
-        let previous = env::var_os(key);
-        set_env_var(key, value);
-        Self {
-            key,
-            previous,
-            _lock: lock,
-        }
+        Self::applied(platform::env::EnvGuard::set(key, value), lock)
     }
 
     fn remove(key: &'static str) -> Self {
         let lock = acquire_env_lock();
-        let previous = env::var_os(key);
-        remove_env_var(key);
+        Self::applied(platform::env::EnvGuard::remove(key), lock)
+    }
+
+    fn applied(change: platform::env::EnvGuard, lock: MutexGuard<'static, ()>) -> Self {
+        super::override_env::reset_brand_override_cache();
         Self {
-            key,
-            previous,
+            change: Some(change),
             _lock: lock,
         }
     }
@@ -75,11 +49,8 @@ impl EnvGuard {
 
 impl Drop for EnvGuard {
     fn drop(&mut self) {
-        if let Some(previous) = self.previous.take() {
-            set_env_var(self.key, previous);
-        } else {
-            remove_env_var(self.key);
-        }
+        drop(self.change.take());
+        super::override_env::reset_brand_override_cache();
     }
 }
 

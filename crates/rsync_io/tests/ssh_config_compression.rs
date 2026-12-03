@@ -11,56 +11,17 @@
 
 #![cfg(feature = "ssh-config-parse")]
 
-use std::env;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
 use std::sync::Mutex;
 
+use platform::env::EnvGuard;
 use rsync_io::ssh::SshCommand;
 use tempfile::TempDir;
 
 /// Serialises every test in this binary; environment mutation is not
 /// thread-safe in Rust 2024.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-/// RAII guard that scopes an environment-variable mutation to the
-/// surrounding test. Mirrors the inline pattern used by
-/// `crates/cli/src/frontend/arguments/env.rs`.
-struct EnvGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-impl EnvGuard {
-    fn set(key: &'static str, value: &OsStr) -> Self {
-        let previous = env::var_os(key);
-        // SAFETY: every caller holds `ENV_LOCK`, so no other thread can
-        // observe a torn read or invoke a concurrent setenv. set_var is
-        // unsafe in Rust 2024 only because of cross-thread races, which
-        // the mutex prevents.
-        #[allow(unsafe_code)]
-        unsafe {
-            env::set_var(key, value);
-        }
-        Self { key, previous }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        // SAFETY: the surrounding test still holds `ENV_LOCK` when the
-        // guard drops, so restoration cannot race a concurrent reader
-        // or writer.
-        #[allow(unsafe_code)]
-        unsafe {
-            if let Some(value) = self.previous.take() {
-                env::set_var(self.key, value);
-            } else {
-                env::remove_var(self.key);
-            }
-        }
-    }
-}
 
 /// Writes `body` to `dir/.ssh/config`.
 fn write_ssh_config(dir: &TempDir, body: &str) {

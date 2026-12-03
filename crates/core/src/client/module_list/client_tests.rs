@@ -6,9 +6,6 @@
 //! protocol so the assertions verify wire behaviour end to end rather than
 //! individual parser units (those live beside their sources).
 
-use std::env;
-#[cfg(unix)]
-use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -16,6 +13,7 @@ use std::sync::{Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use platform::env::EnvGuard;
 use protocol::{NegotiationError, ProtocolVersion};
 
 use super::super::{
@@ -39,66 +37,6 @@ static ENV_GUARD: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn env_lock() -> &'static Mutex<()> {
     ENV_GUARD.get_or_init(|| Mutex::new(()))
-}
-
-struct EnvGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-impl EnvGuard {
-    fn set(key: &'static str, value: &str) -> Self {
-        let previous = env::var_os(key);
-        #[allow(unsafe_code)]
-        // SAFETY: Test-only EnvGuard serializes env access; no other threads read this key concurrently.
-        unsafe {
-            env::set_var(key, value);
-        }
-        Self { key, previous }
-    }
-
-    // Only the #[cfg(unix)] connect-program test uses set_os/remove (the
-    // RSYNC_CONNECT_PROG/RSYNC_SHELL/RSYNC_PROXY env vars), so gate them to unix
-    // to avoid a dead-code error on Windows under -D warnings.
-    #[cfg(unix)]
-    fn set_os(key: &'static str, value: &OsStr) -> Self {
-        let previous = env::var_os(key);
-        #[allow(unsafe_code)]
-        // SAFETY: Test-only EnvGuard serializes env access; no other threads read this key concurrently.
-        unsafe {
-            env::set_var(key, value);
-        }
-        Self { key, previous }
-    }
-
-    #[cfg(unix)]
-    fn remove(key: &'static str) -> Self {
-        let previous = env::var_os(key);
-        #[allow(unsafe_code)]
-        // SAFETY: Test-only EnvGuard serializes env access; no other threads read this key concurrently.
-        unsafe {
-            env::remove_var(key);
-        }
-        Self { key, previous }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        if let Some(value) = self.previous.take() {
-            #[allow(unsafe_code)]
-            // SAFETY: Test-only EnvGuard restores prior value during Drop; no concurrent env access in test scope.
-            unsafe {
-                env::set_var(self.key, value);
-            }
-        } else {
-            #[allow(unsafe_code)]
-            // SAFETY: Test-only EnvGuard removes key during Drop; no concurrent env access in test scope.
-            unsafe {
-                env::remove_var(self.key);
-            }
-        }
-    }
 }
 
 fn spawn_stub_daemon(
@@ -439,7 +377,7 @@ fn run_module_list_accepts_lowercase_proxy_status_line() {
     let _env_lock = env_lock().lock().expect("env mutex poisoned");
     let _guard = EnvGuard::set(
         "RSYNC_PROXY",
-        &format!("{}:{}", proxy_addr.ip(), proxy_addr.port()),
+        format!("{}:{}", proxy_addr.ip(), proxy_addr.port()),
     );
 
     let request = ModuleListRequest::from_components(
@@ -985,7 +923,7 @@ fn run_module_list_uses_connect_program_command() {
          printf \"example\\t$CONNECT_HOST:$CONNECT_PORT\\n@RSYNCD: EXIT\\n\"'",
     );
 
-    let _prog_guard = EnvGuard::set_os("RSYNC_CONNECT_PROG", &command);
+    let _prog_guard = EnvGuard::set("RSYNC_CONNECT_PROG", &command);
     let _shell_guard = EnvGuard::remove("RSYNC_SHELL");
     let _proxy_guard = EnvGuard::remove("RSYNC_PROXY");
 
@@ -1018,7 +956,7 @@ fn connect_program_does_not_receive_rsync_port() {
          read request\n\
          printf \"example\\t${RSYNC_PORT-unset}\\n@RSYNCD: EXIT\\n\"'",
     );
-    let _prog_guard = EnvGuard::set_os("RSYNC_CONNECT_PROG", &command);
+    let _prog_guard = EnvGuard::set("RSYNC_CONNECT_PROG", &command);
     let _port_guard = EnvGuard::remove("RSYNC_PORT");
     let _shell_guard = EnvGuard::remove("RSYNC_SHELL");
     let _proxy_guard = EnvGuard::remove("RSYNC_PROXY");
@@ -1053,7 +991,7 @@ fn connect_program_host_refusal_exits_socket_io() {
     // The template must contain a specifier: upstream inspects the host only
     // inside `if (prog && strchr(prog, '%'))`, so a template without one never
     // reaches the refusal at all.
-    let _prog_guard = EnvGuard::set_os("RSYNC_CONNECT_PROG", &OsString::from("sh -c 'echo %H'"));
+    let _prog_guard = EnvGuard::set("RSYNC_CONNECT_PROG", OsString::from("sh -c 'echo %H'"));
     let _shell_guard = EnvGuard::remove("RSYNC_SHELL");
     let _proxy_guard = EnvGuard::remove("RSYNC_PROXY");
 
@@ -1211,7 +1149,7 @@ fn run_module_list_via_proxy_connects_through_tunnel() {
     let _env_lock = env_lock().lock().expect("env mutex poisoned");
     let _guard = EnvGuard::set(
         "RSYNC_PROXY",
-        &format!("{}:{}", proxy_addr.ip(), proxy_addr.port()),
+        format!("{}:{}", proxy_addr.ip(), proxy_addr.port()),
     );
 
     let request = ModuleListRequest::from_components(
@@ -1250,7 +1188,7 @@ fn run_module_list_via_proxy_includes_auth_header() {
     let _env_lock = env_lock().lock().expect("env mutex poisoned");
     let _guard = EnvGuard::set(
         "RSYNC_PROXY",
-        &format!("user:secret@{}:{}", proxy_addr.ip(), proxy_addr.port()),
+        format!("user:secret@{}:{}", proxy_addr.ip(), proxy_addr.port()),
     );
 
     let request = ModuleListRequest::from_components(
@@ -1285,7 +1223,7 @@ fn proxy_connect_request_names_the_idn_host_as_its_a_label() {
     let _env_lock = env_lock().lock().expect("env mutex poisoned");
     let _guard = EnvGuard::set(
         "RSYNC_PROXY",
-        &format!("{}:{}", proxy_addr.ip(), proxy_addr.port()),
+        format!("{}:{}", proxy_addr.ip(), proxy_addr.port()),
     );
 
     let request = ModuleListRequest::from_components(
