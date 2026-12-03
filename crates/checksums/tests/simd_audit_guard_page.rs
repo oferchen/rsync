@@ -8,6 +8,7 @@
 
 use checksums::RollingChecksum;
 use checksums::cpu_features::{SimdLevel, reset_simd_override_for_tests};
+use fast_io::guard_page::GuardPageBuffer;
 
 fn checksum_at(level: SimdLevel, data: &[u8]) -> u32 {
     reset_simd_override_for_tests(level);
@@ -40,27 +41,7 @@ fn report_coverage() {
 #[test]
 fn simd_rolling_checksum_never_reads_past_the_slice_end() {
     report_coverage();
-    let pagesz = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    assert!(pagesz > 0, "sysconf(_SC_PAGESIZE) gave {pagesz}");
-    let pagesz = pagesz as usize;
-    let region = pagesz * 4;
-
-    let base = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            region,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANON,
-            -1,
-            0,
-        )
-    };
-    assert_ne!(base, libc::MAP_FAILED, "mmap failed");
-    let base = base as *mut u8;
-
-    let rc =
-        unsafe { libc::mprotect(base.add(region - pagesz) as *mut _, pagesz, libc::PROT_NONE) };
-    assert_eq!(rc, 0, "mprotect failed");
+    let mut guarded = GuardPageBuffer::new(3).expect("guard-page mapping");
 
     let levels: &[SimdLevel] = &[
         SimdLevel::Auto,
@@ -73,11 +54,11 @@ fn simd_rolling_checksum_never_reads_past_the_slice_end() {
     // Every length up to 3 pages, so every remainder mod 16/32/64 and both
     // alignments are covered with the last byte abutting the guard page.
     for len in 1..=4096usize {
-        let buf = unsafe { base.add(region - pagesz - len) };
-        for i in 0..len {
-            unsafe { buf.add(i).write(((i + (i % 3) + (i % 11)) % 256) as u8) };
+        let buf = guarded.tail_mut(len);
+        for (i, byte) in buf.iter_mut().enumerate() {
+            *byte = ((i + (i % 3) + (i % 11)) % 256) as u8;
         }
-        let data = unsafe { std::slice::from_raw_parts(buf, len) };
+        let data: &[u8] = buf;
 
         let reference = checksum_at(SimdLevel::None, data);
         for &level in levels {
@@ -89,6 +70,4 @@ fn simd_rolling_checksum_never_reads_past_the_slice_end() {
             );
         }
     }
-
-    unsafe { libc::munmap(base as *mut _, region) };
 }

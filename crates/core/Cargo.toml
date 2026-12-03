@@ -136,9 +136,6 @@ tempfile = { workspace = true }
 test-support = { path = "../test-support", features = ["daemon"] }
 tracing-subscriber = { workspace = true }
 criterion = { workspace = true }
-# Integration tests send signals (libc::kill), set macOS creation times
-# (libc::setattrlist) and probe the effective uid (rustix::process::geteuid).
-libc = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["process"] }

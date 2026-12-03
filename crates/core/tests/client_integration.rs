@@ -10,47 +10,10 @@ use core::client::{
 };
 use test_timeout::{LOCAL_TIMEOUT, run_with_timeout};
 
-/// Sets the creation time (birth time) of a file via `setattrlist(2)`.
+/// Sets the creation time (birth time) of a file.
 #[cfg(target_os = "macos")]
 fn set_birthtime(path: &Path, secs: i64) {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    #[repr(C)]
-    struct AttrBuf {
-        timespec: libc::timespec,
-    }
-
-    let c_path = CString::new(path.as_os_str().as_bytes()).expect("valid path");
-
-    // SAFETY: libc::attrlist is a POD struct with no Drop; zero-init is valid before field assignment.
-    let mut attrlist: libc::attrlist = unsafe { std::mem::zeroed() };
-    attrlist.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
-    attrlist.commonattr = libc::ATTR_CMN_CRTIME;
-
-    let buf = AttrBuf {
-        timespec: libc::timespec {
-            tv_sec: secs,
-            tv_nsec: 0,
-        },
-    };
-
-    // SAFETY: Test-only FFI; c_path/attrlist/buf are valid, correctly sized, and live for the call.
-    let ret = unsafe {
-        libc::setattrlist(
-            c_path.as_ptr(),
-            &attrlist as *const _ as *mut _,
-            &buf as *const _ as *mut libc::c_void,
-            std::mem::size_of::<AttrBuf>(),
-            0,
-        )
-    };
-    assert_eq!(
-        ret,
-        0,
-        "setattrlist failed: {}",
-        std::io::Error::last_os_error()
-    );
+    fast_io::file_times::set_path_crtime(path, secs).expect("set creation time");
 }
 
 /// Reads the creation time (birth time) of a file as seconds since the Unix epoch.

@@ -47,7 +47,11 @@ fn sigint_removes_temp_orphans_from_destination() {
     let fixture = StalledTransfer::start();
     fixture.add_file("large.bin", TEST_FILE_SIZE);
     let url = format!("{}/large.bin", fixture.module_url());
-    fixture.interrupt(&test_support::oc_rsync_bin(), &[&url], libc::SIGINT);
+    fixture.interrupt(
+        &test_support::oc_rsync_bin(),
+        &[&url],
+        platform::signal::SIGINT,
+    );
 
     assert!(
         !fixture.dest_path().join("large.bin").exists(),
@@ -75,7 +79,11 @@ fn sigint_leaves_no_temp_orphans_in_nested_tree() {
         fixture.add_file(name, TEST_FILE_SIZE);
     }
     let url = format!("{}/", fixture.module_url());
-    fixture.interrupt(&test_support::oc_rsync_bin(), &["-r", &url], libc::SIGINT);
+    fixture.interrupt(
+        &test_support::oc_rsync_bin(),
+        &["-r", &url],
+        platform::signal::SIGINT,
+    );
 
     let orphans = find_temp_files(fixture.dest_path());
     assert!(
@@ -109,7 +117,7 @@ fn sigint_retains_partial_prefix_with_partial_flag() {
     fixture.interrupt(
         &test_support::oc_rsync_bin(),
         &["--partial", &url],
-        libc::SIGINT,
+        platform::signal::SIGINT,
     );
 
     let dest_file = fixture.dest_path().join("large.bin");

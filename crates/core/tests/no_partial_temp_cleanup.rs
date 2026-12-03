@@ -31,7 +31,11 @@ fn no_partial_single_file_no_residue_on_kill() {
     let fixture = StalledTransfer::start();
     fixture.add_file("large.bin", TEST_FILE_SIZE);
     let url = format!("{}/large.bin", fixture.module_url());
-    fixture.interrupt(&test_support::oc_rsync_bin(), &[&url], libc::SIGTERM);
+    fixture.interrupt(
+        &test_support::oc_rsync_bin(),
+        &[&url],
+        platform::signal::SIGTERM,
+    );
 
     assert!(
         !fixture.dest_path().join("large.bin").exists(),
@@ -60,7 +64,11 @@ fn no_partial_multi_file_no_residue_on_kill() {
         fixture.add_file(name, *size);
     }
     let url = format!("{}/", fixture.module_url());
-    fixture.interrupt(&test_support::oc_rsync_bin(), &["-r", &url], libc::SIGTERM);
+    fixture.interrupt(
+        &test_support::oc_rsync_bin(),
+        &["-r", &url],
+        platform::signal::SIGTERM,
+    );
 
     let orphans = find_temp_files(fixture.dest_path());
     assert!(
@@ -91,7 +99,11 @@ fn no_partial_preserves_dirs_but_removes_temps() {
         fixture.add_file(name, TEST_FILE_SIZE);
     }
     let url = format!("{}/", fixture.module_url());
-    fixture.interrupt(&test_support::oc_rsync_bin(), &["-r", &url], libc::SIGTERM);
+    fixture.interrupt(
+        &test_support::oc_rsync_bin(),
+        &["-r", &url],
+        platform::signal::SIGTERM,
+    );
 
     let orphans = find_temp_files(fixture.dest_path());
     assert!(
@@ -125,7 +137,7 @@ fn upstream_client_no_partial_cleans_up_on_kill() {
     let fixture = StalledTransfer::start();
     fixture.add_file("large.bin", TEST_FILE_SIZE);
     let url = format!("{}/large.bin", fixture.module_url());
-    fixture.interrupt(&upstream, &[&url], libc::SIGTERM);
+    fixture.interrupt(&upstream, &[&url], platform::signal::SIGTERM);
 
     assert!(
         !fixture.dest_path().join("large.bin").exists(),
