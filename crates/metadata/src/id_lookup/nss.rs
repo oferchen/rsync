@@ -11,7 +11,6 @@
 
 use super::converter::with_name_converter;
 use super::error::{LookupError, LookupResult};
-use rustix::process::{RawGid, RawUid};
 use std::ffi::{CStr, CString};
 use std::io;
 use std::mem::MaybeUninit;
@@ -22,7 +21,7 @@ use std::ptr;
 /// Returns `Ok(Some(name))` if the user exists, `Ok(None)` if not found.
 /// Uses `getpwuid_r` for thread-safe lookup. When a name converter is
 /// installed via [`super::set_name_converter`], delegates to it instead.
-pub fn lookup_user_name(uid: RawUid) -> LookupResult<Vec<u8>> {
+pub fn lookup_user_name(uid: u32) -> LookupResult<Vec<u8>> {
     // upstream: uidlist.c:114-121 - the converter replaces getpwuid outright.
     if let Some(outcome) = with_name_converter(|nc| nc.uid_to_name(uid)) {
         return outcome
@@ -73,7 +72,7 @@ pub fn lookup_user_name(uid: RawUid) -> LookupResult<Vec<u8>> {
 /// Returns `Ok(Some(uid))` if the user exists, `Ok(None)` if not found.
 /// Uses `getpwnam_r` for thread-safe lookup. When a name converter is
 /// installed via [`super::set_name_converter`], delegates to it instead.
-pub fn lookup_user_by_name(name: &[u8]) -> LookupResult<RawUid> {
+pub fn lookup_user_by_name(name: &[u8]) -> LookupResult<u32> {
     // upstream: uidlist.c:146 `user_to_uid()` - an empty name is "no id",
     // decided before the converter or the host database is consulted.
     if name.is_empty() {
@@ -84,9 +83,7 @@ pub fn lookup_user_by_name(name: &[u8]) -> LookupResult<RawUid> {
     if let Ok(name_str) = std::str::from_utf8(name)
         && let Some(outcome) = with_name_converter(|nc| nc.name_to_uid(name_str))
     {
-        return outcome
-            .into_lookup()
-            .map(|uid| uid.map(|uid| uid as RawUid));
+        return outcome.into_lookup();
     }
 
     let Ok(c_name) = CString::new(name) else {
@@ -118,7 +115,7 @@ pub fn lookup_user_by_name(name: &[u8]) -> LookupResult<RawUid> {
             }
             // SAFETY: `result` is non-null, so getpwnam_r successfully initialized `pwd`.
             let pwd = unsafe { pwd.assume_init() };
-            return Ok(Some(pwd.pw_uid as RawUid));
+            return Ok(Some(pwd.pw_uid));
         }
 
         if errno == libc::ERANGE {
@@ -135,7 +132,7 @@ pub fn lookup_user_by_name(name: &[u8]) -> LookupResult<RawUid> {
 /// Returns `Ok(Some(name))` if the group exists, `Ok(None)` if not found.
 /// Uses `getgrgid_r` for thread-safe lookup. When a name converter is
 /// installed via [`super::set_name_converter`], delegates to it instead.
-pub fn lookup_group_name(gid: RawGid) -> LookupResult<Vec<u8>> {
+pub fn lookup_group_name(gid: u32) -> LookupResult<Vec<u8>> {
     // upstream: uidlist.c:131-134 - the converter replaces getgrgid outright.
     if let Some(outcome) = with_name_converter(|nc| nc.gid_to_name(gid)) {
         return outcome
@@ -186,7 +183,7 @@ pub fn lookup_group_name(gid: RawGid) -> LookupResult<Vec<u8>> {
 /// Returns `Ok(Some(gid))` if the group exists, `Ok(None)` if not found.
 /// Uses `getgrnam_r` for thread-safe lookup. When a name converter is
 /// installed via [`super::set_name_converter`], delegates to it instead.
-pub fn lookup_group_by_name(name: &[u8]) -> LookupResult<RawGid> {
+pub fn lookup_group_by_name(name: &[u8]) -> LookupResult<u32> {
     // upstream: uidlist.c:172 `group_to_gid()` - an empty name is "no id",
     // decided before the converter or the host database is consulted.
     if name.is_empty() {
@@ -197,9 +194,7 @@ pub fn lookup_group_by_name(name: &[u8]) -> LookupResult<RawGid> {
     if let Ok(name_str) = std::str::from_utf8(name)
         && let Some(outcome) = with_name_converter(|nc| nc.name_to_gid(name_str))
     {
-        return outcome
-            .into_lookup()
-            .map(|gid| gid.map(|gid| gid as RawGid));
+        return outcome.into_lookup();
     }
 
     let Ok(c_name) = CString::new(name) else {
@@ -231,7 +226,7 @@ pub fn lookup_group_by_name(name: &[u8]) -> LookupResult<RawGid> {
             }
             // SAFETY: `result` is non-null, so getgrnam_r successfully initialized `grp`.
             let grp = unsafe { grp.assume_init() };
-            return Ok(Some(grp.gr_gid as RawGid));
+            return Ok(Some(grp.gr_gid));
         }
 
         if errno == libc::ERANGE {
@@ -254,7 +249,7 @@ pub fn lookup_group_by_name(name: &[u8]) -> LookupResult<RawGid> {
 /// upstream: uidlist.c:578 `getallgroups()` - `getpwuid()` then
 /// `getgrouplist(pw->pw_name, pw->pw_gid, ...)`; consumed by
 /// clientserver.c:712 `want_all_groups()` (called at clientserver.c:849) for `gid = *`.
-pub fn supplementary_gids_for_uid(uid: RawUid) -> Result<Vec<u32>, io::Error> {
+pub fn supplementary_gids_for_uid(uid: u32) -> Result<Vec<u32>, io::Error> {
     use nix::unistd::{Uid, User};
 
     let user = User::from_uid(Uid::from_raw(uid))

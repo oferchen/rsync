@@ -11,8 +11,6 @@ use std::fs;
 use std::path::Path;
 
 #[cfg(unix)]
-use std::io;
-#[cfg(unix)]
 use std::os::fd::BorrowedFd;
 
 /// Applies atime/mtime to `destination` with an anchored, open-free
@@ -59,26 +57,7 @@ fn set_times_via(
             || fast_io::secure_utimes_at(destination, atime, mtime, follow_symlinks),
         );
     }
-    let to_timespec = |time: Option<FileTime>| match time {
-        Some(time) => rustix::fs::Timespec {
-            tv_sec: time.unix_seconds(),
-            tv_nsec: time.nanoseconds().into(),
-        },
-        None => rustix::fs::Timespec {
-            tv_sec: 0,
-            tv_nsec: rustix::fs::UTIME_OMIT,
-        },
-    };
-    let times = rustix::fs::Timestamps {
-        last_access: to_timespec(atime),
-        last_modification: to_timespec(mtime),
-    };
-    let flags = if follow_symlinks {
-        rustix::fs::AtFlags::empty()
-    } else {
-        rustix::fs::AtFlags::SYMLINK_NOFOLLOW
-    };
-    rustix::fs::utimensat(rustix::fs::CWD, destination, &times, flags).map_err(io::Error::from)
+    fast_io::set_path_times(destination, atime, mtime, follow_symlinks)
 }
 
 /// Non-Unix counterpart to [`set_times_via`] using the [`filetime`] crate.
@@ -224,27 +203,8 @@ pub(super) fn set_timestamp_with_fd(
 
     // upstream: rsync.c:725-726,745 - omit the access time (UTIME_OMIT) when
     // it must not be written; otherwise set it with a zeroed nanosecond field.
-    let last_access = match accessed {
-        Some(accessed) => rustix::fs::Timespec {
-            tv_sec: accessed.unix_seconds(),
-            tv_nsec: 0,
-        },
-        None => rustix::fs::Timespec {
-            tv_sec: 0,
-            tv_nsec: rustix::fs::UTIME_OMIT,
-        },
-    };
-    let timestamps = rustix::fs::Timestamps {
-        last_access,
-        last_modification: rustix::fs::Timespec {
-            tv_sec: modified.unix_seconds(),
-            tv_nsec: modified.nanoseconds().into(),
-        },
-    };
-
-    rustix::fs::futimens(fd, &timestamps).map_err(|error| {
-        MetadataError::new("preserve timestamps", destination, io::Error::from(error))
-    })?;
+    fast_io::set_fd_times(fd, accessed, Some(modified))
+        .map_err(|error| MetadataError::new("preserve timestamps", destination, error))?;
 
     Ok(())
 }
@@ -329,20 +289,8 @@ pub(super) fn apply_atime_only_from_metadata_with_fd(
         }
     };
 
-    let timestamps = rustix::fs::Timestamps {
-        last_access: rustix::fs::Timespec {
-            tv_sec: source_atime.unix_seconds(),
-            tv_nsec: source_atime.nanoseconds().into(),
-        },
-        last_modification: rustix::fs::Timespec {
-            tv_sec: dest_mtime.unix_seconds(),
-            tv_nsec: dest_mtime.nanoseconds().into(),
-        },
-    };
-
-    rustix::fs::futimens(fd, &timestamps).map_err(|error| {
-        MetadataError::new("preserve access time", destination, io::Error::from(error))
-    })?;
+    fast_io::set_fd_times(fd, Some(source_atime), Some(dest_mtime))
+        .map_err(|error| MetadataError::new("preserve access time", destination, error))?;
 
     Ok(())
 }

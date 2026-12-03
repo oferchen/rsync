@@ -9,7 +9,6 @@
 use crate::id_lookup::{
     lookup_group_by_name, lookup_group_name, lookup_user_by_name, lookup_user_name,
 };
-use rustix::process::{RawGid, RawUid};
 use std::io;
 
 use super::parse::{parse_matcher, parse_target};
@@ -225,10 +224,10 @@ impl NameMapping {
     /// (uidlist.c:297-315) which folds the `--usermap` scan into `recv_add_id`.
     pub(crate) fn map_uid_named(
         &self,
-        uid: RawUid,
+        uid: u32,
         name: Option<&[u8]>,
         numeric_ids: bool,
-    ) -> io::Result<Option<RawUid>> {
+    ) -> io::Result<Option<u32>> {
         self.resolve_rule_named(uid, name, numeric_ids)?
             .map(|rule| rule.target.resolve_uid())
             .transpose()
@@ -240,10 +239,10 @@ impl NameMapping {
     /// `match_gid` (uidlist.c:317-337).
     pub(crate) fn map_gid_named(
         &self,
-        gid: RawGid,
+        gid: u32,
         name: Option<&[u8]>,
         numeric_ids: bool,
-    ) -> io::Result<Option<RawGid>> {
+    ) -> io::Result<Option<u32>> {
         self.resolve_rule_named(gid, name, numeric_ids)?
             .map(|rule| rule.target.resolve_gid())
             .transpose()
@@ -256,8 +255,8 @@ impl NameMapping {
     /// silently skip every name and wildcard rule.
     fn lookup_name(&self, identifier: u32) -> io::Result<Option<String>> {
         let bytes = match self.kind {
-            MappingKind::User => lookup_user_name(identifier as RawUid)?,
-            MappingKind::Group => lookup_group_name(identifier as RawGid)?,
+            MappingKind::User => lookup_user_name(identifier)?,
+            MappingKind::Group => lookup_group_name(identifier)?,
         };
         Ok(bytes.map(|bytes| match String::from_utf8(bytes) {
             Ok(name) => name,
@@ -278,14 +277,14 @@ impl NameMapping {
     }
 
     /// Applies the mapping rules to a UID, returning the mapped UID if a rule matches.
-    pub(super) fn map_uid(&self, uid: RawUid, numeric_ids: bool) -> io::Result<Option<RawUid>> {
+    pub(super) fn map_uid(&self, uid: u32, numeric_ids: bool) -> io::Result<Option<u32>> {
         self.resolve_rule(uid, numeric_ids)?
             .map(|rule| rule.target.resolve_uid())
             .transpose()
     }
 
     /// Applies the mapping rules to a GID, returning the mapped GID if a rule matches.
-    pub(super) fn map_gid(&self, gid: RawGid, numeric_ids: bool) -> io::Result<Option<RawGid>> {
+    pub(super) fn map_gid(&self, gid: u32, numeric_ids: bool) -> io::Result<Option<u32>> {
         self.resolve_rule(gid, numeric_ids)?
             .map(|rule| rule.target.resolve_gid())
             .transpose()

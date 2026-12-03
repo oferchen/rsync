@@ -1,8 +1,6 @@
 use super::*;
 #[cfg(unix)]
 use crate::id_lookup::{map_gid, map_uid};
-#[cfg(unix)]
-use crate::ownership;
 use filetime::FileTime;
 use std::fs;
 #[cfg(unix)]
@@ -60,8 +58,6 @@ fn file_permissions_and_times_are_preserved() {
 #[cfg(unix)]
 #[test]
 fn file_ownership_is_preserved_when_requested() {
-    use rustix::fs::{AtFlags, CWD, chownat};
-
     if rustix::process::geteuid().as_raw() != 0 {
         return;
     }
@@ -74,14 +70,7 @@ fn file_ownership_is_preserved_when_requested() {
 
     let owner = 12_345;
     let group = 54_321;
-    chownat(
-        CWD,
-        &source,
-        Some(ownership::uid_from_raw(owner)),
-        Some(ownership::gid_from_raw(group)),
-        AtFlags::empty(),
-    )
-    .expect("assign ownership");
+    std::os::unix::fs::chown(&source, Some(owner), Some(group)).expect("assign ownership");
 
     let metadata = fs::metadata(&source).expect("metadata");
     apply_file_metadata_with_options(
@@ -227,7 +216,7 @@ fn metadata_options_numeric_ids_toggle() {
 fn map_uid_round_trips_current_user_without_numeric_flag() {
     let uid = rustix::process::geteuid().as_raw();
     let mapped = map_uid(uid, false).expect("uid");
-    assert_eq!(mapped.as_raw(), uid);
+    assert_eq!(mapped, uid);
 }
 
 #[cfg(unix)]
@@ -235,7 +224,7 @@ fn map_uid_round_trips_current_user_without_numeric_flag() {
 fn map_gid_round_trips_current_group_without_numeric_flag() {
     let gid = rustix::process::getegid().as_raw();
     let mapped = map_gid(gid, false).expect("gid");
-    assert_eq!(mapped.as_raw(), gid);
+    assert_eq!(mapped, gid);
 }
 
 #[test]
@@ -558,7 +547,7 @@ fn group_override_non_root_chown_to_foreign_group_is_skipped_not_fatal() {
     let egid = rustix::process::getegid().as_raw();
     let foreign_gid = (1u32..=4096)
         .map(|delta| egid.wrapping_add(delta))
-        .find(|candidate| !super::ownership::process_in_group(ownership::gid_from_raw(*candidate)))
+        .find(|candidate| !super::ownership::process_in_group(*candidate))
         .expect("must find a gid outside the process's groups");
 
     let temp = test_support::create_tempdir();
@@ -664,7 +653,7 @@ fn symlink_group_override_non_root_chown_to_foreign_group_is_skipped_not_fatal()
     let egid = rustix::process::getegid().as_raw();
     let foreign_gid = (1u32..=4096)
         .map(|delta| egid.wrapping_add(delta))
-        .find(|candidate| !super::ownership::process_in_group(ownership::gid_from_raw(*candidate)))
+        .find(|candidate| !super::ownership::process_in_group(*candidate))
         .expect("must find a gid outside the process's groups");
 
     let temp = test_support::create_tempdir();
@@ -3205,8 +3194,8 @@ fn non_root_ownership_gate_drops_owner_keeps_member_group() {
         return;
     }
 
-    let owner = Some(ownership::uid_from_raw(0));
-    let group = Some(ownership::gid_from_raw(rustix::process::getegid().as_raw()));
+    let owner = Some(0);
+    let group = Some(rustix::process::getegid().as_raw());
 
     let gated_owner = super::ownership::gate_preserved_owner(owner);
     let gated_group = super::ownership::gate_preserved_group(group);

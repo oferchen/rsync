@@ -7,7 +7,6 @@
 //! `uidlist.c`.
 
 use crate::id_lookup::{lookup_group_by_name, lookup_user_by_name};
-use rustix::process::{RawGid, RawUid};
 use std::io;
 use thiserror::Error;
 
@@ -111,9 +110,9 @@ impl MappingTarget {
     ///
     /// Returns [`io::ErrorKind::NotFound`] if a name target cannot be
     /// resolved on the receiver.
-    pub(crate) fn resolve_uid(&self) -> io::Result<RawUid> {
+    pub(crate) fn resolve_uid(&self) -> io::Result<u32> {
         match self {
-            Self::Id(id) => Ok(*id as RawUid),
+            Self::Id(id) => Ok(*id),
             Self::Name(name) => match lookup_user_by_name(name.as_bytes())? {
                 Some(uid) => Ok(uid),
                 None => Err(io::Error::new(
@@ -128,9 +127,9 @@ impl MappingTarget {
     ///
     /// Returns [`io::ErrorKind::NotFound`] if a name target cannot be
     /// resolved on the receiver.
-    pub(crate) fn resolve_gid(&self) -> io::Result<RawGid> {
+    pub(crate) fn resolve_gid(&self) -> io::Result<u32> {
         match self {
-            Self::Id(id) => Ok(*id as RawGid),
+            Self::Id(id) => Ok(*id),
             Self::Name(name) => match lookup_group_by_name(name.as_bytes())? {
                 Some(gid) => Ok(gid),
                 None => Err(io::Error::new(

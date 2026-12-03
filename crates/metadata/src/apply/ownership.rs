@@ -12,13 +12,7 @@ use std::path::Path;
 #[cfg(unix)]
 use crate::id_lookup::{lookup_group_by_name, lookup_user_by_name, map_gid, map_uid};
 #[cfg(unix)]
-use crate::ownership;
-#[cfg(unix)]
 use protocol::idlist::{trace_set_gid, trace_set_uid};
-#[cfg(unix)]
-use rustix::fs::{self as unix_fs};
-#[cfg(unix)]
-use rustix::process::{RawGid, RawUid};
 #[cfg(unix)]
 use std::io;
 #[cfg(unix)]
@@ -67,8 +61,8 @@ use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
 fn chown_path(
     path: &Path,
-    owner: Option<unix_fs::Uid>,
-    group: Option<unix_fs::Gid>,
+    owner: Option<u32>,
+    group: Option<u32>,
     follow_symlinks: bool,
     parent_walk: super::ParentWalk<'_>,
     parent_dirfd: super::ParentDirFd<'_>,
@@ -82,8 +76,8 @@ fn chown_path(
         return nix::unistd::fchownat(
             nix::fcntl::AT_FDCWD,
             path,
-            owner.map(|uid| nix::unistd::Uid::from_raw(uid.as_raw())),
-            group.map(|gid| nix::unistd::Gid::from_raw(gid.as_raw())),
+            owner.map(nix::unistd::Uid::from_raw),
+            group.map(nix::unistd::Gid::from_raw),
             flag,
         )
         .map_err(|errno| {
@@ -93,8 +87,8 @@ fn chown_path(
 
     // `u32::MAX` is `fchownat`'s `(uid_t)-1` / `(gid_t)-1` "leave unchanged"
     // sentinel, matching `owner`/`group` of `None`.
-    let uid = owner.map(|uid| uid.as_raw()).unwrap_or(u32::MAX);
-    let gid = group.map(|gid| gid.as_raw()).unwrap_or(u32::MAX);
+    let uid = owner.unwrap_or(u32::MAX);
+    let gid = group.unwrap_or(u32::MAX);
     super::at_confined_parent(
         path,
         parent_dirfd,
@@ -111,12 +105,8 @@ fn chown_path(
 /// upstream: rsync.c:685-687 - `change_uid ? "chown" : "chgrp"`, where
 /// `change_uid` compares the wanted owner with the current one (rsync.c:655).
 #[cfg(unix)]
-fn ownership_context(
-    owner: Option<unix_fs::Uid>,
-    current: Option<&fast_io::EntryMetadata>,
-) -> &'static str {
-    let changes_owner =
-        owner.is_some_and(|uid| current.is_none_or(|meta| meta.uid() != uid.as_raw()));
+fn ownership_context(owner: Option<u32>, current: Option<&fast_io::EntryMetadata>) -> &'static str {
+    let changes_owner = owner.is_some_and(|uid| current.is_none_or(|meta| meta.uid() != uid));
     if changes_owner {
         crate::error::CHOWN_CONTEXT
     } else {
@@ -132,13 +122,13 @@ fn ownership_context(
 fn chown_fd(
     fd: BorrowedFd<'_>,
     path: &Path,
-    owner: Option<unix_fs::Uid>,
-    group: Option<unix_fs::Gid>,
+    owner: Option<u32>,
+    group: Option<u32>,
 ) -> Result<(), MetadataError> {
     nix::unistd::fchown(
         fd,
-        owner.map(|uid| nix::unistd::Uid::from_raw(uid.as_raw())),
-        group.map(|gid| nix::unistd::Gid::from_raw(gid.as_raw())),
+        owner.map(nix::unistd::Uid::from_raw),
+        group.map(nix::unistd::Gid::from_raw),
     )
     .map_err(|errno| MetadataError::new(crate::error::CHOWN_CONTEXT, path, io::Error::from(errno)))
 }
@@ -153,20 +143,20 @@ fn chown_fd(
 #[cfg(unix)]
 fn trace_chown_change(
     destination: &Path,
-    owner: Option<unix_fs::Uid>,
-    group: Option<unix_fs::Gid>,
+    owner: Option<u32>,
+    group: Option<u32>,
     existing: Option<&fast_io::EntryMetadata>,
 ) {
     let path = destination.display().to_string();
     if let Some(new_uid) = owner {
-        let new_raw: u32 = new_uid.as_raw();
+        let new_raw: u32 = new_uid;
         let from = existing.map(|m| m.uid()).unwrap_or(new_raw);
         if from != new_raw {
             trace_set_uid(&path, from, new_raw);
         }
     }
     if let Some(new_gid) = group {
-        let new_raw: u32 = new_gid.as_raw();
+        let new_raw: u32 = new_gid;
         let from = existing.map(|m| m.gid()).unwrap_or(new_raw);
         if from != new_raw {
             trace_set_gid(&path, from, new_raw);
@@ -231,20 +221,14 @@ fn suid_sgid_needs_restat(pre_chown_mode: Option<u32>) -> bool {
 #[cfg(unix)]
 fn post_chown_bookkeeping(
     destination: &Path,
-    owner: Option<unix_fs::Uid>,
-    group: Option<unix_fs::Gid>,
+    owner: Option<u32>,
+    group: Option<u32>,
     pre_chown: Option<&fast_io::EntryMetadata>,
 ) -> bool {
-    if id_is_impossible(
-        owner.map(|uid| uid.as_raw()),
-        pre_chown.map(|meta| meta.uid()),
-    ) {
+    if id_is_impossible(owner, pre_chown.map(|meta| meta.uid())) {
         warn_impossible_id("uid", destination);
     }
-    if id_is_impossible(
-        group.map(|gid| gid.as_raw()),
-        pre_chown.map(|meta| meta.gid()),
-    ) {
+    if id_is_impossible(group, pre_chown.map(|meta| meta.gid())) {
         warn_impossible_id("gid", destination);
     }
     suid_sgid_needs_restat(pre_chown.map(|meta| meta.mode()))
@@ -264,12 +248,12 @@ fn post_chown_bookkeeping(
 /// denied call (for example by a seccomp allowlist) would otherwise turn every
 /// supplementary-group chown into a silent skip.
 #[cfg(unix)]
-pub(super) fn process_in_group(gid: unix_fs::Gid) -> bool {
-    if crate::identity::effective_gid() == gid.as_raw() {
+pub(super) fn process_in_group(gid: u32) -> bool {
+    if crate::identity::effective_gid() == gid {
         return true;
     }
     match supplementary_groups() {
-        Ok(groups) => groups.contains(&gid.as_raw()),
+        Ok(groups) => groups.contains(&gid),
         Err(err) => {
             warn_getgroups_failed(&err);
             false
@@ -338,7 +322,7 @@ fn getgroups_failed_message(err: &io::Error) -> String {
 /// exit-code-23 error, e.g. under `-aR` when an implied parent directory is
 /// owned by another user, or under a non-root `--chown=user:group`.
 #[cfg(unix)]
-pub(super) fn gate_preserved_owner(owner: Option<unix_fs::Uid>) -> Option<unix_fs::Uid> {
+pub(super) fn gate_preserved_owner(owner: Option<u32>) -> Option<u32> {
     // The cached identity is libc-based (like `nix`), so the euid reflects
     // fakeroot's faked identity, making `am_root` true under fakeroot exactly
     // like upstream. A rustix raw syscall would report the real non-root euid
@@ -354,7 +338,7 @@ pub(super) fn gate_preserved_owner(owner: Option<unix_fs::Uid>) -> Option<unix_f
 /// non-root process may only set a group it belongs to, so a non-member group
 /// is skipped rather than attempted and failed.
 #[cfg(unix)]
-pub(super) fn gate_preserved_group(group: Option<unix_fs::Gid>) -> Option<unix_fs::Gid> {
+pub(super) fn gate_preserved_group(group: Option<u32>) -> Option<u32> {
     // See `gate_preserved_owner`: the cached identity is libc-based so
     // fakeroot's faked root euid is honoured, matching upstream's `am_root` gate.
     group.filter(|gid| crate::identity::is_root() || process_in_group(*gid))
@@ -378,7 +362,7 @@ pub fn group_is_settable(gid: u32) -> bool {
     {
         // See `gate_preserved_group`: the cached identity is libc-based so a
         // fakeroot euid counts as root, matching upstream's `am_root`.
-        crate::identity::is_root() || process_in_group(unix_fs::Gid::from_raw(gid))
+        crate::identity::is_root() || process_in_group(gid)
     }
     #[cfg(not(unix))]
     {
@@ -400,13 +384,10 @@ pub fn group_is_settable(gid: u32) -> bool {
 /// round-tripped through the receiver's database exactly as before.
 /// upstream: flist.c:1234 recv_user_name / uidlist.c:297 match_uid
 #[cfg(unix)]
-fn resolve_owner_uid(
-    entry: &protocol::flist::FileEntry,
-    options: &MetadataOptions,
-) -> Option<unix_fs::Uid> {
+fn resolve_owner_uid(entry: &protocol::flist::FileEntry, options: &MetadataOptions) -> Option<u32> {
     entry.uid().and_then(|uid| {
         let numeric = options.numeric_ids_enabled();
-        let raw = uid as RawUid;
+        let raw = uid;
         let name = entry.user_name();
         // upstream: uidlist.c:255-280 recv_add_id - a `--usermap` rule is scanned
         // FIRST, keyed on the sender-transmitted name (name/wildcard rules) or
@@ -419,7 +400,7 @@ fn resolve_owner_uid(
             && let Some(mapping) = options.user_mapping()
             && let Ok(Some(target)) = mapping.map_uid_named(raw, Some(name.as_bytes()), numeric)
         {
-            return Some(ownership::uid_from_raw(target));
+            return Some(target);
         }
         // upstream: uidlist.c:273-280 - no map rule matched; fall back to
         // user_to_uid(name), i.e. resolve the sender name against the receiver's
@@ -430,7 +411,7 @@ fn resolve_owner_uid(
                 .ok()
                 .flatten()
                 .unwrap_or(raw);
-            return Some(ownership::uid_from_raw(local));
+            return Some(local);
         }
         // No transmitted name: receiver-local resolution of the raw id.
         map_uid(raw, numeric)
@@ -444,13 +425,10 @@ fn resolve_owner_uid(
 /// against the receiver's group database.
 /// upstream: flist.c:1246 recv_group_name / uidlist.c:317 match_gid
 #[cfg(unix)]
-fn resolve_group_gid(
-    entry: &protocol::flist::FileEntry,
-    options: &MetadataOptions,
-) -> Option<unix_fs::Gid> {
+fn resolve_group_gid(entry: &protocol::flist::FileEntry, options: &MetadataOptions) -> Option<u32> {
     entry.gid().and_then(|gid| {
         let numeric = options.numeric_ids_enabled();
-        let raw = gid as RawGid;
+        let raw = gid;
         let name = entry.group_name();
         // upstream: uidlist.c:255-280 recv_add_id - see `resolve_owner_uid`; the
         // group `--groupmap` scan is keyed on the sender-transmitted group name
@@ -462,14 +440,14 @@ fn resolve_group_gid(
             && let Some(mapping) = options.group_mapping()
             && let Ok(Some(target)) = mapping.map_gid_named(raw, Some(name.as_bytes()), numeric)
         {
-            return Some(ownership::gid_from_raw(target));
+            return Some(target);
         }
         if !numeric && let Some(name) = name {
             let local = lookup_group_by_name(name.as_bytes())
                 .ok()
                 .flatten()
                 .unwrap_or(raw);
-            return Some(ownership::gid_from_raw(local));
+            return Some(local);
         }
         map_gid(raw, numeric)
     })
@@ -487,7 +465,7 @@ pub(super) fn resolve_ownership(
     metadata: &fs::Metadata,
     options: &MetadataOptions,
     destination: &Path,
-) -> Result<(Option<unix_fs::Uid>, Option<unix_fs::Gid>), MetadataError> {
+) -> Result<(Option<u32>, Option<u32>), MetadataError> {
     if options.owner_override().is_none()
         && options.group_override().is_none()
         && !options.owner()
@@ -497,9 +475,9 @@ pub(super) fn resolve_ownership(
     }
 
     let owner = if let Some(uid) = options.owner_override() {
-        gate_preserved_owner(Some(ownership::uid_from_raw(uid as RawUid)))
+        gate_preserved_owner(Some(uid))
     } else if options.owner() {
-        let mut raw_uid = metadata.uid() as RawUid;
+        let mut raw_uid = metadata.uid();
         if let Some(mapping) = options.user_mapping()
             && let Some(mapped) = mapping
                 .map_uid(raw_uid, options.numeric_ids_enabled())
@@ -512,9 +490,9 @@ pub(super) fn resolve_ownership(
         None
     };
     let group = if let Some(gid) = options.group_override() {
-        gate_preserved_group(Some(ownership::gid_from_raw(gid as RawGid)))
+        gate_preserved_group(Some(gid))
     } else if options.group() {
-        let mut raw_gid = metadata.gid() as RawGid;
+        let mut raw_gid = metadata.gid();
         if let Some(mapping) = options.group_mapping()
             && let Some(mapped) = mapping
                 .map_gid(raw_gid, options.numeric_ids_enabled())
@@ -537,16 +515,16 @@ pub(super) fn resolve_ownership(
 /// upstream: rsync.c:set_file_attrs() - skips chown when uid/gid already match
 #[cfg(unix)]
 pub(super) fn ownership_matches(
-    owner: &Option<unix_fs::Uid>,
-    group: &Option<unix_fs::Gid>,
+    owner: &Option<u32>,
+    group: &Option<u32>,
     existing: &fast_io::EntryMetadata,
 ) -> bool {
     let uid_ok = match owner {
-        Some(uid) => uid.as_raw() == existing.uid(),
+        Some(uid) => *uid == existing.uid(),
         None => true,
     };
     let gid_ok = match group {
-        Some(gid) => gid.as_raw() == existing.gid(),
+        Some(gid) => *gid == existing.gid(),
         None => true,
     };
     uid_ok && gid_ok
@@ -686,8 +664,6 @@ pub(super) fn apply_ownership_from_entry(
     cached_meta: Option<&fast_io::EntryMetadata>,
     parent_dirfd: super::ParentDirFd<'_>,
 ) -> Result<bool, MetadataError> {
-    use rustix::process::{RawGid, RawUid};
-
     if !options.owner()
         && !options.group()
         && options.owner_override().is_none()
@@ -719,7 +695,7 @@ pub(super) fn apply_ownership_from_entry(
     }
 
     let owner = if let Some(uid_override) = options.owner_override() {
-        gate_preserved_owner(Some(ownership::uid_from_raw(uid_override as RawUid)))
+        gate_preserved_owner(Some(uid_override))
     } else if options.owner() {
         gate_preserved_owner(resolve_owner_uid(entry, options))
     } else {
@@ -727,7 +703,7 @@ pub(super) fn apply_ownership_from_entry(
     };
 
     let group = if let Some(gid_override) = options.group_override() {
-        gate_preserved_group(Some(ownership::gid_from_raw(gid_override as RawGid)))
+        gate_preserved_group(Some(gid_override))
     } else if options.group() {
         gate_preserved_group(resolve_group_gid(entry, options))
     } else {
@@ -740,8 +716,8 @@ pub(super) fn apply_ownership_from_entry(
             Some(meta) => {
                 let current_uid = meta.uid();
                 let current_gid = meta.gid();
-                let desired_uid = owner.map(|o| o.as_raw()).unwrap_or(current_uid);
-                let desired_gid = group.map(|g| g.as_raw()).unwrap_or(current_gid);
+                let desired_uid = owner.unwrap_or(current_uid);
+                let desired_gid = group.unwrap_or(current_gid);
                 current_uid != desired_uid || current_gid != desired_gid
             }
             None => true,
@@ -804,7 +780,7 @@ pub(super) fn apply_symlink_ownership_from_entry(
     }
 
     let owner = if let Some(uid_override) = options.owner_override() {
-        gate_preserved_owner(Some(ownership::uid_from_raw(uid_override as RawUid)))
+        gate_preserved_owner(Some(uid_override))
     } else if options.owner() {
         gate_preserved_owner(resolve_owner_uid(entry, options))
     } else {
@@ -812,7 +788,7 @@ pub(super) fn apply_symlink_ownership_from_entry(
     };
 
     let group = if let Some(gid_override) = options.group_override() {
-        gate_preserved_group(Some(ownership::gid_from_raw(gid_override as RawGid)))
+        gate_preserved_group(Some(gid_override))
     } else if options.group() {
         gate_preserved_group(resolve_group_gid(entry, options))
     } else {
@@ -828,8 +804,8 @@ pub(super) fn apply_symlink_ownership_from_entry(
         Some(meta) => {
             let current_uid = meta.uid();
             let current_gid = meta.gid();
-            let desired_uid = owner.map(|o| o.as_raw()).unwrap_or(current_uid);
-            let desired_gid = group.map(|g| g.as_raw()).unwrap_or(current_gid);
+            let desired_uid = owner.unwrap_or(current_uid);
+            let desired_gid = group.unwrap_or(current_gid);
             current_uid != desired_uid || current_gid != desired_gid
         }
         None => true,
@@ -975,7 +951,7 @@ mod own_debug_tests {
         let meta = fake_existing(&path);
         let current_uid = meta.uid() as u64;
         let new_uid = current_uid as u32 ^ 1; // any value distinct from current
-        let owner = Some(ownership::uid_from_raw(new_uid as RawUid));
+        let owner = Some(new_uid);
 
         trace_chown_change(&path, owner, None, Some(&meta));
 
@@ -1002,7 +978,7 @@ mod own_debug_tests {
         let meta = fake_existing(&path);
         let current_gid = meta.gid() as u64;
         let new_gid = current_gid as u32 ^ 1;
-        let group = Some(ownership::gid_from_raw(new_gid as RawGid));
+        let group = Some(new_gid);
 
         trace_chown_change(&path, None, group, Some(&meta));
 
@@ -1028,7 +1004,7 @@ mod own_debug_tests {
         let path = tmp.path().join("probe");
         let meta = fake_existing(&path);
         let same_uid = meta.uid() as u32;
-        let owner = Some(ownership::uid_from_raw(same_uid as RawUid));
+        let owner = Some(same_uid);
 
         trace_chown_change(&path, owner, None, Some(&meta));
         assert!(
@@ -1045,8 +1021,8 @@ mod own_debug_tests {
         let tmp = test_support::create_tempdir();
         let path = tmp.path().join("probe");
         let meta = fake_existing(&path);
-        let owner = Some(ownership::uid_from_raw(((meta.uid() as u32) ^ 1) as RawUid));
-        let group = Some(ownership::gid_from_raw(((meta.gid() as u32) ^ 1) as RawGid));
+        let owner = Some(meta.uid() ^ 1);
+        let group = Some(meta.gid() ^ 1);
 
         trace_chown_change(&path, owner, group, Some(&meta));
         assert!(
@@ -1072,7 +1048,7 @@ mod own_debug_tests {
             .preserve_owner(true)
             .numeric_ids(false);
         assert_eq!(
-            resolve_owner_uid(&entry, &opts).map(|u| u.as_raw()),
+            resolve_owner_uid(&entry, &opts),
             Some(0),
             "sent name 'root' must resolve to local uid 0, not the raw sender id"
         );
@@ -1082,7 +1058,7 @@ mod own_debug_tests {
             .preserve_owner(true)
             .numeric_ids(true);
         assert_eq!(
-            resolve_owner_uid(&entry, &opts_num).map(|u| u.as_raw()),
+            resolve_owner_uid(&entry, &opts_num),
             Some(4_000_123),
             "--numeric-ids must keep the raw sender id"
         );
@@ -1107,7 +1083,7 @@ mod own_debug_tests {
             .numeric_ids(false)
             .with_user_mapping(Some(crate::UserMapping::parse("deploy:0").unwrap()));
         assert_eq!(
-            resolve_owner_uid(&entry, &opts).map(|u| u.as_raw()),
+            resolve_owner_uid(&entry, &opts),
             Some(0),
             "usermap must match the sender name 'deploy', not the local uid 1500"
         );
@@ -1129,7 +1105,7 @@ mod own_debug_tests {
             .numeric_ids(false)
             .with_user_mapping(Some(crate::UserMapping::parse("1500:5000").unwrap()));
         assert_eq!(
-            resolve_owner_uid(&entry, &opts).map(|u| u.as_raw()),
+            resolve_owner_uid(&entry, &opts),
             Some(5000),
             "numeric usermap must map the raw sender id 1500 to 5000"
         );
@@ -1151,7 +1127,7 @@ mod own_debug_tests {
             .numeric_ids(false)
             .with_user_mapping(Some(crate::UserMapping::parse("dep*:0").unwrap()));
         assert_eq!(
-            resolve_owner_uid(&entry, &opts).map(|u| u.as_raw()),
+            resolve_owner_uid(&entry, &opts),
             Some(0),
             "wildcard usermap must match the sender name 'deploy'"
         );
@@ -1173,7 +1149,7 @@ mod own_debug_tests {
             .numeric_ids(false)
             .with_group_mapping(Some(crate::GroupMapping::parse("build:0").unwrap()));
         assert_eq!(
-            resolve_group_gid(&entry, &opts).map(|g| g.as_raw()),
+            resolve_group_gid(&entry, &opts),
             Some(0),
             "groupmap must match the sender name 'build', not the local gid 2500"
         );
