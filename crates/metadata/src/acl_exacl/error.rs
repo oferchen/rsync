@@ -26,13 +26,16 @@ pub(super) fn is_unsupported_error(e: &io::Error) -> bool {
     }
 
     match e.raw_os_error() {
-        Some(libc::ENOTSUP) | Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::ENODATA) => {
+        Some(fast_io::errno::ENOTSUP)
+        | Some(fast_io::errno::ENOSYS)
+        | Some(fast_io::errno::EINVAL)
+        | Some(fast_io::errno::ENODATA) => {
             return true;
         }
         // upstream: lib/sysacls.c:2924-2927 - macOS reports ENOENT for the
         // directory-ACL quirk; Linux/FreeBSD surface ENOENT to the caller.
         #[cfg(target_os = "macos")]
-        Some(libc::ENOENT) => return true,
+        Some(fast_io::errno::ENOENT) => return true,
         _ => {}
     }
 

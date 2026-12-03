@@ -153,7 +153,7 @@ fn symlink_below_the_root_is_still_refused() {
         assert!(
             matches!(
                 errno_of(&err),
-                Some(libc::ELOOP | libc::ENOTDIR | libc::EXDEV)
+                Some(fast_io::errno::ELOOP | fast_io::errno::ENOTDIR | fast_io::errno::EXDEV)
             ),
             "{what}: expected a refused parent open, got {err}"
         );

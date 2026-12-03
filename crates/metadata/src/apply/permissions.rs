@@ -29,10 +29,11 @@ fn tweak_directory_transfer_mode(mode: u32, file_type: fs::FileType) -> u32 {
     if !file_type.is_dir() {
         return mode;
     }
-    (mode & !0o7777) | crate::directory_transfer_mode(mode, nix::unistd::geteuid().is_root())
+    (mode & !0o7777)
+        | crate::directory_transfer_mode(mode, platform::privilege::effective_uid() == 0)
 }
 
-/// Applies an fd-based `fchmod` through the `nix` crate (libc `fchmod(2)`).
+/// Applies an fd-based `fchmod` through the libc `fchmod(2)` symbol.
 ///
 /// Like ownership's chown helper, the mode change must go through the libc
 /// symbol rather than a rustix raw syscall so `fakeroot`'s LD_PRELOAD
@@ -49,11 +50,8 @@ fn fchmod_libc(
     destination: &Path,
     action: &'static str,
 ) -> Result<(), MetadataError> {
-    nix::sys::stat::fchmod(
-        fd,
-        nix::sys::stat::Mode::from_bits_truncate(mode as libc::mode_t),
-    )
-    .map_err(|errno| MetadataError::new(action, destination, io::Error::from(errno)))
+    fast_io::libc_calls::fchmod(fd, mode)
+        .map_err(|error| MetadataError::new(action, destination, error))
 }
 
 /// Reports whether a failed final mode update is best-effort.
@@ -534,9 +532,11 @@ pub fn apply_fake_super_stat(
         // from a refused parent, and a leaf that is neither takes the path
         // arm, as upstream's fd < 0 case does.
         let found = match (current, refused.raw_os_error()) {
-            (None, Some(libc::ELOOP | libc::ENXIO)) => lstat_held_leaf(destination, options)
-                .ok()
-                .filter(|leaf| !(leaf.is_file() || leaf.is_dir() || leaf.file_type().is_fifo())),
+            (None, Some(fast_io::errno::ELOOP | fast_io::errno::ENXIO)) => {
+                lstat_held_leaf(destination, options)
+                    .ok()
+                    .filter(|leaf| !(leaf.is_file() || leaf.is_dir() || leaf.file_type().is_fifo()))
+            }
             _ => None,
         };
         let Some(found) = found else {
@@ -712,7 +712,7 @@ fn lstat_held_leaf(
     )?;
     found
         .into_inner()
-        .ok_or_else(|| io::Error::from_raw_os_error(libc::ENOENT))
+        .ok_or_else(|| io::Error::from_raw_os_error(fast_io::errno::ENOENT))
 }
 /// Opens `destination` with `O_NOFOLLOW|O_NONBLOCK|O_NOCTTY` beneath its
 /// confined parent, so the `%stat` re-stat, chmod and xattr ops act on that
@@ -727,12 +727,19 @@ fn lstat_held_leaf(
 #[cfg(all(unix, feature = "xattr"))]
 fn open_held_stat_target(destination: &Path, options: &MetadataOptions) -> io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    const FLAGS: i32 =
-        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
+    const FLAGS: i32 = fast_io::open_flags::O_RDONLY
+        | fast_io::open_flags::O_NOFOLLOW
+        | fast_io::open_flags::O_NONBLOCK
+        | fast_io::open_flags::O_NOCTTY
+        | fast_io::open_flags::O_CLOEXEC;
     let open_leaf = || {
         fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+            .custom_flags(
+                fast_io::open_flags::O_NOFOLLOW
+                    | fast_io::open_flags::O_NONBLOCK
+                    | fast_io::open_flags::O_NOCTTY,
+            )
             .open(destination)
     };
     if options.parent_walk().follows() {
@@ -753,7 +760,7 @@ fn open_held_stat_target(destination: &Path, options: &MetadataOptions) -> io::R
         },
     )?;
     held.into_inner()
-        .ok_or_else(|| io::Error::from_raw_os_error(libc::ENOENT))
+        .ok_or_else(|| io::Error::from_raw_os_error(fast_io::errno::ENOENT))
 }
 /// Records a received entry's mode, owner and device under `--fake-super`,
 /// as upstream `set_file_attrs()` does through `set_stat_xattr()`.
@@ -1739,7 +1746,7 @@ pub(super) fn apply_permissions_from_entry(
                 // mode only when `!(file->mode & S_IWUSR)`; the receiver
                 // records that restore, so the raised mode is what lands here.
                 if !options.fake_super_enabled()
-                    && !nix::unistd::geteuid().is_root()
+                    && platform::privilege::effective_uid() != 0
                     && (new_mode & 0o700) != 0o700
                 {
                     new_mode |= 0o700;
@@ -1960,8 +1967,8 @@ mod tests {
         );
     }
 
-    fn errno_error(errno: nix::errno::Errno) -> io::Error {
-        io::Error::from(errno)
+    fn errno_error(errno: i32) -> io::Error {
+        io::Error::from_raw_os_error(errno)
     }
 
     fn mode_options(perms: bool, executability: bool) -> MetadataOptions {
@@ -1972,7 +1979,7 @@ mod tests {
             .with_destination_is_new(true)
     }
 
-    fn failed_chmod(errno: nix::errno::Errno) -> Result<(), MetadataError> {
+    fn failed_chmod(errno: i32) -> Result<(), MetadataError> {
         Err(MetadataError::new(
             "preserve permissions",
             Path::new("/d/x"),
@@ -1989,9 +1996,7 @@ mod tests {
     /// upstream: rsync.c set_file_attrs (PR RsyncProject/rsync#1178, not in 3.5.2)
     #[test]
     fn only_a_refused_inherited_mode_is_best_effort() {
-        use nix::errno::Errno;
-
-        for refusal in [Errno::EPERM, Errno::EACCES] {
+        for refusal in [fast_io::errno::EPERM, fast_io::errno::EACCES] {
             let error = errno_error(refusal);
             assert!(
                 mode_failure_is_best_effort(&error, false, false),
@@ -2005,11 +2010,11 @@ mod tests {
             }
         }
         for other in [
-            Errno::ELOOP,
-            Errno::ENOENT,
-            Errno::ENOTDIR,
-            Errno::EROFS,
-            Errno::EIO,
+            fast_io::errno::ELOOP,
+            fast_io::errno::ENOENT,
+            fast_io::errno::ENOTDIR,
+            fast_io::errno::EROFS,
+            fast_io::errno::EIO,
         ] {
             assert!(
                 !mode_failure_is_best_effort(&errno_error(other), false, false),
@@ -2022,9 +2027,7 @@ mod tests {
     /// the entry succeeds with nothing to report, for both refusal errnos.
     #[test]
     fn refused_inherited_mode_settles_as_success() {
-        use nix::errno::Errno;
-
-        for refusal in [Errno::EPERM, Errno::EACCES] {
+        for refusal in [fast_io::errno::EPERM, fast_io::errno::EACCES] {
             let settled = settle_mode_update(failed_chmod(refusal), &mode_options(false, false));
             assert!(settled.is_ok(), "{refusal}: expected Ok, got {settled:?}");
         }
@@ -2035,7 +2038,7 @@ mod tests {
     #[test]
     fn refused_mode_under_perms_keeps_upstreams_diagnostic() {
         let error = settle_mode_update(
-            failed_chmod(nix::errno::Errno::EPERM),
+            failed_chmod(fast_io::errno::EPERM),
             &mode_options(true, false),
         )
         .expect_err("-p must report a refused chmod");
@@ -2054,7 +2057,7 @@ mod tests {
     #[test]
     fn refused_mode_under_executability_is_reported() {
         let settled = settle_mode_update(
-            failed_chmod(nix::errno::Errno::EPERM),
+            failed_chmod(fast_io::errno::EPERM),
             &mode_options(false, true),
         );
         assert!(settled.is_err(), "-E must report a refused chmod");
@@ -2066,7 +2069,7 @@ mod tests {
     #[test]
     fn inherited_mode_failure_with_another_errno_is_not_settled() {
         let error = settle_mode_update(
-            failed_chmod(nix::errno::Errno::ELOOP),
+            failed_chmod(fast_io::errno::ELOOP),
             &mode_options(false, false),
         )
         .expect_err("a path-resolution failure is not a refusal");

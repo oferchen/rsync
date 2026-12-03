@@ -839,7 +839,7 @@ fn no_perms_new_file_from_entry_gets_umask_masked_source_mode() {
 
     // Pin the umask so the expected dest_mode is deterministic under nextest's
     // process-per-test isolation (the crate caches the umask on first read).
-    let prev = nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o022));
+    let prev = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
 
     let opts = MetadataOptions::new()
         .preserve_permissions(false)
@@ -870,7 +870,7 @@ fn no_perms_new_file_from_entry_gets_umask_masked_source_mode() {
         );
     }
 
-    nix::sys::stat::umask(prev);
+    rustix::process::umask(prev);
 }
 
 /// Companion to the new-file regression: on a `--no-perms` transfer over an
@@ -963,7 +963,7 @@ fn chmod_without_perms_new_file_from_entry_masks_tweak_by_umask() {
 
     // Pin the umask so the expected dest_mode is deterministic under nextest's
     // process-per-test isolation (the crate caches the umask on first read).
-    let prev = nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o022));
+    let prev = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
 
     let temp = test_support::create_tempdir();
     let dest = temp.path().join("newfile.bin");
@@ -980,7 +980,7 @@ fn chmod_without_perms_new_file_from_entry_masks_tweak_by_umask() {
     apply_metadata_with_cached_stat(&dest, &entry, &opts, None).expect("apply from entry");
 
     let got = current_mode(&dest) & 0o7777;
-    nix::sys::stat::umask(prev);
+    rustix::process::umask(prev);
     assert_eq!(
         got, 0o644,
         "a new destination masks the F666 tweak by dflt_perms (0o666 & 0o755)",
@@ -996,7 +996,7 @@ fn chmod_without_perms_new_file_from_entry_masks_tweak_by_umask() {
 fn chmod_without_perms_pre_transfer_rides_the_exists_split() {
     use std::os::unix::fs::PermissionsExt;
 
-    let prev = nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o022));
+    let prev = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
 
     let temp = test_support::create_tempdir();
     let source = temp.path().join("source.bin");
@@ -1033,7 +1033,7 @@ fn chmod_without_perms_pre_transfer_rides_the_exists_split() {
     apply_dest_mode_pre_transfer(&fresh, &source_meta, &opts, None).expect("apply dest_mode");
     let fresh_got = current_mode(&fresh) & 0o7777;
 
-    nix::sys::stat::umask(prev);
+    rustix::process::umask(prev);
     assert_eq!(
         existing_got, 0o600,
         "existing destination keeps its pre-transfer bits under --chmod without --perms",
@@ -1056,7 +1056,7 @@ fn chmod_without_perms_pre_transfer_rides_the_exists_split() {
 fn chmod_without_perms_directory_rides_the_exists_split() {
     use std::os::unix::fs::PermissionsExt;
 
-    let prev = nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o022));
+    let prev = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
 
     let temp = test_support::create_tempdir();
     let src = temp.path().join("src_dir");
@@ -1092,7 +1092,7 @@ fn chmod_without_perms_directory_rides_the_exists_split() {
     let fresh_got = fs::symlink_metadata(&fresh).expect("restat").mode() & 0o7777;
     let fresh_want = crate::directory_transfer_mode(0o644, crate::am_root());
 
-    nix::sys::stat::umask(prev);
+    rustix::process::umask(prev);
     assert_eq!(
         existing_got, 0o711,
         "an existing directory keeps its own bits under --chmod without --perms",

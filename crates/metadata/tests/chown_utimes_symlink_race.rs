@@ -84,7 +84,9 @@ fn assert_refused(err: &metadata::MetadataError, helper: &str) {
     assert!(
         matches!(
             raw,
-            Some(libc::ELOOP) | Some(libc::EXDEV) | Some(libc::ENOTDIR)
+            Some(fast_io::errno::ELOOP)
+                | Some(fast_io::errno::EXDEV)
+                | Some(fast_io::errno::ENOTDIR)
         ),
         "expected ELOOP/EXDEV/ENOTDIR from {helper}, got {raw:?}"
     );

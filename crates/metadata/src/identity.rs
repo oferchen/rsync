@@ -109,7 +109,7 @@ mod tests {
     /// observes the difference.
     #[test]
     fn am_root_tracks_the_libc_effective_uid() {
-        let libc_euid = nix::unistd::geteuid().as_raw();
+        let libc_euid = platform::privilege::effective_uid();
         assert_eq!(crate::am_root(), libc_euid == 0);
         assert_eq!(is_root(), libc_euid == 0);
     }

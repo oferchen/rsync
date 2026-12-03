@@ -30,7 +30,7 @@ filetime = { workspace = true }
 # nix supplies the checked close(2) for received files (checked_close.rs),
 # the path-based mkfifo/mknod in path_node.rs and the fcntl(2) record locks
 # behind range_lock.rs (`fs`).
-nix = { workspace = true, features = ["fs"] }
+nix = { workspace = true, features = ["fs", "user"] }
 
 # Memory-mapped I/O (unix-only; runtime fallback to buffered I/O)
 memmap2 = "0.9"

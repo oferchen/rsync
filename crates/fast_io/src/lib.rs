@@ -129,6 +129,10 @@ pub mod entry_metadata;
 /// Unix-only: errno values for classifying `raw_os_error()`.
 #[cfg(unix)]
 pub mod errno;
+/// Unix-only: ownership, mode and `lstat` calls routed through the C library
+/// symbols, so an `LD_PRELOAD` interposer such as fakeroot sees them.
+#[cfg(unix)]
+pub mod libc_calls;
 pub use entry_metadata::{EntryFileType, EntryMetadata};
 pub mod file_times;
 #[cfg(unix)]
