@@ -124,7 +124,7 @@ pub fn drop_privileges(uid: Option<u32>, gids: &[u32]) -> io::Result<()> {
 /// Uses `nix::unistd::setgroups` on Linux. On macOS (where nix doesn't
 /// provide setgroups), falls back to `libc::setgroups` directly.
 #[cfg(unix)]
-fn set_supplementary_groups(gids: &[u32]) -> io::Result<()> {
+pub(crate) fn set_supplementary_groups(gids: &[u32]) -> io::Result<()> {
     #[cfg(not(target_vendor = "apple"))]
     {
         let nix_gids: Vec<nix::unistd::Gid> = gids
