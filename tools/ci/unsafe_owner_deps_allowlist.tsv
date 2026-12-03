@@ -12,12 +12,12 @@
 # non-owner crate fails the gate until it is routed through platform/fast_io's
 # safe APIs or given a row here.
 #
-# Expiry is 2026-12-10 across the board - the same review horizon as the
-# dead-code census gate (tools/ci/dead_code_allowlist.tsv).  Routing these
-# sites onto the two owners is the deferred UNSAFE-2..5 migration series; the
-# rows are pruned as that work lands, and the stale-row check makes a dropped
-# dependency a required allowlist edit rather than a silent leftover.  Baseline
-# measured 2026-09-23.
-metadata	libc	2026-12-10	macOS attrlist (ATTR_CMN_CRTIME), errno and mode constants for the metadata apply path; 96 production unsafe blocks under the per-crate exemption
-metadata	nix	2026-12-10	safe nix errno/fcntl/sys/unistd wrappers for metadata syscalls
-metadata	windows	2026-12-10	windows::Win32 ACL / SDDL / fs bindings for NTFS metadata
+# Rows were first set to expire on 2026-12-10, measured 2026-09-23.  On
+# 2026-12-03 metadata was the only non-owner crate left with a direct FFI
+# dependency, and its three rows were renewed to
+# 2027-01-31 with the measured remainder in each reason.  The stale-row check
+# makes a dropped dependency a required allowlist edit rather than a silent
+# leftover.
+metadata	libc	2027-01-31	renewed 2026-12-03: 81 unsafe blocks remain (Unix: id_lookup/nss.rs passwd/group lookups, copy_as.rs identity switch, apply/timestamps.rs macOS setattrlist crtime; the rest Windows) plus libc errno and mode constants across apply/, special.rs and stat_cache.rs; removal tracked under the #8860 series
+metadata	nix	2027-01-31	renewed 2026-12-03: safe nix wrappers for fchownat/fchown, fchmod, mknod, umask, errno and the copy_as identity switch (setuid, seteuid, setgroups, initgroups), to move behind fast_io and platform APIs under the #8860 series
+metadata	windows	2027-01-31	renewed 2026-12-03: windows::Win32 bindings in acl_windows/dacl.rs and sddl.rs, xattr_windows.rs, windows/reparse.rs and id_lookup/nss_win.rs (49 unsafe blocks), to move into fast_io and platform under the #8860 series
