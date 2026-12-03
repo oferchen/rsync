@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 //! Core types for UID/GID mapping specifications.
 //!
 //! Defines the matcher, target, and rule primitives used by `--usermap` and

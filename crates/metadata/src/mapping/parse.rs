@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 //! Parsing logic for mapping specification strings.
 //!
 //! Handles the `source:target` format used by `--usermap` and `--groupmap`,

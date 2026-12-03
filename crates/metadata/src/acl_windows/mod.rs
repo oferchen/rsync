@@ -1,12 +1,10 @@
 #![cfg(all(feature = "acl", windows))]
-#![allow(unsafe_code)]
-
 //! Windows ACL synchronisation via Win32 `GetNamedSecurityInfoW` and
 //! `SetNamedSecurityInfoW`.
 //!
 //! This module bridges oc-rsync's wire-protocol ACL representation
 //! ([`RsyncAcl`]) to NTFS DACLs through the
-//! [`windows::Win32::Security::Authorization`] FFI surface. It mirrors the
+//! security-descriptor API in `fast_io::security_descriptor`. It mirrors the
 //! upstream rsync ACL flow on Windows hosts so that `--acls`/`-A`
 //! preserves discretionary access control entries when both endpoints
 //! support ACL semantics.

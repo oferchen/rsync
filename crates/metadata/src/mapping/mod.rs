@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 //! UID/GID mapping for `--usermap` and `--groupmap` options.
 //!
 //! Parses comma-separated mapping specifications of the form `source:target`

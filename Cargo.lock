@@ -2311,7 +2311,6 @@ dependencies = [
  "tempfile",
  "test-support",
  "thiserror",
- "windows",
  "xattr",
 ]
 
