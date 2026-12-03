@@ -7,7 +7,8 @@
 //!
 //! # Windows
 //!
-//! Uses `NetLocalGroupGetMembers` to list local group members.
+//! Uses `NetLocalGroupGetMembers` to list local group members, and
+//! `NetUserGetLocalGroups` to list the local groups of a user.
 //!
 //! # Other
 //!
@@ -186,6 +187,76 @@ pub fn lookup_group_members(group_name: &str) -> Result<Option<Vec<String>>, io:
     Ok(Some(members))
 }
 
+/// Returns the names of every local group `username` belongs to, including
+/// membership inherited through global groups.
+///
+/// Calls `NetUserGetLocalGroups` at level 0 (`LOCALGROUP_USERS_INFO_0`) with
+/// `LG_INCLUDE_INDIRECT`. The name is passed verbatim, so both `user` and
+/// `DOMAIN\user` work. An unknown account has no groups, as a missing passwd
+/// entry has none on Unix.
+///
+/// upstream: authenticate.c:379-391 `auth_server()` matches each of the
+/// user's groups against the `@group` token.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn local_groups_of_user(username: &str) -> Result<Vec<String>, io::Error> {
+    use windows::Win32::NetworkManagement::NetManagement::{
+        LG_INCLUDE_INDIRECT, LOCALGROUP_USERS_INFO_0, MAX_PREFERRED_LENGTH, NetApiBufferFree,
+        NetUserGetLocalGroups,
+    };
+    use windows::core::PCWSTR;
+
+    let user_wide: Vec<u16> = username.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut buf_ptr: *mut u8 = std::ptr::null_mut();
+    let mut entries_read: u32 = 0;
+    let mut total_entries: u32 = 0;
+
+    // SAFETY: `user_wide` is NUL-terminated; every out-pointer is a live
+    // local. On success the call allocates `buf_ptr`, freed below with
+    // `NetApiBufferFree`.
+    let status = unsafe {
+        NetUserGetLocalGroups(
+            PCWSTR::null(),
+            PCWSTR(user_wide.as_ptr()),
+            0,
+            LG_INCLUDE_INDIRECT,
+            &mut buf_ptr,
+            MAX_PREFERRED_LENGTH,
+            &mut entries_read,
+            &mut total_entries,
+        )
+    };
+
+    // NERR_UserNotFound (2221) and ERROR_NO_SUCH_USER (1317).
+    if status == 2221 || status == 1317 {
+        return Ok(Vec::new());
+    }
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+
+    let mut names = Vec::new();
+    if !buf_ptr.is_null() && entries_read > 0 {
+        // SAFETY: on success `buf_ptr` holds `entries_read` contiguous
+        // `LOCALGROUP_USERS_INFO_0` structs allocated by the call above.
+        let infos: &[LOCALGROUP_USERS_INFO_0] =
+            unsafe { std::slice::from_raw_parts(buf_ptr.cast(), entries_read as usize) };
+        for info in infos {
+            // SAFETY: `lgrui0_name` is a NUL-terminated string inside the
+            // NetApi buffer, valid until the buffer is freed below.
+            if let Ok(name) = unsafe { info.lgrui0_name.to_string() } {
+                names.push(name);
+            }
+        }
+    }
+    if !buf_ptr.is_null() {
+        // SAFETY: the buffer was allocated by `NetUserGetLocalGroups` and is
+        // freed once, here.
+        let _ = unsafe { NetApiBufferFree(Some(buf_ptr.cast())) };
+    }
+    Ok(names)
+}
+
 /// Non-Unix/non-Windows stub for group member lookup.
 #[cfg(not(any(unix, windows)))]
 pub fn lookup_group_members(_group_name: &str) -> Result<Option<Vec<String>>, io::Error> {
@@ -253,6 +324,23 @@ mod tests {
             // May be empty but the group itself should be found.
             let _ = members;
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_unknown_user_has_no_local_groups() {
+        let groups = local_groups_of_user("nonexistent_user_xyz_99999").expect("lookup");
+        assert!(groups.is_empty(), "{groups:?}");
+    }
+
+    /// The account running the tests is a member of at least one local group
+    /// (`Users` or `Administrators`), so an empty list means the lookup failed.
+    #[cfg(windows)]
+    #[test]
+    fn windows_current_user_has_local_groups() {
+        let user = std::env::var("USERNAME").expect("USERNAME");
+        let groups = local_groups_of_user(&user).expect("lookup");
+        assert!(!groups.is_empty(), "no local groups for {user}");
     }
 
     #[cfg(windows)]

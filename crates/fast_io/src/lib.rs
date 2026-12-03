@@ -210,6 +210,10 @@ pub mod security_descriptor;
 /// Names of the NTFS alternate data streams attached to a path.
 #[cfg(windows)]
 pub mod alternate_streams;
+
+/// NTFS reparse points opened without being followed, and their raw data.
+#[cfg(windows)]
+pub mod reparse_point;
 /// Batched read-ahead of small sender source files (io_uring on Linux).
 pub mod source_prefetch;
 /// Explicit source roots a non-daemon sender holds by identity, mirroring
