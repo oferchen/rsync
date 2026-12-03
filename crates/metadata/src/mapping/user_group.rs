@@ -6,7 +6,6 @@
 //! [`NameMapping`], ensuring that user mappings only resolve UIDs and group
 //! mappings only resolve GIDs.
 
-use rustix::process::{RawGid, RawUid};
 use std::io;
 
 use super::name_mapping::NameMapping;
@@ -25,7 +24,7 @@ impl UserMapping {
     }
 
     /// Applies the mapping to the supplied UID.
-    pub(crate) fn map_uid(&self, uid: RawUid, numeric_ids: bool) -> io::Result<Option<RawUid>> {
+    pub(crate) fn map_uid(&self, uid: u32, numeric_ids: bool) -> io::Result<Option<u32>> {
         self.0.map_uid(uid, numeric_ids)
     }
 
@@ -36,10 +35,10 @@ impl UserMapping {
     /// mirroring upstream `recv_add_id` (uidlist.c:255-270).
     pub fn map_uid_named(
         &self,
-        uid: RawUid,
+        uid: u32,
         name: Option<&[u8]>,
         numeric_ids: bool,
-    ) -> io::Result<Option<RawUid>> {
+    ) -> io::Result<Option<u32>> {
         self.0.map_uid_named(uid, name, numeric_ids)
     }
 
@@ -72,7 +71,7 @@ impl GroupMapping {
     }
 
     /// Applies the mapping to the supplied GID.
-    pub(crate) fn map_gid(&self, gid: RawGid, numeric_ids: bool) -> io::Result<Option<RawGid>> {
+    pub(crate) fn map_gid(&self, gid: u32, numeric_ids: bool) -> io::Result<Option<u32>> {
         self.0.map_gid(gid, numeric_ids)
     }
 
@@ -83,10 +82,10 @@ impl GroupMapping {
     /// mirroring upstream `recv_add_id` (uidlist.c:255-270).
     pub fn map_gid_named(
         &self,
-        gid: RawGid,
+        gid: u32,
         name: Option<&[u8]>,
         numeric_ids: bool,
-    ) -> io::Result<Option<RawGid>> {
+    ) -> io::Result<Option<u32>> {
         self.0.map_gid_named(gid, name, numeric_ids)
     }
 

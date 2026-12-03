@@ -125,15 +125,6 @@ mod mapping_win;
 
 mod options;
 
-#[cfg(unix)]
-mod ownership;
-
-#[cfg(not(unix))]
-mod ownership_stub;
-#[cfg(not(unix))]
-#[allow(unused_imports)] // REASON: used on non-unix as the ownership implementation
-use ownership_stub as ownership;
-
 /// Optimized metadata caching with a libc `lstat` readback on Linux.
 pub mod stat_cache;
 

@@ -19,11 +19,12 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use fast_io::xattr::{self, XattrTarget};
 use protocol::acl::{AclCache, NAME_IS_USER, RsyncAcl};
 
 use crate::AclIdMapper;
@@ -69,24 +70,20 @@ enum AclTarget<'a> {
 
 impl AclTarget<'_> {
     fn set(&self, name: &str, value: &[u8]) -> io::Result<()> {
-        let flags = rustix::fs::XattrFlags::empty();
-        match self {
-            Self::Fd(file) => rustix::fs::fsetxattr(file, name, value, flags),
-            Self::NoFollow(path) => rustix::fs::lsetxattr(*path, name, value, flags),
-            Self::At { dir, leaf } => {
-                rustix::fs::lsetxattr(proc_fd_leaf_path(dir, leaf), name, value, flags)
-            }
-        }
-        .map_err(io::Error::from)
+        self.with_xattr_target(|target| xattr::set(target, name, value))
     }
 
     fn remove(&self, name: &str) -> io::Result<()> {
+        self.with_xattr_target(|target| xattr::remove(target, name))
+    }
+
+    /// Runs `op` on the leaf: its fd, or its path with the l-variants.
+    fn with_xattr_target<T>(&self, op: impl FnOnce(XattrTarget<'_>) -> T) -> T {
         match self {
-            Self::Fd(file) => rustix::fs::fremovexattr(file, name),
-            Self::NoFollow(path) => rustix::fs::lremovexattr(*path, name),
-            Self::At { dir, leaf } => rustix::fs::lremovexattr(proc_fd_leaf_path(dir, leaf), name),
+            Self::Fd(file) => op(XattrTarget::Fd(file.as_fd())),
+            Self::NoFollow(path) => op(XattrTarget::NoFollow(path)),
+            Self::At { dir, leaf } => op(XattrTarget::NoFollow(&proc_fd_leaf_path(dir, leaf))),
         }
-        .map_err(io::Error::from)
     }
 
     /// The on-disk mode, read without following a leaf symlink.
@@ -95,9 +92,7 @@ impl AclTarget<'_> {
             Self::Fd(file) => Ok(file.metadata()?.permissions().mode()),
             Self::NoFollow(path) => Ok(fs::symlink_metadata(path)?.permissions().mode()),
             Self::At { dir, leaf } => {
-                rustix::fs::statat(dir, leaf.as_os_str(), rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
-                    .map(|stat| stat.st_mode)
-                    .map_err(io::Error::from)
+                fast_io::fstatat_nofollow(dir.as_fd(), leaf.as_os_str()).map(|meta| meta.mode())
             }
         }
     }
@@ -107,13 +102,7 @@ impl AclTarget<'_> {
             Self::Fd(file) => file.set_permissions(fs::Permissions::from_mode(mode)),
             Self::NoFollow(path) => fs::set_permissions(path, fs::Permissions::from_mode(mode)),
             // upstream: rsync.c:811 - do_chmod_atfd(dfd, leaf, new_mode).
-            Self::At { dir, leaf } => rustix::fs::chmodat(
-                dir,
-                leaf.as_os_str(),
-                rustix::fs::Mode::from_raw_mode(mode),
-                rustix::fs::AtFlags::empty(),
-            )
-            .map_err(io::Error::from),
+            Self::At { dir, leaf } => fast_io::fchmodat(dir.as_fd(), leaf.as_os_str(), mode, true),
         }
     }
 }
@@ -306,47 +295,21 @@ fn encode(mut entries: Vec<AclEnt>) -> Vec<u8> {
 ///
 /// upstream: lib/acl.c:339-342 `xacl_get_fd()`.
 pub(super) fn default_acl_entries(dir: &File) -> io::Result<Vec<(u16, u16)>> {
-    read_default_acl(
-        || rustix::fs::fgetxattr_query(dir, ACL_XATTR_DEFAULT),
-        |buf| rustix::fs::fgetxattr(dir, ACL_XATTR_DEFAULT, buf),
-    )
+    read_default_acl(XattrTarget::Fd(dir.as_fd()))
 }
 
 /// Reads the default ACL of the directory `path` names, following a final
 /// symlink as libacl's `acl_get_file()` does.
 pub(super) fn default_acl_entries_at(path: &Path) -> io::Result<Vec<(u16, u16)>> {
-    read_default_acl(
-        || rustix::fs::getxattr_query(path, ACL_XATTR_DEFAULT),
-        |buf| rustix::fs::getxattr(path, ACL_XATTR_DEFAULT, buf),
-    )
+    read_default_acl(XattrTarget::Path(path))
 }
 
-/// Reads the whole `system.posix_acl_default` value: `query` answers its
-/// size and `get` reads it.
+/// Reads the whole `system.posix_acl_default` value; an absent one is empty.
 ///
 /// upstream: lib/acl.c:317-337 `acl_get_common()` and :276-315
-/// `read_full_xattr()` - up to eight tries when the value grows between the
-/// size query and the read (`ERANGE`); `ENODATA` means no ACL.
-fn read_default_acl(
-    query: impl Fn() -> rustix::io::Result<usize>,
-    get: impl Fn(&mut [u8]) -> rustix::io::Result<usize>,
-) -> io::Result<Vec<(u16, u16)>> {
-    let mut buf = Vec::new();
-    for _ in 0..8 {
-        let size = match query() {
-            Ok(size) => size,
-            Err(rustix::io::Errno::NODATA) => return Ok(Vec::new()),
-            Err(errno) => return Err(errno.into()),
-        };
-        buf.resize(size.max(1), 0);
-        match get(&mut buf[..]) {
-            Ok(len) => return decode(&buf[..len]),
-            Err(rustix::io::Errno::RANGE) => {}
-            Err(rustix::io::Errno::NODATA) => return Ok(Vec::new()),
-            Err(errno) => return Err(errno.into()),
-        }
-    }
-    Err(rustix::io::Errno::RANGE.into())
+/// `read_full_xattr()` - `ENODATA` means no ACL.
+fn read_default_acl(target: XattrTarget<'_>) -> io::Result<Vec<(u16, u16)>> {
+    xattr::read_full(target, ACL_XATTR_DEFAULT)?.map_or_else(|| Ok(Vec::new()), |buf| decode(&buf))
 }
 
 /// Parses the kernel xattr layout into `(tag, perm)` pairs.

@@ -128,6 +128,8 @@ pub mod entry_metadata;
 pub mod errno;
 pub use entry_metadata::{EntryFileType, EntryMetadata};
 pub mod file_times;
+#[cfg(unix)]
+pub use file_times::set_fd_times;
 pub use file_times::{accessed_filetime, modified_filetime, set_path_times};
 /// Unix-only: ownership-walk resolution for a sender's `--files-from`
 /// entries, mirroring upstream `filesfrom_link_stat()` (`flist.c:403`).
@@ -220,6 +222,10 @@ pub mod transport;
 pub mod walk_depth;
 /// SIMD-accelerated zero-byte detection for sparse file writing.
 pub mod zero_detect;
+
+/// Extended-attribute access by descriptor or path (Linux).
+#[cfg(target_os = "linux")]
+pub mod xattr;
 
 /// Shared exponentially-weighted moving average primitive, used by the
 /// throughput governor's per-stage telemetry.

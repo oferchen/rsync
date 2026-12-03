@@ -84,6 +84,36 @@ pub fn set_path_times(
     }
 }
 
+/// Sets the access and modification times of the open file `fd`.
+///
+/// A `None` slot leaves that timestamp unchanged (`UTIME_OMIT`).
+///
+/// # Errors
+///
+/// Returns the operating system's `futimens(2)` error.
+#[cfg(unix)]
+pub fn set_fd_times(
+    fd: std::os::fd::BorrowedFd<'_>,
+    atime: Option<FileTime>,
+    mtime: Option<FileTime>,
+) -> io::Result<()> {
+    let timespec = |time: Option<FileTime>| match time {
+        Some(time) => rustix::fs::Timespec {
+            tv_sec: time.unix_seconds(),
+            tv_nsec: time.nanoseconds().into(),
+        },
+        None => rustix::fs::Timespec {
+            tv_sec: 0,
+            tv_nsec: rustix::fs::UTIME_OMIT,
+        },
+    };
+    let times = rustix::fs::Timestamps {
+        last_access: timespec(atime),
+        last_modification: timespec(mtime),
+    };
+    rustix::fs::futimens(fd, &times).map_err(io::Error::from)
+}
+
 #[cfg(unix)]
 fn unix_filetime(seconds: i64, nanoseconds: i64) -> FileTime {
     // POSIX keeps `st_*_nsec` in [0, 1_000_000_000), so it fits a `u32`.
@@ -216,6 +246,32 @@ mod tests {
         let meta = fs::metadata(&path).expect("metadata");
         assert_eq!(modified_filetime(&meta), later);
         assert_eq!(accessed_filetime(&meta), later);
+    }
+
+    /// The descriptor setter writes both times exactly and leaves a `None`
+    /// slot unchanged, like the path setter.
+    #[cfg(unix)]
+    #[test]
+    fn fd_setter_writes_exact_times_and_omits_none() {
+        use std::os::fd::AsFd;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("f");
+        let file = fs::File::create(&path).expect("create");
+        let (atime, mtime) = sample_times();
+        set_fd_times(file.as_fd(), Some(atime), Some(mtime)).expect("set both");
+        let meta = fs::metadata(&path).expect("metadata");
+        assert_eq!(
+            (accessed_filetime(&meta), modified_filetime(&meta)),
+            (atime, mtime)
+        );
+
+        let later = FileTime::from_unix_time(1_700_000_000, 5);
+        set_fd_times(file.as_fd(), Some(later), None).expect("set atime");
+        let meta = fs::metadata(&path).expect("metadata");
+        assert_eq!(
+            (accessed_filetime(&meta), modified_filetime(&meta)),
+            (later, mtime)
+        );
     }
 
     /// Without `follow_symlinks` the link's own times change and the

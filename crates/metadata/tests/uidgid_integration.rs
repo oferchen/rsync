@@ -186,14 +186,14 @@ fn test_numeric_ids_mode() {
 
     // With numeric_ids=true, IDs should pass through unchanged
     let uid = map_uid(1000, true).expect("map uid");
-    assert_eq!(uid.as_raw(), 1000);
+    assert_eq!(uid, 1000);
 
     let gid = map_gid(2000, true).expect("map gid");
-    assert_eq!(gid.as_raw(), 2000);
+    assert_eq!(gid, 2000);
 
     // Even for UIDs that don't exist
     let nonexistent = map_uid(999999, true).expect("map nonexistent uid");
-    assert_eq!(nonexistent.as_raw(), 999999);
+    assert_eq!(nonexistent, 999999);
 }
 
 /// Tests name-based UID mapping (non-numeric mode).
@@ -203,11 +203,11 @@ fn test_name_based_uid_mapping() {
 
     // Map root UID (should resolve to root name, then back to local root UID)
     let mapped = map_uid(0, false).expect("map root uid");
-    assert_eq!(mapped.as_raw(), 0, "Root should map to local root");
+    assert_eq!(mapped, 0, "Root should map to local root");
 
     // Verify repeat lookups work (uses cache internally)
     let cached = map_uid(0, false).expect("map cached root uid");
-    assert_eq!(cached.as_raw(), 0);
+    assert_eq!(cached, 0);
 }
 
 /// Tests complete sender-to-receiver UID/GID mapping flow.
@@ -331,7 +331,7 @@ fn test_root_preservation() {
 
     // Root should always map to root, even in name-based mode
     let root_uid = map_uid(0, false).expect("map root");
-    assert_eq!(root_uid.as_raw(), 0, "Root UID must be preserved");
+    assert_eq!(root_uid, 0, "Root UID must be preserved");
 }
 
 /// Tests caching behavior for performance.
@@ -350,11 +350,7 @@ fn test_id_mapping_cache() {
     let second = map_uid(0, false).expect("second lookup");
 
     // Results should be consistent
-    assert_eq!(
-        first.as_raw(),
-        second.as_raw(),
-        "Cache should return consistent results"
-    );
+    assert_eq!(first, second, "Cache should return consistent results");
 
     // Test with different UID
     let _ = map_uid(1, false);

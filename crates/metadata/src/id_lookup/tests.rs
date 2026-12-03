@@ -252,7 +252,7 @@ fn clear_id_caches_empties_both_caches() {
 fn map_uid_zero_bypasses_name_lookup_even_without_numeric_ids() {
     let result = map_uid(0, false);
     assert!(result.is_some());
-    assert_eq!(result.unwrap().as_raw(), 0);
+    assert_eq!(result.unwrap(), 0);
 }
 
 #[cfg(unix)]
@@ -260,7 +260,7 @@ fn map_uid_zero_bypasses_name_lookup_even_without_numeric_ids() {
 fn map_gid_zero_bypasses_name_lookup_even_without_numeric_ids() {
     let result = map_gid(0, false);
     assert!(result.is_some());
-    assert_eq!(result.unwrap().as_raw(), 0);
+    assert_eq!(result.unwrap(), 0);
 }
 
 #[cfg(unix)]
@@ -298,7 +298,7 @@ fn map_gid_zero_does_not_populate_cache() {
 fn map_uid_zero_with_numeric_ids_true() {
     let result = map_uid(0, true);
     assert!(result.is_some());
-    assert_eq!(result.unwrap().as_raw(), 0);
+    assert_eq!(result.unwrap(), 0);
 }
 
 #[cfg(unix)]
@@ -306,7 +306,7 @@ fn map_uid_zero_with_numeric_ids_true() {
 fn map_gid_zero_with_numeric_ids_true() {
     let result = map_gid(0, true);
     assert!(result.is_some());
-    assert_eq!(result.unwrap().as_raw(), 0);
+    assert_eq!(result.unwrap(), 0);
 }
 
 #[cfg(unix)]
