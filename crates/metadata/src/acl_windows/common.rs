@@ -14,7 +14,6 @@ use windows::Win32::Security::PSECURITY_DESCRIPTOR;
 use windows::Win32::Storage::FileSystem::{
     FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
 };
-use windows::core::PWSTR;
 
 /// Permission bit corresponding to the rsync `read` bit (0x4).
 pub(super) const RSYNC_PERM_READ: u8 = 0x4;
@@ -164,30 +163,6 @@ impl Drop for OwnedSecurityDescriptor {
             // `LocalFree`. We never aliased the pointer outside this struct.
             unsafe {
                 let _ = LocalFree(Some(HLOCAL(self.pd.0)));
-            }
-        }
-    }
-}
-
-/// Wraps a Win32-allocated `PWSTR` so it is released with [`LocalFree`]
-/// when the binding goes out of scope.
-///
-/// `ConvertSecurityDescriptorToStringSecurityDescriptorW` allocates the
-/// output string via `LocalAlloc`; callers are required to free it with
-/// `LocalFree` to avoid leaking process heap.
-pub(super) struct OwnedLocalWString {
-    pub(super) ptr: PWSTR,
-}
-
-impl Drop for OwnedLocalWString {
-    fn drop(&mut self) {
-        if !self.ptr.0.is_null() {
-            // SAFETY: `ptr` was allocated by
-            // `ConvertSecurityDescriptorToStringSecurityDescriptorW` and
-            // is documented to require release via `LocalFree`. We never
-            // alias it outside this struct.
-            unsafe {
-                let _ = LocalFree(Some(HLOCAL(self.ptr.0.cast())));
             }
         }
     }

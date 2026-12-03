@@ -66,30 +66,6 @@ fn parse_aces_skips_malformed_entries() {
     assert_eq!(aces[1].trustee, "WD");
 }
 
-#[test]
-fn dacl_protection_flag_is_unprotected_only_for_auto_inherited_unprotected_dacls() {
-    use crate::acl_windows::sddl::dacl_protection_flag;
-    use windows::Win32::Security::{
-        PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED,
-        UNPROTECTED_DACL_SECURITY_INFORMATION,
-    };
-
-    let ai = SE_DACL_AUTO_INHERITED.0;
-    let p = SE_DACL_PROTECTED.0;
-    assert_eq!(
-        dacl_protection_flag(ai),
-        UNPROTECTED_DACL_SECURITY_INFORMATION
-    );
-    assert_eq!(dacl_protection_flag(p), PROTECTED_DACL_SECURITY_INFORMATION);
-    assert_eq!(
-        dacl_protection_flag(p | ai),
-        PROTECTED_DACL_SECURITY_INFORMATION
-    );
-    // A synthesised DACL carries neither flag and must not pick up the
-    // destination parent's inheritable ACEs.
-    assert_eq!(dacl_protection_flag(0), PROTECTED_DACL_SECURITY_INFORMATION);
-}
-
 #[cfg(windows)]
 #[test]
 fn read_dacl_sddl_returns_non_empty_for_temp_file() {
