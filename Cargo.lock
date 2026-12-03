@@ -4874,6 +4874,7 @@ dependencies = [
  "fast_io",
  "filetime",
  "flate2",
+ "platform",
  "regex",
  "serde",
  "serde_json",
