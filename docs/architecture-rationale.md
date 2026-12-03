@@ -102,8 +102,6 @@ unrelated subsystems.
   differently and the policy code is non-trivial.
 - **`branding`** - Version strings, program names, packaging metadata.
   Single-source-of-truth so renaming the binary stays a one-line change.
-- **`windows-gnu-eh`** - Windows GNU exception-handling shim, only ever
-  pulled in for the `windows-gnu` target.
 - **`test-support`** - Shared fixtures (`setup_test_dirs`, `EnvGuard`,
   golden harnesses). Lives in the workspace so unit tests in every crate can
   use it without duplication.

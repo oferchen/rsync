@@ -176,7 +176,7 @@ are in `docs/design/windows-device-file-strategy.md`.
 - **Pre-built artifacts**: GitHub Releases ship an
   `x86_64-pc-windows-msvc` `.zip` per tag containing `oc-rsync.exe` and
   the daemon configuration template.
-- **EH ABI**: the `windows-gnu-eh` crate is a zero-cost no-op on MSVC
+- **EH ABI**: the `platform::windows_gnu_eh` shims are a zero-cost no-op on MSVC
   release binaries. It supports cross-compilation from Linux to
   `x86_64-pc-windows-gnu` via `cargo-zigbuild`. See
   `docs/audit/win-gd-gnu-eh-release-implications.md`.

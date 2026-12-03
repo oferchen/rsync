@@ -219,10 +219,6 @@ mimalloc = { workspace = true }
 [target.'cfg(all(unix, not(target_env = "musl")))'.dependencies]
 checksums = { path = "crates/checksums", default-features = false, features = ["openssl"] }
 
-# Extra deps only for Windows + GNU
-[target.'cfg(all(windows, target_env = "gnu"))'.dependencies]
-windows-gnu-eh = { path = "crates/windows-gnu-eh" }
-
 [workspace]
 members = [
     "crates/cli",
@@ -244,7 +240,6 @@ members = [
     "crates/rsync_io",
     "crates/signature",
     "crates/transfer",
-    "crates/windows-gnu-eh",
     "xtask",
     "crates/apple-fs",
     "crates/fast_io",

@@ -89,8 +89,6 @@ test-support
 embedding
   cli, daemon, core
 
-windows-gnu-eh
-  (no internal deps)
 ```
 
 ## Impact Analysis
@@ -141,7 +139,6 @@ Changes are contained to few or zero dependents.
 | daemon | bin, cli (unix), embedding | core, metadata, platform, protocol, logging-sink, compress, checksums, fast_io |
 | embedding | (none - library consumer) | cli, daemon, core |
 | test-support | (dev-only) | (none) |
-| windows-gnu-eh | bin (windows-gnu only) | (none) |
 
 ## Critical Paths
 
