@@ -40,45 +40,11 @@ pub fn device_readable_size(path: &Path) -> io::Result<u64> {
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    if let Some(size) = apple_block_device_size(&file) {
+    if let Some(size) = fast_io::device_size::block_device_size(&file) {
         return Ok(size);
     }
 
     Ok(via_seek)
-}
-
-/// Recovers a block device's byte length on Apple targets via the disk ioctls.
-///
-/// macOS block devices return `0` from `lseek(SEEK_END)`, so the size must come
-/// from `DKIOCGETBLOCKSIZE` * `DKIOCGETBLOCKCOUNT`. Returns `None` when the fd
-/// is not a block device or the ioctls fail (e.g. a character device).
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-#[allow(unsafe_code)] // REASON: disk-size ioctls have no safe libc wrapper.
-fn apple_block_device_size(file: &std::fs::File) -> Option<u64> {
-    use std::os::unix::io::AsRawFd;
-
-    // <sys/disk.h>: _IOR('d', 24, uint32_t) and _IOR('d', 25, uint64_t).
-    const DKIOCGETBLOCKSIZE: libc::c_ulong = 0x4004_6418;
-    const DKIOCGETBLOCKCOUNT: libc::c_ulong = 0x4008_6419;
-
-    let fd = file.as_raw_fd();
-    let mut block_size: u32 = 0;
-    let mut block_count: u64 = 0;
-
-    // SAFETY: `fd` is a live descriptor owned by `file`. Each ioctl writes
-    // exactly the fixed-width integer its `_IOR` encoding declares (a `u32` and
-    // a `u64` respectively) into the provided stack slot; a non-zero return
-    // leaves the slot untouched and is treated as "unknown".
-    unsafe {
-        if libc::ioctl(fd, DKIOCGETBLOCKSIZE, &mut block_size) != 0 {
-            return None;
-        }
-        if libc::ioctl(fd, DKIOCGETBLOCKCOUNT, &mut block_count) != 0 {
-            return None;
-        }
-    }
-
-    Some(block_count.saturating_mul(u64::from(block_size)))
 }
 
 #[cfg(all(test, unix))]

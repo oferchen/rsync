@@ -86,6 +86,20 @@ pub fn passwd_entry(uid: u32) -> io::Result<Option<PasswdEntry>> {
     })
 }
 
+/// Returns the calling process's supplementary group IDs.
+///
+/// Whether the effective gid is included is platform-defined, as for
+/// `getgroups(2)`. upstream: uidlist.c:202-206 `is_in_group()`.
+///
+/// # Errors
+///
+/// Returns the `getgroups(2)` error, for example `EPERM` from a seccomp filter.
+pub fn supplementary_groups() -> io::Result<Vec<u32>> {
+    rustix::process::getgroups()
+        .map(|groups| groups.into_iter().map(|gid| gid.as_raw()).collect())
+        .map_err(io::Error::from)
+}
+
 /// Returns every gid the user `uid` belongs to, primary group first.
 ///
 /// Fails with `NotFound` when `uid` has no passwd entry, as upstream's
@@ -224,5 +238,24 @@ mod tests {
     fn user_groups_starts_with_the_primary_group() {
         let groups = user_groups(0).unwrap();
         assert_eq!(groups.first(), Some(&0));
+    }
+
+    /// The group gate must see the kernel's list: a short or garbled read
+    /// would skip every supplementary-group chown. `id -G` prints the same
+    /// list with the effective gid added.
+    #[test]
+    fn supplementary_groups_are_the_ones_id_reports() {
+        let output = std::process::Command::new("id")
+            .arg("-G")
+            .output()
+            .expect("run id -G");
+        let reported: Vec<u32> = String::from_utf8(output.stdout)
+            .expect("utf-8")
+            .split_whitespace()
+            .map(|gid| gid.parse().expect("numeric gid"))
+            .collect();
+        for gid in supplementary_groups().expect("getgroups") {
+            assert!(reported.contains(&gid), "{gid} not in {reported:?}");
+        }
     }
 }

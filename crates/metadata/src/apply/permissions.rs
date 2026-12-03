@@ -126,19 +126,8 @@ static ORIG_UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 /// - `main.c:1904` - `umask(orig_umask = umask(0));` runs in `main()` before
 ///   any privilege drop or sandbox setup.
 #[cfg(unix)]
-#[allow(unsafe_code)]
 pub fn init_orig_umask() {
-    ORIG_UMASK.get_or_init(|| {
-        // SAFETY: umask is a standard POSIX call. We set it to 0 to read
-        // the current value, then immediately restore it. This is a
-        // well-known pattern (used by upstream rsync main.c, GNU coreutils,
-        // etc.). The OnceLock ensures this pair of calls happens at most
-        // once per process, eliminating any window for concurrent umask
-        // modifications.
-        let old = unsafe { libc::umask(0) };
-        unsafe { libc::umask(old) };
-        sanitize_umask(old as u32)
-    });
+    ORIG_UMASK.get_or_init(|| sanitize_umask(platform::process::current_umask()));
 }
 
 /// Default umask assumed when the `umask(2)` query itself failed.

@@ -343,7 +343,7 @@ fn resolve_forward_key(key: &str) -> Result<Vec<SocketAddr>, String> {
 /// Tests whether the connecting client `host` belongs to the named `netgroup`.
 ///
 /// This is the daemon-side seam for `@netgroup` tokens in `hosts allow`/`hosts
-/// deny`. Production builds delegate to [`metadata::host_in_netgroup`], which
+/// deny`. Production builds delegate to [`platform::netgroup::host_in_netgroup`], which
 /// performs a real `innetgr` lookup on platforms with a netgroup database
 /// (glibc, macOS, the BSDs) and is a no-op returning `false` on musl/Windows.
 /// Tests inject deterministic membership via `TEST_NETGROUP_MEMBERS`, keeping
@@ -353,7 +353,7 @@ fn resolve_forward_key(key: &str) -> Result<Vec<SocketAddr>, String> {
 /// netgroup's host field is consulted (user and domain are NULL).
 #[cfg(not(test))]
 pub(in crate::daemon) fn netgroup_contains(netgroup: &str, host: &str) -> bool {
-    metadata::host_in_netgroup(netgroup, host)
+    platform::netgroup::host_in_netgroup(netgroup, host)
 }
 
 /// Test-build netgroup resolver: consults the injected membership table and

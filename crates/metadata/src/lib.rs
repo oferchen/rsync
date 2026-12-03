@@ -184,11 +184,6 @@ pub mod fake_super;
 #[cfg(unix)]
 mod fake_super_link;
 
-/// Netgroup host-membership lookup for daemon `hosts allow`/`hosts deny`
-/// `@netgroup` tokens.
-pub mod netgroup;
-pub use netgroup::host_in_netgroup;
-
 /// Windows-specific NTFS metadata helpers (reparse-point classification,
 /// future native primitives). Empty on non-Windows targets.
 #[cfg(target_os = "windows")]
