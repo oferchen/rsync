@@ -206,6 +206,10 @@ pub mod secure_dir;
 /// Windows security descriptors read and written as SDDL.
 #[cfg(windows)]
 pub mod security_descriptor;
+
+/// Names of the NTFS alternate data streams attached to a path.
+#[cfg(windows)]
+pub mod alternate_streams;
 /// Batched read-ahead of small sender source files (io_uring on Linux).
 pub mod source_prefetch;
 /// Explicit source roots a non-daemon sender holds by identity, mirroring
