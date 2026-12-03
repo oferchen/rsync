@@ -7,11 +7,10 @@
 //! `is_x86_feature_detected!("avx2")` (Intel Haswell 2013+, AMD Excavator 2015+).
 //! Inputs exceeding 1 MB fall back to scalar to avoid excessive padding allocation.
 
-#![allow(unsafe_op_in_unsafe_fn)]
-
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
+use super::super::lanes::lanes_x8;
 use super::super::{Digest, MAX_INPUT_SIZE};
 
 /// MD5 initial state constants broadcast to 8 lanes.
@@ -105,8 +104,7 @@ const K: [u32; 64] = [
 ///
 /// Requires AVX2; enforced by the `#[target_feature]` attribute.
 #[target_feature(enable = "avx2")]
-#[allow(unsafe_code)]
-unsafe fn rotl(x: __m256i, n: i32) -> __m256i {
+fn rotl(x: __m256i, n: i32) -> __m256i {
     _mm256_or_si256(
         _mm256_sllv_epi32(x, _mm256_set1_epi32(n)),
         _mm256_srlv_epi32(x, _mm256_set1_epi32(32 - n)),
@@ -124,8 +122,7 @@ unsafe fn rotl(x: __m256i, n: i32) -> __m256i {
 /// Caller must ensure AVX2 is available; verify at runtime with
 /// `is_x86_feature_detected!("avx2")` before calling.
 #[target_feature(enable = "avx2")]
-#[allow(unsafe_code)]
-pub unsafe fn digest_x8(inputs: &[&[u8]; 8]) -> [Digest; 8] {
+pub fn digest_x8(inputs: &[&[u8]; 8]) -> [Digest; 8] {
     let max_len = inputs.iter().map(|i| i.len()).max().unwrap_or(0);
 
     // Fall back to scalar for inputs that would require excessive padding allocations.
@@ -260,24 +257,12 @@ pub unsafe fn digest_x8(inputs: &[&[u8]; 8]) -> [Digest; 8] {
 
     let mut results = [[0u8; 16]; 8];
 
-    #[repr(C, align(32))]
-    struct Aligned([i32; 8]);
-
-    let mut a_out = Aligned([0; 8]);
-    let mut b_out = Aligned([0; 8]);
-    let mut c_out = Aligned([0; 8]);
-    let mut d_out = Aligned([0; 8]);
-
-    _mm256_store_si256(a_out.0.as_mut_ptr() as *mut __m256i, a);
-    _mm256_store_si256(b_out.0.as_mut_ptr() as *mut __m256i, b);
-    _mm256_store_si256(c_out.0.as_mut_ptr() as *mut __m256i, c);
-    _mm256_store_si256(d_out.0.as_mut_ptr() as *mut __m256i, d);
-
+    let (a, b, c, d) = (lanes_x8(a), lanes_x8(b), lanes_x8(c), lanes_x8(d));
     for (lane, result) in results.iter_mut().enumerate() {
-        result[0..4].copy_from_slice(&(a_out.0[lane] as u32).to_le_bytes());
-        result[4..8].copy_from_slice(&(b_out.0[lane] as u32).to_le_bytes());
-        result[8..12].copy_from_slice(&(c_out.0[lane] as u32).to_le_bytes());
-        result[12..16].copy_from_slice(&(d_out.0[lane] as u32).to_le_bytes());
+        result[0..4].copy_from_slice(&a[lane].to_le_bytes());
+        result[4..8].copy_from_slice(&b[lane].to_le_bytes());
+        result[8..12].copy_from_slice(&c[lane].to_le_bytes());
+        result[12..16].copy_from_slice(&d[lane].to_le_bytes());
     }
 
     results

@@ -6,11 +6,10 @@
 //! the SSE2 structure; the dedicated SSSE3 backend exists so future revisions
 //! can leverage `pshufb` for byte reordering without disturbing the SSE2 path.
 
-#![allow(unsafe_op_in_unsafe_fn)]
-
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
+use super::super::lanes::lanes_x4;
 use super::super::{Digest, MAX_INPUT_SIZE};
 
 /// MD5 initial state constants.
@@ -151,8 +150,7 @@ macro_rules! rotl {
 /// `is_x86_feature_detected!("ssse3")` before calling.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "ssse3")]
-#[allow(unsafe_code)]
-pub unsafe fn digest_x4(inputs: &[&[u8]; 4]) -> [Digest; 4] {
+pub fn digest_x4(inputs: &[&[u8]; 4]) -> [Digest; 4] {
     let max_len = inputs.iter().map(|i| i.len()).max().unwrap_or(0);
 
     if max_len > MAX_INPUT_SIZE {
@@ -345,24 +343,12 @@ pub unsafe fn digest_x4(inputs: &[&[u8]; 4]) -> [Digest; 4] {
 
     let mut results = [[0u8; 16]; 4];
 
-    #[repr(C, align(16))]
-    struct Aligned([i32; 4]);
-
-    let mut a_out = Aligned([0; 4]);
-    let mut b_out = Aligned([0; 4]);
-    let mut c_out = Aligned([0; 4]);
-    let mut d_out = Aligned([0; 4]);
-
-    _mm_store_si128(a_out.0.as_mut_ptr() as *mut __m128i, a);
-    _mm_store_si128(b_out.0.as_mut_ptr() as *mut __m128i, b);
-    _mm_store_si128(c_out.0.as_mut_ptr() as *mut __m128i, c);
-    _mm_store_si128(d_out.0.as_mut_ptr() as *mut __m128i, d);
-
+    let (a, b, c, d) = (lanes_x4(a), lanes_x4(b), lanes_x4(c), lanes_x4(d));
     for (lane, result) in results.iter_mut().enumerate() {
-        result[0..4].copy_from_slice(&(a_out.0[lane] as u32).to_le_bytes());
-        result[4..8].copy_from_slice(&(b_out.0[lane] as u32).to_le_bytes());
-        result[8..12].copy_from_slice(&(c_out.0[lane] as u32).to_le_bytes());
-        result[12..16].copy_from_slice(&(d_out.0[lane] as u32).to_le_bytes());
+        result[0..4].copy_from_slice(&a[lane].to_le_bytes());
+        result[4..8].copy_from_slice(&b[lane].to_le_bytes());
+        result[8..12].copy_from_slice(&c[lane].to_le_bytes());
+        result[12..16].copy_from_slice(&d[lane].to_le_bytes());
     }
 
     results

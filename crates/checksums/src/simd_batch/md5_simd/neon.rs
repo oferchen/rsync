@@ -10,6 +10,7 @@
 #[cfg(target_arch = "aarch64")]
 use std::arch::aarch64::*;
 
+use super::super::lanes::{lanes_u32x4, u32x4_from};
 use super::super::{Digest, MAX_INPUT_SIZE};
 
 /// MD5 initial state constants.
@@ -111,9 +112,7 @@ macro_rules! rotl_const {
 /// (ARMv8-A baseline), so this is always satisfied on 64-bit ARM.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
-#[allow(unsafe_op_in_unsafe_fn)]
-#[allow(unsafe_code)]
-pub unsafe fn digest_x4(inputs: &[&[u8]; 4]) -> [Digest; 4] {
+pub fn digest_x4(inputs: &[&[u8]; 4]) -> [Digest; 4] {
     let max_len = inputs.iter().map(|i| i.len()).max().unwrap_or(0);
 
     if max_len > MAX_INPUT_SIZE {
@@ -152,7 +151,7 @@ pub unsafe fn digest_x4(inputs: &[&[u8]; 4]) -> [Digest; 4] {
                 0
             }
         });
-        let mask = vld1q_u32(lane_active.as_ptr());
+        let mask = u32x4_from(lane_active);
 
         // Transpose: word `word_idx` from all 4 lanes packed into one vector.
         let mut m = [vdupq_n_u32(0); 16];
@@ -169,7 +168,7 @@ pub unsafe fn digest_x4(inputs: &[&[u8]; 4]) -> [Digest; 4] {
                     0
                 }
             });
-            *m_word = vld1q_u32(words.as_ptr());
+            *m_word = u32x4_from(words);
         }
 
         let aa = a;
@@ -298,24 +297,17 @@ pub unsafe fn digest_x4(inputs: &[&[u8]; 4]) -> [Digest; 4] {
 
     let mut results = [[0u8; 16]; 4];
 
-    #[repr(C, align(16))]
-    struct Aligned([u32; 4]);
-
-    let mut a_out = Aligned([0; 4]);
-    let mut b_out = Aligned([0; 4]);
-    let mut c_out = Aligned([0; 4]);
-    let mut d_out = Aligned([0; 4]);
-
-    vst1q_u32(a_out.0.as_mut_ptr(), a);
-    vst1q_u32(b_out.0.as_mut_ptr(), b);
-    vst1q_u32(c_out.0.as_mut_ptr(), c);
-    vst1q_u32(d_out.0.as_mut_ptr(), d);
-
+    let (a, b, c, d) = (
+        lanes_u32x4(a),
+        lanes_u32x4(b),
+        lanes_u32x4(c),
+        lanes_u32x4(d),
+    );
     for (lane, result) in results.iter_mut().enumerate() {
-        result[0..4].copy_from_slice(&a_out.0[lane].to_le_bytes());
-        result[4..8].copy_from_slice(&b_out.0[lane].to_le_bytes());
-        result[8..12].copy_from_slice(&c_out.0[lane].to_le_bytes());
-        result[12..16].copy_from_slice(&d_out.0[lane].to_le_bytes());
+        result[0..4].copy_from_slice(&a[lane].to_le_bytes());
+        result[4..8].copy_from_slice(&b[lane].to_le_bytes());
+        result[8..12].copy_from_slice(&c[lane].to_le_bytes());
+        result[12..16].copy_from_slice(&d[lane].to_le_bytes());
     }
 
     results

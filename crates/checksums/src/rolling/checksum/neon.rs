@@ -50,7 +50,6 @@
 //! once after the loop instead of four times per iteration.
 
 #![allow(unsafe_code)]
-#![allow(unsafe_op_in_unsafe_fn)]
 
 use super::accumulate_chunk_scalar_raw;
 use crate::cpu_features::{SimdFeature, feature_allowed};
@@ -105,20 +104,26 @@ pub(super) fn accumulate_chunk(s1: u32, s2: u32, len: usize, chunk: &[u8]) -> (u
 /// `vpaddq_s32` twice) but are conventionally ignored.
 #[inline]
 #[target_feature(enable = "neon")]
-unsafe fn fold_to_lane0_neon(v: int32x4_t) -> int32x4_t {
+fn fold_to_lane0_neon(v: int32x4_t) -> int32x4_t {
     let pairs = vpaddq_s32(v, v); // [v0+v1, v2+v3, v0+v1, v2+v3]
     vpaddq_s32(pairs, pairs) // [total, total, total, total]
 }
 
 #[target_feature(enable = "neon")]
-unsafe fn accumulate_chunk_neon_impl(
+fn accumulate_chunk_neon_impl(
     mut s1: u32,
     mut s2: u32,
     mut len: usize,
     mut chunk: &[u8],
 ) -> (u32, u32, usize) {
-    let high_weights: int16x8_t = vld1q_s16(HIGH_WEIGHTS.as_ptr());
-    let low_weights: int16x8_t = vld1q_s16(LOW_WEIGHTS.as_ptr());
+    // SAFETY: each weight table is exactly eight `i16` lanes, which is what
+    // `vld1q_s16` reads.
+    let (high_weights, low_weights): (int16x8_t, int16x8_t) = unsafe {
+        (
+            vld1q_s16(HIGH_WEIGHTS.as_ptr()),
+            vld1q_s16(LOW_WEIGHTS.as_ptr()),
+        )
+    };
 
     if chunk.len() >= BLOCK_LEN {
         // Keep s1 / s2 in lane 0 of int32x4_t accumulators for the full
@@ -131,7 +136,8 @@ unsafe fn accumulate_chunk_neon_impl(
 
         while chunk.len() >= BLOCK_LEN {
             // Load as u8x16 then reinterpret as i8x16 - upstream `schar *buf` cast.
-            let bytes_signed = vreinterpretq_s8_u8(vld1q_u8(chunk.as_ptr()));
+            // SAFETY: the loop condition guarantees 16 readable bytes at `chunk.as_ptr()`.
+            let bytes_signed = vreinterpretq_s8_u8(unsafe { vld1q_u8(chunk.as_ptr()) });
             // Sign-extend each half to int16x8_t so multiplications and weighted
             // sums stay in the signed [-128,127] domain.
             let high = vmovl_s8(vget_low_s8(bytes_signed));

@@ -48,7 +48,6 @@
 //! the scalar implementation to ensure correctness for all input sizes.
 
 #![allow(unsafe_code)]
-#![allow(unsafe_op_in_unsafe_fn)]
 
 use super::accumulate_chunk_scalar_raw;
 #[cfg(target_arch = "x86")]
@@ -152,7 +151,7 @@ pub(super) fn cpu_features_cached_for_tests() -> bool {
 /// (`simd-checksum-x86_64.cpp:204-207`); the shuffle avoids that memory round-trip.
 #[inline]
 #[target_feature(enable = "sse2")]
-unsafe fn fold_lane0_sse2(v: __m128i) -> __m128i {
+fn fold_lane0_sse2(v: __m128i) -> __m128i {
     // pairs: [v0+v2, v1+v3, v2+v0, v3+v0]
     let shuf = _mm_shuffle_epi32::<0b1110>(v);
     let sum = _mm_add_epi32(v, shuf);
@@ -164,7 +163,7 @@ unsafe fn fold_lane0_sse2(v: __m128i) -> __m128i {
 /// Extracts the scalar value held in lane 0 of `v` as a `u32`.
 #[inline]
 #[target_feature(enable = "sse2")]
-unsafe fn extract_lane0(v: __m128i) -> u32 {
+fn extract_lane0(v: __m128i) -> u32 {
     _mm_cvtsi128_si32(v) as u32
 }
 
@@ -179,7 +178,7 @@ unsafe fn extract_lane0(v: __m128i) -> u32 {
 /// folding per-iteration `block_sum` / `block_prefix` partial-sum vectors
 /// in-register. The final horizontal extraction happens once after the loop.
 #[target_feature(enable = "sse2")]
-unsafe fn accumulate_chunk_sse2(
+fn accumulate_chunk_sse2(
     mut s1: u32,
     mut s2: u32,
     mut len: usize,
@@ -202,7 +201,9 @@ unsafe fn accumulate_chunk_sse2(
         let mut ss2 = _mm_cvtsi32_si128(s2 as i32);
 
         while chunk.len() >= SSE2_BLOCK_LEN {
-            let block = _mm_loadu_si128(chunk.as_ptr() as *const __m128i);
+            // SAFETY: the loop condition guarantees 16 readable bytes at
+            // `chunk.as_ptr()`, and `_mm_loadu_si128` has no alignment requirement.
+            let block = unsafe { _mm_loadu_si128(chunk.as_ptr() as *const __m128i) };
             // Sign-extend bytes to i16 in two halves: unpack against `cmplt(block,0)`
             // which gives 0xFF where the byte is negative, replicating the sign bit
             // into the high byte of each i16 lane.
@@ -254,7 +255,7 @@ unsafe fn accumulate_chunk_sse2(
 /// folding per-iteration `block_sum` / `block_prefix` partial-sum vectors
 /// in-register. The final horizontal extraction happens once after the loop.
 #[target_feature(enable = "avx2")]
-unsafe fn accumulate_chunk_avx2(
+fn accumulate_chunk_avx2(
     mut s1: u32,
     mut s2: u32,
     mut len: usize,
@@ -274,7 +275,9 @@ unsafe fn accumulate_chunk_avx2(
         let mut ss2 = _mm_cvtsi32_si128(s2 as i32);
 
         while chunk.len() >= AVX2_BLOCK_LEN {
-            let block = _mm256_loadu_si256(chunk.as_ptr() as *const __m256i);
+            // SAFETY: the loop condition guarantees 32 readable bytes at
+            // `chunk.as_ptr()`, and `_mm256_loadu_si256` has no alignment requirement.
+            let block = unsafe { _mm256_loadu_si256(chunk.as_ptr() as *const __m256i) };
 
             // s2 += AVX2_BLOCK_LEN * s1, in-vector. Uses ss1 *before* the
             // byte-sum is folded in. Upstream:
@@ -318,7 +321,7 @@ unsafe fn accumulate_chunk_avx2(
 /// 4-lane `__m128i` whose total across lanes is the byte sum.
 #[inline]
 #[target_feature(enable = "avx2")]
-unsafe fn sum_block_pairs_avx2(block: __m256i, ones: __m256i) -> __m128i {
+fn sum_block_pairs_avx2(block: __m256i, ones: __m256i) -> __m128i {
     let lower_bytes = _mm256_castsi256_si128(block);
     let upper_bytes = _mm256_extracti128_si256(block, 1);
 
@@ -343,7 +346,7 @@ unsafe fn sum_block_pairs_avx2(block: __m256i, ones: __m256i) -> __m128i {
 /// returning a 4-lane `__m128i` whose total across lanes is the weighted sum.
 #[inline]
 #[target_feature(enable = "avx2")]
-unsafe fn prefix_sum_pairs_avx2(
+fn prefix_sum_pairs_avx2(
     block: __m256i,
     first_half_weights: __m256i,
     second_half_weights: __m256i,
@@ -370,11 +373,7 @@ unsafe fn prefix_sum_pairs_avx2(
 /// across lanes is the byte sum.
 #[inline]
 #[target_feature(enable = "sse2")]
-unsafe fn sum_block_pairs_sse2(
-    high_signed: __m128i,
-    low_signed: __m128i,
-    ones: __m128i,
-) -> __m128i {
+fn sum_block_pairs_sse2(high_signed: __m128i, low_signed: __m128i, ones: __m128i) -> __m128i {
     let high_pairs = _mm_madd_epi16(high_signed, ones);
     let low_pairs = _mm_madd_epi16(low_signed, ones);
     _mm_add_epi32(high_pairs, low_pairs)
@@ -385,7 +384,7 @@ unsafe fn sum_block_pairs_sse2(
 /// lanes is the weighted sum.
 #[inline]
 #[target_feature(enable = "sse2")]
-unsafe fn prefix_sum_pairs_sse2(
+fn prefix_sum_pairs_sse2(
     high_signed: __m128i,
     low_signed: __m128i,
     high_weights: __m128i,

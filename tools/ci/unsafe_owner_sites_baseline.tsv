@@ -13,5 +13,5 @@
 # at zero, in the change that removed the site).  Run
 # `python3 tools/ci/unsafe_owner_sites.py report` for the individual sites.
 bin	1	1	#[unsafe(no_mangle)] jemalloc malloc_conf static in src/bin/oc-rsync.rs; the allocator reads it by symbol name
-checksums	79	34	SIMD intrinsics (AVX2, SSE2, NEON) with scalar fallbacks and parity tests; where they live is an open owner decision
+checksums	63	24	SIMD intrinsics (AVX2, SSE2, NEON) with scalar fallbacks and parity tests; where they live is an open owner decision
 windows-gnu-eh	25	8	Windows GNU libgcc frame-registration shims the linker needs; justify as a named exception or fold into platform
