@@ -2305,6 +2305,7 @@ dependencies = [
  "libc",
  "logging",
  "nix",
+ "platform",
  "protocol",
  "rustix",
  "tempfile",
