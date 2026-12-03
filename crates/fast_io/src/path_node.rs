@@ -78,7 +78,8 @@ pub const SOCKET_PATH_CAPACITY: usize =
 /// Combines a device major and minor number into the platform's `dev_t`
 /// word, widened to `u64` as [`mknod`] and `MetadataExt::rdev` use it.
 ///
-/// upstream: syscall.c:do_mknod() forwards `makedev(major, minor)` verbatim.
+/// upstream: generator.c:2083 and flist.c:1267 build the word with `MAKEDEV()`
+/// before `do_mknod()` receives it.
 #[must_use]
 #[allow(clippy::unnecessary_cast)] // REASON: dev_t is u64 on Linux but i32 on Apple targets
 pub fn makedev(major: u32, minor: u32) -> u64 {

@@ -302,8 +302,8 @@ fn create_fifo_parts_inner(
     use fast_io::path_node::{S_IFIFO, S_IFSOCK};
 
     let (kind, context) = if is_socket {
-        // Linux defines MKNOD_CREATES_SOCKETS, so upstream materialises socket
-        // nodes with mknod(S_IFSOCK) here (the Apple path binds instead).
+        // upstream: syscall.c:1379 do_mknod() tries mknod(2) first for every
+        // node type, which on Linux creates the socket node directly.
         (S_IFSOCK, "create socket")
     } else {
         (S_IFIFO, "create fifo")
