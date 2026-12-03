@@ -25,6 +25,10 @@ use std::io;
 /// `SIGACTMASK(SIGHUP, sig_int)`, `SIGACTMASK(SIGTERM, sig_int)`.
 #[cfg(unix)]
 pub use libc::{SIGHUP, SIGINT, SIGTERM};
+
+/// The signal no process can catch: a test harness ends a child with it.
+#[cfg(unix)]
+pub use libc::SIGKILL;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -240,11 +244,24 @@ where
 /// a `pid_t`.
 #[cfg(unix)]
 pub fn send_sigusr1(pid: u32) -> io::Result<()> {
+    send_signal(pid, libc::SIGUSR1)
+}
+
+/// Sends signal number `signal` to process `pid`.
+///
+/// # Errors
+///
+/// Returns the `kill(2)` error, or `InvalidInput` for a `pid` that does not fit
+/// a `pid_t` or a `signal` that is not a valid signal number.
+#[cfg(unix)]
+pub fn send_signal(pid: u32, signal: i32) -> io::Result<()> {
     use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
 
-    let pid = i32::try_from(pid).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    kill(Pid::from_raw(pid), Signal::SIGUSR1).map_err(io::Error::from)
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    let pid = i32::try_from(pid).map_err(|_| invalid())?;
+    let signal = Signal::try_from(signal).map_err(|_| invalid())?;
+    kill(Pid::from_raw(pid), signal).map_err(io::Error::from)
 }
 
 /// No-op signal registration for platforms that are neither Unix nor Windows.
