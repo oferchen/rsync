@@ -20,7 +20,7 @@
 //!   `fast_io::alternate_streams::list_names` and `xattr_windows::stream_path`
 //!   boundaries feeding `FindFirstStreamW` and `CreateFileW`.
 //! - The Windows reparse-point classifier (`metadata::windows::classify_path`)
-//!   which routes through `open_reparse_handle` feeding `CreateFileW` with
+//!   which routes through `fast_io::reparse_point::open` feeding `CreateFileW` with
 //!   `FILE_FLAG_OPEN_REPARSE_POINT`.
 //!
 //! Long-path support is filesystem-dependent: NTFS supports it, FAT32

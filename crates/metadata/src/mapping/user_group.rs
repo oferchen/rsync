@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 //! Typed wrappers for user and group mappings.
 //!
 //! [`UserMapping`] and [`GroupMapping`] provide type-safe facades over

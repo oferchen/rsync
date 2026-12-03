@@ -33,22 +33,12 @@
 #![cfg(target_os = "windows")]
 
 use std::io;
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use metadata::windows::reparse::{ReparseKind, classify_reparse_point};
 
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, OPEN_EXISTING,
-};
-
-/// `FILE_READ_ATTRIBUTES` access mask (`winnt.h`). Sufficient for
-/// `FSCTL_GET_REPARSE_POINT` and avoids the broader rights `GENERIC_READ`
-/// would request, keeping the open path side-effect free.
-const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+use fast_io::reparse_point::open as open_reparse;
 
 /// RAII fixture creating a directory symbolic link via
 /// `cmd.exe /c mklink /d <link> <target>`.
@@ -216,62 +206,6 @@ impl Drop for MountPointFixture {
         let _ = Command::new("mountvol").arg(&self.link).arg("/d").status();
         let _ = std::fs::remove_dir(&self.link);
     }
-}
-
-/// Owns a Win32 file handle obtained from `CreateFileW` and closes it on
-/// drop. Mirrors the helper used inside the classifier's in-tree
-/// integration test so this file can call [`classify_reparse_point`]
-/// against the same handle shape the production caller would supply.
-struct OwnedHandle(HANDLE);
-
-impl std::os::windows::io::AsRawHandle for OwnedHandle {
-    fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
-        self.0.0 as std::os::windows::io::RawHandle
-    }
-}
-
-impl Drop for OwnedHandle {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` was returned by `CreateFileW` in `open_reparse`
-        // and is owned uniquely by this guard. The handle has not been
-        // closed elsewhere.
-        unsafe {
-            let _ = windows::Win32::Foundation::CloseHandle(self.0);
-        }
-    }
-}
-
-/// Open `path` with `FILE_FLAG_OPEN_REPARSE_POINT |
-/// FILE_FLAG_BACKUP_SEMANTICS` so the reparse data is returned by
-/// `FSCTL_GET_REPARSE_POINT` instead of being followed. Backup-semantics
-/// is required to open directory reparse points (junctions, mount-points,
-/// `mklink /d` symlinks).
-fn open_reparse(path: &Path) -> io::Result<OwnedHandle> {
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    // SAFETY: `wide` is a null-terminated UTF-16 path slice owned for the
-    // duration of the call. `FILE_FLAG_OPEN_REPARSE_POINT` ensures the
-    // reparse data is returned instead of followed; `FILE_FLAG_BACKUP_SEMANTICS`
-    // is required to open directories. The returned `HANDLE` is wrapped
-    // in [`OwnedHandle`] for guaranteed close-on-drop.
-    let handle = unsafe {
-        CreateFileW(
-            windows::core::PCWSTR(wide.as_ptr()),
-            FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-            None,
-        )
-    };
-
-    let handle = handle.map_err(|_| io::Error::last_os_error())?;
-    Ok(OwnedHandle(handle))
 }
 
 /// Query `mountvol` for a volume GUID path that can be remounted at a

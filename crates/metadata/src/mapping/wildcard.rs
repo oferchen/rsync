@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 //! Wildcard pattern matching for name-based mapping rules.
 //!
 //! Supports `*`, `?`, and bracket expressions (`[abc]`, `[a-z]`, `[!x]`).

@@ -7,8 +7,6 @@
 //!
 //! upstream: uidlist.c - uses linked-list caches for the same purpose
 
-#![allow(unsafe_code)]
-
 use super::nss::{lookup_group_by_name, lookup_group_name, lookup_user_by_name, lookup_user_name};
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};

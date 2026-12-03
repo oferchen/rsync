@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 use super::*;
 use parse::{parse_matcher, parse_numeric_range, parse_target};
 use types::{MappingMatcher, MappingTarget};

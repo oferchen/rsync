@@ -29,6 +29,10 @@ use windows_sys::Win32::Security::{
     SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 
+pub use windows_sys::Win32::Storage::FileSystem::{
+    FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+};
+
 use crate::to_extended_path;
 
 /// Reads the owner, group and DACL of `path` as an SDDL string.
@@ -498,8 +502,6 @@ mod tests {
 
     /// Everyone, S-1-1-0.
     const EVERYONE: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
-    /// WinNT.h `FILE_GENERIC_READ`.
-    const FILE_GENERIC_READ: u32 = 0x0012_0089;
 
     /// An allow entry written by `write_allow_dacl` reads back with its
     /// type, mask and SID intact (inherited entries may be listed too).

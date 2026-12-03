@@ -5,10 +5,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Once;
 
-use windows::Win32::Foundation::ERROR_NOT_SUPPORTED;
-use windows::Win32::Storage::FileSystem::{
-    FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-};
+use fast_io::security_descriptor::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 
 /// Permission bit corresponding to the rsync `read` bit (0x4).
 pub(super) const RSYNC_PERM_READ: u8 = 0x4;
@@ -72,7 +69,7 @@ pub(super) fn io_error_is_unsupported(error: &io::Error) -> bool {
         Some(code)
             // ERROR_NOT_SUPPORTED (50), ERROR_INVALID_FUNCTION (1),
             // ERROR_FILE_NOT_FOUND (2).
-            if code == ERROR_NOT_SUPPORTED.0 as i32
+            if code == 50
                 || code == 1
                 || code == 2
     )
@@ -85,13 +82,13 @@ pub(super) fn io_error_is_unsupported(error: &io::Error) -> bool {
 /// them.
 pub(super) fn access_mask_to_rsync_perms(mask: u32) -> u8 {
     let mut bits: u8 = 0;
-    if mask & FILE_GENERIC_READ.0 == FILE_GENERIC_READ.0 {
+    if mask & FILE_GENERIC_READ == FILE_GENERIC_READ {
         bits |= RSYNC_PERM_READ;
     }
-    if mask & FILE_GENERIC_WRITE.0 == FILE_GENERIC_WRITE.0 {
+    if mask & FILE_GENERIC_WRITE == FILE_GENERIC_WRITE {
         bits |= RSYNC_PERM_WRITE;
     }
-    if mask & FILE_GENERIC_EXECUTE.0 == FILE_GENERIC_EXECUTE.0 {
+    if mask & FILE_GENERIC_EXECUTE == FILE_GENERIC_EXECUTE {
         bits |= RSYNC_PERM_EXECUTE;
     }
     bits
@@ -101,13 +98,13 @@ pub(super) fn access_mask_to_rsync_perms(mask: u32) -> u8 {
 pub(super) fn rsync_perms_to_access_mask(perms: u8) -> u32 {
     let mut mask: u32 = 0;
     if perms & RSYNC_PERM_READ != 0 {
-        mask |= FILE_GENERIC_READ.0;
+        mask |= FILE_GENERIC_READ;
     }
     if perms & RSYNC_PERM_WRITE != 0 {
-        mask |= FILE_GENERIC_WRITE.0;
+        mask |= FILE_GENERIC_WRITE;
     }
     if perms & RSYNC_PERM_EXECUTE != 0 {
-        mask |= FILE_GENERIC_EXECUTE.0;
+        mask |= FILE_GENERIC_EXECUTE;
     }
     mask
 }

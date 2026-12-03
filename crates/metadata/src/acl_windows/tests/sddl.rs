@@ -5,7 +5,7 @@ use crate::acl_windows::common::{RSYNC_PERM_EXECUTE, RSYNC_PERM_READ, RSYNC_PERM
 use crate::acl_windows::sddl::{
     parse_aces, perms_to_sddl_rights, sddl_rights_to_perms, split_sddl,
 };
-use windows::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
+use fast_io::security_descriptor::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 
 #[cfg(windows)]
 use std::fs::File;
@@ -27,7 +27,7 @@ fn sddl_rights_decode_two_letter_tokens() {
 
 #[test]
 fn sddl_rights_decode_hex_mask() {
-    let mask = FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0;
+    let mask = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
     let token = format!("0x{mask:x}");
     assert_eq!(
         sddl_rights_to_perms(&token),

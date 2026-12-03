@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 //! Core [`NameMapping`] type that holds parsed mapping rules.
 //!
 //! Provides rule evaluation with lazy name caching and resolution to
