@@ -71,5 +71,8 @@ pub mod session_fork;
 pub mod session_process;
 /// Signal handler registration and shared atomic flags.
 pub mod signal;
+/// Host user and group database lookups (Unix).
+#[cfg(unix)]
+pub mod user_db;
 /// Windows Service Control Manager (SCM) integration.
 pub mod windows_service;
