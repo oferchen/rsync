@@ -60,7 +60,7 @@ pub mod privilege;
 /// Child-process umask and pidfd handles.
 #[cfg(unix)]
 pub mod process;
-/// Process `RLIMIT_NOFILE` access (Unix only).
+/// Process resource limits and usage (Unix only).
 #[cfg(unix)]
 pub mod resource;
 /// Linux-only: the syscall allowlist for the daemon worker's seccomp filter.

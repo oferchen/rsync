@@ -360,35 +360,12 @@ fn start_rss_sampler(stop: Arc<AtomicU32>) -> thread::JoinHandle<Option<u64>> {
 
 /// Returns the peak resident set size of the current process in bytes.
 ///
-/// Uses `getrusage(RUSAGE_SELF).ru_maxrss` because it works on every Unix
-/// without taking a dependency on Mach (the `mach_task_self` / `task_info`
-/// path is deprecated in `libc`) and without parsing `/proc`. On Linux
-/// `ru_maxrss` is reported in kilobytes; on macOS it is reported in
-/// bytes (see `man getrusage`). The value is monotonically increasing
-/// for the lifetime of the process, so the sampler still reports a peak
-/// across the stress run by recording the largest observed value.
+/// `getrusage(RUSAGE_SELF).ru_maxrss` only grows over the process's
+/// lifetime, so the sampler still reports a peak across the stress run by
+/// recording the largest observed value.
 #[cfg(unix)]
 fn current_rss_bytes() -> Option<u64> {
-    // SAFETY: `getrusage` writes a fully-owned `rusage` struct and
-    // returns 0 on success.
-    #[allow(unsafe_code)]
-    let (rc, usage) = unsafe {
-        let mut usage: libc::rusage = std::mem::zeroed();
-        let rc = libc::getrusage(libc::RUSAGE_SELF, &mut usage);
-        (rc, usage)
-    };
-    if rc != 0 {
-        return None;
-    }
-    let raw = usage.ru_maxrss;
-    if raw <= 0 {
-        return None;
-    }
-    #[cfg(target_os = "macos")]
-    let bytes = raw as u64;
-    #[cfg(not(target_os = "macos"))]
-    let bytes = (raw as u64).saturating_mul(1024);
-    Some(bytes)
+    platform::resource::peak_rss_bytes()
 }
 
 #[cfg(not(unix))]
@@ -399,41 +376,29 @@ fn current_rss_bytes() -> Option<u64> {
     None
 }
 
-/// Returns the current `RLIMIT_NOFILE` soft and hard limits, attempting to
-/// raise the soft limit to the hard limit so the test can open many
-/// sockets concurrently.
+/// Returns the `RLIMIT_NOFILE` soft limit after raising it to `required`
+/// when needed, so the test can open many sockets concurrently.
 #[cfg(unix)]
 fn ensure_fd_capacity(required: u64) -> Result<u64, String> {
-    // SAFETY: `getrlimit` and `setrlimit` are thread-safe POSIX calls.
-    // The `rlim` struct is fully owned and sized correctly.
-    #[allow(unsafe_code)]
-    unsafe {
-        let mut rlim: libc::rlimit = std::mem::zeroed();
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut rlim) != 0 {
-            return Err(format!(
-                "getrlimit(RLIMIT_NOFILE) failed: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-        let hard = rlim.rlim_max;
-        let soft = rlim.rlim_cur;
-        if required <= soft {
-            return Ok(soft);
-        }
-        if required > hard {
-            return Err(format!(
-                "RLIMIT_NOFILE hard limit too low: need {required}, hard={hard}, soft={soft}"
-            ));
-        }
-        rlim.rlim_cur = required as libc::rlim_t;
-        if libc::setrlimit(libc::RLIMIT_NOFILE, &rlim) != 0 {
-            return Err(format!(
-                "setrlimit(RLIMIT_NOFILE, {required}) failed: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-        Ok(required)
+    use platform::resource::{NofileLimit, nofile_limit, set_nofile_limit};
+
+    let limit = nofile_limit();
+    let soft = limit.current.unwrap_or(u64::MAX);
+    if required <= soft {
+        return Ok(soft);
     }
+    let hard = limit.maximum.unwrap_or(u64::MAX);
+    if required > hard {
+        return Err(format!(
+            "RLIMIT_NOFILE hard limit too low: need {required}, hard={hard}, soft={soft}"
+        ));
+    }
+    set_nofile_limit(NofileLimit {
+        current: Some(required),
+        maximum: limit.maximum,
+    })
+    .map_err(|err| format!("setrlimit(RLIMIT_NOFILE, {required}) failed: {err}"))?;
+    Ok(required)
 }
 
 #[cfg(not(unix))]

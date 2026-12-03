@@ -24,31 +24,19 @@
 use daemon::seccomp_test_support::{
     SeccompOutcome, apply_worker_seccomp_filter, worker_seccomp_allowlist,
 };
+use platform::session_fork::{ChildEnd, ForkSide, exit_child, fork_session, wait_for_child};
 use std::fs;
-use std::os::unix::process::ExitStatusExt;
 use tempfile::TempDir;
 
-/// Fork a child and run `body` inside it; return the wait4 raw status.
-fn fork_run(body: impl FnOnce() -> i32) -> libc::c_int {
-    // SAFETY: single-threaded fork in a test harness.
-    #[allow(unsafe_code)]
-    let pid = unsafe { libc::fork() };
-    assert!(pid >= 0, "fork failed");
-    if pid == 0 {
-        let code = body();
-        // SAFETY: _exit is async-signal-safe and skips at-exit handlers,
-        // which is required once seccomp is engaged.
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::_exit(code)
-        };
+/// Forks a child, runs `body` in it and returns how the child ended.
+///
+/// The child leaves through `exit_child` (`_exit`), skipping at-exit
+/// handlers that could issue syscalls outside the filter.
+fn fork_run(body: impl FnOnce() -> i32) -> ChildEnd {
+    match fork_session().expect("fork failed") {
+        ForkSide::Child => exit_child(body()),
+        ForkSide::Parent { child_pid } => wait_for_child(child_pid).expect("waitpid failed"),
     }
-    let mut status: libc::c_int = 0;
-    // SAFETY: waitpid on the pid we just forked.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::waitpid(pid, &mut status, 0) };
-    assert!(rc >= 0, "waitpid failed");
-    status
 }
 
 #[test]
@@ -64,7 +52,7 @@ fn production_allowlist_covers_a_clean_transfer_slice() {
     let basis_path_for_child = basis_path.clone();
     let target_path_for_child = target_path.clone();
 
-    let status = fork_run(|| {
+    let end = fork_run(|| {
         // 1. Install the production filter. Identical to what
         //    `engage_seccomp_sandbox` does at the daemon's post-fork
         //    point.
@@ -105,7 +93,7 @@ fn production_allowlist_covers_a_clean_transfer_slice() {
         //    futex.
         let _ = std::time::Instant::now();
         let mut buf = [0u8; 16];
-        if getrandom_via_libc(&mut buf).is_err() {
+        if getrandom::fill(&mut buf).is_err() {
             return 30;
         }
         let m = std::sync::Mutex::new(0u32);
@@ -114,13 +102,12 @@ fn production_allowlist_covers_a_clean_transfer_slice() {
         0
     });
 
-    let extracted = std::process::ExitStatus::from_raw(status);
-    if let Some(sig) = extracted.signal() {
-        panic!(
+    let code = match end {
+        ChildEnd::Signalled(sig) => panic!(
             "production allowlist trapped SIGSYS (signal {sig}) during clean-transfer slice - missing syscall",
-        );
-    }
-    let code = extracted.code().expect("child must exit");
+        ),
+        ChildEnd::Exited(code) => code,
+    };
     if code == 77 {
         eprintln!("seccomp filter unavailable in this build/kernel; skipping");
         return;
@@ -140,36 +127,34 @@ fn unlisted_syscall_fails_eperm_without_killing_the_process() {
     // the whole daemon and every concurrent connection - stays alive. A
     // regression back to a lethal default would let one rare, benign
     // syscall RST every in-flight transfer, which is the bug this guards.
-    let status = fork_run(|| {
+    let tmp = TempDir::new().expect("tempdir");
+    let lock_path = tmp.path().join("lock");
+    let lock_file = fs::File::create(&lock_path).expect("create lock file");
+
+    let end = fork_run(|| {
         match apply_worker_seccomp_filter() {
             SeccompOutcome::Installed => {}
             SeccompOutcome::Unavailable => return 77, // skip
             SeccompOutcome::Error(_) => return 78,
         }
 
-        // ptrace is intentionally absent from the production allowlist.
-        // Under an `Errno(EPERM)` default it returns -1/EPERM and execution
-        // continues; under a kill default the process would die here.
-        // SAFETY: raw ptrace syscall; expected to be denied by seccomp.
-        #[allow(unsafe_code)]
-        let rc = unsafe { libc::syscall(libc::SYS_ptrace, libc::PTRACE_TRACEME, 0, 0, 0) };
-        if rc != -1 {
-            return 20; // syscall unexpectedly succeeded - not denied
+        // `flock` is absent from the production allowlist and always
+        // succeeds on a fresh private file, so only the filter can make it
+        // fail. Under an `Errno(EPERM)` default it returns EPERM and
+        // execution continues; under a kill default the process dies here.
+        match lock_file.lock() {
+            Ok(()) => 20, // syscall unexpectedly succeeded - not denied
+            Err(err) if err.raw_os_error() == Some(libc::EPERM) => 0,
+            Err(_) => 21, // denied, but with the wrong errno
         }
-        if std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM) {
-            return 21; // denied, but with the wrong errno
-        }
-        // Reaching here proves the process survived a denied syscall.
-        0
     });
 
-    let extracted = std::process::ExitStatus::from_raw(status);
-    if let Some(sig) = extracted.signal() {
-        panic!(
+    let code = match end {
+        ChildEnd::Signalled(sig) => panic!(
             "production filter killed the process (signal {sig}) on an unlisted syscall - default action must be non-lethal Errno(EPERM)",
-        );
-    }
-    let code = extracted.code().expect("child must exit");
+        ),
+        ChildEnd::Exited(code) => code,
+    };
     if code == 77 {
         eprintln!("seccomp filter unavailable in this build/kernel; skipping");
         return;
@@ -178,20 +163,6 @@ fn unlisted_syscall_fails_eperm_without_killing_the_process() {
         code, 0,
         "unlisted syscall must fail with EPERM and leave the process alive (exit code {code})",
     );
-}
-
-/// Inline getrandom wrapper: calling `getrandom::getrandom` would pull a
-/// new dep into the daemon test tree. The raw syscall is in the
-/// allowlist, so a direct libc call covers the same ground.
-fn getrandom_via_libc(buf: &mut [u8]) -> std::io::Result<()> {
-    // SAFETY: getrandom(2) takes a buffer pointer, length, and flags.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::syscall(libc::SYS_getrandom, buf.as_mut_ptr(), buf.len(), 0) };
-    if rc < 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
 }
 
 #[test]
