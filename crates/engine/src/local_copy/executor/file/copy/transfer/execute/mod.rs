@@ -26,7 +26,7 @@ mod clonefile;
 /// upstream has no clone fast path to fail differently.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 fn is_confinement_refusal(error: &std::io::Error) -> bool {
-    error.raw_os_error() == Some(libc::ELOOP)
+    error.raw_os_error() == Some(fast_io::errno::ELOOP)
 }
 
 #[cfg(all(test, unix))]
@@ -39,11 +39,11 @@ mod clone_fallback_tests {
     #[test]
     fn a_failed_clone_create_falls_through_to_the_standard_copy() {
         for errno in [
-            libc::EACCES,
-            libc::EPERM,
-            libc::EROFS,
-            libc::ENOSPC,
-            libc::EEXIST,
+            fast_io::errno::EACCES,
+            fast_io::errno::EPERM,
+            fast_io::errno::EROFS,
+            fast_io::errno::ENOSPC,
+            fast_io::errno::EEXIST,
         ] {
             assert!(
                 !is_confinement_refusal(&io::Error::from_raw_os_error(errno)),
@@ -56,7 +56,7 @@ mod clone_fallback_tests {
     #[test]
     fn a_refused_symlink_parent_propagates() {
         assert!(is_confinement_refusal(&io::Error::from_raw_os_error(
-            libc::ELOOP
+            fast_io::errno::ELOOP
         )));
     }
 }

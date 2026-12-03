@@ -352,7 +352,7 @@ fn cross_device_move(
 fn anonymous_publish_unsupported(error: &io::Error) -> bool {
     matches!(
         error.raw_os_error(),
-        Some(libc::EOPNOTSUPP | libc::EPERM | libc::ENOSYS)
+        Some(fast_io::errno::EOPNOTSUPP | fast_io::errno::EPERM | fast_io::errno::ENOSYS)
     )
 }
 
@@ -379,7 +379,7 @@ fn force_exdev_active() -> bool {
 fn simulated_cross_device_error() -> io::Error {
     #[cfg(unix)]
     {
-        io::Error::from_raw_os_error(libc::EXDEV)
+        io::Error::from_raw_os_error(fast_io::errno::EXDEV)
     }
     #[cfg(windows)]
     {
@@ -1843,7 +1843,7 @@ mod tests {
             file.write_all(b"degraded payload").expect("write");
             drop(file);
 
-            let _forced = ForceLinkErrno::new(libc::EOPNOTSUPP);
+            let _forced = ForceLinkErrno::new(fast_io::errno::EOPNOTSUPP);
             guard.commit().expect("commit degrades instead of failing");
 
             assert_eq!(
@@ -1880,7 +1880,7 @@ mod tests {
             file.write_all(b"refused payload").expect("write");
             drop(file);
 
-            let _forced = ForceLinkErrno::new(libc::ELOOP);
+            let _forced = ForceLinkErrno::new(fast_io::errno::ELOOP);
             guard
                 .commit()
                 .expect_err("a refused commit must not degrade");

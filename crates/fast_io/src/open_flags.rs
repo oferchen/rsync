@@ -5,7 +5,7 @@
 //! flag set upstream rsync passes (`syscall.c:2882` `do_open_nofollow()`,
 //! `syscall.c:3548` `do_mkstemp_atfd()`) without declaring an FFI crate of their own.
 
-pub use libc::{O_CLOEXEC, O_CREAT, O_EXCL, O_NOFOLLOW, O_WRONLY};
+pub use libc::{O_CLOEXEC, O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW, O_RDONLY, O_WRONLY};
 
 /// Linux-only `O_NOATIME`, used by `--open-noatime`.
 ///

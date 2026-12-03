@@ -76,7 +76,6 @@ mod options;
 mod overrides;
 pub mod pipelined_state;
 mod plan;
-pub(crate) mod prefetch;
 mod skip_compress;
 pub mod win_copy;
 mod wire_tally;

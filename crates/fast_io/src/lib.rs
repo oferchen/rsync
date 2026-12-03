@@ -274,6 +274,8 @@ pub mod statx;
 pub mod stdio_blocking;
 /// Half-close the write side of inherited stdout to signal end-of-stream.
 pub mod stdio_shutdown;
+/// Whole-filesystem sync (`syncfs(2)`) for batched durability.
+pub mod syncfs;
 /// Batched metadata syscall operations with dual-path runtime selection.
 pub mod syscall_batch;
 /// Zero-copy file writer that pushes literal chunks via `vmsplice` + `splice`.

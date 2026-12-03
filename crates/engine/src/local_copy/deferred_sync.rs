@@ -23,13 +23,9 @@
 //! On Linux, `syncfs()` can sync an entire filesystem more efficiently than
 //! multiple `fsync()` calls. This module uses `syncfs()` when available.
 
-#[cfg(target_os = "linux")]
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-
-#[cfg(target_os = "linux")]
-use std::os::unix::io::AsRawFd;
 
 /// Strategy for when to perform filesystem sync operations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -222,30 +218,11 @@ fn sync_file(path: &Path) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Syncs an entire filesystem using syncfs() on Linux.
-#[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
+/// Syncs the whole filesystem holding `path` with `syncfs(2)`; `Unsupported`
+/// off Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // REASON: call site is cfg-gated to linux; tests cover the fallback
 fn sync_filesystem(path: &Path) -> io::Result<()> {
-    let file = File::open(path)?;
-    let fd = file.as_raw_fd();
-
-    // SAFETY: fd is valid and syncfs is safe to call
-    let result = unsafe { libc::syncfs(fd) };
-
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-#[allow(dead_code)] // REASON: call site is cfg-gated to linux; this stub used only in tests
-fn sync_filesystem(_path: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "syncfs not available",
-    ))
+    fast_io::syncfs::sync_filesystem(&File::open(path)?)
 }
 
 #[cfg(test)]

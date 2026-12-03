@@ -112,7 +112,7 @@ pub fn clone_or_copy_with(
 /// - Cross-filesystem copy attempted
 /// - Filesystem doesn't support CoW (e.g., HFS+)
 pub fn try_clonefile(src: &Path, dst: &Path) -> io::Result<()> {
-    try_clonefile_impl(src, dst)
+    fast_io::try_clonefile(src, dst)
 }
 
 /// Standard file copy (always available on all platforms).
@@ -130,41 +130,6 @@ pub fn try_clonefile(src: &Path, dst: &Path) -> io::Result<()> {
 /// - I/O error during copy
 pub fn copy_file_standard(src: &Path, dst: &Path) -> io::Result<u64> {
     std::fs::copy(src, dst)
-}
-
-#[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
-fn try_clonefile_impl(src: &Path, dst: &Path) -> io::Result<()> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let src_c = CString::new(src.as_os_str().as_bytes()).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "source path contains null byte",
-        )
-    })?;
-    let dst_c = CString::new(dst.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "dest path contains null byte"))?;
-
-    // SAFETY: Passing valid C strings to clonefile. Flag 0 means no special
-    // options (CLONE_NOFOLLOW = 1 could be used for symlinks). Errors are
-    // returned via errno and converted to io::Error.
-    let ret = unsafe { libc::clonefile(src_c.as_ptr(), dst_c.as_ptr(), 0) };
-
-    if ret == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn try_clonefile_impl(_src: &Path, _dst: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "clonefile not available on this platform",
-    ))
 }
 
 #[cfg(test)]
