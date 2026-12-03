@@ -3,8 +3,8 @@
 //!
 //! # Windows
 //!
-//! Uses `LookupAccountNameW` and `GetSidSubAuthority` to convert between
-//! Windows account names and their relative identifiers (RIDs).
+//! Uses `LookupAccountNameW` and `LookupAccountSidW` to convert between
+//! Windows account names, SIDs and relative identifiers (RIDs).
 //!
 //! # Other
 //!
@@ -19,75 +19,15 @@
 /// Resolves a Windows account name to its relative identifier (RID).
 ///
 /// Accepts `DOMAIN\user` or plain `user` format. Returns `None` on
-/// non-Windows platforms or if the account cannot be found.
+/// non-Windows platforms, if the account cannot be found, or if it is not
+/// a user account.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 pub fn name_to_rid(name: &str) -> Option<u32> {
-    use windows::Win32::Security::{
-        GetSidSubAuthority, GetSidSubAuthorityCount, LookupAccountNameW, PSID, SID_NAME_USE,
-        SidTypeUser,
-    };
-    use windows::core::PCWSTR;
-
-    let name_wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-
-    let mut sid_size: u32 = 0;
-    let mut domain_size: u32 = 0;
-    let mut sid_type = SID_NAME_USE::default();
-
-    // First call to determine buffer sizes.
-    // SAFETY: Passing null buffers with zero sizes to get required sizes is
-    // the documented usage pattern for LookupAccountNameW.
-    unsafe {
-        let _ = LookupAccountNameW(
-            PCWSTR::null(),
-            PCWSTR(name_wide.as_ptr()),
-            None,
-            &mut sid_size,
-            None,
-            &mut domain_size,
-            &mut sid_type,
-        );
-    }
-
-    if sid_size == 0 {
+    let (sid, sid_type) = lookup_account_name(name)?;
+    if sid_type != windows::Win32::Security::SidTypeUser {
         return None;
     }
-
-    let mut sid_buf = vec![0_u8; sid_size as usize];
-    let mut domain_buf = vec![0_u16; domain_size as usize];
-
-    // SAFETY: `sid_buf` and `domain_buf` are correctly sized from the first call.
-    // `sid_type` receives the account type classification.
-    let ok = unsafe {
-        LookupAccountNameW(
-            PCWSTR::null(),
-            PCWSTR(name_wide.as_ptr()),
-            Some(PSID(sid_buf.as_mut_ptr().cast())),
-            &mut sid_size,
-            Some(windows::core::PWSTR(domain_buf.as_mut_ptr())),
-            &mut domain_size,
-            &mut sid_type,
-        )
-    };
-
-    if ok.is_err() || sid_type != SidTypeUser {
-        return None;
-    }
-
-    let psid = PSID(sid_buf.as_ptr() as *mut _);
-
-    // SAFETY: `psid` is a valid SID populated by LookupAccountNameW.
-    // GetSidSubAuthorityCount returns a pointer to the sub-authority count byte.
-    let sub_count = unsafe { *GetSidSubAuthorityCount(psid) };
-    if sub_count == 0 {
-        return None;
-    }
-
-    // SAFETY: The sub-authority index is valid (count - 1). The returned pointer
-    // points into the SID buffer which is still alive.
-    let rid = unsafe { *GetSidSubAuthority(psid, (sub_count - 1) as u32) };
-    Some(rid)
+    sid_rid(&sid)
 }
 
 /// Non-Windows stub - always returns `None`.
@@ -175,77 +115,165 @@ pub fn rid_to_account_name(_rid: u32) -> Option<String> {
 ///
 /// upstream: uidlist.c `user_to_uid()` / `group_to_gid()` - name-to-id lookup.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 pub fn lookup_account_info(name: &str) -> Option<(u32, bool)> {
-    use windows::Win32::Security::{
-        GetSidSubAuthority, GetSidSubAuthorityCount, LookupAccountNameW, PSID, SID_NAME_USE,
-        SidTypeAlias, SidTypeGroup, SidTypeWellKnownGroup,
-    };
-    use windows::core::PCWSTR;
-
-    let name_wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-
-    let mut sid_size: u32 = 0;
-    let mut domain_size: u32 = 0;
-    let mut sid_type = SID_NAME_USE::default();
-
-    // SAFETY: Passing null buffers with zero sizes to get required sizes.
-    unsafe {
-        let _ = LookupAccountNameW(
-            PCWSTR::null(),
-            PCWSTR(name_wide.as_ptr()),
-            None,
-            &mut sid_size,
-            None,
-            &mut domain_size,
-            &mut sid_type,
-        );
-    }
-
-    if sid_size == 0 {
-        return None;
-    }
-
-    let mut sid_buf = vec![0_u8; sid_size as usize];
-    let mut domain_buf = vec![0_u16; domain_size as usize];
-
-    // SAFETY: Buffers are correctly sized from the first call.
-    let ok = unsafe {
-        LookupAccountNameW(
-            PCWSTR::null(),
-            PCWSTR(name_wide.as_ptr()),
-            Some(PSID(sid_buf.as_mut_ptr().cast())),
-            &mut sid_size,
-            Some(windows::core::PWSTR(domain_buf.as_mut_ptr())),
-            &mut domain_size,
-            &mut sid_type,
-        )
-    };
-
-    if ok.is_err() {
-        return None;
-    }
-
-    let psid = PSID(sid_buf.as_ptr() as *mut _);
-
-    // SAFETY: `psid` is a valid SID from LookupAccountNameW.
-    let sub_count = unsafe { *GetSidSubAuthorityCount(psid) };
-    if sub_count == 0 {
-        return None;
-    }
-
-    // SAFETY: Valid sub-authority index.
-    let rid = unsafe { *GetSidSubAuthority(psid, (sub_count - 1) as u32) };
-    let is_group =
-        sid_type == SidTypeGroup || sid_type == SidTypeAlias || sid_type == SidTypeWellKnownGroup;
-
-    Some((rid, is_group))
+    let (sid, sid_type) = lookup_account_name(name)?;
+    Some((sid_rid(&sid)?, is_group_type(sid_type)))
 }
 
 /// Non-Windows stub - always returns `None`.
 #[cfg(not(windows))]
 pub fn lookup_account_info(_name: &str) -> Option<(u32, bool)> {
     None
+}
+
+/// Resolves a Windows account name to its SID, as self-relative bytes.
+///
+/// Returns `None` on non-Windows platforms or if the account cannot be found.
+#[cfg(windows)]
+pub fn account_sid(name: &str) -> Option<Vec<u8>> {
+    lookup_account_name(name).map(|(sid, _)| sid)
+}
+
+/// Non-Windows stub - always returns `None`.
+#[cfg(not(windows))]
+pub fn account_sid(_name: &str) -> Option<Vec<u8>> {
+    None
+}
+
+/// Resolves a SID to `(rid, is_group, account name)`.
+///
+/// Returns `None` for malformed SID bytes, a SID with no account on this
+/// host, or on non-Windows platforms.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn sid_account(sid: &[u8]) -> Option<(u32, bool, String)> {
+    use windows::Win32::Security::{LookupAccountSidW, PSID, SID_NAME_USE};
+    use windows::core::{PCWSTR, PWSTR};
+
+    let rid = sid_rid(sid)?;
+    let psid = PSID(sid.as_ptr().cast_mut().cast());
+    let mut name_len: u32 = 0;
+    let mut domain_len: u32 = 0;
+    let mut sid_type = SID_NAME_USE::default();
+    // SAFETY: `sid_rid` checked that `sid` holds a complete SID, so the call
+    // reads only inside it; null buffers with zero sizes ask for the sizes.
+    let _ = unsafe {
+        LookupAccountSidW(
+            PCWSTR::null(),
+            psid,
+            None,
+            &mut name_len,
+            None,
+            &mut domain_len,
+            &mut sid_type,
+        )
+    };
+    if name_len == 0 {
+        return None;
+    }
+    let mut name = vec![0u16; name_len as usize];
+    let mut domain = vec![0u16; domain_len.max(1) as usize];
+    // SAFETY: both buffers are sized from the first call, and their lengths
+    // travel in `name_len` and `domain_len`.
+    unsafe {
+        LookupAccountSidW(
+            PCWSTR::null(),
+            psid,
+            Some(PWSTR(name.as_mut_ptr())),
+            &mut name_len,
+            Some(PWSTR(domain.as_mut_ptr())),
+            &mut domain_len,
+            &mut sid_type,
+        )
+    }
+    .ok()?;
+    name.truncate(name_len as usize);
+    Some((
+        rid,
+        is_group_type(sid_type),
+        String::from_utf16_lossy(&name),
+    ))
+}
+
+/// Non-Windows stub - always returns `None`.
+#[cfg(not(windows))]
+pub fn sid_account(_sid: &[u8]) -> Option<(u32, bool, String)> {
+    None
+}
+
+/// Looks up `name` with `LookupAccountNameW`, returning its SID bytes and
+/// account type.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn lookup_account_name(name: &str) -> Option<(Vec<u8>, windows::Win32::Security::SID_NAME_USE)> {
+    use windows::Win32::Security::{LookupAccountNameW, PSID, SID_NAME_USE};
+    use windows::core::{PCWSTR, PWSTR};
+
+    let name_wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut sid_size: u32 = 0;
+    let mut domain_size: u32 = 0;
+    let mut sid_type = SID_NAME_USE::default();
+    // SAFETY: `name_wide` is NUL-terminated; null buffers with zero sizes ask
+    // for the required sizes, the documented first call.
+    let _ = unsafe {
+        LookupAccountNameW(
+            PCWSTR::null(),
+            PCWSTR(name_wide.as_ptr()),
+            None,
+            &mut sid_size,
+            None,
+            &mut domain_size,
+            &mut sid_type,
+        )
+    };
+    if sid_size == 0 {
+        return None;
+    }
+    let mut sid = vec![0u8; sid_size as usize];
+    let mut domain = vec![0u16; domain_size.max(1) as usize];
+    // SAFETY: both buffers are sized from the first call, and their lengths
+    // travel in `sid_size` and `domain_size`.
+    unsafe {
+        LookupAccountNameW(
+            PCWSTR::null(),
+            PCWSTR(name_wide.as_ptr()),
+            Some(PSID(sid.as_mut_ptr().cast())),
+            &mut sid_size,
+            Some(PWSTR(domain.as_mut_ptr())),
+            &mut domain_size,
+            &mut sid_type,
+        )
+    }
+    .ok()?;
+    sid.truncate(sid_size as usize);
+    Some((sid, sid_type))
+}
+
+/// Whether an account type names a group rather than a user.
+#[cfg(windows)]
+fn is_group_type(sid_type: windows::Win32::Security::SID_NAME_USE) -> bool {
+    use windows::Win32::Security::{SidTypeAlias, SidTypeGroup, SidTypeWellKnownGroup};
+    sid_type == SidTypeGroup || sid_type == SidTypeAlias || sid_type == SidTypeWellKnownGroup
+}
+
+/// Returns the RID (last sub-authority) of a self-relative SID, or `None`
+/// when the bytes are not exactly one well-formed SID.
+///
+/// Layout (WinNT.h `SID`): revision 1, sub-authority count (at most 15),
+/// 6-byte identifier authority, then `count` little-endian `u32`
+/// sub-authorities.
+#[cfg(any(windows, test))]
+fn sid_rid(sid: &[u8]) -> Option<u32> {
+    const HEADER: usize = 8;
+    const MAX_SUB_AUTHORITIES: usize = 15;
+    let (&[revision, count], _) = sid.split_first_chunk::<2>()?;
+    let count = usize::from(count);
+    if revision != 1 || count == 0 || count > MAX_SUB_AUTHORITIES || sid.len() != HEADER + 4 * count
+    {
+        return None;
+    }
+    let last = sid[sid.len() - 4..].try_into().ok()?;
+    Some(u32::from_le_bytes(last))
 }
 
 /// The C library's `getaddrinfo` `AI_NUMERICHOST` hint: accept only a
@@ -303,6 +331,40 @@ mod tests {
         assert!(name_to_rid("Administrator").is_none());
         assert!(rid_to_account_name(500).is_none());
         assert!(lookup_account_info("Administrator").is_none());
+        assert!(account_sid("Administrator").is_none());
+        assert!(sid_account(&EVERYONE).is_none());
+    }
+
+    /// Everyone, S-1-1-0: a well-known SID present on every Windows host.
+    const EVERYONE: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+
+    /// The RID is the last sub-authority; any byte string that is not
+    /// exactly one SID yields `None` rather than a read past its end.
+    #[test]
+    fn sid_rid_reads_the_last_sub_authority_of_a_whole_sid() {
+        assert_eq!(sid_rid(&EVERYONE), Some(0));
+        let mut domain_user = vec![1, 5, 0, 0, 0, 0, 0, 5];
+        for sub in [21u32, 1, 2, 3, 1001] {
+            domain_user.extend_from_slice(&sub.to_le_bytes());
+        }
+        assert_eq!(sid_rid(&domain_user), Some(1001));
+        assert_eq!(sid_rid(&domain_user[..domain_user.len() - 1]), None);
+        assert_eq!(sid_rid(&[domain_user.as_slice(), &[0]].concat()), None);
+        assert_eq!(sid_rid(&[1, 0, 0, 0, 0, 0, 0, 1]), None);
+        assert_eq!(sid_rid(&[2, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]), None);
+        assert_eq!(sid_rid(&[]), None);
+    }
+
+    /// Everyone resolves to a well-known group, and its name maps back to
+    /// the same SID bytes (the name itself is localised, so it is not
+    /// compared).
+    #[cfg(windows)]
+    #[test]
+    fn everyone_sid_round_trips_through_its_account_name() {
+        let (rid, is_group, name) = sid_account(&EVERYONE).expect("Everyone resolves");
+        assert_eq!(rid, 0);
+        assert!(is_group);
+        assert_eq!(account_sid(&name).as_deref(), Some(EVERYONE.as_slice()));
     }
 
     #[cfg(windows)]

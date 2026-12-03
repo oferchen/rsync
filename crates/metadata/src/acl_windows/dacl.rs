@@ -1,146 +1,38 @@
-#![allow(unsafe_code)]
-
 //! DACL read/write operations and [`RsyncAcl`] conversion helpers.
 
 use std::io;
 use std::path::Path;
-use std::ptr;
 
+use fast_io::security_descriptor::{self, ACCESS_ALLOWED_ACE_TYPE, DaclEntry};
+use platform::name_resolution::{account_sid, sid_account};
 use protocol::acl::{AclCache, IdAccess, NO_ENTRY, RsyncAcl};
-use windows::Win32::Foundation::WIN32_ERROR;
-use windows::Win32::Security::Authorization::{
-    GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
-};
-use windows::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION, AclSizeInformation,
-    AddAccessAllowedAce, DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, GetSidSubAuthority,
-    GetSidSubAuthorityCount, InitializeAcl, IsValidSid, LookupAccountNameW, LookupAccountSidW,
-    PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE, SidTypeAlias, SidTypeGroup, SidTypeWellKnownGroup,
-};
-// Windows SDK WinNT.h - ACCESS_ALLOWED_ACE_TYPE is the ACE-type discriminant byte (0x0)
-// for an allow ACE; in windows-rs 0.62 it lives under SystemServices, not Security.
-use windows::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
-use windows::core::{PCWSTR, PWSTR};
 
 use super::common::{
-    OwnedSecurityDescriptor, access_mask_to_rsync_perms, is_unsupported,
-    rsync_perms_to_access_mask, to_wide, warn_dropped_aces, win32_error,
+    access_mask_to_rsync_perms, io_error_is_unsupported, rsync_perms_to_access_mask,
+    warn_dropped_aces,
 };
 use crate::AclIdMapper;
 use crate::MetadataError;
 
-/// Reads the DACL for `path` and returns it together with the owning
-/// security descriptor. The descriptor must outlive any pointers into the
-/// DACL.
+/// Reads the DACL of `path` and converts it to an [`RsyncAcl`], reporting
+/// every ACE the wire format cannot carry against `path`.
+///
+/// Returns `Ok(None)` when the path has no DACL or its volume serves none,
+/// mirroring upstream's `no_acl_syscall_error()` filter.
 ///
 /// # Errors
 ///
-/// Returns [`MetadataError`] when the underlying Win32 call fails. Errors
-/// indicating "filesystem does not support ACLs" map to `Ok` with a null
-/// DACL pointer to mirror upstream's `no_acl_syscall_error()` filter.
-pub(super) fn read_dacl(path: &Path) -> Result<(OwnedSecurityDescriptor, *mut ACL), MetadataError> {
-    let wide = to_wide(path);
-    let mut pdacl: *mut ACL = ptr::null_mut();
-    let mut psd = PSECURITY_DESCRIPTOR(ptr::null_mut());
-
-    // SAFETY: `wide` is NUL-terminated; out-pointers live for the entire
-    // call. `GetNamedSecurityInfoW` allocates `psd` via `LocalAlloc`; we
-    // wrap it in `OwnedSecurityDescriptor` immediately so the buffer is
-    // released even on early returns from this function.
-    let status = unsafe {
-        GetNamedSecurityInfoW(
-            PCWSTR(wide.as_ptr()),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            None,
-            None,
-            Some(&mut pdacl),
-            None,
-            &mut psd,
-        )
+/// Returns the OS error of any other failure to read the DACL.
+pub(super) fn read_path_acl(path: &Path) -> io::Result<Option<RsyncAcl>> {
+    let entries = match security_descriptor::read_dacl(path) {
+        Ok(Some(entries)) => entries,
+        Ok(None) => return Ok(None),
+        Err(error) if io_error_is_unsupported(&error) => return Ok(None),
+        Err(error) => return Err(error),
     };
-
-    let owned = OwnedSecurityDescriptor { pd: psd };
-    if status != WIN32_ERROR(0) {
-        if is_unsupported(status) {
-            return Ok((owned, ptr::null_mut()));
-        }
-        return Err(MetadataError::new(
-            "GetNamedSecurityInfoW",
-            path,
-            win32_error("GetNamedSecurityInfoW", status),
-        ));
-    }
-    Ok((owned, pdacl))
-}
-
-/// Resolves a Windows SID into a synthetic uid/gid plus account name.
-///
-/// Returns `None` if the SID cannot be looked up.
-fn sid_to_id_access(psid: PSID) -> Option<(u32, bool, Vec<u8>)> {
-    if psid.0.is_null() {
-        return None;
-    }
-    // SAFETY: `psid` came from an ACE that the kernel already validated.
-    if unsafe { !IsValidSid(psid).as_bool() } {
-        return None;
-    }
-
-    let mut name_len: u32 = 0;
-    let mut domain_len: u32 = 0;
-    let mut sid_type = SID_NAME_USE::default();
-
-    // SAFETY: First call gathers buffer sizes via the documented
-    // null-buffer pattern. The function returns FALSE and sets
-    // ERROR_INSUFFICIENT_BUFFER when the buffers are absent.
-    unsafe {
-        let _ = LookupAccountSidW(
-            PCWSTR::null(),
-            psid,
-            None,
-            &mut name_len,
-            None,
-            &mut domain_len,
-            &mut sid_type,
-        );
-    }
-    if name_len == 0 {
-        return None;
-    }
-
-    let mut name_buf = vec![0u16; name_len as usize];
-    let mut domain_buf = vec![0u16; domain_len.max(1) as usize];
-
-    // SAFETY: Buffers are sized per the previous call's output values.
-    let ok = unsafe {
-        LookupAccountSidW(
-            PCWSTR::null(),
-            psid,
-            Some(PWSTR(name_buf.as_mut_ptr())),
-            &mut name_len,
-            Some(PWSTR(domain_buf.as_mut_ptr())),
-            &mut domain_len,
-            &mut sid_type,
-        )
-    };
-    if ok.is_err() {
-        return None;
-    }
-
-    // SAFETY: `psid` is valid; the count byte is reachable for any valid SID.
-    let sub_count = unsafe { *GetSidSubAuthorityCount(psid) };
-    if sub_count == 0 {
-        return None;
-    }
-    // SAFETY: `sub_count - 1` is in-range by construction.
-    let rid = unsafe { *GetSidSubAuthority(psid, u32::from(sub_count - 1)) };
-
-    let is_group =
-        sid_type == SidTypeGroup || sid_type == SidTypeAlias || sid_type == SidTypeWellKnownGroup;
-
-    let trimmed: Vec<u16> = name_buf.iter().take(name_len as usize).copied().collect();
-    let name_str = String::from_utf16_lossy(&trimmed);
-    Some((rid, is_group, name_str.into_bytes()))
+    let (acl, dropped) = dacl_to_rsync_acl(&entries);
+    warn_dropped_aces(path, WIRE_INEXPRESSIBLE, &dropped.descriptions);
+    Ok(Some(acl))
 }
 
 /// Audit clause for the read direction: NTFS ACE -> rsync wire entry.
@@ -151,19 +43,14 @@ const NO_DESTINATION_SID: &str = "could not be mapped to Windows SIDs";
 
 /// Names the ACE-type discriminant byte for an audit message.
 ///
-/// Only the four non-object types share `ACCESS_ALLOWED_ACE`'s
-/// `header + Mask + SidStart` layout, so the caller may read a SID through
-/// that struct for exactly these. Object ACEs (types 5-8) interpose an
-/// object GUID before `SidStart` and are named without a principal.
-///
 /// Windows SDK WinNT.h: `ACCESS_ALLOWED_ACE_TYPE` 0x0 .. `SYSTEM_ALARM_ACE_TYPE` 0x3.
-fn ace_type_label(ace_type: u8) -> (&'static str, bool) {
+fn ace_type_label(ace_type: u8) -> &'static str {
     match ace_type {
-        0 => ("allow", true),
-        1 => ("deny", true),
-        2 => ("audit", true),
-        3 => ("alarm", true),
-        _ => ("unsupported ACE type", false),
+        0 => "allow",
+        1 => "deny",
+        2 => "audit",
+        3 => "alarm",
+        _ => "unsupported ACE type",
     }
 }
 
@@ -179,71 +66,30 @@ fn ace_type_label(ace_type: u8) -> (&'static str, bool) {
 /// An ACE whose mask carries no `FR`/`FW`/`FX` bit is skipped WITHOUT being
 /// reported: it conveys no POSIX-expressible permission, so nothing is lost.
 /// [`resolve_acl_aces`] applies the same rule in the opposite direction.
-pub(super) fn dacl_to_rsync_acl(pdacl: *mut ACL) -> (RsyncAcl, DroppedAces) {
+pub(super) fn dacl_to_rsync_acl(entries: &[Option<DaclEntry>]) -> (RsyncAcl, DroppedAces) {
     let mut acl = RsyncAcl::new();
     let mut dropped = DroppedAces::default();
-    if pdacl.is_null() {
-        return (acl, dropped);
-    }
 
-    let mut info = ACL_SIZE_INFORMATION::default();
-    // SAFETY: `pdacl` is non-null and points to a kernel-validated ACL.
-    let res = unsafe {
-        GetAclInformation(
-            pdacl,
-            (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
-            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
-            AclSizeInformation,
-        )
-    };
-    if res.is_err() {
-        return (acl, dropped);
-    }
-
-    for index in 0..info.AceCount {
-        let mut ace_ptr: *mut core::ffi::c_void = ptr::null_mut();
-        // SAFETY: index is bounded by AceCount; out-pointer is valid.
-        let ok = unsafe { GetAce(pdacl, index, &mut ace_ptr) };
-        if ok.is_err() || ace_ptr.is_null() {
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(entry) = entry else {
             dropped.record_description(format!("ACE #{index} (unreadable)"));
             continue;
-        }
-
-        // SAFETY: All ACE_HEADER variants share the leading header fields,
-        // so it is safe to read AceType through a header reference.
-        let header = unsafe { &*(ace_ptr.cast::<ACE_HEADER>()) };
-        let (label, sid_readable) = ace_type_label(header.AceType);
-
-        // SAFETY: the four non-object ACE types share `ACCESS_ALLOWED_ACE`'s
-        // layout, so `Mask` and `SidStart` are at the same offsets; object
-        // ACEs are excluded by `sid_readable`.
-        let principal = if sid_readable {
-            let ace = unsafe { &*(ace_ptr.cast::<ACCESS_ALLOWED_ACE>()) };
-            let psid = PSID(std::ptr::addr_of!(ace.SidStart) as *mut _);
-            Some((ace.Mask, sid_to_id_access(psid)))
-        } else {
-            None
         };
+        let label = ace_type_label(entry.ace_type);
+        let resolved = entry.sid.as_deref().and_then(sid_account);
 
-        if header.AceType != ACCESS_ALLOWED_ACE_TYPE as u8 {
+        if entry.ace_type != ACCESS_ALLOWED_ACE_TYPE {
             // Deny, audit, alarm and object ACEs cannot be expressed in the
             // POSIX-style rsync wire format, so they are dropped; the audit
             // record is what keeps the loss visible.
-            dropped.record_description(match principal {
-                Some((_, Some((rid, _, name)))) => format!(
-                    "ACE #{index} ({label} for {}, id {rid})",
-                    String::from_utf8_lossy(&name)
-                ),
-                _ => format!("ACE #{index} ({label})"),
+            dropped.record_description(match resolved {
+                Some((rid, _, name)) => format!("ACE #{index} ({label} for {name}, id {rid})"),
+                None => format!("ACE #{index} ({label})"),
             });
             continue;
         }
 
-        let Some((mask, resolved)) = principal else {
-            continue;
-        };
-
-        let perms = access_mask_to_rsync_perms(mask);
+        let perms = access_mask_to_rsync_perms(entry.mask);
         if perms == 0 {
             continue;
         }
@@ -253,6 +99,7 @@ pub(super) fn dacl_to_rsync_acl(pdacl: *mut ACL) -> (RsyncAcl, DroppedAces) {
             continue;
         };
 
+        let name = name.into_bytes();
         let entry = if is_group {
             IdAccess::group_with_name(rid, u32::from(perms), name)
         } else {
@@ -283,32 +130,20 @@ pub fn get_rsync_acl(path: &Path, mode: u32, is_default: bool) -> RsyncAcl {
         return RsyncAcl::new();
     }
 
-    match read_dacl(path) {
-        Ok((sd, pdacl)) => {
-            let mut acl = if pdacl.is_null() {
-                RsyncAcl::from_mode(mode)
-            } else {
-                let (acl, dropped) = dacl_to_rsync_acl(pdacl);
-                warn_dropped_aces(path, WIRE_INEXPRESSIBLE, &dropped.descriptions);
-                acl
-            };
-            // Keep the descriptor alive across the conversion and drop
-            // it explicitly here so the DACL pointer remains valid above.
-            drop(sd);
-
-            if acl.user_obj == NO_ENTRY {
-                acl.user_obj = ((mode >> 6) & 7) as u8;
-            }
-            if acl.group_obj == NO_ENTRY {
-                acl.group_obj = ((mode >> 3) & 7) as u8;
-            }
-            if acl.other_obj == NO_ENTRY {
-                acl.other_obj = (mode & 7) as u8;
-            }
-            acl
-        }
-        Err(_) => RsyncAcl::from_mode(mode),
+    let mut acl = match read_path_acl(path) {
+        Ok(Some(acl)) => acl,
+        Ok(None) | Err(_) => return RsyncAcl::from_mode(mode),
+    };
+    if acl.user_obj == NO_ENTRY {
+        acl.user_obj = ((mode >> 6) & 7) as u8;
     }
+    if acl.group_obj == NO_ENTRY {
+        acl.group_obj = ((mode >> 3) & 7) as u8;
+    }
+    if acl.other_obj == NO_ENTRY {
+        acl.other_obj = (mode & 7) as u8;
+    }
+    acl
 }
 
 /// Applies parsed ACLs from an [`AclCache`] to a destination file.
@@ -487,7 +322,7 @@ pub(super) fn resolve_acl_aces(acl: &RsyncAcl) -> (Vec<Vec<u8>>, Vec<u32>, Dropp
             dropped.record(entry);
             continue;
         };
-        let Some(sid_buf) = lookup_sid(name_str) else {
+        let Some(sid_buf) = account_sid(name_str) else {
             dropped.record(entry);
             continue;
         };
@@ -525,120 +360,11 @@ pub(super) fn apply_rsync_acl_to_path(path: &Path, acl: &RsyncAcl) -> Result<(),
         return Ok(());
     }
 
-    // DACL size: header + per-ACE (header + mask + sid - 4-byte sentinel
-    // for the inline `SidStart` placeholder).
-    let mut dacl_size = std::mem::size_of::<ACL>() as u32;
-    for sid in &sids {
-        dacl_size += std::mem::size_of::<ACCESS_ALLOWED_ACE>() as u32;
-        dacl_size += sid.len() as u32;
-        dacl_size -= std::mem::size_of::<u32>() as u32;
-    }
-
-    let mut dacl_buf = vec![0u8; dacl_size as usize];
-    // SAFETY: Buffer is sized to hold ACL + ACEs; ACL_REVISION is the
-    // currently-supported revision constant.
-    unsafe {
-        InitializeAcl(dacl_buf.as_mut_ptr().cast::<ACL>(), dacl_size, ACL_REVISION).map_err(
-            |e| {
-                MetadataError::new(
-                    "InitializeAcl",
-                    path,
-                    io::Error::other(format!("InitializeAcl: {e}")),
-                )
-            },
-        )?;
-    }
-
-    for (sid, mask) in sids.iter().zip(masks.iter()) {
-        // SAFETY: `dacl_buf` points to a valid, initialised ACL with
-        // enough capacity for the new ACE; `sid` was validated by
-        // `lookup_sid` and contains a self-relative SID buffer.
-        unsafe {
-            AddAccessAllowedAce(
-                dacl_buf.as_mut_ptr().cast::<ACL>(),
-                ACL_REVISION,
-                *mask,
-                PSID(sid.as_ptr() as *mut _),
-            )
-            .map_err(|e| {
-                MetadataError::new(
-                    "AddAccessAllowedAce",
-                    path,
-                    io::Error::other(format!("AddAccessAllowedAce: {e}")),
-                )
-            })?;
+    let entries: Vec<(Vec<u8>, u32)> = sids.into_iter().zip(masks).collect();
+    match security_descriptor::write_allow_dacl(path, &entries) {
+        Err(error) if !io_error_is_unsupported(&error) => {
+            Err(MetadataError::new("write DACL", path, error))
         }
+        _ => Ok(()),
     }
-
-    let wide = to_wide(path);
-    // SAFETY: `dacl_buf` outlives the call; `wide` is NUL-terminated.
-    let status = unsafe {
-        SetNamedSecurityInfoW(
-            PCWSTR(wide.as_ptr()),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            None,
-            None,
-            Some(dacl_buf.as_ptr().cast::<ACL>()),
-            None,
-        )
-    };
-    if status != WIN32_ERROR(0) {
-        if is_unsupported(status) {
-            return Ok(());
-        }
-        return Err(MetadataError::new(
-            "SetNamedSecurityInfoW",
-            path,
-            win32_error("SetNamedSecurityInfoW", status),
-        ));
-    }
-
-    Ok(())
-}
-
-/// Resolves an account name to a self-contained SID byte buffer suitable
-/// for [`AddAccessAllowedAce`].
-fn lookup_sid(name: &str) -> Option<Vec<u8>> {
-    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut sid_size: u32 = 0;
-    let mut domain_size: u32 = 0;
-    let mut sid_type = SID_NAME_USE::default();
-
-    // SAFETY: First call gathers buffer sizes via the documented
-    // null-buffer pattern.
-    unsafe {
-        let _ = LookupAccountNameW(
-            PCWSTR::null(),
-            PCWSTR(wide.as_ptr()),
-            None,
-            &mut sid_size,
-            None,
-            &mut domain_size,
-            &mut sid_type,
-        );
-    }
-    if sid_size == 0 {
-        return None;
-    }
-
-    let mut sid_buf = vec![0u8; sid_size as usize];
-    let mut domain_buf = vec![0u16; domain_size.max(1) as usize];
-    // SAFETY: Buffers are now correctly sized.
-    let ok = unsafe {
-        LookupAccountNameW(
-            PCWSTR::null(),
-            PCWSTR(wide.as_ptr()),
-            Some(PSID(sid_buf.as_mut_ptr().cast())),
-            &mut sid_size,
-            Some(PWSTR(domain_buf.as_mut_ptr())),
-            &mut domain_size,
-            &mut sid_type,
-        )
-    };
-    if ok.is_err() {
-        return None;
-    }
-    sid_buf.truncate(sid_size as usize);
-    Some(sid_buf)
 }

@@ -20,6 +20,6 @@ checksums (tests)	7
 engine	6
 fast_io	11
 fast_io (tests)	2
-metadata	4
+metadata	2
 platform	1
 protocol (benches)	2
