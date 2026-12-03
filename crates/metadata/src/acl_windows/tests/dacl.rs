@@ -158,12 +158,8 @@ fn resolve_acl_aces_no_drops_for_empty_acl() {
 /// same contract for the opposite direction.
 #[cfg(windows)]
 #[test]
-#[allow(unsafe_code)]
 fn dacl_to_rsync_acl_audits_deny_aces_instead_of_dropping_them_silently() {
-    use windows::Win32::Security::{
-        ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAce, AddAccessDeniedAce,
-        CreateWellKnownSid, InitializeAcl, PSID, WinWorldSid,
-    };
+    use fast_io::security_descriptor::{ACCESS_ALLOWED_ACE_TYPE, DaclEntry};
 
     use crate::acl_windows::dacl::dacl_to_rsync_acl;
 
@@ -171,42 +167,23 @@ fn dacl_to_rsync_acl_audits_deny_aces_instead_of_dropping_them_silently() {
     /// survives `access_mask_to_rsync_perms` and the cell distinguishes
     /// "dropped because deny" from "dropped because unmappable mask".
     const FILE_GENERIC_READ: u32 = 0x0012_0089;
-
-    // `WinWorldSid` (Everyone, S-1-1-0) exists on every Windows host and is
+    /// WinNT.h `ACCESS_DENIED_ACE_TYPE`.
+    const ACCESS_DENIED_ACE_TYPE: u8 = 1;
+    // Everyone (S-1-1-0) exists on every Windows host and is
     // locale-independent, so this cell needs no domain and no live account.
-    let mut sid_buf = vec![0u8; 256];
-    let mut sid_len = sid_buf.len() as u32;
-    // SAFETY: the buffer is far larger than SECURITY_MAX_SID_SIZE and
-    // `sid_len` carries its capacity in and the written length out.
-    unsafe {
-        CreateWellKnownSid(
-            WinWorldSid,
-            None,
-            Some(PSID(sid_buf.as_mut_ptr().cast())),
-            &mut sid_len,
-        )
-    }
-    .expect("materialise the Everyone SID");
-    let psid = PSID(sid_buf.as_mut_ptr().cast());
+    let everyone = vec![1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+    let entry = |ace_type| {
+        Some(DaclEntry {
+            ace_type,
+            mask: FILE_GENERIC_READ,
+            sid: Some(everyone.clone()),
+        })
+    };
 
-    // Same sizing rule as `apply_rsync_acl_to_path`: ACL header plus, per ACE,
-    // the ACE struct and SID minus the 4-byte inline `SidStart` placeholder.
-    let ace_size = std::mem::size_of::<ACCESS_ALLOWED_ACE>() as u32 + sid_len
-        - std::mem::size_of::<u32>() as u32;
-    let dacl_size = std::mem::size_of::<ACL>() as u32 + 2 * ace_size;
-    let mut dacl_buf = vec![0u8; dacl_size as usize];
-    let pacl = dacl_buf.as_mut_ptr().cast::<ACL>();
-
-    // SAFETY: `dacl_buf` is sized for the header plus both ACEs, and every
-    // call below writes into that same initialised ACL.
-    unsafe {
-        InitializeAcl(pacl, dacl_size, ACL_REVISION).expect("initialize ACL");
-        AddAccessAllowedAce(pacl, ACL_REVISION, FILE_GENERIC_READ, psid)
-            .expect("add the allow ACE");
-        AddAccessDeniedAce(pacl, ACL_REVISION, FILE_GENERIC_READ, psid).expect("add the deny ACE");
-    }
-
-    let (acl, dropped) = dacl_to_rsync_acl(pacl);
+    let (acl, dropped) = dacl_to_rsync_acl(&[
+        entry(ACCESS_ALLOWED_ACE_TYPE),
+        entry(ACCESS_DENIED_ACE_TYPE),
+    ]);
 
     assert_eq!(
         acl.names.len(),
@@ -227,17 +204,25 @@ fn dacl_to_rsync_acl_audits_deny_aces_instead_of_dropping_them_silently() {
     );
 }
 
+/// An ACE the system could not return is reported, not skipped silently.
+#[test]
+fn dacl_to_rsync_acl_reports_an_unreadable_entry() {
+    use crate::acl_windows::dacl::dacl_to_rsync_acl;
+
+    let (acl, dropped) = dacl_to_rsync_acl(&[None]);
+    assert!(acl.names.is_empty());
+    assert_eq!(dropped.descriptions, ["ACE #0 (unreadable)"]);
+}
+
 #[cfg(windows)]
 #[test]
-fn read_dacl_on_temp_file_returns_dacl() {
-    use crate::acl_windows::dacl::read_dacl;
+fn read_path_acl_on_temp_file_returns_an_acl() {
+    use crate::acl_windows::dacl::read_path_acl;
 
     let dir = test_support::create_tempdir();
     let file = dir.path().join("test");
     File::create(&file).expect("file");
-    let result = read_dacl(&file);
-    assert!(result.is_ok(), "read_dacl failed: {:?}", result.err());
-    let (sd, pdacl) = result.unwrap();
-    // NTFS volumes always return a DACL; ReFS/FAT may return null.
-    assert!(!pdacl.is_null() || sd.pd.0.is_null());
+    // The CI temp volume is NTFS, which always serves a DACL.
+    let acl = read_path_acl(&file).expect("read DACL");
+    assert!(acl.is_some());
 }
