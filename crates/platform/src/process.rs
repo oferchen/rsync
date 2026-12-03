@@ -40,16 +40,21 @@ pub fn set_child_umask(cmd: &mut Command, mask: u32) {
 /// no umask applied.
 ///
 /// The value is returned unvalidated: a call failed by a seccomp filter
-/// yields an out-of-range value instead of a panic, so callers can detect it.
+/// yields an out-of-range value (`(mode_t)-1`) instead of a panic, so callers
+/// can detect it.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 #[allow(clippy::useless_conversion)] // REASON: mode_t is u32 on Linux but u16 on macOS
 pub fn current_umask() -> u32 {
-    use rustix::fs::Mode;
-    use rustix::process::umask;
-
-    let previous = umask(Mode::empty());
-    umask(previous);
-    u32::from(previous.bits())
+    // SAFETY: `umask(2)` takes a plain integer, touches no memory and has no
+    // preconditions. The safe wrappers cannot be used: nix's `umask` panics
+    // on a value outside `Mode`, and rustix treats the call as infallible and
+    // unwraps it in debug builds, so both abort when the daemon's seccomp
+    // filter answers `EPERM`. libc hands back the raw value.
+    let previous = unsafe { libc::umask(0) };
+    // SAFETY: as above.
+    unsafe { libc::umask(previous) };
+    u32::from(previous)
 }
 
 /// Opens a pidfd for process `pid`: it becomes readable once that process
