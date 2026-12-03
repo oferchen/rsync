@@ -2,14 +2,14 @@
 //!
 //! # Unix
 //!
-//! [`become_user`] runs upstream's sequence: `setgid`, then the supplementary
+//! `become_user` runs upstream's sequence: `setgid`, then the supplementary
 //! group set (`setgroups` with the single gid, or `initgroups` for the user's
 //! full set), then `setuid` and `seteuid`. `setuid` also sets the saved uid, so
 //! the process cannot regain root afterwards.
 //!
 //! # Windows
 //!
-//! There is no password-less identity switch. [`holds_impersonate_privilege`]
+//! There is no password-less identity switch. `holds_impersonate_privilege`
 //! reports whether the process token could impersonate, so the caller can
 //! refuse with an accurate message.
 //!
