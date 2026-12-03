@@ -11,14 +11,14 @@
 //! (~750 absolute characters) and exercise:
 //!
 //! - The Windows ACL surface (`metadata::read_dacl_sddl`,
-//!   `metadata::write_dacl_sddl`) which fans into the
-//!   `acl_windows::common::to_wide` boundary feeding
+//!   `metadata::write_dacl_sddl`) which fans into
+//!   `fast_io::security_descriptor` feeding
 //!   `GetNamedSecurityInfoW` / `SetNamedSecurityInfoW`.
 //! - The Windows ADS-backed xattr surface
 //!   (`metadata::read_xattrs_for_wire`,
 //!   `metadata::apply_xattrs_from_list`) which fans into the
-//!   `xattr_windows::path_to_wide` / `stream_path_wide` boundaries feeding
-//!   `FindFirstStreamW` and `CreateFileW`.
+//!   `fast_io::alternate_streams::list_names` and `xattr_windows::stream_path`
+//!   boundaries feeding `FindFirstStreamW` and `CreateFileW`.
 //! - The Windows reparse-point classifier (`metadata::windows::classify_path`)
 //!   which routes through `open_reparse_handle` feeding `CreateFileW` with
 //!   `FILE_FLAG_OPEN_REPARSE_POINT`.
@@ -180,7 +180,7 @@ fn long_path_ads_round_trip() {
     }
 
     // Apply a Zone.Identifier-style ADS via the public xattr API. The
-    // dispatch funnels through `xattr_windows::stream_path_wide`, which
+    // dispatch funnels through `xattr_windows::stream_path`, which
     // routes the path through `to_extended_path` before composing
     // `path:name:$DATA`. The local-format name is the bare stream name;
     // the wire encoder adds the `user.` prefix on non-Linux peers.
@@ -192,7 +192,7 @@ fn long_path_ads_round_trip() {
         .expect("apply ADS on long path");
 
     // Read the xattrs back; the boundary path here is
-    // `xattr_windows::path_to_wide` feeding `FindFirstStreamW`. The wire
+    // `fast_io::alternate_streams::list_names` feeding `FindFirstStreamW`. The wire
     // encoder prefixes the local stream name with `user.` on non-Linux
     // peers (matches upstream xattrs.c:546-558).
     let wire = read_xattrs_for_wire(&file, &XattrSendOptions::new(XattrRole::Sender))
