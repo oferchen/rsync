@@ -592,10 +592,7 @@ fn crtime_needs_update(
 /// upstream: `rsync.c:751-765` `set_file_attrs()` and `syscall.c:2536-2559`
 /// `do_setattrlist_crtime()`
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 pub fn set_crtime(path: &Path, secs: i64) -> Result<(), MetadataError> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
 
     // upstream: rsync.c:727-729 + 753-755 - read the destination's current
@@ -618,143 +615,22 @@ pub fn set_crtime(path: &Path, secs: i64) -> Result<(), MetadataError> {
         return Ok(());
     }
 
-    #[repr(C)]
-    struct AttrBuf {
-        timespec: libc::timespec,
-    }
-
-    let c_path = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
-        MetadataError::new(
-            "set creation time",
-            path,
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL byte"),
-        )
-    })?;
-
-    // SAFETY: `attrlist` is a POD `repr(C)` structure with no validity
-    // invariants; the all-zero pattern is a valid initial state. We overwrite
-    // the relevant fields immediately below before any `setattrlist` call.
-    let mut attrlist: libc::attrlist = unsafe { std::mem::zeroed() };
-    attrlist.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
-    attrlist.commonattr = libc::ATTR_CMN_CRTIME;
-
-    let buf = AttrBuf {
-        timespec: libc::timespec {
-            tv_sec: secs,
-            tv_nsec: 0,
-        },
-    };
-
-    // SAFETY: `c_path` is a valid NUL-terminated C string, `attrlist` is
-    // zeroed and then configured with valid bitmap values, and `buf` is a
-    // repr(C) struct with the exact layout expected by `setattrlist(2)`.
-    // upstream: syscall.c:do_setattrlist_crtime passes FSOPT_NOFOLLOW so a
-    // final-component symlink's own crtime is set, never its target's.
-    let ret = unsafe {
-        libc::setattrlist(
-            c_path.as_ptr(),
-            &attrlist as *const _ as *mut _,
-            &buf as *const _ as *mut libc::c_void,
-            std::mem::size_of::<AttrBuf>(),
-            libc::FSOPT_NOFOLLOW,
-        )
-    };
-
-    if ret != 0 {
-        return Err(MetadataError::new(
-            "set creation time",
-            path,
-            std::io::Error::last_os_error(),
-        ));
-    }
-    Ok(())
+    fast_io::file_times::set_path_crtime(path, secs)
+        .map_err(|err| MetadataError::new("set creation time", path, err))
 }
 
-/// Sets the creation time (birth time) of a file or directory on Windows via
-/// `SetFileTime`.
+/// Sets the creation time (birth time) of a file or directory on Windows.
 ///
-/// `SetFileTime`'s first time argument is the NTFS creation time. The handle is
-/// opened with the minimal `FILE_WRITE_ATTRIBUTES` access right plus
-/// `FILE_FLAG_BACKUP_SEMANTICS` so directories can be opened by the same call,
-/// mirroring the reparse-handle helper. `secs` is a Unix epoch second count; it
-/// is converted to a `FILETIME` (100-ns ticks since 1601-01-01). Pre-1601 or
-/// overflowing inputs leave the destination crtime untouched rather than write
-/// a bogus value.
-/// upstream: rsync.c uses utimensat for mtime/atime; crtime uses SetFileTime on Windows
+/// `secs` is a Unix epoch second count. A value before 1601 or past the
+/// `FILETIME` range leaves the destination's creation time untouched rather
+/// than writing a bogus value.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 pub fn set_crtime(path: &Path, secs: i64) -> Result<(), MetadataError> {
-    use std::os::windows::ffi::OsStrExt;
-
-    use fast_io::to_extended_path;
-    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
-    use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-        SetFileTime,
-    };
-
-    /// `FILE_WRITE_ATTRIBUTES` access right (`winnt.h`). The `windows` crate
-    /// exposes this only via `FILE_ACCESS_RIGHTS`; pinning the value locally
-    /// keeps the call site small and version-independent.
-    const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
-
-    let to_err = |e: std::io::Error| MetadataError::new("set creation time", path, e);
-
-    // Convert the Unix-epoch seconds to a FILETIME tick count up front; if the
-    // value predates 1601 or overflows, skip the call rather than corrupt the
-    // destination's creation time.
-    let ticks = match unix_secs_to_filetime_ticks(secs) {
-        Some(t) => t,
-        None => return Ok(()),
-    };
-    let creation = FILETIME {
-        dwLowDateTime: ticks as u32,
-        dwHighDateTime: (ticks >> 32) as u32,
-    };
-
-    /// RAII guard that closes the opened handle on drop.
-    struct OwnedHandle(HANDLE);
-    impl Drop for OwnedHandle {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` was returned by `CreateFileW` below and is owned
-            // uniquely by this guard for its lifetime.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
+    if unix_secs_to_filetime_ticks(secs).is_none() {
+        return Ok(());
     }
-
-    let wide: Vec<u16> = to_extended_path(path)
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    // SAFETY: `wide` is a NUL-terminated UTF-16 path owned for the duration of
-    // the call. `FILE_FLAG_BACKUP_SEMANTICS` is the documented flag that lets
-    // the same call open a directory as well as a file; no input/output
-    // buffers besides the path are passed.
-    let handle = unsafe {
-        CreateFileW(
-            windows::core::PCWSTR(wide.as_ptr()),
-            FILE_WRITE_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            None,
-        )
-    }
-    .map_err(|_| to_err(std::io::Error::last_os_error()))?;
-    let handle = OwnedHandle(handle);
-
-    // SAFETY: `handle.0` is a valid open handle with `FILE_WRITE_ATTRIBUTES`;
-    // `creation` outlives the call (it is dropped at function end, after this
-    // statement). The access- and write-time pointers are `None`, so only the
-    // creation time is modified.
-    unsafe { SetFileTime(handle.0, Some(&creation as *const FILETIME), None, None) }
-        .map_err(|_| to_err(std::io::Error::last_os_error()))?;
-    Ok(())
+    fast_io::file_times::set_path_crtime(path, secs)
+        .map_err(|err| MetadataError::new("set creation time", path, err))
 }
 
 /// No-op stub for platforms where creation time cannot be set (Linux birthtime
