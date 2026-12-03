@@ -1,0 +1,18 @@
+# Baseline for the two-owner unsafe-code gate (tools/ci/unsafe_owner_sites.py).
+#
+# Each row is a scope OUTSIDE platform/fast_io that still carries unsafe code.
+# A scope is a package name (its src/ target) or `name (tests)`,
+# `name (benches)`, ... for the package's other top-level directories.  Four
+# tab-separated fields:
+#
+#   scope<TAB>unsafe uses<TAB>unsafe_code relaxations<TAB>reason
+#
+# The counts are exact.  The gate fails when a scope rises ABOVE its row or
+# carries unsafe with no row (route the code through platform or fast_io
+# instead), and when a scope falls BELOW its row (lower the row, or remove it
+# at zero, in the change that removed the site).  Run
+# `python3 tools/ci/unsafe_owner_sites.py report` for the individual sites.
+bin	1	1	#[unsafe(no_mangle)] jemalloc malloc_conf static in src/bin/oc-rsync.rs; the allocator reads it by symbol name
+checksums	79	34	SIMD intrinsics (AVX2, SSE2, NEON) with scalar fallbacks and parity tests; where they live is an open owner decision
+windows-gnu-eh	25	8	Windows GNU libgcc frame-registration shims the linker needs; justify as a named exception or fold into platform
+xtask	4	3	test-only EnvGuard set_var/remove_var in xtask/src/util/test_env.rs (std::env mutation is unsafe since Rust 2024)

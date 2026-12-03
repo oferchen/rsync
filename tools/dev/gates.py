@@ -66,6 +66,7 @@ def build_gates(
     gates += [
         Gate("no-placeholders", ("cargo", "run", "--locked", "-q", "-p", "xtask", "--", "no-placeholders")),
         Gate("unsafe-owner-deps", (py, "tools/ci/unsafe_owner_deps.py", "gate")),
+        Gate("unsafe-owner-sites", (py, "tools/ci/unsafe_owner_sites.py", "gate")),
         Gate("dead-code-census", (py, "tools/ci/dead_code_census.py", "gate")),
         Gate(
             "surface-diff",
