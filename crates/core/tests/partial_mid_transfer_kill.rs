@@ -43,7 +43,7 @@ fn partial_flag_retains_file_on_mid_transfer_kill() {
     fixture.interrupt(
         &test_support::oc_rsync_bin(),
         &["--partial", &url],
-        libc::SIGTERM,
+        platform::signal::SIGTERM,
     );
 
     let dest_file = fixture.dest_path().join("large.bin");
@@ -78,7 +78,11 @@ fn no_partial_flag_cleans_up_on_mid_transfer_kill() {
     let fixture = StalledTransfer::start();
     fixture.add_file("large.bin", TEST_FILE_SIZE);
     let url = format!("{}/large.bin", fixture.module_url());
-    fixture.interrupt(&test_support::oc_rsync_bin(), &[&url], libc::SIGTERM);
+    fixture.interrupt(
+        &test_support::oc_rsync_bin(),
+        &[&url],
+        platform::signal::SIGTERM,
+    );
 
     let leftovers: Vec<_> = fs::read_dir(fixture.dest_path())
         .expect("read dest dir")
@@ -107,7 +111,7 @@ fn partial_dir_flag_retains_file_in_directory_on_kill() {
     fixture.interrupt(
         &test_support::oc_rsync_bin(),
         &[&format!("--partial-dir={partial_dir_name}"), &url],
-        libc::SIGTERM,
+        platform::signal::SIGTERM,
     );
 
     let dest_file = fixture.dest_path().join("large.bin");
@@ -152,7 +156,7 @@ fn upstream_client_partial_retains_file_on_kill() {
     let fixture = StalledTransfer::start();
     let source = fixture.add_file("large.bin", TEST_FILE_SIZE);
     let url = format!("{}/large.bin", fixture.module_url());
-    fixture.interrupt(&upstream, &["--partial", &url], libc::SIGTERM);
+    fixture.interrupt(&upstream, &["--partial", &url], platform::signal::SIGTERM);
 
     let dest_file = fixture.dest_path().join("large.bin");
     assert!(

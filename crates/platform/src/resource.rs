@@ -58,9 +58,73 @@ pub fn peak_rss_bytes() -> Option<u64> {
     Some(raw.saturating_mul(unit))
 }
 
+/// Returns the calling process's current resident set size in bytes.
+///
+/// Reads `VmRSS` from `/proc/self/status` on Linux and the task's resident
+/// size from `proc_pidinfo(PROC_PIDTASKINFO)` on Apple targets. Returns `None`
+/// elsewhere or when the read fails.
+#[must_use]
+pub fn resident_bytes() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let kib = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))?
+            .trim()
+            .strip_suffix("kB")?
+            .trim()
+            .parse::<u64>()
+            .ok()?;
+        Some(kib.saturating_mul(1024))
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+        let size = i32::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
+        // SAFETY: `info` is a writable buffer of exactly `size` bytes, and
+        // `proc_pidinfo` writes at most `size` bytes into it for this flavor.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if written != size {
+            return None;
+        }
+        // SAFETY: the call reported filling all `size` bytes of `info`.
+        Some(unsafe { info.assume_init() }.pti_resident_size)
+    }
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+    {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Touching a fresh 64 MiB buffer must show up as resident memory: the
+    /// RSS regression bench reads growth through this call, so a reader that
+    /// ignored the process's pages would report every regression as zero.
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    #[test]
+    fn resident_bytes_grows_after_touching_a_buffer() {
+        const LEN: usize = 64 << 20;
+        let before = resident_bytes().expect("resident size before");
+        let buffer: Vec<u8> = (0..LEN).map(|i| (i % 251) as u8).collect();
+        let after = resident_bytes().expect("resident size after");
+        assert!(
+            after >= before + (LEN as u64) / 2,
+            "before={before} after={after}"
+        );
+        std::hint::black_box(&buffer);
+    }
 
     /// A soft limit written through the wrapper must be the one read back,
     /// and asking for more than the hard limit must fail rather than clamp:

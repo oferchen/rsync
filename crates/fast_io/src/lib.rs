@@ -218,6 +218,9 @@ pub mod security_descriptor;
 #[cfg(windows)]
 pub mod alternate_streams;
 
+/// Guard-page buffer for over-read harnesses; built with the test seams.
+#[cfg(all(unix, any(test, feature = "test-seams")))]
+pub mod guard_page;
 /// NTFS reparse points opened without being followed, and their raw data.
 #[cfg(windows)]
 pub mod reparse_point;

@@ -735,7 +735,7 @@ impl StalledTransfer {
     /// upstream: `rsync.c:684 sig_int()` records the signal and lets the
     /// normal I/O path shut the transfer down via
     /// `cleanup.c:_exit_cleanup(RERR_SIGNAL)`.
-    pub fn interrupt(&self, client: &Path, args: &[&str], signal: libc::c_int) -> ExitStatus {
+    pub fn interrupt(&self, client: &Path, args: &[&str], signal: i32) -> ExitStatus {
         let mut child = Command::new(client)
             .args(args)
             .arg("--timeout=60")
@@ -771,7 +771,7 @@ impl StalledTransfer {
 /// the transport read; the test runner's timeout turns that into a failure.
 #[cfg(unix)]
 #[allow(dead_code)]
-pub fn signal_and_wait(child: &mut Child, signal: libc::c_int) -> ExitStatus {
+pub fn signal_and_wait(child: &mut Child, signal: i32) -> ExitStatus {
     let pid = child.id();
     platform::signal::send_signal(pid, signal)
         .unwrap_or_else(|e| panic!("failed to send signal {signal} to child pid {pid}: {e}"));

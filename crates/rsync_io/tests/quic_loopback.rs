@@ -420,15 +420,8 @@ fn cc_round_trip() {
 fn round_trip_under_each_congestion_controller() {
     let _guard = CC_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for controller in ["bbr", "cubic"] {
-        // SAFETY: env access is serialized by CC_ENV_LOCK for the duration of
-        // the endpoint construction that reads it, and cleared before release.
-        unsafe {
-            std::env::set_var("OC_RSYNC_QUIC_CC", controller);
-        }
+        let _cc = platform::env::EnvGuard::set("OC_RSYNC_QUIC_CC", controller);
         cc_round_trip();
-    }
-    unsafe {
-        std::env::remove_var("OC_RSYNC_QUIC_CC");
     }
 }
 

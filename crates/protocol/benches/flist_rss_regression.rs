@@ -125,82 +125,19 @@ fn synthetic_mode(i: usize) -> u32 {
 
 // RSS measurement
 
-/// Returns the current resident set size in bytes.
-///
-/// Platform-specific: `mach_task_info` on macOS, `/proc/self/status` on
-/// Linux. Returns 0 on unsupported platforms.
+/// Returns the current resident set size in bytes, or 0 where the platform
+/// cannot report it.
 fn current_rss_bytes() -> usize {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     {
-        macos_rss_bytes()
+        platform::resource::resident_bytes()
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .unwrap_or(0)
     }
-    #[cfg(target_os = "linux")]
-    {
-        linux_rss_bytes()
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(unix))]
     {
         0
     }
-}
-
-#[cfg(target_os = "macos")]
-fn macos_rss_bytes() -> usize {
-    use std::mem;
-
-    #[repr(C)]
-    struct MachTaskBasicInfo {
-        virtual_size: u64,
-        resident_size: u64,
-        resident_size_max: u64,
-        user_time: [u32; 2],
-        system_time: [u32; 2],
-        policy: i32,
-        suspend_count: i32,
-    }
-
-    const MACH_TASK_BASIC_INFO: u32 = 20;
-
-    unsafe extern "C" {
-        fn mach_task_self() -> u32;
-        fn task_info(
-            target_task: u32,
-            flavor: u32,
-            task_info_out: *mut MachTaskBasicInfo,
-            task_info_out_cnt: *mut u32,
-        ) -> i32;
-    }
-
-    let mut info: MachTaskBasicInfo = unsafe { mem::zeroed() };
-    let mut count = (mem::size_of::<MachTaskBasicInfo>() / mem::size_of::<u32>()) as u32;
-    let kr = unsafe {
-        task_info(
-            mach_task_self(),
-            MACH_TASK_BASIC_INFO,
-            &mut info,
-            &mut count,
-        )
-    };
-    if kr == 0 {
-        info.resident_size as usize
-    } else {
-        0
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn linux_rss_bytes() -> usize {
-    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
-        for line in status.lines() {
-            if let Some(rest) = line.strip_prefix("VmRSS:") {
-                let trimmed = rest.trim().trim_end_matches(" kB").trim();
-                if let Ok(kb) = trimmed.parse::<usize>() {
-                    return kb * 1024;
-                }
-            }
-        }
-    }
-    0
 }
 
 // Builder
