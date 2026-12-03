@@ -1,31 +1,11 @@
-#![allow(unsafe_code)]
-
 //! SDDL grammar parse/format helpers plus the SDDL round-trip wrappers
-//! around `ConvertSecurityDescriptorToStringSecurityDescriptorW` and
-//! `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
+//! over `fast_io::security_descriptor`.
 
 use std::io;
 use std::path::Path;
-use std::ptr;
-
-use windows::Win32::Foundation::WIN32_ERROR;
-use windows::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW,
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetNamedSecurityInfoW,
-};
-use windows::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetSecurityDescriptorControl,
-    GetSecurityDescriptorDacl, GetSecurityDescriptorGroup, GetSecurityDescriptorOwner,
-    GetSecurityDescriptorSacl, OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SACL_SECURITY_INFORMATION,
-    SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
-};
-use windows::core::{PCWSTR, PWSTR};
 
 use super::common::{
-    OwnedLocalWString, OwnedSecurityDescriptor, RSYNC_PERM_EXECUTE, RSYNC_PERM_READ,
-    RSYNC_PERM_WRITE, access_mask_to_rsync_perms, to_wide, win32_error,
+    RSYNC_PERM_EXECUTE, RSYNC_PERM_READ, RSYNC_PERM_WRITE, access_mask_to_rsync_perms,
 };
 
 /// SDDL "Everyone" well-known SID alias.
@@ -34,246 +14,45 @@ pub(super) const SDDL_EVERYONE: &str = "WD";
 /// no explicit Everyone ACE is present.
 pub(super) const SDDL_AUTHENTICATED_USERS: &str = "AU";
 
-/// The security-information mask read into an SDDL string: owner, group and
-/// DACL. The SACL is never read; it would require `SE_SECURITY_NAME`, and
-/// rsync has no audit-ACL concept to carry it.
-///
-/// upstream: acls.c:586 get_rsync_acl() reads the access and default ACLs
-/// only.
-fn sddl_security_info() -> OBJECT_SECURITY_INFORMATION {
-    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
-}
-
 /// Reads the security descriptor at `path` and returns it serialised as
 /// an SDDL string.
 ///
 /// The descriptor includes owner, group, and DACL components. SACL data
 /// is not requested because it would require `SE_SECURITY_NAME`, which
-/// standard accounts lack. To round-trip SACL entries, use
-/// [`write_dacl_sddl`] with an SDDL payload that includes them; the OS
-/// applies them only if the calling token holds the privilege.
+/// standard accounts lack.
 ///
 /// # Errors
 ///
-/// Returns [`io::Error`] for Win32 failures. Filesystems that do not
-/// support security descriptors (FAT32, network mounts) propagate the
-/// underlying error.
+/// Returns the Win32 error as an OS error. Filesystems that do not support
+/// security descriptors (FAT32, network mounts) report `ERROR_NOT_SUPPORTED`,
+/// which `io_error_is_unsupported` recognises.
 ///
 /// # Platform Reference
 ///
-/// No upstream counterpart. `GetNamedSecurityInfoW` plus
-/// `ConvertSecurityDescriptorToStringSecurityDescriptorW`; see
+/// No upstream counterpart (`fast_io::security_descriptor::read_sddl`); see
 /// `docs/design/windows-ntfs-acl-support.md` section 4.2.
 pub fn read_dacl_sddl(path: &Path) -> io::Result<String> {
-    let wide = to_wide(path);
-    let mut psd = PSECURITY_DESCRIPTOR(ptr::null_mut());
-    let info = sddl_security_info();
-
-    // SAFETY: `wide` is NUL-terminated; `psd` lives for the call and is
-    // wrapped in `OwnedSecurityDescriptor` immediately so the allocation
-    // is released even on early returns.
-    let status = unsafe {
-        GetNamedSecurityInfoW(
-            PCWSTR(wide.as_ptr()),
-            SE_FILE_OBJECT,
-            info,
-            None,
-            None,
-            None,
-            None,
-            &mut psd,
-        )
-    };
-
-    let owned = OwnedSecurityDescriptor { pd: psd };
-    if status != WIN32_ERROR(0) {
-        return Err(win32_error("GetNamedSecurityInfoW", status));
-    }
-
-    let mut string_ptr = PWSTR(ptr::null_mut());
-    let mut string_len: u32 = 0;
-    // SAFETY: `owned.pd` is a valid kernel-allocated descriptor; the
-    // out-pointers are exclusively owned by this stack frame. The
-    // function allocates `string_ptr` via `LocalAlloc`; ownership is
-    // transferred to `OwnedLocalWString` immediately so the buffer is
-    // released even on error paths.
-    let convert = unsafe {
-        ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            owned.pd,
-            SDDL_REVISION_1,
-            info,
-            &mut string_ptr,
-            Some(&mut string_len),
-        )
-    };
-    let owned_string = OwnedLocalWString { ptr: string_ptr };
-    convert.map_err(|e| {
-        io::Error::other(format!(
-            "ConvertSecurityDescriptorToStringSecurityDescriptorW: {e}"
-        ))
-    })?;
-
-    if owned_string.ptr.0.is_null() {
-        return Err(io::Error::other(
-            "ConvertSecurityDescriptorToStringSecurityDescriptorW returned null",
-        ));
-    }
-
-    // SAFETY: `owned_string.ptr` points to a NUL-terminated UTF-16
-    // buffer; `string_len` excludes the terminator.
-    let slice = unsafe { std::slice::from_raw_parts(owned_string.ptr.0, string_len as usize) };
-    Ok(String::from_utf16_lossy(slice))
+    fast_io::security_descriptor::read_sddl(path)
 }
 
 /// Parses an SDDL string and writes it to `path` as the security
 /// descriptor for owner, group, and DACL components.
 ///
 /// The DACL protection flag follows the descriptor's own `P`/`AI` flags; see
-/// `dacl_protection_flag` and `docs/design/windows-ntfs-acl-support.md`
-/// section 5.2.
-///
-/// SACL entries present in the SDDL string are applied only when the
-/// calling token holds `SE_SECURITY_NAME`. Without the privilege the OS
-/// silently ignores the SACL component; callers needing strict failure
-/// semantics should probe the privilege before calling.
+/// `docs/design/windows-ntfs-acl-support.md` section 5.2. SACL entries are
+/// applied only when the calling token holds `SE_SECURITY_NAME`.
 ///
 /// # Errors
 ///
-/// Returns [`io::Error`] for SDDL parse failures or Win32 failures while
+/// Returns the OS error for SDDL parse failures or Win32 failures while
 /// applying the descriptor.
 ///
 /// # Platform Reference
 ///
-/// No upstream counterpart. `ConvertStringSecurityDescriptorToSecurityDescriptorW` plus
-/// `SetNamedSecurityInfoW`; see `docs/design/windows-ntfs-acl-support.md`
-/// section 4.2.
+/// No upstream counterpart (`fast_io::security_descriptor::write_sddl`); see
+/// `docs/design/windows-ntfs-acl-support.md` section 4.2.
 pub fn write_dacl_sddl(path: &Path, sddl: &str) -> io::Result<()> {
-    let sddl_wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut psd = PSECURITY_DESCRIPTOR(ptr::null_mut());
-
-    // SAFETY: `sddl_wide` is NUL-terminated; `psd` is exclusive. The
-    // function allocates `psd` via `LocalAlloc`; the wrapper releases it
-    // on drop.
-    let convert = unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            PCWSTR(sddl_wide.as_ptr()),
-            SDDL_REVISION_1,
-            &mut psd,
-            None,
-        )
-    };
-    let owned = OwnedSecurityDescriptor { pd: psd };
-    convert.map_err(|e| {
-        io::Error::other(format!(
-            "ConvertStringSecurityDescriptorToSecurityDescriptorW: {e}"
-        ))
-    })?;
-    if owned.pd.0.is_null() {
-        return Err(io::Error::other(
-            "ConvertStringSecurityDescriptorToSecurityDescriptorW returned null",
-        ));
-    }
-
-    // Extract owner SID, group SID, DACL, and SACL from the parsed
-    // descriptor. Each accessor reports whether the component is present.
-    let mut owner_sid = PSID(ptr::null_mut());
-    let mut owner_defaulted = windows::core::BOOL(0);
-    // SAFETY: `owned.pd` is non-null, owned, and currently the only
-    // reader of the structure.
-    unsafe {
-        GetSecurityDescriptorOwner(owned.pd, &mut owner_sid, &mut owner_defaulted)
-            .map_err(|e| io::Error::other(format!("GetSecurityDescriptorOwner: {e}")))?;
-    }
-
-    let mut group_sid = PSID(ptr::null_mut());
-    let mut group_defaulted = windows::core::BOOL(0);
-    // SAFETY: see owner branch above.
-    unsafe {
-        GetSecurityDescriptorGroup(owned.pd, &mut group_sid, &mut group_defaulted)
-            .map_err(|e| io::Error::other(format!("GetSecurityDescriptorGroup: {e}")))?;
-    }
-
-    let mut dacl_present = windows::core::BOOL(0);
-    let mut pdacl: *mut ACL = ptr::null_mut();
-    let mut dacl_defaulted = windows::core::BOOL(0);
-    // SAFETY: see owner branch above.
-    unsafe {
-        GetSecurityDescriptorDacl(owned.pd, &mut dacl_present, &mut pdacl, &mut dacl_defaulted)
-            .map_err(|e| io::Error::other(format!("GetSecurityDescriptorDacl: {e}")))?;
-    }
-
-    let mut sacl_present = windows::core::BOOL(0);
-    let mut psacl: *mut ACL = ptr::null_mut();
-    let mut sacl_defaulted = windows::core::BOOL(0);
-    // SAFETY: see owner branch above.
-    unsafe {
-        GetSecurityDescriptorSacl(owned.pd, &mut sacl_present, &mut psacl, &mut sacl_defaulted)
-            .map_err(|e| io::Error::other(format!("GetSecurityDescriptorSacl: {e}")))?;
-    }
-
-    // Compose the security-information mask from components that the
-    // SDDL string actually populated. Unmentioned components stay
-    // untouched on the destination object.
-    let mut info = OBJECT_SECURITY_INFORMATION(0);
-    let owner_arg: Option<PSID> = if !owner_sid.0.is_null() {
-        info |= OWNER_SECURITY_INFORMATION;
-        Some(owner_sid)
-    } else {
-        None
-    };
-    let group_arg: Option<PSID> = if !group_sid.0.is_null() {
-        info |= GROUP_SECURITY_INFORMATION;
-        Some(group_sid)
-    } else {
-        None
-    };
-    let dacl_arg: Option<*const ACL> = if dacl_present.as_bool() && !pdacl.is_null() {
-        let mut control: u16 = 0;
-        let mut revision: u32 = 0;
-        // SAFETY: `owned.pd` is non-null and owned; both out-params outlive
-        // the call.
-        unsafe {
-            GetSecurityDescriptorControl(owned.pd, &mut control, &mut revision)
-                .map_err(|e| io::Error::other(format!("GetSecurityDescriptorControl: {e}")))?;
-        }
-        info |= DACL_SECURITY_INFORMATION | dacl_protection_flag(control);
-        Some(pdacl as *const ACL)
-    } else {
-        None
-    };
-    let sacl_arg: Option<*const ACL> = if sacl_present.as_bool() && !psacl.is_null() {
-        info |= SACL_SECURITY_INFORMATION;
-        Some(psacl as *const ACL)
-    } else {
-        None
-    };
-
-    if info.0 == 0 {
-        // SDDL string was syntactically valid but conveyed no
-        // components; nothing to write.
-        return Ok(());
-    }
-
-    let wide = to_wide(path);
-    // SAFETY: `owned` keeps the descriptor (and therefore the embedded
-    // SIDs and ACLs) alive until the function returns. `wide` is
-    // NUL-terminated.
-    let status = unsafe {
-        SetNamedSecurityInfoW(
-            PCWSTR(wide.as_ptr()),
-            SE_FILE_OBJECT,
-            info,
-            owner_arg,
-            group_arg,
-            dacl_arg,
-            sacl_arg,
-        )
-    };
-    drop(owned);
-    if status != WIN32_ERROR(0) {
-        return Err(win32_error("SetNamedSecurityInfoW", status));
-    }
-    Ok(())
+    fast_io::security_descriptor::write_sddl(path, sddl)
 }
 
 /// Decodes an SDDL rights string into rsync rwx permission bits.
@@ -405,23 +184,4 @@ pub(super) fn parse_aces(dacl: &str) -> Vec<ParsedAce<'_>> {
         rest = &rest[open + 1 + close_rel + 1..];
     }
     out
-}
-
-/// Selects the DACL inheritance flag for `SetNamedSecurityInfoW` from the
-/// parsed descriptor's control bits.
-///
-/// `ConvertStringSecurityDescriptorToSecurityDescriptorW` maps the SDDL `P`
-/// and `AI` DACL flags onto `SE_DACL_PROTECTED` and `SE_DACL_AUTO_INHERITED`.
-/// An auto-inherited, unprotected DACL is written unprotected so the
-/// destination keeps inheriting from its parent. Every other DACL, including
-/// one with neither flag (synthesised from a POSIX ACL), is written protected
-/// so the destination gains no ACEs the source did not carry.
-pub(super) fn dacl_protection_flag(control: u16) -> OBJECT_SECURITY_INFORMATION {
-    let auto_inherited = control & SE_DACL_AUTO_INHERITED.0 != 0;
-    let protected = control & SE_DACL_PROTECTED.0 != 0;
-    if auto_inherited && !protected {
-        UNPROTECTED_DACL_SECURITY_INFORMATION
-    } else {
-        PROTECTED_DACL_SECURITY_INFORMATION
-    }
 }

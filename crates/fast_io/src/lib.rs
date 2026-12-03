@@ -196,12 +196,16 @@ pub mod readonly_inplace;
 pub mod refusal_errno;
 /// Same-filesystem (device) detection for reflink / copy-on-write gating.
 pub mod same_fs;
+
 /// Strict-resolution directory open for the SEC-1 dirfd sandbox.
 ///
 /// Unix-only: Windows callers use NTFS handle-based APIs which sidestep
 /// path TOCTOU naturally (see the SEC-1.l audit).
 #[cfg(unix)]
 pub mod secure_dir;
+/// Windows security descriptors read and written as SDDL.
+#[cfg(windows)]
+pub mod security_descriptor;
 /// Batched read-ahead of small sender source files (io_uring on Linux).
 pub mod source_prefetch;
 /// Explicit source roots a non-daemon sender holds by identity, mirroring
