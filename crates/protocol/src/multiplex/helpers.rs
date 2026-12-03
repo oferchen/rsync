@@ -110,8 +110,8 @@ pub(super) fn prepare_payload_buffer(buffer: &mut Vec<u8>, len: usize) -> io::Re
 /// read that stalls part-way truncates `buffer` to the bytes it actually
 /// received (so no uninitialised byte is ever observable), and the retry calls
 /// this to re-open the tail. Capacity survives a `truncate`, so re-staging
-/// never reallocates.
-#[allow(unsafe_code)]
+/// never reallocates; the re-opened tail is zero-filled, because handing
+/// uninitialised bytes to `Read::read` as `&mut [u8]` is undefined behaviour.
 pub(super) fn stage_payload_buffer(
     buffer: &mut Vec<u8>,
     len: usize,
@@ -125,10 +125,7 @@ pub(super) fn stage_payload_buffer(
     }
 
     reserve_payload(buffer, len)?;
-    // SAFETY: `reserve_payload` ensures `capacity >= len`. Only `buffer[..valid]`
-    // is ever read by anyone; the caller fills `buffer[valid..len]` before
-    // advancing its valid count, and truncates back to that count on any error.
-    unsafe { buffer.set_len(len) };
+    buffer.resize(len, 0);
 
     Ok(())
 }
