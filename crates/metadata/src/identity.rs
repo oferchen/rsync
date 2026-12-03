@@ -20,7 +20,8 @@
 //!
 //! # fakeroot
 //!
-//! The lookups use libc (`geteuid`/`getegid`), NOT `rustix`'s raw syscall, so
+//! The lookups go through `platform::privilege`, which calls the libc
+//! `geteuid`/`getegid` symbols, NOT `rustix`'s raw syscall, so
 //! that under `fakeroot`/`fakeroot-ng` (which intercept the libc symbols) the
 //! *faked* root identity is observed - exactly as upstream's libc-based
 //! `MY_UID()` sees it. `rustix` issues the raw syscall and would report the
@@ -50,20 +51,6 @@ static OVERRIDE_GID: AtomicI64 = AtomicI64::new(-1);
 static CACHED_EUID: OnceLock<u32> = OnceLock::new();
 static CACHED_EGID: OnceLock<u32> = OnceLock::new();
 
-#[allow(unsafe_code)]
-fn live_euid() -> u32 {
-    // SAFETY: `geteuid` is a standard POSIX call with no arguments and no side
-    // effects. libc (not rustix) so fakeroot's faked identity is honoured.
-    unsafe { libc::geteuid() }
-}
-
-#[allow(unsafe_code)]
-fn live_egid() -> u32 {
-    // SAFETY: `getegid` is a standard POSIX call with no arguments and no side
-    // effects. libc (not rustix) so fakeroot's faked identity is honoured.
-    unsafe { libc::getegid() }
-}
-
 /// The process effective uid. A permanent-drop override ([`set_process_identity`])
 /// wins when set (`--copy-as`); otherwise the value is cached at first use and
 /// reused thereafter with no syscall, matching upstream's startup `our_uid`.
@@ -73,7 +60,7 @@ pub fn effective_uid() -> u32 {
     if overridden >= 0 {
         return overridden as u32;
     }
-    *CACHED_EUID.get_or_init(live_euid)
+    *CACHED_EUID.get_or_init(platform::privilege::effective_uid)
 }
 
 /// The process effective gid. See [`effective_uid`] for the override and
@@ -84,7 +71,7 @@ pub fn effective_gid() -> u32 {
     if overridden >= 0 {
         return overridden as u32;
     }
-    *CACHED_EGID.get_or_init(live_egid)
+    *CACHED_EGID.get_or_init(platform::privilege::effective_gid)
 }
 
 /// Whether the process effective uid is root (uid 0). The oc analog of
@@ -121,11 +108,8 @@ mod tests {
     /// `devices` testsuite cell, whose non-root leg re-execs under fakeroot,
     /// observes the difference.
     #[test]
-    #[allow(unsafe_code)]
     fn am_root_tracks_the_libc_effective_uid() {
-        // SAFETY: `geteuid` is a POSIX accessor taking no arguments, with no
-        // side effects and no failure mode.
-        let libc_euid = unsafe { libc::geteuid() };
+        let libc_euid = nix::unistd::geteuid().as_raw();
         assert_eq!(crate::am_root(), libc_euid == 0);
         assert_eq!(is_root(), libc_euid == 0);
     }

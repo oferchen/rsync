@@ -264,6 +264,21 @@ pub fn effective_uid() -> u32 {
     0
 }
 
+/// Returns the process's current effective gid.
+///
+/// Reads the libc `getegid` symbol, so `fakeroot` (which intercepts it) is
+/// honoured. Non-Unix platforms have no POSIX gid and return `0`.
+#[cfg(unix)]
+pub fn effective_gid() -> u32 {
+    nix::unistd::getegid().as_raw()
+}
+
+/// Non-Unix stub: there is no POSIX effective gid.
+#[cfg(not(unix))]
+pub fn effective_gid() -> u32 {
+    0
+}
+
 /// Returns the process's real uid.
 ///
 /// Distinct from [`effective_uid`]: OpenSSH's config-file ownership check
@@ -417,6 +432,22 @@ mod tests {
     fn set_no_new_privs_sets_the_kernel_bit() {
         set_no_new_privs().expect("prctl(PR_SET_NO_NEW_PRIVS)");
         assert!(nix::sys::prctl::get_no_new_privs().expect("prctl(PR_GET_NO_NEW_PRIVS)"));
+    }
+
+    /// The kernel's own record of the effective gid (second `Gid:` field of
+    /// `/proc/self/status`) is an oracle independent of the libc call, so a
+    /// wrapper that returned the real or saved gid would fail here under sg/setgid.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn effective_gid_matches_the_kernel_record() {
+        let status = std::fs::read_to_string("/proc/self/status").expect("read /proc/self/status");
+        let egid: u32 = status
+            .lines()
+            .find_map(|line| line.strip_prefix("Gid:"))
+            .and_then(|ids| ids.split_whitespace().nth(1))
+            .and_then(|id| id.parse().ok())
+            .expect("effective gid in /proc/self/status");
+        assert_eq!(effective_gid(), egid);
     }
 
     #[test]

@@ -44,19 +44,10 @@ enum State {
 /// implied. We read it lazily and cache it so the set-and-restore syscall pair
 /// happens at most once.
 #[cfg(unix)]
-#[allow(unsafe_code)]
 fn orig_umask() -> u32 {
     use std::sync::OnceLock;
     static UMASK: OnceLock<u32> = OnceLock::new();
-    *UMASK.get_or_init(|| {
-        // SAFETY: umask is a standard POSIX call. Setting it to 0 reads the
-        // current value, which we immediately restore. The OnceLock guarantees
-        // this pair runs at most once per process, leaving no window for a
-        // concurrent umask change.
-        let old = unsafe { libc::umask(0) };
-        unsafe { libc::umask(old) };
-        old as u32
-    })
+    *UMASK.get_or_init(platform::process::current_umask)
 }
 
 #[cfg(not(unix))]
