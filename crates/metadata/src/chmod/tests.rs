@@ -134,7 +134,6 @@ fn who_letter_copy_forms_are_accepted() {
 /// owner-write (0200), NOT group-write or other-write.
 #[cfg(unix)]
 #[test]
-#[allow(unsafe_code)]
 fn implied_who_applies_umask_masking() {
     let temp = test_support::create_tempdir();
     let dir_path = temp.path().join("testdir");
@@ -151,8 +150,7 @@ fn implied_who_applies_umask_masking() {
     // With umask 022: D+w adds 0o200 (user write only) -> 0o775
     // With umask 000: D+w would add 0o222 (all write) -> 0o777
     // The test just checks that other-write is NOT set when umask blocks it
-    let umask = unsafe { libc::umask(0) };
-    unsafe { libc::umask(umask) };
+    let umask = platform::process::current_umask();
     if umask & 0o002 != 0 {
         // umask blocks other-write, so D+w should not grant it
         assert_eq!(

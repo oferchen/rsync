@@ -38,10 +38,14 @@ pub fn set_child_umask(cmd: &mut Command, mask: u32) {
 /// POSIX has no read-only query, so this sets an empty mask and restores the
 /// previous one at once; a file another thread creates in that window gets
 /// no umask applied.
+///
+/// The value is returned unvalidated: a call failed by a seccomp filter
+/// yields an out-of-range value instead of a panic, so callers can detect it.
 #[cfg(unix)]
 #[allow(clippy::useless_conversion)] // REASON: mode_t is u32 on Linux but u16 on macOS
 pub fn current_umask() -> u32 {
-    use nix::sys::stat::{Mode, umask};
+    use rustix::fs::Mode;
+    use rustix::process::umask;
 
     let previous = umask(Mode::empty());
     umask(previous);

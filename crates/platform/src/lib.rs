@@ -49,6 +49,9 @@ pub mod memory;
 pub mod name_resolution;
 /// Network interface name and index lookups for IPv6 scope ids.
 pub mod net_interface;
+/// Netgroup host-membership lookup for daemon `hosts allow`/`hosts deny`
+/// `@netgroup` tokens.
+pub mod netgroup;
 #[cfg(unix)]
 pub mod peer_name;
 /// Process privilege operations - chroot and uid/gid dropping.

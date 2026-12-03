@@ -110,6 +110,9 @@ pub mod confinement;
 pub mod container;
 /// Destination-side calls anchored on the pinned destination root.
 pub mod destination_at;
+/// Block-device byte length on Apple targets, where `lseek` reports `0`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod device_size;
 /// Parent-dirfd carrier (`DirSandbox`) for the SEC-1 sandbox.
 ///
 /// Threads an in-tree dirfd stack plus a `DashMap<PathBuf, Arc<OwnedFd>>`

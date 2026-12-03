@@ -252,40 +252,13 @@ pub(super) fn process_in_group(gid: u32) -> bool {
     if crate::identity::effective_gid() == gid {
         return true;
     }
-    match supplementary_groups() {
+    match platform::user_db::supplementary_groups() {
         Ok(groups) => groups.contains(&gid),
         Err(err) => {
             warn_getgroups_failed(&err);
             false
         }
     }
-}
-
-/// Returns the supplementary group list through the two-call `getgroups`
-/// protocol: a size probe, then a fill. upstream: uidlist.c:202-206.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn supplementary_groups() -> io::Result<Vec<libc::gid_t>> {
-    // SAFETY: the first call passes a NULL buffer with size 0 to learn the
-    // supplementary-group count; the second fills an exactly-sized buffer.
-    // Both are standard POSIX `getgroups` invocations with no aliasing.
-    // (`nix::unistd::getgroups` is unavailable on Apple targets, so the libc
-    // symbol is used directly for cross-platform support.)
-    let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
-    if count < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    let mut groups = vec![0 as libc::gid_t; count as usize];
-    // SAFETY: `groups` is sized to `count`, matching the value just returned.
-    let filled = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
-    if filled < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    groups.truncate(filled as usize);
-    Ok(groups)
 }
 
 /// Reports a `getgroups` failure once per process, so the fallback does not
@@ -1230,20 +1203,6 @@ mod post_chown_tests {
             impossible_id_message("gid", Path::new("/tmp/x")),
             "gid 4294967295 (-1) is impossible to set on \"/tmp/x\""
         );
-    }
-    #[test]
-    fn supplementary_groups_reports_the_kernel_group_list() {
-        // The membership gate must see exactly the kernel's list: a short or
-        // empty read would skip every supplementary-group chown.
-        let mut ours = supplementary_groups().expect("getgroups must succeed");
-        let mut kernel: Vec<u32> = rustix::process::getgroups()
-            .expect("rustix getgroups")
-            .into_iter()
-            .map(|gid| gid.as_raw())
-            .collect();
-        ours.sort_unstable();
-        kernel.sort_unstable();
-        assert_eq!(ours, kernel);
     }
     fn seccomp_messages_after_getgroups_failure(level: u8) -> Vec<String> {
         use logging::{DebugFlag, DiagnosticEvent, VerbosityConfig, drain_events, init};
