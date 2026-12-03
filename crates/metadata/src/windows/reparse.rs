@@ -1,5 +1,4 @@
 #![cfg(target_os = "windows")]
-#![allow(unsafe_code)]
 // REPARSE_DATA_BUFFER offset/length constants, payload structs, and parsers
 // (parse_symlink_reparse, parse_junction_reparse, parse_mount_point_reparse,
 // etc.) are defined as documented crate-public surface for downstream
@@ -14,9 +13,9 @@
 
 //! Windows NTFS reparse-point classification.
 //!
-//! Uses the `windows` crate FFI surface to read the leading
-//! `REPARSE_DATA_BUFFER` header via `DeviceIoControl(FSCTL_GET_REPARSE_POINT)`
-//! and classifies the entry by its `ReparseTag`.
+//! Reads the entry's `REPARSE_DATA_BUFFER` through
+//! `fast_io::reparse_point` (`DeviceIoControl(FSCTL_GET_REPARSE_POINT)`) and
+//! classifies it by its `ReparseTag`.
 //!
 //! Upstream rsync has no native reparse-point handling; on Windows it runs
 //! under Cygwin, which treats every reparse point as a POSIX symbolic link.
@@ -45,30 +44,9 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
-
-use fast_io::to_extended_path;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, OPEN_EXISTING,
-};
-use windows::Win32::System::IO::DeviceIoControl;
-use windows::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
-
-/// `FILE_READ_ATTRIBUTES` access right (`winnt.h`). The `windows` crate
-/// exposes this only via `FILE_ACCESS_RIGHTS`; pinning the value locally
-/// avoids the version-dependent re-export and keeps the call site small.
-const FILE_READ_ATTRIBUTES: u32 = 0x0080;
-
-/// Maximum size of a reparse data buffer, per `winnt.h`.
-///
-/// Microsoft fixes this at 16 KiB. The `windows` crate exposes the constant
-/// under several modules across versions; we pin the value locally to avoid
-/// churn and to keep the type explicit.
-const MAXIMUM_REPARSE_DATA_BUFFER_SIZE: usize = 16 * 1024;
 
 /// `IO_REPARSE_TAG_SYMLINK` from `winnt.h`.
 const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
@@ -194,33 +172,8 @@ pub enum ReparseKind {
 /// the entry is classified via [`classify_from_buffer`]. Unknown tags
 /// surface as [`ReparseKind::Other`].
 pub fn classify_reparse_point(handle: &impl AsRawHandle) -> io::Result<ReparseKind> {
-    let mut buffer = vec![0u8; MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
-    let mut bytes_returned: u32 = 0;
-    let raw = handle.as_raw_handle();
-    let h = HANDLE(raw.cast());
-
-    // SAFETY: `h` is a valid Win32 file handle borrowed for the duration of
-    // the call (the caller's `&impl AsRawHandle` lifetime outlives this
-    // function). `buffer` is heap-owned and exactly
-    // `MAXIMUM_REPARSE_DATA_BUFFER_SIZE` bytes long, matching the maximum
-    // payload the kernel can return. `bytes_returned` is a valid stack
-    // pointer. No input buffer is required for `FSCTL_GET_REPARSE_POINT`.
-    let result = unsafe {
-        DeviceIoControl(
-            h,
-            FSCTL_GET_REPARSE_POINT,
-            None,
-            0,
-            Some(buffer.as_mut_ptr().cast()),
-            buffer.len() as u32,
-            Some(&mut bytes_returned),
-            None,
-        )
-    };
-
-    result.map_err(|_| io::Error::last_os_error())?;
-
-    let returned = bytes_returned as usize;
+    let buffer = fast_io::reparse_point::read_data(handle)?;
+    let returned = buffer.len();
     if returned < REPARSE_HEADER_SIZE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -230,7 +183,7 @@ pub fn classify_reparse_point(handle: &impl AsRawHandle) -> io::Result<ReparseKi
         ));
     }
 
-    Ok(classify_from_buffer(&buffer[..returned]))
+    Ok(classify_from_buffer(&buffer))
 }
 
 /// Classify the reparse-point at `path` by opening it with
@@ -240,8 +193,8 @@ pub fn classify_reparse_point(handle: &impl AsRawHandle) -> io::Result<ReparseKi
 /// Intended for transfer-side flist generation on Windows, where the caller
 /// already knows from `FILE_ATTRIBUTE_REPARSE_POINT` (or a previous
 /// `std::fs::FileType::is_symlink()` probe) that the entry is some flavour
-/// of reparse point. Centralises the `CreateFileW` call so consumers do not
-/// duplicate the FFI surface or the safety reasoning.
+/// of reparse point. The open goes through `fast_io::reparse_point::open`,
+/// which routes the path through the extended-length form.
 ///
 /// # Errors
 ///
@@ -257,73 +210,7 @@ pub fn classify_reparse_point(handle: &impl AsRawHandle) -> io::Result<ReparseKi
 /// distinguish junctions, mount-points, and cloud placeholders that Cygwin
 /// folds into POSIX symbolic links.
 pub fn classify_path(path: &Path) -> io::Result<ReparseKind> {
-    let handle = open_reparse_handle(path)?;
-    classify_reparse_point(&handle)
-}
-
-/// RAII wrapper that calls [`CloseHandle`] on drop.
-///
-/// The handle is opened with [`open_reparse_handle`] and exposed through
-/// [`AsRawHandle`] so [`classify_reparse_point`] can borrow it without an
-/// allocation.
-struct ReparseHandle(HANDLE);
-
-impl AsRawHandle for ReparseHandle {
-    fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
-        self.0.0 as std::os::windows::io::RawHandle
-    }
-}
-
-impl Drop for ReparseHandle {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` was returned by `CreateFileW` in
-        // [`open_reparse_handle`] and has not been closed elsewhere; the
-        // guard owns the handle uniquely for its lifetime.
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
-/// Open `path` with `FILE_FLAG_OPEN_REPARSE_POINT` so the reparse data is
-/// returned by `DeviceIoControl` instead of being followed.
-///
-/// `FILE_FLAG_BACKUP_SEMANTICS` is set so directory reparse points (the
-/// common `mklink /d` and `mklink /j` shapes) can be opened with the same
-/// call. Read access is limited to `FILE_READ_ATTRIBUTES`; sharing is left
-/// permissive (`FILE_SHARE_READ | FILE_SHARE_WRITE`) so we never block a
-/// concurrent enumerator.
-///
-/// The path is first routed through [`fast_io::to_extended_path`] so absolute
-/// drive and UNC inputs gain the `\\?\` extended-length prefix. Without the
-/// prefix, `CreateFileW` rejects paths exceeding the 260-character `MAX_PATH`
-/// cap with `ERROR_PATH_NOT_FOUND`, which would silently break reparse-point
-/// classification on deeply nested trees.
-fn open_reparse_handle(path: &Path) -> io::Result<ReparseHandle> {
-    let wide: Vec<u16> = to_extended_path(path)
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    // SAFETY: `wide` is a null-terminated UTF-16 slice owned for the
-    // duration of the call. The combination of `FILE_FLAG_OPEN_REPARSE_POINT`
-    // and `FILE_FLAG_BACKUP_SEMANTICS` is the documented recipe for opening
-    // an arbitrary reparse-point entry without following it; no input or
-    // output buffers are passed besides the path.
-    let handle = unsafe {
-        CreateFileW(
-            windows::core::PCWSTR(wide.as_ptr()),
-            FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-            None,
-        )
-    };
-    let handle = handle.map_err(|_| io::Error::last_os_error())?;
-    Ok(ReparseHandle(handle))
+    classify_reparse_point(&fast_io::reparse_point::open(path)?)
 }
 
 /// Classify a reparse-point from an in-memory `REPARSE_DATA_BUFFER` byte
@@ -1076,66 +963,10 @@ mod integration_tests {
     //! runtime when the test environment lacks the privilege rather than
     //! failing the build.
 
-    use super::{FILE_READ_ATTRIBUTES, *};
+    use super::*;
+    use fast_io::reparse_point::{open as open_reparse, read_data as fetch_reparse_buffer};
     use std::fs;
-    use std::path::Path;
     use std::process::Command;
-
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_EXISTING,
-    };
-
-    struct OwnedHandle(HANDLE);
-
-    impl std::os::windows::io::AsRawHandle for OwnedHandle {
-        fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
-            self.0.0 as std::os::windows::io::RawHandle
-        }
-    }
-
-    impl Drop for OwnedHandle {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` was returned by `CreateFileW` above and has
-            // not been closed elsewhere. Ownership is unique because the
-            // handle lives only inside this guard.
-            unsafe {
-                let _ = windows::Win32::Foundation::CloseHandle(self.0);
-            }
-        }
-    }
-
-    fn open_reparse(path: &Path) -> io::Result<OwnedHandle> {
-        // Route through `to_extended_path` so the integration test exercises
-        // the same long-path-safe wire format as the production helper at
-        // `open_reparse_handle()`. Without the prefix, deeply nested fixtures
-        // would trip the 260-character `MAX_PATH` cap.
-        let wide: Vec<u16> = to_extended_path(path)
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-
-        // SAFETY: `wide` is a null-terminated UTF-16 path slice owned for
-        // the duration of the call. `FILE_FLAG_OPEN_REPARSE_POINT` ensures
-        // the reparse data is returned instead of followed;
-        // `FILE_FLAG_BACKUP_SEMANTICS` is required to open directories.
-        let handle = unsafe {
-            CreateFileW(
-                windows::core::PCWSTR(wide.as_ptr()),
-                FILE_READ_ATTRIBUTES,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                None,
-                OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-                None,
-            )
-        };
-
-        let handle = handle.map_err(|_| io::Error::last_os_error())?;
-        Ok(OwnedHandle(handle))
-    }
 
     #[test]
     fn junction_is_classified_as_junction() {
@@ -1219,35 +1050,5 @@ mod integration_tests {
             found,
             "junction target not preserved (substitute={substitute:?}, print={print:?}, target={target_str:?})"
         );
-    }
-
-    /// Fetch the raw `REPARSE_DATA_BUFFER` bytes for an open reparse-point
-    /// handle so the parser can be exercised in isolation from the
-    /// classifier wrapper.
-    fn fetch_reparse_buffer(handle: &OwnedHandle) -> io::Result<Vec<u8>> {
-        let mut buffer = vec![0u8; MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
-        let mut bytes_returned: u32 = 0;
-        let raw = handle.as_raw_handle();
-        let h = HANDLE(raw.cast());
-
-        // SAFETY: `h` is a valid Win32 file handle borrowed for the call;
-        // `buffer` is heap-owned at the documented maximum payload size;
-        // `bytes_returned` is a valid stack pointer; no input buffer is
-        // required for `FSCTL_GET_REPARSE_POINT`.
-        let result = unsafe {
-            DeviceIoControl(
-                h,
-                FSCTL_GET_REPARSE_POINT,
-                None,
-                0,
-                Some(buffer.as_mut_ptr().cast()),
-                buffer.len() as u32,
-                Some(&mut bytes_returned),
-                None,
-            )
-        };
-        result.map_err(|_| io::Error::last_os_error())?;
-        buffer.truncate(bytes_returned as usize);
-        Ok(buffer)
     }
 }
