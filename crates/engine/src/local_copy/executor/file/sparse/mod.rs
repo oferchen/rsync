@@ -156,7 +156,3 @@ impl SparseRegion {
 ///
 /// Matches upstream rsync's `SPARSE_WRITE_SIZE` (1024) in `rsync.h`.
 const SPARSE_WRITE_SIZE: usize = 1024;
-
-/// Buffer size for writing zeros when fallocate is not supported.
-/// Matches upstream rsync's do_punch_hole fallback buffer size.
-const ZERO_WRITE_BUFFER_SIZE: usize = 4096;

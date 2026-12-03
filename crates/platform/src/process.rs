@@ -33,6 +33,21 @@ pub fn set_child_umask(cmd: &mut Command, mask: u32) {
     }
 }
 
+/// Returns the process's file-creation mask without changing it.
+///
+/// POSIX has no read-only query, so this sets an empty mask and restores the
+/// previous one at once; a file another thread creates in that window gets
+/// no umask applied.
+#[cfg(unix)]
+#[allow(clippy::useless_conversion)] // REASON: mode_t is u32 on Linux but u16 on macOS
+pub fn current_umask() -> u32 {
+    use nix::sys::stat::{Mode, umask};
+
+    let previous = umask(Mode::empty());
+    umask(previous);
+    u32::from(previous.bits())
+}
+
 /// Opens a pidfd for process `pid`: it becomes readable once that process
 /// has exited, so its end can be awaited with `poll(2)` instead of a sleep.
 ///
@@ -54,6 +69,23 @@ pub fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The mask read must be the one children inherit, and reading it must
+    /// leave it in place: a read that forgot to restore would leave every
+    /// later file world-writable.
+    #[cfg(unix)]
+    #[test]
+    fn current_umask_reads_the_mask_and_leaves_it_in_place() {
+        let mask = current_umask();
+        let output = Command::new("sh")
+            .args(["-c", "umask"])
+            .output()
+            .expect("run sh");
+        let reported = String::from_utf8(output.stdout).expect("utf-8");
+        let reported = u32::from_str_radix(reported.trim(), 8).expect("octal umask");
+        assert_eq!(reported, mask);
+        assert_eq!(current_umask(), mask);
+    }
 
     /// The child must create files under the requested mask, not the
     /// parent's: a test fixture that asks for umask 077 and gets 022 would

@@ -11,11 +11,7 @@ use std::io;
 use std::path::Path;
 
 #[cfg(unix)]
-use rustix::{
-    fd::AsFd,
-    fs::{FallocateFlags, fallocate},
-    io::Errno,
-};
+use fast_io::errno::{EINVAL, ENOSYS, EOPNOTSUPP};
 
 use crate::local_copy::LocalCopyError;
 
@@ -131,7 +127,6 @@ fn preallocate_destination_file(
         };
 
         let reservation = available(reservation);
-        let fd = file.as_fd();
         // upstream: syscall.c:2794 DO_FALLOC_OPTIONS = FALLOC_FL_KEEP_SIZE, but
         // syscall.c:2736 selects it only when no holes will be punched. KEEP_SIZE
         // leaves the file's apparent size (st_size) untouched - it grows only as
@@ -140,15 +135,8 @@ fn preallocate_destination_file(
         // it reserves then sit BEYOND EOF, where do_punch_hole() cannot reach
         // them. Under --sparse we therefore reserve at full size instead so the
         // sparse writer can punch the zero runs back out.
-        #[cfg(target_os = "linux")]
-        let flags = match reservation {
-            Reservation::KeepSize => FallocateFlags::KEEP_SIZE,
-            Reservation::FullSize => FallocateFlags::empty(),
-        };
-        // Non-Linux lacks KEEP_SIZE; `available()` already forced FullSize.
-        #[cfg(not(target_os = "linux"))]
-        let flags = FallocateFlags::empty();
-        match fallocate(fd, flags, 0, length) {
+        let keep_size = reservation == Reservation::KeepSize;
+        match fast_io::preallocate::reserve(file, keep_size, length) {
             Ok(()) => Ok(match reservation {
                 // upstream: syscall.c:2832-2839 - with KEEP_SIZE the blocks for
                 // [0, length) are reserved even though the file size stays put,
@@ -165,16 +153,16 @@ fn preallocate_destination_file(
             // KEEP_SIZE unavailable at runtime: fall back to a size-extending
             // reservation (equivalent to upstream's opts == 0 path) and report the
             // resulting allocation so the sparse writer punches within it.
-            Err(Errno::OPNOTSUPP | Errno::NOSYS | Errno::INVAL) => {
+            Err(error) if matches!(error.raw_os_error(), Some(EOPNOTSUPP | ENOSYS | EINVAL)) => {
                 file.set_len(length).map_err(|error| {
                     LocalCopyError::io("preallocate destination file", path, error)
                 })?;
                 Ok(allocated_bytes(file).unwrap_or(length))
             }
-            Err(errno) => Err(LocalCopyError::io(
+            Err(error) => Err(LocalCopyError::io(
                 "preallocate destination file",
                 path.to_path_buf(),
-                io::Error::from_raw_os_error(errno.raw_os_error()),
+                error,
             )),
         }
     }
