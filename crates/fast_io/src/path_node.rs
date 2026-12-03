@@ -2,8 +2,9 @@
 //! working directory with no confinement.
 //!
 //! These are the plain `mkfifo(3)` / `mknod(2)` forms for callers that hold a
-//! path and no directory descriptor: the macOS arms of the metadata crate's
-//! special-file creation (Apple has no usable `mknodat`) and test fixtures.
+//! path and no directory descriptor: the metadata crate's path-based
+//! special-file creation, which mirrors upstream `do_mknod()` (`mknod` first,
+//! then `mkfifo` for a FIFO), and test fixtures.
 //! Every path component is resolved by the kernel, symlinks included, so a
 //! receiver writing beneath an untrusted destination must use the confined
 //! forms instead: [`crate::dir_sandbox::at_syscalls::mknodat`],
