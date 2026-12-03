@@ -18,10 +18,10 @@ use seccompiler::{
     BpfProgram, SeccompAction, SeccompFilter, SeccompRule, TargetArch, apply_filter,
 };
 use std::collections::BTreeMap;
-use std::io;
-use std::os::unix::process::ExitStatusExt;
+use std::io::{self, Read, Write};
 
 use daemon::seccomp_test_support::{SeccompOutcome, apply_worker_seccomp_filter};
+use platform::session_fork::{ChildEnd, ForkSide, exit_child, fork_session, wait_for_child};
 
 /// Architecture detected at build time.
 fn target_arch() -> Option<TargetArch> {
@@ -38,7 +38,7 @@ fn target_arch() -> Option<TargetArch> {
 ///
 /// Distinct from the production allowlist on purpose: the install test
 /// only needs the syscalls between `apply_filter` and the next test step
-/// (the allowed syscall, or the negative-path `ptrace`). The production
+/// (the allowed syscall, or the negative-path `getuid`). The production
 /// allowlist's completeness is exercised by the daemon-driven transfer
 /// integration test, not here.
 fn minimal_allowlist() -> Vec<i64> {
@@ -83,37 +83,20 @@ fn install_filter(allowlist: &[i64]) -> io::Result<()> {
     apply_filter(&prog).map_err(|e| io::Error::other(e.to_string()))
 }
 
-/// Fork a child, run `child` in it, and return the wait4 status.
+/// Fork a child, run `child` in it, and return how the child ended.
 ///
-/// `child` returns the desired exit code; the helper invokes
-/// `_exit(code)` so no destructors fire after the filter installs.
-fn fork_run(child: impl FnOnce() -> i32) -> libc::c_int {
-    // SAFETY: single-threaded fork in a test harness. The child closure
-    // is responsible for not touching APIs that allocate or take locks
-    // after `apply_filter` installs.
-    #[allow(unsafe_code)]
-    let pid = unsafe { libc::fork() };
-    assert!(pid >= 0, "fork failed: {}", io::Error::last_os_error());
-    if pid == 0 {
-        let code = child();
-        // SAFETY: _exit is async-signal-safe and skips at-exit handlers,
-        // which is what we want once seccomp is engaged.
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::_exit(code)
-        };
+/// `child` returns the desired exit code; the child leaves through
+/// `exit_child` (`_exit`) so no destructors fire after the filter installs.
+fn fork_run(child: impl FnOnce() -> i32) -> ChildEnd {
+    match fork_session().expect("fork failed") {
+        ForkSide::Child => exit_child(child()),
+        ForkSide::Parent { child_pid } => wait_for_child(child_pid).expect("waitpid failed"),
     }
-    let mut status: libc::c_int = 0;
-    // SAFETY: waitpid on a pid we just forked.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::waitpid(pid, &mut status, 0) };
-    assert!(rc >= 0, "waitpid failed: {}", io::Error::last_os_error());
-    status
 }
 
 #[test]
 fn allowed_syscall_succeeds_under_filter() {
-    let raw = fork_run(|| {
+    let end = fork_run(|| {
         if install_filter(&minimal_allowlist()).is_err() {
             // Filter install failed; surface a distinct exit code so the
             // parent can diagnose. Seccomp install can fail on locked-
@@ -122,17 +105,15 @@ fn allowed_syscall_succeeds_under_filter() {
             return 77;
         }
         // getpid is in the allowlist - must succeed without trapping.
-        // SAFETY: getpid is async-signal-safe and cannot fail.
-        #[allow(unsafe_code)]
-        let pid = unsafe { libc::getpid() };
-        if pid <= 0 { 1 } else { 0 }
+        if std::process::id() == 0 { 1 } else { 0 }
     });
 
-    let status = std::process::ExitStatus::from_raw(raw);
-    if let Some(sig) = status.signal() {
-        panic!("child killed by signal {sig} while running allow-listed syscall");
-    }
-    let code = status.code().expect("child must exit");
+    let code = match end {
+        ChildEnd::Signalled(sig) => {
+            panic!("child killed by signal {sig} while running allow-listed syscall")
+        }
+        ChildEnd::Exited(code) => code,
+    };
     if code == 77 {
         eprintln!("seccomp filter install rejected by kernel; skipping");
         return;
@@ -145,26 +126,25 @@ fn allowed_syscall_succeeds_under_filter() {
 
 #[test]
 fn blocked_syscall_traps_with_sigsys() {
-    let raw = fork_run(|| {
+    let end = fork_run(|| {
         if install_filter(&minimal_allowlist()).is_err() {
             return 77;
         }
-        // ptrace is intentionally absent from the minimal allowlist.
+        // getuid is intentionally absent from the minimal allowlist.
         // KillProcess delivers SIGSYS and tears the process down before
-        // this libc call returns; if we reach the next line the filter
-        // failed to enforce.
-        // SAFETY: ptrace call is expected to be intercepted by seccomp.
-        #[allow(unsafe_code)]
-        let _ = unsafe { libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) };
+        // the call returns; if we reach the next line the filter failed
+        // to enforce.
+        let _ = platform::privilege::real_uid();
         99
     });
 
-    let status = std::process::ExitStatus::from_raw(raw);
-    if let Some(sig) = status.signal() {
-        assert_eq!(sig, libc::SIGSYS, "expected SIGSYS, got signal {sig}");
-        return;
-    }
-    let code = status.code().expect("child must exit or be killed");
+    let code = match end {
+        ChildEnd::Signalled(sig) => {
+            assert_eq!(sig, libc::SIGSYS, "expected SIGSYS, got signal {sig}");
+            return;
+        }
+        ChildEnd::Exited(code) => code,
+    };
     if code == 77 {
         eprintln!("seccomp filter install rejected by kernel; skipping");
         return;
@@ -198,7 +178,7 @@ fn the_ownership_walk_resolves_under_the_worker_filter() {
     );
 
     let child_path = probe.clone();
-    let raw = fork_run(move || {
+    let end = fork_run(move || {
         match apply_worker_seccomp_filter() {
             SeccompOutcome::Installed => {}
             // Kernel refused the filter, or this build cannot install one:
@@ -212,11 +192,12 @@ fn the_ownership_walk_resolves_under_the_worker_filter() {
     });
 
     let _ = std::fs::remove_file(&probe);
-    let status = std::process::ExitStatus::from_raw(raw);
-    if let Some(sig) = status.signal() {
-        panic!("child killed by signal {sig} while walking under the worker filter");
-    }
-    let code = status.code().expect("child must exit");
+    let code = match end {
+        ChildEnd::Signalled(sig) => {
+            panic!("child killed by signal {sig} while walking under the worker filter")
+        }
+        ChildEnd::Exited(code) => code,
+    };
     if code == 77 {
         eprintln!("seccomp filter install rejected by kernel; skipping");
         return;
@@ -247,7 +228,7 @@ fn a_special_file_is_creatable_under_the_worker_filter() {
     let _ = std::fs::remove_file(&node);
 
     let child_path = node.clone();
-    let raw = fork_run(move || {
+    let end = fork_run(move || {
         match apply_worker_seccomp_filter() {
             SeccompOutcome::Installed => {}
             // Kernel refused the filter, or this build cannot install one:
@@ -262,11 +243,12 @@ fn a_special_file_is_creatable_under_the_worker_filter() {
 
     let created = node.exists();
     let _ = std::fs::remove_file(&node);
-    let status = std::process::ExitStatus::from_raw(raw);
-    if let Some(sig) = status.signal() {
-        panic!("child killed by signal {sig} while creating a fifo under the worker filter");
-    }
-    let code = status.code().expect("child must exit");
+    let code = match end {
+        ChildEnd::Signalled(sig) => {
+            panic!("child killed by signal {sig} while creating a fifo under the worker filter")
+        }
+        ChildEnd::Exited(code) => code,
+    };
     if code == 77 {
         eprintln!("seccomp filter install rejected by kernel; skipping");
         return;
@@ -325,12 +307,9 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
         "the probe root must be absolute so the ownership walk starts at `/`",
     );
 
-    let mut fds: [libc::c_int; 2] = [-1, -1];
-    // SAFETY: `pipe` fills two ints; the array outlives the call.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    assert!(rc == 0, "pipe failed: {}", io::Error::last_os_error());
-    let (read_fd, write_fd) = (fds[0], fds[1]);
+    // The child reports through the write end; the parent's copy closes when
+    // `fork_run` drops the closure, so the read below sees EOF.
+    let (mut reader, writer) = io::pipe().expect("pipe failed");
 
     let staged = staging.join("payload");
     let child_paths = (
@@ -339,7 +318,7 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
         destination.clone(),
         backup_dir.join("payload"),
     );
-    let raw = fork_run(move || {
+    let end = fork_run(move || {
         let (staging, staged, destination, backup) = child_paths;
         match apply_worker_seccomp_filter() {
             SeccompOutcome::Installed => {}
@@ -352,12 +331,7 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
         // says only "something was refused".
         let report = |step: i32, err: &io::Error| -> i32 {
             let line = format!("step {step} errno {:?}\n", err.raw_os_error());
-            // SAFETY: `write` on an inherited pipe fd with a borrowed buffer
-            // whose length is passed explicitly; async-signal-safe.
-            #[allow(unsafe_code)]
-            unsafe {
-                libc::write(write_fd, line.as_ptr().cast(), line.len())
-            };
+            let _ = (&writer).write_all(line.as_bytes());
             step
         };
 
@@ -401,27 +375,16 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
         0
     });
 
-    // SAFETY: closing the parent's write end so the read below sees EOF.
-    #[allow(unsafe_code)]
-    unsafe {
-        libc::close(write_fd)
-    };
     let mut detail = String::new();
-    {
-        use std::io::Read;
-        use std::os::fd::FromRawFd;
-        // SAFETY: `read_fd` is owned by this scope and not used elsewhere.
-        #[allow(unsafe_code)]
-        let mut reader = unsafe { std::fs::File::from_raw_fd(read_fd) };
-        let _ = reader.read_to_string(&mut detail);
-    }
+    let _ = reader.read_to_string(&mut detail);
     let _ = std::fs::remove_dir_all(&root);
 
-    let status = std::process::ExitStatus::from_raw(raw);
-    if let Some(sig) = status.signal() {
-        panic!("child killed by signal {sig} during the --delay-updates staging sequence");
-    }
-    let code = status.code().expect("child must exit");
+    let code = match end {
+        ChildEnd::Signalled(sig) => {
+            panic!("child killed by signal {sig} during the --delay-updates staging sequence")
+        }
+        ChildEnd::Exited(code) => code,
+    };
     if code == 77 {
         eprintln!("seccomp filter install rejected by kernel; skipping");
         return;
@@ -444,19 +407,8 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
 /// to besides its effective gid, and one it provably does not belong to.
 /// `None` when the process has no supplementary group to probe with.
 fn membership_probe_gids() -> Option<(u32, u32)> {
-    // SAFETY: `getegid` has no arguments and cannot fail.
-    #[allow(unsafe_code)]
-    let egid = unsafe { libc::getegid() };
-    let mut groups = vec![0 as libc::gid_t; 256];
-    // SAFETY: `groups` holds 256 entries, matching the size passed.
-    #[allow(unsafe_code)]
-    let count = unsafe { libc::getgroups(groups.len() as libc::c_int, groups.as_mut_ptr()) };
-    assert!(
-        count >= 0,
-        "getgroups failed: {}",
-        io::Error::last_os_error()
-    );
-    groups.truncate(count as usize);
+    let egid = platform::privilege::effective_gid();
+    let groups = platform::user_db::supplementary_groups().expect("getgroups failed");
     let member = groups.iter().copied().find(|gid| *gid != egid)?;
     let outsider = (1u32..=4096)
         .map(|delta| egid.wrapping_add(delta))
@@ -469,19 +421,12 @@ fn membership_probe_gids() -> Option<(u32, u32)> {
 /// gate rather than root's unconditional bypass. Returns the
 /// `(member, outsider)` pair for that identity.
 fn drop_root_to_probe_identity() -> io::Result<(u32, u32)> {
-    const MEMBER: libc::gid_t = 4242;
-    const PRIMARY: libc::gid_t = 4343;
-    const OUTSIDER: libc::gid_t = 4444;
-    const UID: libc::uid_t = 65534;
-    // SAFETY: setgroups reads one gid from a live array; setgid/setuid take
-    // plain ids. Order is groups, gid, uid so the uid drop comes last.
-    #[allow(unsafe_code)]
-    let failed = unsafe {
-        libc::setgroups(1, &MEMBER) != 0 || libc::setgid(PRIMARY) != 0 || libc::setuid(UID) != 0
-    };
-    if failed {
-        return Err(io::Error::last_os_error());
-    }
+    const MEMBER: u32 = 4242;
+    const PRIMARY: u32 = 4343;
+    const OUTSIDER: u32 = 4444;
+    const UID: u32 = 65534;
+    // The daemon's own drop: gid, then the group set, then uid last.
+    platform::privilege::drop_privileges(Some(UID), &[PRIMARY, MEMBER])?;
     metadata::identity::set_process_identity(UID, PRIMARY);
     Ok((MEMBER, OUTSIDER))
 }
@@ -505,10 +450,8 @@ fn drop_root_to_probe_identity() -> io::Result<(u32, u32)> {
 /// answered "settable" for every gid would satisfy the member check alone.
 #[test]
 fn supplementary_group_membership_is_visible_under_the_worker_filter() {
-    let raw = fork_run(|| {
-        // SAFETY: `geteuid` has no arguments and cannot fail.
-        #[allow(unsafe_code)]
-        let is_root = unsafe { libc::geteuid() } == 0;
+    let end = fork_run(|| {
+        let is_root = platform::privilege::is_effective_root();
         let probe = if is_root {
             match drop_root_to_probe_identity() {
                 Ok(pair) => pair,
@@ -535,11 +478,12 @@ fn supplementary_group_membership_is_visible_under_the_worker_filter() {
         }
         0
     });
-    let status = std::process::ExitStatus::from_raw(raw);
-    if let Some(sig) = status.signal() {
-        panic!("child killed by signal {sig} while probing group membership");
-    }
-    let code = status.code().expect("child must exit");
+    let code = match end {
+        ChildEnd::Signalled(sig) => {
+            panic!("child killed by signal {sig} while probing group membership")
+        }
+        ChildEnd::Exited(code) => code,
+    };
     match code {
         77 => {
             eprintln!("seccomp filter install rejected by kernel; skipping");
