@@ -265,15 +265,7 @@ fn apply_placeholder_mode(_open_options: &mut fs::OpenOptions) {
     // a regular file with platform-default permissions.
 }
 
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    ))
-))]
+#[cfg(unix)]
 fn create_fifo_inner(destination: &Path, metadata: &fs::Metadata) -> Result<(), MetadataError> {
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
@@ -285,36 +277,81 @@ fn create_fifo_inner(destination: &Path, metadata: &fs::Metadata) -> Result<(), 
     )
 }
 
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    ))
-))]
+#[cfg(unix)]
 fn create_fifo_parts_inner(
     destination: &Path,
     mode_bits: u32,
     is_socket: bool,
 ) -> Result<(), MetadataError> {
+    // `fast_io::mknod` wraps the libc `mknod` symbol, so an LD_PRELOAD
+    // interposer such as fakeroot can fake CAP_MKNOD; see `mknod_device_raw`.
+    create_special_node(destination, mode_bits, is_socket, |path, mode| {
+        fast_io::mknod(path, mode, 0)
+    })
+}
+
+/// Creates a FIFO or socket node the way upstream `do_mknod()` does:
+/// `mknod(2)` first, which makes every node type on Linux, and only when that
+/// fails the type-specific primitive - `mkfifo(3)` for a FIFO, a socket
+/// `bind(2)` for a socket. What `mknod` can create depends on the filesystem,
+/// so the fallback is chosen per call, never per build.
+///
+/// The fallback's result is the result: `mknod`'s errno is dropped, as
+/// upstream returns `mkfifo()` or the bind outcome directly. `mknod` is the
+/// first attempt, passed in so tests can make it fail.
+// upstream: syscall.c:1393-1431 do_mknod()
+#[cfg(unix)]
+fn create_special_node(
+    destination: &Path,
+    mode_bits: u32,
+    is_socket: bool,
+    mknod: impl FnOnce(&Path, u32) -> io::Result<()>,
+) -> Result<(), MetadataError> {
     use fast_io::path_node::{S_IFIFO, S_IFSOCK};
 
     let (kind, context) = if is_socket {
-        // upstream: syscall.c:1379 do_mknod() tries mknod(2) first for every
-        // node type, which on Linux creates the socket node directly.
         (S_IFSOCK, "create socket")
     } else {
         (S_IFIFO, "create fifo")
     };
-
     let mode_bits = permissions_mode(context, destination, mode_bits & 0o777)?;
 
-    // `fast_io::mknod` wraps the libc `mknod` symbol, so an LD_PRELOAD
-    // interposer such as fakeroot can fake CAP_MKNOD; see `mknod_device_raw`.
-    fast_io::mknod(destination, kind | u32::from(mode_bits), 0)
-        .map_err(|error| MetadataError::new(context, destination, error))
+    if mknod(destination, kind | u32::from(mode_bits)).is_ok() {
+        return Ok(());
+    }
+    let fallback = if is_socket {
+        bind_socket_node(destination, mode_bits)
+    } else {
+        fast_io::mkfifo(destination, mode_bits)
+    };
+    fallback.map_err(|error| MetadataError::new(context, destination, error))
+}
+
+/// Leaves a Unix-domain socket node at `destination` with `mode_bits`: binds
+/// a stream socket there, drops it, then applies the mode.
+///
+/// A path that does not fit `sun_path` is refused with `ENAMETOOLONG` before
+/// anything is unlinked, as upstream's `strlcpy` length check runs first; a
+/// stale entry is unlinked (`ENOENT` tolerated) only after that check.
+// upstream: syscall.c:1407-1430 do_mknod() - the S_ISSOCK fallback
+#[cfg(unix)]
+fn bind_socket_node(destination: &Path, mode_bits: u16) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    if destination.as_os_str().len() >= fast_io::path_node::SOCKET_PATH_CAPACITY {
+        return Err(io::Error::from_raw_os_error(fast_io::errno::ENAMETOOLONG));
+    }
+    if let Err(error) = fs::remove_file(destination)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        return Err(error);
+    }
+    drop(UnixListener::bind(destination)?);
+    fs::set_permissions(
+        destination,
+        fs::Permissions::from_mode(u32::from(mode_bits)),
+    )
 }
 
 #[cfg(unix)]
@@ -437,131 +474,6 @@ pub fn device_mknod_mode(mode_bits: u32, is_block: bool) -> u32 {
     type_bits | (mode_bits & 0o7777)
 }
 
-#[cfg(all(
-    unix,
-    any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    )
-))]
-fn create_fifo_inner(destination: &Path, metadata: &fs::Metadata) -> Result<(), MetadataError> {
-    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-
-    let is_socket = metadata.file_type().is_socket();
-    create_fifo_parts_inner(
-        destination,
-        metadata.permissions().mode() & 0o777,
-        is_socket,
-    )
-}
-
-#[cfg(all(
-    unix,
-    any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    )
-))]
-fn create_fifo_parts_inner(
-    destination: &Path,
-    mode_bits: u32,
-    is_socket: bool,
-) -> Result<(), MetadataError> {
-    let context = if is_socket {
-        "create socket"
-    } else {
-        "create fifo"
-    };
-
-    let mode_bits = permissions_mode(context, destination, mode_bits & 0o777)?;
-
-    if is_socket {
-        create_socket_via_bind(context, destination, mode_bits)
-    } else {
-        fast_io::mkfifo(destination, mode_bits)
-            .map_err(|error| MetadataError::new(context, destination, error))
-    }
-}
-
-/// Materialises a Unix-domain socket node by binding to `destination`.
-///
-/// macOS and the BSDs do not define `MKNOD_CREATES_SOCKETS`, so `mknod(2)`
-/// with `S_IFSOCK` fails there (typically `EOPNOTSUPP`). Upstream rsync
-/// creates the socket node the same way this helper does: open an
-/// `AF_UNIX`/`SOCK_STREAM` socket, unlink any stale entry, `bind(2)` it to the
-/// path, close it, then `chmod(2)` to apply the requested permission bits.
-///
-/// The bind path is bounded by `sizeof(sun_path)` (104 bytes on Apple); an
-/// over-long path surfaces as an `ENAMETOOLONG` error rather than silently
-/// truncating, matching upstream's `strlcpy` length check.
-// upstream: syscall.c:1407-1430 do_mknod() - socket()+bind() fallback when mknod() fails
-#[cfg(all(
-    unix,
-    any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    )
-))]
-fn create_socket_via_bind(
-    context: &'static str,
-    destination: &Path,
-    mode_bits: u16,
-) -> Result<(), MetadataError> {
-    use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::net::UnixListener;
-
-    // upstream: unlink(pathname) tolerating ENOENT before bind().
-    if let Err(error) = fs::remove_file(destination)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        return Err(MetadataError::new(context, destination, error));
-    }
-
-    // `UnixListener::bind` performs socket(PF_UNIX, SOCK_STREAM, 0) + bind(2),
-    // leaving a socket node on the filesystem once the listener is dropped.
-    let listener = UnixListener::bind(destination)
-        .map_err(|error| socket_bind_error(context, destination, error))?;
-    drop(listener);
-
-    // upstream applies the requested mode via do_chmod() after bind().
-    fs::set_permissions(
-        destination,
-        fs::Permissions::from_mode(u32::from(mode_bits)),
-    )
-    .map_err(|error| MetadataError::new(context, destination, error))
-}
-
-/// Maps a `bind(2)` failure to a `MetadataError`, translating the
-/// path-length error the OS reports (`EINVAL` on Apple when `sun_path`
-/// overflows) into the `ENAMETOOLONG` upstream surfaces for the same case.
-#[cfg(all(
-    unix,
-    any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    )
-))]
-fn socket_bind_error(context: &'static str, destination: &Path, error: io::Error) -> MetadataError {
-    let sun_path_cap = fast_io::path_node::SOCKET_PATH_CAPACITY;
-    // Account for the trailing NUL byte, matching upstream's `>= sizeof` guard.
-    if destination.as_os_str().len() >= sun_path_cap {
-        return MetadataError::new(
-            context,
-            destination,
-            io::Error::from_raw_os_error(fast_io::errno::ENAMETOOLONG),
-        );
-    }
-    MetadataError::new(context, destination, error)
-}
-
 /// Emits the WIND-2 skip-with-warn diagnostic for a special-file entry
 /// the receiver cannot materialise on this target and returns `Ok(())` so
 /// the surrounding transfer continues with the next entry.
@@ -661,15 +573,7 @@ mod tests {
     #[cfg(unix)]
     use std::path::Path;
 
-    #[cfg(all(
-        unix,
-        not(any(
-            target_os = "ios",
-            target_os = "macos",
-            target_os = "tvos",
-            target_os = "watchos"
-        ))
-    ))]
+    #[cfg(unix)]
     #[test]
     fn create_fifo_applies_metadata_permissions() {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -750,20 +654,11 @@ mod tests {
         );
     }
 
-    // On Apple targets, `mknod(2)` with `S_IFSOCK` is unsupported, so a
-    // socket destination must be materialised via socket()+bind()+chmod,
-    // mirroring upstream's socket()+bind() fallback (syscall.c:1407-1430).
-    // The result must be a real socket node carrying the requested mode, and
-    // a stale entry at the destination must be replaced rather than error.
-    #[cfg(all(
-        unix,
-        any(
-            target_os = "ios",
-            target_os = "macos",
-            target_os = "tvos",
-            target_os = "watchos"
-        )
-    ))]
+    // A stale entry at the destination makes `mknod(2)` fail with EEXIST on
+    // every platform, so the socket comes from upstream's bind fallback
+    // (syscall.c:1407-1430): the entry is replaced, not reported, and the
+    // node carries the requested mode.
+    #[cfg(unix)]
     #[test]
     fn create_socket_binds_node_with_permissions() {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -800,6 +695,104 @@ mod tests {
         );
 
         drop(source_listener);
+    }
+
+    /// A `mknod(2)` that refuses the node, as a filesystem without FIFO or
+    /// socket support does.
+    #[cfg(unix)]
+    fn refusing_mknod(_: &Path, _: u32) -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(fast_io::errno::EPERM))
+    }
+
+    // upstream: syscall.c:1402-1404 do_mknod() - mkfifo() when mknod() fails
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_mknod_refuses_is_made_by_mkfifo() {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+        let temp = test_support::create_tempdir();
+        let path = temp.path().join("fifo");
+        create_special_node(&path, 0o640, false, refusing_mknod).expect("mkfifo fallback");
+
+        let meta = fs::symlink_metadata(&path).expect("fifo metadata");
+        assert!(meta.file_type().is_fifo());
+        assert_eq!(
+            meta.permissions().mode() & 0o007,
+            0,
+            "umask-limited, never wider"
+        );
+    }
+
+    // upstream: syscall.c:1407-1430 do_mknod() - socket()+bind()+do_chmod()
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_mknod_refuses_is_bound_with_the_requested_mode() {
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+        let temp = test_support::create_tempdir();
+        let path = temp.path().join("sock");
+        create_special_node(&path, 0o640, true, refusing_mknod).expect("bind fallback");
+
+        let meta = fs::symlink_metadata(&path).expect("socket metadata");
+        assert!(meta.file_type().is_socket());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+    }
+
+    // The fallback runs only when mknod fails: a successful mknod is final.
+    #[cfg(unix)]
+    #[test]
+    fn a_successful_mknod_is_not_followed_by_a_fallback() {
+        let temp = test_support::create_tempdir();
+        for is_socket in [false, true] {
+            let path = temp.path().join(if is_socket { "sock" } else { "fifo" });
+            let mut called = 0;
+            create_special_node(&path, 0o600, is_socket, |_, _| {
+                called += 1;
+                Ok(())
+            })
+            .expect("mknod succeeded");
+            assert_eq!(called, 1);
+            assert!(fs::symlink_metadata(&path).is_err(), "no fallback node");
+        }
+    }
+
+    // upstream returns the fallback's errno, not mknod's: mkfifo over an
+    // existing name reports EEXIST although mknod said EPERM.
+    #[cfg(unix)]
+    #[test]
+    fn the_fallback_error_is_reported_not_the_mknod_error() {
+        let temp = test_support::create_tempdir();
+        let path = temp.path().join("taken");
+        fs::write(&path, b"x").expect("occupy name");
+
+        let error = create_special_node(&path, 0o600, false, refusing_mknod)
+            .expect_err("mkfifo over an existing name fails");
+        assert_eq!(error.context(), "create fifo");
+        assert_eq!(
+            error.source_error().raw_os_error(),
+            Some(fast_io::errno::EEXIST)
+        );
+    }
+
+    // upstream: syscall.c:1410-1414 - the sun_path length check runs before
+    // unlink(), so an over-long name is refused and an existing file there
+    // is left in place.
+    #[cfg(unix)]
+    #[test]
+    fn an_over_long_socket_path_is_refused_before_anything_is_unlinked() {
+        let temp = test_support::create_tempdir();
+        let path = temp
+            .path()
+            .join("s".repeat(fast_io::path_node::SOCKET_PATH_CAPACITY));
+        fs::write(&path, b"keep").expect("existing file");
+
+        let error = create_special_node(&path, 0o600, true, refusing_mknod)
+            .expect_err("path does not fit sun_path");
+        assert_eq!(
+            error.source_error().raw_os_error(),
+            Some(fast_io::errno::ENAMETOOLONG)
+        );
+        assert_eq!(fs::read(&path).expect("file kept"), b"keep");
     }
 
     #[cfg(unix)]
@@ -1003,15 +996,7 @@ mod tests {
     /// When fake-super is disabled, `create_fifo_with_fake_super` falls
     /// through to the real mknod path (subject to the same platform
     /// availability as `create_fifo`).
-    #[cfg(all(
-        unix,
-        not(any(
-            target_os = "ios",
-            target_os = "macos",
-            target_os = "tvos",
-            target_os = "watchos"
-        ))
-    ))]
+    #[cfg(unix)]
     #[test]
     fn create_fifo_with_fake_super_disabled_creates_real_fifo() {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
