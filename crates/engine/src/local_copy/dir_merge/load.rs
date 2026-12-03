@@ -98,7 +98,7 @@ pub(crate) fn resolve_dir_merge_path(base: &Path, pattern: &Path) -> PathBuf {
 /// not a proxy for a decision made elsewhere.
 #[cfg(unix)]
 fn name_too_long(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(libc::ENAMETOOLONG)
+    error.raw_os_error() == Some(fast_io::errno::ENAMETOOLONG)
 }
 
 /// Windows reports the same condition as `ERROR_FILENAME_EXCED_RANGE`.

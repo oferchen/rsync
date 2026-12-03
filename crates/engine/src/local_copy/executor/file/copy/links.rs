@@ -430,7 +430,7 @@ pub(super) fn process_links(
                         #[cfg(unix)]
                         let can_recover = matches!(
                             link_error.raw_os_error(),
-                            Some(libc::EMLINK) | Some(libc::EXDEV)
+                            Some(fast_io::errno::EMLINK) | Some(fast_io::errno::EXDEV)
                         );
                         #[cfg(not(unix))]
                         let can_recover = false;
@@ -467,8 +467,10 @@ pub(super) fn process_links(
                 Err(error) => {
                     report_link_failure(context, destination, &existing_target, &error);
                     #[cfg(unix)]
-                    let can_recover =
-                        matches!(error.raw_os_error(), Some(libc::EMLINK) | Some(libc::EXDEV));
+                    let can_recover = matches!(
+                        error.raw_os_error(),
+                        Some(fast_io::errno::EMLINK) | Some(fast_io::errno::EXDEV)
+                    );
                     #[cfg(not(unix))]
                     let can_recover = false;
                     if can_recover {

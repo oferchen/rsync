@@ -598,7 +598,7 @@ impl<'a> CopyContext<'a> {
     ///   same fallback shape for platforms that lack the code.
     #[cfg(unix)]
     fn premature_eof_error() -> io::Error {
-        io::Error::from_raw_os_error(libc::ENODATA)
+        io::Error::from_raw_os_error(fast_io::errno::ENODATA)
     }
 
     /// Non-Unix counterpart of [`Self::premature_eof_error`]. `ENODATA` has no

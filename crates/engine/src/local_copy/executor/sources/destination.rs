@@ -251,7 +251,7 @@ fn is_confined_make_path(path: &Path, mkpath: bool) -> bool {
 fn is_symlink_refusal(path: &Path, mkpath: bool, error: &io::Error) -> bool {
     !fast_io::confinement::session_optout_allowed()
         && !is_confined_make_path(path, mkpath)
-        && error.raw_os_error() == Some(libc::ELOOP)
+        && error.raw_os_error() == Some(fast_io::errno::ELOOP)
 }
 
 #[cfg(not(unix))]

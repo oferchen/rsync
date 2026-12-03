@@ -47,10 +47,6 @@ checksums = { path = "../checksums" }
 [target.'cfg(windows)'.dependencies]
 checksums = { path = "../checksums", default-features = false }
 
-# libc is needed for O_NOATIME (Linux), clonefile (macOS), posix_fadvise, syncfs
-[target.'cfg(unix)'.dependencies]
-libc = { workspace = true }
-
 [features]
 # Parallel receive-side delta apply is unconditionally compiled (PFF-7).
 default = ["zstd", "lz4", "xattr", "lazy-metadata"]

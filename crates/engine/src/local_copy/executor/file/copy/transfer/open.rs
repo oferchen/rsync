@@ -45,7 +45,7 @@ use crate::local_copy::CopyContext;
 use std::os::unix::fs::OpenOptionsExt;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-use libc::{self, EACCES, EINVAL, ENOTSUP, EPERM, EROFS};
+use fast_io::errno::{EACCES, EINVAL, ENOTSUP, EPERM, EROFS};
 
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -197,7 +197,7 @@ fn open_source_handle(
 /// upstream: `syscall.c:do_open_nofollow`.
 #[cfg(unix)]
 fn open_source_nofollow_leaf(path: &Path, use_noatime: bool) -> io::Result<fs::File> {
-    let nofollow = libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let nofollow = fast_io::open_flags::O_NOFOLLOW | fast_io::open_flags::O_CLOEXEC;
     if use_noatime && let Some(extra) = noatime_flag() {
         let mut options = fs::OpenOptions::new();
         options.read(true).custom_flags(nofollow | extra);
@@ -223,7 +223,7 @@ fn open_plain(path: &Path, use_noatime: bool) -> io::Result<fs::File> {
 /// Returns `O_NOATIME` on Linux/Android, `None` where the flag is undefined.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const fn noatime_flag() -> Option<i32> {
-    Some(libc::O_NOATIME)
+    Some(fast_io::open_flags::O_NOATIME)
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
@@ -236,7 +236,13 @@ const fn noatime_flag() -> Option<i32> {
 fn noatime_retryable(error: &io::Error) -> bool {
     matches!(
         error.raw_os_error(),
-        Some(libc::EPERM | libc::EACCES | libc::EINVAL | libc::ENOTSUP | libc::EROFS)
+        Some(
+            fast_io::errno::EPERM
+                | fast_io::errno::EACCES
+                | fast_io::errno::EINVAL
+                | fast_io::errno::ENOTSUP
+                | fast_io::errno::EROFS
+        )
     )
 }
 
@@ -258,7 +264,9 @@ fn apply_macos_read_hint(file: &fs::File) {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn try_open_noatime(path: &Path) -> io::Result<Option<fs::File>> {
     let mut options = fs::OpenOptions::new();
-    options.read(true).custom_flags(libc::O_NOATIME);
+    options
+        .read(true)
+        .custom_flags(fast_io::open_flags::O_NOATIME);
     match options.open(path) {
         Ok(file) => Ok(Some(file)),
         Err(error) => match error.raw_os_error() {
@@ -417,7 +425,7 @@ mod tests {
         let error = context
             .open_source_content(&root.join("f"))
             .expect_err("a replaced anchor must be refused");
-        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+        assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
     }
     /// Once held, the anchor keeps naming the directory it was recorded as, so
     /// a later swap cannot redirect reads outside the tree.

@@ -706,7 +706,10 @@ pub(crate) fn open_dir_at(
     use std::os::fd::{AsFd, OwnedFd};
     use std::path::Component;
 
-    let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_RDONLY | libc::O_CLOEXEC;
+    let flags = fast_io::open_flags::O_DIRECTORY
+        | fast_io::open_flags::O_NOFOLLOW
+        | fast_io::open_flags::O_RDONLY
+        | fast_io::open_flags::O_CLOEXEC;
 
     let mut current: Option<OwnedFd> = None;
     let mut walked = false;
@@ -720,7 +723,7 @@ pub(crate) fn open_dir_at(
             }
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(io::Error::from_raw_os_error(libc::EINVAL));
+                return Err(io::Error::from_raw_os_error(fast_io::errno::EINVAL));
             }
         }
     }
