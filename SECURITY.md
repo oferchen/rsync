@@ -41,7 +41,7 @@ Every crate root except `fast_io`, the I/O owner below, sets `#![deny(unsafe_cod
 
 New unsafe code goes first to a safe wrapper crate (`nix`, `rustix`, `socket2`, `exacl`, `windows`), then to a safe API on `platform` or `fast_io`, and only then to a new `#[allow(unsafe_code)]` function whose SAFETY comment says why the first two could not express it.
 
-That is the target, not yet the whole tree. No crate outside the two owners declares an FFI crate such as `libc` or `nix` as a dependency (`tools/ci/unsafe_owner_deps.py` checks this), but `checksums` still holds production unsafe from before the split (SIMD intrinsics, with scalar fallbacks and parity tests), permitted until it migrates. `windows-gnu-eh` holds Windows GNU exception-handling shims, and the `oc-rsync` binary has one `#[unsafe(no_mangle)]` static that sets jemalloc's decay options. Other crates allow unsafe only in tests.
+That is the target, not yet the whole tree. No crate outside the two owners declares an FFI crate such as `libc` or `nix` as a dependency (`tools/ci/unsafe_owner_deps.py` checks this), but `checksums` still holds production unsafe from before the split (SIMD intrinsics, with scalar fallbacks and parity tests), permitted until it migrates. `windows-gnu-eh` holds Windows GNU exception-handling shims, and the `oc-rsync` binary has one `#[unsafe(no_mangle)]` static that sets jemalloc's decay options. `tools/ci/unsafe_owner_sites.py` fails on any new unsafe code outside the two owners and holds these remaining sites to committed counts that may only go down.
 
 ### Confinement and process isolation
 

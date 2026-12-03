@@ -58,6 +58,7 @@ Each of these runs in CI and blocks the PR:
 ```sh
 cargo run --locked -p xtask -- no-placeholders
 python3 tools/ci/unsafe_owner_deps.py gate
+python3 tools/ci/unsafe_owner_sites.py gate
 python3 tools/ci/dead_code_census.py gate
 bash tools/ci/surface_diff.sh --check
 cargo xtask citations
@@ -65,6 +66,8 @@ python3 tools/ci/citation_drift_audit.py --ratchet
 ```
 - `unsafe_owner_deps.py gate` fails on a new direct FFI dependency outside
   `fast_io` and `platform` (see [Unsafe code](#unsafe-code)).
+- `unsafe_owner_sites.py gate` fails on new `unsafe` code or a new
+  `#[allow(unsafe_code)]` outside the same two crates.
 - `dead_code_census.py gate` fails on a `pub fn` with no production caller and
   no test reference unless it is allowlisted with a reason and expiry.
 - `surface_diff.sh --check` diffs user-facing surfaces (options, daemon
@@ -142,7 +145,10 @@ and only then a new `#[allow(unsafe_code)]` function in an owner crate, with a
 `SAFETY:` comment naming what was tried. Never add `#[allow(unsafe_code)]` to
 a crate that denies it. `tools/ci/unsafe_owner_deps.py gate` enforces the
 dependency side; existing exceptions are listed with a reason and expiry in
-`tools/ci/unsafe_owner_deps_allowlist.tsv`.
+`tools/ci/unsafe_owner_deps_allowlist.tsv`. `tools/ci/unsafe_owner_sites.py gate`
+enforces the code side: scopes that still carry unsafe are listed with their
+exact counts in `tools/ci/unsafe_owner_sites_baseline.tsv`, and the counts may
+only go down.
 
 ---
 
