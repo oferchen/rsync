@@ -48,93 +48,16 @@ pub fn read_attribute(
     }
 }
 
-/// macOS variant of [`read_attribute`] that loops over `getxattr(2)` with a
-/// rising `position` argument.
-///
-/// The macOS kernel returns at most 64 MiB from a single `getxattr(2)` call
-/// for the resource fork attribute (`com.apple.ResourceFork`). Upstream rsync
-/// works around this by re-issuing the call with an increasing byte offset
-/// until the whole attribute has been read (`lib/sysxattrs.c:75-96`,
-/// `GETXATTR_FETCH_LIMIT = 64*1024*1024`). The `xattr` crate issues a single
-/// positionless call, so it silently truncates resource forks past 64 MiB;
-/// this helper restores full fidelity.
-///
-/// For ordinary xattrs (well under 64 MiB) the first call reads the whole
-/// value and the loop exits after one iteration, so behaviour is identical to
-/// the positionless path.
+/// macOS variant of [`read_attribute`]: reads past the kernel's 64 MiB
+/// single-call ceiling for resource forks with positioned `getxattr(2)` calls,
+/// as upstream's `sys_lgetxattr` does (`lib/sysxattrs.c:75-96`).
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 pub fn read_attribute(
     path: &Path,
     name: &[u8],
     follow_symlinks: bool,
 ) -> io::Result<Option<Vec<u8>>> {
-    use std::ffi::CString;
-
-    let options: libc::c_int = if follow_symlinks {
-        0
-    } else {
-        libc::XATTR_NOFOLLOW
-    };
-
-    let c_path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL byte"))?;
-    let c_name = CString::new(name)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "xattr name contains NUL byte"))?;
-
-    // Probe the full attribute size (a size==0 call returns the total length,
-    // uncapped by the 64 MiB fetch limit). ENOATTR means the attribute is
-    // absent, mirroring `xattr::get` returning `Ok(None)`.
-    let total = unsafe {
-        libc::getxattr(
-            c_path.as_ptr(),
-            c_name.as_ptr(),
-            std::ptr::null_mut(),
-            0,
-            0,
-            options,
-        )
-    };
-    if total < 0 {
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::ENOATTR) {
-            return Ok(None);
-        }
-        return Err(err);
-    }
-
-    let total = total as usize;
-    let mut buf = vec![0u8; total];
-    let mut offset: usize = 0;
-    // Read in chunks with a rising `position`. The kernel caps each resource
-    // fork read at 64 MiB, so multiple iterations are needed for large forks;
-    // ordinary attributes complete in the first iteration.
-    while offset < total {
-        let got = unsafe {
-            libc::getxattr(
-                c_path.as_ptr(),
-                c_name.as_ptr(),
-                buf[offset..].as_mut_ptr().cast::<libc::c_void>(),
-                total - offset,
-                offset as u32,
-                options,
-            )
-        };
-        if got < 0 {
-            let err = io::Error::last_os_error();
-            if err.raw_os_error() == Some(libc::ENOATTR) {
-                return Ok(None);
-            }
-            return Err(err);
-        }
-        if got == 0 {
-            // Attribute shrank since the size probe; stop at what we have.
-            break;
-        }
-        offset += got as usize;
-    }
-    buf.truncate(offset);
-    Ok(Some(buf))
+    fast_io::xattr_macos::read_full(path, name, follow_symlinks)
 }
 
 /// Writes a single xattr value, replacing any existing value.

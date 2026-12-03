@@ -227,6 +227,10 @@ pub mod zero_detect;
 #[cfg(target_os = "linux")]
 pub mod xattr;
 
+/// Positioned extended-attribute reads past the 64 MiB single-call limit (macOS).
+#[cfg(target_os = "macos")]
+pub mod xattr_macos;
+
 /// Shared exponentially-weighted moving average primitive, used by the
 /// throughput governor's per-stage telemetry.
 pub mod ewma;
