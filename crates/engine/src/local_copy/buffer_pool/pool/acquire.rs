@@ -252,10 +252,11 @@ impl<A: BufferAllocator> BufferPool<A> {
 
     /// Returns a buffer to the pool.
     ///
-    /// The buffer's logical length is restored to the pool's default size
-    /// without zeroing the contents. This is safe because every consumer
-    /// overwrites the buffer via [`Read::read`](std::io::Read::read) before
-    /// consuming data (see `transfer.rs` and `parallel_checksum.rs`).
+    /// The buffer's length is restored to the pool's default size. Guards
+    /// expose only `[u8]`, so a returned buffer keeps the length it was
+    /// allocated with: a pool-sized buffer needs no work, a larger adaptive
+    /// buffer is truncated, and only a shorter one has its new tail zeroed.
+    /// Stale contents are never handed to `Read::read` uninitialised.
     ///
     /// The return path tries the thread-local cache first (zero sync). If
     /// the slot is occupied, falls through to the lock-free central queue.
@@ -264,7 +265,6 @@ impl<A: BufferAllocator> BufferPool<A> {
     ///
     /// When a memory cap is configured, outstanding bytes are decremented
     /// and any threads blocked in `acquire` are notified.
-    #[allow(unsafe_code)]
     pub(in super::super) fn return_buffer(&self, mut buffer: Vec<u8>) {
         let returned_len = buffer.len();
         let capacity = self.soft_capacity.load(Ordering::Relaxed);
@@ -277,16 +277,11 @@ impl<A: BufferAllocator> BufferPool<A> {
         }
 
         if buffer.capacity() < self.buffer_size {
-            // Small adaptive buffer - replace with fresh allocation at pool size.
-            buffer = Vec::with_capacity(self.buffer_size);
+            // Small adaptive buffer - replace with a fresh pool-sized one.
+            buffer = vec![0u8; self.buffer_size];
+        } else {
+            buffer.resize(self.buffer_size, 0);
         }
-        // SAFETY: capacity >= self.buffer_size is guaranteed by the branch
-        // above (fresh allocation) or by the original allocation (same-size
-        // or larger adaptive buffer). The stale contents will be fully
-        // overwritten by the next Read::read() before being consumed.
-        // This avoids the expensive `resize(size, 0)` memset that was the
-        // #1 CPU hotspot (26% of runtime per flamegraph profiling).
-        unsafe { buffer.set_len(self.buffer_size) };
 
         // Fast path: try thread-local cache first (zero synchronization).
         if let Some(buffer) = thread_local_cache::try_store(buffer) {

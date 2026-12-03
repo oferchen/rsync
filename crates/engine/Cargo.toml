@@ -149,6 +149,7 @@ async = ["dep:tokio"]
 tracing = ["dep:tracing"]
 
 [dev-dependencies]
+platform = { path = "../platform" }
 tempfile = { workspace = true }
 test-support = { path = "../test-support" }
 bandwidth = { path = "../bandwidth", features = ["test-support"] }
@@ -163,7 +164,7 @@ xattr = { workspace = true }
 libc = { workspace = true }
 rustix = { workspace = true, features = ["fs", "param", "process"] }
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))'.dev-dependencies]
 exacl = { workspace = true }
 
 [[bench]]

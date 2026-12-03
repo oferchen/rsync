@@ -1496,13 +1496,8 @@ fn link_dest_refused_hard_link_creates_the_node_instead() {
                 let path = dir.join("node");
                 match kind {
                     Special::Fifo => {
-                        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-                            .expect("cstring");
-                        // SAFETY-free: mkfifo via libc is the only portable way
-                        // to create a FIFO; the call is wrapped by the crate's
-                        // existing libc usage policy for tests.
-                        let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o600) };
-                        assert_eq!(rc, 0, "mkfifo failed for {case}");
+                        fast_io::mkfifo(&path, 0o600u32)
+                            .unwrap_or_else(|e| panic!("mkfifo failed for {case}: {e}"));
                     }
                     Special::Socket => {
                         UnixListener::bind(&path).expect("bind socket");
@@ -1610,9 +1605,7 @@ fn link_dest_links_special_when_the_destination_accepts_it() {
 
     let make = |dir: &Path| {
         let path = dir.join("node");
-        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).expect("cstring");
-        let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o600) };
-        assert_eq!(rc, 0, "mkfifo failed");
+        fast_io::mkfifo(&path, 0o600u32).expect("mkfifo");
         path
     };
     let source_node = make(&source_dir);

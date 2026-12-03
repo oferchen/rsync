@@ -1,49 +1,11 @@
 // Integration tests for partial file transfer functionality.
 
+use platform::env::EnvGuard;
 use std::sync::Mutex;
 
 /// Serializes environment mutations so parallel test threads do not race on
 /// the same process-global variable.
 static ENV_MUTEX: Mutex<()> = Mutex::new(());
-
-/// Scoped helper that sets or removes an environment variable and restores the
-/// previous value when dropped.
-struct PartialEnvGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-#[allow(unsafe_code)]
-impl PartialEnvGuard {
-    fn set(key: &'static str, value: &str) -> Self {
-        let previous = std::env::var_os(key);
-        // SAFETY: tests using `PartialEnvGuard` run under nextest test-groups
-        // configured with `max-threads = 1`, serialising every environment
-        // mutation. `set_var` is unsafe in Rust 2024 only for cross-thread races.
-        unsafe {
-            std::env::set_var(key, value);
-        }
-        Self { key, previous }
-    }
-}
-
-#[allow(unsafe_code)]
-impl Drop for PartialEnvGuard {
-    fn drop(&mut self) {
-        // SAFETY: `Drop` runs while the test that constructed the guard still
-        // holds its slot in the serialised nextest test-group, so no other
-        // thread can race the restoration call.
-        if let Some(value) = self.previous.take() {
-            unsafe {
-                std::env::set_var(self.key, value);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var(self.key);
-            }
-        }
-    }
-}
 
 #[test]
 fn partial_mode_delete_does_not_preserve_temp_files() {
@@ -70,7 +32,7 @@ fn partial_mode_partial_dir_preserves_in_separate_directory() {
 #[test]
 fn partial_mode_respects_rsync_partial_dir_env() {
     let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
-    let _guard = PartialEnvGuard::set("RSYNC_PARTIAL_DIR", "/tmp/test-partial");
+    let _guard = EnvGuard::set("RSYNC_PARTIAL_DIR", "/tmp/test-partial");
     let mode = PartialMode::from_options(true, None);
 
     assert!(matches!(mode, PartialMode::PartialDir(_)));
@@ -83,7 +45,7 @@ fn partial_mode_respects_rsync_partial_dir_env() {
 #[test]
 fn partial_mode_explicit_dir_overrides_env_var() {
     let _lock = ENV_MUTEX.lock().expect("env mutex poisoned");
-    let _guard = PartialEnvGuard::set("RSYNC_PARTIAL_DIR", "/tmp/env-partial");
+    let _guard = EnvGuard::set("RSYNC_PARTIAL_DIR", "/tmp/env-partial");
     let mode = PartialMode::from_options(true, Some("/tmp/explicit-partial".into()));
 
     assert_eq!(

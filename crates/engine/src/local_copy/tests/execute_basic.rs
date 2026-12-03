@@ -241,7 +241,7 @@ fn execute_copies_file_with_acls() {
     let destination = temp.path().join("dest.txt");
     fs::write(&source, b"acl").expect("write source");
     let acl_text = "user::rw-\ngroup::r--\nother::r--\n";
-    set_acl_from_text(&source, acl_text, acl_sys::ACL_TYPE_ACCESS);
+    set_acl_from_text(&source, acl_text);
 
     let operands = vec![
         source.into_os_string(),
@@ -259,7 +259,7 @@ fn execute_copies_file_with_acls() {
     assert_eq!(summary.files_copied(), 1);
 
     // On Linux and other non-Apple Unix, ACLs are actually copied and visible.
-    let copied = acl_to_text(&destination, acl_sys::ACL_TYPE_ACCESS).expect("dest acl");
+    let copied = acl_to_text(&destination).expect("dest acl");
     assert!(copied.contains("user::rw-"));
 }
 
@@ -273,7 +273,7 @@ fn execute_copies_file_with_acls_is_noop_on_apple() {
 
     // Even if we call the ACL helper, the active strategy on Apple is a stub.
     let acl_text = "user::rw-\ngroup::r--\nother::r--\n";
-    set_acl_from_text(&source, acl_text, acl_sys::ACL_TYPE_ACCESS);
+    set_acl_from_text(&source, acl_text);
 
     let operands = vec![
         source.clone().into_os_string(),
@@ -293,7 +293,7 @@ fn execute_copies_file_with_acls_is_noop_on_apple() {
 
     // ACLs are effectively a no-op on Apple: we must not panic, but
     // we also don't assert on actual ACL contents.
-    let maybe_acl = acl_to_text(&destination, acl_sys::ACL_TYPE_ACCESS);
+    let maybe_acl = acl_to_text(&destination);
     // For the stub strategy, this should be None.
     assert!(maybe_acl.is_none());
 }

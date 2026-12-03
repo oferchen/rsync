@@ -956,8 +956,6 @@ fn execute_sparse_detects_zero_regions_over_threshold() {
 #[cfg(target_os = "linux")]
 #[test]
 fn execute_sparse_creates_actual_filesystem_holes() {
-    use std::os::unix::io::AsRawFd;
-
     let temp = tempdir().expect("tempdir");
     let source = temp.path().join("hole-test.bin");
     let mut source_file = fs::File::create(&source).expect("create source");
@@ -988,36 +986,25 @@ fn execute_sparse_creates_actual_filesystem_holes() {
 
     // Verify holes exist using lseek with SEEK_HOLE/SEEK_DATA
     let dest_file = fs::File::open(&sparse_dest).expect("open dest");
-    let fd = dest_file.as_raw_fd();
+    let seek = |pos| rustix::fs::seek(&dest_file, pos).expect("lseek");
+    // Start at beginning
+    let first_data = seek(rustix::fs::SeekFrom::Data(0));
+    assert_eq!(first_data, 0, "first data should start at offset 0");
 
-    // Constants for SEEK_HOLE and SEEK_DATA (Linux-specific)
-    const SEEK_DATA: i32 = 3;
-    const SEEK_HOLE: i32 = 4;
+    // Find first hole
+    let first_hole = seek(rustix::fs::SeekFrom::Hole(0));
+    assert!(first_hole > 0, "should find first hole after initial data");
+    assert!(
+        first_hole < 64 * 1024 + 100,
+        "first hole should be in first zero region"
+    );
 
-    // SAFETY: `fd` is a valid file descriptor borrowed from `dest_file`, which
-    // outlives the `unsafe` block. `lseek` only inspects the descriptor and
-    // accepts any `i64` offset; there is no aliasing or memory access risk.
-    unsafe {
-        // Start at beginning
-        let first_data = libc::lseek(fd, 0, SEEK_DATA);
-        assert!(first_data >= 0, "should find first data region");
-        assert_eq!(first_data, 0, "first data should start at offset 0");
-
-        // Find first hole
-        let first_hole = libc::lseek(fd, 0, SEEK_HOLE);
-        assert!(first_hole > 0, "should find first hole after initial data");
-        assert!(
-            first_hole < 64 * 1024 + 100,
-            "first hole should be in first zero region"
-        );
-
-        // Find second data region
-        let second_data = libc::lseek(fd, first_hole, SEEK_DATA);
-        assert!(
-            second_data > first_hole,
-            "should find data after first hole"
-        );
-    }
+    // Find second data region
+    let second_data = seek(rustix::fs::SeekFrom::Data(first_hole));
+    assert!(
+        second_data > first_hole,
+        "should find data after first hole"
+    );
 
     let content = fs::read(&sparse_dest).expect("read sparse");
     assert_eq!(&content[0..5], b"DATA1");

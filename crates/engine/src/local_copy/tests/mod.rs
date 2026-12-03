@@ -64,44 +64,14 @@ fn mkfifo_for_tests(path: &Path, mode: u32) -> io::Result<()> {
 use std::os::unix::ffi::OsStrExt;
 
 #[cfg(all(unix, feature = "acl"))]
-mod acl_sys {
-    #![allow(unsafe_code, dead_code)]
-
-    use libc::{c_char, c_int, c_void, ssize_t};
-
-    pub type AclHandle = *mut c_void;
-    pub type AclType = c_int;
-    pub const ACL_TYPE_ACCESS: AclType = 0x8000;
-
-    #[cfg_attr(not(target_vendor = "apple"), link(name = "acl"))]
-    unsafe extern "C" {
-        pub fn acl_get_file(path_p: *const c_char, ty: AclType) -> AclHandle;
-        pub fn acl_set_file(path_p: *const c_char, ty: AclType, acl: AclHandle) -> c_int;
-        pub fn acl_to_text(acl: AclHandle, len_p: *mut ssize_t) -> *mut c_char;
-        pub fn acl_from_text(buf_p: *const c_char) -> AclHandle;
-        pub fn acl_free(obj_p: *mut c_void) -> c_int;
-    }
-
-    pub unsafe fn free(handle: AclHandle) {
-        // Safety: callers ensure the pointer originates from libacl.
-        let _ = unsafe { acl_free(handle) };
-    }
-
-    pub unsafe fn free_text(handle: *mut c_char) {
-        // Safety: callers ensure the pointer originates from libacl.
-        let _ = unsafe { acl_free(handle.cast()) };
-    }
-}
-
-#[cfg(all(unix, feature = "acl"))]
 trait AclStrategy {
     /// Return a textual representation of the ACL for `path`, or `None` if
     /// no ACL is present or ACLs are effectively unsupported.
-    fn get_text(&self, path: &Path, ty: acl_sys::AclType) -> Option<String>;
+    fn get_text(&self, path: &Path) -> Option<String>;
 
     /// Apply an ACL described by `text` to `path`. Implementations may be
     /// no-ops on platforms where ACLs are stubbed.
-    fn set_from_text(&self, path: &Path, text: &str, ty: acl_sys::AclType);
+    fn set_from_text(&self, path: &Path, text: &str);
 }
 
 #[cfg(all(unix, feature = "acl", not(target_vendor = "apple")))]
@@ -109,54 +79,60 @@ struct LibAclStrategy;
 
 #[cfg(all(unix, feature = "acl", not(target_vendor = "apple")))]
 impl AclStrategy for LibAclStrategy {
-    fn get_text(&self, path: &Path, ty: acl_sys::AclType) -> Option<String> {
-        use std::ffi::CString;
-        use std::slice;
+    fn get_text(&self, path: &Path) -> Option<String> {
+        use exacl::{AclEntryKind, Perm};
 
-        let c_path = CString::new(path.as_os_str().as_bytes()).expect("cstring path");
-        // Safety: `c_path` is a valid, NUL-terminated C string.
-        let acl = unsafe { acl_sys::acl_get_file(c_path.as_ptr(), ty) };
-        if acl.is_null() {
-            return None;
-        }
-
-        let mut len = 0;
-        // Safety: `acl` comes from `acl_get_file` and remains valid.
-        let text_ptr = unsafe { acl_sys::acl_to_text(acl, &mut len) };
-        if text_ptr.is_null() {
-            unsafe { acl_sys::free(acl) };
-            return None;
-        }
-
-        // Safety: `text_ptr` and `len` are provided by libacl.
-        let slice = unsafe { slice::from_raw_parts(text_ptr.cast::<u8>(), len as usize) };
-        let text = String::from_utf8_lossy(slice).trim().to_owned();
-
-        unsafe {
-            acl_sys::free_text(text_ptr);
-            acl_sys::free(acl);
-        }
-
+        let entries = exacl::getfacl(path, None).ok()?;
+        let text: String = entries
+            .iter()
+            .map(|entry| {
+                let tag = match entry.kind {
+                    AclEntryKind::User => "user",
+                    AclEntryKind::Group => "group",
+                    AclEntryKind::Mask => "mask",
+                    AclEntryKind::Other => "other",
+                    _ => "unknown",
+                };
+                let bit = |perm, ch| if entry.perms.contains(perm) { ch } else { '-' };
+                format!(
+                    "{tag}:{}:{}{}{}\n",
+                    entry.name,
+                    bit(Perm::READ, 'r'),
+                    bit(Perm::WRITE, 'w'),
+                    bit(Perm::EXECUTE, 'x'),
+                )
+            })
+            .collect();
         if text.is_empty() { None } else { Some(text) }
     }
 
-    fn set_from_text(&self, path: &Path, text: &str, ty: acl_sys::AclType) {
-        use std::ffi::CString;
+    fn set_from_text(&self, path: &Path, text: &str) {
+        use exacl::{AclEntry, Perm};
 
-        let c_path = CString::new(path.as_os_str().as_bytes()).expect("cstring path");
-        let c_text = CString::new(text).expect("cstring text");
-
-        // Safety: both CStrings are valid, NUL-terminated byte strings.
-        let acl = unsafe { acl_sys::acl_from_text(c_text.as_ptr()) };
-        // On non-Apple Unix we require the text representation to be valid.
-        assert!(!acl.is_null(), "acl_from_text");
-
-        // Safety: `acl` comes from libacl and remains valid during the call.
-        let result = unsafe { acl_sys::acl_set_file(c_path.as_ptr(), ty, acl) };
-        unsafe {
-            acl_sys::free(acl);
-        }
-        assert_eq!(result, 0, "acl_set_file");
+        let entries: Vec<AclEntry> = text
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| {
+                let mut fields = line.splitn(3, ':');
+                let (tag, name, bits) = (
+                    fields.next().expect("acl tag"),
+                    fields.next().expect("acl qualifier"),
+                    fields.next().expect("acl perms"),
+                );
+                let perms = [('r', Perm::READ), ('w', Perm::WRITE), ('x', Perm::EXECUTE)]
+                    .into_iter()
+                    .filter(|(ch, _)| bits.contains(*ch))
+                    .fold(Perm::empty(), |acc, (_, perm)| acc | perm);
+                match tag {
+                    "user" => AclEntry::allow_user(name, perms, None),
+                    "group" => AclEntry::allow_group(name, perms, None),
+                    "mask" => AclEntry::allow_mask(perms, None),
+                    "other" => AclEntry::allow_other(perms, None),
+                    other => panic!("unsupported acl tag {other}"),
+                }
+            })
+            .collect();
+        exacl::setfacl(&[path], &entries, None).expect("setfacl");
     }
 }
 
@@ -165,14 +141,14 @@ struct NoOpAclStrategy;
 
 #[cfg(all(unix, feature = "acl", target_vendor = "apple"))]
 impl AclStrategy for NoOpAclStrategy {
-    fn get_text(&self, _path: &Path, _ty: acl_sys::AclType) -> Option<String> {
+    fn get_text(&self, _path: &Path) -> Option<String> {
         // Apple platforms follow the metadata crate's ACL stub: ACL
         // support is effectively unavailable, but the pipeline must not
         // crash or fail when ACLs are requested.
         None
     }
 
-    fn set_from_text(&self, _path: &Path, _text: &str, _ty: acl_sys::AclType) {
+    fn set_from_text(&self, _path: &Path, _text: &str) {
         // No-op stub: behave as if ACLs are simply not preserved.
     }
 }
@@ -189,13 +165,13 @@ fn active_acl_strategy() -> &'static dyn AclStrategy {
 }
 
 #[cfg(all(unix, feature = "acl"))]
-fn acl_to_text(path: &Path, ty: acl_sys::AclType) -> Option<String> {
-    active_acl_strategy().get_text(path, ty)
+fn acl_to_text(path: &Path) -> Option<String> {
+    active_acl_strategy().get_text(path)
 }
 
 #[cfg(all(unix, feature = "acl"))]
-fn set_acl_from_text(path: &Path, text: &str, ty: acl_sys::AclType) {
-    active_acl_strategy().set_from_text(path, text, ty)
+fn set_acl_from_text(path: &Path, text: &str) {
+    active_acl_strategy().set_from_text(path, text)
 }
 
 mod test_helpers {
