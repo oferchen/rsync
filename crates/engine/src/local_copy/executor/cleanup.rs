@@ -330,8 +330,13 @@ where
     // A directory a failed listing keeps is emptied entry by entry below;
     // the emitter's wholesale removal would stop at the unlistable child.
     let mut plan = plan;
-    plan.extras
-        .retain(|entry| !kept.contains(&destination.join(entry.name.as_os_str())));
+    plan.extras.retain(|entry| {
+        !kept.contains(&transfer_name(
+            destination,
+            relative,
+            Path::new(&entry.name),
+        ))
+    });
     let plans_map = Arc::new(DeletePlanMap::new());
     plans_map.insert(plan);
     let ctx = DeleteContext::with_cursor_root(
@@ -346,7 +351,7 @@ where
     // multi-segment delete flow.
     ctx.observe_directory(destination.to_path_buf(), &[]);
 
-    let mut failures = remove_pinned_victims(&fs, &kept, &mut rows);
+    let mut failures = remove_pinned_victims(&fs, destination, relative, &kept, &mut rows);
     let outcome = ctx.emit_one(fs).map_err(|error| {
         LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
     })?;
@@ -359,10 +364,13 @@ where
         context.record_delete_io_error();
     }
     failures.extend(outcome.failures);
-    commit_deletion_rows(context, rows, &failures);
-    for failure in &failures {
-        let name = transfer_name(destination, relative, &failure.path);
-        report_delete_failure(failure.is_dir, &name, &failure.error);
+    let failed: Vec<PathBuf> = failures
+        .iter()
+        .map(|failure| transfer_name(destination, relative, &failure.path))
+        .collect();
+    commit_deletion_rows(context, rows, &failed);
+    for (failure, name) in failures.iter().zip(&failed) {
+        report_delete_failure(failure.is_dir, name, &failure.error);
     }
     for directory in &outcome.not_empty {
         report_non_empty_dir(&transfer_name(destination, relative, directory));
@@ -381,6 +389,8 @@ where
 /// reports an rmdir that met ENOTEMPTY as a non-empty directory.
 fn remove_pinned_victims<F: DeleteFs>(
     fs: &F,
+    destination: &Path,
+    relative: Option<&Path>,
     kept: &[PathBuf],
     rows: &mut [DeletionRow],
 ) -> Vec<DeleteFailure> {
@@ -389,34 +399,30 @@ fn remove_pinned_victims<F: DeleteFs>(
         return failures;
     }
     for row in rows.iter_mut() {
-        let DeletionRow::Deleted {
-            path,
-            relative,
-            file_type,
-        } = row
-        else {
+        let DeletionRow::Deleted { name, file_type } = row else {
             continue;
         };
-        if !kept.iter().any(|dir| path.starts_with(dir)) {
+        if !kept.iter().any(|dir| name.starts_with(dir)) {
             continue;
         }
+        let path = destination_path(destination, relative, name);
         let is_dir = file_type.is_dir();
         let result = if is_dir {
-            fs.rmdir(path)
+            fs.rmdir(&path)
         } else if file_type.is_symlink() {
-            fs.unlink_symlink(path)
+            fs.unlink_symlink(&path)
         } else if file_type.is_file() {
-            fs.unlink_file(path)
+            fs.unlink_file(&path)
         } else {
-            fs.unlink_device(path)
+            fs.unlink_device(&path)
         };
         match result {
             Ok(()) => {}
             Err(error) if is_dir && error.kind() == io::ErrorKind::DirectoryNotEmpty => {
-                *row = DeletionRow::NotEmpty(relative.clone());
+                *row = DeletionRow::NotEmpty(std::mem::take(name));
             }
             Err(error) => failures.push(DeleteFailure {
-                path: path.clone(),
+                path,
                 is_dir,
                 error,
             }),
@@ -733,6 +739,14 @@ fn step_over_delete_failure(
 fn transfer_name(destination: &Path, relative: Option<&Path>, path: &Path) -> PathBuf {
     let name = path.strip_prefix(destination).unwrap_or(path);
     relative.map_or_else(|| name.to_path_buf(), |base| base.join(name))
+}
+
+/// Inverse of [`transfer_name`]: the on-disk path of a transfer name.
+fn destination_path(destination: &Path, relative: Option<&Path>, name: &Path) -> PathBuf {
+    let tail = relative
+        .and_then(|base| name.strip_prefix(base).ok())
+        .unwrap_or(name);
+    destination.join(tail)
 }
 /// Reports a doomed directory the delete pass could not list and raises the
 /// general I/O error that stops every later deletion unless
@@ -1279,8 +1293,8 @@ fn apply_delete_side_effects(
                 &mut subtree_relative,
                 &mut rows,
             )? {
-                rows.push(DeletionRow::NotEmpty(entry_relative));
-                kept.push(path);
+                rows.push(DeletionRow::NotEmpty(entry_relative.clone()));
+                kept.push(entry_relative);
                 continue;
             }
         }
@@ -1304,7 +1318,7 @@ fn apply_delete_side_effects(
                 "generator",
             )?;
         }
-        rows.push(DeletionRow::deleted(path, entry_relative, file_type));
+        rows.push(DeletionRow::deleted(entry_relative, file_type));
     }
     Ok((kept, rows))
 }
@@ -1314,8 +1328,7 @@ fn apply_delete_side_effects(
 enum DeletionRow {
     /// `deleting <name>`, printed only if the removal of `path` succeeded.
     Deleted {
-        path: PathBuf,
-        relative: PathBuf,
+        name: PathBuf,
         file_type: fs::FileType,
     },
     /// `cannot delete non-empty directory: <name>` (upstream: delete.c:178-180).
@@ -1323,12 +1336,8 @@ enum DeletionRow {
 }
 
 impl DeletionRow {
-    fn deleted(path: PathBuf, relative: PathBuf, file_type: fs::FileType) -> Self {
-        Self::Deleted {
-            path,
-            relative,
-            file_type,
-        }
+    fn deleted(name: PathBuf, file_type: fs::FileType) -> Self {
+        Self::Deleted { name, file_type }
     }
 }
 
@@ -1337,24 +1346,16 @@ impl DeletionRow {
 /// upstream: delete.c:delete_item() logs `deleting <name>` and bumps the
 /// deletion stats only after do_unlink()/do_rmdir() succeeds; a failed removal
 /// prints its error instead.
-fn commit_deletion_rows(
-    context: &mut CopyContext,
-    rows: Vec<DeletionRow>,
-    failures: &[DeleteFailure],
-) {
+fn commit_deletion_rows(context: &mut CopyContext, rows: Vec<DeletionRow>, failed: &[PathBuf]) {
     for row in rows {
-        let (path, relative, file_type) = match row {
+        let (relative, file_type) = match row {
             DeletionRow::NotEmpty(relative) => {
                 report_non_empty_dir(&relative);
                 continue;
             }
-            DeletionRow::Deleted {
-                path,
-                relative,
-                file_type,
-            } => (path, relative, file_type),
+            DeletionRow::Deleted { name, file_type } => (name, file_type),
         };
-        if failures.iter().any(|failure| failure.path == path) {
+        if failed.contains(&relative) {
             continue;
         }
         context.summary_mut().record_deletion(file_type);
@@ -1439,11 +1440,7 @@ fn collect_directory_subtree(
             rows.push(DeletionRow::NotEmpty(relative_buf.clone()));
             listed = false;
         } else {
-            rows.push(DeletionRow::deleted(
-                path_buf.clone(),
-                relative_buf.clone(),
-                file_type,
-            ));
+            rows.push(DeletionRow::deleted(relative_buf.clone(), file_type));
         }
         relative_buf.pop();
         path_buf.pop();
@@ -1792,9 +1789,20 @@ mod pinned_victim_tests {
     use super::*;
 
     fn row(root: &Path, name: &str) -> DeletionRow {
-        let path = root.join(name);
-        let file_type = fs::symlink_metadata(&path).expect("stat").file_type();
-        DeletionRow::deleted(path, PathBuf::from(name), file_type)
+        let file_type = fs::symlink_metadata(root.join(name))
+            .expect("stat")
+            .file_type();
+        DeletionRow::deleted(PathBuf::from(name), file_type)
+    }
+
+    #[test]
+    fn destination_path_inverts_transfer_name() {
+        let destination = Path::new("/dst/sub");
+        for relative in [None, Some(Path::new("sub"))] {
+            let on_disk = destination.join("x/y");
+            let name = transfer_name(destination, relative, &on_disk);
+            assert_eq!(destination_path(destination, relative, &name), on_disk);
+        }
     }
 
     /// The wholesale removal of a kept directory stops at whichever child it
@@ -1815,7 +1823,8 @@ mod pinned_victim_tests {
             row(root, "x/empty"),
         ];
 
-        let failures = remove_pinned_victims(&RealDeleteFs, &[root.join("x")], &mut rows);
+        let failures =
+            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
 
         assert!(failures.is_empty(), "{failures:?}");
         assert!(!root.join("x/sib").exists());
@@ -1832,7 +1841,8 @@ mod pinned_victim_tests {
         fs::write(root.join("other"), "o").expect("write");
         let mut rows = vec![row(root, "other")];
 
-        let failures = remove_pinned_victims(&RealDeleteFs, &[root.join("x")], &mut rows);
+        let failures =
+            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
 
         assert!(failures.is_empty());
         assert!(root.join("other").exists());
@@ -1848,7 +1858,8 @@ mod pinned_victim_tests {
         fs::write(root.join("x/sub/stays"), "s").expect("write");
         let mut rows = vec![row(root, "x/sub")];
 
-        let failures = remove_pinned_victims(&RealDeleteFs, &[root.join("x")], &mut rows);
+        let failures =
+            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
 
         assert!(failures.is_empty(), "{failures:?}");
         assert!(matches!(&rows[0], DeletionRow::NotEmpty(rel) if rel == Path::new("x/sub")));
