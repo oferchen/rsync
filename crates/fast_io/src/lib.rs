@@ -263,6 +263,9 @@ pub mod sendfile_macos;
 pub mod signal;
 /// Safe wrappers around platform `setsockopt` for integer-valued options.
 pub mod socket_options;
+/// `SEEK_DATA` / `SEEK_HOLE` queries for walking a sparse file's extents (Linux).
+#[cfg(target_os = "linux")]
+pub mod sparse_seek;
 /// Zero-copy socket-to-disk transfer using `splice`/`vmsplice` syscalls.
 pub mod splice;
 /// Lightweight `statx(2)` wrappers for file-list metadata fetching.

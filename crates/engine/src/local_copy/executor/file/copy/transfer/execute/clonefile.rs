@@ -348,11 +348,7 @@ fn normalize_cloned_metadata(
     // them from the source - clonefile already did this, so no correction needed.
     // When NOT preserving, reset to umask-applied mode (what open() would give).
     if !options.permissions() {
-        // rustix provides a safe umask API (internally wraps the syscall).
-        // Read current umask by setting a dummy value, then restore.
-        let current_umask = rustix::process::umask(rustix::fs::Mode::empty());
-        rustix::process::umask(current_umask);
-        let umask_bits = u32::from(current_umask.bits());
+        let umask_bits = platform::process::current_umask();
         // Mask to 0o777 - open() never sets special bits (setuid/setgid/sticky).
         // upstream: rsync uses open(dest, O_CREAT, mode & 0777) for new files.
         let source_mode = source_metadata.permissions().mode() & 0o777;

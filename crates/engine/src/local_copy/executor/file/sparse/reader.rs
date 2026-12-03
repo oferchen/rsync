@@ -7,9 +7,6 @@
 use std::fs;
 use std::io::{self, Seek, SeekFrom};
 
-#[cfg(target_os = "linux")]
-use rustix::{fd::AsFd, io::Errno};
-
 use super::{SPARSE_WRITE_SIZE, SparseDetectStrategy, SparseDetector, SparseRegion};
 
 /// Reads sparse files efficiently using filesystem hole detection.
@@ -150,7 +147,7 @@ impl SparseReader {
     /// Linux-specific hole detection using SEEK_HOLE and SEEK_DATA.
     #[cfg(target_os = "linux")]
     fn detect_holes_linux(file: &fs::File) -> io::Result<Vec<SparseRegion>> {
-        use rustix::fs::SeekFrom as RustixSeekFrom;
+        use fast_io::sparse_seek::{seek_data, seek_hole};
 
         let mut regions = Vec::new();
         let file_size = file.metadata()?.len();
@@ -159,12 +156,11 @@ impl SparseReader {
             return Ok(regions);
         }
 
-        let fd = file.as_fd();
         let mut pos = 0u64;
 
         while pos < file_size {
-            match rustix::fs::seek(fd, RustixSeekFrom::Data(pos)) {
-                Ok(data_start) => {
+            match seek_data(file, pos) {
+                Ok(Some(data_start)) => {
                     if data_start > pos {
                         regions.push(SparseRegion::Hole {
                             offset: pos,
@@ -172,8 +168,8 @@ impl SparseReader {
                         });
                     }
 
-                    match rustix::fs::seek(fd, RustixSeekFrom::Hole(data_start)) {
-                        Ok(hole_start) => {
+                    match seek_hole(file, data_start) {
+                        Ok(Some(hole_start)) => {
                             if hole_start > data_start {
                                 regions.push(SparseRegion::Data {
                                     offset: data_start,
@@ -183,30 +179,24 @@ impl SparseReader {
 
                             pos = hole_start;
                         }
-                        Err(Errno::NXIO) => {
+                        Ok(None) => {
                             regions.push(SparseRegion::Data {
                                 offset: data_start,
                                 length: file_size - data_start,
                             });
                             break;
                         }
-                        Err(_e) => {
-                            return Self::detect_holes_fallback(file);
-                        }
+                        Err(_) => return Self::detect_holes_fallback(file),
                     }
                 }
-                Err(Errno::NXIO) => {
-                    if pos < file_size {
-                        regions.push(SparseRegion::Hole {
-                            offset: pos,
-                            length: file_size - pos,
-                        });
-                    }
+                Ok(None) => {
+                    regions.push(SparseRegion::Hole {
+                        offset: pos,
+                        length: file_size - pos,
+                    });
                     break;
                 }
-                Err(_e) => {
-                    return Self::detect_holes_fallback(file);
-                }
+                Err(_) => return Self::detect_holes_fallback(file),
             }
         }
 

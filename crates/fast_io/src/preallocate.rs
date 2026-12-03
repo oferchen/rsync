@@ -63,6 +63,37 @@ pub fn preallocate(_file: &File, _length: u64) -> io::Result<u64> {
     Ok(0)
 }
 
+/// Reserves blocks for the byte range `[0, length)` with one `fallocate(2)` call.
+///
+/// With `keep_size` the call passes `FALLOC_FL_KEEP_SIZE`, so the blocks are
+/// reserved without moving the logical end of file; only Linux has that flag.
+/// Without it the reservation may extend the file to `length`.
+///
+/// # Errors
+///
+/// Returns the kernel's error unchanged, so a caller can tell an unsupported
+/// mode (`EOPNOTSUPP`, `ENOSYS`, `EINVAL`) from a real failure such as
+/// `ENOSPC`. `keep_size` off Linux returns `Unsupported` without a syscall.
+#[cfg(unix)]
+pub fn reserve(file: &File, keep_size: bool, length: u64) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let flags = if keep_size {
+        rustix::fs::FallocateFlags::KEEP_SIZE
+    } else {
+        rustix::fs::FallocateFlags::empty()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let flags = if keep_size {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "FALLOC_FL_KEEP_SIZE is Linux-only",
+        ));
+    } else {
+        rustix::fs::FallocateFlags::empty()
+    };
+    rustix::fs::fallocate(file, flags, 0, length).map_err(io::Error::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +145,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A full-size reservation extends the file to the requested length.
+    #[cfg(unix)]
+    #[test]
+    fn reserve_without_keep_size_extends_the_file() {
+        let f = tempfile::tempfile().expect("tempfile");
+        reserve(&f, false, 8192).expect("reserve");
+        assert_eq!(f.metadata().expect("metadata").len(), 8192);
+    }
+
+    /// `KEEP_SIZE` leaves the logical size alone; the caller relies on that to
+    /// keep a reservation invisible until data is written.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reserve_with_keep_size_leaves_the_size() {
+        let f = tempfile::tempfile().expect("tempfile");
+        reserve(&f, true, 8192).expect("reserve");
+        assert_eq!(f.metadata().expect("metadata").len(), 0);
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
+    #[test]
+    fn reserve_with_keep_size_is_unsupported_off_linux() {
+        let f = tempfile::tempfile().expect("tempfile");
+        let err = reserve(&f, true, 8192).expect_err("no KEEP_SIZE");
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
     }
 }

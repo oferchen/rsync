@@ -227,29 +227,8 @@ fn normalize_cloned_metadata(
     options: &::metadata::MetadataOptions,
 ) -> Result<(), LocalCopyError> {
     if !options.times() {
-        let now = rustix::fs::Timestamps {
-            last_access: rustix::fs::Timespec {
-                tv_sec: 0,
-                tv_nsec: rustix::fs::UTIME_OMIT,
-            },
-            last_modification: rustix::fs::Timespec {
-                tv_sec: 0,
-                tv_nsec: rustix::fs::UTIME_NOW,
-            },
-        };
-        rustix::fs::utimensat(
-            rustix::fs::CWD,
-            destination,
-            &now,
-            rustix::fs::AtFlags::empty(),
-        )
-        .map_err(|e| {
-            LocalCopyError::io(
-                "normalize cloned mtime",
-                destination,
-                std::io::Error::from_raw_os_error(e.raw_os_error()),
-            )
-        })?;
+        fast_io::set_path_times(destination, None, Some(filetime::FileTime::now()), true)
+            .map_err(|e| LocalCopyError::io("normalize cloned mtime", destination, e))?;
     }
 
     Ok(())

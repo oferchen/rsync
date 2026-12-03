@@ -1,5 +1,5 @@
 use super::detect::leading_zero_run;
-use super::hole_punch::{SparseSink, punch_hole, write_zeros_fallback};
+use super::hole_punch::{SparseSink, punch_hole};
 use super::state::{SpanWrite, SparseWriteState, write_sparse_chunk, write_sparse_spans};
 use crate::local_copy::LocalCopyError;
 use fast_io::zero_detect::trailing_zero_len as trailing_zero_run;
@@ -334,36 +334,6 @@ fn punch_hole_advances_file_position() {
     // File position should now be at 1500
     let pos = file.as_file_mut().stream_position().expect("position");
     assert_eq!(pos, 1500);
-}
-
-#[test]
-fn write_zeros_fallback_writes_exact_length() {
-    let mut file = NamedTempFile::new().expect("temp file");
-    let path = file.path().to_path_buf();
-
-    write_zeros_fallback(file.as_file_mut(), &path, 1234).expect("write zeros");
-
-    let metadata = file.as_file_mut().metadata().expect("metadata");
-    assert_eq!(metadata.len(), 1234);
-
-    // Verify all bytes are zero
-    file.as_file_mut().seek(SeekFrom::Start(0)).expect("rewind");
-    let mut buffer = vec![1u8; 1234];
-    file.as_file_mut().read_exact(&mut buffer).expect("read");
-    assert!(buffer.iter().all(|&b| b == 0));
-}
-
-#[test]
-fn write_zeros_fallback_handles_large_length() {
-    let mut file = NamedTempFile::new().expect("temp file");
-    let path = file.path().to_path_buf();
-
-    // Write more than one buffer's worth of zeros
-    let len = super::ZERO_WRITE_BUFFER_SIZE as u64 * 3 + 123;
-    write_zeros_fallback(file.as_file_mut(), &path, len).expect("write zeros");
-
-    let metadata = file.as_file_mut().metadata().expect("metadata");
-    assert_eq!(metadata.len(), len);
 }
 
 /// A preallocated destination must have its interior zero run punched into a
@@ -1053,49 +1023,6 @@ fn zero_run_with_interior_nonzero() {
 
     assert_eq!(leading_zero_run(&data), 8);
     assert_eq!(trailing_zero_run(&data), 23);
-}
-
-#[test]
-fn write_zeros_fallback_zero_length() {
-    let mut file = NamedTempFile::new().expect("temp file");
-    let path = file.path().to_path_buf();
-
-    // Zero length should succeed but write nothing
-    write_zeros_fallback(file.as_file_mut(), &path, 0).expect("write zero length");
-
-    let metadata = file.as_file_mut().metadata().expect("metadata");
-    assert_eq!(metadata.len(), 0);
-}
-
-#[test]
-fn write_zeros_fallback_smaller_than_buffer() {
-    let mut file = NamedTempFile::new().expect("temp file");
-    let path = file.path().to_path_buf();
-
-    // Less than ZERO_WRITE_BUFFER_SIZE
-    let small_size = 100u64;
-    write_zeros_fallback(file.as_file_mut(), &path, small_size).expect("write small");
-
-    let metadata = file.as_file_mut().metadata().expect("metadata");
-    assert_eq!(metadata.len(), small_size);
-
-    file.as_file_mut().seek(SeekFrom::Start(0)).expect("rewind");
-    let mut buffer = vec![1u8; small_size as usize];
-    file.as_file_mut().read_exact(&mut buffer).expect("read");
-    assert!(buffer.iter().all(|&b| b == 0));
-}
-
-#[test]
-fn write_zeros_fallback_exact_buffer_size() {
-    let mut file = NamedTempFile::new().expect("temp file");
-    let path = file.path().to_path_buf();
-
-    // Exactly ZERO_WRITE_BUFFER_SIZE
-    let exact_size = super::ZERO_WRITE_BUFFER_SIZE as u64;
-    write_zeros_fallback(file.as_file_mut(), &path, exact_size).expect("write exact");
-
-    let metadata = file.as_file_mut().metadata().expect("metadata");
-    assert_eq!(metadata.len(), exact_size);
 }
 
 #[test]

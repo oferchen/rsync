@@ -1350,6 +1350,7 @@ dependencies = [
  "logging",
  "matching",
  "metadata",
+ "platform",
  "proptest",
  "protocol",
  "rand",
