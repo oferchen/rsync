@@ -114,6 +114,85 @@ pub fn set_fd_times(
     rustix::fs::futimens(fd, &times).map_err(io::Error::from)
 }
 
+/// Sets the creation (birth) time of `path` to `secs` whole seconds since the
+/// Unix epoch.
+///
+/// On macOS a final-component symlink's own creation time is set
+/// (`FSOPT_NOFOLLOW`). On Windows the path is followed and directories are
+/// opened with backup semantics.
+///
+/// upstream: `syscall.c:2536-2559` `do_setattrlist_crtime()`
+///
+/// # Errors
+///
+/// Returns the operating system's error, `InvalidInput` when `path` contains an
+/// interior NUL (macOS) or `secs` cannot be represented (Windows).
+#[cfg(any(target_os = "macos", windows))]
+pub fn set_path_crtime(path: &Path, secs: i64) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_set_crtime(path, secs)
+    }
+    #[cfg(windows)]
+    {
+        use std::fs::{FileTimes, OpenOptions};
+        use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        };
+
+        let created = system_time(FileTime::from_unix_time(secs, 0))?;
+        let file = OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        file.set_times(FileTimes::new().set_created(created))
+    }
+}
+
+/// `setattrlist(2)` with `ATTR_CMN_CRTIME`; neither `rustix` nor `nix` wraps it.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn macos_set_crtime(path: &Path, secs: i64) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct AttrBuf {
+        timespec: libc::timespec,
+    }
+
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL byte"))?;
+    // SAFETY: `attrlist` is a plain `repr(C)` struct for which all-zero is a
+    // valid value; the bitmap fields are set before the call.
+    let mut attrlist: libc::attrlist = unsafe { std::mem::zeroed() };
+    attrlist.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    attrlist.commonattr = libc::ATTR_CMN_CRTIME;
+    let buf = AttrBuf {
+        timespec: libc::timespec {
+            tv_sec: secs,
+            tv_nsec: 0,
+        },
+    };
+    // SAFETY: `c_path` is NUL-terminated, and `attrlist` and `buf` outlive the
+    // call; `buf` has the layout `ATTR_CMN_CRTIME` expects and its exact size
+    // is passed. The kernel only reads both buffers.
+    let ret = unsafe {
+        libc::setattrlist(
+            c_path.as_ptr(),
+            &attrlist as *const _ as *mut _,
+            &buf as *const _ as *mut libc::c_void,
+            std::mem::size_of::<AttrBuf>(),
+            libc::FSOPT_NOFOLLOW,
+        )
+    };
+    if ret != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn unix_filetime(seconds: i64, nanoseconds: i64) -> FileTime {
     // POSIX keeps `st_*_nsec` in [0, 1_000_000_000), so it fits a `u32`.
@@ -225,6 +304,26 @@ mod tests {
         let entry = crate::EntryMetadata::from(meta);
         assert_eq!(entry.modified_filetime(), mtime);
         assert_eq!(entry.accessed_filetime(), atime);
+    }
+
+    /// The creation-time setter stores exactly the requested second, the value
+    /// `--crtimes` later compares against the sender's.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn crtime_setter_writes_whole_seconds() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("f");
+        fs::write(&path, b"x").expect("write");
+        set_path_crtime(&path, 1_500_000_000).expect("set crtime");
+        let created = fs::metadata(&path)
+            .expect("metadata")
+            .created()
+            .expect("created");
+        let secs = created
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after epoch")
+            .as_secs();
+        assert_eq!(secs, 1_500_000_000);
     }
 
     /// A `None` slot is left as it was.
