@@ -54,6 +54,9 @@ pub mod peer_name;
 /// Process privilege operations - chroot and uid/gid dropping.
 pub mod priority;
 pub mod privilege;
+/// Child-process umask and pidfd handles.
+#[cfg(unix)]
+pub mod process;
 /// Process `RLIMIT_NOFILE` access (Unix only).
 #[cfg(unix)]
 pub mod resource;

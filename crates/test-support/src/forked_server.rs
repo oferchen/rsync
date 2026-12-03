@@ -369,7 +369,7 @@ impl ForkedServer {
                 }
                 None => format!("test server {pid} had already ended ({end:?}): {text:?}"),
             }),
-            Err(_) if *end == ChildEnd::Signalled(libc::SIGKILL) => None,
+            Err(_) if *end == ChildEnd::Signalled(platform::signal::SIGKILL) => None,
             Err(_) => Some(format!(
                 "test server {pid} had already ended without an outcome ({end:?})"
             )),
@@ -603,7 +603,7 @@ mod tests {
             }
         });
         assert_eq!(
-            server.early_end_report(&ChildEnd::Signalled(libc::SIGKILL)),
+            server.early_end_report(&ChildEnd::Signalled(platform::signal::SIGKILL)),
             None
         );
     }

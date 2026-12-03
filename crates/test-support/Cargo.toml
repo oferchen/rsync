@@ -46,15 +46,9 @@ daemon = ["dep:daemon"]
 
 [dev-dependencies]
 
-# `OcRsyncCliRunner::umask` pins the spawned child's umask via `pre_exec`, so
-# tests asserting mode bits do not silently inherit the caller's umask.
-[target.'cfg(unix)'.dependencies]
+# Tests probe a pid's existence with `kill(pid, 0)` and build a raw EPERM.
+[target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }
-
-# `stall-rsh` polls a pipe, waits on a pidfd and sends a signal, and its test
-# signals the client, all with no unsafe code.
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["event", "process"] }
 
 # A default ACL on a fixture directory, written as the raw
 # `system.posix_acl_default` xattr the way rsync 3.5.2's lib/acl.c does, so no

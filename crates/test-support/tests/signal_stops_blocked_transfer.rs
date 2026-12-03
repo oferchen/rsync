@@ -37,7 +37,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process};
+use platform::signal::{SIGHUP, SIGINT, SIGTERM, send_signal};
 
 use test_support::deadline::{Deadlined, run_deadlined};
 use test_support::{UpstreamVersion, require_upstream_rsync};
@@ -99,7 +99,7 @@ fn write_syscall_number() -> String {
 /// `false` if the client finished first.
 fn signal_blocked_client(
     status: &Path,
-    signal: Signal,
+    signal: i32,
     parked_in: Option<&str>,
     client_done: &thread::JoinHandle<std::io::Result<Deadlined>>,
 ) -> bool {
@@ -109,7 +109,7 @@ fn signal_blocked_client(
         }
         let text = fs::read_to_string(status).unwrap_or_default();
         if let Some(pid) = text.lines().find_map(|line| line.strip_prefix("stalled ")) {
-            break pid.parse::<i32>().expect("client pid");
+            break pid.parse::<u32>().expect("client pid");
         }
         thread::yield_now();
     };
@@ -128,8 +128,7 @@ fn signal_blocked_client(
         }
         thread::yield_now();
     }
-    let pid = Pid::from_raw(client).expect("client pid");
-    kill_process(pid, signal).expect("signal the client");
+    send_signal(client, signal).expect("signal the client");
     true
 }
 
@@ -209,9 +208,9 @@ fn run(direction: &Direction, signal: &str, binary: &Path, readiness: Readiness)
     let signalled = match direction {
         Direction::Push => {
             let signal = match signal {
-                "INT" => Signal::INT,
-                "TERM" => Signal::TERM,
-                _ => Signal::HUP,
+                "INT" => SIGINT,
+                "TERM" => SIGTERM,
+                _ => SIGHUP,
             };
             let parked_in = match readiness {
                 Readiness::ParkedInWrite => Some(write_number.as_str()),

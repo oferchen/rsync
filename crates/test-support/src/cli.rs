@@ -228,18 +228,7 @@ impl OcRsyncCliRunner {
         }
         #[cfg(unix)]
         if let Some(mask) = self.umask {
-            use std::os::unix::process::CommandExt;
-            // SAFETY: runs in the forked child between fork and exec, where only
-            // async-signal-safe calls are permitted. `umask(2)` is one of them
-            // (POSIX.1-2017 async-signal-safe list) and touches no allocator,
-            // no lock, and no memory shared with the parent.
-            #[allow(unsafe_code)]
-            unsafe {
-                cmd.pre_exec(move || {
-                    libc::umask(mask as libc::mode_t);
-                    Ok(())
-                });
-            }
+            platform::process::set_child_umask(&mut cmd, mask);
         }
 
         let start = Instant::now();

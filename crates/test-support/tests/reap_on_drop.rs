@@ -52,11 +52,9 @@ fn pid_exists(pid: u32) -> bool {
 }
 
 /// Delivers `signal` to `pid`, failing loudly if the target has vanished.
-fn signal_pid(pid: u32, signal: libc::c_int) {
-    // SAFETY: signalling a child of this process touches no Rust state; the
-    // return code is checked so a vanished target is surfaced, not ignored.
-    let rc = unsafe { libc::kill(pid as libc::pid_t, signal) };
-    assert_eq!(rc, 0, "signal {signal} delivery to {pid} failed");
+fn signal_pid(pid: u32, signal: i32) {
+    platform::signal::send_signal(pid, signal)
+        .unwrap_or_else(|e| panic!("signal {signal} delivery to {pid} failed: {e}"));
 }
 
 /// Spawns the stub and blocks until it reports `READY`.

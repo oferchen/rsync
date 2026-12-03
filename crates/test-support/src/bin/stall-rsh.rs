@@ -54,8 +54,11 @@ mod linux {
     use std::sync::mpsc;
     use std::thread;
 
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open};
+    use std::time::Duration;
+
+    use fast_io::readiness::{poll_readable, wait_writable};
+    use platform::process::pidfd_open;
+    use platform::signal::{SIGHUP, SIGINT, SIGTERM, send_signal};
 
     use super::STALL_AFTER;
 
@@ -148,10 +151,7 @@ mod linux {
         if stall_in {
             let server_in = pump_in.join().expect("input pump");
             let client = std::os::unix::process::parent_id();
-            let client_pid = i32::try_from(client).ok().and_then(Pid::from_raw);
-            let client_pid = client_pid.unwrap_or_else(|| status.fail("client pid", client));
-            let client_pidfd = pidfd_open(client_pid, PidfdFlags::empty())
-                .unwrap_or_else(|e| status.fail("pidfd", e));
+            let client_pidfd = pidfd_open(client).unwrap_or_else(|e| status.fail("pidfd", e));
             status.note(&format!("stalled {client}"));
             // Keep the stall until the client has exited on its own:
             // releasing the server first would end the client through end of
@@ -161,9 +161,9 @@ mod linux {
         } else {
             stalled_output = Some(pump_out.join().expect("output pump"));
             let signal = match env_var("OC_STALL_RSH_SIGNAL").as_str() {
-                "INT" => Signal::INT,
-                "TERM" => Signal::TERM,
-                "HUP" => Signal::HUP,
+                "INT" => SIGINT,
+                "TERM" => SIGTERM,
+                "HUP" => SIGHUP,
                 other => status.fail("OC_STALL_RSH_SIGNAL", other),
             };
             let poll_number = poll_syscall_number(&status);
@@ -171,10 +171,8 @@ mod linux {
             {
                 thread::yield_now();
             }
-            let pid = i32::try_from(server.id()).ok().and_then(Pid::from_raw);
-            let pid = pid.unwrap_or_else(|| status.fail("server pid", server.id()));
             status.note("signalled");
-            kill_process(pid, signal).unwrap_or_else(|e| status.fail("kill server", e));
+            send_signal(server.id(), signal).unwrap_or_else(|e| status.fail("kill server", e));
         }
         let exit = server
             .wait()
@@ -191,8 +189,7 @@ mod linux {
         let (tx, rx) = mpsc::channel();
         let parked = thread::spawn(move || {
             let _ = tx.send(fs::read_link("/proc/thread-self"));
-            let mut fds = [PollFd::new(&idle_r, PollFlags::IN)];
-            let _ = poll(&mut fds, None);
+            let _ = poll_readable([idle_r.as_fd()], None, &mut Vec::new());
         });
         let task = rx
             .recv()
@@ -238,19 +235,16 @@ mod linux {
     }
 
     fn pipe_writable(fd: impl AsFd, status: &Status) -> bool {
-        let mut fds = [PollFd::new(&fd, PollFlags::OUT)];
-        poll(&mut fds, Some(&Timespec::default())).unwrap_or_else(|e| status.fail("poll", e));
-        fds[0].revents().contains(PollFlags::OUT)
+        wait_writable(fd.as_fd(), Duration::ZERO).unwrap_or_else(|e| status.fail("poll", e))
     }
 
+    /// Waits without a bound; an interrupted wait reports nothing ready and
+    /// is retried.
     fn wait_readable(fd: impl AsFd, status: &Status) {
-        let mut fds = [PollFd::new(&fd, PollFlags::IN)];
-        loop {
-            match poll(&mut fds, None) {
-                Ok(_) => return,
-                Err(rustix::io::Errno::INTR) => {}
-                Err(e) => status.fail("poll pidfd", e),
-            }
+        let mut ready = Vec::new();
+        while ready.is_empty() {
+            poll_readable([fd.as_fd()], None, &mut ready)
+                .unwrap_or_else(|e| status.fail("poll pidfd", e));
         }
     }
 }
