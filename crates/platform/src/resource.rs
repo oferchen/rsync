@@ -1,7 +1,7 @@
-//! Process `RLIMIT_NOFILE` access (Unix only).
+//! Process resource limits and usage (Unix only).
 //!
-//! upstream: `main.c:1824-1839` `raise_fd_limit()` reads and writes this
-//! limit with `getrlimit`/`setrlimit`.
+//! upstream: `main.c:1824-1839` `raise_fd_limit()` reads and writes
+//! `RLIMIT_NOFILE` with `getrlimit`/`setrlimit`.
 
 use std::io;
 
@@ -36,6 +36,28 @@ pub fn set_nofile_limit(limit: NofileLimit) -> io::Result<()> {
     .map_err(io::Error::from)
 }
 
+/// Returns the calling process's peak resident set size in bytes, from
+/// `getrusage(RUSAGE_SELF).ru_maxrss`.
+///
+/// The kernel reports `ru_maxrss` in KiB on Linux and the BSDs and in bytes
+/// on Apple targets; this normalises both to bytes. Returns `None` when the
+/// call fails or the kernel reports no value.
+#[must_use]
+pub fn peak_rss_bytes() -> Option<u64> {
+    use nix::sys::resource::{UsageWho, getrusage};
+
+    let raw = u64::try_from(getrusage(UsageWho::RUSAGE_SELF).ok()?.max_rss()).ok()?;
+    if raw == 0 {
+        return None;
+    }
+    let unit = if cfg!(target_vendor = "apple") {
+        1
+    } else {
+        1024
+    };
+    Some(raw.saturating_mul(unit))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +83,21 @@ mod tests {
             assert!(set_nofile_limit(past).is_err(), "soft above hard must fail");
         }
         set_nofile_limit(original).expect("restore");
+    }
+
+    /// After touching a 64 MiB buffer the peak must be at least that many
+    /// bytes and well under 1 TiB: reading KiB as bytes (or bytes as KiB on
+    /// Apple) misses one of the bounds by a factor of 1024.
+    #[test]
+    fn peak_rss_bytes_reports_bytes_after_touching_a_buffer() {
+        const SIZE: usize = 64 << 20;
+        let buf = vec![1u8; SIZE];
+        std::hint::black_box(&buf);
+        let peak = peak_rss_bytes().expect("getrusage reports a peak");
+        assert!(
+            peak >= SIZE as u64,
+            "peak {peak} below the touched {SIZE} bytes"
+        );
+        assert!(peak < 1 << 40, "peak {peak} is not in bytes");
     }
 }
