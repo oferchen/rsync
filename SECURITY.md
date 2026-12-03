@@ -34,14 +34,14 @@ Safe Rust rules out out-of-bounds access, use-after-free, reads of uninitialised
 
 ### Unsafe code policy
 
-Every crate root except `fast_io`, the I/O owner below, sets `#![deny(unsafe_code)]` (`engine` outside tests only), so each unsafe block needs a targeted `#[allow(unsafe_code)]` and a SAFETY comment. Unsafe code belongs to two owning crates, split by subject, that expose safe APIs:
+Every crate root except `fast_io`, the I/O owner below, sets `#![deny(unsafe_code)]`, so each unsafe block needs a targeted `#[allow(unsafe_code)]` and a SAFETY comment. Unsafe code belongs to two owning crates, split by subject, that expose safe APIs:
 
 - `platform` - process, identity, environment and signals: daemonization, per-connection `fork`/`waitpid`, name and group resolution, privilege transitions, `chroot`, environment access, local time, signal disposition and Windows service dispatch.
 - `fast_io` - I/O syscalls: io_uring, `copy_file_range`, `sendfile`, mmap, reflink and copy dispatch, IOCP and Winsock, and the confined-path resolver.
 
 New unsafe code goes first to a safe wrapper crate (`nix`, `rustix`, `socket2`, `exacl`, `windows`), then to a safe API on `platform` or `fast_io`, and only then to a new `#[allow(unsafe_code)]` function whose SAFETY comment says why the first two could not express it.
 
-That is the target, not yet the whole tree. Several crates outside the two owners still declare FFI crates such as `libc` or `nix` directly, and four hold production unsafe from before the split, permitted until their sites migrate: `metadata` (ownership, identity, xattr, timestamp and Windows ACL FFI), `checksums` (SIMD intrinsics, with scalar fallbacks and parity tests), `engine` (platform FFI and the buffer pool) and `protocol` (one site in multiplex frame parsing). `windows-gnu-eh` holds Windows GNU exception-handling shims, and the `oc-rsync` binary has one `#[unsafe(no_mangle)]` static that sets jemalloc's decay options. Other crates allow unsafe only in tests.
+That is the target, not yet the whole tree. No crate outside the two owners declares an FFI crate such as `libc` or `nix` as a dependency (`tools/ci/unsafe_owner_deps.py` checks this), but `checksums` still holds production unsafe from before the split (SIMD intrinsics, with scalar fallbacks and parity tests), permitted until it migrates. `windows-gnu-eh` holds Windows GNU exception-handling shims, and the `oc-rsync` binary has one `#[unsafe(no_mangle)]` static that sets jemalloc's decay options. Other crates allow unsafe only in tests.
 
 ### Confinement and process isolation
 

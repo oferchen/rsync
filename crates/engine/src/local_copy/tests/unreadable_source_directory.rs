@@ -236,16 +236,12 @@ fn acls_reach_an_unreadable_source_directory_and_revoke_the_stale_entry() {
     let dest_dropbox = dest.join("dropbox");
     set_acl_from_text(
         &source_dropbox,
-        &format!("user::rwx\ngroup::---\nother::---\nuser:{NEW_UID}:rwx\nmask::rwx\n"),
-        acl_sys::ACL_TYPE_ACCESS,
-    );
+        &format!("user::rwx\ngroup::---\nother::---\nuser:{NEW_UID}:rwx\nmask::rwx\n"));
     set_acl_from_text(
         &dest_dropbox,
-        &format!("user::rwx\ngroup::---\nother::---\nuser:{STALE_UID}:rwx\nmask::rwx\n"),
-        acl_sys::ACL_TYPE_ACCESS,
-    );
+        &format!("user::rwx\ngroup::---\nother::---\nuser:{STALE_UID}:rwx\nmask::rwx\n"));
     // The filesystem may have ACLs disabled; skip rather than assert nonsense.
-    let seeded = acl_to_text(&dest_dropbox, acl_sys::ACL_TYPE_ACCESS).unwrap_or_default();
+    let seeded = acl_to_text(&dest_dropbox).unwrap_or_default();
     if !seeded.contains(&format!("user:{STALE_UID}:")) {
         return;
     }
@@ -263,7 +259,7 @@ fn acls_reach_an_unreadable_source_directory_and_revoke_the_stale_entry() {
             .acls(true),
     );
 
-    let applied = acl_to_text(&dest_dropbox, acl_sys::ACL_TYPE_ACCESS).unwrap_or_default();
+    let applied = acl_to_text(&dest_dropbox).unwrap_or_default();
     restore_fixture_modes(&[source_dropbox, dest_dropbox]);
 
     assert!(

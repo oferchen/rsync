@@ -228,7 +228,7 @@ fn remove_if_exists(path: &Path) -> Result<(), LocalCopyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
+    use platform::env::EnvGuard;
     use std::fs;
     use std::sync::Mutex;
     use tempfile::tempdir;
@@ -236,45 +236,6 @@ mod tests {
     /// Serializes environment mutations so parallel test threads do not race on
     /// the same process-global variable.
     static ENV_MUTEX: Mutex<()> = Mutex::new(());
-
-    /// Scoped helper that sets or removes an environment variable and restores
-    /// the previous value when dropped.
-    struct EnvGuard {
-        key: &'static str,
-        previous: Option<OsString>,
-    }
-
-    #[allow(unsafe_code)]
-    impl EnvGuard {
-        fn set(key: &'static str, value: &str) -> Self {
-            let previous = std::env::var_os(key);
-            // SAFETY: callers acquire `ENV_MUTEX` before constructing this
-            // guard, serialising every environment mutation in this module.
-            // `set_var` is unsafe in Rust 2024 only for cross-thread races.
-            unsafe {
-                std::env::set_var(key, value);
-            }
-            Self { key, previous }
-        }
-    }
-
-    #[allow(unsafe_code)]
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            // SAFETY: the originating test still holds `ENV_MUTEX` when this
-            // `Drop` runs, so the restoration call cannot race with other env
-            // mutations.
-            if let Some(value) = self.previous.take() {
-                unsafe {
-                    std::env::set_var(self.key, value);
-                }
-            } else {
-                unsafe {
-                    std::env::remove_var(self.key);
-                }
-            }
-        }
-    }
 
     #[test]
     fn partial_mode_from_options_default_is_delete() {

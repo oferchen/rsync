@@ -297,6 +297,7 @@ pub fn adaptive_queue_enabled() -> bool {
 mod tests {
     use super::*;
     use crate::concurrent_delta::work_queue::bounded_dynamic;
+    use platform::env::EnvGuard;
     use std::sync::{Mutex, MutexGuard, OnceLock};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -308,29 +309,6 @@ mod tests {
         LOCK.get_or_init(|| Mutex::new(()))
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Restores `OC_RSYNC_ADAPTIVE_QUEUE` to its prior value on drop.
-    struct EnvGuard(Option<String>);
-    impl EnvGuard {
-        fn set(val: &str) -> Self {
-            let prev = std::env::var(ADAPTIVE_QUEUE_ENV).ok();
-            unsafe { std::env::set_var(ADAPTIVE_QUEUE_ENV, val) };
-            Self(prev)
-        }
-        fn unset() -> Self {
-            let prev = std::env::var(ADAPTIVE_QUEUE_ENV).ok();
-            unsafe { std::env::remove_var(ADAPTIVE_QUEUE_ENV) };
-            Self(prev)
-        }
-    }
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            match &self.0 {
-                Some(v) => unsafe { std::env::set_var(ADAPTIVE_QUEUE_ENV, v) },
-                None => unsafe { std::env::remove_var(ADAPTIVE_QUEUE_ENV) },
-            }
-        }
     }
 
     /// Pumps `n` non-blocking acquire/release cycles on the semaphore so the
@@ -385,7 +363,7 @@ mod tests {
     #[test]
     fn adaptive_enabled_by_default_when_unset() {
         let _lock = env_lock();
-        let _guard = EnvGuard::unset();
+        let _guard = EnvGuard::remove(ADAPTIVE_QUEUE_ENV);
         assert!(
             adaptive_queue_enabled(),
             "adaptation must be the default when the env var is unset"
@@ -396,7 +374,7 @@ mod tests {
     fn disabling_spellings_pin_static_depth() {
         let _lock = env_lock();
         for val in ["", "0", "false", "off", "no", "FALSE", "Off"] {
-            let _guard = EnvGuard::set(val);
+            let _guard = EnvGuard::set(ADAPTIVE_QUEUE_ENV, val);
             assert!(
                 !adaptive_queue_enabled(),
                 "value {val:?} must pin the deterministic static depth"
@@ -408,7 +386,7 @@ mod tests {
     fn other_values_keep_adaptation_on() {
         let _lock = env_lock();
         for val in ["1", "true", "yes", "on", "auto"] {
-            let _guard = EnvGuard::set(val);
+            let _guard = EnvGuard::set(ADAPTIVE_QUEUE_ENV, val);
             assert!(
                 adaptive_queue_enabled(),
                 "value {val:?} must keep adaptation on"

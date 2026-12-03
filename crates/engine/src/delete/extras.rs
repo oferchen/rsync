@@ -264,20 +264,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn classifies_fifo_as_special() {
-        use std::ffi::CString;
         let dir = TempDir::new().unwrap();
         let fifo = dir.path().join("pipe");
-        let c_path = CString::new(fifo.to_str().unwrap()).unwrap();
-        // SAFETY: mkfifo with a valid C string under a fresh TempDir
-        // path is the standard libc fixture for FIFO tests; the call
-        // does not touch Rust-owned memory.
-        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
-        if rc != 0 {
-            // Some sandboxes refuse mkfifo (e.g. SIP-restricted dirs);
-            // skip rather than fail.
-            eprintln!("mkfifo unavailable in this environment, skipping");
-            return;
-        }
+        fast_io::mkfifo(&fifo, 0o600u32).expect("mkfifo");
         let extras = compute_extras(dir.path(), &[]).unwrap();
         assert_eq!(extras.len(), 1);
         assert_eq!(extras[0].name, OsString::from("pipe"));
