@@ -105,7 +105,7 @@ fn map_xattr_error(context: &'static str, path: &Path, error: io::Error) -> Meta
 /// upstream: `xattrs.c:get_xattr_names()` - `errno == ENOTSUP` lists nothing.
 #[cfg(unix)]
 fn is_xattr_unsupported(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(libc::ENOTSUP)
+    error.raw_os_error() == Some(fast_io::errno::ENOTSUP)
 }
 
 /// No ENOTSUP outside Unix: every listing failure is a real one.

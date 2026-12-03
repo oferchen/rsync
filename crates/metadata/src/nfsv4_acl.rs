@@ -488,8 +488,8 @@ pub fn get_nfsv4_acl(path: &Path, follow_symlinks: bool) -> Result<Option<Nfs4Ac
             let kind = e.kind();
             if kind == io::ErrorKind::NotFound
                 || kind == io::ErrorKind::Unsupported
-                || e.raw_os_error() == Some(libc::ENODATA)
-                || e.raw_os_error() == Some(libc::EOPNOTSUPP)
+                || e.raw_os_error() == Some(fast_io::errno::ENODATA)
+                || e.raw_os_error() == Some(fast_io::errno::EOPNOTSUPP)
             {
                 Ok(None)
             } else {
@@ -533,7 +533,7 @@ pub fn set_nfsv4_acl(
             };
             match result {
                 Ok(()) => Ok(()),
-                Err(e) if e.raw_os_error() == Some(libc::ENODATA) => Ok(()),
+                Err(e) if e.raw_os_error() == Some(fast_io::errno::ENODATA) => Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(MetadataError::new("remove NFSv4 ACL", path, e)),
             }

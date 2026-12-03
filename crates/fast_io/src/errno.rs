@@ -8,8 +8,14 @@
 
 pub use libc::{
     EACCES, EBUSY, EEXIST, EINVAL, EIO, EISDIR, ELOOP, EMLINK, ENAMETOOLONG, ENODATA, ENOENT,
-    ENOMEM, ENOSPC, ENOSYS, ENOTDIR, ENOTEMPTY, ENOTSUP, EOPNOTSUPP, EPERM, EROFS, ETXTBSY, EXDEV,
+    ENOMEM, ENOSPC, ENOSYS, ENOTDIR, ENOTEMPTY, ENOTSUP, ENXIO, EOPNOTSUPP, EPERM, EROFS, ETXTBSY,
+    EXDEV,
 };
+
+/// The errno a missing extended attribute is reported with on BSD and Apple
+/// targets. Linux reports the same condition as `ENODATA`.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub use libc::ENOATTR;
 
 #[cfg(test)]
 mod tests {

@@ -109,7 +109,9 @@ fn receiver_chmod_refuses_symlinked_parent_component() {
     assert!(
         matches!(
             raw,
-            Some(libc::ELOOP) | Some(libc::EXDEV) | Some(libc::ENOTDIR)
+            Some(fast_io::errno::ELOOP)
+                | Some(fast_io::errno::EXDEV)
+                | Some(fast_io::errno::ENOTDIR)
         ),
         "expected ELOOP/EXDEV/ENOTDIR from secure_chmod_at, got {raw:?}"
     );

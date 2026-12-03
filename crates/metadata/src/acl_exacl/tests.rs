@@ -202,7 +202,12 @@ fn is_unsupported_error_detects_common_messages() {
 fn is_unsupported_error_detects_os_error_codes() {
     // upstream: lib/sysacls.c:2922-2944 - no_acl_syscall_error swallows
     // ENOSYS, ENOTSUP, EINVAL; ENOENT only on macOS.
-    let codes = [libc::ENOTSUP, libc::ENOSYS, libc::EINVAL, libc::ENODATA];
+    let codes = [
+        fast_io::errno::ENOTSUP,
+        fast_io::errno::ENOSYS,
+        fast_io::errno::EINVAL,
+        fast_io::errno::ENODATA,
+    ];
 
     for code in codes {
         let err = std::io::Error::from_raw_os_error(code);
@@ -220,7 +225,7 @@ fn is_unsupported_error_surfaces_eperm() {
     // rsyserr(FERROR_XFER, ...) rather than being swallowed. Without this,
     // a non-root receiver carrying an unmappable UID in a named ACL entry
     // would silently drop the entire ACL apply.
-    let err = std::io::Error::from_raw_os_error(libc::EPERM);
+    let err = std::io::Error::from_raw_os_error(fast_io::errno::EPERM);
     assert!(
         !is_unsupported_error(&err),
         "EPERM must propagate to caller as a real ACL apply failure"
@@ -231,7 +236,7 @@ fn is_unsupported_error_surfaces_eperm() {
 #[test]
 fn is_unsupported_error_surfaces_enoent_on_linux_freebsd() {
     // upstream: lib/sysacls.c:2924-2927 - the ENOENT swallow is macOS-only.
-    let err = std::io::Error::from_raw_os_error(libc::ENOENT);
+    let err = std::io::Error::from_raw_os_error(fast_io::errno::ENOENT);
     assert!(
         !is_unsupported_error(&err),
         "ENOENT must propagate on Linux/FreeBSD (macOS-only quirk upstream)"
@@ -902,7 +907,7 @@ fn default_perms_for_dir_warns_when_the_default_acl_cannot_be_read() {
         warnings,
         vec![format!(
             "default_perms_for_dir: sys_acl_get_file(sub/missing, ACL_TYPE_DEFAULT): {}, falling back on umask",
-            logging::strerror(libc::ENOENT)
+            logging::strerror(fast_io::errno::ENOENT)
         )]
     );
 }

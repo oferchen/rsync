@@ -140,7 +140,7 @@ impl DestinationRoot {
         };
         let tail = dir
             .strip_prefix(module_root)
-            .map_err(|_| std::io::Error::from_raw_os_error(libc::EXDEV))?;
+            .map_err(|_| std::io::Error::from_raw_os_error(fast_io::errno::EXDEV))?;
         fast_io::DirSandbox::open_dest_anchor_confined(
             module_root,
             tail,

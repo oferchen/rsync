@@ -403,9 +403,9 @@ fn anchored_to_cwd(path: &Path) -> std::path::PathBuf {
 #[cfg(all(unix, feature = "xattr"))]
 fn is_absent_xattr(err: &io::Error) -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    let absent = libc::ENODATA;
+    let absent = fast_io::errno::ENODATA;
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    let absent = libc::ENOATTR;
+    let absent = fast_io::errno::ENOATTR;
     err.raw_os_error() == Some(absent)
 }
 
@@ -686,9 +686,9 @@ pub fn fold_fake_super_stat(
         }
         Ok(None) => Ok(stat),
         // upstream: xattrs.c:1240-1241 - ENOTSUP reads as no record.
-        Err(error) if error.raw_os_error() == Some(libc::ENOTSUP) => Ok(stat),
+        Err(error) if error.raw_os_error() == Some(fast_io::errno::ENOTSUP) => Ok(stat),
         // upstream: xattrs.c:1242-1246 - an EPERM symlink reads as root's.
-        Err(error) if error.raw_os_error() == Some(libc::EPERM) && stat.is_symlink() => {
+        Err(error) if error.raw_os_error() == Some(fast_io::errno::EPERM) && stat.is_symlink() => {
             let (mode, rdev) = (stat.mode(), stat.rdev());
             Ok(stat.with_overlay(mode, rdev, 0, 0))
         }

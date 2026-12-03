@@ -101,7 +101,7 @@ fn clearing_nfsv4_acl_on_unsupported_fs_currently_surfaces_eopnotsupp() {
         .expect_err("removing an NFSv4 ACL on an unsupported fs currently surfaces EOPNOTSUPP");
     assert_eq!(
         err.source_error().raw_os_error(),
-        Some(libc::EOPNOTSUPP),
+        Some(fast_io::errno::EOPNOTSUPP),
         "the remove path currently surfaces EOPNOTSUPP (candidate: tolerate it like ENODATA)"
     );
 }

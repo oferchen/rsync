@@ -12,11 +12,7 @@
 # non-owner crate fails the gate until it is routed through platform/fast_io's
 # safe APIs or given a row here.
 #
-# Rows were first set to expire on 2026-12-10, measured 2026-09-23.  On
-# 2026-12-03 metadata was the only non-owner crate left with a direct FFI
-# dependency, and its three rows were renewed to
-# 2027-01-31 with the measured remainder in each reason.  The stale-row check
-# makes a dropped dependency a required allowlist edit rather than a silent
-# leftover.
-metadata	libc	2027-01-31	renewed 2026-12-03: 81 unsafe blocks remain (Unix: id_lookup/nss.rs passwd/group lookups, copy_as.rs identity switch, apply/timestamps.rs macOS setattrlist crtime; the rest Windows) plus libc errno and mode constants across apply/, special.rs and stat_cache.rs; removal tracked under the #8860 series
-metadata	nix	2027-01-31	renewed 2026-12-03: safe nix wrappers for fchownat/fchown, fchmod, mknod, umask, errno and the copy_as identity switch (setuid, seteuid, setgroups, initgroups), to move behind fast_io and platform APIs under the #8860 series
+# Rows were first set to expire on 2026-12-10, measured 2026-09-23.  The
+# last ones (metadata's libc and nix) went on 2026-12-03, when metadata moved
+# its remaining calls behind fast_io and platform APIs, so no non-owner crate
+# declares a direct FFI dependency today.

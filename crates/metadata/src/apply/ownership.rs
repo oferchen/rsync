@@ -68,21 +68,8 @@ fn chown_path(
     parent_dirfd: super::ParentDirFd<'_>,
 ) -> Result<(), MetadataError> {
     if parent_walk.follows() {
-        let flag = if follow_symlinks {
-            nix::fcntl::AtFlags::empty()
-        } else {
-            nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW
-        };
-        return nix::unistd::fchownat(
-            nix::fcntl::AT_FDCWD,
-            path,
-            owner.map(nix::unistd::Uid::from_raw),
-            group.map(nix::unistd::Gid::from_raw),
-            flag,
-        )
-        .map_err(|errno| {
-            MetadataError::new(crate::error::CHOWN_CONTEXT, path, io::Error::from(errno))
-        });
+        return fast_io::libc_calls::chown_path(path, owner, group, follow_symlinks)
+            .map_err(|error| MetadataError::new(crate::error::CHOWN_CONTEXT, path, error));
     }
 
     // `u32::MAX` is `fchownat`'s `(uid_t)-1` / `(gid_t)-1` "leave unchanged"
@@ -114,8 +101,7 @@ fn ownership_context(owner: Option<u32>, current: Option<&fast_io::EntryMetadata
     }
 }
 
-/// fd-based counterpart to [`chown_path`] using the libc `fchown(2)` symbol via
-/// `nix`. See [`chown_path`] for why the call must go through libc rather than a
+/// fd-based counterpart to [`chown_path`] using the libc `fchown(2)` symbol. See [`chown_path`] for why the call must go through libc rather than a
 /// raw syscall (fakeroot `LD_PRELOAD` interposition).
 /// upstream: syscall.c:do_fchown() calls the fchown(2) libc symbol.
 #[cfg(unix)]
@@ -125,12 +111,8 @@ fn chown_fd(
     owner: Option<u32>,
     group: Option<u32>,
 ) -> Result<(), MetadataError> {
-    nix::unistd::fchown(
-        fd,
-        owner.map(nix::unistd::Uid::from_raw),
-        group.map(nix::unistd::Gid::from_raw),
-    )
-    .map_err(|errno| MetadataError::new(crate::error::CHOWN_CONTEXT, path, io::Error::from(errno)))
+    fast_io::libc_calls::fchown(fd, owner, group)
+        .map_err(|error| MetadataError::new(crate::error::CHOWN_CONTEXT, path, error))
 }
 
 /// Emits the upstream level-1 `set uid of`/`set gid of` traces for a chown.
@@ -1210,7 +1192,7 @@ mod post_chown_tests {
         cfg.debug.seccomp = level;
         init(cfg);
         let _ = drain_events();
-        report_getgroups_failed(&io::Error::from_raw_os_error(libc::EPERM));
+        report_getgroups_failed(&io::Error::from_raw_os_error(fast_io::errno::EPERM));
         drain_events()
             .into_iter()
             .filter_map(|event| match event {
@@ -1228,14 +1210,15 @@ mod post_chown_tests {
     fn getgroups_failure_is_traced_at_seccomp_level_one_only() {
         // A seccomp-denied getgroups silently narrows group membership to the
         // effective gid; --debug=seccomp must name it, the default must not.
-        let expected = getgroups_failed_message(&io::Error::from_raw_os_error(libc::EPERM));
+        let expected =
+            getgroups_failed_message(&io::Error::from_raw_os_error(fast_io::errno::EPERM));
         assert_eq!(seccomp_messages_after_getgroups_failure(1), vec![expected]);
         assert!(seccomp_messages_after_getgroups_failure(0).is_empty());
     }
 
     #[test]
     fn getgroups_failure_message_names_the_error_and_the_fallback() {
-        let err = io::Error::from_raw_os_error(libc::EPERM);
+        let err = io::Error::from_raw_os_error(fast_io::errno::EPERM);
         let message = getgroups_failed_message(&err);
         assert!(message.starts_with("getgroups failed: "), "{message}");
         assert!(message.contains(&err.to_string()), "{message}");

@@ -61,7 +61,10 @@ pub fn read_fake_super_link(
         dest_dir,
         relative_path,
         link_path,
-        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        fast_io::open_flags::O_RDONLY
+            | fast_io::open_flags::O_NOFOLLOW
+            | fast_io::open_flags::O_NONBLOCK
+            | fast_io::open_flags::O_CLOEXEC,
         0,
     )?;
     let is_link_placeholder = file.metadata()?.is_file()
@@ -100,7 +103,11 @@ pub fn create_fake_super_link(
         dest_dir,
         relative_path,
         link_path,
-        libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        fast_io::open_flags::O_WRONLY
+            | fast_io::open_flags::O_CREAT
+            | fast_io::open_flags::O_TRUNC
+            | fast_io::open_flags::O_NOFOLLOW
+            | fast_io::open_flags::O_CLOEXEC,
         0o600,
     )?
     .write_all(target.as_os_str().as_bytes())
@@ -166,7 +173,7 @@ mod tests {
         let err =
             create_fake_super_link(None, dir.path(), Path::new("link"), &link, Path::new("t"))
                 .expect_err("a planted symlink must not be followed");
-        assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+        assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP));
         assert_eq!(std::fs::read(&victim).expect("read victim"), b"keep");
     }
 

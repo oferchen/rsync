@@ -60,6 +60,35 @@ pub fn mknod(path: &Path, mode: impl Into<u32>, dev: u64) -> io::Result<()> {
     .map_err(io::Error::from)
 }
 
+/// `S_IFIFO`: the file-type bits of a FIFO in a `mknod(2)` mode word.
+pub const S_IFIFO: u32 = 0o010000;
+/// `S_IFCHR`: the file-type bits of a character device.
+pub const S_IFCHR: u32 = 0o020000;
+/// `S_IFBLK`: the file-type bits of a block device.
+pub const S_IFBLK: u32 = 0o060000;
+/// `S_IFSOCK`: the file-type bits of a socket node.
+pub const S_IFSOCK: u32 = 0o140000;
+
+/// Bytes available for a path in `sockaddr_un.sun_path`, including the
+/// terminating NUL. upstream: syscall.c:do_mknod() refuses a socket path of
+/// this length or more with `ENAMETOOLONG`.
+pub const SOCKET_PATH_CAPACITY: usize =
+    std::mem::size_of::<libc::sockaddr_un>() - std::mem::offset_of!(libc::sockaddr_un, sun_path);
+
+/// Combines a device major and minor number into the platform's `dev_t`
+/// word, widened to `u64` as [`mknod`] and `MetadataExt::rdev` use it.
+///
+/// upstream: syscall.c:do_mknod() forwards `makedev(major, minor)` verbatim.
+#[must_use]
+#[allow(clippy::unnecessary_cast)] // REASON: dev_t is u64 on Linux but i32 on Apple targets
+pub fn makedev(major: u32, minor: u32) -> u64 {
+    #[cfg(target_vendor = "apple")]
+    let dev = libc::makedev(major as i32, minor as i32);
+    #[cfg(not(target_vendor = "apple"))]
+    let dev = libc::makedev(major, minor);
+    dev as u64
+}
+
 /// Converts `value` to the platform's C type, refusing a value that does not
 /// fit instead of truncating it into a different mode or device.
 fn narrow<T: TryFrom<U>, U>(value: U, what: &str) -> io::Result<T> {
@@ -74,6 +103,41 @@ fn narrow<T: TryFrom<U>, U>(value: U, what: &str) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Callers OR these bits into a `mknod` mode, so a value that drifted from
+    /// the platform's own `S_IF*` would create every node as the wrong type.
+    #[test]
+    fn file_type_bits_match_the_platform() {
+        assert_eq!(u64::from(libc::S_IFIFO), u64::from(S_IFIFO));
+        assert_eq!(u64::from(libc::S_IFCHR), u64::from(S_IFCHR));
+        assert_eq!(u64::from(libc::S_IFBLK), u64::from(S_IFBLK));
+        assert_eq!(u64::from(libc::S_IFSOCK), u64::from(S_IFSOCK));
+    }
+
+    /// A device node rebuilt from a wire major/minor pair must carry the
+    /// device word the kernel reports for the original node.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn makedev_matches_the_kernel_device_word() {
+        use std::os::unix::fs::MetadataExt;
+
+        let rdev = std::fs::metadata("/dev/null")
+            .expect("stat /dev/null")
+            .rdev();
+        #[cfg(target_os = "linux")]
+        assert_eq!(makedev(1, 3), rdev);
+        #[cfg(target_os = "macos")]
+        assert_eq!(makedev(3, 2), rdev);
+    }
+
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    #[test]
+    fn socket_path_capacity_is_the_sun_path_size() {
+        #[cfg(target_os = "linux")]
+        assert_eq!(SOCKET_PATH_CAPACITY, 108);
+        #[cfg(target_vendor = "apple")]
+        assert_eq!(SOCKET_PATH_CAPACITY, 104);
+    }
     use std::fs;
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 

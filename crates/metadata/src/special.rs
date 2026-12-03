@@ -239,7 +239,11 @@ fn open_placeholder(destination: &Path) -> io::Result<fs::File> {
         parent,
         leaf,
         destination,
-        libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        fast_io::open_flags::O_WRONLY
+            | fast_io::open_flags::O_CREAT
+            | fast_io::open_flags::O_TRUNC
+            | fast_io::open_flags::O_NOFOLLOW
+            | fast_io::open_flags::O_CLOEXEC,
         0o600,
     )
 }
@@ -295,34 +299,25 @@ fn create_fifo_parts_inner(
     mode_bits: u32,
     is_socket: bool,
 ) -> Result<(), MetadataError> {
-    use nix::sys::stat::{Mode, SFlag, makedev, mknod};
+    use fast_io::path_node::{S_IFIFO, S_IFSOCK};
 
     let (kind, context) = if is_socket {
         // Linux defines MKNOD_CREATES_SOCKETS, so upstream materialises socket
         // nodes with mknod(S_IFSOCK) here (the Apple path binds instead).
-        (SFlag::S_IFSOCK, "create socket")
+        (S_IFSOCK, "create socket")
     } else {
-        (SFlag::S_IFIFO, "create fifo")
+        (S_IFIFO, "create fifo")
     };
 
     let mode_bits = permissions_mode(context, destination, mode_bits & 0o777)?;
-    let perm = Mode::from_bits_truncate(mode_bits.into());
 
-    // `nix::sys::stat::mknod` wraps the libc `mknod` symbol, so an LD_PRELOAD
-    // interposer such as fakeroot can fake CAP_MKNOD; see mknod note below.
-    mknod(destination, kind, perm, makedev(0, 0))
-        .map_err(|error| MetadataError::new(context, destination, io::Error::from(error)))
+    // `fast_io::mknod` wraps the libc `mknod` symbol, so an LD_PRELOAD
+    // interposer such as fakeroot can fake CAP_MKNOD; see `mknod_device_raw`.
+    fast_io::mknod(destination, kind | u32::from(mode_bits), 0)
+        .map_err(|error| MetadataError::new(context, destination, error))
 }
 
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    ))
-))]
+#[cfg(unix)]
 fn create_device_node_inner(
     destination: &Path,
     metadata: &fs::Metadata,
@@ -345,64 +340,38 @@ fn create_device_node_inner(
         ));
     };
 
-    // The source rdev already encodes major/minor for this platform, so it can
-    // be handed straight to mknod (matching upstream do_mknod, which forwards
-    // the device word verbatim).
-    // try_into guards narrow-dev_t targets; on Linux dev_t is u64 so the
-    // conversion is a no-op there, which clippy would otherwise flag.
-    #[allow(clippy::useless_conversion)]
-    let device: libc::dev_t = metadata
-        .rdev()
-        .try_into()
-        .map_err(|_| invalid_device_error(destination))?;
-
+    // The source rdev already encodes major/minor for this platform, so it is
+    // handed straight to mknod, as upstream do_mknod forwards the device word.
     mknod_device_raw(
         destination,
         metadata.permissions().mode() & 0o777,
         is_block,
-        device,
+        metadata.rdev(),
     )
 }
 
 /// Issues the `mknod(2)` for a character/block device node from a combined
 /// `dev_t`. Shared by the `fs::Metadata` path (source rdev forwarded verbatim)
 /// and the wire-protocol path (major/minor recombined via `makedev`).
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    ))
-))]
+#[cfg(unix)]
 fn mknod_device_raw(
     destination: &Path,
     mode_bits: u32,
     is_block: bool,
-    device: libc::dev_t,
+    device: u64,
 ) -> Result<(), MetadataError> {
-    use nix::sys::stat::{Mode, SFlag, mknod};
-
-    let kind = if is_block {
-        SFlag::S_IFBLK
-    } else {
-        SFlag::S_IFCHR
-    };
     let mode_bits = permissions_mode("create device", destination, mode_bits & 0o777)?;
-    let perm = Mode::from_bits_truncate(mode_bits.into());
-
-    // `nix::sys::stat::mknod` calls the libc `mknod` symbol rather than issuing
-    // the raw `mknod`/`mknodat` syscall that rustix emits. This matters under
-    // `fakeroot`/`fakeroot-ng`, which fake privileged operations by
-    // `LD_PRELOAD`-interposing the libc `mknod` symbol: a raw syscall is never
-    // intercepted, so the real kernel rejects it with `EPERM` (the emulated
-    // root uid holds no genuine `CAP_MKNOD`). Upstream `syscall.c:do_mknod()`
-    // likewise calls the libc `mknod()` function, which fakeroot fakes to
-    // success, restoring compatibility for unprivileged rootfs/package builds.
+    // `fast_io::mknod` calls the libc `mknod` symbol rather than the raw
+    // syscall. fakeroot fakes privileged operations by `LD_PRELOAD`-interposing
+    // that symbol, so a raw syscall would reach the kernel and fail with
+    // `EPERM` (the faked root holds no real `CAP_MKNOD`).
     // upstream: syscall.c:do_mknod() - libc mknod(), interceptable by fakeroot
-    mknod(destination, kind, perm, device)
-        .map_err(|error| MetadataError::new("create device", destination, io::Error::from(error)))
+    fast_io::mknod(
+        destination,
+        device_mknod_mode(u32::from(mode_bits), is_block),
+        device,
+    )
+    .map_err(|error| MetadataError::new("create device", destination, error))
 }
 
 /// Materialises a device node from a wire-protocol major/minor pair by
@@ -423,43 +392,8 @@ fn create_device_parts_inner(
         destination,
         mode_bits,
         is_block,
-        combine_dev(rdev_major, rdev_minor),
+        fast_io::path_node::makedev(rdev_major, rdev_minor),
     )
-}
-
-/// Recombines a device major/minor pair into the platform `dev_t` word.
-///
-/// `nix::sys::stat::makedev` is Linux-only, so this goes through the
-/// cross-platform `libc::makedev` (a safe `const fn` on every unix target),
-/// keeping `#![deny(unsafe_code)]` intact while supporting Apple/BSD.
-// upstream: syscall.c:do_mknod() forwards `makedev(major, minor)` verbatim.
-#[cfg(all(
-    unix,
-    any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    )
-))]
-#[must_use]
-fn combine_dev(rdev_major: u32, rdev_minor: u32) -> libc::dev_t {
-    libc::makedev(rdev_major as i32, rdev_minor as i32)
-}
-
-/// Recombines a device major/minor pair into the platform `dev_t` word.
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    ))
-))]
-#[must_use]
-fn combine_dev(rdev_major: u32, rdev_minor: u32) -> libc::dev_t {
-    libc::makedev(rdev_major as libc::c_uint, rdev_minor as libc::c_uint)
 }
 
 /// Recombines a device major/minor pair into the platform `dev_t` word,
@@ -472,7 +406,7 @@ fn combine_dev(rdev_major: u32, rdev_minor: u32) -> libc::dev_t {
 #[cfg(unix)]
 #[must_use]
 pub fn device_word(rdev_major: u32, rdev_minor: u32) -> u64 {
-    combine_dev(rdev_major, rdev_minor) as u64
+    fast_io::path_node::makedev(rdev_major, rdev_minor)
 }
 
 /// Composes the `mknod(2)` mode word for a FIFO node from its permission bits.
@@ -481,19 +415,12 @@ pub fn device_word(rdev_major: u32, rdev_minor: u32) -> u64 {
 /// permission bits - straight to `do_mknod_at()`, so a confined-dirfd
 /// `mknodat` needs the same combined word rather than the bare `0o7777` a
 /// [`FileEntry`](protocol::flist::FileEntry) carries. Kept beside
-/// [`device_word`] so the one crate that owns `libc`'s `S_IF*` constants owns
-/// the type-bit composition too, leaving `#![deny(unsafe_code)]` callers free
-/// of it.
+/// [`device_word`] so callers compose the type bits in one place.
 /// upstream: syscall.c:do_mknod_at() forwards `file->mode` (type | perms).
 #[cfg(unix)]
 #[must_use]
 pub fn fifo_mknod_mode(mode_bits: u32) -> u32 {
-    // POSIX `S_IFIFO` octal literal rather than `libc::S_IFIFO as u32`: the
-    // constant is `u32` on Linux (so the cast trips `unnecessary_cast`) but
-    // `u16` on Apple targets, and a cross-platform `u32::from` would trip
-    // `useless_conversion` on Linux. The literal is pinned to libc by
-    // `s_if_type_bits_match_libc` so it cannot silently drift.
-    0o010000 | (mode_bits & 0o7777)
+    fast_io::path_node::S_IFIFO | (mode_bits & 0o7777)
 }
 
 /// Composes the `mknod(2)` mode word for a character or block device node.
@@ -504,12 +431,9 @@ pub fn fifo_mknod_mode(mode_bits: u32) -> u32 {
 #[cfg(unix)]
 #[must_use]
 pub fn device_mknod_mode(mode_bits: u32, is_block: bool) -> u32 {
-    // POSIX `S_IFBLK` / `S_IFCHR` octal literals rather than `libc::S_IF* as
-    // u32`: those constants are `u32` on Linux (so the cast trips
-    // `unnecessary_cast`) and `u16` on Apple targets, and a cross-platform
-    // `u32::from` would trip `useless_conversion` on Linux. Pinned to libc by
-    // `s_if_type_bits_match_libc` so the literals cannot silently drift.
-    let type_bits: u32 = if is_block { 0o060000 } else { 0o020000 };
+    use fast_io::path_node::{S_IFBLK, S_IFCHR};
+
+    let type_bits = if is_block { S_IFBLK } else { S_IFCHR };
     type_bits | (mode_bits & 0o7777)
 }
 
@@ -626,105 +550,16 @@ fn create_socket_via_bind(
     )
 ))]
 fn socket_bind_error(context: &'static str, destination: &Path, error: io::Error) -> MetadataError {
-    let sun_path_cap = std::mem::size_of::<libc::sockaddr_un>()
-        - std::mem::offset_of!(libc::sockaddr_un, sun_path);
+    let sun_path_cap = fast_io::path_node::SOCKET_PATH_CAPACITY;
     // Account for the trailing NUL byte, matching upstream's `>= sizeof` guard.
     if destination.as_os_str().len() >= sun_path_cap {
         return MetadataError::new(
             context,
             destination,
-            io::Error::from_raw_os_error(libc::ENAMETOOLONG),
+            io::Error::from_raw_os_error(fast_io::errno::ENAMETOOLONG),
         );
     }
     MetadataError::new(context, destination, error)
-}
-
-#[cfg(all(
-    unix,
-    any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    )
-))]
-fn create_device_node_inner(
-    destination: &Path,
-    metadata: &fs::Metadata,
-) -> Result<(), MetadataError> {
-    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-
-    let file_type = metadata.file_type();
-    let is_block = if file_type.is_char_device() {
-        false
-    } else if file_type.is_block_device() {
-        true
-    } else {
-        return Err(MetadataError::new(
-            "create device",
-            destination,
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "metadata does not describe a device node",
-            ),
-        ));
-    };
-
-    // try_into guards narrow-dev_t targets; on Linux dev_t is u64 so the
-    // conversion is a no-op there, which clippy would otherwise flag.
-    #[allow(clippy::useless_conversion)]
-    let device: libc::dev_t = metadata
-        .rdev()
-        .try_into()
-        .map_err(|_| invalid_device_error(destination))?;
-
-    mknod_device_raw(
-        destination,
-        metadata.permissions().mode() & 0o777,
-        is_block,
-        device,
-    )
-}
-
-/// Issues the Apple `mknod(2)` for a character/block device node from a
-/// combined `dev_t`. Shared by the `fs::Metadata` path (source rdev forwarded
-/// verbatim) and the wire-protocol path (major/minor recombined via `makedev`).
-#[cfg(all(
-    unix,
-    any(
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "tvos",
-        target_os = "watchos"
-    )
-))]
-fn mknod_device_raw(
-    destination: &Path,
-    mode_bits: u32,
-    is_block: bool,
-    device: libc::dev_t,
-) -> Result<(), MetadataError> {
-    let type_bits: libc::mode_t = if is_block {
-        libc::S_IFBLK
-    } else {
-        libc::S_IFCHR
-    };
-
-    let perm_bits = permissions_mode("create device", destination, mode_bits & 0o777)?;
-    // As above, `libc::mode_t` is a `u16` alias on Apple targets,
-    // so this is an infallible cast and cannot overflow.
-    let permissions: libc::mode_t = perm_bits as libc::mode_t;
-    let mode = type_bits | permissions;
-
-    let device = u64::try_from(device).map_err(|_| {
-        MetadataError::new(
-            "create device",
-            destination,
-            io::Error::from(io::ErrorKind::InvalidInput),
-        )
-    })?;
-    fast_io::mknod(destination, mode, device)
-        .map_err(|error| MetadataError::new("create device", destination, error))
 }
 
 /// Emits the WIND-2 skip-with-warn diagnostic for a special-file entry
@@ -806,18 +641,6 @@ fn permissions_mode(
 }
 
 #[cfg(unix)]
-fn invalid_device_error(destination: &Path) -> MetadataError {
-    MetadataError::new(
-        "create device",
-        destination,
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "device identifier exceeds platform limits",
-        ),
-    )
-}
-
-#[cfg(unix)]
 fn invalid_mode_error(context: &'static str, destination: &Path) -> MetadataError {
     MetadataError::new(
         context,
@@ -837,18 +660,6 @@ mod tests {
     use std::io;
     #[cfg(unix)]
     use std::path::Path;
-
-    // Pins the POSIX octal type-bit literals used by `fifo_mknod_mode` and
-    // `device_mknod_mode` to libc's `S_IF*`, so they cannot silently drift.
-    // `u64::from` widens both the `u32` (Linux) and `u16` (Apple) definitions
-    // without a cast, keeping the check clippy-clean on every unix target.
-    #[cfg(unix)]
-    #[test]
-    fn s_if_type_bits_match_libc() {
-        assert_eq!(u64::from(libc::S_IFIFO), 0o010000);
-        assert_eq!(u64::from(libc::S_IFCHR), 0o020000);
-        assert_eq!(u64::from(libc::S_IFBLK), 0o060000);
-    }
 
     #[cfg(all(
         unix,
@@ -1237,7 +1048,10 @@ mod tests {
         let meta = fs::metadata(&source).expect("stat source");
         let error = create_fifo_with_fake_super(&dest, &meta, true)
             .expect_err("a planted leaf symlink must not be followed");
-        assert_eq!(error.source_error().raw_os_error(), Some(libc::ELOOP));
+        assert_eq!(
+            error.source_error().raw_os_error(),
+            Some(fast_io::errno::ELOOP)
+        );
         assert_eq!(fs::read(&victim).expect("read victim"), b"keep");
         assert!(
             fs::symlink_metadata(&dest)

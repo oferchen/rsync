@@ -166,7 +166,7 @@ fn read_default_acl_perms(dir: &Path) -> Option<u32> {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(super) fn warn_unreadable_default_acl(dir: &Path, error: &std::io::Error) {
     let reason = match error.raw_os_error() {
-        Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS) => return,
+        Some(fast_io::errno::EINVAL | fast_io::errno::ENOTSUP | fast_io::errno::ENOSYS) => return,
         Some(errno) => logging::strerror(errno),
         // exacl (the FreeBSD read) keeps only the ErrorKind of the OS error
         // (failx.rs `path_err()`), so the silent set is read from the kinds

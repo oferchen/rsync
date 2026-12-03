@@ -189,7 +189,7 @@ fn fetch_metadata_optimized(path: &Path) -> io::Result<CachedMetadata> {
     })
 }
 
-/// Reads mode/uid/gid via the libc `lstat(2)` symbol through `nix`.
+/// Reads mode/uid/gid via the libc `lstat(2)` symbol.
 ///
 /// The readback must go through a libc symbol rather than a rustix raw statx
 /// syscall so `fakeroot`'s LD_PRELOAD interposition observes it. rustix issues
@@ -197,18 +197,18 @@ fn fetch_metadata_optimized(path: &Path) -> io::Result<CachedMetadata> {
 /// the *real* on-disk owner/mode. Under `fakeroot` that makes the batch
 /// applier's `needs_chown` / `needs_chmod` quick-check (via [`MetadataCache`])
 /// wrongly conclude the destination "already matches" and skip a chown/chmod
-/// that fakeroot would have faked. `nix::sys::stat::lstat` calls the libc
+/// that fakeroot would have faked. `fast_io::libc_calls` calls the libc
 /// `lstat` symbol, which fakeroot interposes, so the faked owner/mode is seen.
 /// `lstat` keeps the `AT_SYMLINK_NOFOLLOW` semantics the old statx path used.
 /// upstream: syscall.c:do_lstat() calls the lstat(2) libc symbol.
 #[cfg(all(unix, target_os = "linux"))]
 fn fetch_metadata_lstat(path: &Path) -> io::Result<CachedMetadata> {
-    let stat = nix::sys::stat::lstat(path).map_err(io::Error::from)?;
+    let stat = fast_io::libc_calls::lstat_mode_owner(path)?;
 
     Ok(CachedMetadata {
-        mode: stat.st_mode as u32,
-        uid: stat.st_uid,
-        gid: stat.st_gid,
+        mode: stat.mode,
+        uid: stat.uid,
+        gid: stat.gid,
     })
 }
 

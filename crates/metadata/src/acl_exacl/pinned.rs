@@ -185,7 +185,7 @@ pub(super) fn apply_acls_pinned(
         let result = if entries.is_empty() {
             // upstream: lib/acl.c:381-389 - deleting an absent default ACL succeeds.
             match target.remove(ACL_XATTR_DEFAULT) {
-                Err(e) if e.raw_os_error() == Some(libc::ENODATA) => Ok(()),
+                Err(e) if e.raw_os_error() == Some(fast_io::errno::ENODATA) => Ok(()),
                 other => other,
             }
         } else {
@@ -317,10 +317,10 @@ fn read_default_acl(target: XattrTarget<'_>) -> io::Result<Vec<(u16, u16)>> {
 /// upstream: lib/acl.c:156-185 xattr_to_acl()
 fn decode(buf: &[u8]) -> io::Result<Vec<(u16, u16)>> {
     let Some((header, entries)) = buf.split_first_chunk::<4>() else {
-        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        return Err(io::Error::from_raw_os_error(fast_io::errno::EINVAL));
     };
     if u32::from_le_bytes(*header) != ACL_EA_VERSION || entries.len() % ACL_EA_ENT_LEN != 0 {
-        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+        return Err(io::Error::from_raw_os_error(fast_io::errno::EINVAL));
     }
     Ok(entries
         .as_chunks::<ACL_EA_ENT_LEN>()
