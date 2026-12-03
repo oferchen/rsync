@@ -31,4 +31,5 @@ regex = "1"
 # `spawn_with_timeout` delegates to the workspace's single bounded
 # drain-and-wait primitive rather than carrying its own poll loop.
 [dev-dependencies]
+platform = { path = "../crates/platform" }
 test-support = { path = "../crates/test-support" }
