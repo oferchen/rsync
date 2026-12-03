@@ -80,29 +80,36 @@ pub fn resident_bytes() -> Option<u64> {
     }
     #[cfg(target_vendor = "apple")]
     {
-        let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
-        let size = i32::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
-        // SAFETY: `info` is a writable buffer of exactly `size` bytes, and
-        // `proc_pidinfo` writes at most `size` bytes into it for this flavor.
-        let written = unsafe {
-            libc::proc_pidinfo(
-                libc::getpid(),
-                libc::PROC_PIDTASKINFO,
-                0,
-                info.as_mut_ptr().cast(),
-                size,
-            )
-        };
-        if written != size {
-            return None;
-        }
-        // SAFETY: the call reported filling all `size` bytes of `info`.
-        Some(unsafe { info.assume_init() }.pti_resident_size)
+        apple_resident_bytes()
     }
     #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
     {
         None
     }
+}
+
+/// Reads the task's resident size through `proc_pidinfo(PROC_PIDTASKINFO)`.
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code)]
+fn apple_resident_bytes() -> Option<u64> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = i32::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
+    // SAFETY: `info` is a writable buffer of exactly `size` bytes, and
+    // `proc_pidinfo` writes at most `size` bytes into it for this flavor.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if written != size {
+        return None;
+    }
+    // SAFETY: the call reported filling all `size` bytes of `info`.
+    Some(unsafe { info.assume_init() }.pti_resident_size)
 }
 
 #[cfg(test)]
