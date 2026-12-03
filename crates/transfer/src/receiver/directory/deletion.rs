@@ -23,7 +23,7 @@ use metadata::MetadataOptions;
 use protocol::flist::{FileEntry, compare_file_entries};
 use protocol::stats::DeleteStats;
 
-use super::delete_failure::{DeleteFailure, DeleteStep, DeleteVerdict, classify};
+use super::delete_failure::{DeleteFailure, DeleteNotice, DeleteStep, DeleteVerdict, classify};
 use super::normalize_filename_for_compare;
 use crate::receiver::ReceiverContext;
 
@@ -417,6 +417,41 @@ fn push_post_order(
     out.push(idx);
 }
 
+/// One extraneous entry the planning phase of the parallel delete pass chose,
+/// with everything the removal phase needs to delete and report it.
+struct PlannedVictim {
+    rel: PathBuf,
+    path: PathBuf,
+    is_dir: bool,
+    is_symlink: bool,
+    mode: u32,
+    /// Whether the entry may go whole: false when a descendant was kept or
+    /// could not be listed.
+    emptied: bool,
+    /// The doomed directory's recorded descendants (empty for a non-directory).
+    subtree: Vec<DeletedEntry>,
+}
+
+/// What the planning phase decided for one destination directory.
+#[derive(Default)]
+struct DirPlan {
+    victims: Vec<PlannedVictim>,
+    /// Notices in the order upstream's walk would print them.
+    notices: Vec<DeleteNotice>,
+}
+
+impl DirPlan {
+    /// Whether some listing in this directory failed, which raises
+    /// IOERR_GENERAL and so ends deletion for every later directory.
+    ///
+    /// upstream: flist.c:2384 `io_error |= IOERR_GENERAL`.
+    fn list_failed(&self) -> bool {
+        self.notices
+            .iter()
+            .any(|notice| matches!(notice, DeleteNotice::ListFailed { .. }))
+    }
+}
+
 /// Records every descendant of a doomed directory as its own [`DeletedEntry`]
 /// so the parallel delete pass itemizes each removed child, not just the
 /// directory. Read-only: the caller performs the actual (wholesale) removal.
@@ -431,10 +466,12 @@ fn push_post_order(
 ///   `deleting` line per removed entry.
 /// - `delete.c:108-110` - get_dirlist() leaves out a child the filters
 ///   protect, which keeps its directory. `allows` is that check; such a child
-///   is not recorded, and every directory it keeps lands in `kept`.
+///   is not recorded, and every directory it keeps is reported in `notices`.
+/// - `flist.c:2376-2385` - a subdirectory that cannot be listed is reported
+///   and kept; one that vanished is treated as empty.
 ///
-/// Returns whether the subtree holds nothing the filters keep, so it may be
-/// removed wholesale.
+/// Returns whether the subtree holds nothing the filters keep and could be
+/// listed in full, so it may be removed wholesale.
 #[allow(clippy::too_many_arguments)]
 fn record_doomed_dir_descendants(
     #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
@@ -443,7 +480,7 @@ fn record_doomed_dir_descendants(
     path: &Path,
     capture_mode: bool,
     filter: &mut DeletionFilter<'_>,
-    kept: &mut Vec<PathBuf>,
+    notices: &mut Vec<DeleteNotice>,
     out: &mut Vec<DeletedEntry>,
 ) -> bool {
     let children = match read_dir_children(
@@ -454,10 +491,13 @@ fn record_doomed_dir_descendants(
         path,
     ) {
         Ok(children) => children,
-        // A read failure leaves the itemize list short but never blocks the
-        // wholesale removal below; upstream likewise only logs what
-        // get_dirlist() could enumerate.
-        Err(_) => return true,
+        Err(error) => match DeleteNotice::list_failed(path, error) {
+            Some(notice) => {
+                notices.push(notice);
+                return false;
+            }
+            None => return true,
+        },
     };
     let guard = filter.enter(path);
     let mut emptied = true;
@@ -478,11 +518,19 @@ fn record_doomed_dir_descendants(
                 &child_path,
                 capture_mode,
                 filter,
-                kept,
+                notices,
                 out,
             )
         {
-            kept.push(child_rel);
+            // upstream: delete.c:178-180 - named in the walk's own order,
+            // after the victims below it and before the ones after it.
+            out.push(DeletedEntry {
+                rel: child_rel,
+                is_dir,
+                is_symlink,
+                mode: 0,
+                removal: Removal::NotEmpty,
+            });
             emptied = false;
             continue;
         }
@@ -598,7 +646,8 @@ fn remove_recorded_victims(
 ) {
     let mut kept: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     for mut victim in order_deletions_upstream(std::mem::take(victims)) {
-        let removal = if victim.is_dir && kept.contains(&victim.rel) {
+        let pinned = matches!(victim.removal, Removal::NotEmpty) || kept.contains(&victim.rel);
+        let removal = if victim.is_dir && pinned {
             Some(Removal::NotEmpty)
         } else {
             let path = dest_dir.join(&victim.rel);
@@ -967,12 +1016,15 @@ impl ReceiverContext {
         #[cfg(unix)]
         let sandbox_ref = sandbox.map(|arc| arc.as_ref());
         let mut stats = DeleteStats::new();
+        let mut io_err_bits = 0;
         let mut removed = Vec::new();
         let emit_itemize = self.should_emit_itemize();
         let server_mode = !self.config.connection.client_mode;
         let protocol = self.protocol.as_u8();
         let suppress_msg_deleted = self.config.deletion.suppress_msg_deleted;
         let mut msg_budget = MsgDeletedBudget::new();
+        let recorded = self.delayed_delete_notices.take();
+        io_err_bits |= self.report_delete_notices(writer, dest_dir, recorded);
         // upstream: backup.c:copy_valid_path - a --backup-dir victim's parent
         // tree inherits attrs from its source dir; built once for the pass.
         let metadata_opts = self.build_metadata_options();
@@ -981,11 +1033,15 @@ impl ReceiverContext {
             // upstream: syscall.c:848-850 do_unlink() and syscall.c:1598-1600
             // do_rmdir() return 0 under dry_run, so delete_item() logs and
             // counts the victim without removing it.
-            let removal = if self.config.flags.dry_run {
+            let removal = if matches!(entry.removal, Removal::NotEmpty) {
+                // Kept when the plan was recorded: named here, in the
+                // replay's order, and left in place.
+                Some(Removal::NotEmpty)
+            } else if self.config.flags.dry_run {
                 Some(Removal::Removed)
             } else if entry.is_dir && self.config.flags.backup {
                 let mut subtree = Vec::new();
-                let mut kept = Vec::new();
+                let mut notices = Vec::new();
                 let mut filter = DeletionFilter::Flat(&self.deletion_filter_chain);
                 let emptied = record_doomed_dir_descendants(
                     #[cfg(unix)]
@@ -995,9 +1051,10 @@ impl ReceiverContext {
                     &path,
                     false,
                     &mut filter,
-                    &mut kept,
+                    &mut notices,
                     &mut subtree,
                 );
+                io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
                 let backup = VictimBackupPolicy {
                     enabled: true,
                     backup_dir: self.config.backup_dir.as_deref().map(Path::new),
@@ -1018,9 +1075,9 @@ impl ReceiverContext {
                     child_kept = true;
                     self.report_removal(writer, &victim.rel, &victim.removal);
                 }
-                if child_kept {
+                if child_kept || !emptied {
                     Some(Removal::NotEmpty)
-                } else if emptied {
+                } else {
                     Removal::of(remove_single_dir(
                         #[cfg(unix)]
                         sandbox_ref,
@@ -1028,8 +1085,6 @@ impl ReceiverContext {
                         &entry.rel,
                         &path,
                     ))
-                } else {
-                    Some(Removal::Removed)
                 }
             } else if entry.is_dir {
                 // upstream: delete.c:delete_item() -> delete_dir_contents() for a
@@ -1091,7 +1146,7 @@ impl ReceiverContext {
                 self.report_removal(writer, &entry.rel, &removal);
             }
         }
-        Ok((stats, 0, removed))
+        Ok((stats, io_err_bits, removed))
     }
 
     /// Replays the candidates a `--delete-delay` run remembered through the
@@ -1525,202 +1580,345 @@ impl ReceiverContext {
         // Only a daemon log renders a victim's full mode (`%B`).
         let capture_mode = self.captures_victim_modes();
 
-        // Collect deleted relative paths for post-parallel itemize emission.
-        // The writer is not Send, so MSG_INFO frames are emitted sequentially
-        // after parallel deletion completes.
-        //
-        // EDG-SANDBOX.A: each worker also threads back an `Option<io::Error>`
-        // so a sandbox-class failure on `read_dir` is propagated to the
-        // outer caller instead of being silently coerced to empty stats.
-        // EACCES is the upstream-parity non-fatal class (matches
-        // `generator.c:delete_in_dir` where a permission failure leaves the
-        // directory alone and the io_error bit drives a non-zero exit);
-        // every other class (ELOOP from a chdir-symlink swap,
-        // EOPNOTSUPP/Unsupported from a sandbox-anchored refusal,
-        // ENOTDIR from a planted file on the scan target) is fail-loud.
-        let per_dir_results: Vec<(DeleteStats, Vec<DeletedEntry>, Option<io::Error>)> =
-            crate::parallel_io::map_blocking(
-                dirs_to_scan,
-                self.parallel_thresholds
-                    .for_op(crate::parallel_io::ParallelOp::Deletion),
-                move |dir_relative| {
-                    let dest_path = if dir_relative.as_os_str() == "." {
-                        dest_dir_owned.clone()
+        // The pass runs in two parallel phases. The first lists every
+        // directory and decides its victims without touching the tree; the
+        // second removes them. Between the two, the first directory (in walk
+        // order) that could not be listed ends the pass: upstream raises
+        // IOERR_GENERAL there, and every later delete_in_dir() then refuses
+        // to delete (generator.c:339-346), so no later directory may lose an
+        // entry. The writer is not Send, so every notice and row is emitted
+        // from here, after the phase that produced it.
+        let threshold = self
+            .parallel_thresholds
+            .for_op(crate::parallel_io::ParallelOp::Deletion);
+        let plan_dest_dir = dest_dir_owned.clone();
+        #[cfg(unix)]
+        let plan_sandbox = sandbox_for_workers.clone();
+        // upstream: delete.c:delete_dir_contents() lists a doomed directory
+        // when delete_item() reaches it. A --backup-dir inside the
+        // destination gains entries from earlier victims' backups, so a
+        // doomed directory's planned listing is taken again just before it
+        // is removed.
+        let relist_doomed = backup_enabled
+            && backup_dir_owned
+                .as_deref()
+                .is_some_and(|dir| dir.is_relative() || dir.starts_with(&dest_dir_owned));
+        let apply_flat_chain = Arc::clone(&flat_chain);
+        let apply_merge_chain = Arc::clone(&merge_chain);
+        let mut plans: Vec<DirPlan> =
+            crate::parallel_io::map_blocking(dirs_to_scan, threshold, move |dir_relative| {
+                let dest_dir_owned = &plan_dest_dir;
+                let dest_path = if dir_relative.as_os_str() == "." {
+                    dest_dir_owned.clone()
+                } else {
+                    dest_dir_owned.join(&dir_relative)
+                };
+                let mut plan = DirPlan::default();
+
+                let Some(keep) = dir_children.get(&dir_relative) else {
+                    return plan;
+                };
+
+                #[cfg(unix)]
+                let sandbox_ref = plan_sandbox.as_deref();
+                #[cfg(unix)]
+                let read_dir_iter = {
+                    // SEC-1.q2 audit row #5: anchor the directory listing
+                    // on the sandbox dirfd when the scan target is the
+                    // root or a single-component subdir; the helper falls
+                    // back to `std::fs::read_dir` for multi-component
+                    // descents and the sandbox-off case.
+                    let scan_rel: &Path = if dir_relative.as_os_str() == "." {
+                        Path::new("")
                     } else {
-                        dest_dir_owned.join(&dir_relative)
+                        dir_relative.as_path()
                     };
-
-                    let keep = match dir_children.get(&dir_relative) {
-                        Some(set) => set,
-                        None => return (DeleteStats::new(), Vec::<DeletedEntry>::new(), None),
-                    };
-
-                    #[cfg(unix)]
-                    let sandbox_ref = sandbox_for_workers.as_deref();
-                    #[cfg(unix)]
-                    let read_dir_iter = {
-                        // SEC-1.q2 audit row #5: anchor the directory listing
-                        // on the sandbox dirfd when the scan target is the
-                        // root or a single-component subdir; the helper falls
-                        // back to `std::fs::read_dir` for multi-component
-                        // descents and the sandbox-off case.
-                        let scan_rel: &Path = if dir_relative.as_os_str() == "." {
-                            Path::new("")
-                        } else {
-                            dir_relative.as_path()
-                        };
-                        match fast_io::read_dir_via_sandbox_or_fallback(
-                            sandbox_ref,
-                            &dest_dir_owned,
-                            scan_rel,
-                            &dest_path,
-                        ) {
-                            Ok(iter) => iter,
-                            Err(e) => return classify_scan_error(e),
-                        }
-                    };
-                    #[cfg(not(unix))]
-                    let read_dir_iter = match std::fs::read_dir(&dest_path) {
+                    match fast_io::read_dir_via_sandbox_or_fallback(
+                        sandbox_ref,
+                        dest_dir_owned,
+                        scan_rel,
+                        &dest_path,
+                    ) {
                         Ok(iter) => iter,
-                        Err(e) => return classify_scan_error(e),
-                    };
+                        Err(error) => {
+                            plan.notices
+                                .extend(DeleteNotice::list_failed(&dest_path, error));
+                            return plan;
+                        }
+                    }
+                };
+                #[cfg(not(unix))]
+                let read_dir_iter = match std::fs::read_dir(&dest_path) {
+                    Ok(iter) => iter,
+                    Err(error) => {
+                        plan.notices
+                            .extend(DeleteNotice::list_failed(&dest_path, error));
+                        return plan;
+                    }
+                };
 
-                    let mut stats = DeleteStats::new();
-                    let mut deleted_paths = Vec::new();
+                // upstream parity: reload this destination directory's
+                // per-directory merge rules (and its inheriting ancestors')
+                // so dir-merge self-exclusion and merge-driven excludes are
+                // active while deciding deletions. Only entered when the
+                // deletion chain has per-dir merge configs; otherwise the
+                // flat global chain is consulted directly.
+                // `reload_for_directory` takes `&mut self`, so each worker
+                // reloads onto its own clone of the merge chain.
+                let mut local_chain = if needs_perdir_merge {
+                    let mut chain = (*merge_chain).clone();
+                    chain.reload_for_directory(dest_dir_owned, &dir_relative);
+                    Some(chain)
+                } else {
+                    None
+                };
 
-                    // upstream parity: reload this destination directory's
-                    // per-directory merge rules (and its inheriting ancestors')
-                    // so dir-merge self-exclusion and merge-driven excludes are
-                    // active while deciding deletions. Only entered when the
-                    // deletion chain has per-dir merge configs; otherwise the
-                    // flat global chain is consulted directly.
-                    // `reload_for_directory` takes `&mut self`, so each worker
-                    // reloads onto its own clone of the merge chain.
-                    let mut local_chain = if needs_perdir_merge {
-                        let mut chain = (*merge_chain).clone();
-                        chain.reload_for_directory(&dest_dir_owned, &dir_relative);
-                        Some(chain)
+                // upstream: generator.c:delete_in_dir() emits this at
+                // `DEBUG_GTE(DEL, 2)` for every destination directory whose
+                // contents are scanned for deletion.
+                debug_log!(Del, 2, "delete_in_dir({})", dest_path.display());
+
+                #[cfg(unix)]
+                let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
+                    .filter_map(Result::ok)
+                    .map(|view| {
+                        let kind = view.file_type();
+                        (
+                            view.file_name().to_os_string(),
+                            kind.is_some_and(fast_io::EntryKind::is_dir),
+                            kind.is_some_and(fast_io::EntryKind::is_symlink),
+                        )
+                    })
+                    .collect();
+                #[cfg(not(unix))]
+                let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
+                    .filter_map(Result::ok)
+                    .map(|entry| {
+                        let file_type = entry.file_type().ok();
+                        (
+                            entry.file_name(),
+                            file_type.as_ref().is_some_and(|ft| ft.is_dir()),
+                            file_type.as_ref().is_some_and(|ft| ft.is_symlink()),
+                        )
+                    })
+                    .collect();
+                // upstream: generator.c:364-368 - the dirlist is sorted and
+                // walked from the end. The visit order is observable: a
+                // removal can change what a later one finds, as when a
+                // victim is backed up into a --backup-dir that is itself
+                // further down the list.
+                sort_reverse_dirlist_by(&mut listed, |entry| (Path::new(&entry.0), entry.1));
+
+                for (name, is_dir, is_symlink) in listed {
+                    let normalized = normalize_filename_for_compare(&name);
+                    if keep.contains(&normalized) {
+                        continue;
+                    }
+
+                    // upstream: generator.c:delete_in_dir() - is_excluded()
+                    // check before deletion. allows_deletion() evaluates
+                    // protect/risk rules from the global filter chain.
+                    //
+                    // Strip the implicit "." directory prefix when scanning
+                    // the deletion root so a glob like `?` does not see the
+                    // dot as a single-character directory component. Without
+                    // this, descendant matchers (e.g. `?/**`) would match
+                    // top-level deletion candidates as if they sat under a
+                    // single-char parent, suppressing legitimate deletes.
+                    let rel_for_filter = if dir_relative.as_os_str() == "." {
+                        PathBuf::from(&name)
                     } else {
-                        None
+                        dir_relative.join(&name)
+                    };
+                    let allows = match &local_chain {
+                        Some(chain) => chain.allows_deletion(&rel_for_filter, is_dir),
+                        None => flat_chain.allows_deletion(&rel_for_filter, is_dir),
+                    };
+                    if !allows {
+                        // upstream: generator.c:delete_in_dir() - an excluded
+                        // entry never enters get_dirlist()'s candidate set, so
+                        // it is silently protected from deletion. We surface
+                        // that protection at `DEBUG_GTE(DEL, 3)` so the
+                        // per-candidate decision is observable, mirroring the
+                        // `--debug=DEL` diagnostic granularity of upstream.
+                        debug_log!(
+                            Del,
+                            3,
+                            "not deleting {} (protected by filter rule)",
+                            rel_for_filter.display()
+                        );
+                        continue;
+                    }
+
+                    // Check max_delete limit before each deletion.
+                    if let Some(limit) = max_delete {
+                        let current = deletions_performed.load(Ordering::Relaxed);
+                        if current >= limit {
+                            break;
+                        }
+                        deletions_performed.fetch_add(1, Ordering::Relaxed);
+                    }
+
+                    let path = dest_path.join(&name);
+                    // Deletion-root-relative path of this entry, rooted at
+                    // the receiver's sandbox base (`dest_dir_owned`). Top-
+                    // level entries are bare names ("delete.txt"), not
+                    // "./delete.txt" (upstream log_delete, delete.c:180).
+                    let entry_rel: PathBuf = if dir_relative.as_os_str() == "." {
+                        PathBuf::from(&name)
+                    } else {
+                        dir_relative.join(&name)
                     };
 
-                    // upstream: generator.c:delete_in_dir() emits this at
-                    // `DEBUG_GTE(DEL, 2)` for every destination directory whose
-                    // contents are scanned for deletion.
-                    debug_log!(Del, 2, "delete_in_dir({})", dest_path.display());
+                    // upstream: delete.c:80-109 delete_dir_contents() logs
+                    // (via delete_item()->log_delete()) every descendant of
+                    // a doomed directory, children first, before the
+                    // directory's own line. The parallel fast path removes
+                    // the subtree wholesale below, so enumerate the
+                    // descendants here (read-only) and record each as its
+                    // own deletion; order_deletions_upstream re-derives the
+                    // children-before-directory emission order. Only a real
+                    // directory is walked - a symlink (even to a directory)
+                    // is a leaf. Empty for files, so the common path is
+                    // unchanged.
+                    let mut subtree: Vec<DeletedEntry> = Vec::new();
+                    let mut filter = match local_chain.as_mut() {
+                        Some(chain) => DeletionFilter::PerDir(chain),
+                        None => DeletionFilter::Flat(&flat_chain),
+                    };
+                    let emptied = !is_dir
+                        || is_symlink
+                        || record_doomed_dir_descendants(
+                            #[cfg(unix)]
+                            sandbox_ref,
+                            dest_dir_owned,
+                            &entry_rel,
+                            &path,
+                            capture_mode,
+                            &mut filter,
+                            &mut plan.notices,
+                            &mut subtree,
+                        );
+                    let mode = victim_mode(
+                        capture_mode,
+                        #[cfg(unix)]
+                        sandbox_ref,
+                        dest_dir_owned,
+                        &entry_rel,
+                        &path,
+                        is_dir,
+                        is_symlink,
+                    );
+                    // upstream: delete.c:delete_item() emits this at
+                    // `DEBUG_GTE(DEL, 2)` just before removing the entry.
+                    debug_log!(Del, 2, "delete_item({}) mode={:o}", path.display(), mode);
 
-                    #[cfg(unix)]
-                    let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
-                        .filter_map(Result::ok)
-                        .map(|view| {
-                            let kind = view.file_type();
-                            (
-                                view.file_name().to_os_string(),
-                                kind.is_some_and(fast_io::EntryKind::is_dir),
-                                kind.is_some_and(fast_io::EntryKind::is_symlink),
-                            )
-                        })
-                        .collect();
-                    #[cfg(not(unix))]
-                    let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
-                        .filter_map(Result::ok)
-                        .map(|entry| {
-                            let file_type = entry.file_type().ok();
-                            (
-                                entry.file_name(),
-                                file_type.as_ref().is_some_and(|ft| ft.is_dir()),
-                                file_type.as_ref().is_some_and(|ft| ft.is_symlink()),
-                            )
-                        })
-                        .collect();
-                    // upstream: generator.c:364-368 - the dirlist is sorted and
-                    // walked from the end. The visit order is observable: a
-                    // removal can change what a later one finds, as when a
-                    // victim is backed up into a --backup-dir that is itself
-                    // further down the list.
-                    sort_reverse_dirlist_by(&mut listed, |entry| (Path::new(&entry.0), entry.1));
+                    plan.victims.push(PlannedVictim {
+                        rel: entry_rel,
+                        path,
+                        is_dir,
+                        is_symlink,
+                        mode,
+                        emptied,
+                        subtree,
+                    });
+                }
+                plan
+            });
 
-                    for (name, is_dir, is_symlink) in listed {
-                        let normalized = normalize_filename_for_compare(&name);
-                        if keep.contains(&normalized) {
-                            continue;
+        // upstream: generator.c:339-346 - the directory whose listing failed
+        // still loses its other victims; only the directories after it are
+        // spared, and only without --ignore-errors. A --delete-delay pass
+        // only remembers its victims (generator.c:387-388); their contents
+        // are listed when do_delayed_deletions() replays them, ungated
+        // (generator.c:300-313), so a listing failure there stops nothing.
+        let mut io_err_bits: i32 = 0;
+        let blocked_from = if self.config.deletion.ignore_errors || collect_only {
+            None
+        } else {
+            plans
+                .iter()
+                .position(DirPlan::list_failed)
+                .map(|failed| failed + 1)
+        };
+        let blocked = blocked_from.is_some_and(|end| end < plans.len());
+        if let Some(end) = blocked_from {
+            plans.truncate(end);
+        }
+        for plan in &mut plans {
+            let notices = std::mem::take(&mut plan.notices);
+            if collect_only {
+                self.delayed_delete_notices.borrow_mut().extend(notices);
+            } else {
+                io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
+            }
+        }
+
+        #[cfg(unix)]
+        let exec_sandbox = sandbox_for_workers;
+        let per_dir_results: Vec<(DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>)> =
+            crate::parallel_io::map_blocking(plans, threshold, move |plan| {
+                #[cfg(unix)]
+                let sandbox_ref = exec_sandbox.as_deref();
+                let mut stats = DeleteStats::new();
+                let mut deleted_paths = Vec::new();
+                let mut notices = Vec::new();
+                for victim in plan.victims {
+                    let PlannedVictim {
+                        rel: entry_rel,
+                        path,
+                        is_dir,
+                        is_symlink,
+                        mode,
+                        emptied,
+                        mut subtree,
+                    } = victim;
+                    let backup_policy = VictimBackupPolicy {
+                        enabled: backup_enabled,
+                        backup_dir: backup_dir_owned.as_deref(),
+                        suffix: &backup_suffix,
+                        metadata_opts: &metadata_opts_owned,
+                        backup_dir_cache: &backup_dir_cache,
+                    };
+                    if collect_only || dry_run {
+                        for recorded in subtree.iter().filter(|v| v.is_removed()) {
+                            count_deletion(&mut stats, recorded.is_dir, recorded.is_symlink);
                         }
-
-                        // upstream: generator.c:delete_in_dir() - is_excluded()
-                        // check before deletion. allows_deletion() evaluates
-                        // protect/risk rules from the global filter chain.
-                        //
-                        // Strip the implicit "." directory prefix when scanning
-                        // the deletion root so a glob like `?` does not see the
-                        // dot as a single-character directory component. Without
-                        // this, descendant matchers (e.g. `?/**`) would match
-                        // top-level deletion candidates as if they sat under a
-                        // single-char parent, suppressing legitimate deletes.
-                        let rel_for_filter = if dir_relative.as_os_str() == "." {
-                            PathBuf::from(&name)
-                        } else {
-                            dir_relative.join(&name)
-                        };
-                        let allows = match &local_chain {
-                            Some(chain) => chain.allows_deletion(&rel_for_filter, is_dir),
-                            None => flat_chain.allows_deletion(&rel_for_filter, is_dir),
-                        };
-                        if !allows {
-                            // upstream: generator.c:delete_in_dir() - an excluded
-                            // entry never enters get_dirlist()'s candidate set, so
-                            // it is silently protected from deletion. We surface
-                            // that protection at `DEBUG_GTE(DEL, 3)` so the
-                            // per-candidate decision is observable, mirroring the
-                            // `--debug=DEL` diagnostic granularity of upstream.
-                            debug_log!(
-                                Del,
-                                3,
-                                "not deleting {} (protected by filter rule)",
-                                rel_for_filter.display()
-                            );
-                            continue;
+                        deleted_paths.extend(subtree);
+                        if emptied {
+                            count_deletion(&mut stats, is_dir, is_symlink);
                         }
-
-                        // Check max_delete limit before each deletion.
-                        if let Some(limit) = max_delete {
-                            let current = deletions_performed.load(Ordering::Relaxed);
-                            if current >= limit {
-                                break;
-                            }
-                            deletions_performed.fetch_add(1, Ordering::Relaxed);
-                        }
-
-                        let path = dest_path.join(&name);
-                        // Deletion-root-relative path of this entry, rooted at
-                        // the receiver's sandbox base (`dest_dir_owned`). Top-
-                        // level entries are bare names ("delete.txt"), not
-                        // "./delete.txt" (upstream log_delete, delete.c:180).
-                        let entry_rel: PathBuf = if dir_relative.as_os_str() == "." {
-                            PathBuf::from(&name)
-                        } else {
-                            dir_relative.join(&name)
-                        };
-
-                        // upstream: delete.c:80-109 delete_dir_contents() logs
-                        // (via delete_item()->log_delete()) every descendant of
-                        // a doomed directory, children first, before the
-                        // directory's own line. The parallel fast path removes
-                        // the subtree wholesale below, so enumerate the
-                        // descendants here (read-only) and record each as its
-                        // own deletion; order_deletions_upstream re-derives the
-                        // children-before-directory emission order. Only a real
-                        // directory is walked - a symlink (even to a directory)
-                        // is a leaf. Empty for files, so the common path is
-                        // unchanged.
-                        let mut subtree: Vec<DeletedEntry> = Vec::new();
-                        let mut kept: Vec<PathBuf> = Vec::new();
-                        let mut filter = match local_chain.as_mut() {
-                            Some(chain) => DeletionFilter::PerDir(chain),
-                            None => DeletionFilter::Flat(&flat_chain),
-                        };
-                        let emptied = !is_dir
-                            || is_symlink
-                            || record_doomed_dir_descendants(
+                        // upstream: delete.c:178-180 - the directory a kept
+                        // child pins is named after its victims, not removed.
+                        deleted_paths.push(DeletedEntry {
+                            rel: entry_rel,
+                            is_dir,
+                            is_symlink,
+                            mode,
+                            removal: if emptied {
+                                Removal::Removed
+                            } else {
+                                Removal::NotEmpty
+                            },
+                        });
+                    } else {
+                        let mut emptied = emptied;
+                        if relist_doomed && is_dir && !is_symlink {
+                            subtree.clear();
+                            let parent = entry_rel
+                                .parent()
+                                .filter(|parent| !parent.as_os_str().is_empty())
+                                .unwrap_or(Path::new("."));
+                            let mut chain = needs_perdir_merge.then(|| {
+                                let mut chain = (*apply_merge_chain).clone();
+                                chain.reload_for_directory(&dest_dir_owned, parent);
+                                chain
+                            });
+                            let mut filter = match chain.as_mut() {
+                                Some(chain) => DeletionFilter::PerDir(chain),
+                                None => DeletionFilter::Flat(&apply_flat_chain),
+                            };
+                            emptied = record_doomed_dir_descendants(
                                 #[cfg(unix)]
                                 sandbox_ref,
                                 &dest_dir_owned,
@@ -1728,143 +1926,87 @@ impl ReceiverContext {
                                 &path,
                                 capture_mode,
                                 &mut filter,
-                                &mut kept,
+                                &mut notices,
                                 &mut subtree,
                             );
-                        if !emptied {
-                            // upstream: delete.c:178-180 - FINFO for each
-                            // directory a protected child keeps; neither
-                            // counted nor an I/O error.
-                            kept.push(entry_rel.clone());
-                            for dir in &kept {
-                                info_log!(
-                                    Nonreg,
-                                    1,
-                                    "cannot delete non-empty directory: {}",
-                                    dir.display().to_string().replace('\\', "/")
-                                );
-                            }
                         }
-
-                        let mode = victim_mode(
-                            capture_mode,
-                            #[cfg(unix)]
-                            sandbox_ref,
-                            &dest_dir_owned,
-                            &entry_rel,
-                            &path,
-                            is_dir,
-                            is_symlink,
-                        );
-                        // upstream: delete.c:delete_item() emits this at
-                        // `DEBUG_GTE(DEL, 2)` just before removing the entry.
-                        debug_log!(Del, 2, "delete_item({}) mode={:o}", path.display(), mode);
-
-                        // upstream: generator.c:386 `delete_during == 2` records
-                        // the victim via remember_delete() and defers the unlink;
-                        // in collect_only mode the worker only records the entry so
-                        // the physical removal runs later in do_delayed_deletions().
-                        let backup_policy = VictimBackupPolicy {
-                            enabled: backup_enabled,
-                            backup_dir: backup_dir_owned.as_deref(),
-                            suffix: &backup_suffix,
-                            metadata_opts: &metadata_opts_owned,
-                            backup_dir_cache: &backup_dir_cache,
-                        };
-                        if collect_only || dry_run {
-                            for recorded in &subtree {
-                                count_deletion(&mut stats, recorded.is_dir, recorded.is_symlink);
-                            }
-                            deleted_paths.extend(subtree);
-                            if emptied {
-                                count_deletion(&mut stats, is_dir, is_symlink);
-                                deleted_paths.push(DeletedEntry {
-                                    rel: entry_rel,
-                                    is_dir,
-                                    is_symlink,
-                                    mode,
-                                    removal: Removal::Removed,
-                                });
-                            }
-                        } else {
-                            let removal = if !emptied {
-                                // The directory a protected descendant keeps
-                                // stays; only its recorded victims go.
-                                remove_recorded_victims(
-                                    #[cfg(unix)]
-                                    sandbox_ref,
-                                    &dest_dir_owned,
-                                    &mut subtree,
-                                    &backup_policy,
-                                    false,
-                                );
-                                None
-                            } else if is_dir && !is_symlink {
-                                remove_doomed_dir(
-                                    #[cfg(unix)]
-                                    sandbox_ref,
-                                    &dest_dir_owned,
-                                    &entry_rel,
-                                    &path,
-                                    &mut subtree,
-                                    &backup_policy,
-                                )
-                            } else {
-                                // upstream: delete.c:228-237 - back up the
-                                // file victim (when --backup) before unlinking
-                                // it. SEC-1.q2 audit row #7: the fallback
-                                // unlink still routes through the sandbox dirfd.
+                        let removal = if !emptied {
+                            // The directory a protected descendant keeps
+                            // stays; only its recorded victims go.
+                            remove_recorded_victims(
                                 #[cfg(unix)]
-                                let result = super::backup::remove_file_victim(
-                                    backup_enabled,
-                                    backup_dir_owned.as_deref(),
-                                    &backup_suffix,
-                                    &path,
-                                    &entry_rel,
-                                    &dest_dir_owned,
-                                    sandbox_ref,
-                                    &metadata_opts_owned,
-                                    &backup_dir_cache,
-                                );
-                                #[cfg(not(unix))]
-                                let result = super::backup::remove_file_victim(
-                                    backup_enabled,
-                                    backup_dir_owned.as_deref(),
-                                    &backup_suffix,
-                                    &path,
-                                    &dest_dir_owned,
-                                    &metadata_opts_owned,
-                                    &backup_dir_cache,
-                                );
-                                Removal::of(result)
-                            };
-                            // upstream: delete_item() bumps stats.deleted_*
-                            // once per removed entry.
-                            for removed in subtree.iter().filter(|v| v.is_removed()) {
-                                count_deletion(&mut stats, removed.is_dir, removed.is_symlink);
+                                sandbox_ref,
+                                &dest_dir_owned,
+                                &mut subtree,
+                                &backup_policy,
+                                false,
+                            );
+                            Some(Removal::NotEmpty)
+                        } else if is_dir && !is_symlink {
+                            remove_doomed_dir(
+                                #[cfg(unix)]
+                                sandbox_ref,
+                                &dest_dir_owned,
+                                &entry_rel,
+                                &path,
+                                &mut subtree,
+                                &backup_policy,
+                            )
+                        } else {
+                            // upstream: delete.c:228-237 - back up the
+                            // file victim (when --backup) before unlinking
+                            // it. SEC-1.q2 audit row #7: the fallback
+                            // unlink still routes through the sandbox dirfd.
+                            #[cfg(unix)]
+                            let result = super::backup::remove_file_victim(
+                                backup_enabled,
+                                backup_dir_owned.as_deref(),
+                                &backup_suffix,
+                                &path,
+                                &entry_rel,
+                                &dest_dir_owned,
+                                sandbox_ref,
+                                &metadata_opts_owned,
+                                &backup_dir_cache,
+                            );
+                            #[cfg(not(unix))]
+                            let result = super::backup::remove_file_victim(
+                                backup_enabled,
+                                backup_dir_owned.as_deref(),
+                                &backup_suffix,
+                                &path,
+                                &dest_dir_owned,
+                                &metadata_opts_owned,
+                                &backup_dir_cache,
+                            );
+                            Removal::of(result)
+                        };
+                        // upstream: delete_item() bumps stats.deleted_*
+                        // once per removed entry.
+                        for removed in subtree.iter().filter(|v| v.is_removed()) {
+                            count_deletion(&mut stats, removed.is_dir, removed.is_symlink);
+                        }
+                        deleted_paths.extend(subtree);
+                        if let Some(removal) = removal {
+                            if removal.is_removed() {
+                                count_deletion(&mut stats, is_dir, is_symlink);
                             }
-                            deleted_paths.extend(subtree);
-                            if let Some(removal) = removal {
-                                if removal.is_removed() {
-                                    count_deletion(&mut stats, is_dir, is_symlink);
-                                }
-                                // Lines are emitted after the parallel pass,
-                                // in upstream's order (see
-                                // `order_deletions_upstream`), so the unlinks
-                                // stay parallel.
-                                deleted_paths.push(DeletedEntry {
-                                    rel: entry_rel,
-                                    is_dir,
-                                    is_symlink,
-                                    mode,
-                                    removal,
-                                });
-                            }
+                            // Lines are emitted after the parallel pass,
+                            // in upstream's order (see
+                            // `order_deletions_upstream`), so the unlinks
+                            // stay parallel.
+                            deleted_paths.push(DeletedEntry {
+                                rel: entry_rel,
+                                is_dir,
+                                is_symlink,
+                                mode,
+                                removal,
+                            });
                         }
                     }
-                    (stats, deleted_paths, None)
-                },
-            );
+                }
+                (stats, deleted_paths, notices)
+            });
 
         // upstream: generator.c:330-331 - the parallel scan above ran the
         // per-directory delete_in_dir work with no writer access, so poke the
@@ -1873,14 +2015,10 @@ impl ReceiverContext {
         writer.maybe_send_keepalive_once_written()?;
 
         let mut combined = DeleteStats::new();
-        // UTS-16.b: a directory whose listing hit a fail-loud sandbox class
-        // (ELOOP / EOPNOTSUPP / ENOTDIR / EPERM) surfaces IOERR_GENERAL here so
-        // the run exits RERR_PARTIAL (23). A failed removal is reported per
-        // entry in the emission loop below instead.
-        let mut io_err_bits: i32 = 0;
         let mut all_deleted: Vec<DeletedEntry> = Vec::new();
         // (populated below; reordered post-loop by order_deletions_upstream)
-        for (s, deleted_paths, worker_err) in per_dir_results {
+        for (s, deleted_paths, notices) in per_dir_results {
+            io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
             combined.files = combined.files.saturating_add(s.files);
             combined.dirs = combined.dirs.saturating_add(s.dirs);
             combined.symlinks = combined.symlinks.saturating_add(s.symlinks);
@@ -1888,10 +2026,6 @@ impl ReceiverContext {
             combined.specials = combined.specials.saturating_add(s.specials);
 
             all_deleted.extend(deleted_paths);
-
-            if worker_err.is_some() {
-                io_err_bits |= crate::generator::io_error_flags::IOERR_GENERAL;
-            }
         }
 
         // Emit the `deleting`/`*deleting` lines in upstream's deterministic
@@ -1934,10 +2068,16 @@ impl ReceiverContext {
                 }
             }
         }
+        // A remembered plan keeps its kept directories so the replay names
+        // them in order; nothing was removed or failed yet.
         let all_deleted = all_deleted
             .into_iter()
-            .filter(DeletedEntry::is_removed)
+            .filter(|entry| collect_only || entry.is_removed())
             .collect();
+
+        if blocked {
+            self.io_error_blocks_deletion(io_err_bits, writer);
+        }
 
         // Only the serial executor above enforces a cap, so nothing is skipped
         // on this path.
@@ -2145,6 +2285,14 @@ impl ReceiverContext {
             // each per-directory scan, matching delete_in_dir()'s cadence
             // exactly on this serial path. A strict no-op unless --timeout is set.
             state.writer.maybe_send_keepalive_once_written()?;
+            // upstream: generator.c:339-346 - a listing that failed earlier in
+            // this pass stops deletion in every later directory.
+            if state
+                .receiver
+                .io_error_blocks_deletion(state.io_err_bits, &mut *state.writer)
+            {
+                break;
+            }
             // Stop scanning once the cap is exhausted: every further candidate
             // would only add to the skipped count, and upstream stops issuing
             // deletions the moment the limit is reached.
@@ -2186,12 +2334,8 @@ impl ReceiverContext {
             };
             let entries = match state.scan_dir(scan_rel, &dest_path) {
                 Ok(entries) => entries,
-                Err(e) => {
-                    if let Some(err) = fail_loud_unlink_error(e) {
-                        return Err(err);
-                    }
-                    // EACCES / NotFound: upstream leaves the directory alone.
-                    state.io_err_bits |= crate::generator::io_error_flags::IOERR_GENERAL;
+                Err(error) => {
+                    state.report_list_failure(&dest_path, error);
                     continue;
                 }
             };
@@ -2328,10 +2472,9 @@ impl ReceiverContext {
     ///
     /// The `--max-delete` counter continues upstream's global
     /// `stats.deleted_files`, and each child the cap refuses joins the run-wide
-    /// `skipped_deletes`. One deliberate narrowing against
-    /// `delete_dir_contents()`: a failed scan raises no `io_error` bit of its
-    /// own - the caller's `rmdir` then fails `ENOTEMPTY` and reports the refusal
-    /// at `FERROR_XFER`, which is what lifts the exit code.
+    /// `skipped_deletes`. A child directory that cannot be listed is reported
+    /// and raises IOERR_GENERAL for the rest of the run, as `get_dirlist()`
+    /// does, so later delete passes skip their deletions.
     ///
     /// # Upstream Reference
     ///
@@ -2533,6 +2676,17 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         }
     }
 
+    /// Reports a directory listing that failed; a vanished directory is
+    /// treated as empty.
+    ///
+    /// upstream: flist.c:2376-2385 `send_directory()`.
+    fn report_list_failure(&mut self, path: &Path, error: io::Error) {
+        let notices = DeleteNotice::list_failed(path, error).into_iter().collect();
+        self.io_err_bits |=
+            self.receiver
+                .report_delete_notices(&mut *self.writer, self.dest_dir, notices);
+    }
+
     /// Removes every child of `path` depth-first, leaving the directory node
     /// itself in place. Returns `true` when the directory ended up empty.
     ///
@@ -2553,11 +2707,8 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     ) -> io::Result<bool> {
         let mut children = match self.scan_dir(rel, path) {
             Ok(children) => children,
-            Err(e) => {
-                if let Some(err) = fail_loud_unlink_error(e) {
-                    return Err(err);
-                }
-                self.io_err_bits |= crate::generator::io_error_flags::IOERR_GENERAL;
+            Err(error) => {
+                self.report_list_failure(path, error);
                 return Ok(false);
             }
         };
@@ -2850,55 +3001,6 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     }
 }
 
-/// Classifies a `read_dir` failure inside the parallel deletion worker.
-///
-/// Returns the worker tuple with the error threaded into the third slot
-/// only when the error is fail-loud: ELOOP from a chdir-symlink swap,
-/// EOPNOTSUPP from a sandbox-anchored refusal, ENOTDIR from a planted
-/// file on the scan target, and every other non-EACCES/NotFound class.
-/// EACCES is the upstream-parity non-fatal class (matches
-/// `generator.c:delete_in_dir` where a permission failure leaves the
-/// directory alone and the io_error bit drives the non-zero exit).
-/// NotFound mirrors upstream's continue-on-vanished semantics: a
-/// directory that disappeared between the file-list snapshot and the
-/// scan is benign and must not stop the rest of the sweep.
-///
-/// # Upstream Reference
-///
-/// - `generator.c:delete_in_dir()` - "delete_in_dir: opendir failed"
-///   path classifies EACCES as non-fatal (io_error bit only) and every
-///   other class as a fatal scan failure.
-fn classify_scan_error(e: io::Error) -> (DeleteStats, Vec<DeletedEntry>, Option<io::Error>) {
-    match fail_loud_unlink_error(e) {
-        Some(err) => (DeleteStats::new(), Vec::new(), Some(err)),
-        None => (DeleteStats::new(), Vec::new(), None),
-    }
-}
-
-/// Classifies an unlink/scan failure as fail-loud or upstream-parity.
-///
-/// Returns `Some(e)` when the error class is a security boundary the
-/// receiver must surface as a non-zero exit (ELOOP from a TOCTOU swap,
-/// EOPNOTSUPP / `Unsupported` from a sandbox-anchored refusal, ENOTDIR
-/// from a planted file on the scan target, EPERM from a chattr-immutable
-/// target). Returns `None` for the upstream-parity non-fatal classes:
-/// EACCES (matches `delete.c:144-176 delete_item` where a permission
-/// failure increments the io_error bit and continues) and NotFound
-/// (matches the continue-on-vanished semantics).
-///
-/// # Upstream Reference
-///
-/// - `delete.c:144-176 delete_item` - EACCES is non-fatal; every other
-///   class is rsyserr+set_io_error()+continue, which drives a non-zero
-///   `g_exit_code = RERR_PARTIAL` via the io_error bit.
-fn fail_loud_unlink_error(e: io::Error) -> Option<io::Error> {
-    if e.kind() == io::ErrorKind::PermissionDenied || e.kind() == io::ErrorKind::NotFound {
-        None
-    } else {
-        Some(e)
-    }
-}
-
 /// Whether `path` exists on a filesystem outside `devs`.
 ///
 /// A missing directory is inside: upstream gives a directory it failed to stat
@@ -3123,86 +3225,6 @@ mod emit_notification_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    /// EDG-SANDBOX.A/B contract test: discrimination between the
-    /// upstream-parity non-fatal classes (EACCES, NotFound) and the
-    /// fail-loud security boundaries (everything else).
-    ///
-    /// The pre-fix `Err(_) => debug_log!` and `Err(_) => return empty
-    /// stats` patterns dropped every class without distinction. The fix
-    /// routes EACCES/NotFound through the upstream-parity branch and
-    /// surfaces every other class as `Some(e)` so the outer collector
-    /// produces a non-zero `io::Result`.
-    #[test]
-    fn fail_loud_unlink_error_discriminates_by_class() {
-        // EACCES is the upstream-parity non-fatal branch.
-        // upstream: delete.c:144-176 delete_item - permission denied is
-        // non-fatal; the io_error bit drives the non-zero exit.
-        let eacces = io::Error::from(io::ErrorKind::PermissionDenied);
-        assert!(
-            fail_loud_unlink_error(eacces).is_none(),
-            "EACCES must take the upstream-parity non-fatal branch",
-        );
-
-        // NotFound matches upstream's continue-on-vanished semantics.
-        let enoent = io::Error::from(io::ErrorKind::NotFound);
-        assert!(
-            fail_loud_unlink_error(enoent).is_none(),
-            "NotFound must take the continue-on-vanished branch",
-        );
-
-        // ELOOP is the canonical fail-loud sandbox-class error: a
-        // mid-syscall symlink swap on the leaf surfaces as ELOOP under
-        // `openat2(RESOLVE_NO_SYMLINKS)` (Linux) and `openat(O_NOFOLLOW)`
-        // on the path-based fallback.
-        let eloop = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
-        let propagated = fail_loud_unlink_error(eloop)
-            .expect("ELOOP must surface as Err so the receiver exits non-zero");
-        assert_ne!(propagated.kind(), io::ErrorKind::PermissionDenied);
-        assert_ne!(propagated.kind(), io::ErrorKind::NotFound);
-
-        // ENOTDIR is the macOS/BSD fail-loud class produced when the
-        // sandbox finds a non-directory at the resolved path (a planted
-        // file at the scan target).
-        let enotdir = io::Error::from_raw_os_error(fast_io::errno::ENOTDIR);
-        assert!(
-            fail_loud_unlink_error(enotdir).is_some(),
-            "ENOTDIR must surface as Err (planted-file-where-dir trap)",
-        );
-
-        // EOPNOTSUPP / `Unsupported` is the sandbox-anchored refusal
-        // class. The fix must propagate it instead of pretending the
-        // unlink succeeded.
-        let eopnotsupp = io::Error::from_raw_os_error(fast_io::errno::EOPNOTSUPP);
-        assert!(
-            fail_loud_unlink_error(eopnotsupp).is_some(),
-            "EOPNOTSUPP must surface as Err (sandbox-anchored refusal)",
-        );
-    }
-
-    /// EDG-SANDBOX.A: the parallel worker's tuple-shape contract -
-    /// `classify_scan_error` reuses the same discrimination so a `read_dir`
-    /// failure routes through identical fail-loud / non-fatal logic as the
-    /// unlink path.
-    #[test]
-    fn classify_scan_error_threads_fail_loud_class() {
-        let eloop = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
-        let (stats, paths, worker_err) = classify_scan_error(eloop);
-        assert_eq!(stats.total(), 0);
-        assert!(paths.is_empty());
-        let err = worker_err
-            .expect("ELOOP on read_dir must propagate as Err so the outer caller exits non-zero");
-        assert_ne!(err.kind(), io::ErrorKind::PermissionDenied);
-
-        // EACCES on the scan is the upstream-parity non-fatal branch -
-        // matches `generator.c:delete_in_dir` "opendir failed" path.
-        let eacces = io::Error::from(io::ErrorKind::PermissionDenied);
-        let (_stats, _paths, worker_err) = classify_scan_error(eacces);
-        assert!(
-            worker_err.is_none(),
-            "EACCES on scan must take the upstream-parity non-fatal branch",
-        );
-    }
 
     /// Mount-point data-loss protection: under `--one-file-system` the delete
     /// pass must never remove a destination directory that lives on a different

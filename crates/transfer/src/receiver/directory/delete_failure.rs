@@ -14,7 +14,7 @@
 //!   `rsyserr(FERROR_XFER, errno, "delete_file: %s(%s) failed", what, fbuf)`.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::receiver::ReceiverContext;
 
@@ -77,6 +77,35 @@ pub(in crate::receiver) enum DeleteVerdict {
     Failed,
 }
 
+/// A notice the delete pass owes the user for a directory it walked.
+///
+/// The parallel phases cannot reach the writer, so they record these in walk
+/// order and the pass prints them afterwards.
+#[derive(Debug)]
+pub(in crate::receiver) enum DeleteNotice {
+    /// A directory that could not be listed.
+    ListFailed {
+        /// Absolute path of the directory.
+        path: PathBuf,
+        /// The error the listing returned.
+        error: io::Error,
+    },
+}
+
+impl DeleteNotice {
+    /// The notice for a listing of `path` that failed with `error`, or `None`
+    /// when the directory is simply gone.
+    ///
+    /// upstream: flist.c:2376-2381 - `send_directory()` returns quietly on
+    /// `ENOENT` (`get_dirlist()` passes no `FLAG_PERHAPS_DIR`).
+    pub(in crate::receiver) fn list_failed(path: &Path, error: io::Error) -> Option<Self> {
+        (error.kind() != io::ErrorKind::NotFound).then(|| Self::ListFailed {
+            path: path.to_path_buf(),
+            error,
+        })
+    }
+}
+
 /// Classifies `failure` the way `delete_item()` does.
 ///
 /// upstream: delete.c:260-269.
@@ -135,6 +164,48 @@ impl ReceiverContext {
             }
         }
         verdict
+    }
+
+    /// Prints `notices` in order and returns the `io_error` bits they raise.
+    ///
+    /// A failed listing is an `FERROR_XFER` line, so the run exits 23, and
+    /// raises IOERR_GENERAL, which stops every later directory's deletions
+    /// unless `--ignore-errors` is given.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2384-2385` - `io_error |= IOERR_GENERAL; rsyserr(FERROR_XFER,
+    ///   errno, "opendir %s failed", full_fname(fbuf))`
+    /// - `delete.c:178-180` - `cannot delete non-empty directory: %s`
+    pub(in crate::receiver) fn report_delete_notices<W>(
+        &self,
+        writer: &mut W,
+        dest_dir: &Path,
+        notices: Vec<DeleteNotice>,
+    ) -> i32
+    where
+        W: crate::writer::MsgInfoSender + ?Sized,
+    {
+        use crate::generator::io_error_flags::IOERR_GENERAL;
+
+        let mut bits = 0;
+        for notice in notices {
+            match notice {
+                DeleteNotice::ListFailed { path, error } => {
+                    bits |= IOERR_GENERAL;
+                    let _ = self.emit_generator_error_xfer(
+                        writer,
+                        &format!(
+                            "opendir {} failed",
+                            self.full_fname_in_dest(dest_dir, &path)
+                        ),
+                        &error,
+                    );
+                }
+            }
+        }
+        self.delete_io_error.set(self.delete_io_error.get() | bits);
+        bits
     }
 
     /// Prints the notice for a directory the delete pass had to keep.

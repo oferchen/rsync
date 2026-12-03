@@ -612,6 +612,14 @@ pub struct ReceiverContext {
     /// [`execute_delayed_deletions`]: Self::execute_delayed_deletions
     pub(in crate::receiver) delayed_delete_victims:
         Vec<crate::receiver::directory::deletion::DeletedEntry>,
+    /// Listing failures met while a `--delete-delay` plan was recorded.
+    /// Upstream lists a remembered directory only when the replay deletes it,
+    /// so these are reported, and raise the I/O error, at replay time.
+    ///
+    /// upstream: generator.c:300-313 do_delayed_deletions() -> delete_item()
+    /// -> delete.c:delete_dir_contents() -> flist.c:2376-2385.
+    pub(in crate::receiver) delayed_delete_notices:
+        std::cell::RefCell<Vec<crate::receiver::directory::delete_failure::DeleteNotice>>,
     /// The candidates a `--delete-delay` run remembered while `--max-delete`
     /// or `--one-file-system` routes deletion through the serial executor,
     /// awaiting `execute_remembered_deletions` after the transfer.
@@ -632,7 +640,13 @@ pub struct ReceiverContext {
     ///
     /// upstream: generator.c:339-346 - `delete_in_dir()` returns early (printing
     /// once) whenever `io_error & IOERR_GENERAL && !ignore_errors`.
-    pub(in crate::receiver) io_error_delete_warning_emitted: bool,
+    pub(in crate::receiver) io_error_delete_warning_emitted: std::cell::Cell<bool>,
+    /// `io_error` bits the delete pass raised itself (a directory it could not
+    /// list), which stop later deletions just as a sender-side error does.
+    ///
+    /// upstream: flist.c:2384 - `send_directory()` sets the global `io_error`
+    /// that generator.c:339 `delete_in_dir()` checks.
+    pub(in crate::receiver) delete_io_error: std::cell::Cell<i32>,
     /// Deletions `--max-delete` refused anywhere in the run - every delete sweep
     /// and every directory emptied to make room - reported once at the end of
     /// the generator by `finish_delete_limit`.
@@ -845,8 +859,10 @@ impl ReceiverContext {
             created_stats: std::cell::Cell::new(protocol::stats::CreatedStats::new()),
             got_xfer_error: std::cell::Cell::new(false),
             delayed_delete_victims: Vec::new(),
+            delayed_delete_notices: std::cell::RefCell::new(Vec::new()),
             delayed_capped_deletions: std::cell::RefCell::new(Vec::new()),
-            io_error_delete_warning_emitted: false,
+            io_error_delete_warning_emitted: std::cell::Cell::new(false),
+            delete_io_error: std::cell::Cell::new(0),
             skipped_deletes: std::cell::Cell::new(0),
             // upstream: read_batch defaults off; the network path never sets it.
             local_replay: false,
