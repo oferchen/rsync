@@ -74,5 +74,8 @@ pub mod signal;
 /// Host user and group database lookups (Unix).
 #[cfg(unix)]
 pub mod user_db;
+/// Permanent identity switch for `--copy-as`.
+#[cfg(any(unix, windows))]
+pub mod user_switch;
 /// Windows Service Control Manager (SCM) integration.
 pub mod windows_service;

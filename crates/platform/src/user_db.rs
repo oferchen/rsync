@@ -69,25 +69,41 @@ pub fn group_gid(name: &[u8]) -> io::Result<Option<u32>> {
     )
 }
 
+/// A user's login name and primary gid from the passwd database.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PasswdEntry {
+    /// Login name, as raw bytes.
+    pub name: Vec<u8>,
+    /// Primary (login) group id.
+    pub gid: u32,
+}
+
+/// Returns the passwd entry for `uid`, or `None` when the database has none.
+pub fn passwd_entry(uid: u32) -> io::Result<Option<PasswdEntry>> {
+    passwd_by_uid(uid, |pwd| PasswdEntry {
+        name: entry_name(pwd.pw_name),
+        gid: pwd.pw_gid,
+    })
+}
+
 /// Returns every gid the user `uid` belongs to, primary group first.
 ///
 /// Fails with `NotFound` when `uid` has no passwd entry, as upstream's
 /// `getallgroups()` returns "getpwuid failed".
 pub fn user_groups(uid: u32) -> io::Result<Vec<u32>> {
-    let (name, primary) = passwd_by_uid(uid, |pwd| (entry_name(pwd.pw_name), pwd.pw_gid))?
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("no passwd entry for uid {uid}"),
-            )
-        })?;
-    let name = CString::new(name).map_err(|_| {
+    let entry = passwd_entry(uid)?.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no passwd entry for uid {uid}"),
+        )
+    })?;
+    let name = CString::new(entry.name).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "user name contains an interior NUL byte",
         )
     })?;
-    group_list(&name, primary)
+    group_list(&name, entry.gid)
 }
 
 #[allow(unsafe_code)]
@@ -195,6 +211,13 @@ mod tests {
         assert_eq!(group_gid(b"oc-rsync-no-such-group").unwrap(), None);
         assert_eq!(user_uid(b"a\0b").unwrap(), None);
         assert_eq!(group_gid(b"a\0b").unwrap(), None);
+    }
+
+    #[test]
+    fn passwd_entry_matches_the_name_lookup() {
+        let entry = passwd_entry(0).unwrap().expect("uid 0 has a passwd entry");
+        assert_eq!(Some(entry.name), user_name(0).unwrap());
+        assert_eq!(entry.gid, 0);
     }
 
     #[test]
