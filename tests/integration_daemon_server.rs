@@ -17,6 +17,7 @@ mod integration;
 use daemon::{DaemonConfig, run_daemon};
 #[allow(unused_imports)]
 use integration::helpers::*;
+use platform::env::EnvGuard;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -36,43 +37,6 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 /// Environment variable names for fallback control.
 const DAEMON_FALLBACK_ENV: &str = "OC_RSYNC_DAEMON_FALLBACK";
 const CLIENT_FALLBACK_ENV: &str = "OC_RSYNC_FALLBACK";
-
-/// Scoped helper that applies an environment change and restores the previous
-/// value when dropped.
-struct EnvGuard {
-    key: String,
-    previous: Option<String>,
-}
-
-impl EnvGuard {
-    fn set(key: &str, value: &str) -> Self {
-        let previous = std::env::var(key).ok();
-        // SAFETY: This is for test isolation
-        unsafe {
-            std::env::set_var(key, value);
-        }
-        Self {
-            key: key.to_string(),
-            previous,
-        }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        if let Some(ref value) = self.previous {
-            // SAFETY: Restoring previous value
-            unsafe {
-                std::env::set_var(&self.key, value);
-            }
-        } else {
-            // SAFETY: Removing variable
-            unsafe {
-                std::env::remove_var(&self.key);
-            }
-        }
-    }
-}
 
 /// Binds the daemon's loopback listener before the daemon starts.
 ///

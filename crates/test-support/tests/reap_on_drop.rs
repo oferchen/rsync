@@ -46,9 +46,7 @@ const STUB: &str = env!("CARGO_BIN_EXE_sigterm-flag-stub");
 /// which is exactly the distinction under test: only a guard that both kills
 /// and waits makes this report `false`.
 fn pid_exists(pid: u32) -> bool {
-    // SAFETY: `kill` with signal 0 performs the permission and existence check
-    // without delivering a signal, and cannot invalidate any Rust state.
-    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    platform::signal::process_exists(pid)
 }
 
 /// Delivers `signal` to `pid`, failing loudly if the target has vanished.

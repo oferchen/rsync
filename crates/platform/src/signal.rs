@@ -264,6 +264,24 @@ pub fn send_signal(pid: u32, signal: i32) -> io::Result<()> {
     kill(Pid::from_raw(pid), signal).map_err(io::Error::from)
 }
 
+/// Whether `pid` still occupies a process-table slot.
+///
+/// `kill(pid, 0)` succeeds for a live process and for an un-reaped zombie
+/// alike; `EPERM` also means the process exists, only that it belongs to
+/// another user. A `pid` that does not fit a `pid_t` names no process.
+#[cfg(unix)]
+#[must_use]
+pub fn process_exists(pid: u32) -> bool {
+    use nix::errno::Errno;
+    use nix::sys::signal::kill;
+    use nix::unistd::Pid;
+
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    matches!(kill(Pid::from_raw(pid), None), Ok(()) | Err(Errno::EPERM))
+}
+
 /// No-op signal registration for platforms that are neither Unix nor Windows.
 #[cfg(all(not(unix), not(windows)))]
 pub fn register_signal_handlers() -> io::Result<SignalFlags> {
@@ -310,6 +328,28 @@ mod tests {
         send_sigusr1(child.id()).expect("send SIGUSR1");
         let status = child.wait().expect("wait");
         assert_eq!(status.signal(), Some(libc::SIGUSR1));
+    }
+
+    /// A child counts as present until it is reaped, including while it is a
+    /// zombie, and is gone once `wait` has collected it.
+    #[cfg(unix)]
+    #[test]
+    fn process_exists_until_the_child_is_reaped() {
+        let mut child = std::process::Command::new("true")
+            .spawn()
+            .expect("spawn true");
+        let pid = child.id();
+        assert!(process_exists(std::process::id()), "own process exists");
+        assert!(
+            process_exists(pid),
+            "unreaped child exists (live or zombie)"
+        );
+        child.wait().expect("wait");
+        assert!(!process_exists(pid), "reaped child is gone");
+        assert!(
+            !process_exists(u32::MAX),
+            "out-of-range pid names no process"
+        );
     }
     use std::sync::atomic::Ordering;
 

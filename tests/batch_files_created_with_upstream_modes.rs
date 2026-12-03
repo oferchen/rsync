@@ -37,7 +37,6 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -67,12 +66,7 @@ fn oc_binary() -> PathBuf {
 /// where only async-signal-safe calls are permitted - `umask(2)` is one.
 fn command_with_open_umask(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
-    unsafe {
-        command.pre_exec(|| {
-            libc::umask(0);
-            Ok(())
-        });
-    }
+    platform::process::set_child_umask(&mut command, 0);
     command
 }
 

@@ -773,9 +773,8 @@ impl StalledTransfer {
 #[allow(dead_code)]
 pub fn signal_and_wait(child: &mut Child, signal: libc::c_int) -> ExitStatus {
     let pid = child.id();
-    // SAFETY: sending a signal to a child this process spawned and has not reaped.
-    let ret = unsafe { libc::kill(pid as libc::pid_t, signal) };
-    assert_eq!(ret, 0, "failed to send signal {signal} to child pid {pid}");
+    platform::signal::send_signal(pid, signal)
+        .unwrap_or_else(|e| panic!("failed to send signal {signal} to child pid {pid}: {e}"));
     child
         .wait()
         .unwrap_or_else(|e| panic!("error waiting for client pid {pid}: {e}"))

@@ -459,7 +459,7 @@ fn sparse_handles_threshold_boundary_sizes() {
 #[cfg(target_os = "linux")]
 #[test]
 fn sparse_creates_actual_filesystem_holes() {
-    use std::os::unix::io::AsRawFd;
+    use nix::unistd::{Whence, lseek};
 
     let test_dir = TestDir::new().expect("create test dir");
     let src_dir = test_dir.mkdir("src").unwrap();
@@ -485,24 +485,15 @@ fn sparse_creates_actual_filesystem_holes() {
     // Use SEEK_HOLE/SEEK_DATA to detect actual holes
     let dest_file = dest_dir.join("holes.bin");
     let file = fs::File::open(&dest_file).expect("open");
-    let fd = file.as_raw_fd();
+    let first_data = lseek(&file, 0, Whence::SeekData).expect("SEEK_DATA");
+    assert_eq!(first_data, 0, "data starts at offset 0");
 
-    const SEEK_DATA: i32 = 3;
-    const SEEK_HOLE: i32 = 4;
-
-    unsafe {
-        // Find first data region (should be at 0)
-        let first_data = libc::lseek(fd, 0, SEEK_DATA);
-        assert!(first_data >= 0, "should find data");
-
-        // Find first hole
-        let first_hole = libc::lseek(fd, 0, SEEK_HOLE);
-        assert!(first_hole > 0, "should find hole after initial data");
-        assert!(
-            first_hole < 128 * 1024,
-            "first hole should be before second data region"
-        );
-    }
+    let first_hole = lseek(&file, 0, Whence::SeekHole).expect("SEEK_HOLE");
+    assert!(first_hole > 0, "should find hole after initial data");
+    assert!(
+        first_hole < 128 * 1024,
+        "first hole should be before second data region"
+    );
 }
 
 #[test]

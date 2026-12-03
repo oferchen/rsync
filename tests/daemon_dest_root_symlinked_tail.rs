@@ -59,8 +59,7 @@ fn spawn_daemon(root: &Path, port: u16, module: &Path) -> test_support::inetd_se
 
 #[test]
 fn a_symlinked_tail_component_cannot_redirect_the_attribute_apply() {
-    // SAFETY: geteuid() has no preconditions and cannot fail.
-    if unsafe { libc::geteuid() } == 0 {
+    if platform::privilege::effective_uid() == 0 {
         println!("SKIP: running as root, the daemon drops to nobody");
         return;
     }
@@ -114,8 +113,7 @@ fn a_symlinked_tail_component_cannot_redirect_the_attribute_apply() {
 /// (upstream's link-dest-pathroot cell).
 #[test]
 fn an_in_module_symlinked_tail_still_receives_the_destination_attrs() {
-    // SAFETY: geteuid() has no preconditions and cannot fail.
-    if unsafe { libc::geteuid() } == 0 {
+    if platform::privilege::effective_uid() == 0 {
         println!("SKIP: running as root, the daemon drops to nobody");
         return;
     }

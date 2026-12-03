@@ -8,9 +8,10 @@
 
 #![cfg(unix)]
 
+use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::fs;
 use std::io::Read;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -26,29 +27,17 @@ fn oc_rsync_binary() -> PathBuf {
     built
 }
 
-fn nonblocking(fd: RawFd) -> bool {
-    // SAFETY: F_GETFL reads the flags of a descriptor this test owns.
-    #[allow(unsafe_code)]
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    assert!(
-        flags >= 0,
-        "fcntl(F_GETFL): {}",
-        std::io::Error::last_os_error()
-    );
-    flags & libc::O_NONBLOCK != 0
+fn status_flags(fd: impl AsFd) -> OFlag {
+    OFlag::from_bits_retain(fcntl(fd, FcntlArg::F_GETFL).expect("fcntl(F_GETFL)"))
 }
 
-fn set_nonblocking(fd: RawFd) {
-    // SAFETY: F_GETFL/F_SETFL on a descriptor this test owns; only O_NONBLOCK changes.
-    #[allow(unsafe_code)]
-    let rc = unsafe {
-        libc::fcntl(
-            fd,
-            libc::F_SETFL,
-            libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK,
-        )
-    };
-    assert_eq!(rc, 0, "fcntl(F_SETFL): {}", std::io::Error::last_os_error());
+fn nonblocking(fd: impl AsFd) -> bool {
+    status_flags(fd).contains(OFlag::O_NONBLOCK)
+}
+
+fn set_nonblocking(fd: impl AsFd) {
+    let flags = status_flags(fd.as_fd()) | OFlag::O_NONBLOCK;
+    fcntl(fd, FcntlArg::F_SETFL(flags)).expect("fcntl(F_SETFL)");
 }
 
 #[test]
@@ -67,9 +56,9 @@ fn remote_shell_server_leaves_shared_stderr_blocking() {
 
     let (mut reader, writer) = std::io::pipe().expect("stderr pipe");
     let probe = writer.try_clone().expect("dup stderr write end");
-    set_nonblocking(probe.as_raw_fd());
+    set_nonblocking(&probe);
     assert!(
-        nonblocking(probe.as_raw_fd()),
+        nonblocking(&probe),
         "precondition: stderr starts non-blocking"
     );
 
@@ -90,7 +79,7 @@ fn remote_shell_server_leaves_shared_stderr_blocking() {
         text
     });
     let status = child.wait().expect("wait oc-rsync");
-    let blocking_after = !nonblocking(probe.as_raw_fd());
+    let blocking_after = !nonblocking(&probe);
     drop(probe);
     let stderr = drain.join().expect("stderr drain");
 

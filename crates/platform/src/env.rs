@@ -24,8 +24,8 @@ pub struct EnvGuard {
 impl EnvGuard {
     /// Sets `key` to `value` for the duration of the guard.
     #[allow(unsafe_code)]
-    pub fn set(key: &'static str, value: impl AsRef<OsStr>) -> Self {
-        let key_os = OsString::from(key);
+    pub fn set(key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+        let key_os = key.as_ref().to_os_string();
         let previous = env::var_os(&key_os);
         // SAFETY: Caller must ensure no concurrent environment mutations.
         unsafe {
@@ -39,8 +39,8 @@ impl EnvGuard {
 
     /// Removes `key` for the duration of the guard.
     #[allow(unsafe_code)]
-    pub fn remove(key: &'static str) -> Self {
-        let key_os = OsString::from(key);
+    pub fn remove(key: impl AsRef<OsStr>) -> Self {
+        let key_os = key.as_ref().to_os_string();
         let previous = env::var_os(&key_os);
         // SAFETY: Caller must ensure no concurrent environment mutations.
         unsafe {
