@@ -956,7 +956,6 @@ fn execute_sparse_detects_zero_regions_over_threshold() {
 #[cfg(target_os = "linux")]
 #[test]
 fn execute_sparse_creates_actual_filesystem_holes() {
-
     let temp = tempdir().expect("tempdir");
     let source = temp.path().join("hole-test.bin");
     let mut source_file = fs::File::create(&source).expect("create source");

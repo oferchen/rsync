@@ -7,7 +7,6 @@ use std::sync::Mutex;
 /// the same process-global variable.
 static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
-
 #[test]
 fn partial_mode_delete_does_not_preserve_temp_files() {
     let mode = PartialMode::from_options(false, None);

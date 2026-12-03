@@ -236,10 +236,12 @@ fn acls_reach_an_unreadable_source_directory_and_revoke_the_stale_entry() {
     let dest_dropbox = dest.join("dropbox");
     set_acl_from_text(
         &source_dropbox,
-        &format!("user::rwx\ngroup::---\nother::---\nuser:{NEW_UID}:rwx\nmask::rwx\n"));
+        &format!("user::rwx\ngroup::---\nother::---\nuser:{NEW_UID}:rwx\nmask::rwx\n"),
+    );
     set_acl_from_text(
         &dest_dropbox,
-        &format!("user::rwx\ngroup::---\nother::---\nuser:{STALE_UID}:rwx\nmask::rwx\n"));
+        &format!("user::rwx\ngroup::---\nother::---\nuser:{STALE_UID}:rwx\nmask::rwx\n"),
+    );
     // The filesystem may have ACLs disabled; skip rather than assert nonsense.
     let seeded = acl_to_text(&dest_dropbox).unwrap_or_default();
     if !seeded.contains(&format!("user:{STALE_UID}:")) {
