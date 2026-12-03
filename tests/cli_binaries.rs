@@ -473,6 +473,7 @@ fn split_shell_words(input: &str) -> Result<Vec<String>, &'static str> {
 #[cfg(test)]
 mod locate_binary_tests {
     use super::locate_binary;
+    use platform::env::EnvGuard;
     use std::env;
     use std::ffi::OsString;
     use std::fs;
@@ -495,7 +496,7 @@ mod locate_binary_tests {
         fs::write(&binary_path, b"test binary").expect("failed to write binary placeholder");
 
         let env_key = format!("CARGO_BIN_EXE_{binary_name}");
-        let _env_guard = EnvVarGuard::set(env_key, OsString::from(&binary_path));
+        let _env_guard = EnvGuard::set(env_key, &binary_path);
 
         let resolved = locate_binary(binary_name)
             .unwrap_or_else(|| panic!("expected {binary_name} to be resolved from env var"));
@@ -508,12 +509,10 @@ mod locate_binary_tests {
 
         let _guard = ENV_MUTEX.lock().expect("env mutex poisoned");
 
-        unsafe {
-            env::remove_var(KEY);
-        }
+        let _absent = EnvGuard::remove(KEY);
 
         {
-            let _env_guard = EnvVarGuard::set(KEY.to_string(), OsString::from("temporary"));
+            let _env_guard = EnvGuard::set(KEY, "temporary");
             assert_eq!(env::var_os(KEY), Some(OsString::from("temporary")));
         }
 
@@ -521,50 +520,6 @@ mod locate_binary_tests {
             env::var_os(KEY).is_none(),
             "environment variable should be cleared"
         );
-    }
-
-    struct EnvVarGuard {
-        key: String,
-        original: Option<OsString>,
-    }
-
-    impl EnvVarGuard {
-        #[allow(unsafe_code)]
-        fn set<K>(key: K, value: OsString) -> Self
-        where
-            K: Into<String>,
-        {
-            let key_string = key.into();
-            let original = env::var_os(&key_string);
-            // We guard environment mutations with a process-wide mutex to avoid
-            // concurrent changes across tests, matching the guidance in
-            // `std::env` documentation for multi-threaded programs.
-            unsafe {
-                env::set_var(&key_string, &value);
-            }
-            Self {
-                key: key_string,
-                original,
-            }
-        }
-    }
-
-    impl Drop for EnvVarGuard {
-        #[allow(unsafe_code)]
-        fn drop(&mut self) {
-            if let Some(original) = self.original.as_ref() {
-                // The global mutex ensures no other thread performs an
-                // environment mutation while we restore the prior value.
-                unsafe {
-                    env::set_var(&self.key, original);
-                }
-            } else {
-                // Protected by the same mutex as other mutations.
-                unsafe {
-                    env::remove_var(&self.key);
-                }
-            }
-        }
     }
 
     struct TempDir {

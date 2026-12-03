@@ -32,9 +32,9 @@
 
 #![cfg(unix)]
 
+use nix::sys::stat::{Mode, umask};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -58,14 +58,7 @@ fn oc_binary() -> PathBuf {
 /// one of them.
 fn command_with_open_umask(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
-    // SAFETY-equivalent reasoning lives in the doc comment above; `pre_exec` is
-    // safe to use here because `umask(2)` is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| {
-            libc::umask(0);
-            Ok(())
-        });
-    }
+    platform::process::set_child_umask(&mut command, 0);
     command
 }
 
@@ -162,14 +155,12 @@ fn daemon_log_file_is_created_with_upstream_mode() {
     // The forked daemon takes this process's umask at the fork, so it is
     // pinned to 0 around the spawn alone; nextest runs each test in a process
     // of its own.
-    // SAFETY: umask(2) only swaps the process file-mode mask and cannot fail.
-    let previous = unsafe { libc::umask(0) };
+    let previous = umask(Mode::empty());
     let daemon = OcDaemon::builder(&conf)
         .arg(format!("--log-file={}", log.display()))
         .reserved_port(port)
         .and_then(OcDaemonBuilder::spawn);
-    // SAFETY: as above, restoring the mask this process had.
-    unsafe { libc::umask(previous) };
+    umask(previous);
     let daemon = daemon.expect("spawn daemon");
     // The daemon opens `--log-file` at startup, before it serves anything, so
     // once a module listing has been served the file exists.
