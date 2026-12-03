@@ -297,7 +297,12 @@ mod tests {
         std::fs::write(&file, b"x").expect("write");
         write_sddl(&file, "D:P(A;;FA;;;WD)").expect("write sddl");
         let sddl = read_sddl(&file).expect("read sddl");
-        assert!(sddl.contains("D:P(A;;FA;;;WD)"), "{sddl}");
+        // Windows may add `AI` when it stores the DACL, so compare the flag
+        // set and the ACE rather than the exact string.
+        let dacl = &sddl[sddl.find("D:").expect("DACL section") + 2..];
+        let (flags, aces) = dacl.split_at(dacl.find('(').expect("ACE list"));
+        assert!(flags.contains('P'), "DACL not protected: {sddl}");
+        assert!(aces.starts_with("(A;;FA;;;WD)"), "ACE lost: {sddl}");
     }
 
     #[test]
