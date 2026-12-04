@@ -2751,6 +2751,10 @@ mod nested_plan_tests {
             dir.clone(),
         );
         let held = HeldDir::open(&dir);
+        assert!(
+            held.fd.is_some(),
+            "the directory must be held for this route"
+        );
 
         grant_owner_write_before_delete(&context, &held, &dir.join("s"), true);
 

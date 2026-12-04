@@ -741,3 +741,45 @@ fn read_dir_entries(dirfile: File) -> io::Result<Vec<std::ffi::OsString>> {
 
     result.map(|()| names)
 }
+
+#[cfg(test)]
+mod stale_metadata_tests {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+    use crate::secure_dir::secure_open_dir;
+
+    // CVE-2026-29518: the leaf is swapped for a symlink after the lstat that
+    // decided the grant. The chmod must not follow it (upstream: syscall.c
+    // do_chmod_atfd -> do_fchmodat_nofollow).
+    #[test]
+    fn a_leaf_swapped_after_the_stat_is_not_followed() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let (_keep, root) = test_support::create_canonical_tempdir();
+        let dir = root.join("dir");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(dir.join("x")).expect("mkdir");
+        std::fs::create_dir(&outside).expect("mkdir outside");
+        std::fs::set_permissions(dir.join("x"), std::fs::Permissions::from_mode(0o555))
+            .expect("chmod x");
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o555))
+            .expect("chmod outside");
+        let dirfd = secure_open_dir(&dir).expect("open dir");
+        let stale = fstatat_nofollow(dirfd.as_fd(), OsStr::new("x")).expect("stat x");
+        std::fs::remove_dir(dir.join("x")).expect("rmdir x");
+        symlink(&outside, dir.join("x")).expect("symlink");
+
+        let _ = grant_owner_write_with(dirfd.as_fd(), OsStr::new("x"), &stale);
+
+        let mode = std::fs::metadata(&outside)
+            .expect("stat outside")
+            .permissions()
+            .mode();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755))
+            .expect("restore");
+        assert_eq!(mode & 0o777, 0o555, "grant followed the swapped leaf");
+    }
+}
