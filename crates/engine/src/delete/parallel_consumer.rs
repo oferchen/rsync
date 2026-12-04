@@ -1006,18 +1006,6 @@ mod tests {
             ) -> io::Result<fast_io::UnlinkResidue> {
                 unreachable!()
             }
-            #[cfg(unix)]
-            fn grant_owner_write(&self, _path: &std::path::Path) -> io::Result<()> {
-                Ok(())
-            }
-            #[cfg(unix)]
-            fn grant_owner_write_at(
-                &self,
-                _parent_fd: std::os::fd::BorrowedFd<'_>,
-                _name: &std::ffi::OsStr,
-            ) -> io::Result<()> {
-                Ok(())
-            }
         }
 
         let timeline = Arc::new(Mutex::new(Vec::new()));
@@ -1168,18 +1156,6 @@ mod tests {
         ) -> io::Result<fast_io::UnlinkResidue> {
             self.record("peel");
             Ok(fast_io::UnlinkResidue::default())
-        }
-        #[cfg(unix)]
-        fn grant_owner_write(&self, _path: &std::path::Path) -> io::Result<()> {
-            Ok(())
-        }
-        #[cfg(unix)]
-        fn grant_owner_write_at(
-            &self,
-            _parent_fd: std::os::fd::BorrowedFd<'_>,
-            _name: &std::ffi::OsStr,
-        ) -> io::Result<()> {
-            Ok(())
         }
     }
 

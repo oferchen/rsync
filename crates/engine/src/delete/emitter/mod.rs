@@ -574,12 +574,6 @@ impl<F: DeleteFs> DeleteEmitter<F> {
         leaf: &std::ffi::OsStr,
     ) -> io::Result<()> {
         if let Some(plan) = self.plans.take(path) {
-            // upstream: generator.c:383-384 - DEL_NO_UID_WRITE chmod before
-            // emptying; its result is not checked.
-            let _ = match parent_fd {
-                Some(fd) => self.fs.grant_owner_write_at(fd, leaf),
-                None => self.fs.grant_owner_write(path),
-            };
             self.drain_plan(&plan)?;
             return match parent_fd {
                 Some(fd) => self.fs.rmdir_at(fd, leaf),

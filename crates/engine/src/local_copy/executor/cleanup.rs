@@ -297,9 +297,8 @@ where
                 Some(base) => base.join(&name_path),
                 None => name_path.clone(),
             };
-            remove_entry_capped(
+            remove_top_entry_capped(
                 context,
-                &HeldDir::default(),
                 &path,
                 &entry_relative,
                 &mut skipped,
@@ -572,9 +571,8 @@ fn delete_extraneous_entries_capped<S: AsRef<OsStr>>(
             Some(base) => base.join(&name_path),
             None => name_path.clone(),
         };
-        remove_entry_capped(
+        remove_top_entry_capped(
             context,
-            &HeldDir::default(),
             &path,
             &entry_relative,
             &mut skipped,
@@ -617,9 +615,27 @@ enum Reach {
     MissingArg,
 }
 
+/// Whether `metadata` lacks the owner write bit `DEL_NO_UID_WRITE` tests.
+///
+/// upstream: generator.c:383 / delete.c:155 - `!(fp->mode & S_IWUSR)` on the
+/// mode `get_dirlist()` read with `lstat`.
+pub(crate) fn lacks_owner_write(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o200 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
 /// Gives an entry we own, but cannot write, the owner write bit before it is
-/// emptied or removed. A dry run changes nothing, and the result is not
-/// checked: a refused chmod resurfaces as the removal's own error.
+/// emptied or removed. The ownership and root checks happen at the chmod. A
+/// dry run changes nothing, and the result is not checked: a refused chmod
+/// resurfaces as the removal's own error.
 ///
 /// upstream: delete.c:61-69 `del_chmod()` (through the held directory when
 /// there is one), reached from delete.c:155-156 and delete.c:202-203;
@@ -628,17 +644,120 @@ pub(crate) fn grant_owner_write_before_delete(
     context: &CopyContext,
     held: &HeldDir,
     path: &Path,
-    metadata: &fs::Metadata,
+    lacks_owner_write: bool,
 ) {
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if !context.mode().is_dry_run() && metadata.permissions().mode() & 0o200 == 0 {
-            let _ = held.grant_owner_write(path);
-        }
+    if lacks_owner_write && !context.mode().is_dry_run() {
+        let _ = held.grant_owner_write(path);
     }
     #[cfg(not(unix))]
-    let _ = (context, held, path, metadata);
+    let _ = (context, held, path, lacks_owner_write);
+}
+
+/// Whether a listing that failed, wholly or for one child, keeps its
+/// directory. After `get_dirlist()` comes back short, upstream still tries the
+/// directory's rmdir; a real one fails with ENOTEMPTY, but a dry run's
+/// "succeeds", so the directory is reported deleted.
+///
+/// upstream: delete.c:111-113 (`!dirlist->used` -> DR_SUCCESS), delete.c:226
+/// rmdir, syscall.c `do_rmdir()` returning 0 under `dry_run`.
+fn failed_listing_keeps_dir(context: &CopyContext) -> bool {
+    !context.mode().is_dry_run()
+}
+
+/// One child of a directory the delete pass lists, typed by its own `lstat`.
+struct ListedChild {
+    name: OsString,
+    file_type: fs::FileType,
+    lacks_owner_write: bool,
+}
+
+/// Lists `dir`'s children with an `lstat` of each, made through the open
+/// directory, handing each to `each`. Returns `false` when a child could not
+/// be stat'ed, so `dir` cannot be emptied.
+///
+/// upstream: get_dirlist() -> send_directory() -> make_file() lstats every
+/// name; flist.c:1696-1699 drops one whose `readlink_stat` fails after
+/// `readlink_stat(...) failed` with `io_error |= IOERR_GENERAL`.
+fn stat_children(
+    context: &mut CopyContext,
+    dir: &Path,
+    read_dir: fs::ReadDir,
+    mut each: impl FnMut(&mut CopyContext, ListedChild),
+) -> Result<bool, LocalCopyError> {
+    let mut complete = true;
+    for entry in read_dir {
+        context.enforce_timeout()?;
+        let entry = entry
+            .map_err(|error| LocalCopyError::io("read extraneous directory entry", dir, error))?;
+        match entry.metadata() {
+            Ok(metadata) => each(
+                context,
+                ListedChild {
+                    name: entry.file_name(),
+                    file_type: metadata.file_type(),
+                    lacks_owner_write: lacks_owner_write(&metadata),
+                },
+            ),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                report_generator_failure(
+                    context,
+                    &format!("readlink_stat({}) failed", full_fname(&entry.path())),
+                    &error,
+                );
+                context.record_delete_listing_error();
+                complete = false;
+            }
+        }
+    }
+    Ok(complete)
+}
+
+/// An entry the capped walk removes, typed by the `lstat` that listed it.
+struct Victim<'a> {
+    path: &'a Path,
+    relative: &'a Path,
+    file_type: fs::FileType,
+    lacks_owner_write: bool,
+}
+
+/// `lstat`s a top-level entry and removes it through the capped walk; an entry
+/// that vanished first is left alone.
+fn remove_top_entry_capped(
+    context: &mut CopyContext,
+    path: &Path,
+    relative: &Path,
+    skipped: &mut u64,
+    reach: Reach,
+    boundary_dev: Option<u64>,
+) -> Result<(), LocalCopyError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(LocalCopyError::io(
+                "inspect extraneous destination entry",
+                path.to_path_buf(),
+                error,
+            ));
+        }
+    };
+    let victim = Victim {
+        path,
+        relative,
+        file_type: metadata.file_type(),
+        lacks_owner_write: lacks_owner_write(&metadata),
+    };
+    remove_entry_capped(
+        context,
+        &HeldDir::default(),
+        victim,
+        skipped,
+        reach,
+        boundary_dev,
+    )?;
+    Ok(())
 }
 
 /// Recursively removes one extraneous entry under the `--max-delete` cap,
@@ -658,27 +777,18 @@ pub(crate) fn grant_owner_write_before_delete(
 fn remove_entry_capped(
     context: &mut CopyContext,
     held: &HeldDir,
-    path: &Path,
-    entry_relative: &Path,
+    victim: Victim<'_>,
     skipped: &mut u64,
     reach: Reach,
     boundary_dev: Option<u64>,
 ) -> Result<bool, LocalCopyError> {
     context.enforce_timeout()?;
-
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        // Vanished between scan and delete: upstream treats this as a
-        // successful no-op removal (nothing is left behind).
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
-        Err(error) => {
-            return Err(LocalCopyError::io(
-                "inspect extraneous destination entry",
-                path.to_path_buf(),
-                error,
-            ));
-        }
-    };
+    let Victim {
+        path,
+        relative: entry_relative,
+        file_type,
+        lacks_owner_write,
+    } = victim;
 
     // upstream: generator.c:372 / delete.c:144-152 - a mount point is never
     // deleted and pins its enclosing directory as non-empty. Under
@@ -686,7 +796,6 @@ fn remove_entry_capped(
     // root is that mount point: preserve it and return `false` so the caller
     // leaves the parent in place. The check runs at every recursion level, so a
     // mount nested inside a doomed subtree pins the whole ancestor chain.
-    let file_type = metadata.file_type();
     if is_delete_mount_point(boundary_dev, path, file_type) {
         if reach == Reach::Nested {
             // upstream: delete.c:144-149 - inside delete_dir_contents() the
@@ -715,7 +824,7 @@ fn remove_entry_capped(
     // delete.c:217 cap check; generator.c:1790 deletes a missing argument
     // without it.
     if reach != Reach::MissingArg {
-        grant_owner_write_before_delete(context, held, path, &metadata);
+        grant_owner_write_before_delete(context, held, path, lacks_owner_write);
     }
 
     if file_type.is_dir() {
@@ -808,8 +917,8 @@ impl HeldDir {
     fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
         use std::os::fd::AsFd;
         match (&self.fd, path.file_name()) {
-            (Some(dir), Some(name)) => RealDeleteFs.grant_owner_write_at(dir.as_fd(), name),
-            _ => RealDeleteFs.grant_owner_write(path),
+            (Some(dir), Some(name)) => RealDeleteFs::grant_owner_write_at(dir.as_fd(), name),
+            _ => RealDeleteFs::grant_owner_write(path),
         }
     }
 
@@ -978,31 +1087,29 @@ fn remove_children_capped(
 ) -> Result<Option<bool>, LocalCopyError> {
     // Peel the directory's contents depth-first in upstream reverse-sorted
     // order before considering the directory itself.
-    let mut children: Vec<(OsString, bool)> = Vec::new();
-    match fs::read_dir(path) {
-        Ok(iter) => {
-            for child in iter {
-                let child = child.map_err(|error| {
-                    LocalCopyError::io("read extraneous directory entry", path, error)
-                })?;
-                // `file_type()` uses readdir's d_type (falling back to
-                // lstat) and does not follow symlinks, so a symlink to a
-                // directory is classified as a non-directory - matching
-                // upstream's S_ISDIR test on the lstat mode.
-                let is_dir = child.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                children.push((child.file_name(), is_dir));
-            }
-        }
+    let read_dir = match fs::read_dir(path) {
+        Ok(read_dir) => read_dir,
         // An unlisted directory keeps its contents, so it and its parents
         // stay as non-empty directories.
-        Err(error) => return Ok(report_unlistable_dir(context, path, &error).then_some(false)),
-    }
+        Err(error) => {
+            let reported = report_unlistable_dir(context, path, &error);
+            return Ok(reported.then_some(!failed_listing_keeps_dir(context)));
+        }
+    };
+    let mut children = Vec::new();
+    let complete = stat_children(context, path, read_dir, |_, child| children.push(child))?
+        || !failed_listing_keeps_dir(context);
     // upstream: delete.c:105 - push_local_filters() loads this directory's
     // own merge files before its children are judged; the guard pops them.
     let _merge_rules = context.enter_destination_for_deletion(path, Some(entry_relative))?;
     // Peel contents in upstream's reverse-sorted delete order so the
     // prefix that survives when `--max-delete` trips matches upstream.
-    children.sort_unstable_by(|a, b| cmp_child_delete_order((&a.0, a.1), (&b.0, b.1)));
+    children.sort_unstable_by(|a, b| {
+        cmp_child_delete_order(
+            (&a.name, a.file_type.is_dir()),
+            (&b.name, b.file_type.is_dir()),
+        )
+    });
     children.reverse();
     // upstream: delete.c:114-140 - an empty listing returns before the
     // directory is held; a dry run removes nothing, so it holds nothing.
@@ -1012,25 +1119,23 @@ fn remove_children_capped(
         HeldDir::open(path)
     };
 
-    let mut all_children_removed = true;
-    for (child_name, is_dir) in children {
-        let child_path = path.join(&child_name);
-        let child_relative = entry_relative.join(&child_name);
+    let mut all_children_removed = complete;
+    for child in children {
+        let child_path = path.join(&child.name);
+        let child_relative = entry_relative.join(&child.name);
         // upstream: delete.c:108-110 - get_dirlist() leaves out a child the
         // filters protect, and counts it so the directory stays non-empty.
-        if !context.allows_deletion(&child_relative, is_dir) {
+        if !context.allows_deletion(&child_relative, child.file_type.is_dir()) {
             all_children_removed = false;
             continue;
         }
-        if !remove_entry_capped(
-            context,
-            &held,
-            &child_path,
-            &child_relative,
-            skipped,
-            Reach::Nested,
-            boundary_dev,
-        )? {
+        let victim = Victim {
+            path: &child_path,
+            relative: &child_relative,
+            file_type: child.file_type,
+            lacks_owner_write: child.lacks_owner_write,
+        };
+        if !remove_entry_capped(context, &held, victim, skipped, Reach::Nested, boundary_dev)? {
             all_children_removed = false;
         }
     }
@@ -1081,9 +1186,8 @@ pub(crate) fn delete_named_entry(
 ) -> Result<(), LocalCopyError> {
     let boundary_dev = delete_boundary_device(context);
     let mut skipped = 0u64;
-    remove_entry_capped(
+    remove_top_entry_capped(
         context,
-        &HeldDir::default(),
         path,
         relative,
         &mut skipped,
@@ -1458,8 +1562,8 @@ fn apply_delete_side_effects(
         };
         let is_dir = matches!(entry.kind, DeleteEntryKind::Dir);
 
-        let file_type = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata.file_type(),
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(LocalCopyError::io(
@@ -1469,6 +1573,16 @@ fn apply_delete_side_effects(
                 ));
             }
         };
+        let file_type = metadata.file_type();
+        // upstream: generator.c:383-384 - a top-level entry we own but cannot
+        // write gets u+w (DEL_NO_UID_WRITE) before delete_item() empties,
+        // backs up or removes it.
+        grant_owner_write_before_delete(
+            context,
+            &HeldDir::default(),
+            &path,
+            lacks_owner_write(&metadata),
+        );
 
         if is_dir {
             // Reusable buffers for recursive subtree traversal - avoids
@@ -1697,30 +1811,33 @@ fn collect_directory_subtree(
 ) -> Result<bool, LocalCopyError> {
     let read_dir = match fs::read_dir(path_buf.as_path()) {
         Ok(iter) => iter,
-        Err(error) => return Ok(!report_unlistable_dir(context, path_buf, &error)),
+        Err(error) => {
+            let reported = report_unlistable_dir(context, path_buf, &error);
+            return Ok(!reported || !failed_listing_keeps_dir(context));
+        }
     };
     // Read the children straight into the plan's entries, then order them the
     // way upstream `delete_in_dir` walks a directory (reverse of
     // `get_dirlist`'s sorted order), so the emitted `*deleting` lines match
     // upstream byte-for-byte.
+    //
+    // upstream: delete.c:155-156 - a child we own but cannot write gets u+w
+    // before it is entered or removed. The grant adds no read or search
+    // permission, so making it while listing leaves the same tree as making it
+    // just before each removal, and it also reaches a child whose own listing
+    // later fails.
     let mut extras: Vec<DeleteEntry> = Vec::new();
-    for entry in read_dir {
-        context.enforce_timeout()?;
-        let entry = entry.map_err(|error| {
-            LocalCopyError::io("read extraneous directory entry", path_buf.as_path(), error)
-        })?;
-        let file_type = entry.file_type().map_err(|error| {
-            LocalCopyError::io(
-                "inspect extraneous directory entry",
-                path_buf.join(entry.file_name()),
-                error,
-            )
-        })?;
-        extras.push(DeleteEntry::new(
-            entry.file_name(),
-            classify_kind(file_type),
-        ));
-    }
+    let mut listed = stat_children(context, path_buf, read_dir, |context, child| {
+        if child.lacks_owner_write {
+            grant_owner_write_before_delete(
+                context,
+                &HeldDir::default(),
+                &path_buf.join(&child.name),
+                true,
+            );
+        }
+        extras.push(DeleteEntry::new(child.name, classify_kind(child.file_type)));
+    })? || !failed_listing_keeps_dir(context);
     let is_dir = |entry: &DeleteEntry| entry.kind == DeleteEntryKind::Dir;
     extras.sort_unstable_by(|a, b| {
         cmp_child_delete_order((&a.name, is_dir(a)), (&b.name, is_dir(b)))
@@ -1732,7 +1849,6 @@ fn collect_directory_subtree(
     );
     let plan = listings.plan(listing);
 
-    let mut listed = true;
     for (index, entry) in plan.extras.iter().enumerate() {
         let at = EntryRef {
             listing,

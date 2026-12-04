@@ -72,6 +72,7 @@ use std::path::{Path, PathBuf};
 
 use super::cleanup::{
     HeldDir, clear_make_room_contents_capped, grant_owner_write_before_delete, is_dir_not_empty,
+    lacks_owner_write,
 };
 use crate::local_copy::{CopyContext, LocalCopyError};
 
@@ -197,7 +198,12 @@ fn peel_or_probe(
     // own but cannot write, and delete.c:202-203 chmods it before the
     // emptiness check.
     if let Ok(metadata) = fs::symlink_metadata(destination) {
-        grant_owner_write_before_delete(context, &HeldDir::default(), destination, &metadata);
+        grant_owner_write_before_delete(
+            context,
+            &HeldDir::default(),
+            destination,
+            lacks_owner_write(&metadata),
+        );
     }
     if !recurse {
         return directory_is_empty(destination);
