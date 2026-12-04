@@ -88,7 +88,10 @@ impl ReceiverContext {
                 return Ok(false);
             }
             match self.read_next_frame(reader, ndx_codec)? {
-                NdxStep::Segment(_) | NdxStep::FlistEof | NdxStep::DelStats => {}
+                NdxStep::Segment(_)
+                | NdxStep::FlistEof
+                | NdxStep::DelStats
+                | NdxStep::SegmentEcho => {}
                 NdxStep::Done => {
                     // The sender signalled completion before NDX_FLIST_EOF;
                     // treat it as the end of the list.
@@ -117,7 +120,10 @@ impl ReceiverContext {
     ) -> io::Result<()> {
         while !self.flist_eof {
             match self.read_next_frame(reader, ndx_codec)? {
-                NdxStep::Segment(_) | NdxStep::FlistEof | NdxStep::DelStats => {}
+                NdxStep::Segment(_)
+                | NdxStep::FlistEof
+                | NdxStep::DelStats
+                | NdxStep::SegmentEcho => {}
                 NdxStep::Done => self.flist_eof = true,
                 NdxStep::File(ndx) => return Err(unexpected_reply(ndx)),
             }
@@ -928,6 +934,64 @@ mod tests {
             ]
         );
         assert_eq!(ctx.file_list().len(), 2);
+    }
+
+    /// The sender's echo of a mid-walk per-segment `NDX_DONE` is absorbed by
+    /// whichever read meets it, which frees the oldest segment locally.
+    ///
+    /// WHY: the receiver no longer waits for the echo after writing `NDX_DONE`
+    /// (that cost one round trip per directory); upstream's generator never
+    /// waits either and `recv_files` frees `first_flist` when the echo arrives
+    /// (`receiver.c:858-864`). If the read primitive did not absorb the owed
+    /// echo, segment 0 would stay resident and the echo would be counted as a
+    /// phase-boundary `NDX_DONE`.
+    #[test]
+    fn owed_segment_echo_is_absorbed_mid_read_and_frees_the_segment() {
+        let protocol = ProtocolVersion::try_from(PROTOCOL).unwrap();
+        let mut writer = FileListWriter::new(protocol);
+        let mut ndx_codec = create_ndx_codec(PROTOCOL);
+        let mut wire = Vec::new();
+        let file = |name: &str| FileEntry::new_file(PathBuf::from(name), 1, 0o100644);
+        for (dir_ndx, name) in [(0, "d0/a.txt"), (1, "d1/b.txt")] {
+            append_segment(
+                &mut wire,
+                &mut writer,
+                &mut ndx_codec,
+                dir_ndx,
+                &[file(name)],
+            );
+        }
+        ndx_codec.write_ndx_done(&mut wire).unwrap();
+        append_segment(
+            &mut wire,
+            &mut writer,
+            &mut ndx_codec,
+            2,
+            &[file("d2/c.txt")],
+        );
+        ndx_codec.write_ndx(&mut wire, NDX_FLIST_EOF).unwrap();
+
+        let mut ctx = inc_recurse_receiver();
+        ctx.dir_flist = DirFlist::with_active(["d0", "d1", "d2"]);
+        let mut reader = Cursor::new(wire);
+        let mut codec = create_ndx_codec(PROTOCOL);
+        assert!(ctx.ensure_flat_idx(1, &mut reader, &mut codec).unwrap());
+
+        // Segment 0 is the empty initial list; d0 and d1 are segments 1 and 2.
+        // State after the walk entered segment 2: segments 0 and 1 were
+        // released, segment 0's echo was already absorbed and segment 1's is
+        // still owed.
+        assert_eq!(ctx.ndx_segments.len(), 3);
+        ctx.segments_released_mid_walk = 2;
+        ctx.segment_echoes_owed = 1;
+
+        assert!(ctx.ensure_flat_idx(2, &mut reader, &mut codec).unwrap());
+        assert_eq!(ctx.segment_echoes_owed, 0, "the echo was absorbed");
+        assert_eq!(ctx.file_list.live_start(), 1, "segment 0 freed locally");
+        assert_eq!(ctx.file_list().len(), 2);
+        assert_eq!(ctx.sender_ndx_dones.get(), 1);
+        assert!(!ctx.ensure_flat_idx(3, &mut reader, &mut codec).unwrap());
+        assert!(ctx.flist_eof);
     }
 
     /// A second sub-list for a directory already served is a malicious duplicate.

@@ -214,6 +214,16 @@ pub(crate) trait FlistMarkerSink {
     /// counts. The default is the no-lazy-file-list case, which frees nothing.
     fn on_ndx_done(&mut self) {}
 
+    /// Consumes the peer's `NDX_DONE` as the echo of a per-segment `NDX_DONE`
+    /// this side wrote mid-walk, freeing the oldest list, when one is owed.
+    ///
+    /// Upstream's receiver frees `first_flist` on such an `NDX_DONE` and keeps
+    /// reading while lists remain (`receiver.c:858-864`), so the generator never
+    /// waits for the echo. The default owes none.
+    fn absorb_segment_echo(&mut self) -> bool {
+        false
+    }
+
     /// Upstream `inc_recurse && !first_flist`: the sender's `NDX_DONE`s have
     /// freed every received flist, so a further sub-list marker is a protocol
     /// violation (`flist.c:3137-3148`).
@@ -340,6 +350,10 @@ pub(crate) enum NdxStep {
     /// `NDX_DONE`: phase complete, no attribute tail follows
     /// (`rsync.c:336-337`).
     Done,
+    /// `NDX_DONE` echoing a per-segment `NDX_DONE` this receiver wrote mid-walk:
+    /// the oldest list was freed and the read loop goes on
+    /// (`receiver.c:858-864`).
+    SegmentEcho,
     /// `NDX_DEL_STATS`: five deletion varints were drained (`rsync.c:338-343`).
     DelStats,
     /// `NDX_FLIST_EOF`: the sub-list stream ended (`rsync.c:355-361`).
@@ -472,6 +486,11 @@ where
 
     // upstream: rsync.c:336-337 - NDX_DONE returns before any attribute byte.
     if ndx == NDX_DONE {
+        // upstream: receiver.c:858-864 - an echo of a segment release frees
+        // that list and the loop continues.
+        if sink.absorb_segment_echo() {
+            return Ok(NdxStep::SegmentEcho);
+        }
         sink.on_ndx_done();
         return Ok(NdxStep::Done);
     }
@@ -538,7 +557,7 @@ where
         match read_ndx_step(reader, ndx_codec, sink)? {
             NdxStep::File(ndx) => return Ok(NdxFrame::File(ndx)),
             NdxStep::Done => return Ok(NdxFrame::Done),
-            NdxStep::DelStats | NdxStep::FlistEof | NdxStep::Segment(_) => {}
+            NdxStep::SegmentEcho | NdxStep::DelStats | NdxStep::FlistEof | NdxStep::Segment(_) => {}
         }
     }
 }
@@ -578,7 +597,9 @@ where
         let ndx = match read_ndx_step(reader, ndx_codec, sink)? {
             NdxStep::File(ndx) => ndx,
             NdxStep::Done => return Ok(None),
-            NdxStep::DelStats | NdxStep::FlistEof | NdxStep::Segment(_) => continue,
+            NdxStep::SegmentEcho | NdxStep::DelStats | NdxStep::FlistEof | NdxStep::Segment(_) => {
+                continue;
+            }
         };
 
         // upstream: rsync.c:384-433 - iflags, then the optional basis-type byte
@@ -725,6 +746,17 @@ impl FlistMarkerSink for ReceiverContext {
 
     fn on_ndx_done(&mut self) {
         self.note_sender_ndx_done();
+    }
+
+    fn absorb_segment_echo(&mut self) -> bool {
+        if self.segment_echoes_owed == 0 {
+            return false;
+        }
+        let segment = self.segments_released_mid_walk - self.segment_echoes_owed;
+        self.segment_echoes_owed -= 1;
+        self.note_sender_ndx_done();
+        self.release_segment_locally(segment);
+        true
     }
 
     fn all_flists_freed(&self) -> bool {
