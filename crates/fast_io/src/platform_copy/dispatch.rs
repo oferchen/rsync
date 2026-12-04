@@ -293,192 +293,29 @@ pub(super) fn try_copy_file_ex(src: &Path, dst: &Path, use_no_buffering: bool) -
 /// - upstream: ReFS block cloning is an oc-rsync optimization (no upstream equivalent).
 /// - Microsoft docs: `FSCTL_DUPLICATE_EXTENTS_TO_FILE` control code.
 #[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
 pub(super) fn try_refs_reflink_impl(src: &Path, dst: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use super::refs_clone::{cluster_size, duplicate_extents, open_destination, open_source};
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, GetDiskFreeSpaceW,
-        OPEN_EXISTING,
-    };
-    use windows_sys::Win32::System::IO::DeviceIoControl;
-
-    /// Generic read access right. Defined locally because `windows-sys` 0.59
-    /// removed these from `Win32::Storage::FileSystem`.
-    const GENERIC_READ: u32 = 0x8000_0000;
-    /// Generic write access right.
-    const GENERIC_WRITE: u32 = 0x4000_0000;
-
-    /// `FSCTL_DUPLICATE_EXTENTS_TO_FILE` control code.
-    /// CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 0xD1, METHOD_BUFFERED, FILE_WRITE_ACCESS)
-    const FSCTL_DUPLICATE_EXTENTS_TO_FILE: u32 = 0x0009_8344;
-
-    /// Input structure for `FSCTL_DUPLICATE_EXTENTS_TO_FILE`.
-    /// All offset and byte_count fields must be cluster-aligned.
-    #[repr(C)]
-    struct DuplicateExtentsData {
-        file_handle: isize,
-        source_file_offset: i64,
-        target_file_offset: i64,
-        byte_count: i64,
-    }
-
-    // Query cluster size for alignment via GetDiskFreeSpaceW on the volume root.
-    let volume_root = dst.ancestors().last().unwrap_or(dst);
-    let root_wide: Vec<u16> = volume_root
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    let mut sectors_per_cluster: u32 = 0;
-    let mut bytes_per_sector: u32 = 0;
-    let mut free_clusters: u32 = 0;
-    let mut total_clusters: u32 = 0;
-
-    // SAFETY: root_wide is a valid null-terminated UTF-16 string.
-    // Output pointers are valid stack-allocated u32 variables.
-    let disk_result = unsafe {
-        GetDiskFreeSpaceW(
-            root_wide.as_ptr(),
-            &mut sectors_per_cluster,
-            &mut bytes_per_sector,
-            &mut free_clusters,
-            &mut total_clusters,
-        )
-    };
-
-    if disk_result == 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    let cluster_size = u64::from(sectors_per_cluster) * u64::from(bytes_per_sector);
-    if cluster_size == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "cluster size is zero",
-        ));
-    }
-
+    let cluster_size = cluster_size(dst)?;
     let file_size = std::fs::metadata(src)?.len();
-
     if file_size == 0 {
         std::fs::File::create(dst)?;
         return Ok(());
     }
-
     let aligned_size = file_size.div_ceil(cluster_size) * cluster_size;
 
-    let src_wide: Vec<u16> = src
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    // SAFETY: src_wide is a valid null-terminated UTF-16 path.
-    // GENERIC_READ and FILE_SHARE_READ allow concurrent readers.
-    // OPEN_EXISTING fails if the file does not exist.
-    let src_handle = unsafe {
-        CreateFileW(
-            src_wide.as_ptr(),
-            GENERIC_READ,
-            FILE_SHARE_READ,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            std::ptr::null_mut(),
-        )
+    let source = open_source(src)?;
+    let destination = open_destination(dst, true)?;
+    // The ioctl clones whole clusters, so the destination must cover the
+    // aligned length first; it is trimmed back to the real size afterwards.
+    destination.set_len(aligned_size)?;
+    let params = DuplicateExtentsParams {
+        source_offset: 0,
+        target_offset: 0,
+        byte_count: aligned_size,
     };
-
-    if src_handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-
-    let dst_wide: Vec<u16> = dst
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    // SAFETY: dst_wide is a valid null-terminated UTF-16 path. CREATE_ALWAYS
-    // creates new or overwrites existing. GENERIC_READ | GENERIC_WRITE grants
-    // the access required by the ioctl. Share-mode 0 enforces exclusive access
-    // while setting up the clone.
-    let dst_raw_handle = unsafe {
-        CreateFileW(
-            dst_wide.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            0,
-            std::ptr::null(),
-            CREATE_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
-            std::ptr::null_mut(),
-        )
-    };
-
-    if dst_raw_handle == INVALID_HANDLE_VALUE {
-        let err = io::Error::last_os_error();
-        // SAFETY: src_handle is a valid open handle.
-        unsafe { CloseHandle(src_handle) };
-        return Err(err);
-    }
-
-    // SAFETY: dst_raw_handle is a valid handle just returned by CreateFileW;
-    // ownership transfers to the File which closes it on drop.
-    let dst_file = unsafe { std::fs::File::from_raw_handle(dst_raw_handle) };
-
-    // Pre-size to the cluster-aligned size required by the ioctl.
-    if let Err(e) = dst_file.set_len(aligned_size) {
-        // SAFETY: src_handle is a valid open handle.
-        unsafe { CloseHandle(src_handle) };
-        return Err(e);
-    }
-
-    let dst_handle = dst_file.as_raw_handle();
-
-    let dup_data = DuplicateExtentsData {
-        file_handle: src_handle as isize,
-        source_file_offset: 0,
-        target_file_offset: 0,
-        byte_count: aligned_size as i64,
-    };
-
-    let mut bytes_returned: u32 = 0;
-
-    // SAFETY: dst_handle is a valid open file handle with read/write access.
-    // src_handle (inside dup_data.file_handle) is a valid open handle with read access.
-    // dup_data is a properly initialized DuplicateExtentsData struct with
-    // cluster-aligned offsets. bytes_returned is a valid output pointer.
-    let ioctl_result = unsafe {
-        DeviceIoControl(
-            dst_handle as HANDLE,
-            FSCTL_DUPLICATE_EXTENTS_TO_FILE,
-            &dup_data as *const DuplicateExtentsData as *const std::ffi::c_void,
-            std::mem::size_of::<DuplicateExtentsData>() as u32,
-            std::ptr::null_mut(),
-            0,
-            &mut bytes_returned,
-            std::ptr::null_mut(),
-        )
-    };
-
-    // SAFETY: src_handle is a valid open handle; dst_file will close
-    // dst_handle on drop.
-    unsafe { CloseHandle(src_handle) };
-
-    if ioctl_result == 0 {
-        let err = io::Error::last_os_error();
-        drop(dst_file);
-        return Err(err);
-    }
-
-    // Truncate from the cluster-aligned size used by the ioctl down to the
-    // real file size.
-    dst_file.set_len(file_size)?;
-
-    Ok(())
+    duplicate_extents(&source, &destination, &params)?;
+    destination.set_len(file_size)
 }
 
 /// Windows ReFS partial-file reflink via `FSCTL_DUPLICATE_EXTENTS_TO_FILE`.
@@ -509,7 +346,6 @@ pub(super) fn try_refs_reflink_impl(src: &Path, dst: &Path) -> io::Result<()> {
 /// - upstream: ReFS block cloning is an oc-rsync optimization (no upstream equivalent).
 /// - Microsoft docs: `FSCTL_DUPLICATE_EXTENTS_TO_FILE` control code.
 #[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
 pub(super) fn try_refs_reflink_range_impl(
     src: &Path,
     dst: &Path,
@@ -517,161 +353,15 @@ pub(super) fn try_refs_reflink_range_impl(
     dst_offset: u64,
     byte_count: u64,
 ) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, GetDiskFreeSpaceW, OPEN_EXISTING,
-    };
-    use windows_sys::Win32::System::IO::DeviceIoControl;
-
-    /// Generic read access right.
-    const GENERIC_READ: u32 = 0x8000_0000;
-    /// Generic write access right.
-    const GENERIC_WRITE: u32 = 0x4000_0000;
-
-    /// `FSCTL_DUPLICATE_EXTENTS_TO_FILE` control code.
-    const FSCTL_DUPLICATE_EXTENTS_TO_FILE: u32 = 0x0009_8344;
-
-    /// Input structure for `FSCTL_DUPLICATE_EXTENTS_TO_FILE`.
-    #[repr(C)]
-    struct DuplicateExtentsData {
-        file_handle: isize,
-        source_file_offset: i64,
-        target_file_offset: i64,
-        byte_count: i64,
-    }
+    use super::refs_clone::{cluster_size, duplicate_extents, open_destination, open_source};
 
     if byte_count == 0 {
         return Ok(());
     }
-
-    // Query cluster size for alignment.
-    let volume_root = dst.ancestors().last().unwrap_or(dst);
-    let root_wide: Vec<u16> = volume_root
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    let mut sectors_per_cluster: u32 = 0;
-    let mut bytes_per_sector: u32 = 0;
-    let mut free_clusters: u32 = 0;
-    let mut total_clusters: u32 = 0;
-
-    // SAFETY: root_wide is a valid null-terminated UTF-16 string.
-    // Output pointers are valid stack-allocated u32 variables.
-    let disk_result = unsafe {
-        GetDiskFreeSpaceW(
-            root_wide.as_ptr(),
-            &mut sectors_per_cluster,
-            &mut bytes_per_sector,
-            &mut free_clusters,
-            &mut total_clusters,
-        )
-    };
-
-    if disk_result == 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    let cluster_size = u64::from(sectors_per_cluster) * u64::from(bytes_per_sector);
-    if cluster_size == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "cluster size is zero",
-        ));
-    }
-
+    let cluster_size = cluster_size(dst)?;
     let params = compute_duplicate_extents_params(src_offset, dst_offset, byte_count, cluster_size);
-
-    let src_wide: Vec<u16> = src
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    // SAFETY: src_wide is a valid null-terminated UTF-16 path.
-    let src_handle = unsafe {
-        CreateFileW(
-            src_wide.as_ptr(),
-            GENERIC_READ,
-            FILE_SHARE_READ,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            std::ptr::null_mut(),
-        )
-    };
-
-    if src_handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-
-    let dst_wide: Vec<u16> = dst
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    // Open destination for writing. OPEN_EXISTING because the caller must
-    // pre-create and pre-size the destination for partial reflink.
-    // SAFETY: dst_wide is a valid null-terminated UTF-16 path.
-    let dst_handle = unsafe {
-        CreateFileW(
-            dst_wide.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            0,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            std::ptr::null_mut(),
-        )
-    };
-
-    if dst_handle == INVALID_HANDLE_VALUE {
-        let err = io::Error::last_os_error();
-        // SAFETY: src_handle is a valid open handle.
-        unsafe { CloseHandle(src_handle) };
-        return Err(err);
-    }
-
-    let dup_data = DuplicateExtentsData {
-        file_handle: src_handle as isize,
-        source_file_offset: params.source_offset as i64,
-        target_file_offset: params.target_offset as i64,
-        byte_count: params.byte_count as i64,
-    };
-
-    let mut bytes_returned: u32 = 0;
-
-    // SAFETY: dst_handle and src_handle are valid open file handles.
-    // dup_data is a properly initialized DuplicateExtentsData struct with
-    // cluster-aligned offsets. bytes_returned is a valid output pointer.
-    let ioctl_result = unsafe {
-        DeviceIoControl(
-            dst_handle as HANDLE,
-            FSCTL_DUPLICATE_EXTENTS_TO_FILE,
-            &dup_data as *const DuplicateExtentsData as *const std::ffi::c_void,
-            std::mem::size_of::<DuplicateExtentsData>() as u32,
-            std::ptr::null_mut(),
-            0,
-            &mut bytes_returned,
-            std::ptr::null_mut(),
-        )
-    };
-
-    // SAFETY: Both handles are valid open handles.
-    unsafe {
-        CloseHandle(src_handle);
-        CloseHandle(dst_handle);
-    }
-
-    if ioctl_result == 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    Ok(())
+    // The caller pre-creates and pre-sizes the destination for a partial clone.
+    duplicate_extents(&open_source(src)?, &open_destination(dst, false)?, &params)
 }
 
 /// Non-Windows stub for partial ReFS reflink.

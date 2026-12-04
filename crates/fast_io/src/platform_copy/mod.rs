@@ -49,6 +49,8 @@
 pub mod cow_detect;
 mod dispatch;
 mod no_zero_copy;
+#[cfg(target_os = "windows")]
+mod refs_clone;
 mod require_cow;
 #[cfg(test)]
 mod tests;
