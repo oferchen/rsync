@@ -2694,13 +2694,21 @@ struct ParallelSweep {
 }
 
 /// One extraneous entry the scan decided to delete.
+///
+/// A window of scans is held until it is applied, so a victim keeps only its
+/// leaf name; its paths are rebuilt from the scan's directory when it is
+/// removed. What only a real directory needs is boxed.
 struct PlannedVictim {
-    path: PathBuf,
-    rel: PathBuf,
+    name: std::ffi::OsString,
     is_dir: bool,
     is_symlink: bool,
     mode: u32,
-    /// Descendants of a doomed directory, each its own deletion.
+    doomed: Option<Box<DoomedDir>>,
+}
+
+/// The walk of a doomed directory, as the scan recorded it.
+struct DoomedDir {
+    /// Descendants of the doomed directory, each its own deletion.
     subtree: Vec<DeletedEntry>,
     /// Directories a protected or unlistable descendant keeps.
     kept: Vec<PathBuf>,
@@ -2708,9 +2716,24 @@ struct PlannedVictim {
     emptied: bool,
 }
 
+impl DoomedDir {
+    /// A victim with nothing below it: removed on its own.
+    fn leaf() -> Self {
+        Self {
+            subtree: Vec::new(),
+            kept: Vec::new(),
+            emptied: true,
+        }
+    }
+}
+
 /// One directory's sweep as the scan decided it, before anything is removed.
 #[derive(Default)]
 struct DirScan {
+    /// The directory, relative to the destination, as the walk names it.
+    dir_relative: PathBuf,
+    /// The directory's path, the victims' parent.
+    dest_path: PathBuf,
     victims: Vec<PlannedVictim>,
     /// Directories that could not be listed, in the order they were met.
     listing_failures: Vec<ListingFailure>,
@@ -2728,13 +2751,18 @@ impl DirScan {
     /// victim.
     ///
     /// upstream: flist.c:2378-2385 - `ENOENT` is skipped silently; any other
-    /// errno sets IOERR_GENERAL. The permission class is reported with the
-    /// `opendir` line; the sandbox refusal classes keep their silent
-    /// IOERR_GENERAL (see [`is_fail_loud`]).
+    /// errno sets IOERR_GENERAL. The permission class and `ENOTDIR` are
+    /// reported with the `opendir` line: a delete sweep lists through
+    /// get_dirlist(..., 0) (generator.c:364, delete.c:109), so the
+    /// FLAG_PERHAPS_DIR exemption at flist.c:2382 never applies. The other
+    /// sandbox refusal classes keep their silent IOERR_GENERAL (see
+    /// [`is_fail_loud`]).
     fn unlisted(path: &Path, error: io::Error) -> Self {
         if error.kind() == io::ErrorKind::NotFound {
             Self::default()
-        } else if is_fail_loud(error.kind()) {
+        } else if error.raw_os_error() != Some(fast_io::errno::ENOTDIR)
+            && is_fail_loud(error.kind())
+        {
             Self {
                 refused: true,
                 ..Self::default()
@@ -2852,11 +2880,30 @@ impl ParallelSweep {
         // that is itself further down the list.
         sort_reverse_dirlist_by(&mut listed, |entry| (Path::new(&entry.0), entry.1));
 
-        let mut scan = DirScan::default();
+        let mut scan = DirScan {
+            victims: Vec::with_capacity(listed.len()),
+            ..DirScan::default()
+        };
+        // One buffer each for the victim's relative and full path, reused
+        // across the listing: the scan allocates no path per entry.
+        let mut rel = if dir_relative.as_os_str() == "." {
+            PathBuf::new()
+        } else {
+            dir_relative.clone()
+        };
+        let mut path = dest_path.clone();
+        let mut leaf_pushed = false;
         for (name, is_dir, is_symlink) in listed {
             if keep.contains(&normalize_filename_for_compare(&name)) {
                 continue;
             }
+            if leaf_pushed {
+                rel.pop();
+                path.pop();
+            }
+            rel.push(&name);
+            path.push(&name);
+            leaf_pushed = true;
 
             // upstream: generator.c:delete_in_dir() - is_excluded() check
             // before deletion. allows_deletion() evaluates protect/risk rules.
@@ -2866,11 +2913,6 @@ impl ParallelSweep {
             // single-character directory component. Top-level entries are bare
             // names ("delete.txt"), not "./delete.txt" (upstream log_delete,
             // delete.c:180).
-            let rel = if dir_relative.as_os_str() == "." {
-                PathBuf::from(&name)
-            } else {
-                dir_relative.join(&name)
-            };
             let allows = match &local_chain {
                 Some(chain) => chain.allows_deletion(&rel, is_dir),
                 None => self.chain.allows_deletion(&rel, is_dir),
@@ -2895,7 +2937,6 @@ impl ParallelSweep {
                 self.deletions_performed.fetch_add(1, Ordering::Relaxed);
             }
 
-            let path = dest_path.join(&name);
             // upstream: delete.c:80-109 delete_dir_contents() logs (via
             // delete_item()->log_delete()) every descendant of a doomed
             // directory, children first, before the directory's own line. The
@@ -2946,20 +2987,26 @@ impl ParallelSweep {
                 is_dir,
                 is_symlink,
             );
+            let doomed = (!(emptied && subtree.is_empty() && kept.is_empty())).then(|| {
+                Box::new(DoomedDir {
+                    subtree,
+                    kept,
+                    emptied,
+                })
+            });
             scan.victims.push(PlannedVictim {
-                path,
-                rel,
+                name,
                 is_dir,
                 is_symlink,
                 mode,
-                subtree,
-                kept,
-                emptied,
+                doomed,
             });
         }
         if self.backup_dir.is_some() {
             scan.chain = local_chain;
         }
+        scan.dir_relative = dir_relative;
+        scan.dest_path = dest_path;
         scan
     }
 
@@ -2975,22 +3022,40 @@ impl ParallelSweep {
         let mut deleted_paths = Vec::new();
         let mut late_failures = Vec::new();
         let DirScan {
+            dir_relative,
+            dest_path,
             victims,
             listing_failures,
             mut chain,
             ..
         } = scan;
+        // The full path is rebuilt in one reused buffer; the relative path is
+        // owned because the itemized entry keeps it.
+        let mut path = dest_path;
+        let mut leaf_pushed = false;
         for victim in victims {
             let PlannedVictim {
-                path,
-                rel,
+                name,
                 is_dir,
                 is_symlink,
                 mode,
+                doomed,
+            } = victim;
+            if leaf_pushed {
+                path.pop();
+            }
+            path.push(&name);
+            leaf_pushed = true;
+            let rel = if dir_relative.as_os_str() == "." {
+                PathBuf::from(name)
+            } else {
+                dir_relative.join(&name)
+            };
+            let DoomedDir {
                 mut subtree,
                 mut kept,
                 mut emptied,
-            } = victim;
+            } = doomed.map_or_else(DoomedDir::leaf, |doomed| *doomed);
             if self.backup_dir.is_some()
                 && is_dir
                 && !is_symlink
@@ -3384,6 +3449,22 @@ mod tests {
         }
     }
 
+    /// The sweep holds a whole window of scans (the `ParallelOp::Deletion`
+    /// batch, 64 directories) before it removes anything, so one planned
+    /// victim must stay small: the leaf name, the flags, the mode and a
+    /// pointer, with the paths rebuilt at removal time. Two owned paths per
+    /// victim cost the push receiver 1.4 MB on 2,000 directories of 100
+    /// files each.
+    #[test]
+    fn a_planned_victim_holds_its_name_and_a_pointer() {
+        assert!(
+            std::mem::size_of::<PlannedVictim>()
+                <= std::mem::size_of::<std::ffi::OsString>() + 2 * std::mem::size_of::<usize>(),
+            "PlannedVictim is {} bytes",
+            std::mem::size_of::<PlannedVictim>()
+        );
+    }
+
     /// A directory whose own listing fails is swept as empty, and every class
     /// but `ENOENT` stops the later sweeps: the permission class with the
     /// `opendir` line, the sandbox refusal classes silently (EDG-SANDBOX.A).
@@ -3407,6 +3488,14 @@ mod tests {
             io::ErrorKind::PermissionDenied
         );
         assert!(eacces.stops_deletion());
+
+        let enotdir = DirScan::unlisted(path, io::Error::from_raw_os_error(fast_io::errno::ENOTDIR));
+        assert_eq!(
+            enotdir.listing_failures.len(),
+            1,
+            "a delete listing has no FLAG_PERHAPS_DIR, so ENOTDIR prints the opendir line"
+        );
+        assert!(enotdir.stops_deletion());
 
         let gone = DirScan::unlisted(path, io::Error::from(io::ErrorKind::NotFound));
         assert!(
