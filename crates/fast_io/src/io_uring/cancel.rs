@@ -376,20 +376,14 @@ mod tests {
         // Create a pipe with no writer activity; a PollAdd on the read
         // end will never complete on its own, so it is the canonical
         // "long-running SQE" for cancel tests.
-        let mut fds = [0i32; 2];
-        // SAFETY: `pipe2` writes two valid fds into the array; we
-        // immediately wrap them in owned guards so they close on drop.
-        let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
-        assert_eq!(rc, 0, "pipe2 failed: {}", io::Error::last_os_error());
-        let read_fd = OwnedFd { fd: fds[0] };
-        let write_fd = OwnedFd { fd: fds[1] };
+        let (read_fd, write_fd) = io::pipe().expect("pipe");
 
         // Tag the target SQE with a distinct user_data so the cancel can
         // match against it. The OpTag scheme is private to SharedRing;
         // tests here use a raw bit pattern that no SharedRing helper
         // emits to avoid confusing the demux assertions.
         let target_tag: u64 = 0x0BAD_F00D_CAFE_BABE;
-        let poll_sqe = opcode::PollAdd::new(types::Fd(read_fd.fd), libc::POLLIN as u32)
+        let poll_sqe = opcode::PollAdd::new(types::Fd(read_fd.as_raw_fd()), libc::POLLIN as u32)
             .build()
             .user_data(target_tag);
 
@@ -441,17 +435,12 @@ mod tests {
         let Some(mut ring) = try_build_ring(8) else {
             return;
         };
-        let mut fds = [0i32; 2];
-        // SAFETY: pipe2 writes two valid fds; OwnedFd takes ownership.
-        let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
-        assert_eq!(rc, 0);
-        let read_fd = OwnedFd { fd: fds[0] };
-        let write_fd = OwnedFd { fd: fds[1] };
+        let (read_fd, write_fd) = io::pipe().expect("pipe");
 
         // Submit two PollAdd SQEs against the same fd; the cancel-all
         // path should report both as cancelled.
         for tag in [0xA1u64, 0xA2u64] {
-            let sqe = opcode::PollAdd::new(types::Fd(read_fd.fd), libc::POLLIN as u32)
+            let sqe = opcode::PollAdd::new(types::Fd(read_fd.as_raw_fd()), libc::POLLIN as u32)
                 .build()
                 .user_data(tag);
             // SAFETY: same rationale as cancel_by_user_data_cancels_inflight_poll.
@@ -477,30 +466,5 @@ mod tests {
 
         drop(write_fd);
         drop(read_fd);
-    }
-
-    /// Test-local RAII wrapper that closes the held fd on drop. Avoids
-    /// depending on the unstable `OwnedFd::from_raw_fd` semantics for
-    /// fds that have never been wrapped in a `File` or socket.
-    struct OwnedFd {
-        fd: RawFd,
-    }
-
-    impl AsRawFd for OwnedFd {
-        fn as_raw_fd(&self) -> RawFd {
-            self.fd
-        }
-    }
-
-    impl Drop for OwnedFd {
-        fn drop(&mut self) {
-            if self.fd >= 0 {
-                // SAFETY: this type owns the fd; close it exactly once
-                // when the wrapper is dropped.
-                unsafe {
-                    libc::close(self.fd);
-                }
-            }
-        }
     }
 }
