@@ -2,185 +2,73 @@
 
 use super::super::super::syscalls::copy_fd_to_fd;
 use super::super::super::*;
-use std::io::{Read, Seek, SeekFrom};
+use super::{pattern, read_back, socket_with_payload};
+use std::os::fd::AsFd;
+
+/// Sends `content`, receives up to `request` bytes with `recv`, and checks
+/// that exactly `content` arrived.
+fn assert_receives(
+    content: Vec<u8>,
+    request: u64,
+    recv: impl Fn(std::os::fd::BorrowedFd<'_>, std::os::fd::BorrowedFd<'_>, u64) -> std::io::Result<u64>,
+) {
+    let mut dest = test_support::create_named_tempfile();
+    let (socket, writer) = socket_with_payload(content.clone());
+
+    let received = recv(socket.as_fd(), dest.as_file().as_fd(), request).unwrap();
+    writer.join().expect("writer thread");
+
+    assert_eq!(received, content.len() as u64);
+    assert_eq!(read_back(&mut dest), content);
+}
 
 #[test]
 fn test_recv_fd_to_file_small_transfer() {
-    // Below SPLICE_THRESHOLD - should use read/write fallback directly.
+    // Below SPLICE_THRESHOLD - the read/write fallback runs directly.
     let content = b"Small transfer below splice threshold";
-    let mut dest = test_support::create_named_tempfile();
-
-    let (recv_fd, writer) = super::socketpair_with_writer(content.to_vec());
-
-    use std::os::fd::AsRawFd;
-    let received =
-        recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), content.len() as u64).unwrap();
-
-    // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-    // is closed exactly once here; no further use occurs after this call.
-    unsafe { libc::close(recv_fd) };
-    writer.join().expect("writer thread should succeed");
-
-    assert_eq!(received, content.len() as u64);
-
-    dest.seek(SeekFrom::Start(0)).unwrap();
-    let mut file_content = Vec::new();
-    dest.read_to_end(&mut file_content).unwrap();
-    assert_eq!(file_content, content);
+    assert_receives(content.to_vec(), content.len() as u64, |s, d, n| {
+        recv_fd_to_file(s, d, n)
+    });
 }
 
 #[test]
 fn test_recv_fd_to_file_large_transfer() {
-    // Above SPLICE_THRESHOLD - should attempt splice, fall back if unavailable.
-    let size: usize = 256 * 1024;
-    let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-    let mut dest = test_support::create_named_tempfile();
-
-    let (recv_fd, writer) = super::socketpair_with_writer(content.clone());
-
-    use std::os::fd::AsRawFd;
-    let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), size as u64).unwrap();
-
-    // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-    // is closed exactly once here; no further use occurs after this call.
-    unsafe { libc::close(recv_fd) };
-    writer.join().expect("writer thread should succeed");
-
-    assert_eq!(received, size as u64);
-
-    dest.seek(SeekFrom::Start(0)).unwrap();
-    let mut file_content = Vec::new();
-    dest.read_to_end(&mut file_content).unwrap();
-    assert_eq!(file_content, content);
+    // Above SPLICE_THRESHOLD - splice is attempted first.
+    assert_receives(pattern(256 * 1024), 256 * 1024, |s, d, n| {
+        recv_fd_to_file(s, d, n)
+    });
 }
 
 #[test]
 fn test_recv_fd_to_file_empty() {
-    // Zero-length transfer should succeed immediately.
-    let mut dest = test_support::create_named_tempfile();
-
-    let mut socket_fds = [0i32; 2];
-    // SAFETY: `socket_fds`/`fds` provides the two-int output slot the
-    // `socketpair(2)` syscall fills on success.
-    let result =
-        unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, socket_fds.as_mut_ptr()) };
-    assert_eq!(result, 0);
-
-    let recv_fd = socket_fds[0];
-    let send_fd = socket_fds[1];
-    // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-    // is closed exactly once here; no further use occurs after this call.
-    unsafe { libc::close(send_fd) };
-
-    use std::os::fd::AsRawFd;
-    let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), 1024).unwrap();
-
-    // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-    // is closed exactly once here; no further use occurs after this call.
-    unsafe { libc::close(recv_fd) };
-
-    assert_eq!(received, 0);
-
-    dest.seek(SeekFrom::Start(0)).unwrap();
-    let mut file_content = Vec::new();
-    dest.read_to_end(&mut file_content).unwrap();
-    assert!(file_content.is_empty());
+    assert_receives(Vec::new(), 1024, |s, d, n| recv_fd_to_file(s, d, n));
 }
 
 #[test]
 fn test_recv_fd_to_file_exact_threshold() {
-    // Exactly at SPLICE_THRESHOLD boundary - should attempt splice path.
-    let size = super::super::super::SPLICE_THRESHOLD as usize;
-    let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-    let mut dest = test_support::create_named_tempfile();
+    let size = super::super::super::SPLICE_THRESHOLD;
+    assert_receives(pattern(size as usize), size, |s, d, n| {
+        recv_fd_to_file(s, d, n)
+    });
+}
 
-    let (recv_fd, writer) = super::socketpair_with_writer(content.clone());
-
-    use std::os::fd::AsRawFd;
-    let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), size as u64).unwrap();
-
-    // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-    // is closed exactly once here; no further use occurs after this call.
-    unsafe { libc::close(recv_fd) };
-    writer.join().expect("writer thread should succeed");
-
-    assert_eq!(received, size as u64);
-
-    dest.seek(SeekFrom::Start(0)).unwrap();
-    let mut file_content = Vec::new();
-    dest.read_to_end(&mut file_content).unwrap();
-    assert_eq!(file_content, content);
+#[test]
+fn test_recv_fd_to_file_partial_read() {
+    // Asking for more than the peer sends stops cleanly at EOF.
+    let content = b"Short content for EOF test";
+    assert_receives(content.to_vec(), 100_000, |s, d, n| {
+        recv_fd_to_file(s, d, n)
+    });
 }
 
 #[test]
 fn test_copy_fd_to_fd_fallback() {
     let content = b"Testing copy_fd_to_fd fallback path directly";
-    let mut dest = test_support::create_named_tempfile();
-
-    let (recv_fd, writer) = super::socketpair_with_writer(content.to_vec());
-
-    use std::os::fd::AsRawFd;
-    let received =
-        copy_fd_to_fd(recv_fd, dest.as_file().as_raw_fd(), content.len() as u64).unwrap();
-
-    // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-    // is closed exactly once here; no further use occurs after this call.
-    unsafe { libc::close(recv_fd) };
-    writer.join().expect("writer thread should succeed");
-
-    assert_eq!(received, content.len() as u64);
-
-    dest.seek(SeekFrom::Start(0)).unwrap();
-    let mut file_content = Vec::new();
-    dest.read_to_end(&mut file_content).unwrap();
-    assert_eq!(file_content, content);
+    assert_receives(content.to_vec(), content.len() as u64, copy_fd_to_fd);
 }
 
 #[test]
 fn test_copy_fd_to_fd_large() {
-    // Test fallback with data spanning multiple buffer fills (> 256KB).
-    let size: usize = 512 * 1024;
-    let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-    let mut dest = test_support::create_named_tempfile();
-
-    let (recv_fd, writer) = super::socketpair_with_writer(content.clone());
-
-    use std::os::fd::AsRawFd;
-    let received = copy_fd_to_fd(recv_fd, dest.as_file().as_raw_fd(), size as u64).unwrap();
-
-    // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-    // is closed exactly once here; no further use occurs after this call.
-    unsafe { libc::close(recv_fd) };
-    writer.join().expect("writer thread should succeed");
-
-    assert_eq!(received, size as u64);
-
-    dest.seek(SeekFrom::Start(0)).unwrap();
-    let mut file_content = Vec::new();
-    dest.read_to_end(&mut file_content).unwrap();
-    assert_eq!(file_content, content);
-}
-
-#[test]
-fn test_recv_fd_to_file_partial_read() {
-    // Request more bytes than available - should stop at EOF.
-    let content = b"Short content for EOF test";
-    let mut dest = test_support::create_named_tempfile();
-
-    let (recv_fd, writer) = super::socketpair_with_writer(content.to_vec());
-
-    use std::os::fd::AsRawFd;
-    let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), 100_000).unwrap();
-
-    // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-    // is closed exactly once here; no further use occurs after this call.
-    unsafe { libc::close(recv_fd) };
-    writer.join().expect("writer thread should succeed");
-
-    assert_eq!(received, content.len() as u64);
-
-    dest.seek(SeekFrom::Start(0)).unwrap();
-    let mut file_content = Vec::new();
-    dest.read_to_end(&mut file_content).unwrap();
-    assert_eq!(file_content, content);
+    // More than one 256KB buffer fill.
+    assert_receives(pattern(512 * 1024), 512 * 1024, copy_fd_to_fd);
 }

@@ -22,8 +22,8 @@ use criterion::{Criterion, criterion_group, criterion_main};
 #[cfg(target_os = "linux")]
 fn bench_splice_pipe(c: &mut Criterion) {
     use std::fs::File;
+    use std::io::PipeWriter;
     use std::io::{Read, Write};
-    use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
     use std::thread;
 
     use criterion::{BenchmarkId, Throughput};
@@ -56,49 +56,19 @@ fn bench_splice_pipe(c: &mut Criterion) {
         file
     }
 
-    /// Creates a pipe pair via `pipe(2)`. The reader fd is wrapped in a
-    /// drain thread to keep the pipe from filling up; the writer fd is
-    /// returned to the caller as an `OwnedFd`.
-    fn make_drained_pipe() -> (OwnedFd, thread::JoinHandle<()>) {
-        let mut fds = [0i32; 2];
-        // SAFETY: pipe(2) writes two fresh fds into the array. We immediately
-        // wrap each fd in OwnedFd / File so ownership is well-defined.
-        let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
-        assert_eq!(rc, 0, "pipe(2) failed: {}", std::io::Error::last_os_error());
-        // SAFETY: fds[0] is a fresh pipe read fd we own.
-        let read_end = unsafe { File::from_raw_fd(fds[0]) };
-        // SAFETY: fds[1] is a fresh pipe write fd we own.
-        let write_end = unsafe { OwnedFd::from_raw_fd(fds[1]) };
-
+    /// Creates a pipe whose read end is drained by a thread so the pipe
+    /// never fills; returns the write end.
+    fn make_drained_pipe() -> (PipeWriter, thread::JoinHandle<()>) {
+        let (mut reader, writer) = std::io::pipe().expect("pipe(2)");
         let drain = thread::spawn(move || {
-            let mut reader = read_end;
-            let mut sink = [0u8; BUFFER_SIZE];
-            loop {
-                match reader.read(&mut sink) {
-                    Ok(0) => break,
-                    Ok(_) => continue,
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
+            std::io::copy(&mut reader, &mut std::io::sink()).expect("drain pipe");
         });
-
-        (write_end, drain)
-    }
-
-    /// Creates a destination temp file and returns (file, raw_fd).
-    fn make_dest_file() -> (NamedTempFile, i32) {
-        let file = test_support::create_named_tempfile();
-        let fd = file.as_file().as_raw_fd();
-        (file, fd)
+        (writer, drain)
     }
 
     /// Drives the read/write baseline once. Reads `payload` from start to end
     /// into a 64 KiB buffer and writes it through `writer` (a pipe).
-    fn run_read_write(payload: &NamedTempFile, writer: OwnedFd) {
-        // SAFETY: `writer` is a fresh OwnedFd handed to us by the bench
-        // setup; converting it to a File transfers ownership cleanly.
-        let mut writer = unsafe { File::from_raw_fd(writer.into_raw_fd()) };
+    fn run_read_write(payload: &NamedTempFile, mut writer: PipeWriter) {
         let mut src = File::open(payload.path()).expect("open payload");
         let mut buffer = vec![0u8; BUFFER_SIZE];
         loop {
@@ -141,12 +111,10 @@ fn bench_splice_pipe(c: &mut Criterion) {
                 b.iter_with_setup(
                     || {
                         let src = File::open(payload.path()).expect("open payload");
-                        let (dest, dest_fd) = make_dest_file();
-                        (src, dest, dest_fd)
+                        (src, test_support::create_named_tempfile())
                     },
-                    |(src, _dest, dest_fd)| {
-                        let src_fd = src.as_raw_fd();
-                        let n = fast_io::splice::try_splice_to_file(src_fd, dest_fd, size)
+                    |(src, dest)| {
+                        let n = fast_io::splice::try_splice_to_file(&src, dest.as_file(), size)
                             .expect("splice_to_file");
                         black_box(n);
                     },
@@ -159,17 +127,11 @@ fn bench_splice_pipe(c: &mut Criterion) {
             let buf: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
             group.throughput(Throughput::Bytes(size as u64));
             group.bench_with_input(BenchmarkId::new("vmsplice_transfer", label), &(), |b, _| {
-                b.iter_with_setup(
-                    || {
-                        let (dest, dest_fd) = make_dest_file();
-                        (dest, dest_fd)
-                    },
-                    |(_dest, dest_fd)| {
-                        let n = fast_io::splice::try_vmsplice_to_file(&buf, dest_fd)
-                            .expect("vmsplice_to_file");
-                        black_box(n);
-                    },
-                );
+                b.iter_with_setup(test_support::create_named_tempfile, |dest| {
+                    let n = fast_io::splice::try_vmsplice_to_file(&buf, dest.as_file())
+                        .expect("vmsplice_to_file");
+                    black_box(n);
+                });
             });
         }
     } else {

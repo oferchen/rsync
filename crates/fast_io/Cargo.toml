@@ -40,7 +40,7 @@ libc = { workspace = true }
 
 # rustix is used for statx syscall on Linux (always compiled, runtime detection)
 # and for the poll(2) readiness wait.
-rustix = { workspace = true, features = ["event", "fs"] }
+rustix = { workspace = true, features = ["event", "fs", "pipe"] }
 
 # Concurrent hash map for the DirSandbox secondary-operand side cache
 # (SEC-1.e); read-mostly lookups by canonical operand path.

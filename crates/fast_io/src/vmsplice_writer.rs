@@ -47,9 +47,6 @@ use std::fs::File;
 use std::io;
 
 #[cfg(all(target_os = "linux", feature = "vmsplice"))]
-use std::os::fd::{AsRawFd, RawFd};
-
-#[cfg(all(target_os = "linux", feature = "vmsplice"))]
 use crate::splice::{DEFAULT_PIPE_CAPACITY, SplicePipe, is_splice_available};
 
 /// Minimum chunk size at which the vmsplice path is attempted.
@@ -83,7 +80,6 @@ const ASSUMED_PAGE_SIZE: usize = 4096;
 pub struct VmspliceFileWriter {
     pipe: SplicePipe,
     file: File,
-    dest_fd: RawFd,
 }
 
 #[cfg(all(target_os = "linux", feature = "vmsplice"))]
@@ -96,12 +92,7 @@ impl VmspliceFileWriter {
     /// pair cannot be created (typically an `RLIMIT_NOFILE` exhaustion).
     pub fn new(file: File) -> io::Result<Self> {
         let pipe = SplicePipe::with_capacity(DEFAULT_PIPE_CAPACITY)?;
-        let dest_fd = file.as_raw_fd();
-        Ok(Self {
-            pipe,
-            file,
-            dest_fd,
-        })
+        Ok(Self { pipe, file })
     }
 
     /// Returns the actual pipe buffer capacity in bytes.
@@ -112,12 +103,6 @@ impl VmspliceFileWriter {
     #[must_use]
     pub fn pipe_capacity(&self) -> usize {
         self.pipe.capacity()
-    }
-
-    /// Returns the destination file descriptor.
-    #[must_use]
-    pub fn dest_fd(&self) -> RawFd {
-        self.dest_fd
     }
 
     /// Returns a reference to the destination file.
@@ -162,7 +147,7 @@ impl VmspliceFileWriter {
         }
 
         if Self::should_vmsplice(chunk) {
-            match self.pipe.vmsplice_to_file(chunk, self.dest_fd) {
+            match self.pipe.vmsplice_to_file(chunk, &self.file) {
                 Ok(n) if n == chunk.len() => return Ok(n),
                 Ok(n) => {
                     // Short transfer (e.g. pipe-capacity short of chunk): write
