@@ -236,6 +236,23 @@ pub struct RealDeleteFs;
 #[cfg(unix)]
 const DELETE_CONFINEMENT: fast_io::ConfinedFallback = fast_io::ConfinedFallback::confined();
 
+impl RealDeleteFs {
+    /// Hold the directory `path` open so its entries can be removed with the
+    /// `*_at` methods, or `None` when confinement is opted out and they go by
+    /// full path.
+    ///
+    /// upstream: delete.c:130-140 - `delete_dir_contents()` holds
+    /// `open_dir_secure()` while it empties a directory.
+    ///
+    /// # Errors
+    ///
+    /// The confinement refusal or the `openat(2)` errno.
+    #[cfg(unix)]
+    pub fn open_dir(self, path: &Path) -> io::Result<Option<std::os::fd::OwnedFd>> {
+        DELETE_CONFINEMENT.open_dir(path)
+    }
+}
+
 impl DeleteFs for RealDeleteFs {
     #[cfg(unix)]
     fn unlink_file(&self, path: &Path) -> io::Result<()> {

@@ -299,6 +299,7 @@ where
             };
             remove_entry_capped(
                 context,
+                &HeldDir::default(),
                 &path,
                 &entry_relative,
                 &mut skipped,
@@ -528,6 +529,7 @@ fn delete_extraneous_entries_capped<S: AsRef<OsStr>>(
         // top-level directory is not counted against the skipped total.
         remove_entry_capped(
             context,
+            &HeldDir::default(),
             &path,
             &entry_relative,
             &mut skipped,
@@ -569,8 +571,12 @@ fn cmp_child_delete_order(a: (&OsStr, bool), b: (&OsStr, bool)) -> std::cmp::Ord
 /// top-level extraneous entry (upstream's initial `delete_item` without
 /// `DEL_DIR_IS_EMPTY`). Only the former counts a cap-saturated non-empty
 /// directory toward `skipped` - see the `!all_children_removed` branch below.
+///
+/// `held` is the open parent directory `path` is removed through, when the
+/// caller is emptying one.
 fn remove_entry_capped(
     context: &mut CopyContext,
+    held: &HeldDir,
     path: &Path,
     entry_relative: &Path,
     skipped: &mut u64,
@@ -668,7 +674,7 @@ fn remove_entry_capped(
             *skipped = skipped.saturating_add(1);
             return Ok(false);
         }
-        return delete_leaf(context, path, entry_relative, file_type);
+        return delete_leaf(context, held, path, entry_relative, file_type);
     }
 
     // Regular file, symlink, device, or special: a single deletion.
@@ -676,7 +682,65 @@ fn remove_entry_capped(
         *skipped = skipped.saturating_add(1);
         return Ok(false);
     }
-    delete_leaf(context, path, entry_relative, file_type)
+    delete_leaf(context, held, path, entry_relative, file_type)
+}
+
+/// The directory being emptied, held open so each child goes with one
+/// `unlinkat` against it instead of a fresh walk of its whole path.
+///
+/// upstream: delete.c:49-77 `del_held_dfd()` / `del_unlink()`; the directory
+/// is held by `delete_dir_contents()` at delete.c:130-140.
+#[derive(Default)]
+struct HeldDir {
+    #[cfg(unix)]
+    fd: Option<std::os::fd::OwnedFd>,
+}
+
+impl HeldDir {
+    /// Holds `path` open. Holds nothing when confinement is opted out or the
+    /// open is refused; removals then go by full path and refuse on their own,
+    /// as upstream's `-1` from `open_dir_secure()` does.
+    fn open(path: &Path) -> Self {
+        #[cfg(unix)]
+        let fd = RealDeleteFs.open_dir(path).ok().flatten();
+        #[cfg(not(unix))]
+        let _ = path;
+        Self {
+            #[cfg(unix)]
+            fd,
+        }
+    }
+
+    /// Removes the child `path` of the held directory.
+    ///
+    /// A non-directory that fails through the held descriptor is retried by
+    /// full path (upstream delete.c:71-77 `del_unlink`); a directory is not
+    /// (delete.c:226).
+    fn remove(&self, path: &Path, file_type: fs::FileType) -> io::Result<()> {
+        let fs = RealDeleteFs;
+        #[cfg(unix)]
+        if let (Some(dir), Some(name)) = (&self.fd, path.file_name()) {
+            use std::os::fd::AsFd;
+            if file_type.is_dir() {
+                return fs.rmdir_at(dir.as_fd(), name);
+            }
+            let held = if file_type.is_symlink() {
+                fs.unlink_symlink_at(dir.as_fd(), name)
+            } else {
+                fs.unlink_file_at(dir.as_fd(), name)
+            };
+            if held.is_ok() {
+                return held;
+            }
+        }
+        if file_type.is_dir() {
+            fs.rmdir(path)
+        } else if file_type.is_symlink() {
+            fs.unlink_symlink(path)
+        } else {
+            fs.unlink_file(path)
+        }
+    }
 }
 /// Whether a filter keeps an entry inside one of `plan`'s extraneous
 /// directories. Only then must they be emptied one checked child at a time;
@@ -838,6 +902,13 @@ fn remove_children_capped(
     // prefix that survives when `--max-delete` trips matches upstream.
     children.sort_unstable_by(|a, b| cmp_child_delete_order((&a.0, a.1), (&b.0, b.1)));
     children.reverse();
+    // upstream: delete.c:114-140 - an empty listing returns before the
+    // directory is held; a dry run removes nothing, so it holds nothing.
+    let held = if children.is_empty() || context.mode().is_dry_run() {
+        HeldDir::default()
+    } else {
+        HeldDir::open(path)
+    };
 
     let mut all_children_removed = true;
     for (child_name, is_dir) in children {
@@ -854,6 +925,7 @@ fn remove_children_capped(
         // `nested` so a cap-saturated non-empty subdir is counted.
         if !remove_entry_capped(
             context,
+            &held,
             &child_path,
             &child_relative,
             skipped,
@@ -910,7 +982,15 @@ pub(crate) fn delete_named_entry(
 ) -> Result<(), LocalCopyError> {
     let boundary_dev = delete_boundary_device(context);
     let mut skipped = 0u64;
-    remove_entry_capped(context, path, relative, &mut skipped, false, boundary_dev)?;
+    remove_entry_capped(
+        context,
+        &HeldDir::default(),
+        path,
+        relative,
+        &mut skipped,
+        false,
+        boundary_dev,
+    )?;
     context.record_skipped_deletes(skipped);
     Ok(())
 }
@@ -936,6 +1016,7 @@ fn cap_reached(context: &CopyContext) -> bool {
 /// pass goes on, so the caller leaves the parent in place.
 fn delete_leaf(
     context: &mut CopyContext,
+    held: &HeldDir,
     path: &Path,
     entry_relative: &Path,
     file_type: fs::FileType,
@@ -964,7 +1045,7 @@ fn delete_leaf(
     // only emitted for a directory that is actually removed.
     if is_dir {
         if !context.mode().is_dry_run() {
-            match RealDeleteFs.rmdir(path) {
+            match held.remove(path, file_type) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) if is_dir_not_empty(&error) => {
@@ -989,14 +1070,8 @@ fn delete_leaf(
             }
         }
     } else if !context.mode().is_dry_run() {
-        let fs = RealDeleteFs;
-        let result = if file_type.is_symlink() {
-            fs.unlink_symlink(path)
-        } else {
-            fs.unlink_file(path)
-        };
         // A vanished entry is a benign no-op (upstream ENOENT path).
-        if let Err(error) = result
+        if let Err(error) = held.remove(path, file_type)
             && error.kind() != io::ErrorKind::NotFound
         {
             return Ok(step_over_delete_failure(
@@ -1863,5 +1938,80 @@ mod pinned_victim_tests {
 
         assert!(failures.is_empty(), "{failures:?}");
         assert!(matches!(&rows[0], DeletionRow::NotEmpty(rel) if rel == Path::new("x/sub")));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod held_dir_tests {
+    use super::*;
+
+    fn file_type(path: &Path) -> fs::FileType {
+        fs::symlink_metadata(path).expect("stat").file_type()
+    }
+
+    /// The point of holding the directory: a child goes through it without
+    /// walking the path again (upstream: delete.c:130-140 + del_unlink).
+    #[test]
+    fn children_go_through_the_held_directory() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("doomed");
+        fs::create_dir_all(dir.join("sub")).expect("mkdir");
+        fs::write(dir.join("f"), "x").expect("write");
+        let held = HeldDir::open(&dir);
+        assert!(held.fd.is_some(), "an in-tree directory is held");
+
+        for name in ["f", "sub"] {
+            let child = dir.join(name);
+            held.remove(&child, file_type(&child)).expect("remove");
+            assert!(!child.exists(), "{name} survived");
+        }
+    }
+
+    /// upstream del_unlink (delete.c:71-77): when the held descriptor cannot
+    /// remove a non-directory, the full path is tried. The held directory here
+    /// is a different one, so only the path fallback can remove the file.
+    #[test]
+    fn a_file_the_held_directory_misses_is_removed_by_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let elsewhere = tmp.path().join("elsewhere");
+        let dir = tmp.path().join("doomed");
+        fs::create_dir(&elsewhere).expect("mkdir");
+        fs::create_dir(&dir).expect("mkdir");
+        let child = dir.join("f");
+        fs::write(&child, "x").expect("write");
+
+        HeldDir::open(&elsewhere)
+            .remove(&child, file_type(&child))
+            .expect("the path fallback removes it");
+        assert!(!child.exists());
+    }
+
+    /// A directory gets no fallback: upstream delete.c:226 picks the held rmdir
+    /// or the path one, never both.
+    #[test]
+    fn a_directory_the_held_directory_misses_is_not_retried_by_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let elsewhere = tmp.path().join("elsewhere");
+        let child = tmp.path().join("doomed/sub");
+        fs::create_dir(&elsewhere).expect("mkdir");
+        fs::create_dir_all(&child).expect("mkdir");
+
+        let error = HeldDir::open(&elsewhere)
+            .remove(&child, file_type(&child))
+            .expect_err("the held rmdir misses and is final");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(child.is_dir());
+    }
+
+    /// Holding nothing (dry run, empty listing, opt-out) removes by path.
+    #[test]
+    fn an_unheld_directory_removes_by_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let child = tmp.path().join("f");
+        fs::write(&child, "x").expect("write");
+        HeldDir::default()
+            .remove(&child, file_type(&child))
+            .expect("remove");
+        assert!(!child.exists());
     }
 }
