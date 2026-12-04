@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    if !cfg!(unix) {
+    if !target_is_unix() {
         return;
     }
 
@@ -70,6 +70,15 @@ fn main() {
     }
 
     println!("cargo:rustc-link-lib=dylib=acl");
+}
+
+/// Whether the crate is being built for a Unix target.
+///
+/// A build script runs on the host, so `cfg!(unix)` describes the host: a
+/// Windows target cross-compiled from Linux would otherwise get `-lacl`.
+fn target_is_unix() -> bool {
+    env::var("CARGO_CFG_TARGET_FAMILY")
+        .is_ok_and(|families| families.split(',').any(|f| f == "unix"))
 }
 
 fn target_triplet_mismatch() -> bool {

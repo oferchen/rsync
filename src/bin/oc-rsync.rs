@@ -54,8 +54,7 @@ mod support;
 use std::{env, io, process::ExitCode};
 
 fn main() -> ExitCode {
-    #[cfg(all(target_os = "windows", target_env = "gnu"))]
-    windows_gnu_eh::force_link();
+    platform::windows_gnu_eh::force_link();
 
     // Raised before any thread or child process exists, so the sender,
     // generator, receiver and daemon children all inherit it. The placement

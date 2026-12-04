@@ -80,5 +80,7 @@ pub mod user_db;
 /// Permanent identity switch for `--copy-as`.
 #[cfg(any(unix, windows))]
 pub mod user_switch;
+/// Frame-registration shims the `x86_64-pc-windows-gnu` link needs.
+pub mod windows_gnu_eh;
 /// Windows Service Control Manager (SCM) integration.
 pub mod windows_service;

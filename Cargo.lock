@@ -316,7 +316,6 @@ dependencies = [
  "test-support",
  "tikv-jemallocator",
  "transfer",
- "windows-gnu-eh",
  "xattr",
 ]
 
@@ -4639,10 +4638,6 @@ dependencies = [
  "windows-link",
  "windows-threading",
 ]
-
-[[package]]
-name = "windows-gnu-eh"
-version = "0.6.4"
 
 [[package]]
 name = "windows-implement"

@@ -30,7 +30,6 @@ This document outlines the crate boundaries, role separation, and design pattern
 | `embedding` | Self-exec orchestration (used by `--server`) | `lib.rs` |
 | `branding` | Version strings, program names | `lib.rs` |
 | `apple-fs` | macOS-specific filesystem features | `lib.rs` |
-| `windows-gnu-eh` | Windows GNU exception handling | `lib.rs` |
 
 ---
 

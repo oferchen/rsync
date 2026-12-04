@@ -141,7 +141,7 @@ Notes:
 |---------|:-----:|:-----:|:-------:|-------|
 | Binary compilation | yes | yes | yes | CI-tested |
 | Cross-compilation targets | x86_64, aarch64 | x86_64, aarch64 | x86_64 | aarch64 Windows disabled |
-| Windows GNU exception handling | N/A | N/A | yes | `windows-gnu-eh` crate |
+| Windows GNU exception handling | N/A | N/A | yes | `platform::windows_gnu_eh` |
 | deb/rpm packaging | yes | N/A | N/A | Linux-only |
 | Homebrew formula | N/A | yes | N/A | macOS-only |
 

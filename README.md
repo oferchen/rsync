@@ -390,7 +390,6 @@ crates/batch/           # Batch file read/write support
 crates/branding/        # Binary naming and version metadata
 crates/embedding/       # Programmatic entry points for library usage
 crates/apple-fs/        # macOS filesystem operations (clonefile, FSEvents)
-crates/windows-gnu-eh/  # Windows GNU exception handling shims
 crates/test-support/    # Shared test utilities (dev-dependency only)
 ```
 
