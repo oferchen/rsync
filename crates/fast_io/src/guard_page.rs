@@ -8,6 +8,8 @@
 use std::io;
 use std::ptr::NonNull;
 
+use crate::page_aligned::page_size;
+
 /// Readable and writable pages followed by one `PROT_NONE` page.
 #[derive(Debug)]
 pub struct GuardPageBuffer {
@@ -19,7 +21,7 @@ pub struct GuardPageBuffer {
 impl GuardPageBuffer {
     /// Maps `pages` accessible pages followed by one guard page.
     pub fn new(pages: usize) -> io::Result<Self> {
-        let page = page_size()?;
+        let page = page_size();
         let usable = pages
             .checked_mul(page)
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
@@ -85,15 +87,6 @@ impl Drop for GuardPageBuffer {
     }
 }
 
-fn page_size() -> io::Result<usize> {
-    // SAFETY: sysconf reads a constant system value and has no preconditions.
-    let raw = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    usize::try_from(raw)
-        .ok()
-        .filter(|&size| size > 0)
-        .ok_or_else(io::Error::last_os_error)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,7 +96,7 @@ mod tests {
     /// inaccessible page, so a tail anchored anywhere else proves nothing.
     #[test]
     fn every_tail_ends_at_the_guard_page() {
-        let page = page_size().expect("page size");
+        let page = page_size();
         let mut buffer = GuardPageBuffer::new(2).expect("map");
         let guard_start = buffer.base.as_ptr() as usize + 2 * page;
         for len in [1, page / 2, page, 2 * page] {
@@ -117,7 +110,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "exceeds")]
     fn a_tail_longer_than_the_accessible_pages_panics() {
-        let page = page_size().expect("page size");
+        let page = page_size();
         let mut buffer = GuardPageBuffer::new(1).expect("map");
         let _ = buffer.tail_mut(page + 1);
     }

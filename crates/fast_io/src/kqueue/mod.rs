@@ -383,28 +383,13 @@ pub fn is_kqueue_available() -> bool {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::os::unix::io::FromRawFd;
+    use std::os::fd::OwnedFd;
     use std::thread;
 
     /// Create a Unix pipe and return `(reader, writer)` as owned files.
     fn pipe_pair() -> (std::fs::File, std::fs::File) {
-        let mut fds = [0i32; 2];
-        // SAFETY: `pipe(2)` fills `fds` with two newly-allocated fds
-        // on success. The fds are converted into owned `File`s that
-        // close them on drop.
-        #[allow(unsafe_code)]
-        let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
-        assert_eq!(rc, 0, "pipe(2) failed: {}", io::Error::last_os_error());
-        // SAFETY: `fds[0]` and `fds[1]` were just returned by
-        // `pipe(2)` and are not aliased elsewhere.
-        #[allow(unsafe_code)]
-        let (reader, writer) = unsafe {
-            (
-                std::fs::File::from_raw_fd(fds[0]),
-                std::fs::File::from_raw_fd(fds[1]),
-            )
-        };
-        (reader, writer)
+        let (reader, writer) = io::pipe().expect("pipe");
+        (OwnedFd::from(reader).into(), OwnedFd::from(writer).into())
     }
 
     #[test]

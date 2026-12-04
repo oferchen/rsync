@@ -4,9 +4,10 @@
 
 use std::ptr;
 
+use super::super::MAX_REGISTERED_BUFFERS;
 use super::super::registry::RegisteredBufferGroup;
-use super::super::{MAX_REGISTERED_BUFFERS, page_size};
 use super::{try_group, try_ring};
+use crate::page_aligned::page_size;
 
 #[test]
 fn page_size_is_positive_and_power_of_two() {

@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use io_uring::IoUring as RawIoUring;
 
+use super::MAX_REGISTERED_BUFFERS;
 use super::stats::{RegisteredBufferStats, RegisteredBufferStatus};
-use super::{MAX_REGISTERED_BUFFERS, page_size};
+use crate::page_aligned::page_size;
 
 /// A group of page-aligned buffers registered with an io_uring instance.
 ///
