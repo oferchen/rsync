@@ -36,8 +36,8 @@ use std::io;
 pub fn force_blocking_stdio() -> io::Result<()> {
     #[cfg(unix)]
     {
-        clear_nonblock(libc::STDIN_FILENO)?;
-        clear_nonblock(libc::STDOUT_FILENO)?;
+        clear_nonblock(io::stdin())?;
+        clear_nonblock(io::stdout())?;
     }
     Ok(())
 }
@@ -54,33 +54,17 @@ pub fn force_blocking_stdio() -> io::Result<()> {
 /// Returns the OS error from `fcntl(2)`, typically `EBADF` when fd 2 is closed.
 pub fn force_blocking_stderr() -> io::Result<()> {
     #[cfg(unix)]
-    clear_nonblock(libc::STDERR_FILENO)?;
+    clear_nonblock(io::stderr())?;
     Ok(())
 }
 
 #[cfg(unix)]
-fn clear_nonblock(fd: libc::c_int) -> io::Result<()> {
-    // SAFETY: `libc::fcntl` with `F_GETFL` takes a file descriptor and
-    // returns the current flags (or `-1` on error). The descriptor is the
-    // inherited stdio FD, which is owned by the process for its lifetime.
-    // No memory is read or written; only the kernel-side flags are queried.
-    #[allow(unsafe_code)]
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if flags & libc::O_NONBLOCK == 0 {
-        return Ok(());
-    }
-    let cleared = flags & !libc::O_NONBLOCK;
-    // SAFETY: `libc::fcntl` with `F_SETFL` writes the supplied integer flag
-    // mask back to the descriptor. The flags value originated from a
-    // preceding `F_GETFL` on the same descriptor with `O_NONBLOCK` masked
-    // off, so the kernel will accept it without altering any other state.
-    #[allow(unsafe_code)]
-    let result = unsafe { libc::fcntl(fd, libc::F_SETFL, cleared) };
-    if result < 0 {
-        return Err(io::Error::last_os_error());
+fn clear_nonblock(fd: impl std::os::fd::AsFd) -> io::Result<()> {
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+
+    let flags = fcntl_getfl(&fd)?;
+    if flags.contains(OFlags::NONBLOCK) {
+        fcntl_setfl(&fd, flags - OFlags::NONBLOCK)?;
     }
     Ok(())
 }
@@ -88,7 +72,6 @@ fn clear_nonblock(fd: libc::c_int) -> io::Result<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::fd::AsRawFd;
 
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 
@@ -148,7 +131,7 @@ mod tests {
         let prev = fcntl_getfl(&read_fd).expect("F_GETFL");
         fcntl_setfl(&read_fd, prev | OFlags::NONBLOCK).expect("F_SETFL");
 
-        clear_nonblock(read_fd.as_raw_fd()).expect("clear_nonblock succeeds on owned pipe fd");
+        clear_nonblock(&read_fd).expect("clear_nonblock succeeds on owned pipe fd");
 
         let post = fcntl_getfl(&read_fd).expect("F_GETFL");
         assert_eq!(post & !OFlags::NONBLOCK, prev, "other flags must be kept");
