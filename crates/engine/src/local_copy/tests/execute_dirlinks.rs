@@ -419,6 +419,11 @@ fn keep_dirlinks_deeply_nested_parent_symlink_to_dir() {
     );
 }
 
+/// A dry run through an absolute dirlink that leaves the tree reports the
+/// refused stat and modifies nothing. rsync 3.5.2 under `-rKn` prints
+/// `recv_generator: failed to stat "dest/subdir/file.txt": Too many levels of
+/// symbolic links (40)` and exits 23: the secure walk is not gated on
+/// `--dry-run` (`rsync-3.5.2/syscall.c:2407` `do_xstat_at()`).
 #[cfg(unix)]
 #[test]
 fn keep_dirlinks_dry_run_no_modifications() {
@@ -441,11 +446,14 @@ fn keep_dirlinks_dry_run_no_modifications() {
     let operands = vec![source_operand, dest_root.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
-    plan.execute_with_options(
+    let result = plan.execute_with_options(
         LocalCopyExecution::DryRun,
         LocalCopyOptions::default().keep_dirlinks(true),
-    )
-    .expect("dry-run with keep_dirlinks succeeds");
+    );
+    assert!(
+        result.is_err(),
+        "the refused stat ends the dry run with a partial-transfer error"
+    );
 
     let subdir_meta = fs::symlink_metadata(dest_root.join("subdir")).expect("subdir metadata");
     assert!(
@@ -858,5 +866,119 @@ fn a_refused_keep_dirlinks_commit_does_not_destroy_the_existing_target() {
         fs::read(&victim).expect("the refused commit must not delete the existing target"),
         b"pre-existing payload",
         "a refused commit must leave the target byte-for-byte unchanged"
+    );
+}
+
+/// `-K --delete` must not delete anything beyond a destination dirlink whose
+/// relative target climbs out of the tree.
+///
+/// `-K` follows the link only to decide that `a` is a directory. Every name
+/// below it - the delete pass's unlink, a file's stat, a subdirectory's mkdir -
+/// resolves its parent through the secure walk, which refuses the `..` above
+/// the destination with `ELOOP`. rsync 3.5.2 prints
+/// `delete_file: unlink(a/extra) failed`, `failed to stat "dst/a/top"` and
+/// `mkdir "dst/a/b" failed`, all `ELOOP`, and leaves `outside` untouched.
+///
+/// upstream: `rsync-3.5.2/syscall.c:866-905` `do_unlink_at()`,
+/// `syscall.c:2407` `do_xstat_at()`, `syscall.c:2276` `do_mkdir_at()` - each
+/// takes its parent from `secure_relative_dirfd()` on a receiver.
+#[cfg(unix)]
+#[test]
+fn keep_dirlinks_delete_leaves_files_beyond_an_escaping_dirlink_alone() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempdir().expect("tempdir");
+    let source_root = temp.path().join("src");
+    fs::create_dir_all(source_root.join("a/b")).expect("create source a/b");
+    fs::write(source_root.join("a/b/keep"), b"keep").expect("write keep");
+    fs::write(source_root.join("a/top"), b"top").expect("write top");
+
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(outside.join("b")).expect("create outside/b");
+    fs::write(outside.join("extra"), b"x").expect("write extra");
+    fs::write(outside.join("b/doomed"), b"x").expect("write doomed");
+
+    let dest_root = temp.path().join("dst");
+    fs::create_dir_all(&dest_root).expect("create dst");
+    symlink("../outside", dest_root.join("a")).expect("create escaping dirlink");
+
+    let mut source_operand = source_root.into_os_string();
+    source_operand.push(std::path::MAIN_SEPARATOR.to_string());
+    let operands = vec![source_operand, dest_root.into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+
+    let result = plan.execute_with_options(
+        LocalCopyExecution::Apply,
+        LocalCopyOptions::default().keep_dirlinks(true).delete(true),
+    );
+
+    assert!(
+        result.is_err(),
+        "the refusals end the run with a partial-transfer error"
+    );
+    assert!(
+        outside.join("extra").exists(),
+        "--delete removed a file outside the destination"
+    );
+    assert!(
+        outside.join("b/doomed").exists(),
+        "--delete recursed into a directory outside the destination"
+    );
+    assert!(
+        !outside.join("top").exists(),
+        "a file was written outside the destination"
+    );
+    assert!(
+        !outside.join("b/keep").exists(),
+        "a file was written outside the destination"
+    );
+}
+
+/// A `-K` dirlink that `--delete` leaves dangling is replaced by a directory.
+///
+/// The root's delete pass removes `real` (absent from the source) before `a`
+/// is reached, so `a -> real` no longer resolves. rsync 3.5.2's `link_stat()`
+/// keeps the `lstat` when the follow fails, so `a` is a non-directory to be
+/// replaced and the copy completes at exit 0.
+///
+/// upstream: `rsync-3.5.2/flist.c:514-526` `link_stat()`.
+#[cfg(unix)]
+#[test]
+fn keep_dirlinks_replaces_a_dirlink_left_dangling_by_delete() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempdir().expect("tempdir");
+    let source_root = temp.path().join("src");
+    fs::create_dir_all(source_root.join("a/b")).expect("create source a/b");
+    fs::write(source_root.join("a/b/keep"), b"keep").expect("write keep");
+
+    let dest_root = temp.path().join("dst");
+    fs::create_dir_all(dest_root.join("real/b")).expect("create dst/real/b");
+    fs::write(dest_root.join("real/b/doomed"), b"x").expect("write doomed");
+    symlink("real", dest_root.join("a")).expect("create in-tree dirlink");
+
+    let mut source_operand = source_root.into_os_string();
+    source_operand.push(std::path::MAIN_SEPARATOR.to_string());
+    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+
+    plan.execute_with_options(
+        LocalCopyExecution::Apply,
+        LocalCopyOptions::default().keep_dirlinks(true).delete(true),
+    )
+    .expect("the dangling dirlink is replaced and the copy completes");
+
+    let a = fs::symlink_metadata(dest_root.join("a")).expect("dst/a metadata");
+    assert!(
+        a.file_type().is_dir(),
+        "dst/a should now be a real directory"
+    );
+    assert_eq!(
+        fs::read(dest_root.join("a/b/keep")).expect("read keep"),
+        b"keep"
+    );
+    assert!(
+        !dest_root.join("real").exists(),
+        "real is extraneous and deleted"
     );
 }

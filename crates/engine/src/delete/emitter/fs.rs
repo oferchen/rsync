@@ -229,7 +229,11 @@ impl RealDeleteFs {
 ///
 /// Every entry the emitter deletes is a peer-named destination entry, so the
 /// [`Confined`](fast_io::PathKind::Confined) arm is the whole of it - there is
-/// no operator-supplied deletion path to spell [`ancillary`] for.
+/// no operator-supplied deletion path to spell [`ancillary`] for. The delete
+/// pass runs with upstream's `operator_path_resolve` clear, so its parents go
+/// through the secure walk beneath the destination: a dirlink that leaves the
+/// tree is refused with `ELOOP` even when the operator owns it
+/// (`rsync-3.5.2/delete.c:77` `robust_unlink()` -> `do_unlink_at()`).
 ///
 /// # Why upstream's fallback is this wrapper family
 ///
@@ -282,7 +286,8 @@ impl RealDeleteFs {
 ///
 /// [`ancillary`]: fast_io::ConfinedFallback::ancillary
 #[cfg(unix)]
-const DELETE_CONFINEMENT: fast_io::ConfinedFallback = fast_io::ConfinedFallback::confined();
+const DELETE_CONFINEMENT: fast_io::ConfinedFallback =
+    fast_io::ConfinedFallback::transfer_relative();
 
 impl RealDeleteFs {
     /// Hold the directory `path` open so its entries can be removed with the

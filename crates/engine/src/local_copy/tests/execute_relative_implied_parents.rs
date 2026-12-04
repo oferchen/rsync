@@ -95,3 +95,40 @@ fn relative_implied_parents_dry_run_touches_neither_tree() {
         "dry run must not create anything through the symlink"
     );
 }
+
+/// A directory operand below the in-the-way symlink takes the same path: the
+/// leaf directory is created inside the destination tree, not refused through
+/// the symlink it is about to replace.
+///
+/// upstream: the implied parent `a` is an earlier flist entry, so
+/// `recv_generator()` has already replaced the symlink before it stats `a/b`.
+#[cfg(unix)]
+#[test]
+fn relative_implied_parents_replace_a_symlinked_component_above_a_directory() {
+    let temp = create_tempdir();
+    let (mut operands, destination_root, outside) = escaping_implied_parent_fixture(temp.path());
+    operands[0] = temp
+        .path()
+        .join("src")
+        .join(".")
+        .join("a")
+        .join("b")
+        .into_os_string();
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+
+    plan.execute_with_options(
+        LocalCopyExecution::Apply,
+        LocalCopyOptions::default()
+            .relative_paths(true)
+            .recursive(true),
+    )
+    .expect("the directory and its parent are created inside the destination tree");
+
+    let copied = destination_root.join("a").join("b").join("f");
+    assert_eq!(fs::read(&copied).expect("read copied"), b"payload");
+    assert_eq!(
+        fs::read_dir(&outside).expect("read outside tree").count(),
+        0,
+        "nothing may be created through the symlink"
+    );
+}
