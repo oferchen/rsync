@@ -114,14 +114,15 @@ impl ClientConfigBuilder {
     }
 
     builder_setter! {
-        /// Records an explicit `--super` request.
+        /// Records `--super` (`Some(true)`) or `--no-super` (`Some(false)`),
+        /// after last-wins resolution against `--fake-super`.
         ///
-        /// Mirrors upstream's `am_root > 1` state, which only an explicit
-        /// `--super` sets (option table, `options.c:670`), never merely running
-        /// as root. Used by the remote-invocation builder to forward `--super`
-        /// on a push (`options.c:3028-3029`).
+        /// Mirrors upstream's `am_root` values 2 and 0 set by the option
+        /// table (`options.c:671-672`); `None` keeps the euid default. An
+        /// explicit `--super` is forwarded on a push (`options.c:3093`).
         #[doc(alias = "--super")]
-        super_user: bool,
+        #[doc(alias = "--no-super")]
+        super_mode: Option<bool>,
     }
 
     /// Requests that timestamps be preserved when applying metadata.

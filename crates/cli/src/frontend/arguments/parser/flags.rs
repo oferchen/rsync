@@ -110,6 +110,30 @@ pub(crate) fn tri_state_flag_positive_first(
     tri_state_flag_with_order(matches, positive, negative, true)
 }
 
+/// Resolves `--super`, `--no-super` and `--fake-super` into
+/// `(super_mode, fake_super)`.
+///
+/// Upstream parses all three into the single `am_root` variable, so the last
+/// one given wins: `--no-super` after `--fake-super` turns fake-super off, and
+/// `--fake-super` after `--super` drops the explicit `--super`.
+///
+/// upstream: options.c:671-673 - `POPT_ARG_VAL` into `am_root` (2, 0, -1).
+pub(crate) fn am_root_flags(matches: &clap::ArgMatches) -> (Option<bool>, Option<bool>) {
+    let index = |id: &str| matches.get_flag(id).then(|| matches.index_of(id)).flatten();
+    let super_index = index("super").or_else(|| index("no-super"));
+    match (index("fake-super"), super_index) {
+        (Some(fake), Some(other)) if other > fake => (
+            tri_state_flag_positive_first(matches, "super", "no-super"),
+            None,
+        ),
+        (Some(_), _) => (None, Some(true)),
+        (None, _) => (
+            tri_state_flag_positive_first(matches, "super", "no-super"),
+            None,
+        ),
+    }
+}
+
 /// Resolves a tri-state flag pair where the negative flag takes precedence on tie.
 ///
 /// Returns `Some(true)` if the positive flag is set (and appears last),

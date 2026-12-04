@@ -4633,7 +4633,7 @@ fn ssh_forwards_use_qsort_when_set() {
 // (options.c:3028-3029, inside the am_sender block).
 #[test]
 fn ssh_forwards_super_on_push_only() {
-    let config = ClientConfig::builder().super_user(true).build();
+    let config = ClientConfig::builder().super_mode(Some(true)).build();
     let push = RemoteInvocationBuilder::new(&config, RemoteRole::Sender)
         .build(std::ffi::OsStr::new("/remote/path"));
     assert!(

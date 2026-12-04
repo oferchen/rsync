@@ -32,7 +32,7 @@ use engine::operand::operand_is_remote;
 use super::coerce::{parse_checksum_threads, parse_thread_count};
 use super::cow::{last_occurrence, parse_reflink_mode, resolve_cow_policy};
 use super::flags::{
-    apply_last_wins_pairs, archive_aware_flag, device_class_flag, leveled_flag_pair,
+    am_root_flags, apply_last_wins_pairs, archive_aware_flag, device_class_flag, leveled_flag_pair,
     stop_options_in_order, tri_state_flag_negative_first, tri_state_flag_positive_first,
 };
 use super::values::{empty_backup_suffix_error, join_os_values, strip_backup_dir_dot_prefix};
@@ -930,8 +930,7 @@ fn parsed_args_from_matches(
     } else {
         None
     };
-    let super_mode = tri_state_flag_positive_first(&matches, "super", "no-super");
-    let fake_super = matches.get_flag("fake-super").then_some(true);
+    let (super_mode, fake_super) = am_root_flags(&matches);
     let times = archive_aware_flag(&matches, "times", "no-times", archive_index, true);
     let omit_dir_times =
         tri_state_flag_positive_first(&matches, "omit-dir-times", "no-omit-dir-times");
