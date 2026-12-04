@@ -168,9 +168,10 @@ pub fn fchmodat_via_sandbox_or_fallback(
 /// for `..` escapes under `openat2`), so a TOCTOU swap cannot redirect
 /// the chmod to an attacker-chosen inode outside the carrier directory.
 ///
-/// `follow_symlinks` controls only the leaf: when `false` the helper
-/// passes `AT_SYMLINK_NOFOLLOW` so a swap-to-symlink at the leaf is not
-/// chased into a different inode either.
+/// `follow_symlinks` selects the leaf arm, and neither arm follows a leaf
+/// symlink: `true` chmods a file, directory or special entry as upstream's
+/// `do_fchmodat_nofollow()` does, refusing a symlink leaf with `ELOOP`;
+/// `false` passes `AT_SYMLINK_NOFOLLOW` to change a symlink's own mode.
 ///
 /// Falls back to [`std::fs::set_permissions`] when `path` has no parent
 /// component (root, single-component) - there is nothing to walk in that
@@ -240,16 +241,163 @@ fn chmodat_with_chmod_setgid_semantics(
     mode: u32,
     follow_symlinks: bool,
 ) -> io::Result<()> {
-    // The set-group-ID bit, spelled as the POSIX-fixed literal: `libc::S_ISGID`
-    // is `u16` on macOS but already `u32` on Linux, so neither `u32::from` nor
-    // an `as` cast is lint-clean on both platforms.
-    const SETGID: u32 = 0o2000;
-    match fchmodat(dirfd, leaf, mode, follow_symlinks) {
+    if follow_symlinks {
+        return chmod_entry_nofollow(dirfd, leaf, mode);
+    }
+    fchmodat_nofollow_setgid_retry(dirfd, leaf, mode)
+}
+
+/// The set-group-ID bit, spelled as the POSIX-fixed literal: `libc::S_ISGID`
+/// is `u16` on macOS but already `u32` on Linux, so neither `u32::from` nor
+/// an `as` cast is lint-clean on both platforms.
+const SETGID: u32 = 0o2000;
+
+/// `fchmodat(AT_SYMLINK_NOFOLLOW)`, retried once without `S_ISGID` on `EPERM`
+/// (see [`chmodat_with_chmod_setgid_semantics`] for the macOS measurement).
+fn fchmodat_nofollow_setgid_retry(
+    dirfd: BorrowedFd<'_>,
+    leaf: &OsStr,
+    mode: u32,
+) -> io::Result<()> {
+    match fchmodat(dirfd, leaf, mode, false) {
         Err(error) if error.raw_os_error() == Some(libc::EPERM) && mode & SETGID != 0 => {
-            fchmodat(dirfd, leaf, mode & !SETGID, follow_symlinks)
+            fchmodat(dirfd, leaf, mode & !SETGID, false)
         }
         other => other,
     }
+}
+
+/// Chmod a non-symlink leaf without ever following a symlink there.
+///
+/// Port of upstream `do_fchmodat_nofollow()`: `lstat` the leaf and refuse a
+/// symlink with `ELOOP`; open a regular file, directory or (Linux only) FIFO
+/// `O_NOFOLLOW` and `fchmod` the descriptor, so the mode lands on the inode
+/// that was opened. An open that fails because the leaf was raced to a
+/// symlink is refused; any other open failure (an unreadable file) falls
+/// through to `fchmodat(AT_SYMLINK_NOFOLLOW)`. On Linux an unsupported
+/// no-follow chmod tries raw `fchmodat2` and, failing that, warns and leaves
+/// the mode unset rather than follow the leaf.
+///
+/// oc keeps its `S_ISGID` retry on the pathname calls, matching what the
+/// descriptor path's `fchmod` already does on macOS.
+///
+/// upstream: rsync-3.5.2 syscall.c:1842 `do_fchmodat_nofollow()`
+fn chmod_entry_nofollow(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::Result<()> {
+    use nix::fcntl::OFlag;
+    use nix::sys::stat::Mode;
+
+    let mode = mode & 0o7777;
+    let st = super::metadata::fstatat_nofollow(dirfd, leaf)?;
+    if st.is_symlink() {
+        return Err(io::Error::from_raw_os_error(libc::ELOOP));
+    }
+    // POSIX-fixed `S_IFMT` / `S_IFIFO`, literal for the same reason as SETGID.
+    let is_fifo = st.mode() & 0o170_000 == 0o010_000;
+    // Never open a FIFO outside Linux: the descriptor would make this process
+    // a reader and wake a blocked writer. upstream: syscall.c:1858-1890.
+    if !cfg!(target_os = "linux") && is_fifo {
+        return fchmodat_nofollow_setgid_retry(dirfd, leaf, mode);
+    }
+    if st.is_file() || st.is_dir() || is_fifo {
+        let flags = OFlag::O_RDONLY
+            | OFlag::O_NOFOLLOW
+            | OFlag::O_NONBLOCK
+            | OFlag::O_NOCTTY
+            | OFlag::O_CLOEXEC;
+        match nix::fcntl::openat(dirfd, leaf, flags, Mode::empty()) {
+            Ok(fd) => {
+                let mode = Mode::from_bits_retain(mode as libc::mode_t);
+                return Ok(nix::sys::stat::fchmod(&fd, mode)?);
+            }
+            Err(errno) if is_symlink_refusal(errno) => return Err(errno.into()),
+            Err(_) => {}
+        }
+    }
+    chmod_fallthrough(dirfd, leaf, mode)
+}
+
+/// The errno an `O_NOFOLLOW` open returns for a symlink: Linux and Solaris
+/// `ELOOP`, FreeBSD `EMLINK`, NetBSD `EFTYPE`. upstream: syscall.c:1900-1912.
+fn is_symlink_refusal(errno: nix::errno::Errno) -> bool {
+    use nix::errno::Errno;
+    #[cfg(any(target_os = "macos", target_os = "netbsd"))]
+    if errno == Errno::EFTYPE {
+        return true;
+    }
+    matches!(errno, Errno::ELOOP | Errno::EMLINK)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn chmod_fallthrough(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::Result<()> {
+    fchmodat_nofollow_setgid_retry(dirfd, leaf, mode)
+}
+
+/// Linux tail of `do_fchmodat_nofollow()`: a no-follow chmod the C library or
+/// kernel cannot do is retried through `fchmodat2`, then skipped with
+/// upstream's warning - never turned into a following chmod.
+/// upstream: syscall.c:1921-1941
+#[cfg(target_os = "linux")]
+fn chmod_fallthrough(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::Result<()> {
+    let unsupported =
+        |e: &io::Error| matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::ENOSYS));
+    match fchmodat_nofollow_setgid_retry(dirfd, leaf, mode) {
+        Err(e) if unsupported(&e) => {}
+        other => return other,
+    }
+    match fchmodat2_nofollow(dirfd, leaf, mode) {
+        Err(e)
+            if !matches!(
+                e.raw_os_error(),
+                Some(libc::ENOSYS | libc::EPERM | libc::ENOTSUP)
+            ) =>
+        {
+            return Err(e);
+        }
+        Ok(()) => return Ok(()),
+        Err(_) => {}
+    }
+    logging::emit_warning(format!(
+        "do_chmod: no symlink-safe chmod for \"{}\"; mode not set",
+        leaf.to_string_lossy()
+    ));
+    Ok(())
+}
+
+/// Raw `fchmodat2(dirfd, leaf, mode, AT_SYMLINK_NOFOLLOW)`, which neither
+/// libc nor nix wraps where the C library predates it.
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86")))]
+fn fchmodat2_nofollow(dirfd: BorrowedFd<'_>, leaf: &OsStr, mode: u32) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let name =
+        CString::new(leaf.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `dirfd` is a live borrowed descriptor and `name` a NUL-terminated
+    // string that outlives the call; the kernel reads both and writes nothing.
+    // nix 0.31 and libc expose no safe fchmodat2 wrapper.
+    #[allow(unsafe_code)]
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_fchmodat2,
+            dirfd.as_raw_fd(),
+            name.as_ptr(),
+            mode,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// libc defines no `SYS_fchmodat2` for this architecture, so upstream's
+/// `#ifdef SYS_fchmodat2` arm compiles out here too.
+#[cfg(all(
+    target_os = "linux",
+    not(any(target_arch = "x86_64", target_arch = "x86"))
+))]
+fn fchmodat2_nofollow(_dirfd: BorrowedFd<'_>, _leaf: &OsStr, _mode: u32) -> io::Result<()> {
+    Err(io::Error::from_raw_os_error(libc::ENOSYS))
 }
 
 /// Chmod the single-component leaf `name` under an already-open parent dirfd.
