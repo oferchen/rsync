@@ -89,12 +89,7 @@ const MAX_SYMLINK_HOPS: u32 = 40;
 ///
 /// upstream: `rsync-3.5.2/syscall.c:438` `const uid_t trusted_uid = geteuid();`
 fn trusted_uid() -> u32 {
-    // SAFETY: `geteuid(2)` takes no arguments, cannot fail, and returns a plain
-    // integer. It is one of the few POSIX calls with no error path at all.
-    #[allow(unsafe_code)]
-    unsafe {
-        libc::geteuid()
-    }
+    nix::unistd::geteuid().as_raw()
 }
 
 /// Is a symlink owned by `uid` the operator's own, and therefore followable?

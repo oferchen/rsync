@@ -419,14 +419,7 @@ pub fn recursive_unlinkat(parent_dirfd: BorrowedFd<'_>, leaf: &OsStr) -> io::Res
 /// life of the process absent a `setuid` call this codebase never makes).
 fn effective_uid() -> u32 {
     static EUID: OnceLock<u32> = OnceLock::new();
-    *EUID.get_or_init(|| {
-        // SAFETY: `geteuid(2)` is a pure accessor with no arguments and no
-        // failure mode.
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::geteuid()
-        }
-    })
+    *EUID.get_or_init(|| nix::unistd::geteuid().as_raw())
 }
 
 /// Reports whether `meta` needs the upstream `DEL_NO_UID_WRITE` chmod: it

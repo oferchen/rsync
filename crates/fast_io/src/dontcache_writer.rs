@@ -260,22 +260,12 @@ pub fn dontcache_supported() -> bool {
 
 /// Reads the kernel release string via `uname(2)` (e.g. `"6.14.0-generic"`).
 #[cfg(all(target_os = "linux", feature = "dontcache"))]
-#[allow(unsafe_code)]
 fn kernel_release() -> Option<String> {
-    use std::ffi::CStr;
-    // SAFETY: `utsname` is zero-initialised then fully populated by `uname`,
-    // which is sound for the POD struct. On success `release` is a
-    // NUL-terminated byte array that stays valid for the `CStr` borrow below.
-    unsafe {
-        let mut utsname: libc::utsname = std::mem::zeroed();
-        if libc::uname(&mut utsname) != 0 {
-            return None;
-        }
-        CStr::from_ptr(utsname.release.as_ptr())
-            .to_str()
-            .ok()
-            .map(String::from)
-    }
+    rustix::system::uname()
+        .release()
+        .to_str()
+        .ok()
+        .map(String::from)
 }
 
 /// Stub: `RWF_DONTCACHE` exists only on Linux 6.14+ with the `dontcache`
