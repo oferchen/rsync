@@ -323,7 +323,11 @@ where
     // dry-run path is observably identical to a live unlink. Then
     // (unless dry-run) hand the plan to the emitter for the actual
     // syscalls.
-    let (kept, mut rows) = apply_delete_side_effects(context, destination, relative, &plan)?;
+    let DeleteSideEffects {
+        kept,
+        mut rows,
+        nested,
+    } = apply_delete_side_effects(context, destination, relative, &plan)?;
     if context.mode().is_dry_run() {
         commit_deletion_rows(context, rows, &[]);
         return Ok(());
@@ -340,6 +344,11 @@ where
     });
     let plans_map = Arc::new(DeletePlanMap::new());
     plans_map.insert(plan);
+    // The emitter drains a published plan for a doomed directory instead of
+    // re-listing it through `remove_dir_all`.
+    for directory in nested {
+        plans_map.insert(directory);
+    }
     let ctx = DeleteContext::with_cursor_root(
         plans_map,
         destination.to_path_buf(),
@@ -1328,14 +1337,20 @@ fn classify_kind(file_type: fs::FileType) -> DeleteEntryKind {
 /// Directories recurse into their contents so per-entry counters match
 /// upstream's `delete_in_dir` walk (one count per leaf, mirroring
 /// `target/interop/upstream-src/rsync-3.5.2/generator.c:320-395`).
+///
+/// Outside a dry run, every directory the walk lists also comes back as a
+/// nested plan, so the emitter removes it without listing it again. Kept
+/// directories contribute no plans.
 fn apply_delete_side_effects(
     context: &mut CopyContext,
     destination: &Path,
     relative: Option<&Path>,
     plan: &DeletePlan,
-) -> Result<(Vec<PathBuf>, Vec<DeletionRow>), LocalCopyError> {
+) -> Result<DeleteSideEffects, LocalCopyError> {
+    let plan_nested = !context.mode().is_dry_run();
     let mut kept = Vec::new();
     let mut rows = Vec::new();
+    let mut nested = Vec::new();
     for entry in &plan.extras {
         let name_path = PathBuf::from(entry.name.as_os_str());
         let path = destination.join(&name_path);
@@ -1362,12 +1377,15 @@ fn apply_delete_side_effects(
             // per-entry Path::join allocations inside the recursion.
             let mut subtree_path = path.clone();
             let mut subtree_relative = entry_relative.clone();
+            let nested_mark = nested.len();
             if !collect_directory_subtree(
                 context,
                 &mut subtree_path,
                 &mut subtree_relative,
                 &mut rows,
+                plan_nested.then_some(&mut nested),
             )? {
+                nested.truncate(nested_mark);
                 rows.push(DeletionRow::NotEmpty(entry_relative.clone()));
                 kept.push(entry_relative);
                 continue;
@@ -1395,7 +1413,17 @@ fn apply_delete_side_effects(
         }
         rows.push(DeletionRow::deleted(entry_relative, file_type));
     }
-    Ok((kept, rows))
+    Ok(DeleteSideEffects { kept, rows, nested })
+}
+
+/// What [`apply_delete_side_effects`] hands to the emitter dispatch.
+struct DeleteSideEffects {
+    /// Directories a failed listing keeps, transfer-relative.
+    kept: Vec<PathBuf>,
+    /// Held-back output rows in upstream walk order.
+    rows: Vec<DeletionRow>,
+    /// One plan per listed doomed directory, keyed by its absolute path.
+    nested: Vec<DeletePlan>,
 }
 
 /// One line of the delete pass, held back until the removals it describes
@@ -1466,18 +1494,24 @@ pub(crate) fn record_directory_subtree(
     relative_buf: &mut PathBuf,
 ) -> Result<bool, LocalCopyError> {
     let mut rows = Vec::new();
-    let listed = collect_directory_subtree(context, path_buf, relative_buf, &mut rows)?;
+    let listed = collect_directory_subtree(context, path_buf, relative_buf, &mut rows, None)?;
     commit_deletion_rows(context, rows, &[]);
     Ok(listed)
 }
 
 /// Walks `dir_path`'s contents in upstream `delete_in_dir` order, appending a
 /// held-back row per entry to `rows`; see [`record_directory_subtree`].
+///
+/// With `nested` set, each listed directory also becomes a [`DeletePlan`] in
+/// the same order, so the emitter removes the subtree from this one listing
+/// instead of listing it again (upstream: delete.c:91-183 delete_dir_contents
+/// lists a directory once and deletes from that list).
 fn collect_directory_subtree(
     context: &mut CopyContext,
     path_buf: &mut PathBuf,
     relative_buf: &mut PathBuf,
     rows: &mut Vec<DeletionRow>,
+    mut nested: Option<&mut Vec<DeletePlan>>,
 ) -> Result<bool, LocalCopyError> {
     let read_dir = match fs::read_dir(path_buf.as_path()) {
         Ok(iter) => iter,
@@ -1507,11 +1541,20 @@ fn collect_directory_subtree(
     children.reverse();
 
     let mut listed = true;
-    for (name, file_type) in children {
-        path_buf.push(&name);
-        relative_buf.push(&name);
+    for (name, file_type) in &children {
+        let file_type = *file_type;
+        path_buf.push(name);
+        relative_buf.push(name);
         let is_dir = file_type.is_dir();
-        if is_dir && !collect_directory_subtree(context, path_buf, relative_buf, rows)? {
+        if is_dir
+            && !collect_directory_subtree(
+                context,
+                path_buf,
+                relative_buf,
+                rows,
+                nested.as_deref_mut(),
+            )?
+        {
             rows.push(DeletionRow::NotEmpty(relative_buf.clone()));
             listed = false;
         } else {
@@ -1519,6 +1562,14 @@ fn collect_directory_subtree(
         }
         relative_buf.pop();
         path_buf.pop();
+    }
+    if let Some(plans) = nested {
+        // The names move into the plan: the listing is not kept twice.
+        let extras = children
+            .into_iter()
+            .map(|(name, file_type)| DeleteEntry::new(name, classify_kind(file_type)))
+            .collect();
+        plans.push(DeletePlan::from_extras(path_buf.clone(), extras));
     }
     Ok(listed)
 }
@@ -2013,5 +2064,49 @@ mod held_dir_tests {
             .remove(&child, file_type(&child))
             .expect("remove");
         assert!(!child.exists());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod nested_plan_tests {
+    use super::*;
+    use crate::delete::{DeleteEvent, RecordingDeleteFs};
+    use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
+
+    /// upstream delete.c:91-183 `delete_dir_contents` lists a doomed directory
+    /// once and deletes from that listing. The side-effect pass already lists
+    /// it, so the emitter must drain that listing entry by entry; a single
+    /// `remove_dir_all` event would mean the directory is listed a second time.
+    #[test]
+    fn a_doomed_directory_is_drained_from_its_first_listing() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dst = tmp.path().join("dst");
+        fs::create_dir_all(dst.join("doomed/sub")).expect("mkdir");
+        for file in ["doomed/a", "doomed/b", "doomed/sub/c"] {
+            fs::write(dst.join(file), "x").expect("write");
+        }
+
+        let options = LocalCopyOptions::default().delete(true);
+        let mut context = CopyContext::new(LocalCopyExecution::Apply, options, None, dst.clone());
+        let recorder: &'static RecordingDeleteFs = Box::leak(Box::new(RecordingDeleteFs::new()));
+        delete_extraneous_entries_via_emitter(&mut context, &dst, None, &[] as &[&str], recorder)
+            .expect("delete pass");
+
+        let event = |name: &str, kind| DeleteEvent {
+            path: PathBuf::from(name),
+            kind,
+        };
+        // Reverse listing order, recursing into a directory before its older
+        // siblings (delete.c:140-162).
+        assert_eq!(
+            recorder.events(),
+            vec![
+                event("c", DeleteEntryKind::File),
+                event("sub", DeleteEntryKind::Dir),
+                event("b", DeleteEntryKind::File),
+                event("a", DeleteEntryKind::File),
+                event("doomed", DeleteEntryKind::Dir),
+            ],
+        );
     }
 }
