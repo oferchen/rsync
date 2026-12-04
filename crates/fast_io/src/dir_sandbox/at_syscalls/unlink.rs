@@ -432,8 +432,8 @@ fn needs_uid_write_fix(mode: u32, uid: u32) -> bool {
 }
 
 /// Gives the owner write permission on `leaf` under `parent_dirfd` when it
-/// is ours, lacks `S_IWUSR` and we are not root, so a directory about to be
-/// emptied can have its entries removed.
+/// is ours, lacks `S_IWUSR` and we are not root. Applies to any entry type;
+/// for a directory about to be emptied it lets its entries be removed.
 ///
 /// # Upstream Reference
 ///
@@ -463,7 +463,7 @@ pub fn grant_owner_write_path(path: &Path) -> io::Result<()> {
 fn grant_owner_write_path_with(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-    if meta.is_dir() && needs_uid_write_fix(meta.mode(), meta.uid()) {
+    if !meta.file_type().is_symlink() && needs_uid_write_fix(meta.mode(), meta.uid()) {
         std::fs::set_permissions(
             path,
             std::fs::Permissions::from_mode(meta.mode() & 0o7777 | S_IWUSR),

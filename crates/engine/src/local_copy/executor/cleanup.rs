@@ -303,7 +303,7 @@ where
                 &path,
                 &entry_relative,
                 &mut skipped,
-                false,
+                Reach::TopLevel,
                 boundary_dev,
             )?;
         }
@@ -572,16 +572,13 @@ fn delete_extraneous_entries_capped<S: AsRef<OsStr>>(
             Some(base) => base.join(&name_path),
             None => name_path.clone(),
         };
-        // `nested = false`: these are the top-level extraneous entries, reached
-        // by upstream's `delete_item` WITHOUT `DEL_DIR_IS_EMPTY`, so a survived
-        // top-level directory is not counted against the skipped total.
         remove_entry_capped(
             context,
             &HeldDir::default(),
             &path,
             &entry_relative,
             &mut skipped,
-            false,
+            Reach::TopLevel,
             boundary_dev,
         )?;
     }
@@ -604,6 +601,46 @@ fn cmp_child_delete_order(a: (&OsStr, bool), b: (&OsStr, bool)) -> std::cmp::Ord
     a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0))
 }
 
+/// How upstream reaches an entry removed under the `--max-delete` cap.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// A top-level extraneous entry: `delete_in_dir()` calls `delete_item()`
+    /// without `DEL_DIR_IS_EMPTY` (generator.c:381-390), so a directory the cap
+    /// left populated is not counted in `skipped`.
+    TopLevel,
+    /// A child met while `delete_dir_contents()` empties a directory; it reaches
+    /// `delete_item(..., DEL_DIR_IS_EMPTY)` (delete.c:162), so a cap-saturated
+    /// non-empty directory is counted.
+    Nested,
+    /// A `--delete-missing-args` entry: `delete_item()` runs before
+    /// `DEL_NO_UID_WRITE` is computed (generator.c:1786-1791, :1813-1815).
+    MissingArg,
+}
+
+/// Gives an entry we own, but cannot write, the owner write bit before it is
+/// emptied or removed. A dry run changes nothing, and the result is not
+/// checked: a refused chmod resurfaces as the removal's own error.
+///
+/// upstream: delete.c:61-69 `del_chmod()` (through the held directory when
+/// there is one), reached from delete.c:155-156 and delete.c:202-203;
+/// syscall.c:3971 returns early under `dry_run`.
+pub(crate) fn grant_owner_write_before_delete(
+    context: &CopyContext,
+    held: &HeldDir,
+    path: &Path,
+    metadata: &fs::Metadata,
+) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if !context.mode().is_dry_run() && metadata.permissions().mode() & 0o200 == 0 {
+            let _ = held.grant_owner_write(path);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (context, held, path, metadata);
+}
+
 /// Recursively removes one extraneous entry under the `--max-delete` cap,
 /// returning `true` when the entry was fully removed and `false` when it (or
 /// part of its subtree) was left in place because the cap was reached.
@@ -614,11 +651,7 @@ fn cmp_child_delete_order(a: (&OsStr, bool), b: (&OsStr, bool)) -> std::cmp::Ord
 /// removal. `skipped` accumulates the count reported to the user, matching
 /// upstream's `skipped_deletes` (`delete.c:218`).
 ///
-/// `nested` distinguishes a directory reached during the recursion (upstream's
-/// `delete_item(..., DEL_DIR_IS_EMPTY)` call at `delete.c:162`) from a
-/// top-level extraneous entry (upstream's initial `delete_item` without
-/// `DEL_DIR_IS_EMPTY`). Only the former counts a cap-saturated non-empty
-/// directory toward `skipped` - see the `!all_children_removed` branch below.
+/// `reach` says how upstream arrives at the entry; see [`Reach`].
 ///
 /// `held` is the open parent directory `path` is removed through, when the
 /// caller is emptying one.
@@ -628,13 +661,13 @@ fn remove_entry_capped(
     path: &Path,
     entry_relative: &Path,
     skipped: &mut u64,
-    nested: bool,
+    reach: Reach,
     boundary_dev: Option<u64>,
 ) -> Result<bool, LocalCopyError> {
     context.enforce_timeout()?;
 
-    let file_type = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata.file_type(),
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
         // Vanished between scan and delete: upstream treats this as a
         // successful no-op removal (nothing is left behind).
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
@@ -653,8 +686,9 @@ fn remove_entry_capped(
     // root is that mount point: preserve it and return `false` so the caller
     // leaves the parent in place. The check runs at every recursion level, so a
     // mount nested inside a doomed subtree pins the whole ancestor chain.
+    let file_type = metadata.file_type();
     if is_delete_mount_point(boundary_dev, path, file_type) {
-        if nested {
+        if reach == Reach::Nested {
             // upstream: delete.c:144-149 - inside delete_dir_contents() the
             // mount point is only a DEBUG_GTE(DEL, 1) note.
             debug_log!(
@@ -674,6 +708,14 @@ fn remove_entry_capped(
             );
         }
         return Ok(false);
+    }
+
+    // upstream: generator.c:383-384 sets DEL_NO_UID_WRITE for a top-level
+    // entry and delete.c:155-156 chmods each child, both before the
+    // delete.c:217 cap check; generator.c:1790 deletes a missing argument
+    // without it.
+    if reach != Reach::MissingArg {
+        grant_owner_write_before_delete(context, held, path, &metadata);
     }
 
     if file_type.is_dir() {
@@ -711,7 +753,7 @@ fn remove_entry_capped(
             // RERR_DEL_LIMIT. `cap_reached` is true exactly when a cap skip
             // occurred, so it distinguishes the two without changing the
             // no-mount behaviour.
-            if nested && cap_reached(context) {
+            if reach == Reach::Nested && cap_reached(context) {
                 *skipped = skipped.saturating_add(1);
             }
             return Ok(false);
@@ -739,7 +781,7 @@ fn remove_entry_capped(
 /// upstream: delete.c:49-77 `del_held_dfd()` / `del_unlink()`; the directory
 /// is held by `delete_dir_contents()` at delete.c:130-140.
 #[derive(Default)]
-struct HeldDir {
+pub(crate) struct HeldDir {
     #[cfg(unix)]
     fd: Option<std::os::fd::OwnedFd>,
 }
@@ -756,6 +798,18 @@ impl HeldDir {
         Self {
             #[cfg(unix)]
             fd,
+        }
+    }
+
+    /// Gives the child `path` of the held directory the owner write bit,
+    /// through the held descriptor, or by confined path when nothing is held
+    /// (upstream delete.c:61-69 `del_chmod`).
+    #[cfg(unix)]
+    fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+        use std::os::fd::AsFd;
+        match (&self.fd, path.file_name()) {
+            (Some(dir), Some(name)) => RealDeleteFs.grant_owner_write_at(dir.as_fd(), name),
+            _ => RealDeleteFs.grant_owner_write(path),
         }
     }
 
@@ -968,16 +1022,13 @@ fn remove_children_capped(
             all_children_removed = false;
             continue;
         }
-        // Children are reached via the recursion, mirroring upstream's
-        // `delete_item(..., DEL_DIR_IS_EMPTY)` at delete.c:162; mark them
-        // `nested` so a cap-saturated non-empty subdir is counted.
         if !remove_entry_capped(
             context,
             &held,
             &child_path,
             &child_relative,
             skipped,
-            true,
+            Reach::Nested,
             boundary_dev,
         )? {
             all_children_removed = false;
@@ -1036,7 +1087,7 @@ pub(crate) fn delete_named_entry(
         path,
         relative,
         &mut skipped,
-        false,
+        Reach::MissingArg,
         boundary_dev,
     )?;
     context.record_skipped_deletes(skipped);
@@ -2343,5 +2394,75 @@ mod nested_plan_tests {
         .expect("delete pass");
 
         assert!(!dst.join("doomed").exists(), "doomed tree left behind");
+    }
+
+    #[cfg(unix)]
+    fn read_only_doomed_tree(dst: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::create_dir_all(dst.join("doomed/sub")).expect("mkdir");
+        fs::write(dst.join("doomed/f"), "x").expect("write");
+        fs::write(dst.join("doomed/sub/g"), "x").expect("write");
+        for dir in ["doomed/sub", "doomed"] {
+            fs::set_permissions(dst.join(dir), fs::Permissions::from_mode(0o555)).expect("chmod");
+        }
+    }
+
+    /// The `--max-delete` walk grants owner write the same way
+    /// (generator.c:383-384, delete.c:155-156): rsync 3.5.2 removes the whole
+    /// read-only tree under a cap it does not reach.
+    #[cfg(unix)]
+    #[test]
+    fn a_capped_pass_empties_a_doomed_directory_without_owner_write() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dst = tmp.path().join("dst");
+        read_only_doomed_tree(&dst);
+
+        let options = LocalCopyOptions::default()
+            .delete(true)
+            .max_deletions(Some(100));
+        let mut context = CopyContext::new(LocalCopyExecution::Apply, options, None, dst.clone());
+        delete_extraneous_entries_via_emitter(
+            &mut context,
+            &dst,
+            None,
+            &[] as &[&str],
+            RealDeleteFs,
+        )
+        .expect("delete pass");
+
+        assert!(!dst.join("doomed").exists(), "doomed tree left behind");
+    }
+
+    /// A dry run never chmods (syscall.c:3971 returns before the call).
+    #[cfg(unix)]
+    #[test]
+    fn a_capped_dry_run_leaves_owner_write_off() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dst = tmp.path().join("dst");
+        read_only_doomed_tree(&dst);
+
+        let options = LocalCopyOptions::default()
+            .delete(true)
+            .max_deletions(Some(100));
+        let mut context = CopyContext::new(LocalCopyExecution::DryRun, options, None, dst.clone());
+        delete_extraneous_entries_via_emitter(
+            &mut context,
+            &dst,
+            None,
+            &[] as &[&str],
+            RealDeleteFs,
+        )
+        .expect("delete pass");
+
+        for dir in ["doomed", "doomed/sub"] {
+            let mode = fs::metadata(dst.join(dir))
+                .expect("stat")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o555, "{dir} mode changed by a dry run");
+        }
     }
 }
