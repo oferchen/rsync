@@ -4,38 +4,28 @@ mod recv_fd_to_file;
 mod splice_to_file;
 mod vmsplice;
 
-/// Helper: creates a socketpair with a writer thread that sends `content`,
-/// then closes the send end. Returns the recv fd.
-pub(super) fn socketpair_with_writer(content: Vec<u8>) -> (i32, std::thread::JoinHandle<()>) {
-    let mut socket_fds = [0i32; 2];
-    // SAFETY: `socket_fds`/`fds` provides the two-int output slot the
-    // `socketpair(2)` syscall fills on success.
-    let result =
-        unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, socket_fds.as_mut_ptr()) };
-    assert_eq!(result, 0, "Failed to create socketpair");
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::net::UnixStream;
+use std::thread::JoinHandle;
 
-    let recv_fd = socket_fds[0];
-    let send_fd = socket_fds[1];
+/// Returns the receiving end of a socket pair whose peer, on its own thread,
+/// writes `content` and then closes, so the receiver sees EOF after the data.
+/// The thread keeps a large payload from deadlocking on the socket buffer.
+pub(super) fn socket_with_payload(content: Vec<u8>) -> (UnixStream, JoinHandle<()>) {
+    let (recv, mut send) = UnixStream::pair().expect("socketpair");
+    let writer = std::thread::spawn(move || send.write_all(&content).expect("write payload"));
+    (recv, writer)
+}
 
-    let handle = std::thread::spawn(move || {
-        let mut offset = 0;
-        while offset < content.len() {
-            // SAFETY: the fd was opened just above and is still valid; the buffer
-            // provides exactly the requested number of readable bytes.
-            let n = unsafe {
-                libc::write(
-                    send_fd,
-                    content[offset..].as_ptr().cast::<libc::c_void>(),
-                    content.len() - offset,
-                )
-            };
-            assert!(n > 0, "write to socket failed");
-            offset += n as usize;
-        }
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(send_fd) };
-    });
+/// Reads the whole destination file from the start.
+pub(super) fn read_back(dest: &mut tempfile::NamedTempFile) -> Vec<u8> {
+    dest.seek(SeekFrom::Start(0)).unwrap();
+    let mut content = Vec::new();
+    dest.read_to_end(&mut content).unwrap();
+    content
+}
 
-    (recv_fd, handle)
+/// A byte pattern of `len` bytes that cycles through every byte value.
+pub(super) fn pattern(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % 256) as u8).collect()
 }

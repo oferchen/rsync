@@ -38,37 +38,22 @@ pub fn is_splice_enabled(policy: crate::ZeroCopyPolicy) -> bool {
 ///
 /// This detects kernels or seccomp profiles that block `splice(2)`.
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
 fn probe_splice_support() -> bool {
-    use super::SplicePipe;
-
-    let pipe = match SplicePipe::new() {
-        Ok(p) => p,
-        Err(_) => return false,
+    let Ok(pipe) = super::SplicePipe::new() else {
+        return false;
     };
-
-    // Attempt a zero-length splice from the read end to the write end.
-    // We use the pipe's own read end as the "input fd" - this is not useful
-    // for real I/O but tests that the syscall is not blocked by seccomp.
-    // SAFETY: pipe fds are valid and open. Zero-length splice is a no-op.
-    let result = unsafe {
-        libc::splice(
+    // A zero-length splice from the pipe's read end to its write end moves
+    // nothing but fails with ENOSYS where the syscall is missing or blocked by
+    // seccomp. EAGAIN still proves the syscall exists.
+    matches!(
+        rustix::pipe::splice(
             pipe.read_fd(),
-            std::ptr::null_mut(),
+            None,
             pipe.write_fd(),
-            std::ptr::null_mut(),
+            None,
             0,
-            0,
-        )
-    };
-
-    // Result of 0 means the syscall is available (zero bytes transferred).
-    // ENOSYS means the syscall does not exist.
-    if result < 0 {
-        let err = std::io::Error::last_os_error();
-        // EAGAIN is acceptable for non-blocking fds with no data - the syscall exists
-        err.raw_os_error() == Some(libc::EAGAIN)
-    } else {
-        true
-    }
+            rustix::pipe::SpliceFlags::empty()
+        ),
+        Ok(_) | Err(rustix::io::Errno::AGAIN)
+    )
 }

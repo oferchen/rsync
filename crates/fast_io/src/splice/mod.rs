@@ -57,13 +57,12 @@
 //! # {
 //! use std::fs::File;
 //! use std::net::TcpStream;
-//! use std::os::fd::AsRawFd;
 //! use fast_io::splice::recv_fd_to_file;
 //!
 //! let socket = TcpStream::connect("127.0.0.1:8080").unwrap();
 //! let file = File::create("output.bin").unwrap();
 //! // Automatically tries splice(2) for large transfers, falls back to read/write.
-//! let received = recv_fd_to_file(socket.as_raw_fd(), file.as_raw_fd(), 1024 * 1024).unwrap();
+//! let received = recv_fd_to_file(&socket, &file, 1024 * 1024).unwrap();
 //! println!("Received {} bytes", received);
 //! # }
 //! ```
@@ -72,10 +71,16 @@ mod probe;
 mod syscalls;
 
 pub use probe::{is_splice_available, is_splice_enabled};
+#[cfg(unix)]
 pub use syscalls::{recv_fd_to_file, try_splice_to_file, try_vmsplice_to_file};
 
+#[cfg(unix)]
+use std::os::fd::AsFd;
 #[cfg(target_os = "linux")]
-use syscalls::{drain_pipe_to_fd, splice_fd_to_file_via_pipe};
+use std::os::fd::{BorrowedFd, OwnedFd};
+
+#[cfg(target_os = "linux")]
+use syscalls::{splice_fd_to_file_via_pipe, vmsplice_buffer_via_pipe};
 
 /// Maximum bytes per splice call. Matches the default pipe buffer capacity
 /// on most Linux kernels (16 pages * 4KB = 64KB). Using a larger value is
@@ -119,15 +124,14 @@ pub const DEFAULT_PIPE_CAPACITY: usize = 1024 * 1024;
 #[cfg(target_os = "linux")]
 pub struct SplicePipe {
     /// Read end of the pipe (data flows out to the destination file).
-    read_fd: i32,
+    read: OwnedFd,
     /// Write end of the pipe (data flows in from the source socket).
-    write_fd: i32,
+    write: OwnedFd,
     /// Actual pipe buffer capacity after `fcntl(F_SETPIPE_SZ)`.
     capacity: usize,
 }
 
 #[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
 impl SplicePipe {
     /// Creates a new pipe pair with `O_CLOEXEC` set and the default kernel
     /// pipe buffer size (typically 64KB on most Linux kernels).
@@ -136,28 +140,12 @@ impl SplicePipe {
     ///
     /// Returns an error if `pipe2(2)` fails (e.g., fd limit reached).
     pub fn new() -> std::io::Result<Self> {
-        let mut fds = [0i32; 2];
-        // SAFETY: fds is a valid [i32; 2] array. pipe2 writes two valid file
-        // descriptors on success. O_CLOEXEC prevents leaking fds across exec.
-        let result = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
-        if result < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-
-        // Query the actual pipe capacity the kernel assigned.
-        // SAFETY: fds[1] is a valid pipe fd. F_GETPIPE_SZ returns the buffer
-        // size in bytes as a positive integer.
-        let capacity = unsafe { libc::fcntl(fds[1], libc::F_GETPIPE_SZ) };
-        let capacity = if capacity > 0 {
-            capacity as usize
-        } else {
-            // Fallback: assume the common default of 64KB.
-            64 * 1024
-        };
-
+        let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+        // A failed F_GETPIPE_SZ leaves the common 64KB default assumed.
+        let capacity = rustix::pipe::fcntl_getpipe_size(&write).unwrap_or(64 * 1024);
         Ok(Self {
-            read_fd: fds[0],
-            write_fd: fds[1],
+            read,
+            write,
             capacity,
         })
     }
@@ -176,20 +164,11 @@ impl SplicePipe {
     /// silently ignored - the pipe remains usable at its default capacity.
     pub fn with_capacity(requested_capacity: usize) -> std::io::Result<Self> {
         let mut pipe = Self::new()?;
-
-        if requested_capacity > pipe.capacity {
-            // SAFETY: pipe.write_fd is a valid pipe fd. F_SETPIPE_SZ sets the
-            // pipe buffer to at least `requested_capacity` bytes. The kernel
-            // rounds up to the nearest page boundary and may cap at pipe-max-size.
-            let actual = unsafe {
-                libc::fcntl(pipe.write_fd, libc::F_SETPIPE_SZ, requested_capacity as i32)
-            };
-            if actual > 0 {
-                pipe.capacity = actual as usize;
-            }
-            // If fcntl failed, pipe.capacity stays at the default - still usable.
+        if requested_capacity > pipe.capacity
+            && let Ok(actual) = rustix::pipe::fcntl_setpipe_size(&pipe.write, requested_capacity)
+        {
+            pipe.capacity = actual;
         }
-
         Ok(pipe)
     }
 
@@ -202,20 +181,16 @@ impl SplicePipe {
         self.capacity
     }
 
-    /// Returns the read end file descriptor.
-    ///
-    /// The returned fd is valid for the lifetime of this `SplicePipe`.
+    /// Returns the read end of the pipe.
     #[must_use]
-    pub fn read_fd(&self) -> i32 {
-        self.read_fd
+    pub fn read_fd(&self) -> BorrowedFd<'_> {
+        self.read.as_fd()
     }
 
-    /// Returns the write end file descriptor.
-    ///
-    /// The returned fd is valid for the lifetime of this `SplicePipe`.
+    /// Returns the write end of the pipe.
     #[must_use]
-    pub fn write_fd(&self) -> i32 {
-        self.write_fd
+    pub fn write_fd(&self) -> BorrowedFd<'_> {
+        self.write.as_fd()
     }
 
     /// Splices data from `source_fd` to `dest_fd` using this pipe as the
@@ -240,11 +215,11 @@ impl SplicePipe {
     /// Returns the `splice` error.
     pub fn splice_to_file(
         &self,
-        source_fd: std::os::fd::RawFd,
-        dest_fd: std::os::fd::RawFd,
+        source_fd: impl AsFd,
+        dest_fd: impl AsFd,
         len: usize,
     ) -> std::io::Result<usize> {
-        splice_fd_to_file_via_pipe(self, source_fd, dest_fd, len)
+        splice_fd_to_file_via_pipe(self, source_fd.as_fd(), dest_fd.as_fd(), len)
     }
 
     /// Transfers a userspace buffer to a file via `vmsplice(2)` + `splice(2)`
@@ -265,69 +240,8 @@ impl SplicePipe {
     /// # Errors
     ///
     /// Returns the first non-`EINTR` `vmsplice`/`splice` error.
-    pub fn vmsplice_to_file(
-        &self,
-        buf: &[u8],
-        dest_fd: std::os::fd::RawFd,
-    ) -> std::io::Result<usize> {
-        use std::io;
-
-        if buf.is_empty() {
-            return Ok(0);
-        }
-
-        let mut total: usize = 0;
-        let mut remaining = buf.len();
-
-        while remaining > 0 {
-            let offset = total;
-            let chunk = remaining.min(SPLICE_CHUNK_SIZE);
-
-            let iov = libc::iovec {
-                iov_base: buf[offset..].as_ptr() as *mut libc::c_void,
-                iov_len: chunk,
-            };
-
-            // SAFETY: The iovec points to buf[offset..offset+chunk], which is
-            // valid for the duration of this call. self.write_fd is a valid pipe
-            // fd owned by this SplicePipe.
-            let vspliced = loop {
-                let result = unsafe { libc::vmsplice(self.write_fd, &iov, 1, libc::SPLICE_F_MORE) };
-                if result < 0 {
-                    let err = io::Error::last_os_error();
-                    if err.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    return Err(err);
-                }
-                break result as usize;
-            };
-
-            if vspliced == 0 {
-                break;
-            }
-
-            drain_pipe_to_fd(self, dest_fd, vspliced)?;
-
-            total += vspliced;
-            remaining -= vspliced;
-        }
-
-        Ok(total)
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Drop for SplicePipe {
-    fn drop(&mut self) {
-        // SAFETY: fds were created by pipe2 and are still valid (not closed elsewhere).
-        // close() on an already-closed fd is harmless in practice but we ensure
-        // single-ownership by making SplicePipe the sole owner.
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::close(self.read_fd);
-            libc::close(self.write_fd);
-        }
+    pub fn vmsplice_to_file(&self, buf: &[u8], dest_fd: impl AsFd) -> std::io::Result<usize> {
+        vmsplice_buffer_via_pipe(self, buf, dest_fd.as_fd())
     }
 }
 
@@ -365,10 +279,11 @@ impl SplicePipe {
     }
 
     /// Stub: always returns `Unsupported` on non-Linux.
+    #[cfg(unix)]
     pub fn splice_to_file(
         &self,
-        _source_fd: i32,
-        _dest_fd: i32,
+        _source_fd: impl AsFd,
+        _dest_fd: impl AsFd,
         _len: usize,
     ) -> std::io::Result<usize> {
         Err(std::io::Error::new(
@@ -378,7 +293,8 @@ impl SplicePipe {
     }
 
     /// Stub: always returns `Unsupported` on non-Linux.
-    pub fn vmsplice_to_file(&self, _buf: &[u8], _dest_fd: i32) -> std::io::Result<usize> {
+    #[cfg(unix)]
+    pub fn vmsplice_to_file(&self, _buf: &[u8], _dest_fd: impl AsFd) -> std::io::Result<usize> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "vmsplice is only available on Linux",

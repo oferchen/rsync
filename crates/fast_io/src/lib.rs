@@ -533,6 +533,7 @@ pub use source_roots::SourceRoots;
 // `io::sink` (data-loss footgun for any future caller). Gate the public
 // re-export on unix; the stub stays available in-crate for symbol parity.
 // See WIN-S.LAND.1.a audit confirming zero external callers.
+pub use dontcache_writer::{DontcacheFileWriter, dontcache_read_exact, dontcache_supported};
 #[cfg(unix)]
 pub use sendfile::send_file_to_fd_with_policy;
 pub use socket_options::{
@@ -547,16 +548,13 @@ pub use socket_options::{
 };
 #[cfg(target_os = "linux")]
 pub use splice::DEFAULT_PIPE_CAPACITY;
-pub use splice::{
-    SplicePipe, is_splice_available, is_splice_enabled, try_splice_to_file, try_vmsplice_to_file,
-};
-pub use stdio_blocking::{force_blocking_stderr, force_blocking_stdio};
-pub use stdio_shutdown::shutdown_stdio_write;
-// Non-unix `recv_fd_to_file` stub returns `Unsupported`; gate the public
-// re-export on unix to remove the dead surface area (see WIN-S.LAND.1.a).
-pub use dontcache_writer::{DontcacheFileWriter, dontcache_read_exact, dontcache_supported};
 #[cfg(unix)]
 pub use splice::recv_fd_to_file;
+pub use splice::{SplicePipe, is_splice_available, is_splice_enabled};
+#[cfg(unix)]
+pub use splice::{try_splice_to_file, try_vmsplice_to_file};
+pub use stdio_blocking::{force_blocking_stderr, force_blocking_stdio};
+pub use stdio_shutdown::shutdown_stdio_write;
 pub use vmsplice_writer::{VMSPLICE_MIN_CHUNK, VmspliceFileWriter};
 
 pub use macos_io::{

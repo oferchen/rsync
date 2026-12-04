@@ -5,65 +5,36 @@
 //! and `is_splice_available` behave correctly across platforms with
 //! realistic payloads, boundary conditions, and error scenarios.
 
-use fast_io::splice::{is_splice_available, recv_fd_to_file, try_splice_to_file};
+use fast_io::splice::is_splice_available;
+#[cfg(unix)]
+use fast_io::splice::{recv_fd_to_file, try_splice_to_file};
 
 #[test]
 fn splice_availability_is_deterministic() {
     // Repeated calls must return the same cached result.
-    let first = is_splice_available();
-    let second = is_splice_available();
-    assert_eq!(first, second);
+    assert_eq!(is_splice_available(), is_splice_available());
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 #[test]
 fn try_splice_returns_unsupported_on_non_linux() {
     assert!(!is_splice_available());
-    let err = try_splice_to_file(0, 0, 1024).unwrap_err();
+    let file = test_support::create_named_tempfile();
+    let err = try_splice_to_file(file.as_file(), file.as_file(), 1024).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
 }
 
-#[cfg(not(unix))]
-#[test]
-fn recv_fd_returns_unsupported_on_non_unix() {
-    let err = recv_fd_to_file(0, 0, 1024).unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-}
-
-/// Creates a Unix socketpair. The writer thread sends `content` then closes
-/// its end so the reader sees EOF. Returns `(recv_fd, join_handle)`.
+/// Returns the receiving end of a socket pair whose peer, on its own thread,
+/// writes `content` and then closes, so the receiver sees EOF after the data.
 #[cfg(unix)]
-fn socketpair_with_writer(content: Vec<u8>) -> (i32, std::thread::JoinHandle<()>) {
-    let mut fds = [0i32; 2];
-    // SAFETY: `fds` provides the two-int output slot that `socketpair(2)`
-    // writes into; the call returns 0 on success.
-    let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) };
-    assert_eq!(rc, 0, "socketpair creation failed");
+fn socket_with_payload(
+    content: Vec<u8>,
+) -> (std::os::unix::net::UnixStream, std::thread::JoinHandle<()>) {
+    use std::io::Write;
 
-    let recv_fd = fds[0];
-    let send_fd = fds[1];
-
-    let handle = std::thread::spawn(move || {
-        let mut offset = 0;
-        while offset < content.len() {
-            // SAFETY: the fd was opened just above and is still valid; the buffer
-            // provides exactly the requested number of readable bytes.
-            let n = unsafe {
-                libc::write(
-                    send_fd,
-                    content[offset..].as_ptr().cast::<libc::c_void>(),
-                    content.len() - offset,
-                )
-            };
-            assert!(n > 0, "write to socketpair failed");
-            offset += n as usize;
-        }
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(send_fd) };
-    });
-
-    (recv_fd, handle)
+    let (recv, mut send) = std::os::unix::net::UnixStream::pair().expect("socketpair");
+    let writer = std::thread::spawn(move || send.write_all(&content).expect("write payload"));
+    (recv, writer)
 }
 
 /// Verifies that `dest` contains exactly `expected` after seeking to the start.
@@ -78,120 +49,67 @@ fn assert_file_contents(dest: &mut tempfile::NamedTempFile, expected: &[u8]) {
     assert_eq!(buf, expected, "file content mismatch");
 }
 
+/// A byte pattern of `len` bytes cycling through `modulus` values.
+#[cfg(unix)]
+fn pattern(len: usize, modulus: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % modulus) as u8).collect()
+}
+
+/// Sends `content`, receives up to `request` bytes with `recv_fd_to_file`,
+/// and checks that exactly `content` arrived.
+#[cfg(unix)]
+fn assert_recv(content: Vec<u8>, request: u64) {
+    let mut dest = test_support::create_named_tempfile();
+    let (recv, writer) = socket_with_payload(content.clone());
+
+    let received = recv_fd_to_file(&recv, dest.as_file(), request).unwrap();
+    writer.join().unwrap();
+
+    assert_eq!(received, content.len() as u64);
+    assert_file_contents(&mut dest, &content);
+}
+
 /// Unix fallback tests (run on all unix platforms including Linux).
 #[cfg(unix)]
 mod fallback {
     use super::*;
-    use std::os::fd::AsRawFd;
 
     #[test]
     fn recv_fd_small_payload() {
         let content = b"hello splice fallback";
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.to_vec());
-
-        let received =
-            recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), content.len() as u64).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, content.len() as u64);
-        assert_file_contents(&mut dest, content);
+        assert_recv(content.to_vec(), content.len() as u64);
     }
 
     #[test]
     fn recv_fd_eof_before_length_exhausted() {
-        // Source has fewer bytes than requested - should stop at EOF.
-        let content = b"short";
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.to_vec());
-
-        let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), 1_000_000).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, content.len() as u64);
-        assert_file_contents(&mut dest, content);
+        // Source has fewer bytes than requested - stops at EOF.
+        assert_recv(b"short".to_vec(), 1_000_000);
     }
 
     #[test]
     fn recv_fd_zero_length_source() {
         // Sender closes immediately - zero bytes transferred.
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(Vec::new());
-
-        let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), 4096).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, 0);
-        assert_file_contents(&mut dest, &[]);
+        assert_recv(Vec::new(), 4096);
     }
 
     #[test]
     fn recv_fd_binary_payload_roundtrip() {
         // All 256 byte values to verify binary-safe transfer.
-        let content: Vec<u8> = (0..=255).collect();
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.clone());
-
-        let received =
-            recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), content.len() as u64).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, content.len() as u64);
-        assert_file_contents(&mut dest, &content);
+        assert_recv((0..=255).collect(), 256);
     }
 
     #[test]
     fn recv_fd_just_below_threshold() {
         // 64KB - 1: always uses the buffered path on Linux.
         let size = 64 * 1024 - 1;
-        let content: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.clone());
-
-        let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), size as u64).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, size as u64);
-        assert_file_contents(&mut dest, &content);
+        assert_recv(pattern(size, 251), size as u64);
     }
 
     #[test]
     fn recv_fd_large_multichunk_transfer() {
         // 384KB - spans multiple internal buffer fills (buffer is 256KB).
         let size = 384 * 1024;
-        let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.clone());
-
-        let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), size as u64).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, size as u64);
-        assert_file_contents(&mut dest, &content);
+        assert_recv(pattern(size, 256), size as u64);
     }
 }
 
@@ -199,226 +117,96 @@ mod fallback {
 #[cfg(target_os = "linux")]
 mod linux_splice {
     use super::*;
-    use std::os::fd::AsRawFd;
 
-    #[test]
-    fn splice_available_on_modern_kernels() {
-        // CI runs on modern kernels where splice should be supported.
-        // If not, the remaining tests in this module gracefully skip.
-        let _avail = is_splice_available();
+    /// Sends `content`, splices up to `request` bytes, and checks that
+    /// exactly `content` arrived.
+    fn assert_splice(content: Vec<u8>, request: usize) {
+        if !is_splice_available() {
+            return;
+        }
+        let mut dest = test_support::create_named_tempfile();
+        let (recv, writer) = socket_with_payload(content.clone());
+
+        let spliced = try_splice_to_file(&recv, dest.as_file(), request).unwrap();
+        writer.join().unwrap();
+
+        assert_eq!(spliced, content.len());
+        assert_file_contents(&mut dest, &content);
     }
 
     #[test]
     fn try_splice_basic_transfer() {
-        if !is_splice_available() {
-            return;
-        }
-
         let content = b"Integration test: basic splice socket-to-file transfer";
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.to_vec());
-
-        let spliced =
-            try_splice_to_file(recv_fd, dest.as_file().as_raw_fd(), content.len()).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(spliced, content.len());
-        assert_file_contents(&mut dest, content);
+        assert_splice(content.to_vec(), content.len());
     }
 
     #[test]
     fn try_splice_at_exact_threshold() {
-        if !is_splice_available() {
-            return;
-        }
-
         // Exactly 64KB - the splice threshold boundary.
-        let size = 64 * 1024;
-        let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.clone());
-
-        let spliced = try_splice_to_file(recv_fd, dest.as_file().as_raw_fd(), size).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(spliced, size);
-        assert_file_contents(&mut dest, &content);
+        assert_splice(pattern(64 * 1024, 256), 64 * 1024);
     }
 
     #[test]
     fn try_splice_multiple_chunks() {
-        if !is_splice_available() {
-            return;
-        }
-
         // 512KB requires 8 splice-chunk iterations (64KB each).
-        let size = 512 * 1024;
-        let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.clone());
-
-        let spliced = try_splice_to_file(recv_fd, dest.as_file().as_raw_fd(), size).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(spliced, size);
-        assert_file_contents(&mut dest, &content);
+        assert_splice(pattern(512 * 1024, 256), 512 * 1024);
     }
 
     #[test]
     fn try_splice_eof_returns_partial() {
-        if !is_splice_available() {
-            return;
-        }
-
         // Ask for more bytes than available - splice returns what it got.
-        let content = b"partial data";
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.to_vec());
-
-        let spliced = try_splice_to_file(recv_fd, dest.as_file().as_raw_fd(), 1_000_000).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(spliced, content.len());
-        assert_file_contents(&mut dest, content);
+        assert_splice(b"partial data".to_vec(), 1_000_000);
     }
 
     #[test]
     fn try_splice_immediate_eof() {
-        if !is_splice_available() {
-            return;
-        }
-
-        let mut dest = test_support::create_named_tempfile();
-
-        let mut fds = [0i32; 2];
-        // SAFETY: `fds` is the two-int output slot `socketpair(2)` fills.
-        let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) };
-        assert_eq!(rc, 0);
-
-        // Close sender immediately.
-        // SAFETY: `fds[1]` was just opened by `socketpair` and is closed
-        // exactly once here.
-        unsafe { libc::close(fds[1]) };
-
-        let spliced = try_splice_to_file(fds[0], dest.as_file().as_raw_fd(), 4096).unwrap();
-        // SAFETY: `fds[0]` was opened by `socketpair`; closed exactly once.
-        unsafe { libc::close(fds[0]) };
-
-        assert_eq!(spliced, 0);
-        assert_file_contents(&mut dest, &[]);
+        assert_splice(Vec::new(), 4096);
     }
 
     #[test]
-    fn try_splice_invalid_source_fd() {
+    fn try_splice_unreadable_source_fd() {
         if !is_splice_available() {
             return;
         }
-
         let dest = test_support::create_named_tempfile();
-        let result = try_splice_to_file(-1, dest.as_file().as_raw_fd(), 1024);
-        assert!(result.is_err());
+        let write_only = std::fs::OpenOptions::new()
+            .write(true)
+            .open(dest.path())
+            .unwrap();
+
+        assert!(try_splice_to_file(&write_only, dest.as_file(), 1024).is_err());
     }
 
     #[test]
-    fn try_splice_invalid_dest_fd() {
+    fn try_splice_unwritable_dest_fd() {
         if !is_splice_available() {
             return;
         }
+        let dest = test_support::create_named_tempfile();
+        let read_only = std::fs::File::open(dest.path()).unwrap();
+        let (recv, writer) = socket_with_payload(b"test".to_vec());
 
-        let mut fds = [0i32; 2];
-        // SAFETY: `fds` is the two-int output slot `socketpair(2)` fills.
-        let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) };
-        assert_eq!(rc, 0);
-
-        // Write some data so the splice has something to transfer.
-        let data = b"test";
-        // SAFETY: the fd is still open; the buffer provides exactly the
-        // requested readable bytes, then we close the fd below.
-        unsafe {
-            libc::write(fds[1], data.as_ptr().cast::<libc::c_void>(), data.len());
-            libc::close(fds[1]);
-        }
-
-        let result = try_splice_to_file(fds[0], -1, data.len());
-        unsafe { libc::close(fds[0]) };
+        let result = try_splice_to_file(&recv, &read_only, 4);
+        writer.join().unwrap();
 
         assert!(result.is_err());
     }
 
     #[test]
     fn recv_fd_routes_large_through_splice() {
-        if !is_splice_available() {
-            return;
-        }
-
-        // 128KB - above the 64KB threshold, should use splice path.
-        let size = 128 * 1024;
-        let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.clone());
-
-        let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), size as u64).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, size as u64);
-        assert_file_contents(&mut dest, &content);
+        // 128KB - above the 64KB threshold, takes the splice path.
+        assert_recv(pattern(128 * 1024, 256), 128 * 1024);
     }
 
     #[test]
     fn recv_fd_routes_small_through_buffered() {
         // 32KB - below threshold, uses read/write even on Linux.
-        let size = 32 * 1024;
-        let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.clone());
-
-        let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), size as u64).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, size as u64);
-        assert_file_contents(&mut dest, &content);
+        assert_recv(pattern(32 * 1024, 256), 32 * 1024);
     }
 
     #[test]
     fn recv_fd_one_megabyte_stress() {
-        // Stress test with 1MB payload spanning many splice chunks.
-        let size = 1024 * 1024;
-        let content: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-        let mut dest = test_support::create_named_tempfile();
-        let (recv_fd, writer) = socketpair_with_writer(content.clone());
-
-        let received = recv_fd_to_file(recv_fd, dest.as_file().as_raw_fd(), size as u64).unwrap();
-
-        // SAFETY: the fd was opened by `socketpair`/`pipe` earlier in the test and
-        // is closed exactly once here; no further use occurs after this call.
-        unsafe { libc::close(recv_fd) };
-        writer.join().unwrap();
-
-        assert_eq!(received, size as u64);
-        assert_file_contents(&mut dest, &content);
+        // 1MB payload spanning many splice chunks.
+        assert_recv(pattern(1024 * 1024, 256), 1024 * 1024);
     }
 }
