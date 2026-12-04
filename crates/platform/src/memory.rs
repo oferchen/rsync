@@ -1,4 +1,5 @@
-//! Process-wide memory policy applied at startup.
+//! Process-wide memory policy applied at startup: jemalloc page-return tuning
+//! and the transparent-huge-page opt-out.
 //!
 //! oc-rsync allocates through jemalloc, whose extents are 2 MiB aligned. On a
 //! host with transparent huge pages set to `always`, the kernel backs each
@@ -11,6 +12,32 @@
 //! policy with no upstream counterpart.
 
 use std::io;
+
+/// jemalloc run-time options, read when the allocator initialises, before
+/// `main` runs, so no environment variable or re-exec is needed.
+///
+/// `dirty_decay_ms` and `muzzy_decay_ms` bound how long freed pages are held
+/// before they return to the OS. jemalloc's default is measured in seconds,
+/// which keeps peak RSS high across the many short-lived allocations a
+/// file-per-entry walk produces. Measured on a 100k-file local copy, 250 ms
+/// drops maximum RSS from about 45 MB to 31 MB, and on a 2 GiB transfer from
+/// about 20 MB to 13 MB. A 250 ms window rather than 0 batches the `madvise`
+/// calls, so it keeps that reduction without a syscall per free.
+#[cfg(unix)]
+const JEMALLOC_CONF: &[u8] = b"dirty_decay_ms:250,muzzy_decay_ms:250\0";
+
+/// jemalloc's `const char *malloc_conf`, under the `_rjem_` prefix of the
+/// default tikv-jemalloc-sys build (`malloc_conf` if it were built with
+/// `unprefixed_malloc_on_supported_platforms`).
+///
+/// A thin `&u8` has the layout of `const char *`. jemalloc defines its own
+/// weak default (`jemalloc.c`), which this strong definition replaces.
+/// It stays linked because `main` calls `disable_transparent_huge_pages` from
+/// this module; `tests/jemalloc_decay_tuning.rs` fails if it is ever dropped.
+#[cfg(unix)]
+#[allow(unsafe_code, non_upper_case_globals)]
+#[unsafe(no_mangle)]
+static _rjem_malloc_conf: &u8 = &JEMALLOC_CONF[0];
 
 /// Opts this process out of transparent huge pages.
 ///

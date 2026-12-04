@@ -200,7 +200,7 @@ nix = { workspace = true, features = ["event", "fs", "inotify", "poll"] }
 xattr = { workspace = true }
 
 # High-performance global allocator, selected per platform. Unix uses jemalloc
-# for its compile-time `malloc_conf` page-return tuning (see src/bin/oc-rsync.rs);
+# for its compile-time `malloc_conf` page-return tuning (see crates/platform/src/memory.rs);
 # Windows keeps mimalloc, which lacks comparable jemalloc support.
 [target.'cfg(unix)'.dependencies]
 tikv-jemallocator = "0.7"
