@@ -599,6 +599,9 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
         LocalCopyErrorKind::FilterSyntax { message } => {
             fatal_with_cause(message.clone(), ExitCode::Syntax, Role::Sender)
         }
+        // upstream: main.c:1393 - the local client is the sender when it
+        // switches identity.
+        LocalCopyErrorKind::CopyAs(failed) => copy_as_error(&failed, Role::Sender),
         // upstream: xattrs.c:1253-1258 - the cause is printed on its own line,
         // then exit_cleanup(RERR_FILEIO) adds log_exit()'s trailer, tagged with
         // the half that hit it.
@@ -960,6 +963,21 @@ pub(crate) fn getaddrinfo_error(
         ExitCode::SocketIo,
         role,
     )
+}
+
+/// Reports a refused or failed `--copy-as` switch.
+///
+/// upstream: main.c:253-318 become_copy_as_user() - a bad spec is an
+/// unprefixed rprintf(FERROR), a failed call an rsyserr() line, which starts
+/// with the program name; every case is exit_cleanup(RERR_SYNTAX).
+#[cold]
+pub(crate) fn copy_as_error(error: &metadata::CopyAsError, role: Role) -> ClientError {
+    let line = error.to_string();
+    if error.is_rsyserr() {
+        program_line_error(line, ExitCode::Syntax, role)
+    } else {
+        cause_line_error(line, ExitCode::Syntax, role)
+    }
 }
 
 /// Reports a fatal failure upstream announces with one unprefixed line before

@@ -5,7 +5,7 @@
 //! chains. These methods control which metadata attributes are preserved
 //! during local copy operations.
 
-use ::metadata::{ChmodModifiers, CopyAsIds, GroupMapping, UserMapping};
+use ::metadata::{ChmodModifiers, GroupMapping, UserMapping};
 
 use super::super::types::LocalCopyOptions;
 
@@ -51,18 +51,13 @@ impl LocalCopyOptions {
         self
     }
 
-    /// Sets the resolved `--copy-as` identifiers for privilege switching.
+    /// Sets the `--copy-as=USER[:GROUP]` spec, resolved when the copy starts.
     ///
-    /// When set, the receiver switches effective UID/GID before file I/O
-    /// operations and restores them afterward via an RAII guard.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `main.c:become_copy_as_user()` - where upstream applies the `--copy-as` IDs
+    /// upstream: main.c:253-318 `become_copy_as_user()`
     #[must_use]
     #[doc(alias = "--copy-as")]
-    pub fn with_copy_as(mut self, ids: Option<CopyAsIds>) -> Self {
-        self.copy_as = ids;
+    pub fn with_copy_as(mut self, spec: Option<std::ffi::OsString>) -> Self {
+        self.copy_as = spec;
         self
     }
 

@@ -6,7 +6,7 @@
 //! xattrs) are gated behind the same `cfg` flags as their setter
 //! counterparts.
 
-use ::metadata::{ChmodModifiers, CopyAsIds, GroupMapping, UserMapping};
+use ::metadata::{ChmodModifiers, GroupMapping, UserMapping};
 
 use super::super::types::LocalCopyOptions;
 
@@ -33,12 +33,9 @@ impl LocalCopyOptions {
         self.group_override
     }
 
-    /// Returns the resolved `--copy-as` identifiers, if any.
-    ///
-    /// When present, the receiver should switch effective UID/GID before
-    /// file I/O operations.
-    pub const fn copy_as_ids(&self) -> Option<&CopyAsIds> {
-        self.copy_as.as_ref()
+    /// Returns the `--copy-as=USER[:GROUP]` spec, if any.
+    pub fn copy_as(&self) -> Option<&std::ffi::OsStr> {
+        self.copy_as.as_deref()
     }
 
     /// Returns the configured chmod modifiers, if any.

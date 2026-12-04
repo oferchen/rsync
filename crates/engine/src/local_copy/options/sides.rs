@@ -60,16 +60,12 @@ mod tests {
     /// where rsync 3.5.2 writes none.
     #[test]
     fn copy_as_discards_the_super_options() {
-        let ids = ::metadata::CopyAsIds {
-            uid: 65534,
-            gid: None,
-        };
         let euid_default = protocol::AmRoot::resolve(None, false, ::metadata::am_root());
         for (super_mode, fake_super) in [(None, true), (Some(true), false), (Some(false), false)] {
             let options = LocalCopyOptions::new()
                 .fake_super(fake_super)
                 .super_mode(super_mode)
-                .with_copy_as(Some(ids));
+                .with_copy_as(Some("nobody".into()));
             assert!(!options.fake_super_enabled());
             assert_eq!(options.am_root_level(), euid_default);
             assert_eq!(options.am_root(), ::metadata::am_root());

@@ -495,6 +495,9 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // construction (`GeneratorContext::source_open` reads the module root
     // instead), matching upstream's `am_daemon ? module_dir : confine_root`.
     server_config.connection.confine_root = config.confine_root().map(std::path::Path::to_path_buf);
+    // upstream: main.c:1393, main.c:1428 - `--copy-as` is never forwarded;
+    // the client applies it to its own sender or receiver half.
+    server_config.connection.copy_as = config.copy_as().map(ToOwned::to_owned);
     // upstream: options.c:2368-2385 - `xfer_dirs` is resolved locally by each
     // side (`--files-from`, recursion and `--list-only` all imply level 1), and
     // the compact `d` letter is packed only for an EXPLICIT `-d`
@@ -924,6 +927,23 @@ mod tests {
         apply_common_server_flags(&config, &mut server_config);
         assert!(server_config.flags.copy_links);
         assert!(server_config.flags.copy_dirlinks);
+    }
+
+    /// The spec rides to the in-process half unresolved, so a bad name is
+    /// refused there with 3.5.2's text instead of being dropped here.
+    #[test]
+    fn apply_common_server_flags_carries_copy_as() {
+        let config = ClientConfig::builder()
+            .copy_as(Some("no_such_user:0".into()))
+            .build();
+        let mut server_config = ServerConfig::default();
+        apply_common_server_flags(&config, &mut server_config);
+        assert_eq!(
+            server_config.connection.copy_as.as_deref(),
+            Some(std::ffi::OsStr::new("no_such_user:0"))
+        );
+        apply_common_server_flags(&ClientConfig::default(), &mut server_config);
+        assert!(server_config.connection.copy_as.is_none());
     }
 
     #[test]

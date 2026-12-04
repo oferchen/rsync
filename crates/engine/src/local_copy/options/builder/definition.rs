@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use ::metadata::{ChmodModifiers, CopyAsIds, GroupMapping, ModifyWindow, UserMapping};
+use ::metadata::{ChmodModifiers, GroupMapping, ModifyWindow, UserMapping};
 use compress::algorithm::CompressionAlgorithm;
 use compress::zlib::CompressionLevel;
 use fast_io::{DefaultPlatformCopy, PlatformCopy};
@@ -84,7 +84,7 @@ pub struct LocalCopyOptionsBuilder {
     pub(super) omit_link_times: bool,
     pub(super) owner_override: Option<u32>,
     pub(super) group_override: Option<u32>,
-    pub(super) copy_as: Option<CopyAsIds>,
+    pub(super) copy_as: Option<std::ffi::OsString>,
     pub(super) omit_dir_times: bool,
     #[cfg(all(any(unix, windows), feature = "acl"))]
     pub(super) preserve_acls: bool,

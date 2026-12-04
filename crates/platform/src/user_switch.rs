@@ -2,10 +2,10 @@
 //!
 //! # Unix
 //!
-//! `become_user` runs upstream's sequence: `setgid`, then the supplementary
-//! group set (`setgroups` with the single gid, or `initgroups` for the user's
-//! full set), then `setuid` and `seteuid`. `setuid` also sets the saved uid, so
-//! the process cannot regain root afterwards.
+//! `become_user` runs upstream's sequence: `setgid`, `setgroups` with the
+//! single gid, then `initgroups` when a login name is given, then `setuid` and
+//! `seteuid`. `setuid` also sets the saved uid, so the process cannot regain
+//! root afterwards. A failure names the call the way upstream's message does.
 //!
 //! # Windows
 //!
@@ -23,30 +23,49 @@ use std::io;
 #[cfg(unix)]
 use std::ffi::CStr;
 
+/// A failed step of [`become_user`].
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct UserSwitchError {
+    /// The call named in upstream's `"<call> failed"` message: `setgid`,
+    /// `setgroups`, `initgroups` or `setuid` (which also covers `seteuid`).
+    pub call: &'static str,
+    /// The error the call returned.
+    pub source: io::Error,
+}
+
 /// Permanently switches the process to `uid` and `gid`.
 ///
-/// With `login` set, the supplementary groups become that user's full group
-/// set (`initgroups(login, gid)`); otherwise they become exactly `[gid]`.
+/// The supplementary groups become exactly `[gid]`; with `login` set,
+/// `initgroups(login, gid)` then replaces them with that name's group set.
 /// Every call runs while still privileged, so the order is fixed: `setgid`,
-/// groups, `setuid`, `seteuid`.
+/// `setgroups`, `initgroups`, `setuid`, `seteuid`. glibc and musl apply each
+/// call to every thread of the process, as a single-threaded upstream sees it.
+///
+/// upstream: main.c:287-311
 ///
 /// # Errors
 ///
-/// Returns the first failing call's OS error, typically `EPERM` when the
-/// process is not root and lacks `CAP_SETUID` / `CAP_SETGID`.
+/// Returns the first failing call, typically with `EPERM` when the process is
+/// not root and lacks `CAP_SETUID` / `CAP_SETGID`.
 #[cfg(unix)]
-pub fn become_user(uid: u32, gid: u32, login: Option<&CStr>) -> io::Result<()> {
+pub fn become_user(uid: u32, gid: u32, login: Option<&CStr>) -> Result<(), UserSwitchError> {
     use nix::unistd::{Gid, Uid};
 
+    let failed = |call| move |source: io::Error| UserSwitchError { call, source };
     let nix_gid = Gid::from_raw(gid);
-    nix::unistd::setgid(nix_gid).map_err(io::Error::from)?;
-    match login {
-        Some(name) => init_user_groups(name, nix_gid)?,
-        None => crate::privilege::set_supplementary_groups(&[gid])?,
+    nix::unistd::setgid(nix_gid)
+        .map_err(io::Error::from)
+        .map_err(failed("setgid"))?;
+    crate::privilege::set_supplementary_groups(&[gid]).map_err(failed("setgroups"))?;
+    if let Some(name) = login {
+        init_user_groups(name, nix_gid).map_err(failed("initgroups"))?;
     }
     let nix_uid = Uid::from_raw(uid);
-    nix::unistd::setuid(nix_uid).map_err(io::Error::from)?;
-    nix::unistd::seteuid(nix_uid).map_err(io::Error::from)
+    nix::unistd::setuid(nix_uid)
+        .and_then(|()| nix::unistd::seteuid(nix_uid))
+        .map_err(io::Error::from)
+        .map_err(failed("setuid"))
 }
 
 #[cfg(all(unix, not(target_vendor = "apple")))]

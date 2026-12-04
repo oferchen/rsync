@@ -733,6 +733,23 @@ fn io_timeout_who(role: ServerRole) -> &'static str {
     }
 }
 
+/// A client takes its `--copy-as` identity before it touches the destination:
+/// the receiver before its filter list, the sender after it and before its
+/// file list. Every refusal exits `RERR_SYNTAX`; a switch resets `am_root`
+/// to the new uid's verdict.
+///
+/// upstream: main.c:1393, main.c:1428 - `become_copy_as_user()` in `client_run()`
+fn become_copy_as_client(config: &mut ServerConfig) -> io::Result<()> {
+    let Some(spec) = config.connection.copy_as.as_deref() else {
+        return Ok(());
+    };
+    let who = io_timeout_who(config.role);
+    metadata::become_copy_as_user(spec, who)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    config.adopt_copy_as_identity();
+    Ok(())
+}
+
 /// The `--server` side of the version exchange over standard I/O.
 fn server_stdio_handshake(
     config: &ServerConfig,
@@ -1266,6 +1283,9 @@ fn run_server_on_core(
         }
     }
 
+    if config.connection.client_mode && config.role == ServerRole::Receiver {
+        become_copy_as_client(&mut config)?;
+    }
     if config.connection.client_mode {
         send_client_filter_list(
             &mut writer,
@@ -1298,6 +1318,9 @@ fn run_server_on_core(
             writer.write_all(&data)?;
             writer.flush()?;
         }
+    }
+    if config.connection.client_mode && config.role == ServerRole::Generator {
+        become_copy_as_client(&mut config)?;
     }
 
     // upstream: main.c:1311-1316 - `if (am_daemon && io_timeout &&
