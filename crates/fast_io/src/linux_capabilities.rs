@@ -61,53 +61,18 @@ mod imp {
         // which is guaranteed to exist for any running process. The kernel
         // returns a fresh fd we close immediately, or `ENOSYS` if the
         // syscall is unavailable.
-        let path = c".";
+        use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 
-        // SAFETY: a single unsafe scope wraps every FFI touch the probe
-        // performs:
-        //
-        // 1. `std::mem::zeroed::<open_how>()` - `libc::open_how` is
-        //    `#[non_exhaustive]`, so a struct expression is unavailable. The
-        //    type is repr(C) with integer-only fields, and an all-zero bit
-        //    pattern is a valid value (the documented "no constraint" mode
-        //    for every `openat2(2)` knob).
-        //
-        // 2. `libc::syscall(SYS_openat2, AT_FDCWD, path, &how, size)` -
-        //    `path` is a valid NUL-terminated C string with static
-        //    lifetime; `how` is a fully-initialised `open_how` whose
-        //    address and `size_of::<open_how>()` we hand to the kernel as
-        //    required by the syscall ABI. The kernel does not retain the
-        //    pointer past return. A non-negative return value is a fresh,
-        //    owned fd with `O_CLOEXEC` set.
-        //
-        // 3. `libc::close(raw)` - `raw` is the fd we just received and
-        //    have not aliased or leaked. Closing it here keeps the probe
-        //    descriptor-neutral. We deliberately ignore the close return
-        //    value: the probe is a read-only directory open, so close
-        //    cannot return EIO or EINTR meaningfully.
-        #[allow(unsafe_code)]
-        unsafe {
-            let mut how: libc::open_how = std::mem::zeroed();
-            how.flags = (libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64;
-            how.mode = 0;
-            how.resolve = 0;
-
-            let raw = libc::syscall(
-                libc::SYS_openat2,
-                libc::AT_FDCWD,
-                path.as_ptr(),
-                &how as *const libc::open_how,
-                std::mem::size_of::<libc::open_how>(),
-            );
-
-            if raw >= 0 {
-                libc::close(raw as libc::c_int);
-                return true;
-            }
-        }
-
-        let errno = std::io::Error::last_os_error().raw_os_error();
-        errno != Some(libc::ENOSYS)
+        !matches!(
+            openat2(
+                CWD,
+                c".",
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::empty(),
+            ),
+            Err(rustix::io::Errno::NOSYS)
+        )
     }
 }
 
