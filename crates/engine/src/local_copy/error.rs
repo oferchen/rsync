@@ -333,6 +333,12 @@ impl LocalCopyError {
         })
     }
 
+    /// Constructs the failure of a `--copy-as` identity switch.
+    #[must_use]
+    pub fn copy_as(error: ::metadata::CopyAsError) -> Self {
+        Self::new(LocalCopyErrorKind::CopyAs(error))
+    }
+
     /// Returns the exit code that mirrors upstream rsync's behaviour.
     ///
     /// See the struct-level documentation for mappings to `core::exit_code::ExitCode`.
@@ -361,7 +367,9 @@ impl LocalCopyError {
                 TIMEOUT_EXIT_CODE
             }
             LocalCopyErrorKind::DeleteLimitExceeded { .. } => MAX_DELETE_EXIT_CODE,
-            LocalCopyErrorKind::FilterSyntax { .. } => MISSING_OPERANDS_EXIT_CODE,
+            LocalCopyErrorKind::FilterSyntax { .. } | LocalCopyErrorKind::CopyAs(_) => {
+                MISSING_OPERANDS_EXIT_CODE
+            }
             LocalCopyErrorKind::FileIo { .. }
             | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => FILE_IO_EXIT_CODE,
@@ -394,7 +402,9 @@ impl LocalCopyError {
                 "RERR_TIMEOUT"
             }
             LocalCopyErrorKind::DeleteLimitExceeded { .. } => "RERR_DEL_LIMIT",
-            LocalCopyErrorKind::FilterSyntax { .. } => "RERR_SYNTAX",
+            LocalCopyErrorKind::FilterSyntax { .. } | LocalCopyErrorKind::CopyAs(_) => {
+                "RERR_SYNTAX"
+            }
             LocalCopyErrorKind::FileIo { .. }
             | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => "RERR_FILEIO",
@@ -637,6 +647,12 @@ pub enum LocalCopyErrorKind {
         /// Human-readable error message (already formatted to match upstream).
         message: String,
     },
+    /// The `--copy-as` identity switch was refused or failed.
+    ///
+    /// upstream: main.c:253-318 `become_copy_as_user()` - every case exits
+    /// `RERR_SYNTAX` (1).
+    #[error(transparent)]
+    CopyAs(::metadata::CopyAsError),
     /// A file I/O step aborted the transfer with `RERR_FILEIO` (exit 11), such
     /// as a `--fake-super` source whose `%stat` does not parse.
     ///

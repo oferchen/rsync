@@ -557,18 +557,11 @@ pub(crate) fn copy_sources(
     options: LocalCopyOptions,
     handler: Option<&mut dyn LocalCopyRecordHandler>,
 ) -> Result<CopyOutcome, LocalCopyError> {
-    // upstream: main.c become_copy_as_user() - permanently drop to the target
-    // uid/gid (setgid/setgroups/setuid) before any receiver file operation. The
-    // drop is irreversible by design: the process can never regain root and
-    // never retains root's supplementary groups while writing files.
-    if let Some(ids) = options.copy_as_ids() {
-        ::metadata::become_copy_as_user(ids).map_err(|err| {
-            LocalCopyError::io(
-                "drop to --copy-as identity",
-                plan.destination_spec().path(),
-                err,
-            )
-        })?;
+    // upstream: main.c:1393 - the local client is the sender and drops to the
+    // --copy-as identity before its file list, so nothing at the destination
+    // is touched as the original user. Every refusal exits RERR_SYNTAX.
+    if let Some(spec) = options.copy_as() {
+        ::metadata::become_copy_as_user(spec, "sender").map_err(LocalCopyError::copy_as)?;
     }
 
     // upstream: main.c:1874 `starttime = time(NULL)` - the transfer rate span

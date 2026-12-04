@@ -1,6 +1,6 @@
 //! Setter methods for metadata preservation, extended attributes, and modifier options.
 
-use ::metadata::{ChmodModifiers, CopyAsIds, GroupMapping, UserMapping};
+use ::metadata::{ChmodModifiers, GroupMapping, UserMapping};
 
 use super::LocalCopyOptionsBuilder;
 
@@ -122,14 +122,11 @@ impl LocalCopyOptionsBuilder {
         self
     }
 
-    /// Sets the resolved `--copy-as` identifiers for privilege switching.
-    ///
-    /// When set, the receiver switches effective UID/GID before file I/O
-    /// operations and restores them afterward.
+    /// Sets the `--copy-as=USER[:GROUP]` spec, resolved when the copy starts.
     #[must_use]
     #[doc(alias = "--copy-as")]
-    pub fn copy_as(mut self, ids: Option<CopyAsIds>) -> Self {
-        self.copy_as = ids;
+    pub fn copy_as(mut self, spec: Option<std::ffi::OsString>) -> Self {
+        self.copy_as = spec;
         self
     }
 

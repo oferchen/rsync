@@ -1003,10 +1003,6 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
         mut options: LocalCopyOptions,
         config: &ClientConfig,
     ) -> LocalCopyOptions {
-        let copy_as_ids = config
-            .copy_as()
-            .and_then(|spec| ::metadata::parse_copy_as_spec(spec).ok());
-
         options = options
             .with_stop_at(config.stop_at())
             .whole_file_option(config.whole_file_raw())
@@ -1023,7 +1019,7 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
             // upstream: options.c:671-672 - --super / --no-super set am_root to 2 / 0,
             // which decides mknod attempts and the --delete owner-write grant.
             .super_mode(config.super_mode())
-            .with_copy_as(copy_as_ids)
+            .with_copy_as(config.copy_as().map(ToOwned::to_owned))
             .with_chmod(config.chmod().cloned())
             .executability(config.preserve_executability())
             .permissions(config.preserve_permissions())

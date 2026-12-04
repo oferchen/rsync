@@ -362,6 +362,14 @@ pub struct ConnectionConfig {
     /// - `io.c:forward_filesfrom_data()` - forwards local file to socket
     /// - `main.c:1429` - `start_filesfrom_forwarding(filesfrom_fd)`
     pub files_from_data: Option<Vec<u8>>,
+    /// The client's `--copy-as=USER[:GROUP]` spec. It is never forwarded:
+    /// the client takes the identity itself, the receiver before its filter
+    /// list and the sender after it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `main.c:1393`, `main.c:1428` - `become_copy_as_user()` in `client_run()`
+    pub copy_as: Option<std::ffi::OsString>,
     /// Remote source arguments the client requested on a pull, recorded as
     /// implied includes to validate the received file list (CVE-2022-29154).
     ///
@@ -1130,6 +1138,17 @@ impl ServerConfig {
     pub fn am_root(&self) -> protocol::AmRoot {
         protocol::AmRoot::resolve(self.super_mode, self.fake_super, metadata::am_root())
     }
+
+    /// Drops `--super`, `--no-super` and `--fake-super` once the process has
+    /// switched to its `--copy-as` user, so [`Self::am_root`] and every
+    /// `--fake-super` test see only the new euid.
+    ///
+    /// upstream: main.c:315 - `become_copy_as_user()` overwrites `am_root`
+    /// with `our_uid == ROOT_UID`, and `--fake-super` is `am_root == -1`.
+    pub(crate) fn adopt_copy_as_identity(&mut self) {
+        self.super_mode = None;
+        self.fake_super = false;
+    }
 }
 
 impl ServerConfig {
@@ -1210,6 +1229,27 @@ mod tests {
         assert_eq!(config.am_root(), AmRoot::Unprivileged);
         config.fake_super = true;
         assert_eq!(config.am_root(), AmRoot::FakeSuper);
+    }
+
+    /// main.c:315: after `--copy-as` switched user, am_root is the new euid's
+    /// verdict alone. A root `--fake-super --copy-as=nobody` pull must store
+    /// no `user.rsync.%stat`, as 3.5.2 stores none.
+    #[test]
+    fn copy_as_discards_the_super_options() {
+        use protocol::AmRoot;
+        let euid_only = AmRoot::resolve(None, false, metadata::am_root());
+        let mut config = ServerConfig::default();
+        for (super_mode, fake_super) in [(None, true), (Some(true), false), (Some(false), true)] {
+            config.super_mode = super_mode;
+            config.fake_super = fake_super;
+            config.adopt_copy_as_identity();
+            assert_eq!(
+                config.am_root(),
+                euid_only,
+                "{super_mode:?} fake={fake_super}"
+            );
+            assert!(!config.fake_super, "{super_mode:?}: --fake-super survived");
+        }
     }
 
     /// options.c:634-637 - a forwarded `--no-inc-recursive` keeps a recursive

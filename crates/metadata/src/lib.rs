@@ -391,7 +391,7 @@ pub use xattr_stub::{
     strip_source_xattrs, sync_xattrs, sync_xattrs_from_list, xattrs_match,
 };
 
-pub use copy_as::{CopyAsIds, become_copy_as_user, parse_copy_as_spec};
+pub use copy_as::{CopyAsError, become_copy_as_user};
 
 pub use fake_super::{
     CorruptFakeSuperStat, FAKE_SUPER_ACCESS_ACL_XATTR, FAKE_SUPER_DEFAULT_ACL_XATTR,

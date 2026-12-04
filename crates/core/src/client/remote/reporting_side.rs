@@ -16,8 +16,8 @@ use engine::local_copy::upstream_io_error;
 use protocol::wire::CodecFailure;
 
 use crate::client::error::{
-    ClientError, cause_line_error, connection_unexpectedly_closed_error, local_abort_error,
-    program_line_error, remote_exit_error,
+    ClientError, cause_line_error, connection_unexpectedly_closed_error, copy_as_error,
+    local_abort_error, program_line_error, remote_exit_error,
 };
 use crate::exit_code::ExitCode;
 use crate::message::{ProcessPhase, Role};
@@ -117,6 +117,14 @@ pub(crate) fn local_failure_error(
             .filter(|child| child.as_i32() > code.as_i32())
             .unwrap_or(code)
     };
+    // upstream: main.c:1393 and :1428 client_run() - the switch happens
+    // before either side forks, in the process who_am_i() names.
+    if let Some(failed) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<metadata::CopyAsError>())
+    {
+        return copy_as_error(failed, role);
+    }
     // upstream: main.c:817-821 get_local_name() - rsyserr() then
     // exit_cleanup(RERR_FILEIO), before the remote sender has finished.
     if let Some(failed) = DestRootMkdirError::of(error) {
@@ -459,6 +467,39 @@ mod tests {
         assert_eq!(report.code(), ExitCode::FileIo);
         assert!(report.to_string().contains("[receiver="), "{report}");
         assert!(report.preceding().is_none());
+    }
+
+    /// A refused `--copy-as` spec prints upstream's bare FERROR line, a failed
+    /// call its rsyserr line under the program name; both exit RERR_SYNTAX
+    /// (main.c:253-318), not the code the io::Error kind would map to.
+    #[test]
+    fn a_copy_as_failure_exits_1_with_upstreams_line_shape() {
+        let wrap = |err| io::Error::new(io::ErrorKind::InvalidInput, err);
+        let refused = wrap(metadata::CopyAsError::InvalidUser("nosuchuser".into()));
+        let report = local_failure_error(&refused, None, ReportingSide::PreFork, 0, None);
+        assert_eq!(report.code(), ExitCode::Syntax);
+        assert_eq!(
+            report.cause_line(),
+            Some("Invalid copy-as user: nosuchuser")
+        );
+
+        let failed = wrap(metadata::CopyAsError::Syscall {
+            who: "Receiver",
+            call: "getpwuid",
+            errno: 0,
+        });
+        let report = local_failure_error(&failed, None, ReportingSide::PreFork, 0, None);
+        assert_eq!(report.code(), ExitCode::Syntax);
+        assert_eq!(report.cause_line(), None);
+        // rsyserr() prints the platform's own strerror(0): glibc says
+        // "Success", macOS "Undefined error: 0".
+        assert_eq!(
+            report.program_lines(),
+            [format!(
+                "[Receiver] getpwuid failed: {} (0)",
+                logging::strerror(0)
+            )]
+        );
     }
 
     /// A protocol refusal prints its own line bare, then log_exit()'s

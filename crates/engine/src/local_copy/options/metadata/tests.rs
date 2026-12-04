@@ -3,7 +3,6 @@
 
 use super::super::types::LocalCopyOptions;
 use super::accessors::{effective_am_root, is_effective_root};
-use ::metadata::CopyAsIds;
 
 #[test]
 fn owner_preservation() {
@@ -197,46 +196,17 @@ fn fake_super_demotes_am_root_when_super_explicit() {
     assert!(!options.am_root());
 }
 
+/// The spec is kept as given: upstream resolves it only when the copy starts
+/// (main.c:253-318), so an unknown name is refused there, not dropped here.
 #[test]
-fn copy_as_none_by_default() {
-    let options = LocalCopyOptions::new();
-    assert!(options.copy_as_ids().is_none());
-}
-
-#[test]
-fn copy_as_round_trip() {
-    let ids = CopyAsIds {
-        uid: 1000,
-        gid: Some(1001),
-    };
-    let options = LocalCopyOptions::new().with_copy_as(Some(ids));
-    let stored = options.copy_as_ids().expect("copy_as_ids should be Some");
-    assert_eq!(stored.uid, 1000);
-    assert_eq!(stored.gid, Some(1001));
-}
-
-#[test]
-fn copy_as_without_group() {
-    let ids = CopyAsIds {
-        uid: 65534,
-        gid: None,
-    };
-    let options = LocalCopyOptions::new().with_copy_as(Some(ids));
-    let stored = options.copy_as_ids().unwrap();
-    assert_eq!(stored.uid, 65534);
-    assert_eq!(stored.gid, None);
-}
-
-#[test]
-fn copy_as_clear() {
-    let ids = CopyAsIds {
-        uid: 1000,
-        gid: Some(1001),
-    };
-    let options = LocalCopyOptions::new()
-        .with_copy_as(Some(ids))
-        .with_copy_as(None);
-    assert!(options.copy_as_ids().is_none());
+fn copy_as_keeps_the_spec_until_the_copy_starts() {
+    assert!(LocalCopyOptions::new().copy_as().is_none());
+    let options = LocalCopyOptions::new().with_copy_as(Some("no_such_user:0".into()));
+    assert_eq!(
+        options.copy_as(),
+        Some(std::ffi::OsStr::new("no_such_user:0"))
+    );
+    assert!(options.with_copy_as(None).copy_as().is_none());
 }
 
 /// The `am_root` gate must read the identity oc-rsync believes it has, not the

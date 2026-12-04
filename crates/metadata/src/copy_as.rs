@@ -1,466 +1,362 @@
 //! Privilege switching for `--copy-as=USER[:GROUP]`.
 //!
-//! This module provides a permanent, irreversible privilege drop so that file
-//! I/O on the receiver/generator side executes under the specified user (and
-//! optionally group) identity, mirroring upstream rsync's
-//! `become_copy_as_user()` (main.c). Unlike a reversible `seteuid` switch, the
-//! drop sets the real, effective, AND saved-set uid and clears root's
-//! supplementary groups, so the process can never regain root and never
-//! retains privileged group memberships while writing files.
+//! [`become_copy_as_user`] is upstream's `become_copy_as_user()` (main.c:253-318):
+//! the spec is resolved the way `user_to_uid()` / `group_to_gid()` resolve
+//! it, then the process drops permanently to that identity. The drop sets the
+//! real, effective and saved uid and replaces root's supplementary groups, so
+//! the process can never regain root while writing files.
+//!
+//! The caller switches before it opens or creates anything at the
+//! destination, as upstream's `client_run()` and `do_server_recv()` do. File
+//! descriptors opened earlier keep the access they were opened with; io_uring
+//! requests take the submitting task's credentials, so rings submit as the new
+//! identity once the switch is done; a Landlock domain is not tied to the uid
+//! and stays in force.
 //!
 //! # Platform Support
 //!
-//! - **Unix**: `setgid` -> `setgroups`/`initgroups` -> `setuid` -> `seteuid`
-//!   through `platform::user_switch::become_user`. Requires the process to be running as root (euid 0) or to
-//!   possess `CAP_SETUID` / `CAP_SETGID`.
-//! - **Windows**: Returns a descriptive `Unsupported` error. The POSIX
-//!   `--copy-as=USER` flow takes no password and assumes the process can
-//!   change effective identity without one (root or a `CAP_SETUID`
-//!   capability). The Win32 equivalent is `LogonUserW` +
-//!   `ImpersonateLoggedOnUser`, which generally requires either a
-//!   password (not exposed by `--copy-as`) or `SeTcbPrivilege` /
-//!   `SeImpersonatePrivilege` plus an S4U logon. We surface a clear
-//!   error rather than silently dropping the option; full token
-//!   impersonation is tracked as a follow-up.
-//! - **Other non-Unix**: Returns `Unsupported`.
-//!
-//! # Upstream Reference
-//!
-//! - `main.c:become_copy_as_user()` (rsync 3.2.0+) - the permanent
-//!   `setgid`/`setgroups`/`setuid` drop this module mirrors
-//! - `main.c` - `--copy-as` parsing and initial identity resolution
+//! - **Unix**: `setgid` -> `setgroups` -> `initgroups` -> `setuid` ->
+//!   `seteuid` through `platform::user_switch::become_user`. Requires root or
+//!   `CAP_SETUID` / `CAP_SETGID`.
+//! - **Windows**: refused with a descriptive error. The Win32 equivalent is
+//!   `LogonUserW` + `ImpersonateLoggedOnUser`, which needs a password (not
+//!   exposed by `--copy-as`) or an S4U logon with `SeTcbPrivilege`.
+//! - **Other non-Unix**: refused.
 
 use std::ffi::OsStr;
 use std::io;
 
-/// Resolved numeric identifiers from a `--copy-as=USER[:GROUP]` specification.
+/// Why [`become_copy_as_user`] stopped.
 ///
-/// After parsing the user and optional group strings into numeric IDs,
-/// this struct holds the resolved values ready for `seteuid` / `setegid`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CopyAsIds {
-    /// Target effective user ID.
-    pub uid: u32,
-    /// Target effective group ID, if a group was specified.
-    pub gid: Option<u32>,
+/// [`Display`](std::fmt::Display) renders the line upstream prints, without
+/// the program name an rsyserr line starts with; [`Self::is_rsyserr`] tells
+/// the reporter whether to prefix it.
+#[derive(Debug)]
+pub enum CopyAsError {
+    /// The user part names no user: `Invalid copy-as user: %s` (main.c:269).
+    InvalidUser(String),
+    /// The group part names no group: `Invalid copy-as group: %s` (main.c:275).
+    InvalidGroup(String),
+    /// An all-digit id that overflows: `Invalid ID number: %s` (uidlist.c:84).
+    InvalidIdNumber(String),
+    /// A failed call, reported with rsyserr as `[who] <call> failed`
+    /// (main.c:281, :288, :293, :299, :309).
+    Syscall {
+        /// Upstream's `who_am_i()` for the side that failed.
+        who: &'static str,
+        /// The name upstream's message gives the call.
+        call: &'static str,
+        /// The errno the call left.
+        errno: i32,
+    },
+    /// The platform has no password-less identity switch.
+    Unsupported(io::Error),
 }
 
-/// Parses a `USER[:GROUP]` specification into resolved numeric identifiers.
-///
-/// Resolution order for each component:
-/// 1. Try parsing as a numeric ID.
-/// 2. Fall back to NSS lookup (`getpwnam` / `getgrnam`).
-///
-/// # Errors
-///
-/// Returns an error if the user or group cannot be resolved to a numeric ID.
-pub fn parse_copy_as_spec(spec: &OsStr) -> io::Result<CopyAsIds> {
-    let spec_str = spec.to_string_lossy();
-    let (user_part, group_part) = match spec_str.find(':') {
-        Some(pos) => {
-            let (u, g) = spec_str.split_at(pos);
-            (u, Some(&g[1..]))
+impl CopyAsError {
+    /// Whether upstream reports this through rsyserr, whose line starts with
+    /// the program name.
+    #[must_use]
+    pub const fn is_rsyserr(&self) -> bool {
+        matches!(self, Self::Syscall { .. })
+    }
+}
+
+impl std::fmt::Display for CopyAsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidUser(name) => write!(f, "Invalid copy-as user: {name}"),
+            Self::InvalidGroup(name) => write!(f, "Invalid copy-as group: {name}"),
+            Self::InvalidIdNumber(num) => write!(f, "Invalid ID number: {num}"),
+            Self::Syscall { who, call, errno } => write!(
+                f,
+                "[{who}] {call} failed: {} ({errno})",
+                logging::strerror(*errno)
+            ),
+            Self::Unsupported(err) => err.fmt(f),
         }
-        None => (spec_str.as_ref(), None),
-    };
-
-    if user_part.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "empty user name in --copy-as specification",
-        ));
     }
-
-    let uid = resolve_user(user_part)?;
-    let gid = match group_part {
-        Some(g) if !g.is_empty() => Some(resolve_group(g)?),
-        _ => None,
-    };
-
-    Ok(CopyAsIds { uid, gid })
 }
 
-/// Resolves a user string to a numeric UID.
+impl std::error::Error for CopyAsError {}
+
+/// Permanently drops the process to the `--copy-as` identity.
 ///
-/// Tries numeric parsing first, then falls back to NSS lookup.
-fn resolve_user(user: &str) -> io::Result<u32> {
-    if let Ok(uid) = user.parse::<u32>() {
-        return Ok(uid);
-    }
-
-    resolve_user_by_name(user)
-}
-
-/// Resolves a group string to a numeric GID.
-///
-/// Tries numeric parsing first, then falls back to NSS lookup.
-fn resolve_group(group: &str) -> io::Result<u32> {
-    if let Ok(gid) = group.parse::<u32>() {
-        return Ok(gid);
-    }
-
-    resolve_group_by_name(group)
-}
-
-#[cfg(unix)]
-fn resolve_user_by_name(name: &str) -> io::Result<u32> {
-    match crate::id_lookup::lookup_user_by_name(name.as_bytes())? {
-        Some(uid) => Ok(uid),
-        None => Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("unknown user '{name}' in --copy-as"),
-        )),
-    }
-}
-
-#[cfg(unix)]
-fn resolve_group_by_name(name: &str) -> io::Result<u32> {
-    match crate::id_lookup::lookup_group_by_name(name.as_bytes())? {
-        Some(gid) => Ok(gid),
-        None => Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("unknown group '{name}' in --copy-as"),
-        )),
-    }
-}
-
-/// Permanently drops the process to the `--copy-as` user (and group)
-/// identity, mirroring upstream rsync's `become_copy_as_user()`.
-///
-/// The drop is COMPLETE and IRREVERSIBLE, in the canonical secure order
-/// ("Setuid Demystified"): supplementary groups are cleared/replaced, the gid
-/// is set, then the uid is set LAST via `setuid(2)`, which sets the real,
-/// effective, AND saved-set uid. Consequences that match upstream and that the
-/// prior reversible `seteuid`-only switch did NOT provide:
-///
-/// - the process cannot regain root (saved-set uid is no longer 0), so a
-///   compromised transfer has no re-elevation path, and
-/// - root's supplementary group memberships are dropped, so files are never
-///   created with groups the target user does not hold.
+/// `spec` is `USER[:GROUP]`; `who` is upstream's `who_am_i()` for this side,
+/// used by the `--debug=cmd2` trace line.
 ///
 /// # Errors
 ///
-/// Returns an error if the target uid cannot be resolved to a passwd entry, or
-/// if any of `setgid`/`setgroups`/`initgroups`/`setuid`/`seteuid` fails
-/// (typically insufficient privilege: the process must be root or hold
-/// `CAP_SETUID`/`CAP_SETGID`).
+/// See [`CopyAsError`]. Nothing is changed when the spec does not resolve.
 ///
 /// # Upstream Reference
 ///
-/// - `main.c:become_copy_as_user()` (rsync 3.2.0+): `setgid` ->
-///   `setgroups(1,&gid)`/`initgroups(user,gid)` -> `setuid` -> `seteuid`, then
-///   re-cache `our_uid`/`our_gid`/`am_root`.
+/// `main.c:253-318` `become_copy_as_user()`.
 #[cfg(unix)]
-pub fn become_copy_as_user(ids: &CopyAsIds) -> io::Result<()> {
-    // Resolve the passwd entry once: its login gid (used when no explicit
-    // group is given) and name (needed for initgroups).
-    let entry = platform::user_db::passwd_entry(ids.uid)?.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("unknown uid {} for --copy-as", ids.uid),
-        )
-    })?;
+pub fn become_copy_as_user(spec: &OsStr, who: &'static str) -> Result<(), CopyAsError> {
+    use std::os::unix::ffi::OsStrExt;
 
-    // upstream: main.c:283 - the user's login gid when no group is given, and
-    // main.c:299 - initgroups only in that case.
-    let (gid, login) = match ids.gid {
-        Some(gid) => (gid, None),
+    logging::debug_log!(Cmd, 2, "[{}] copy_as={}", who, spec.to_string_lossy());
+
+    // upstream: main.c:265-266 - the group follows the first ':'.
+    let bytes = spec.as_bytes();
+    let (user, group) = match bytes.iter().position(|&b| b == b':') {
+        Some(colon) => (&bytes[..colon], Some(&bytes[colon + 1..])),
+        None => (bytes, None),
+    };
+
+    let uid = user_to_uid(user)?.ok_or_else(|| CopyAsError::InvalidUser(lossy(user)))?;
+    let (gid, login) = match group {
+        Some(group) => {
+            let gid =
+                group_to_gid(group)?.ok_or_else(|| CopyAsError::InvalidGroup(lossy(group)))?;
+            (gid, None)
+        }
         None => {
-            let name = std::ffi::CString::new(entry.name)
-                .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-            (entry.gid, Some(name))
+            // upstream: main.c:279-284 - the user's login gid; errno is whatever
+            // getpwuid() left, 0 for a uid with no entry.
+            let entry = platform::user_db::passwd_entry(uid)
+                .map_err(|err| syscall(who, "getpwuid", &err))?
+                .ok_or(CopyAsError::Syscall {
+                    who,
+                    call: "getpwuid",
+                    errno: 0,
+                })?;
+            // upstream: main.c:298 - initgroups() is given the spec's user
+            // text, not the passwd name, so a numeric spec matches no group
+            // member list and keeps only the login gid.
+            let login =
+                std::ffi::CString::new(user).map_err(|_| CopyAsError::InvalidUser(lossy(user)))?;
+            (entry.gid, Some(login))
         }
     };
-    platform::user_switch::become_user(ids.uid, gid, login.as_deref())?;
 
-    // Re-cache the process identity so the metadata ownership gates observe the
-    // new uid/gid (upstream re-runs `our_uid = MY_UID(); am_root = ...`).
-    crate::identity::set_process_identity(ids.uid, gid);
+    platform::user_switch::become_user(uid, gid, login.as_deref())
+        .map_err(|err| syscall(who, err.call, &err.source))?;
+
+    // upstream: main.c:313-315 - our_uid, our_gid and am_root follow the new
+    // identity.
+    crate::identity::set_process_identity(uid, gid);
     Ok(())
 }
 
-/// Attempts to drop to the `--copy-as` identity on Windows.
-///
-/// The POSIX `--copy-as` contract is "drop to USER[:GROUP] without a
-/// password". On Windows this maps to `LogonUserW` +
-/// `ImpersonateLoggedOnUser`, which either needs the target user's
-/// password (not exposed by the CLI flag) or `SeTcbPrivilege` /
-/// `SeImpersonatePrivilege` plus an S4U logon. Until the
-/// `CopyAsIds`-driven impersonation flow is wired through to the
-/// `platform::privilege::drop_privileges_windows` helper, this function
-/// probes the calling process token for `SeImpersonatePrivilege` and
-/// returns a descriptive error in both branches so users see a loud
-/// failure instead of a silent no-op.
-///
-/// # Errors
-///
-/// - `ErrorKind::PermissionDenied` when the process token lacks
-///   `SeImpersonatePrivilege`.
-/// - `ErrorKind::Unsupported` when the privilege is present (token
-///   impersonation flow is not yet wired to this entry point).
-/// - Lower-level `io::Error::other` if the probe itself fails
-///   (for example, `OpenProcessToken` returns an error).
-///
-/// # Upstream Reference
-///
-/// - `main.c:become_copy_as_user()` - the POSIX routine this mirrors; upstream
-///   has no Windows counterpart.
+/// Refuses `--copy-as` on Windows; see the module docs.
 #[cfg(windows)]
-pub fn become_copy_as_user(_ids: &CopyAsIds) -> io::Result<()> {
-    if platform::user_switch::holds_impersonate_privilege()? {
-        Err(io::Error::new(
+pub fn become_copy_as_user(_spec: &OsStr, _who: &'static str) -> Result<(), CopyAsError> {
+    let err = if platform::user_switch::holds_impersonate_privilege()
+        .map_err(CopyAsError::Unsupported)?
+    {
+        io::Error::new(
             io::ErrorKind::Unsupported,
             "--copy-as on Windows requires LogonUserW + ImpersonateLoggedOnUser \
              token impersonation, which is not yet wired. The calling process \
              has SeImpersonatePrivilege; rerun the transfer on a Unix host or \
              track the follow-up for S4U logon support.",
-        ))
+        )
     } else {
-        Err(io::Error::new(
+        io::Error::new(
             io::ErrorKind::PermissionDenied,
             "--copy-as on Windows requires SeImpersonatePrivilege (or a \
              password-based LogonUserW flow, which --copy-as does not \
              accept). Grant the privilege via secpol.msc -> Local Policies \
              -> User Rights Assignment -> 'Impersonate a client after \
              authentication', or rerun the transfer on a Unix host.",
-        ))
+        )
+    };
+    Err(CopyAsError::Unsupported(err))
+}
+
+/// Refuses `--copy-as` on targets without a Unix identity switch.
+#[cfg(not(any(unix, windows)))]
+pub fn become_copy_as_user(_spec: &OsStr, _who: &'static str) -> Result<(), CopyAsError> {
+    Err(CopyAsError::Unsupported(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "--copy-as is not supported on this platform",
+    )))
+}
+
+/// upstream: uidlist.c:144-166 `user_to_uid(name, &uid, True)`.
+#[cfg(unix)]
+fn user_to_uid(name: &[u8]) -> Result<Option<u32>, CopyAsError> {
+    name_or_number(name, crate::id_lookup::lookup_user_by_name)
+}
+
+/// upstream: uidlist.c:170-192 `group_to_gid(name, &gid, True)`.
+#[cfg(unix)]
+fn group_to_gid(name: &[u8]) -> Result<Option<u32>, CopyAsError> {
+    name_or_number(name, crate::id_lookup::lookup_group_by_name)
+}
+
+/// An empty name resolves to nothing, an all-digit name is parsed as an id,
+/// anything else goes to the name database; a lookup error counts as no
+/// entry, as upstream's NULL `getpwnam()` / `getgrnam()` does.
+#[cfg(unix)]
+fn name_or_number(
+    name: &[u8],
+    lookup: fn(&[u8]) -> crate::id_lookup::LookupResult<u32>,
+) -> Result<Option<u32>, CopyAsError> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.iter().all(u8::is_ascii_digit) {
+        return id_parse(name).map(Some);
+    }
+    Ok(lookup(name).ok().flatten())
+}
+
+#[cfg(unix)]
+/// upstream: uidlist.c:76-94 `id_parse()` - decimal digits accumulated in
+/// `id_t`, refusing a step whose wrapped result falls below the running value.
+fn id_parse(digits: &[u8]) -> Result<u32, CopyAsError> {
+    digits.iter().try_fold(0u32, |num, &digit| {
+        let next = num.wrapping_mul(10).wrapping_add(u32::from(digit - b'0'));
+        if next < num {
+            Err(CopyAsError::InvalidIdNumber(lossy(digits)))
+        } else {
+            Ok(next)
+        }
+    })
+}
+
+#[cfg(unix)]
+fn syscall(who: &'static str, call: &'static str, err: &io::Error) -> CopyAsError {
+    CopyAsError::Syscall {
+        who,
+        call,
+        errno: err.raw_os_error().unwrap_or(0),
     }
 }
 
-/// Privilege switch for non-Unix, non-Windows targets.
-///
-/// Returns `Unsupported` so callers surface a loud error instead of
-/// silently dropping `--copy-as`.
-#[cfg(not(any(unix, windows)))]
-pub fn become_copy_as_user(_ids: &CopyAsIds) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "--copy-as is not supported on this platform",
-    ))
-}
-
-#[cfg(not(unix))]
-fn resolve_user_by_name(name: &str) -> io::Result<u32> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!("user name resolution not supported on this platform: '{name}'"),
-    ))
-}
-
-#[cfg(not(unix))]
-fn resolve_group_by_name(name: &str) -> io::Result<u32> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!("group name resolution not supported on this platform: '{name}'"),
-    ))
+#[cfg(unix)]
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
-
-    #[test]
-    fn parse_user_only_numeric() {
-        let spec = OsString::from("1000");
-        let ids = parse_copy_as_spec(&spec).unwrap();
-        assert_eq!(ids.uid, 1000);
-        assert_eq!(ids.gid, None);
-    }
-
-    #[test]
-    fn parse_user_and_group_numeric() {
-        let spec = OsString::from("1000:1001");
-        let ids = parse_copy_as_spec(&spec).unwrap();
-        assert_eq!(ids.uid, 1000);
-        assert_eq!(ids.gid, Some(1001));
-    }
-
-    #[test]
-    fn parse_user_with_empty_group() {
-        let spec = OsString::from("1000:");
-        let ids = parse_copy_as_spec(&spec).unwrap();
-        assert_eq!(ids.uid, 1000);
-        assert_eq!(ids.gid, None);
-    }
-
-    #[test]
-    fn parse_empty_user_fails() {
-        let spec = OsString::from("");
-        assert!(parse_copy_as_spec(&spec).is_err());
-    }
-
-    #[test]
-    fn parse_colon_only_fails() {
-        let spec = OsString::from(":1000");
-        let err = parse_copy_as_spec(&spec).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    }
 
     #[cfg(unix)]
+    /// Upstream checks overflow with `tmp < num` on wrapped `id_t`
+    /// arithmetic; the largest id parses and the next value is refused.
     #[test]
-    fn parse_root_user_by_name() {
-        let spec = OsString::from("root");
-        let ids = parse_copy_as_spec(&spec).unwrap();
-        assert_eq!(ids.uid, 0);
-        assert_eq!(ids.gid, None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn parse_nonexistent_user_fails() {
-        let spec = OsString::from("nonexistent_user_xyz_99999");
-        assert!(parse_copy_as_spec(&spec).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn parse_nonexistent_group_fails() {
-        let spec = OsString::from("0:nonexistent_group_xyz_99999");
-        assert!(parse_copy_as_spec(&spec).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn become_copy_as_user_unknown_uid_fails_before_dropping() {
-        // `become_copy_as_user` performs a PERMANENT, irreversible privilege
-        // drop, so it cannot be exercised for real inside the shared test
-        // process without corrupting every later test. The one branch that is
-        // safe to unit-test is the passwd lookup, which runs BEFORE any
-        // privileged syscall: an unresolvable uid must fail with NotFound and
-        // leave the process identity untouched. The real drop is validated by
-        // an as-root integration run against upstream, not here.
-        let euid_before = platform::privilege::effective_uid();
-        let egid_before = platform::privilege::effective_gid();
-
-        // No single uid constant is portably unallocated: macOS maps `nobody`
-        // to `(uid_t)-2` == 0xFFFF_FFFE, Linux maps it to 65534. Scan down from
-        // the top of the range until we find a uid with no passwd entry, so the
-        // lookup inside become_copy_as_user misses BEFORE any privileged syscall.
-        let uid = {
-            let mut raw = 0xFFFF_FFFEu32;
-            while platform::user_db::passwd_entry(raw)
-                .ok()
-                .flatten()
-                .is_some()
-            {
-                raw -= 1;
+    fn id_parse_mirrors_upstream_overflow_check() {
+        assert_eq!(id_parse(b"0").unwrap(), 0);
+        assert_eq!(id_parse(b"0065534").unwrap(), 65534);
+        assert_eq!(id_parse(b"4294967295").unwrap(), u32::MAX);
+        for text in ["4294967296", "99999999999"] {
+            match id_parse(text.as_bytes()) {
+                Err(CopyAsError::InvalidIdNumber(shown)) => assert_eq!(shown, text),
+                other => panic!("{text}: {other:?}"),
             }
-            raw
-        };
-        let ids = CopyAsIds { uid, gid: None };
-        let err = become_copy_as_user(&ids).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::NotFound);
-
-        assert_eq!(platform::privilege::effective_uid(), euid_before);
-        assert_eq!(platform::privilege::effective_gid(), egid_before);
+        }
     }
 
+    /// The lines are upstream's verbatim; only the rsyserr line needs the
+    /// program name in front.
     #[test]
-    fn copy_as_ids_clone() {
-        let ids = CopyAsIds {
-            uid: 1000,
-            gid: Some(1001),
-        };
-        let cloned = ids;
-        assert_eq!(ids, cloned);
-    }
-
-    #[test]
-    fn copy_as_ids_debug() {
-        let ids = CopyAsIds {
-            uid: 1000,
-            gid: Some(1001),
-        };
-        let debug = format!("{ids:?}");
-        assert!(debug.contains("1000"));
-        assert!(debug.contains("1001"));
-    }
-
-    #[test]
-    fn resolve_user_numeric() {
-        assert_eq!(resolve_user("0").unwrap(), 0);
-        assert_eq!(resolve_user("65534").unwrap(), 65534);
-    }
-
-    #[test]
-    fn resolve_group_numeric() {
-        assert_eq!(resolve_group("0").unwrap(), 0);
-        assert_eq!(resolve_group("65534").unwrap(), 65534);
+    fn lines_match_upstream_text() {
+        // rsyserr() prints the platform strerror(0): glibc "Success",
+        // macOS "Undefined error: 0".
+        let getpwuid_line = format!("[Receiver] getpwuid failed: {} (0)", logging::strerror(0));
+        let cases = [
+            (
+                CopyAsError::InvalidUser("nosuchuser".into()),
+                "Invalid copy-as user: nosuchuser",
+                false,
+            ),
+            (
+                CopyAsError::InvalidGroup(String::new()),
+                "Invalid copy-as group: ",
+                false,
+            ),
+            (
+                CopyAsError::InvalidIdNumber("99999999999".into()),
+                "Invalid ID number: 99999999999",
+                false,
+            ),
+            (
+                CopyAsError::Syscall {
+                    who: "Receiver",
+                    call: "getpwuid",
+                    errno: 0,
+                },
+                getpwuid_line.as_str(),
+                true,
+            ),
+        ];
+        for (err, line, rsyserr) in cases {
+            assert_eq!(err.to_string(), line);
+            assert_eq!(err.is_rsyserr(), rsyserr, "{line}");
+        }
     }
 
     #[cfg(unix)]
-    #[test]
-    fn resolve_user_by_name_root() {
-        assert_eq!(resolve_user("root").unwrap(), 0);
+    fn refusal(spec: &str) -> CopyAsError {
+        let euid = platform::privilege::effective_uid();
+        let err = become_copy_as_user(OsStr::new(spec), "sender").unwrap_err();
+        assert_eq!(
+            platform::privilege::effective_uid(),
+            euid,
+            "{spec}: a refused spec must leave the identity alone"
+        );
+        err
     }
 
-    #[cfg(windows)]
+    /// Every spec upstream refuses before its first privileged call is
+    /// refused here too, with the same class, and the identity is untouched.
+    #[cfg(unix)]
     #[test]
-    fn windows_switch_returns_descriptive_error() {
-        // The probe inspects the calling process token. CI runners
-        // typically do not hold SeImpersonatePrivilege, so the error
-        // should be PermissionDenied. Elevated runners may instead
-        // hit the Unsupported branch. Accept either outcome and
-        // assert the error message names the missing capability.
-        let ids = CopyAsIds {
-            uid: 1000,
-            gid: Some(1000),
-        };
-        let err = become_copy_as_user(&ids).unwrap_err();
-        assert!(
-            matches!(
-                err.kind(),
-                io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported
-            ),
-            "unexpected error kind {:?}: {err}",
-            err.kind()
-        );
-        let msg = err.to_string();
-        assert!(
-            msg.contains("--copy-as"),
-            "error message should mention --copy-as: {msg}"
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_switch_without_group_returns_error() {
-        let ids = CopyAsIds { uid: 0, gid: None };
-        let err = become_copy_as_user(&ids).unwrap_err();
+    fn unresolvable_specs_are_refused_before_any_switch() {
+        assert!(matches!(refusal(""), CopyAsError::InvalidUser(n) if n.is_empty()));
+        assert!(matches!(refusal(":0"), CopyAsError::InvalidUser(n) if n.is_empty()));
         assert!(matches!(
-            err.kind(),
-            io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported
+            refusal("no_such_user_xyz_99999"),
+            CopyAsError::InvalidUser(n) if n == "no_such_user_xyz_99999"
+        ));
+        // `+5` is not all digits, so it is a name lookup, not the id 5.
+        assert!(matches!(refusal("+5"), CopyAsError::InvalidUser(n) if n == "+5"));
+        assert!(matches!(
+            refusal("99999999999"),
+            CopyAsError::InvalidIdNumber(n) if n == "99999999999"
+        ));
+        assert!(matches!(refusal("0:"), CopyAsError::InvalidGroup(n) if n.is_empty()));
+        assert!(matches!(
+            refusal("0:no_such_group_xyz_99999"),
+            CopyAsError::InvalidGroup(n) if n == "no_such_group_xyz_99999"
         ));
     }
 
-    #[cfg(not(unix))]
+    /// A numeric uid with no passwd entry and no group fails getpwuid with
+    /// errno 0, as upstream reports `getpwuid failed: <strerror(0)> (0)`.
+    #[cfg(unix)]
     #[test]
-    fn non_unix_resolve_user_by_name_returns_unsupported() {
-        let err = resolve_user_by_name("root").unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+    fn uid_without_passwd_entry_fails_getpwuid() {
+        // No uid is portably unallocated (macOS nobody is 0xFFFF_FFFE).
+        let mut uid = 0xFFFF_FFFEu32;
+        while platform::user_db::passwd_entry(uid)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            uid -= 1;
+        }
+        match refusal(&uid.to_string()) {
+            CopyAsError::Syscall { who, call, errno } => {
+                assert_eq!((who, call, errno), ("sender", "getpwuid", 0));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     #[test]
-    fn non_unix_resolve_group_by_name_returns_unsupported() {
-        let err = resolve_group_by_name("wheel").unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
-    }
-
-    #[cfg(not(unix))]
-    #[test]
-    fn non_unix_parse_named_user_fails() {
-        let spec = OsString::from("root");
-        let err = parse_copy_as_spec(&spec).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
-    }
-
-    #[cfg(not(unix))]
-    #[test]
-    fn non_unix_parse_named_group_fails() {
-        let spec = OsString::from("0:wheel");
-        let err = parse_copy_as_spec(&spec).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+    fn windows_refuses_with_a_message_naming_the_option() {
+        match become_copy_as_user(OsStr::new("1000"), "sender") {
+            Err(CopyAsError::Unsupported(err)) => {
+                assert!(err.to_string().contains("--copy-as"), "{err}");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }
