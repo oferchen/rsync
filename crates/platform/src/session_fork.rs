@@ -26,6 +26,9 @@
 
 use std::io;
 
+use rustix::io::Errno;
+use rustix::process::{Pid, WaitId, WaitIdOptions, WaitOptions, WaitStatus, waitid, waitpid};
+
 /// Which side of a [`fork_session`] split the caller is running on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForkSide {
@@ -210,7 +213,7 @@ pub fn kill_process_group(pgid: i32) -> io::Result<()> {
 /// child (`ECHILD`) is never signalled and answers `false`.
 #[cfg(target_vendor = "apple")]
 fn stop_own_leader(child_pid: i32) -> io::Result<bool> {
-    if !wait_child_exit(child_pid, libc::WNOHANG)? {
+    if !wait_child_exit(child_pid, WaitIdOptions::NOHANG)? {
         return Ok(false);
     }
     match nix::sys::signal::kill(
@@ -220,39 +223,43 @@ fn stop_own_leader(child_pid: i32) -> io::Result<bool> {
         Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
         Err(errno) => return Err(errno.into()),
     }
-    wait_child_exit(child_pid, 0)
+    wait_child_exit(child_pid, WaitIdOptions::empty())
 }
 
-/// `waitid(WEXITED | WNOWAIT | extra)` on `child_pid`, never consuming its
-/// status: `Ok(false)` when it is not a child of this process, `Ok(true)`
-/// otherwise. With `extra == 0` the call blocks until the child has ended.
+/// Whether `child_pid` is a child of this process, from
+/// `waitid(WEXITED | WNOWAIT | extra)`: `ECHILD` answers `false`. With an
+/// empty `extra` the call blocks until the child has ended; its status is
+/// never consumed.
 #[cfg(target_vendor = "apple")]
-#[allow(unsafe_code)]
-fn wait_child_exit(child_pid: i32, extra: libc::c_int) -> io::Result<bool> {
-    loop {
-        // SAFETY: `waitid` writes only through `info`, a live local zeroed to
-        // a valid `siginfo_t`. `WNOWAIT` leaves the child waitable for its
-        // reaper.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let waited = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                child_pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT | extra,
-            )
-        };
-        if waited == -1 {
-            let error = io::Error::last_os_error();
-            match error.raw_os_error() {
-                // As `await_child_end`: the kernel never ran the wait.
-                Some(libc::EINTR) => continue,
-                Some(libc::ECHILD) => return Ok(false),
-                _ => return Err(error),
-            }
-        }
-        return Ok(true);
+fn wait_child_exit(child_pid: i32, extra: WaitIdOptions) -> io::Result<bool> {
+    match observe_exit(child_pid, extra) {
+        Ok(()) => Ok(true),
+        Err(error) if error.raw_os_error() == Some(Errno::CHILD.raw_os_error()) => Ok(false),
+        Err(error) => Err(error),
     }
+}
+
+/// `waitid(P_PID, child_pid, WEXITED | WNOWAIT | extra)`, which reports the
+/// child's end without consuming its status.
+fn observe_exit(child_pid: i32, extra: WaitIdOptions) -> io::Result<()> {
+    let pid = child(child_pid)?;
+    loop {
+        match waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | extra,
+        ) {
+            // Not a retry policy: `EINTR` means the kernel never ran the wait,
+            // so nothing is being re-attempted and nothing is backed off.
+            Err(Errno::INTR) => continue,
+            result => return result.map(drop).map_err(io::Error::from),
+        }
+    }
+}
+
+/// A forked child's pid. Zero and negative values name a process group or
+/// "any child" to the wait calls, never one child, so they are refused.
+fn child(child_pid: i32) -> io::Result<Pid> {
+    Pid::from_raw(child_pid.max(0)).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
 }
 
 /// How a forked child ended.
@@ -269,14 +276,13 @@ pub enum ChildEnd {
 }
 
 impl ChildEnd {
-    /// Classifies a raw `wait`-family status word.
-    fn from_status(status: libc::c_int) -> Self {
-        if libc::WIFSIGNALED(status) {
-            Self::Signalled(libc::WTERMSIG(status))
-        } else {
-            // WIFEXITED is the only other outcome `waitpid` reports without
+    /// Classifies a `waitpid` status.
+    fn from_status(status: WaitStatus) -> Self {
+        match status.terminating_signal() {
+            Some(signal) => Self::Signalled(signal),
+            // An exit is the only other outcome `waitpid` reports without
             // WUNTRACED/WCONTINUED, neither of which is requested here.
-            Self::Exited(libc::WEXITSTATUS(status))
+            None => Self::Exited(status.exit_status().unwrap_or_default()),
         }
     }
 }
@@ -305,18 +311,11 @@ impl ChildEnd {
 /// (a NULL status pointer) and upstream's helper children are waited for in
 /// contexts that tolerate it. oc reports session outcomes, so it needs the
 /// status, and therefore needs the narrower call.
-#[allow(unsafe_code)]
 pub fn try_reap(child_pid: i32) -> io::Result<Option<ChildEnd>> {
-    let mut status: libc::c_int = 0;
-    // SAFETY: `waitpid` writes only through `status`, a live local. The pid is
-    // a specific child, so this cannot consume another child's status, and
-    // `WNOHANG` makes it return 0 instead of blocking while that child runs.
-    let waited = unsafe { libc::waitpid(child_pid, &mut status, libc::WNOHANG) };
-    match waited {
-        0 => Ok(None),
-        -1 => Err(io::Error::last_os_error()),
-        _ => Ok(Some(ChildEnd::from_status(status))),
-    }
+    // The pid names one specific child, so this cannot consume another
+    // child's status, and `NOHANG` returns `None` while that child runs.
+    let waited = waitpid(Some(child(child_pid)?), WaitOptions::NOHANG)?;
+    Ok(waited.map(|(_, status)| ChildEnd::from_status(status)))
 }
 
 /// Blocks until one specific child has ended, leaving its status collectable.
@@ -334,55 +333,27 @@ pub fn try_reap(child_pid: i32) -> io::Result<Option<ChildEnd>> {
 /// of `exit_notify()` on Linux - so the reader can observe EOF during a window
 /// in which [`try_reap`] still correctly reports the child as running. Any
 /// caller that treats EOF as "reapable" is racing that window.
-#[allow(unsafe_code)]
 pub fn await_child_end(child_pid: i32) -> io::Result<()> {
-    loop {
-        // SAFETY: `waitid` writes only through `info`, a live local zeroed to
-        // a valid `siginfo_t`. `WNOWAIT` leaves the child waitable, so this
-        // cannot consume the status `try_reap` is expected to collect.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let waited = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                child_pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        if waited == -1 {
-            let error = io::Error::last_os_error();
-            // Not a retry policy: `EINTR` means the kernel never ran the wait,
-            // so nothing is being re-attempted and nothing is backed off.
-            if error.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(error);
-        }
-        return Ok(());
-    }
+    observe_exit(child_pid, WaitIdOptions::empty())
 }
 
 /// Blocks until one specific child ends, and reports how.
 ///
 /// The shutdown counterpart to [`try_reap`]: a draining daemon must not leave
 /// a session half-served, so it waits rather than polling.
-#[allow(unsafe_code)]
 pub fn wait_for_child(child_pid: i32) -> io::Result<ChildEnd> {
+    let pid = child(child_pid)?;
     loop {
-        let mut status: libc::c_int = 0;
-        // SAFETY: as `try_reap`, minus `WNOHANG` so the call blocks.
-        let waited = unsafe { libc::waitpid(child_pid, &mut status, 0) };
-        if waited == -1 {
-            let error = io::Error::last_os_error();
+        match waitpid(Some(pid), WaitOptions::empty()) {
+            Ok(Some((_, status))) => return Ok(ChildEnd::from_status(status)),
+            // Only `NOHANG` answers `None`; a blocking wait reports a status.
+            Ok(None) => continue,
             // Resuming a syscall the kernel never completed is not a retry
             // policy - no work was done and nothing is being backed off. A
             // daemon with signal handlers installed sees EINTR here routinely.
-            if error.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(error);
+            Err(Errno::INTR) => continue,
+            Err(errno) => return Err(errno.into()),
         }
-        return Ok(ChildEnd::from_status(status));
     }
 }
 
@@ -628,10 +599,8 @@ mod tests {
         }
     }
 
-    #[allow(unsafe_code)]
     fn kill_child(child_pid: i32, signal: libc::c_int) {
-        // SAFETY: signals a pid this process just forked and has not reaped.
-        let sent = unsafe { libc::kill(child_pid, signal) };
-        assert_ne!(sent, -1, "kill failed: {}", io::Error::last_os_error());
+        let signal = nix::sys::signal::Signal::try_from(signal).expect("known signal");
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(child_pid), signal).expect("kill failed");
     }
 }
