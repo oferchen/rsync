@@ -476,9 +476,10 @@ impl LocalCopyOptions {
     /// Upstream's `am_root` tri-state for this half of the copy: `--fake-super`
     /// is -1, `--super`/`--no-super` force it, otherwise the euid decides.
     ///
-    /// upstream: options.c:671-673, main.c:1877.
+    /// upstream: options.c:671-673, main.c:1877, main.c:315 (`--copy-as`).
     pub(crate) fn am_root_level(&self) -> protocol::AmRoot {
-        protocol::AmRoot::resolve(self.super_mode, self.fake_super, ::metadata::am_root())
+        let (super_mode, fake_super) = self.am_root_options();
+        protocol::AmRoot::resolve(super_mode, fake_super, ::metadata::am_root())
     }
 
     /// Reports whether a FIFO or socket may actually be created.
