@@ -2720,4 +2720,63 @@ mod nested_plan_tests {
             chmod(&dst.join("d"), 0o700);
         }
     }
+
+    /// Lists `dst/d`'s child `s` as an owned directory without u+w, then swaps
+    /// it for a symlink to `outside` (0555) before the grant runs, and returns
+    /// `(dst/d, outside)`.
+    #[cfg(unix)]
+    fn swapped_child_fixture(tmp: &Path) -> (PathBuf, PathBuf) {
+        let dir = tmp.join("dst/d");
+        let outside = tmp.join("outside");
+        fs::create_dir_all(dir.join("s")).expect("mkdir");
+        fs::create_dir_all(&outside).expect("mkdir outside");
+        chmod(&outside, 0o555);
+        fs::remove_dir(dir.join("s")).expect("rmdir");
+        std::os::unix::fs::symlink(&outside, dir.join("s")).expect("symlink");
+        (dir, outside)
+    }
+
+    // CVE-2026-29518: a symlink swapped in after the listing must not carry the
+    // u+w grant out of the destination. upstream: delete.c:61-69 del_chmod ->
+    // do_chmod_atfd, which never follows the leaf (syscall.c:3973-3977).
+    #[cfg(unix)]
+    #[test]
+    fn the_grant_through_a_held_directory_never_follows_a_swapped_symlink() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dir, outside) = swapped_child_fixture(tmp.path());
+        let context = CopyContext::new(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().delete(true),
+            None,
+            dir.clone(),
+        );
+        let held = HeldDir::open(&dir);
+
+        grant_owner_write_before_delete(&context, &held, &dir.join("s"), true);
+
+        assert_eq!(mode_of(&outside), 0o555, "grant followed the symlink");
+        chmod(&outside, 0o755);
+    }
+
+    // With nothing held, 3.5.2 grants through do_chmod_at, which confines the
+    // parents but follows a leaf symlink (syscall.c:1969-1974). oc fails closed
+    // on the leaf as do_chmod_atfd does; no wire or output effect outside the
+    // race.
+    #[cfg(unix)]
+    #[test]
+    fn the_grant_by_confined_path_never_follows_a_swapped_symlink() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dir, outside) = swapped_child_fixture(tmp.path());
+        let context = CopyContext::new(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().delete(true),
+            None,
+            dir.clone(),
+        );
+
+        grant_owner_write_before_delete(&context, &HeldDir::default(), &dir.join("s"), true);
+
+        assert_eq!(mode_of(&outside), 0o555, "grant followed the symlink");
+        chmod(&outside, 0o755);
+    }
 }
