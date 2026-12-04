@@ -672,9 +672,17 @@ struct ListedChild {
     lacks_owner_write: bool,
 }
 
+/// Directory entries stat'ed per parallel batch: enough to keep every rayon
+/// worker busy, small enough that the transient `DirEntry` buffer stays flat
+/// however large the directory is.
+const STAT_BATCH: usize = 4096;
+
 /// Lists `dir`'s children with an `lstat` of each, made through the open
-/// directory, handing each to `each`. Returns `false` when a child could not
-/// be stat'ed, so `dir` cannot be emptied.
+/// directory, handing each to `each` in readdir order. Returns `false` when a
+/// child could not be stat'ed, so `dir` cannot be emptied.
+///
+/// The stats are independent reads, so each batch runs them on rayon; reports
+/// and callbacks stay sequential and in order.
 ///
 /// upstream: get_dirlist() -> send_directory() -> make_file() lstats every
 /// name; flist.c:1696-1699 drops one whose `readlink_stat` fails after
@@ -682,36 +690,52 @@ struct ListedChild {
 fn stat_children(
     context: &mut CopyContext,
     dir: &Path,
-    read_dir: fs::ReadDir,
+    mut read_dir: fs::ReadDir,
     mut each: impl FnMut(&mut CopyContext, ListedChild),
 ) -> Result<bool, LocalCopyError> {
     let mut complete = true;
-    for entry in read_dir {
-        context.enforce_timeout()?;
-        let entry = entry
+    loop {
+        let batch = read_dir
+            .by_ref()
+            .take(STAT_BATCH)
+            .collect::<io::Result<Vec<fs::DirEntry>>>()
             .map_err(|error| LocalCopyError::io("read extraneous directory entry", dir, error))?;
-        match entry.metadata() {
-            Ok(metadata) => each(
-                context,
-                ListedChild {
-                    name: entry.file_name(),
-                    file_type: metadata.file_type(),
-                    lacks_owner_write: lacks_owner_write(&metadata),
-                },
-            ),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                report_generator_failure(
+        if batch.is_empty() {
+            return Ok(complete);
+        }
+        let stats: Vec<(OsString, io::Result<(fs::FileType, bool)>)> = batch
+            .into_par_iter()
+            .map(|entry| {
+                let stat = entry
+                    .metadata()
+                    .map(|metadata| (metadata.file_type(), lacks_owner_write(&metadata)));
+                (entry.file_name(), stat)
+            })
+            .collect();
+        for (name, stat) in stats {
+            context.enforce_timeout()?;
+            match stat {
+                Ok((file_type, lacks_owner_write)) => each(
                     context,
-                    &format!("readlink_stat({}) failed", full_fname(&entry.path())),
-                    &error,
-                );
-                context.record_delete_listing_error();
-                complete = false;
+                    ListedChild {
+                        name,
+                        file_type,
+                        lacks_owner_write,
+                    },
+                ),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    report_generator_failure(
+                        context,
+                        &format!("readlink_stat({}) failed", full_fname(&dir.join(&name))),
+                        &error,
+                    );
+                    context.record_delete_listing_error();
+                    complete = false;
+                }
             }
         }
     }
-    Ok(complete)
 }
 
 /// An entry the capped walk removes, typed by the `lstat` that listed it.
