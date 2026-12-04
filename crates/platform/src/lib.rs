@@ -43,7 +43,7 @@ pub mod local_time;
 /// Process `LC_CTYPE` locale adoption and codeset discovery (mirrors
 /// upstream's `setlocale(LC_CTYPE, "")` and `nl_langinfo(CODESET)`).
 pub mod locale;
-/// Process-wide memory policy applied at startup (transparent huge pages).
+/// Process-wide memory policy applied at startup (jemalloc tuning, transparent huge pages).
 pub mod memory;
 /// Windows account name to RID resolution and the `AI_NUMERICHOST` hint.
 pub mod name_resolution;

@@ -229,10 +229,10 @@ mimalloc on Windows (which lacks comparable jemalloc support). Measured
 8-50% throughput improvement over the system allocator on small-file
 workloads (where allocator contention is the bottleneck). On Unix,
 jemalloc is configured at allocator init via a compile-time
-`malloc_conf` static (`dirty_decay_ms:0,muzzy_decay_ms:0`) so freed
-pages are returned to the OS promptly, bounding resident memory at
-scale (~45 MB -> ~30 MB on a 100k-file local copy) without a process
-re-exec. The allocator is selected at the binary boundary so embedders
+`malloc_conf` static in `platform::memory`
+(`dirty_decay_ms:250,muzzy_decay_ms:250`) so freed pages are returned to
+the OS promptly, bounding resident memory at scale (~45 MB -> ~31 MB on a
+100k-file local copy) without a process re-exec. The allocator is selected at the binary boundary so embedders
 can swap it out.
 
 ### `jwalk`, `rustc-hash`, `dashmap`

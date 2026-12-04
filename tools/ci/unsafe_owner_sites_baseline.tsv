@@ -12,5 +12,4 @@
 # instead), and when a scope falls BELOW its row (lower the row, or remove it
 # at zero, in the change that removed the site).  Run
 # `python3 tools/ci/unsafe_owner_sites.py report` for the individual sites.
-bin	1	1	#[unsafe(no_mangle)] jemalloc malloc_conf static in src/bin/oc-rsync.rs; the allocator reads it by symbol name
 checksums	63	24	SIMD intrinsics (AVX2, SSE2, NEON) with scalar fallbacks and parity tests; where they live is an open owner decision
