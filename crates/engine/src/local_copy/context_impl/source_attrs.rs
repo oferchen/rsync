@@ -89,11 +89,11 @@ impl CopyContext<'_> {
                 role: ::metadata::XattrRole::Sender,
                 follow_symlinks: false,
                 // upstream: xattrs.c:249 - the sender reads every namespace but
-                // system.*, whoever it runs as.
-                am_root: false,
+                // system.*, whoever it runs as; `am_root < 0` strips the
+                // `user.rsync.` disguise (xattrs.c:537-545).
+                am_root: self.options.sender_half().am_root_level(),
                 // The local-copy options carry `-X` as a bool. upstream: xattrs.c:274.
                 preserve_xattrs: 1,
-                fake_super: self.options.sender_half().fake_super_enabled(),
                 filter: sender_filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
                 checksum_seed: 0,
             },

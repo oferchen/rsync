@@ -24,6 +24,7 @@ use crate::dest_pin::{DestPin, pin_destination};
 use crate::error::{LIST_XATTR_CONTEXT, MetadataError, NamedXattrError, READ_XATTR_CONTEXT};
 use crate::xattr_send::XattrSendOptions;
 use crate::xattr_send::XattrSyncFilters;
+use protocol::AmRoot;
 use protocol::xattr::XattrList;
 use std::collections::HashSet;
 use std::io;
@@ -34,32 +35,24 @@ use crate::xattr_unix as backend;
 #[cfg(windows)]
 use crate::xattr_windows as backend;
 
-/// Returns upstream's `user_only` value for the receiver/local xattr paths.
+/// Returns upstream's `user_only` for the receiver's destination writes.
 ///
-/// upstream: xattrs.c:249 `int user_only = am_sender ? 0 : !am_root;` and
-/// xattrs.c:1002 `int user_only = am_root <= 0;` - the sender never restricts
-/// to the user namespace (see
-/// [`XattrRole::user_only`](crate::xattr_send::XattrRole::user_only)); every
-/// receiver-side or local-copy path restricts a non-root process to the
-/// `user.*` namespace, matching upstream's non-root receiver behaviour
-/// (`xattrs.c:876` allows a non-root process to store only the user namespace).
+/// upstream: xattrs.c:1002 `int user_only = am_root <= 0;` - `rsync_xal_set()`
+/// lists and prunes only the `user.*` namespace unless `am_root > 0`. The
+/// sender and the generator's read use `xattrs.c:249` instead (see
+/// [`XattrRole::user_only`](crate::xattr_send::XattrRole::user_only)).
+fn receiver_user_only(am_root: AmRoot) -> bool {
+    cfg!(target_os = "linux") && !am_root.is_privileged()
+}
+
+/// Upstream's default `am_root` for a path that has no option context: the
+/// euid, with no `--super`, `--no-super` or `--fake-super`.
 ///
-/// The privilege test goes through [`crate::am_root`], which reads the cached
-/// **libc** `geteuid` (`identity::is_root`), never a `rustix` raw syscall.
-/// Upstream's `am_root` comes from `MY_UID()` (`rsync.h:1473` = libc
-/// `geteuid()`, sampled at `main.c:1871`), so `fakeroot`'s LD_PRELOAD
-/// interposition is visible to it. A raw syscall reports the real
-/// unprivileged uid under `fakeroot` and would confine the receiver to
-/// `user.*` in exactly the runs where upstream keeps `security.*`/`trusted.*`.
-fn receiver_user_only() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        !crate::am_root()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
+/// upstream: `main.c:1877` `am_root = our_uid == ROOT_UID`, where `our_uid`
+/// is libc `geteuid()` (`rsync.h:1473`), so `fakeroot`'s LD_PRELOAD is
+/// visible to it; [`crate::am_root`] reads the same libc value.
+fn euid_am_root() -> AmRoot {
+    AmRoot::resolve(None, false, crate::am_root())
 }
 
 /// Checks whether an xattr name is permitted for the given `user_only` mode.
@@ -176,10 +169,10 @@ const fn namespace_screen(filter_governs: bool, user_only: bool) -> NamespaceScr
     }
 }
 
-/// Shorthand for the receiver/local-copy namespace screen.
-fn receiver_screen() -> NamespaceScreen {
+/// The receiver's namespace screen for `am_root` (`xattrs.c:1002`).
+const fn receiver_screen(am_root: AmRoot) -> NamespaceScreen {
     NamespaceScreen::Apply {
-        user_only: receiver_user_only(),
+        user_only: cfg!(target_os = "linux") && !am_root.is_privileged(),
     }
 }
 
@@ -239,7 +232,9 @@ pub fn read_xattrs_for_wire(
     path: &Path,
     opts: &XattrSendOptions<'_>,
 ) -> Result<XattrList, MetadataError> {
-    use protocol::xattr::{XattrEntry, is_fake_super_store_attr, is_rsync_internal, local_to_wire};
+    use protocol::xattr::{
+        XattrEntry, is_fake_super_store_attr, is_rsync_internal, local_to_wire, strip_send_disguise,
+    };
 
     // upstream: xattrs.c:249 - `user_only = am_sender ? 0 : !am_root`. The
     // sender skips only the system.* namespace and still transmits user.*,
@@ -273,15 +268,23 @@ pub fn read_xattrs_for_wire(
         // they describe this side's store rather than the file's metadata.
         if is_rsync_internal(&name_str)
             && ((opts.role.is_sender() && opts.preserve_xattrs < 2)
-                || (opts.fake_super && is_fake_super_store_attr(&name_str)))
+                || (opts.am_root.is_fake() && is_fake_super_store_attr(&name_str)))
         {
             continue;
         }
 
+        // upstream: xattrs.c:537-545 - a fake-super sender strips the disguise
+        // from the names it transmits; the generator keeps its own names.
+        let local = if opts.role.is_sender() {
+            strip_send_disguise(name, opts.am_root)
+        } else {
+            name
+        };
         // upstream: xattrs.c:538-557 - translate local name to wire format.
-        // `system.*` survives for a root sender, and also whenever a filter is
-        // present, since upstream then skips the namespace test entirely.
-        let wire_name = match local_to_wire(name, opts.am_root || opts.filter.is_some()) {
+        // The namespace test already ran in the listing screen above
+        // (xattrs.c:262-270): `system.*` is gone for every role unless a
+        // filter governs, so no second gate applies here.
+        let wire_name = match local_to_wire(local, true) {
             Some(n) => n,
             None => continue, // Filtered out (namespace not exposable)
         };
@@ -367,16 +370,16 @@ fn strip_source_xattrs_where(
     strip: impl Fn(&[u8]) -> bool,
 ) -> Result<bool, MetadataError> {
     let source_names: HashSet<Vec<u8>> =
-        list_attributes(source, follow_symlinks, receiver_screen())?
+        list_attributes(source, follow_symlinks, receiver_screen(euid_am_root()))?
             .into_iter()
             .filter(|name| strip(name))
             .collect();
     if source_names.is_empty() {
         return Ok(false);
     }
-    let dest = DestinationXattrs::open(destination, follow_symlinks, confine_root);
+    let dest = DestinationXattrs::open(destination, follow_symlinks, confine_root, euid_am_root());
     let mut removed = false;
-    for name in dest.list(receiver_screen())? {
+    for name in dest.list(receiver_screen(euid_am_root()))? {
         if source_names.contains(&name) {
             dest.remove(&name)?;
             removed = true;
@@ -396,7 +399,7 @@ fn strip_source_xattrs_where(
 /// upstream: generator.c:498 xattrs_differ() via generator.c:511 unchanged_attrs()
 pub fn xattrs_match(a: &Path, b: &Path, follow_symlinks: bool) -> Result<bool, MetadataError> {
     let mut a_map: std::collections::BTreeMap<Vec<u8>, Vec<u8>> = std::collections::BTreeMap::new();
-    for name in list_attributes(a, follow_symlinks, receiver_screen())? {
+    for name in list_attributes(a, follow_symlinks, receiver_screen(euid_am_root()))? {
         if protocol::xattr::is_rsync_internal(&String::from_utf8_lossy(&name)) {
             continue;
         }
@@ -406,7 +409,7 @@ pub fn xattrs_match(a: &Path, b: &Path, follow_symlinks: bool) -> Result<bool, M
     }
 
     let mut b_count = 0usize;
-    for name in list_attributes(b, follow_symlinks, receiver_screen())? {
+    for name in list_attributes(b, follow_symlinks, receiver_screen(euid_am_root()))? {
         if protocol::xattr::is_rsync_internal(&String::from_utf8_lossy(&name)) {
             continue;
         }
@@ -441,14 +444,15 @@ pub fn sync_xattrs(
     // Screening first and filtering second dropped `--filter='+x trusted.foo'`
     // for a non-root receiver on Linux: the name never survived to reach the
     // rule that was meant to admit it.
-    let screen = namespace_screen(filters.governs_selection(), receiver_user_only());
+    let am_root = euid_am_root();
+    let screen = namespace_screen(filters.governs_selection(), receiver_user_only(am_root));
     let XattrSyncFilters {
         source: source_filter,
         destination: destination_filter,
     } = filters;
     let source_attrs = list_attributes(source, follow_symlinks, screen)?;
     let mut retained: HashSet<Vec<u8>> = HashSet::with_capacity(source_attrs.len());
-    let dest = DestinationXattrs::open(destination, follow_symlinks, confine_root);
+    let dest = DestinationXattrs::open(destination, follow_symlinks, confine_root, am_root);
 
     for name in &source_attrs {
         let name_str = String::from_utf8_lossy(name);
@@ -487,9 +491,10 @@ pub fn sync_xattrs(
 ///
 /// `list` is the source's [`read_xattrs_for_wire`] result, already shaped by
 /// the sender's `x`-filter side. Its names return to the local form through
-/// [`protocol::xattr::local_from_own_wire`], the inverse of the mapping that
-/// built them, and the destination is then written and pruned exactly as
-/// [`sync_xattrs`] does.
+/// [`protocol::xattr::local_from_own_wire`], which keeps, disguises or drops a
+/// non-user name by the sign of `am_root` as upstream's receiver does, and
+/// the destination is then written and pruned exactly as [`sync_xattrs`]
+/// does.
 ///
 /// upstream: xattrs.c:rsync_xal_get() on the sender, receive_xattr() and
 /// rsync_xal_set() on the receiver.
@@ -499,13 +504,16 @@ pub fn sync_xattrs_from_list(
     follow_symlinks: bool,
     filters: XattrSyncFilters<'_>,
     confine_root: Option<&Path>,
+    am_root: AmRoot,
 ) -> Result<(), MetadataError> {
-    let screen = namespace_screen(filters.governs_selection(), receiver_user_only());
+    let screen = namespace_screen(filters.governs_selection(), receiver_user_only(am_root));
     let mut retained: HashSet<Vec<u8>> = HashSet::with_capacity(list.len());
-    let dest = DestinationXattrs::open(destination, follow_symlinks, confine_root);
+    let dest = DestinationXattrs::open(destination, follow_symlinks, confine_root, am_root);
 
     for entry in list.iter() {
-        let name = protocol::xattr::local_from_own_wire(entry.name());
+        let Some(name) = protocol::xattr::local_from_own_wire(entry.name(), am_root) else {
+            continue;
+        };
         if !screen.admits(&name) {
             continue;
         }
@@ -567,8 +575,10 @@ fn prune_unretained(
 ///   abbreviated entry references. `None` disables resolution, leaving any
 ///   abbreviated entry's existing destination value in place (its name is still
 ///   protected from the removal sweep, matching upstream's `still_abbrev`).
-/// * `fake_super` - `--fake-super` is active, so the destination's own
-///   `rsync.%stat` is never removed as extraneous.
+/// * `am_root` - upstream's `am_root`: which namespaces are written and
+///   pruned (`xattrs.c:1002`), whether the owner-write grant applies
+///   (`xattrs.c:1151`), and under `--fake-super` that the destination's own
+///   `rsync.%stat` is never removed as extraneous (`xattrs.c:1087`).
 /// * `filter` - Optional `x`-modifier filter predicate. When present, a name for
 ///   which it returns `false` is neither applied to the destination nor removed
 ///   from it, mirroring upstream's `saw_xattr_filter` screening.
@@ -592,8 +602,9 @@ pub fn apply_xattrs_from_list(
     basis: Option<&Path>,
     filter: Option<&dyn Fn(&str) -> bool>,
     confine_root: Option<&Path>,
-    fake_super: bool,
+    am_root: AmRoot,
 ) -> Result<(), MetadataError> {
+    let user_only = receiver_user_only(am_root);
     let mut applied_names: HashSet<Vec<u8>> = HashSet::with_capacity(xattr_list.len());
 
     // Route the reserved Windows SDDL xattr to the DACL apply path on
@@ -614,11 +625,11 @@ pub fn apply_xattrs_from_list(
     // xattr set/remove syscalls do not fail with EACCES/EPERM. The batch holds
     // that permission across both the write loop and the stale-attr removal
     // loop below, and restores the original mode on every exit path.
-    let dest = DestinationXattrs::open(destination, follow_symlinks, confine_root);
+    let dest = DestinationXattrs::open(destination, follow_symlinks, confine_root, am_root);
 
     for entry in xattr_list.iter() {
         let name_str = entry.name_str();
-        if !is_xattr_permitted(&name_str, receiver_user_only()) {
+        if !is_xattr_permitted(&name_str, user_only) {
             continue;
         }
 
@@ -674,7 +685,7 @@ pub fn apply_xattrs_from_list(
     }
 
     // Remove destination xattrs not in the source list
-    let dest_attrs = dest.list(receiver_screen())?;
+    let dest_attrs = dest.list(receiver_screen(am_root))?;
     for name in &dest_attrs {
         if !applied_names.contains(name) {
             let name_str = String::from_utf8_lossy(name);
@@ -683,9 +694,9 @@ pub fn apply_xattrs_from_list(
             // filter rule, leaving the pre-existing value in place.
             // upstream: xattrs.c:1087-1088 - a fake-super receiver keeps the
             // %stat that set_stat_xattr() wrote; it is not -X data.
-            if is_xattr_permitted(&name_str, receiver_user_only())
+            if is_xattr_permitted(&name_str, user_only)
                 && filter.is_none_or(|predicate| predicate(&name_str))
-                && !(fake_super && name_str == crate::fake_super::FAKE_SUPER_XATTR)
+                && !(am_root.is_fake() && name_str == crate::fake_super::FAKE_SUPER_XATTR)
             {
                 dest.remove(name)?;
             }
@@ -724,11 +735,18 @@ impl<'a> DestinationXattrs<'a> {
     /// `confine_root`, when supplied, is the destination tree the leaf must
     /// stay beneath; `path` is then resolved through the confined walk and
     /// pinned. `None` keeps upstream's path-based arm for a receiver that is
-    /// not hardened.
-    fn open(path: &'a Path, follow_symlinks: bool, confine_root: Option<&Path>) -> Self {
+    /// not hardened. `am_root` decides whether the grant applies at all.
+    fn open(
+        path: &'a Path,
+        follow_symlinks: bool,
+        confine_root: Option<&Path>,
+        am_root: AmRoot,
+    ) -> Self {
         let sink = pin_destination(path, confine_root);
         #[cfg(unix)]
-        let write_permission = TempWritePermission::grant(path, &sink);
+        let write_permission = TempWritePermission::grant(path, &sink, am_root);
+        #[cfg(not(unix))]
+        let _ = am_root;
         Self {
             path,
             follow_symlinks,
@@ -826,7 +844,8 @@ impl TempWritePermission {
     const CHMOD_BITS: u32 = 0o7777;
 
     /// Adds `S_IWUSR` when required, returning a guard only if the mode was
-    /// actually changed. Returns `None` (a no-op) when running as root, when the
+    /// actually changed. Returns `None` (a no-op) when `am_root` is non-zero
+    /// (upstream's `if (!am_root ...)`, `xattrs.c:1151`), when the
     /// target is a symlink (no meaningful owner-write bit; upstream guards with
     /// `!S_ISLNK`), when the file is already owner-writable, or when the
     /// permission change cannot be applied - matching upstream, which then just
@@ -835,10 +854,10 @@ impl TempWritePermission {
     /// A pinned destination is read and changed through its descriptor
     /// (`fstat`/`fchmod`), so the grant lands on the inode the writes will
     /// hit; a refused one gets no grant, since nothing will be written.
-    fn grant(path: &Path, sink: &DestPin) -> Option<Self> {
+    fn grant(path: &Path, sink: &DestPin, am_root: AmRoot) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
 
-        if crate::am_root() {
+        if am_root.is_set() {
             return None;
         }
         let meta = match sink {
@@ -968,7 +987,8 @@ mod tests {
             return;
         }
 
-        let attrs = list_attributes(&file, false, receiver_screen()).expect("list attrs");
+        let attrs =
+            list_attributes(&file, false, receiver_screen(euid_am_root())).expect("list attrs");
         // May have system attributes, but should not error
         assert!(
             attrs
@@ -1047,7 +1067,8 @@ mod tests {
             "nothing left to remove must report false"
         );
 
-        let dest_attrs = list_attributes(&dest, false, receiver_screen()).expect("list dest");
+        let dest_attrs =
+            list_attributes(&dest, false, receiver_screen(euid_am_root())).expect("list dest");
         assert!(
             !dest_attrs.contains(&shared),
             "source-originated attribute must be stripped from the destination"
@@ -1057,7 +1078,8 @@ mod tests {
             "filesystem-applied (dest-only) attribute must be preserved"
         );
         // The source is read-only input to the strip and must be untouched.
-        let source_attrs = list_attributes(&source, false, receiver_screen()).expect("list source");
+        let source_attrs =
+            list_attributes(&source, false, receiver_screen(euid_am_root())).expect("list source");
         assert!(source_attrs.contains(&shared), "source must be untouched");
     }
 
@@ -1105,7 +1127,8 @@ mod tests {
 
         strip_source_xattrs(&source, &dest, false, None).expect("strip with empty source");
 
-        let dest_attrs = list_attributes(&dest, false, receiver_screen()).expect("list dest");
+        let dest_attrs =
+            list_attributes(&dest, false, receiver_screen(euid_am_root())).expect("list dest");
         assert!(
             dest_attrs.contains(&dest_only),
             "with no source attributes the destination is left untouched"
@@ -1144,7 +1167,8 @@ mod tests {
             "nothing left to remove must report false"
         );
 
-        let dest_attrs = list_attributes(&dest, false, receiver_screen()).expect("list dest");
+        let dest_attrs =
+            list_attributes(&dest, false, receiver_screen(euid_am_root())).expect("list dest");
         assert!(
             !dest_attrs.contains(&internal),
             "the source-originated rsync channel must be stripped"
@@ -1461,7 +1485,7 @@ mod tests {
             &file,
             &XattrSendOptions {
                 preserve_xattrs: 2,
-                fake_super: true,
+                am_root: AmRoot::FakeSuper,
                 ..XattrSendOptions::new(XattrRole::Sender)
             },
         )
@@ -1553,7 +1577,7 @@ mod tests {
             "system.posix_acl_access",
         ];
 
-        let permitted = |role: XattrRole, am_root: bool| {
+        let permitted = |role: XattrRole, am_root: AmRoot| {
             cases
                 .into_iter()
                 .filter(|name| is_xattr_permitted(name, role.user_only(am_root)))
@@ -1561,17 +1585,17 @@ mod tests {
         };
 
         assert_eq!(
-            permitted(XattrRole::Generator, false),
+            permitted(XattrRole::Generator, AmRoot::Unprivileged),
             vec!["user.mine"],
             "a non-root generator diffs the user namespace alone",
         );
         assert_eq!(
-            permitted(XattrRole::Generator, true),
+            permitted(XattrRole::Generator, AmRoot::Privileged),
             vec!["user.mine", "security.selinux", "trusted.overlay.opaque"],
             "a root generator regains everything but system.*",
         );
         assert_eq!(
-            permitted(XattrRole::Sender, false),
+            permitted(XattrRole::Sender, AmRoot::Unprivileged),
             vec!["user.mine", "security.selinux", "trusted.overlay.opaque"],
             "am_sender pins user_only to 0, so an unprivileged sender is unchanged",
         );
@@ -1818,6 +1842,22 @@ mod tests {
     /// !am_root` is always 0 on the sender. The decision is exercised directly
     /// with representative names so it runs deterministically as an ordinary
     /// user - setting real `security.*` xattrs would require privilege.
+    /// upstream: xattrs.c:1002 `int user_only = am_root <= 0;` - a
+    /// `--fake-super` receiver (am_root -1) stores and prunes only `user.*`,
+    /// like a plain user; only a privileged receiver (am_root > 0) touches the
+    /// other namespaces. Testing `am_root != 0` instead would let a fake-super
+    /// receiver prune `trusted.*` / `security.*` names it can never write.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn receiver_user_only_follows_upstream_am_root_sign() {
+        assert!(receiver_user_only(AmRoot::Unprivileged));
+        assert!(
+            receiver_user_only(AmRoot::FakeSuper),
+            "a --fake-super receiver is limited to user.* like a plain user"
+        );
+        assert!(!receiver_user_only(AmRoot::Privileged));
+    }
+
     #[test]
     #[cfg(target_os = "linux")]
     fn is_xattr_permitted_sender_skips_only_system_namespace() {
@@ -1863,7 +1903,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn receiver_user_only_answers_the_libc_am_root() {
         assert_eq!(
-            receiver_user_only(),
+            receiver_user_only(euid_am_root()),
             !crate::am_root(),
             "the receiver xattr screen must be the negation of the crate's \
              canonical am_root, which reads the libc geteuid"
@@ -1900,7 +1940,7 @@ mod tests {
                 return;
             }
             assert!(
-                !receiver_user_only(),
+                !receiver_user_only(euid_am_root()),
                 "upstream keeps security.*/trusted.* on a fakeroot receiver \
                  because am_root is 1 there (xattrs.c:1002)"
             );
@@ -2156,7 +2196,8 @@ mod tests {
             b"value2".to_vec(),
         ));
 
-        apply_xattrs_from_list(&file, &list, false, None, None, None, false).expect("apply xattrs");
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::Unprivileged)
+            .expect("apply xattrs");
 
         let attr1 = test_xattr_name("attr1");
         let attr2 = test_xattr_name("attr2");
@@ -2208,7 +2249,7 @@ mod tests {
         let mut list = XattrList::new();
         list.push(XattrEntry::new(test_xattr_name("ro"), b"value".to_vec()));
 
-        apply_xattrs_from_list(&file, &list, false, None, None, None, false)
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::Unprivileged)
             .expect("apply xattrs on read-only file");
 
         let name = test_xattr_name("ro");
@@ -2316,8 +2357,16 @@ mod tests {
         let (_source, destination) = readonly_pair("apply");
         let mut list = XattrList::new();
         list.push(XattrEntry::new(name.clone(), b"applied".to_vec()));
-        apply_xattrs_from_list(&destination, &list, false, None, None, None, false)
-            .expect("apply_xattrs_from_list on read-only dest");
+        apply_xattrs_from_list(
+            &destination,
+            &list,
+            false,
+            None,
+            None,
+            None,
+            AmRoot::Unprivileged,
+        )
+        .expect("apply_xattrs_from_list on read-only dest");
         assert_eq!(
             read_attribute(&destination, &name, false)
                 .expect("read")
@@ -2353,8 +2402,16 @@ mod tests {
         // Exclude any name containing "skip" (matches on the local xattr name,
         // which carries the `user.` prefix on Linux and is bare elsewhere).
         let filter = |name: &str| !name.contains("skip");
-        apply_xattrs_from_list(&file, &list, false, None, Some(&filter), None, false)
-            .expect("apply xattrs");
+        apply_xattrs_from_list(
+            &file,
+            &list,
+            false,
+            None,
+            Some(&filter),
+            None,
+            AmRoot::Unprivileged,
+        )
+        .expect("apply xattrs");
 
         // The allowed attr is applied.
         assert_eq!(
@@ -2398,8 +2455,16 @@ mod tests {
         list.push(XattrEntry::new(test_xattr_name("keep"), b"kept".to_vec()));
 
         let filter = |name: &str| !name.contains("skip");
-        apply_xattrs_from_list(&file, &list, false, None, Some(&filter), None, false)
-            .expect("apply xattrs");
+        apply_xattrs_from_list(
+            &file,
+            &list,
+            false,
+            None,
+            Some(&filter),
+            None,
+            AmRoot::Unprivileged,
+        )
+        .expect("apply xattrs");
 
         // Excluded destination attr is preserved.
         assert_eq!(
@@ -2445,7 +2510,8 @@ mod tests {
             b"new_value".to_vec(),
         ));
 
-        apply_xattrs_from_list(&file, &list, false, None, None, None, false).expect("apply xattrs");
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::Unprivileged)
+            .expect("apply xattrs");
 
         // Stale attr should be removed
         assert!(
@@ -2492,7 +2558,8 @@ mod tests {
             b"full_value".to_vec(),
         ));
 
-        apply_xattrs_from_list(&file, &list, false, None, None, None, false).expect("apply xattrs");
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::Unprivileged)
+            .expect("apply xattrs");
 
         assert!(
             read_attribute(&file, &test_xattr_name("abbrev"), false)
@@ -2542,8 +2609,16 @@ mod tests {
         let mut list = XattrList::new();
         list.push(XattrEntry::abbreviated(name.clone(), digest, value.len()));
 
-        apply_xattrs_from_list(&dest, &list, false, Some(&basis), None, None, false)
-            .expect("apply xattrs");
+        apply_xattrs_from_list(
+            &dest,
+            &list,
+            false,
+            Some(&basis),
+            None,
+            None,
+            AmRoot::Unprivileged,
+        )
+        .expect("apply xattrs");
 
         // The destination must carry the fully resolved value, identical to a
         // full-list transfer.
@@ -2578,8 +2653,16 @@ mod tests {
         let mut list = XattrList::new();
         list.push(XattrEntry::abbreviated(name.clone(), vec![0xAAu8; 16], 100));
 
-        apply_xattrs_from_list(&dest, &list, false, Some(&basis), None, None, false)
-            .expect("apply xattrs");
+        apply_xattrs_from_list(
+            &dest,
+            &list,
+            false,
+            Some(&basis),
+            None,
+            None,
+            AmRoot::Unprivileged,
+        )
+        .expect("apply xattrs");
 
         assert!(
             read_attribute(&dest, &name, false).expect("read").is_none(),
@@ -2603,7 +2686,7 @@ mod tests {
         write_attribute(&file, &attr, b"value", false).expect("write existing");
 
         let list = XattrList::new();
-        apply_xattrs_from_list(&file, &list, false, None, None, None, false)
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::Unprivileged)
             .expect("apply empty list");
 
         // All permitted xattrs should be removed
@@ -2630,7 +2713,8 @@ mod tests {
             b"new_value".to_vec(),
         ));
 
-        apply_xattrs_from_list(&file, &list, false, None, None, None, false).expect("apply xattrs");
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::Unprivileged)
+            .expect("apply xattrs");
 
         assert_eq!(
             read_attribute(&file, &attr, false)
@@ -2654,7 +2738,8 @@ mod tests {
         let mut list = XattrList::new();
         list.push(XattrEntry::new(test_xattr_name("empty_val"), b"".to_vec()));
 
-        apply_xattrs_from_list(&file, &list, false, None, None, None, false).expect("apply xattrs");
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::Unprivileged)
+            .expect("apply xattrs");
 
         let attr = test_xattr_name("empty_val");
         let value = read_attribute(&file, &attr, false)
@@ -2701,7 +2786,7 @@ mod tests {
             None,
             None,
             Some(&root),
-            false,
+            AmRoot::Unprivileged,
         );
 
         let landed = ::xattr::list(&victim)
@@ -2737,7 +2822,7 @@ mod tests {
             None,
             None,
             Some(&root),
-            false,
+            AmRoot::Unprivileged,
         )
         .is_err()
         {
@@ -2808,7 +2893,7 @@ mod tests {
         write_attribute(&outside, &foreign, b"f", false).expect("set foreign");
 
         let target = root.join("sub/target");
-        let dest = DestinationXattrs::open(&target, false, Some(&root));
+        let dest = DestinationXattrs::open(&target, false, Some(&root), euid_am_root());
         swap_sub_for_outside(&root, &outside);
         let names = dest.list(NamespaceScreen::Bypass).expect("list");
 
@@ -2844,7 +2929,7 @@ mod tests {
             .expect("chmod outside");
 
         let target = root.join("sub/target");
-        let dest = DestinationXattrs::open(&target, false, Some(&root));
+        let dest = DestinationXattrs::open(&target, false, Some(&root), euid_am_root());
         assert_eq!(
             mode(&root.join("sub/target")),
             0o644,
@@ -2880,7 +2965,7 @@ mod tests {
         }
         let marker = test_xattr_name("root_marker");
 
-        let dest = DestinationXattrs::open(&root, false, Some(&root));
+        let dest = DestinationXattrs::open(&root, false, Some(&root), euid_am_root());
         std::fs::rename(&root, base.join("held")).expect("move root");
         std::os::unix::fs::symlink(&outside, &root).expect("plant root symlink");
         dest.write(&marker, b"v").expect("write");
@@ -2912,12 +2997,14 @@ mod tests {
         }
         let list =
             XattrList::with_entries(vec![XattrEntry::new(b"user.keep".to_vec(), b"1".to_vec())]);
-        apply_xattrs_from_list(&file, &list, false, None, None, None, true).expect("apply");
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::FakeSuper)
+            .expect("apply");
         assert_eq!(
             xattr::get(&file, FAKE_SUPER_XATTR).expect("read %stat"),
             Some(b"100444 0,0 0:0".to_vec())
         );
-        apply_xattrs_from_list(&file, &list, false, None, None, None, false).expect("apply");
+        apply_xattrs_from_list(&file, &list, false, None, None, None, AmRoot::Unprivileged)
+            .expect("apply");
         assert_eq!(
             xattr::get(&file, FAKE_SUPER_XATTR).expect("read %stat"),
             None,

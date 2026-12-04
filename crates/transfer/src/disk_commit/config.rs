@@ -167,6 +167,10 @@ pub struct DiskCommitConfig {
     /// upstream: `saw_xattr_filter` gate in `receive_xattr()` (xattrs.c:822)
     /// and `rsync_xal_set()` (xattrs.c:1026).
     pub xattr_filter: Option<Arc<FilterSet>>,
+    /// Upstream's `am_root` for the receiver: which received xattr names are
+    /// stored and pruned (`xattrs.c:876-884`, `:1002`) and whether the
+    /// owner-write grant applies (`xattrs.c:1151`).
+    pub am_root: protocol::AmRoot,
     /// SPSC channel capacity for the disk commit thread.
     ///
     /// Controls how many `FileMessage` items can be buffered between the
@@ -286,6 +290,7 @@ impl Default for DiskCommitConfig {
             acl_cache: None,
             acl_id_map: None,
             xattr_filter: None,
+            am_root: protocol::AmRoot::resolve(None, false, metadata::am_root()),
             channel_capacity: channel_capacity_from_env(),
             io_uring_policy: fast_io::IoUringPolicy::Auto,
             io_uring_depth: None,

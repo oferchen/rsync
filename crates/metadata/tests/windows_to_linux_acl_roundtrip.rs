@@ -121,7 +121,17 @@ fn xattrs_supported(path: &Path) -> bool {
     let mut list = XattrList::new();
     list.push(XattrEntry::new(probe_name, b"1".to_vec()));
 
-    if apply_xattrs_from_list(path, &list, false, None, None, None, false).is_err() {
+    if apply_xattrs_from_list(
+        path,
+        &list,
+        false,
+        None,
+        None,
+        None,
+        protocol::AmRoot::Unprivileged,
+    )
+    .is_err()
+    {
         return false;
     }
 
@@ -129,7 +139,15 @@ fn xattrs_supported(path: &Path) -> bool {
     // Cleanup failure is non-fatal; the test bodies push a fresh full
     // list whose apply step removes any stale entries left behind.
     let cleared = XattrList::new();
-    let _ = apply_xattrs_from_list(path, &cleared, false, None, None, None, false);
+    let _ = apply_xattrs_from_list(
+        path,
+        &cleared,
+        false,
+        None,
+        None,
+        None,
+        protocol::AmRoot::Unprivileged,
+    );
     true
 }
 
@@ -143,7 +161,7 @@ fn read_back(path: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
     let list = read_xattrs_for_wire(
         path,
         &XattrSendOptions {
-            am_root: true,
+            am_root: protocol::AmRoot::Privileged,
             ..XattrSendOptions::new(XattrRole::Sender)
         },
     )
@@ -175,7 +193,16 @@ fn simulated_windows_xattr_dropped_on_linux() {
     list.push(XattrEntry::new(standard_a, b"alpha".to_vec()));
     list.push(XattrEntry::new(standard_b, b"beta".to_vec()));
 
-    apply_xattrs_from_list(&file, &list, false, None, None, None, false).expect("apply xattrs");
+    apply_xattrs_from_list(
+        &file,
+        &list,
+        false,
+        None,
+        None,
+        None,
+        protocol::AmRoot::Unprivileged,
+    )
+    .expect("apply xattrs");
 
     let after = read_back(&file);
 
@@ -246,8 +273,16 @@ fn simulated_windows_xattr_applied_on_windows() {
     // The apply call must succeed regardless of whether the WAS-5
     // dispatch is wired yet; failure here would indicate a regression
     // in the cross-platform xattr backend.
-    apply_xattrs_from_list(&file, &list, false, None, None, None, false)
-        .expect("apply xattrs on Windows");
+    apply_xattrs_from_list(
+        &file,
+        &list,
+        false,
+        None,
+        None,
+        None,
+        protocol::AmRoot::Unprivileged,
+    )
+    .expect("apply xattrs on Windows");
 
     // Once WAS-5 lands, the DACL is applied via `write_dacl_sddl` and
     // the descriptor can be read back. The returned descriptor must
@@ -283,7 +318,16 @@ fn pure_posix_acl_roundtrip_unaffected_by_reserved_slot() {
         b"second".to_vec(),
     ));
 
-    apply_xattrs_from_list(&file, &list, false, None, None, None, false).expect("apply xattrs");
+    apply_xattrs_from_list(
+        &file,
+        &list,
+        false,
+        None,
+        None,
+        None,
+        protocol::AmRoot::Unprivileged,
+    )
+    .expect("apply xattrs");
 
     let after = read_back(&file);
 

@@ -360,13 +360,13 @@ impl GeneratorContext {
                     role: metadata::XattrRole::Sender,
                     follow_symlinks: follow,
                     // upstream: xattrs.c:249 - `am_sender` forces user_only = 0,
-                    // so the sender transmits every namespace but system.*, and
-                    // never claims root, so system.* stays local.
-                    am_root: false,
+                    // so the sender transmits every namespace but system.*;
+                    // under --fake-super (`am_root < 0`) it also strips the
+                    // `user.rsync.` disguise (xattrs.c:537-545).
+                    am_root: self.config.am_root(),
                     // upstream: xattrs.c:274 - `am_sender && preserve_xattrs < 2`
                     // strips the rsync.%FOO store; -XX transmits it.
                     preserve_xattrs: self.config.flags.xattrs_level,
-                    fake_super: self.config.fake_super,
                     filter: predicate.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
                     checksum_seed: self.checksum_seed,
                 };

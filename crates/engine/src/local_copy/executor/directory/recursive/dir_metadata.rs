@@ -135,6 +135,7 @@ pub(super) fn apply_final_directory_metadata(
         true,
         context.filter_program(),
         Some(context.destination_root()),
+        context.options().am_root_level(),
     )?;
 
     #[cfg(all(any(unix, windows), feature = "acl"))]

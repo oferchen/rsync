@@ -13,6 +13,7 @@
 
 use std::path::Path;
 
+use protocol::AmRoot;
 use protocol::xattr::{XattrList, xattr_diff};
 
 /// Which side of the transfer is collecting the attributes.
@@ -39,13 +40,13 @@ impl XattrRole {
     /// Upstream's `user_only` for this role at the given privilege level.
     ///
     /// upstream: `xattrs.c:249` - `int user_only = am_sender ? 0 : !am_root;`
-    /// The sender never restricts to the `user.*` namespace; a non-root
-    /// generator always does.
+    /// The sender never restricts to the `user.*` namespace; a generator
+    /// does whenever `am_root` is zero (`--fake-super` and `--super` lift it).
     #[must_use]
-    pub fn user_only(self, am_root: bool) -> bool {
+    pub const fn user_only(self, am_root: AmRoot) -> bool {
         match self {
             Self::Sender => false,
-            Self::Generator => !am_root,
+            Self::Generator => !am_root.is_set(),
         }
     }
 
@@ -74,24 +75,23 @@ pub struct XattrSendOptions<'a> {
     /// Resolve a symlink before reading (`getxattr`) instead of reading the
     /// link itself (`lgetxattr`).
     pub follow_symlinks: bool,
-    /// Whether the reading process is privileged (upstream's `am_root`).
+    /// Upstream's `am_root`, resolved from the euid and `--super`,
+    /// `--no-super` and `--fake-super`.
     ///
-    /// It decides two things: whether a generator read is confined to the
-    /// `user.*` namespace (`xattrs.c:249`), and whether the `system.*`
-    /// namespace can reach the wire at all.
-    pub am_root: bool,
+    /// It decides whether a generator read is confined to the `user.*`
+    /// namespace (`xattrs.c:249`, non-zero lifts it), whether the `system.*`
+    /// namespace can reach the wire (`> 0`), and under `--fake-super` (`< 0`)
+    /// that a sender strips the `user.rsync.` disguise (`xattrs.c:537-545`)
+    /// and never sends the three fake-super store attributes
+    /// (`rsync.%stat`, `rsync.%aacl`, `rsync.%dacl`) even at level 2, because
+    /// those describe the local fake-super state rather than the file's own
+    /// metadata (`xattrs.c:277-279`).
+    pub am_root: AmRoot,
     /// Xattr preservation level: 1 for `-X`, 2 for `-XX`.
     ///
     /// Upstream gates the `rsync.%FOO` strip on `am_sender && preserve_xattrs
     /// < 2`, so this only matters for [`XattrRole::Sender`].
     pub preserve_xattrs: u8,
-    /// Whether `--fake-super` is active (upstream's `am_root < 0`).
-    ///
-    /// Independent of role: it suppresses the three fake-super store
-    /// attributes (`rsync.%stat`, `rsync.%aacl`, `rsync.%dacl`) even at
-    /// preservation level 2, because those describe the *local* fake-super
-    /// state rather than the file's own metadata.
-    pub fake_super: bool,
     /// Optional `x`-modifier filter predicate. A name for which it returns
     /// `false` is not collected.
     ///
@@ -104,8 +104,8 @@ pub struct XattrSendOptions<'a> {
 }
 
 impl XattrSendOptions<'_> {
-    /// Base options for `role`: a plain single `-X` read by an unprivileged
-    /// process, with no fake-super and no filter.
+    /// Base options for `role`: a plain single `-X` read with `am_root` zero
+    /// and no filter.
     ///
     /// Intended as the tail of a struct-update expression so that every call
     /// site names its role. There is deliberately no `Default`, because the
@@ -119,9 +119,8 @@ impl XattrSendOptions<'_> {
         Self {
             role,
             follow_symlinks: false,
-            am_root: false,
+            am_root: AmRoot::Unprivileged,
             preserve_xattrs: 1,
-            fake_super: false,
             filter: None,
             checksum_seed: 0,
         }
@@ -129,7 +128,7 @@ impl XattrSendOptions<'_> {
 
     /// Upstream's `user_only` for these options (`xattrs.c:249`).
     #[must_use]
-    pub fn user_only(&self) -> bool {
+    pub const fn user_only(&self) -> bool {
         self.role.user_only(self.am_root)
     }
 }
@@ -355,7 +354,7 @@ impl std::fmt::Debug for XattrSyncFilters<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{XattrRole, XattrSendOptions, XattrSyncFilters};
+    use super::{AmRoot, XattrRole, XattrSendOptions, XattrSyncFilters};
 
     /// The filter chain governs the selection as soon as EITHER half carries a
     /// rule: upstream's `saw_xattr_filter` (exclude.c:1440) is a process-wide
@@ -388,13 +387,18 @@ mod tests {
     /// to `user.*` and drop SELinux labels from the wire; reading it off the
     /// role alone would let a root generator ignore namespaces it can store.
     ///
+    /// `--fake-super` is `am_root == -1`, non-zero, so it lifts the
+    /// generator's confinement exactly as root does.
+    ///
     /// upstream: xattrs.c:249 - `int user_only = am_sender ? 0 : !am_root;`
     #[test]
     fn user_only_mirrors_the_upstream_ternary() {
-        assert!(!XattrRole::Sender.user_only(false));
-        assert!(!XattrRole::Sender.user_only(true));
-        assert!(XattrRole::Generator.user_only(false));
-        assert!(!XattrRole::Generator.user_only(true));
+        for am_root in [AmRoot::Unprivileged, AmRoot::FakeSuper, AmRoot::Privileged] {
+            assert!(!XattrRole::Sender.user_only(am_root));
+        }
+        assert!(XattrRole::Generator.user_only(AmRoot::Unprivileged));
+        assert!(!XattrRole::Generator.user_only(AmRoot::FakeSuper));
+        assert!(!XattrRole::Generator.user_only(AmRoot::Privileged));
     }
 
     /// The options record derives `user_only` from the fields it carries, so a
@@ -405,7 +409,7 @@ mod tests {
         assert!(generator.user_only(), "unprivileged generator");
         assert!(
             !XattrSendOptions {
-                am_root: true,
+                am_root: AmRoot::Privileged,
                 ..generator
             }
             .user_only(),

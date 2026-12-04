@@ -49,6 +49,7 @@ pub(crate) fn sync_xattrs_if_requested(
     follow_symlinks: bool,
     filter_program: Option<&FilterProgram>,
     confine_root: Option<&Path>,
+    am_root: protocol::AmRoot,
 ) -> Result<(), LocalCopyError> {
     let Some(list) = source_xattrs.filter(|_| preserve_xattrs && !mode.is_dry_run()) else {
         return Ok(());
@@ -67,8 +68,15 @@ pub(crate) fn sync_xattrs_if_requested(
         source: sender.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
         destination: receiver.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
     };
-    ::metadata::sync_xattrs_from_list(list, destination, follow_symlinks, filters, confine_root)
-        .map_err(map_metadata_error)
+    ::metadata::sync_xattrs_from_list(
+        list,
+        destination,
+        follow_symlinks,
+        filters,
+        confine_root,
+        am_root,
+    )
+    .map_err(map_metadata_error)
 }
 
 /// Whether the destination's extended attributes differ from the sender's
@@ -92,7 +100,7 @@ pub(crate) fn xattrs_differ(
     source_xattrs: Option<&protocol::xattr::XattrList>,
     destination: &Path,
     follow_symlinks: bool,
-    fake_super: bool,
+    am_root: protocol::AmRoot,
     filter_program: Option<&FilterProgram>,
 ) -> bool {
     let Some(sender) = source_xattrs else {
@@ -109,9 +117,8 @@ pub(crate) fn xattrs_differ(
         &::metadata::XattrSendOptions {
             role: ::metadata::XattrRole::Generator,
             follow_symlinks,
-            am_root: ::metadata::am_root(),
+            am_root,
             preserve_xattrs: 1,
-            fake_super,
             filter: receiver_filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
             // Both lists hold full values, so the abbreviation digest is never
             // consulted. upstream: xattrs.c:612-622.
@@ -136,7 +143,7 @@ pub(crate) const fn xattrs_differ(
     _source_xattrs: Option<&protocol::xattr::XattrList>,
     _destination: &std::path::Path,
     _follow_symlinks: bool,
-    _fake_super: bool,
+    _am_root: protocol::AmRoot,
     _filter_program: Option<&FilterProgram>,
 ) -> bool {
     false

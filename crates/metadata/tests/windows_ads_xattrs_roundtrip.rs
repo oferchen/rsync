@@ -129,7 +129,7 @@ fn assert_wire_entry(path: &Path, wire_name: &[u8], expected: &[u8]) {
     let list = read_xattrs_for_wire(
         path,
         &XattrSendOptions {
-            am_root: true,
+            am_root: protocol::AmRoot::Privileged,
             ..XattrSendOptions::new(XattrRole::Sender)
         },
     )
@@ -263,7 +263,7 @@ fn ads_multi_stream_round_trips() {
     let src_wire = read_xattrs_for_wire(
         &src_file,
         &XattrSendOptions {
-            am_root: true,
+            am_root: protocol::AmRoot::Privileged,
             ..XattrSendOptions::new(XattrRole::Sender)
         },
     )

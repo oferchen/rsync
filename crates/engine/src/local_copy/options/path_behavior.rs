@@ -470,7 +470,16 @@ impl LocalCopyOptions {
     /// 2 `--super`, -1 `--fake-super`; every non-zero value permits the
     /// `mknod` attempt and withholds `DEL_NO_UID_WRITE`.
     pub(crate) fn am_root_nonzero(&self) -> bool {
-        self.fake_super || self.super_mode.unwrap_or_else(::metadata::am_root)
+        self.am_root_level().is_set()
+    }
+
+    /// Upstream's `am_root` tri-state for this half of the copy: `--fake-super`
+    /// is -1, `--super`/`--no-super` force it, otherwise the euid decides.
+    ///
+    /// upstream: options.c:671-673, main.c:1877, main.c:315 (`--copy-as`).
+    pub(crate) fn am_root_level(&self) -> protocol::AmRoot {
+        let (super_mode, fake_super) = self.am_root_options();
+        protocol::AmRoot::resolve(super_mode, fake_super, ::metadata::am_root())
     }
 
     /// Reports whether a FIFO or socket may actually be created.

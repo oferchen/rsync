@@ -146,13 +146,31 @@ impl LocalCopyOptions {
     /// upstream: syscall.c do_mknod() - am_root<0 sentinel substitutes 0600 placeholder
     #[must_use]
     pub fn am_root(&self) -> bool {
-        effective_am_root(self.super_mode, self.fake_super)
+        let (super_mode, fake_super) = self.am_root_options();
+        effective_am_root(super_mode, fake_super)
     }
 
-    /// Reports whether `--fake-super` mode is enabled.
+    /// Reports whether `--fake-super` mode is in effect.
+    ///
+    /// False under `--copy-as`, which resets `am_root` from the new uid (see
+    /// `am_root_options`).
     #[must_use]
-    pub const fn fake_super_enabled(&self) -> bool {
-        self.fake_super
+    pub fn fake_super_enabled(&self) -> bool {
+        self.am_root_options().1
+    }
+
+    /// The `--super`/`--no-super` setting and `--fake-super` flag that still
+    /// govern `am_root`.
+    ///
+    /// upstream: main.c:315 `am_root = (our_uid == ROOT_UID);` - after the
+    /// `--copy-as` switch, `become_copy_as_user()` re-derives `am_root` from
+    /// the new uid, discarding `--super`, `--no-super` and `--fake-super`.
+    pub(crate) fn am_root_options(&self) -> (Option<bool>, bool) {
+        if self.copy_as.is_some() {
+            (None, false)
+        } else {
+            (self.super_mode, self.fake_super)
+        }
     }
 }
 

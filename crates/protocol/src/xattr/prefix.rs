@@ -10,10 +10,10 @@
 //! Upstream rsync transmits xattr names **byte-for-byte** as they appear in
 //! the platform's `listxattr(2)` output (on Linux that includes the
 //! `user.` namespace prefix). The receiver consults `am_root` to decide
-//! what to do with a non-user-namespace name: a root receiver keeps it
-//! verbatim, while a plain non-root receiver drops it (it has no namespace
-//! it could store it in). The `user.rsync.*` / `rsync.*` disguise is a
-//! fake-super / active-filter mechanism, not the plain non-root path.
+//! what to do with a non-user-namespace name: `am_root > 0` keeps it
+//! verbatim, `am_root < 0` (`--fake-super`) disguises it as
+//! `user.rsync.<name>`, and `am_root == 0` drops it (it has no namespace
+//! it could store it in).
 //!
 //! Reserved internal attributes (`user.rsync.%suffix` on Linux,
 //! `rsync.%suffix` elsewhere) are never sent on the wire by the sender:
@@ -26,18 +26,14 @@
 //!   in fake-super (`am_root < 0`), where the `user.rsync.` prefix is
 //!   stripped from disguised entries
 //! - `xattrs.c` lines 874-907: `receive_xattr()` name handling - Linux
-//!   keeps `user.*` verbatim, and for a non-user name a root receiver keeps
-//!   it verbatim while a plain non-root receiver drops it; non-Linux strips
-//!   `user.`, a root receiver disguises the rest under `rsync.`, and a plain
-//!   non-root receiver drops it
+//!   keeps `user.*` verbatim and keeps, disguises or drops a non-user name
+//!   by the sign of `am_root`; non-Linux strips `user.`, disguises the rest
+//!   under `rsync.` when `am_root != 0`, and drops it otherwise
 
 #[cfg(target_os = "linux")]
 use super::USER_PREFIX;
-// RSYNC_PREFIX is the `rsync.` disguise namespace used only by the non-Linux
-// root receiver path; on Linux a non-user name is dropped, not disguised.
-#[cfg(not(target_os = "linux"))]
-use super::RSYNC_PREFIX;
-use super::SYSTEM_PREFIX;
+use super::{RSYNC_PREFIX, SYSTEM_PREFIX};
+use crate::AmRoot;
 
 /// Translates an xattr name from local format to wire format.
 ///
@@ -110,28 +106,36 @@ pub fn local_to_wire(name: &[u8], allow_system_namespace: bool) -> Option<Vec<u8
     }
 }
 
-/// Undoes [`local_to_wire`] for a list this process built for itself.
+/// Maps a name from a list this process built for itself to the name the
+/// local receiver stores, or `None` when it stores nothing.
 ///
-/// A local copy's sender and receiver halves share oc's own mapping, so the
-/// receiver half reverses exactly what [`local_to_wire`] wrote. It must not
-/// apply [`wire_to_local`]: that mirrors upstream's `receive_xattr()`
-/// (`xattrs.c:887-901`), which assumes upstream's sender already stripped
-/// `rsync.` from a disguised name (`xattrs.c:537-544`). [`local_to_wire`]
-/// keeps such a name verbatim, so the pair would disguise it twice
-/// (`rsync.rsync.<name>`) on a non-Linux host.
+/// A local copy's halves are upstream's sender and receiver, so on Linux this
+/// is [`wire_to_local`]: names cross verbatim and the receiver keeps,
+/// disguises or drops a non-`user.` name by the sign of `am_root`
+/// (`xattrs.c:876-884`).
 ///
-/// On Linux the names are verbatim both ways. Elsewhere the `user.` prefix
-/// [`local_to_wire`] added is removed, and an `rsync.` name it kept is kept.
+/// Elsewhere it undoes [`local_to_wire`] instead. Applying [`wire_to_local`]
+/// there would disguise twice (`rsync.rsync.<name>`), because
+/// [`local_to_wire`] keeps an `rsync.` name verbatim where upstream's sender
+/// strips it (`xattrs.c:537-544`); the `user.` prefix it added is removed and
+/// an `rsync.` name it kept is kept, whatever `am_root` is.
 #[must_use]
-pub fn local_from_own_wire(wire_name: &[u8]) -> Vec<u8> {
-    // A non-UTF-8 name crossed verbatim, and so did every name on Linux.
-    #[cfg(not(target_os = "linux"))]
-    if std::str::from_utf8(wire_name).is_ok()
-        && let Some(stripped) = wire_name.strip_prefix(USER_PREFIX_NON_LINUX.as_bytes())
+pub fn local_from_own_wire(wire_name: &[u8], am_root: AmRoot) -> Option<Vec<u8>> {
+    #[cfg(target_os = "linux")]
     {
-        return stripped.to_vec();
+        wire_to_local(wire_name, am_root)
     }
-    wire_name.to_vec()
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = am_root;
+        // A non-UTF-8 name crossed verbatim.
+        if std::str::from_utf8(wire_name).is_ok()
+            && let Some(stripped) = wire_name.strip_prefix(USER_PREFIX_NON_LINUX.as_bytes())
+        {
+            return Some(stripped.to_vec());
+        }
+        Some(wire_name.to_vec())
+    }
 }
 
 /// User namespace prefix added by the non-Linux sender path.
@@ -150,53 +154,42 @@ const USER_PREFIX_NON_LINUX: &str = "user.";
 /// # Linux Behavior
 ///
 /// - `user.foo` -> `user.foo` (already in user namespace; keep verbatim)
-/// - `user.rsync.%stat` -> `user.rsync.%stat` (rsync internal, keep verbatim)
-/// - `system.foo` (root) -> `system.foo` (root can write the original
-///   namespace verbatim)
-/// - `system.foo` (non-root) -> dropped (`None`) - a plain non-root
-///   receiver cannot store a non-user namespace, so upstream discards the
-///   entry rather than disguising it. The `user.rsync.*` disguise is a
-///   fake-super (`am_root < 0`) / active-xattr-filter mechanism, neither of
-///   which is modelled at this layer.
+/// - a non-user name with `am_root > 0` -> kept verbatim, the receiver can
+///   store it in its own namespace
+/// - a non-user name with `am_root < 0` (`--fake-super`) -> disguised as
+///   `user.rsync.<name>`
+/// - a non-user name with `am_root == 0` -> dropped (`None`)
 ///
 /// # Non-Linux Behavior
 ///
 /// - `user.foo` -> `foo` (strip the user namespace prefix since the OS
 ///   has a flat namespace)
-/// - `system.foo` (root) -> `rsync.system.foo` (disguised; root can still
-///   write the rsync hierarchy)
-/// - everything else (non-root) -> dropped (`None`) - the disguised slot
-///   only exists for root to satisfy upstream's interop expectations
+/// - anything else with `am_root != 0` -> `rsync.<name>`
+/// - anything else with `am_root == 0` -> dropped (`None`)
 ///
-/// # Arguments
-///
-/// * `wire_name` - Wire-format xattr name (verbatim bytes from the wire)
-/// * `am_root` - Whether the receiver has root privileges
+/// Deviation from upstream: an active `x`-modifier filter
+/// (`saw_xattr_filter`) also selects the Linux disguise upstream; it is not
+/// plumbed to this layer, so an unprivileged receiver with such a filter
+/// still drops the name.
 ///
 /// # Returns
 ///
 /// The local-format name, or `None` if this xattr cannot be stored
 /// locally (matches upstream's `free(ptr); continue` skip).
-pub fn wire_to_local(wire_name: &[u8], am_root: bool) -> Option<Vec<u8>> {
+pub fn wire_to_local(wire_name: &[u8], am_root: AmRoot) -> Option<Vec<u8>> {
     #[cfg(target_os = "linux")]
     {
-        // upstream: xattrs.c:874-885 - keep user.* verbatim; a root
-        // receiver stores non-user names verbatim into their original
-        // namespace (system., security., trusted., ...).
-        if wire_name.starts_with(USER_PREFIX.as_bytes()) {
+        // upstream: xattrs.c:876 - `if (am_root <= 0 && !HAS_PREFIX(name,
+        // USER_PREFIX))`; anything else is stored under its own name.
+        if wire_name.starts_with(USER_PREFIX.as_bytes()) || am_root.is_privileged() {
             return Some(wire_name.to_vec());
         }
-        if am_root {
-            return Some(wire_name.to_vec());
+        // upstream: xattrs.c:877-880 - `if (!am_root && !saw_xattr_filter)`
+        // drops the entry; otherwise xattrs.c:881-884 disguise it.
+        if !am_root.is_set() {
+            return None;
         }
-        // upstream: xattrs.c:876-880 - a plain non-root receiver cannot
-        // save any namespace but user.*, so it DROPS the entry
-        // (`if (!am_root && !saw_xattr_filter) { free(ptr); continue; }`).
-        // Only fake-super (am_root < 0) or an active xattr filter disguises
-        // the name under user.rsync.<name>; oc models neither at this layer
-        // (am_root is a plain bool, saw_xattr_filter is not plumbed), so the
-        // faithful behaviour for the modelled non-root state is to drop.
-        None
+        Some(disguise(wire_name))
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -206,23 +199,47 @@ pub fn wire_to_local(wire_name: &[u8], am_root: bool) -> Option<Vec<u8>> {
             Err(_) => return Some(wire_name.to_vec()),
         };
 
-        // upstream: xattrs.c:886-892 - strip the user. prefix that the
+        // upstream: xattrs.c:890-892 - strip the user. prefix that the
         // sender added on the wire so the name slots back into the flat
         // namespace this OS exposes.
         if let Some(stripped) = wire_str.strip_prefix("user.") {
             return Some(stripped.as_bytes().to_vec());
         }
 
-        // upstream: xattrs.c:893-900 - non-root receivers drop entries
-        // they could not store. Root receivers disguise them under
-        // rsync.<wire_name>.
-        if !am_root {
-            return None;
-        }
-        let mut local = Vec::with_capacity(RSYNC_PREFIX.len() + wire_name.len());
-        local.extend_from_slice(RSYNC_PREFIX.as_bytes());
-        local.extend_from_slice(wire_name);
-        Some(local)
+        // upstream: xattrs.c:893-900 - `else if (am_root)` disguises the
+        // name under rsync.; otherwise the entry is dropped.
+        am_root.is_set().then(|| disguise(wire_name))
+    }
+}
+
+/// Prefixes `name` with [`RSYNC_PREFIX`], upstream's disguise for a name the
+/// receiver cannot store under its own namespace.
+///
+/// upstream: xattrs.c:881-883 / 894-896 - `memcpy(name, RSYNC_PREFIX,
+/// RPRE_LEN)` in front of the received name.
+fn disguise(name: &[u8]) -> Vec<u8> {
+    let mut local = Vec::with_capacity(RSYNC_PREFIX.len() + name.len());
+    local.extend_from_slice(RSYNC_PREFIX.as_bytes());
+    local.extend_from_slice(name);
+    local
+}
+
+/// Removes the [`RSYNC_PREFIX`] disguise from a name a fake-super sender is
+/// about to transmit, so the peer sees the name the file had before it was
+/// disguised.
+///
+/// upstream: xattrs.c:537-545 `send_xattr()` - on Linux the strip applies
+/// only when `am_root < 0`, and never to an `rsync.%FOO` internal name.
+/// Deviation from upstream: non-Linux senders strip regardless of `am_root`
+/// upstream; that half is not modelled here.
+#[must_use]
+pub fn strip_send_disguise(name: &[u8], am_root: AmRoot) -> &[u8] {
+    if !cfg!(target_os = "linux") || !am_root.is_fake() {
+        return name;
+    }
+    match name.strip_prefix(RSYNC_PREFIX.as_bytes()) {
+        Some(rest) if !rest.is_empty() && rest[0] != b'%' => rest,
+        _ => name,
     }
 }
 
@@ -272,9 +289,10 @@ pub fn is_rsync_internal(name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// A local copy round-trips names through oc's own mapping, so the
-    /// inverse must return every local name unchanged; on a non-Linux host
-    /// `wire_to_local` would disguise `rsync.nonuser` as `rsync.rsync.nonuser`.
+    /// A privileged local copy round-trips names through oc's own mapping, so
+    /// the inverse must return every local name unchanged; on a non-Linux
+    /// host `wire_to_local` would disguise `rsync.nonuser` as
+    /// `rsync.rsync.nonuser`.
     #[test]
     fn local_from_own_wire_inverts_local_to_wire() {
         let names: [&[u8]; 6] = [
@@ -287,8 +305,32 @@ mod tests {
         ];
         for name in names {
             let wire = local_to_wire(name, true).expect("representable");
-            assert_eq!(local_from_own_wire(&wire), name, "{name:?} via {wire:?}");
+            assert_eq!(
+                local_from_own_wire(&wire, AmRoot::Privileged).as_deref(),
+                Some(name),
+                "{name:?} via {wire:?}"
+            );
         }
+    }
+
+    /// On Linux a local copy's receiver half is upstream's `receive_xattr()`:
+    /// with `am_root == 0` a non-user name is dropped, under `--fake-super` it
+    /// is stored disguised (`xattrs.c:876-884`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn local_from_own_wire_follows_the_receiver_sign_on_linux() {
+        assert_eq!(
+            local_from_own_wire(b"trusted.t", AmRoot::Unprivileged),
+            None
+        );
+        assert_eq!(
+            local_from_own_wire(b"trusted.t", AmRoot::FakeSuper).as_deref(),
+            Some(&b"user.rsync.trusted.t"[..])
+        );
+        assert_eq!(
+            local_from_own_wire(b"user.u", AmRoot::Unprivileged).as_deref(),
+            Some(&b"user.u"[..])
+        );
     }
 
     #[test]
@@ -334,13 +376,61 @@ mod tests {
         //     free(ptr); continue; }`.
         //   - non-Linux: xattrs.c:897-900 falls through to `free(ptr);
         //     continue;` when the name is neither user.* nor (root) disguised.
-        // The `user.rsync.*` / `rsync.*` disguise is reserved for fake-super
-        // or an active xattr filter, neither of which oc models here.
-        // Disguising instead of dropping surfaced bogus `user.rsync.system.*`
-        // xattrs upstream never keeps.
-        assert_eq!(wire_to_local(b"security.selinux", false), None);
-        assert_eq!(wire_to_local(b"system.posix_acl_access", false), None);
-        assert_eq!(wire_to_local(b"trusted.foo", false), None);
+        // The `user.rsync.*` / `rsync.*` disguise is reserved for a non-zero
+        // am_root (fake-super) or an active xattr filter. Disguising instead
+        // of dropping surfaced bogus `user.rsync.system.*` xattrs upstream
+        // never keeps.
+        assert_eq!(
+            wire_to_local(b"security.selinux", AmRoot::Unprivileged),
+            None
+        );
+        assert_eq!(
+            wire_to_local(b"system.posix_acl_access", AmRoot::Unprivileged),
+            None
+        );
+        assert_eq!(wire_to_local(b"trusted.foo", AmRoot::Unprivileged), None);
+    }
+
+    /// upstream: xattrs.c:876-884 - a fake-super receiver (`am_root <= 0`, not 0)
+    /// cannot write a non-user namespace either, but instead of dropping the
+    /// entry it stores it under the rsync disguise so a later fake-super
+    /// sender can restore it. Dropping it (oc before this) lost every
+    /// `trusted.*` / `security.*` name on a `--fake-super` backup.
+    #[test]
+    fn wire_to_local_disguises_non_user_for_fake_super() {
+        let expected = [RSYNC_PREFIX.as_bytes(), b"trusted.t"].concat();
+        assert_eq!(
+            wire_to_local(b"trusted.t", AmRoot::FakeSuper),
+            Some(expected)
+        );
+    }
+
+    /// upstream: xattrs.c:537-545 - a Linux fake-super sender strips the
+    /// disguise so the peer receives the original name, leaves an
+    /// `rsync.%FOO` internal name alone, and a sender with any other am_root
+    /// leaves every name alone.
+    #[test]
+    fn strip_send_disguise_follows_the_sign_of_am_root() {
+        let disguised = [RSYNC_PREFIX.as_bytes(), b"trusted.t"].concat();
+        let internal = [RSYNC_PREFIX.as_bytes(), b"%stat"].concat();
+        let stripped: &[u8] = if cfg!(target_os = "linux") {
+            b"trusted.t"
+        } else {
+            &disguised
+        };
+        assert_eq!(strip_send_disguise(&disguised, AmRoot::FakeSuper), stripped);
+        assert_eq!(
+            strip_send_disguise(&internal, AmRoot::FakeSuper),
+            internal.as_slice()
+        );
+        assert_eq!(
+            strip_send_disguise(&disguised, AmRoot::Privileged),
+            disguised.as_slice()
+        );
+        assert_eq!(
+            strip_send_disguise(&disguised, AmRoot::Unprivileged),
+            disguised.as_slice()
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -405,13 +495,13 @@ mod tests {
             // upstream: xattrs.c:874-876 - names already inside the user
             // namespace are kept byte-for-byte; prepending another `user.`
             // would produce `user.user.foo`.
-            let result = wire_to_local(b"user.foo", false);
+            let result = wire_to_local(b"user.foo", AmRoot::Unprivileged);
             assert_eq!(result, Some(b"user.foo".to_vec()));
         }
 
         #[test]
         fn wire_to_local_keeps_user_rsync_internal_verbatim() {
-            let result = wire_to_local(b"user.rsync.%stat", false);
+            let result = wire_to_local(b"user.rsync.%stat", AmRoot::Unprivileged);
             assert_eq!(result, Some(b"user.rsync.%stat".to_vec()));
         }
 
@@ -425,9 +515,12 @@ mod tests {
             // (am_root < 0) or an active xattr filter, neither of which oc
             // models here. Disguising instead of dropping materialised
             // bogus `user.rsync.system.*` xattrs upstream never keeps.
-            assert_eq!(wire_to_local(b"system.foo", false), None);
-            assert_eq!(wire_to_local(b"security.selinux", false), None);
-            assert_eq!(wire_to_local(b"trusted.foo", false), None);
+            assert_eq!(wire_to_local(b"system.foo", AmRoot::Unprivileged), None);
+            assert_eq!(
+                wire_to_local(b"security.selinux", AmRoot::Unprivileged),
+                None
+            );
+            assert_eq!(wire_to_local(b"trusted.foo", AmRoot::Unprivileged), None);
         }
 
         #[test]
@@ -436,11 +529,11 @@ mod tests {
             // non-user-namespace names directly into their original
             // namespace.
             assert_eq!(
-                wire_to_local(b"system.foo", true),
+                wire_to_local(b"system.foo", AmRoot::Privileged),
                 Some(b"system.foo".to_vec()),
             );
             assert_eq!(
-                wire_to_local(b"security.selinux", true),
+                wire_to_local(b"security.selinux", AmRoot::Privileged),
                 Some(b"security.selinux".to_vec()),
             );
         }
@@ -470,7 +563,7 @@ mod tests {
             // upstream: xattrs.c:890-892 - non-Linux receivers strip the
             // user. prefix sent over the wire to obtain a flat-namespace
             // local name.
-            let result = wire_to_local(b"user.foo", false);
+            let result = wire_to_local(b"user.foo", AmRoot::Unprivileged);
             assert_eq!(result, Some(b"foo".to_vec()));
         }
     }

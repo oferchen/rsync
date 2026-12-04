@@ -184,7 +184,7 @@ pub(super) fn handle_dry_run(
             context.entry_attrs().xattrs.as_ref(),
             destination,
             false,
-            context.metadata_options().fake_super_enabled(),
+            context.options().am_root_level(),
             context.filter_program(),
         );
     #[cfg(not(all(any(unix, windows), feature = "xattr")))]
@@ -258,7 +258,7 @@ fn record_dry_run_skip(
             context.entry_attrs().xattrs.as_ref(),
             destination,
             false,
-            metadata_options.fake_super_enabled(),
+            context.options().am_root_level(),
             context.filter_program(),
         );
     #[cfg(not(all(any(unix, windows), feature = "xattr")))]

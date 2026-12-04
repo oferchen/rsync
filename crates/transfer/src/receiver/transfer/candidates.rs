@@ -1442,11 +1442,11 @@ impl ReceiverContext {
             // not raise the itemize `x` column. When a filter is present
             // upstream skips this test entirely (xattrs.c:250-257 are the two
             // arms of one `if`/`else if`), which `read_xattrs_for_wire` honours.
-            am_root: metadata::am_root(),
+            // `--fake-super` is `am_root == -1`, so it lifts the screen too.
+            am_root: self.config.am_root(),
             // upstream: xattrs.c:274 - the strip is gated on `am_sender`, so
             // the generator keeps rsync.%FOO at either level.
             preserve_xattrs: self.config.flags.xattrs_level,
-            fake_super: self.config.fake_super,
             filter,
             checksum_seed: self.checksum_seed,
         }
@@ -1858,7 +1858,7 @@ impl ReceiverContext {
                 Some(file_path),
                 filter_ref,
                 Some(dest_dir),
-                self.config.fake_super,
+                self.config.am_root(),
             ) {
                 metadata_errors.push((file_path.to_path_buf(), e.to_string()));
             }
@@ -2575,7 +2575,17 @@ mod itemize_order_tests {
             b"user.itemize".to_vec(),
             b"v".to_vec(),
         )]);
-        if metadata::apply_xattrs_from_list(&path, &list, true, None, None, None, false).is_err() {
+        if metadata::apply_xattrs_from_list(
+            &path,
+            &list,
+            true,
+            None,
+            None,
+            None,
+            protocol::AmRoot::Unprivileged,
+        )
+        .is_err()
+        {
             // A filesystem without user-namespace xattr support cannot
             // exercise the comparison; skip rather than assert a false pass.
             return;

@@ -25,6 +25,7 @@ pub use step::EntryStep;
 use std::io::{self, Read};
 use std::path::Path;
 
+use crate::AmRoot;
 use crate::CompatibilityFlags;
 use crate::ProtocolVersion;
 use crate::acl::{AclCache, receive_acl_cached};
@@ -99,11 +100,11 @@ pub struct FileListReader {
     /// of `-X` flags passed on the command line. Level 2 preserves rsync-internal
     /// attributes like `rsync.%stat` and `rsync.%aacl`.
     xattr_level: u32,
-    /// Whether the receiver has root privileges.
+    /// The receiver's upstream `am_root`.
     ///
-    /// Affects xattr namespace handling during receive - root can write to
-    /// non-user namespaces (security, trusted, system) directly.
-    am_root: bool,
+    /// Decides whether a received non-user xattr name is kept, disguised
+    /// under `user.rsync.` or dropped (`xattrs.c:876-884`).
+    am_root: AmRoot,
     /// Length of checksum to read (depends on protocol and checksum algorithm).
     flist_csum_len: usize,
     /// Optional filename encoding converter (for --iconv support).
@@ -204,7 +205,7 @@ impl FileListReader {
             preserve_acls: false,
             preserve_xattrs: false,
             xattr_level: 0,
-            am_root: false,
+            am_root: AmRoot::Unprivileged,
             flist_csum_len: 0,
             iconv: None,
             symlink_iconv: false,
@@ -245,7 +246,7 @@ impl FileListReader {
             preserve_acls: false,
             preserve_xattrs: false,
             xattr_level: 0,
-            am_root: false,
+            am_root: AmRoot::Unprivileged,
             flist_csum_len: 0,
             iconv: None,
             symlink_iconv: false,
@@ -377,12 +378,12 @@ impl FileListReader {
         self
     }
 
-    /// Sets whether the receiver has root privileges.
+    /// Sets the receiver's upstream `am_root`.
     ///
-    /// Affects xattr namespace handling - root can access non-user namespaces.
+    /// Decides how a received non-user xattr name is stored.
     #[inline]
     #[must_use]
-    pub const fn with_am_root(mut self, am_root: bool) -> Self {
+    pub const fn with_am_root(mut self, am_root: AmRoot) -> Self {
         self.am_root = am_root;
         self
     }
