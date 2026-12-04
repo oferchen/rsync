@@ -548,6 +548,86 @@ fn secure_chmod_at_dirfd_does_not_follow_symlinked_leaf() {
     );
 }
 
+/// Plant `root/leaf -> root/outside_target` (mode 0600) and return the target.
+fn plant_escaping_leaf(root: &Path) -> std::path::PathBuf {
+    let outside = root.join("outside_target");
+    std::fs::write(&outside, b"OUTSIDE").expect("write outside");
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o600))
+        .expect("seed outside");
+    symlink(&outside, root.join("leaf")).expect("plant leaf symlink");
+    outside
+}
+
+fn mode_of(path: &Path) -> u32 {
+    std::fs::symlink_metadata(path)
+        .expect("stat")
+        .permissions()
+        .mode()
+        & 0o7777
+}
+
+#[test]
+fn secure_chmod_at_dirfd_refuses_symlinked_leaf_for_an_entry_mode() {
+    // upstream: t_chmod_secure.c Scenario E - a confined chmod whose leaf is a
+    // symlink to an outside file must leave the target alone. 3.5.2's
+    // do_fchmodat_nofollow() refuses with ELOOP before any chmod is issued.
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let outside = plant_escaping_leaf(&root);
+    let parent = secure_open_dir(&root).expect("resolve parent");
+
+    let err = secure_chmod_at_dirfd(parent.as_fd(), std::ffi::OsStr::new("leaf"), 0o666, true)
+        .expect_err("a symlinked leaf must be refused");
+    assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+    assert_eq!(
+        mode_of(&outside),
+        0o600,
+        "the outside target must keep its mode"
+    );
+}
+
+#[test]
+fn secure_chmod_at_refuses_symlinked_leaf_for_an_entry_mode() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let outside = plant_escaping_leaf(&root);
+
+    let err = secure_chmod_at(&root.join("leaf"), 0o666, true)
+        .expect_err("a symlinked leaf must be refused");
+    assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+    assert_eq!(
+        mode_of(&outside),
+        0o600,
+        "the outside target must keep its mode"
+    );
+}
+
+#[test]
+fn secure_chmod_at_sets_mode_on_an_unreadable_file() {
+    // An owner-only 0000 file cannot be opened O_RDONLY by its owner, so the
+    // descriptor path fails with EACCES and upstream falls through to
+    // fchmodat(AT_SYMLINK_NOFOLLOW); the mode must still land.
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let file = root.join("locked");
+    std::fs::write(&file, b"x").expect("write");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("lock");
+
+    secure_chmod_at(&file, 0o640, true).expect("chmod an unreadable file");
+    assert_eq!(mode_of(&file), 0o640);
+}
+
+#[test]
+fn secure_chmod_at_sets_mode_on_a_directory_and_a_fifo() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let dir = root.join("d");
+    std::fs::create_dir(&dir).expect("mkdir");
+    let fifo = root.join("p");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_retain(0o600)).expect("mkfifo");
+
+    secure_chmod_at(&dir, 0o750, true).expect("chmod directory");
+    secure_chmod_at(&fifo, 0o640, true).expect("chmod fifo without blocking");
+    assert_eq!(mode_of(&dir), 0o750);
+    assert_eq!(mode_of(&fifo), 0o640);
+}
+
 #[test]
 fn secure_utimes_at_dirfd_sets_mtime_via_shared_parent() {
     // The shared-dirfd utimes must land the mtime the per-attribute
