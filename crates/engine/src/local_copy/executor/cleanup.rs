@@ -2581,4 +2581,115 @@ mod nested_plan_tests {
             assert_eq!(mode & 0o777, 0o555, "{dir} mode changed by a dry run");
         }
     }
+
+    /// Whether the delete pass may chmod: upstream sets `DEL_NO_UID_WRITE` only
+    /// when `!am_root` (generator.c:383, delete.c:155).
+    #[cfg(unix)]
+    fn grants_owner_write() -> bool {
+        !rustix::process::geteuid().is_root()
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path)
+            .expect("stat")
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    #[cfg(unix)]
+    fn chmod(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+
+    #[cfg(unix)]
+    fn run_delete_pass(dst: &Path, execution: LocalCopyExecution, cap: Option<u64>) -> CopyContext {
+        let options = LocalCopyOptions::default().delete(true).max_deletions(cap);
+        let mut context = CopyContext::new(execution, options, None, dst.to_path_buf());
+        delete_extraneous_entries_via_emitter(
+            &mut context,
+            dst,
+            None,
+            &[] as &[&str],
+            RealDeleteFs,
+        )
+        .expect("delete pass");
+        context
+    }
+
+    /// The u+w grant lands on the inode, so a hard link kept outside the
+    /// destination shows it: rsync 3.5.2 leaves the kept name 0644 after
+    /// deleting a 0444 link (delete.c:155-156 chmods each listed child), on
+    /// the uncapped and the capped walk alike.
+    #[cfg(unix)]
+    #[test]
+    fn a_deleted_read_only_hard_link_leaves_its_kept_name_owner_writable() {
+        for cap in [None, Some(100)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (dst, kept) = (tmp.path().join("dst"), tmp.path().join("kept"));
+            fs::create_dir_all(dst.join("d")).expect("mkdir");
+            fs::write(&kept, "x").expect("write");
+            chmod(&kept, 0o444);
+            fs::hard_link(&kept, dst.join("d/h")).expect("link");
+
+            run_delete_pass(&dst, LocalCopyExecution::Apply, cap);
+
+            assert!(!dst.join("d").exists(), "cap {cap:?}: d left behind");
+            let expected = if grants_owner_write() { 0o644 } else { 0o444 };
+            assert_eq!(mode_of(&kept), expected, "cap {cap:?}");
+        }
+    }
+
+    /// A child is granted u+w when its parent lists it, before its own listing
+    /// is tried. rsync 3.5.2 therefore leaves an unreadable doomed directory at
+    /// 0200 and its 0555 parent at 0755, both kept because the listing failed.
+    #[cfg(unix)]
+    #[test]
+    fn an_unlistable_doomed_directory_keeps_the_grant_from_its_listing() {
+        for cap in [None, Some(100)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let dst = tmp.path().join("dst");
+            fs::create_dir_all(dst.join("p/e")).expect("mkdir");
+            fs::write(dst.join("p/e/f"), "x").expect("write");
+            chmod(&dst.join("p/e"), 0o000);
+            chmod(&dst.join("p"), 0o555);
+
+            run_delete_pass(&dst, LocalCopyExecution::Apply, cap);
+
+            if grants_owner_write() {
+                assert_eq!(mode_of(&dst.join("p")), 0o755, "cap {cap:?}");
+                assert_eq!(mode_of(&dst.join("p/e")), 0o200, "cap {cap:?}");
+                chmod(&dst.join("p/e"), 0o700);
+            } else {
+                assert!(
+                    !dst.join("p").exists(),
+                    "cap {cap:?}: root lists and removes p"
+                );
+            }
+        }
+    }
+
+    /// A dry run's rmdir "succeeds" (syscall.c `do_rmdir` under `dry_run`), so
+    /// rsync 3.5.2 reports a directory it could not list as deleted rather than
+    /// as non-empty - and changes no mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_dry_run_counts_an_unlistable_doomed_directory_as_deleted() {
+        for cap in [None, Some(100)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let dst = tmp.path().join("dst");
+            fs::create_dir_all(dst.join("d")).expect("mkdir");
+            fs::write(dst.join("d/f"), "x").expect("write");
+            chmod(&dst.join("d"), 0o000);
+
+            let context = run_delete_pass(&dst, LocalCopyExecution::DryRun, cap);
+
+            assert_eq!(context.summary().deleted_dirs(), 1, "cap {cap:?}");
+            assert_eq!(mode_of(&dst.join("d")), 0o000, "cap {cap:?}");
+            chmod(&dst.join("d"), 0o700);
+        }
+    }
 }
