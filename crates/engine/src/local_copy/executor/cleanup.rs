@@ -206,7 +206,7 @@ fn delete_extraneous_entries_via_emitter<S: AsRef<OsStr>, F>(
     fs: F,
 ) -> Result<(), LocalCopyError>
 where
-    F: DeleteFs + Sync + Send + 'static,
+    F: DeleteFs + Copy + Sync + Send + 'static,
 {
     // Route through the leaf-granular serial executor when any condition
     // holds; the wholesale `remove_dir_all` emitter below cannot serve them:
@@ -266,7 +266,7 @@ fn execute_delete_plan<F>(
     fs: F,
 ) -> Result<(), LocalCopyError>
 where
-    F: DeleteFs + Sync + Send + 'static,
+    F: DeleteFs + Copy + Sync + Send + 'static,
 {
     // Under --one-file-system the wholesale `remove_dir_all` emitter must not
     // run at all: it would recurse across a mount boundary nested inside a
@@ -310,6 +310,52 @@ where
         return Ok(());
     }
 
+    for chunk in split_after_directories(plan) {
+        execute_delete_chunk(context, destination, relative, chunk, fs)?;
+    }
+    Ok(())
+}
+
+/// Splits `plan` so each chunk ends with an extraneous directory, keeping
+/// emission order.
+///
+/// upstream: generator.c:366-392 delete_in_dir() finishes delete_item() on one
+/// extraneous entry, subtree included, before it looks at the next, and
+/// delete.c:174 frees each listing once its directory is done. Running the
+/// side effects, emitter and row commit per chunk holds one doomed subtree at
+/// a time instead of the whole sweep; plain files stay batched so they share
+/// one held directory.
+fn split_after_directories(plan: DeletePlan) -> Vec<DeletePlan> {
+    let mut chunks = Vec::new();
+    let mut chunk = Vec::new();
+    for entry in plan.extras {
+        let closes_chunk = matches!(entry.kind, DeleteEntryKind::Dir);
+        chunk.push(entry);
+        if closes_chunk {
+            chunks.push(DeletePlan::from_extras(
+                plan.directory.clone(),
+                std::mem::take(&mut chunk),
+            ));
+        }
+    }
+    if !chunk.is_empty() {
+        chunks.push(DeletePlan::from_extras(plan.directory, chunk));
+    }
+    chunks
+}
+
+/// Runs the side effects, the emitter and the row commit for one chunk of a
+/// directory's extras; see [`split_after_directories`].
+fn execute_delete_chunk<F>(
+    context: &mut CopyContext,
+    destination: &Path,
+    relative: Option<&Path>,
+    plan: DeletePlan,
+    fs: F,
+) -> Result<(), LocalCopyError>
+where
+    F: DeleteFs + Sync + Send + 'static,
+{
     // Build a single-directory DeleteContext, observe the segment so the cursor
     // yields the directory, publish the plan directly into the context's map,
     // and drain via emit_one.
@@ -2072,6 +2118,40 @@ mod nested_plan_tests {
     use super::*;
     use crate::delete::{DeleteEvent, RecordingDeleteFs};
     use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
+
+    /// upstream generator.c:366-392 finishes one extraneous entry before the
+    /// next, so a chunk closes after each directory while a run of files
+    /// stays together.
+    #[test]
+    fn chunks_close_after_each_extraneous_directory() {
+        let entry = |name: &str, kind| DeleteEntry::new(OsString::from(name), kind);
+        let plan = DeletePlan::from_extras(
+            PathBuf::from("/dst"),
+            vec![
+                entry("f1", DeleteEntryKind::File),
+                entry("d1", DeleteEntryKind::Dir),
+                entry("f2", DeleteEntryKind::File),
+                entry("f3", DeleteEntryKind::Symlink),
+                entry("d2", DeleteEntryKind::Dir),
+                entry("f4", DeleteEntryKind::File),
+            ],
+        );
+        let names: Vec<Vec<String>> = split_after_directories(plan)
+            .into_iter()
+            .map(|chunk| {
+                assert_eq!(chunk.directory, PathBuf::from("/dst"));
+                chunk
+                    .extras
+                    .into_iter()
+                    .map(|e| e.name.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [vec!["f1", "d1"], vec!["f2", "f3", "d2"], vec!["f4"]]
+        );
+    }
 
     /// upstream delete.c:91-183 `delete_dir_contents` lists a doomed directory
     /// once and deletes from that listing. The side-effect pass already lists
