@@ -327,11 +327,9 @@ fn anchored_metadata(_path: &Path, _follow: bool) -> Option<io::Result<EntryMeta
 mod imp {
     use super::*;
 
-    use std::ffi::CString;
     #[cfg(any(target_os = "linux", target_os = "android"))]
     use std::fs::File;
-    use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
-    use std::os::unix::ffi::OsStrExt;
+    use std::os::fd::{BorrowedFd, OwnedFd};
 
     /// `stat`/`lstat` `relative` beneath `dirfd`.
     ///
@@ -431,55 +429,18 @@ mod imp {
 
     /// Open `path` relative to the process cwd with `flags`.
     pub(super) fn open_at_cwd(path: &Path, flags: i32) -> io::Result<OwnedFd> {
-        // `AT_FDCWD` is the documented "resolve from the process cwd"
-        // sentinel, not a descriptor, and an absolute path ignores it
-        // entirely. Wrapping it as a `BorrowedFd` would misstate ownership, so
-        // the raw form is passed straight through and this arm does not go
-        // through `openat` above.
-        let c_path = c_path(path)?;
-        // SAFETY: `c_path` is a valid NUL-terminated C string that outlives
-        // the call. `openat` is a thread-safe syscall wrapper returning either
-        // a fresh owned descriptor or -1 with `errno` set; ownership of any
-        // non-negative fd transfers immediately to `OwnedFd::from_raw_fd`,
-        // which is its only owner and closes it on drop.
-        #[allow(unsafe_code)]
-        let raw = unsafe { libc::openat(libc::AT_FDCWD, c_path.as_ptr(), flags) };
-        owned_or_errno(raw)
+        openat(nix::fcntl::AT_FDCWD, path, flags)
     }
 
+    /// `openat(dirfd, relative, flags)` through the C library symbol, as
+    /// upstream's walk calls it; an interior NUL fails with `EINVAL`.
     fn openat(dirfd: BorrowedFd<'_>, relative: &Path, flags: i32) -> io::Result<OwnedFd> {
-        use std::os::fd::AsRawFd;
-
-        let c_path = c_path(relative)?;
-        // SAFETY: `dirfd` is a live borrowed descriptor for the duration of
-        // the call and `c_path` is a valid NUL-terminated C string that
-        // outlives it. `openat` is a thread-safe syscall wrapper returning
-        // either a fresh owned descriptor or -1 with `errno` set; ownership of
-        // any non-negative fd transfers immediately to `OwnedFd::from_raw_fd`,
-        // which is its only owner and closes it on drop.
-        #[allow(unsafe_code)]
-        let raw = unsafe { libc::openat(dirfd.as_raw_fd(), c_path.as_ptr(), flags) };
-        owned_or_errno(raw)
-    }
-
-    fn owned_or_errno(raw: i32) -> io::Result<OwnedFd> {
-        if raw < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `raw` is a non-negative descriptor just returned by
-        // `openat(2)` with `O_CLOEXEC`, not duplicated or retained anywhere
-        // else, so this is its sole owner.
-        #[allow(unsafe_code)]
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        Ok(fd)
-    }
-
-    fn c_path(path: &Path) -> io::Result<CString> {
-        CString::new(path.as_os_str().as_bytes()).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "path contains interior null byte",
-            )
-        })
+        use nix::{fcntl::OFlag, sys::stat::Mode};
+        Ok(nix::fcntl::openat(
+            dirfd,
+            relative,
+            OFlag::from_bits_retain(flags),
+            Mode::empty(),
+        )?)
     }
 }

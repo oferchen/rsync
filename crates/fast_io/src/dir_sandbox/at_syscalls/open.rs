@@ -7,11 +7,10 @@
 //! fallback paths translate the libc `O_*` bits the stdlib exposes onto
 //! [`std::fs::OpenOptions`] / [`std::fs::read_link`].
 
-use std::ffi::{CString, OsStr};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 
 use super::lstat::single_component_leaf;
@@ -38,44 +37,12 @@ use super::lstat::single_component_leaf;
 /// - `ENOTDIR` when `dirfd` is not a directory.
 /// - `ELOOP` when `flags` includes `O_NOFOLLOW` and `name` is a symlink.
 /// - `EACCES` when the caller lacks the required permissions on `dirfd`.
-/// - `EINVAL` when `name` contains an interior NUL byte (translated
-///   from [`std::ffi::NulError`]).
+/// - `EINVAL` when `name` contains an interior NUL byte.
 pub fn openat(dirfd: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> io::Result<File> {
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-
-    // SAFETY:
-    // - `dirfd.as_raw_fd()` returns the raw fd of a `BorrowedFd<'_>`
-    //   whose lifetime is bound to the borrow and outlives the syscall.
-    // - `c_name.as_ptr()` is a valid NUL-terminated C string borrowed
-    //   for the duration of the call; the kernel does not retain the
-    //   pointer past return.
-    // - `flags` is forwarded verbatim; the caller is responsible for
-    //   passing a valid `O_*` bitmask.
-    // - `mode` is interpreted by the kernel as `mode_t` and is consulted
-    //   only when `flags` includes `O_CREAT`; for other call shapes the
-    //   kernel ignores it.
-    #[allow(unsafe_code)]
-    let raw = unsafe {
-        libc::openat(
-            dirfd.as_raw_fd(),
-            c_name.as_ptr(),
-            flags,
-            mode as libc::c_uint,
-        )
-    };
-
-    if raw < 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    // SAFETY: `openat(2)` returned a non-negative fd that we own
-    // exclusively. We do not duplicate, leak, or alias `raw` anywhere
-    // else, so wrapping it as a `File` (which takes exclusive ownership)
-    // is sound.
-    #[allow(unsafe_code)]
-    let file = unsafe { File::from_raw_fd(raw) };
-    Ok(file)
+    use nix::{fcntl::OFlag, sys::stat::Mode};
+    let mode = Mode::from_bits_retain(mode as libc::mode_t);
+    let fd = nix::fcntl::openat(dirfd, name, OFlag::from_bits_retain(flags), mode)?;
+    Ok(File::from(fd))
 }
 
 /// Issue `openat` against `link_path` when the `sandbox` root is the
@@ -273,11 +240,6 @@ pub fn open_inplace_output_via_sandbox_or_fallback(
 /// itself), so a TOCTOU swap on the leaf cannot redirect the call to a
 /// different inode.
 ///
-/// The helper starts with a 256-byte buffer and doubles until the
-/// kernel reports the full target fit (return value strictly less than
-/// the buffer size) or the buffer exceeds `PATH_MAX`, at which point
-/// the helper returns `ENAMETOOLONG`.
-///
 /// `name` must not contain an interior NUL byte; callers that pull
 /// names from `Path::file_name` cannot trigger this.
 ///
@@ -288,57 +250,9 @@ pub fn open_inplace_output_via_sandbox_or_fallback(
 /// - `EINVAL` when `name` is not a symbolic link.
 /// - `ENOTDIR` when `dirfd` is not a directory.
 /// - `EACCES` when the caller lacks search permission on `dirfd`.
-/// - `ENAMETOOLONG` when the link target exceeds `PATH_MAX`.
-/// - `EINVAL` when `name` contains an interior NUL byte (translated
-///   from [`std::ffi::NulError`]).
+/// - `EINVAL` when `name` contains an interior NUL byte.
 pub fn readlinkat(dirfd: BorrowedFd<'_>, name: &OsStr) -> io::Result<PathBuf> {
-    use std::ffi::OsString;
-
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-
-    // PATH_MAX cap; double the buffer until the kernel reports a result
-    // strictly smaller than `buf.len()` (full target fit) or we exceed
-    // the cap, in which case the link target is pathologically long and
-    // we surface ENAMETOOLONG verbatim.
-    let mut cap = 256usize;
-    let max_cap = libc::PATH_MAX as usize;
-    let mut buf: Vec<u8> = vec![0; cap];
-    loop {
-        // SAFETY:
-        // - `dirfd.as_raw_fd()` returns the raw fd of a `BorrowedFd<'_>`
-        //   whose lifetime outlives the syscall.
-        // - `c_name.as_ptr()` is a valid NUL-terminated C string
-        //   borrowed for the duration of the call.
-        // - `buf.as_mut_ptr()` points at `cap` writable bytes the kernel
-        //   may fill; the result count cannot exceed `cap` so the write
-        //   stays in-bounds.
-        #[allow(unsafe_code)]
-        let rc = unsafe {
-            libc::readlinkat(
-                dirfd.as_raw_fd(),
-                c_name.as_ptr(),
-                buf.as_mut_ptr() as *mut libc::c_char,
-                cap,
-            )
-        };
-        if rc < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let used = rc as usize;
-        if used < cap {
-            buf.truncate(used);
-            let os = OsString::from_vec(buf);
-            return Ok(PathBuf::from(os));
-        }
-        // Buffer was filled exactly; the target may be longer. Grow and
-        // retry until we either fit or exceed PATH_MAX.
-        if cap >= max_cap {
-            return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
-        }
-        cap = (cap * 2).min(max_cap);
-        buf.resize(cap, 0);
-    }
+    Ok(PathBuf::from(nix::fcntl::readlinkat(dirfd, name)?))
 }
 
 /// Issue `readlinkat` against `link_path` when the `sandbox` root is
