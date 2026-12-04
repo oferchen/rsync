@@ -291,10 +291,10 @@ pub fn read_dir(path: &Path) -> io::Result<Vec<(std::ffi::OsString, EntryMetadat
 pub fn set_permissions(path: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
+        use nix::sys::stat::{FchmodatFlags, Mode};
+        let mode = Mode::from_bits_retain(mode as libc::mode_t);
         at_call(path, |dirfd, name| {
-            // SAFETY: `name` is a valid NUL-terminated string and `dirfd` is
-            // `AT_FDCWD` or the pinned descriptor kept alive by the caller.
-            unsafe { libc::fchmodat(dirfd, name, mode as libc::mode_t, 0) }
+            nix::sys::stat::fchmodat(dirfd, name, mode, FchmodatFlags::FollowSymlink)
         })
     }
     #[cfg(not(unix))]
@@ -315,21 +315,11 @@ pub fn set_permissions(path: &Path, mode: u32) -> io::Result<()> {
 pub fn set_mtime(path: &Path, mtime: filetime::FileTime) -> io::Result<()> {
     #[cfg(unix)]
     {
-        let times = [
-            libc::timespec {
-                tv_sec: 0,
-                tv_nsec: libc::UTIME_OMIT,
-            },
-            libc::timespec {
-                tv_sec: mtime.unix_seconds() as _,
-                tv_nsec: libc::c_long::from(mtime.nanoseconds() as i32),
-            },
-        ];
+        use nix::sys::{stat::UtimensatFlags, time::TimeSpec};
+        let mtime = TimeSpec::new(mtime.unix_seconds() as _, mtime.nanoseconds() as _);
         at_call(path, |dirfd, name| {
-            // SAFETY: `name` is a valid NUL-terminated string, `dirfd` is
-            // `AT_FDCWD` or the pinned descriptor kept alive by the caller, and
-            // `times` is a two-element array as `utimensat` requires.
-            unsafe { libc::utimensat(dirfd, name, times.as_ptr(), 0) }
+            let flags = UtimensatFlags::FollowSymlink;
+            nix::sys::stat::utimensat(dirfd, name, &TimeSpec::UTIME_OMIT, &mtime, flags)
         })
     }
     #[cfg(not(unix))]
@@ -343,22 +333,12 @@ pub fn set_mtime(path: &Path, mtime: filetime::FileTime) -> io::Result<()> {
 #[cfg(unix)]
 fn at_call(
     path: &Path,
-    call: impl FnOnce(libc::c_int, *const libc::c_char) -> libc::c_int,
+    call: impl FnOnce(std::os::fd::BorrowedFd<'_>, &Path) -> nix::Result<()>,
 ) -> io::Result<()> {
-    use std::ffi::CString;
-    use std::os::fd::AsRawFd;
-    use std::os::unix::ffi::OsStrExt;
-    let anchored = crate::confinement::pinned_destination_relative(path);
-    let (dirfd, name) = match &anchored {
-        Some((fd, relative)) => (fd.as_raw_fd(), relative.as_path()),
-        None => (libc::AT_FDCWD, path),
-    };
-    let c_name = CString::new(name.as_os_str().as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    if call(dirfd, c_name.as_ptr()) == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+    use std::os::fd::AsFd;
+    match crate::confinement::pinned_destination_relative(path) {
+        Some((fd, relative)) => Ok(call(fd.as_fd(), &relative)?),
+        None => Ok(call(nix::fcntl::AT_FDCWD, path)?),
     }
 }
 

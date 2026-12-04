@@ -7,10 +7,9 @@
 //! final-name commit, selecting the sandbox fast path when both leaves
 //! are single components under the same destination parent.
 
-use std::ffi::{CString, OsStr, OsString};
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 
 use super::lstat::single_component_leaf;
@@ -53,8 +52,7 @@ const RENAME_NOREPLACE: libc::c_uint = 1;
 /// - `ENOTDIR` when `old_name` is a directory but `new_name` exists
 ///   and is not, or vice versa.
 /// - `EACCES` when the caller lacks the required permissions.
-/// - `EINVAL` when either name contains an interior NUL byte
-///   (translated from [`std::ffi::NulError`]).
+/// - `EINVAL` when either name contains an interior NUL byte.
 pub fn renameat(
     old_dirfd: BorrowedFd<'_>,
     old_name: &OsStr,
@@ -62,14 +60,16 @@ pub fn renameat(
     new_name: &OsStr,
     #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] replace: bool,
 ) -> io::Result<()> {
-    let c_old = CString::new(old_name.as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    let c_new = CString::new(new_name.as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-
     #[cfg(target_os = "linux")]
     {
         if !replace {
+            use std::ffi::CString;
+            use std::os::fd::AsRawFd;
+            use std::os::unix::ffi::OsStrExt;
+            let c_old = CString::new(old_name.as_bytes())
+                .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+            let c_new = CString::new(new_name.as_bytes())
+                .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
             // SAFETY:
             // - Both `BorrowedFd<'_>` arguments outlive the syscall
             //   (lifetime bound to the borrows passed in).
@@ -106,27 +106,9 @@ pub fn renameat(
             }
         }
     }
-    // SAFETY:
-    // - Both `BorrowedFd<'_>` arguments outlive the syscall.
-    // - Both `CString` arguments are valid NUL-terminated C strings
-    //   borrowed for the duration of the call.
-    // - `renameat(2)` is the POSIX-portable rename entry point and
-    //   accepts dirfds plus relative names without flag knobs.
-    #[allow(unsafe_code)]
-    let rc = unsafe {
-        libc::renameat(
-            old_dirfd.as_raw_fd(),
-            c_old.as_ptr(),
-            new_dirfd.as_raw_fd(),
-            c_new.as_ptr(),
-        )
-    };
-
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    Ok(nix::fcntl::renameat(
+        old_dirfd, old_name, new_dirfd, new_name,
+    )?)
 }
 
 /// Issue `renameat` against `old_link_path` / `new_link_path` when the

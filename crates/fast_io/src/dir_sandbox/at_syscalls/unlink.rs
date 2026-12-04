@@ -12,7 +12,6 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsFd;
-use std::os::fd::AsRawFd;
 use std::os::fd::BorrowedFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -24,7 +23,6 @@ use super::metadata::{AtMetadata, fstatat_nofollow};
 use super::metadata_ops::fchmodat;
 use super::nested::{ParentAnchor, anchor_parent};
 use super::open::openat;
-use std::ffi::CString;
 
 /// Owner write bit (`S_IWUSR`). A plain `u32` constant rather than
 /// `libc::S_IWUSR` (whose type varies by target) sidesteps a
@@ -61,10 +59,10 @@ pub enum UnlinkFlags {
 
 impl UnlinkFlags {
     /// Returns the raw `flags` argument for `unlinkat(2)`.
-    fn as_raw(self) -> libc::c_int {
+    fn as_nix(self) -> nix::unistd::UnlinkatFlags {
         match self {
-            Self::File => 0,
-            Self::Dir => libc::AT_REMOVEDIR,
+            Self::File => nix::unistd::UnlinkatFlags::NoRemoveDir,
+            Self::Dir => nix::unistd::UnlinkatFlags::RemoveDir,
         }
     }
 }
@@ -136,32 +134,11 @@ pub struct UnlinkFailure {
 /// - `ENOTEMPTY` (or `EEXIST` on some BSDs) when
 ///   [`UnlinkFlags::Dir`] is asked for a non-empty directory.
 /// - `EACCES` when the caller lacks write permission on `dirfd`.
-/// - `EINVAL` when `name` contains an interior NUL byte (translated
-///   from [`std::ffi::NulError`]).
+/// - `EINVAL` when `name` contains an interior NUL byte.
 pub fn unlinkat(dirfd: BorrowedFd<'_>, name: &OsStr, flags: UnlinkFlags) -> io::Result<()> {
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-
-    // SAFETY:
-    // - `dirfd.as_raw_fd()` returns the raw fd of a `BorrowedFd<'_>`
-    //   whose lifetime is bound to the borrow and outlives the syscall.
-    // - `c_name.as_ptr()` is a valid NUL-terminated C string borrowed
-    //   for the duration of the call; the kernel does not retain the
-    //   pointer past return.
-    // - `flags` is either 0 or `AT_REMOVEDIR`, the only valid values
-    //   `unlinkat(2)` accepts. `UnlinkFlags::as_raw` enforces this
-    //   discriminator-to-flag mapping at the type level.
-    // - `unlinkat(2)` never follows a terminal symlink, regardless of
-    //   the flag, so a swap-to-symlink TOCTOU on `name` cannot
-    //   redirect the unlink to an attacker-chosen target inode.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::unlinkat(dirfd.as_raw_fd(), c_name.as_ptr(), flags.as_raw()) };
-
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    // `unlinkat(2)` never follows a terminal symlink, regardless of the
+    // flag, so a swap-to-symlink on `name` cannot redirect the unlink.
+    Ok(nix::unistd::unlinkat(dirfd, name, flags.as_nix())?)
 }
 
 /// Remove `path`, resolved against the process working directory, via

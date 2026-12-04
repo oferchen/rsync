@@ -6,9 +6,9 @@
 //! [`secure_chmod_at`] that walks the parent through
 //! [`crate::secure_open_dir`].
 
-use std::ffi::{CStr, CString, OsStr};
+use std::ffi::{CString, OsStr};
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -43,40 +43,14 @@ pub fn fchmodat(
     mode: u32,
     follow_symlinks: bool,
 ) -> io::Result<()> {
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    use nix::sys::stat::{FchmodatFlags, Mode};
     let flags = if follow_symlinks {
-        0
+        FchmodatFlags::FollowSymlink
     } else {
-        libc::AT_SYMLINK_NOFOLLOW
+        FchmodatFlags::NoFollowSymlink
     };
-
-    // SAFETY:
-    // - `dirfd.as_raw_fd()` returns the raw fd of a `BorrowedFd<'_>` whose
-    //   lifetime outlives the syscall.
-    // - `c_name.as_ptr()` is a valid NUL-terminated C string borrowed for
-    //   the duration of the call.
-    // - `mode` is interpreted by the kernel as `mode_t`; the cast is the
-    //   identity on every supported target (mode_t is u32 on Linux, u16 on
-    //   macOS — `as` truncates the upper 16 bits, which are unused by the
-    //   POSIX permission bitmask).
-    // - `flags` is either `0` or `AT_SYMLINK_NOFOLLOW`, the only values
-    //   `fchmodat(2)` accepts.
-    #[allow(unsafe_code)]
-    let rc = unsafe {
-        libc::fchmodat(
-            dirfd.as_raw_fd(),
-            c_name.as_ptr(),
-            mode as libc::mode_t,
-            flags,
-        )
-    };
-
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    let mode = Mode::from_bits_retain(mode as libc::mode_t);
+    Ok(nix::sys::stat::fchmodat(dirfd, name, mode, flags)?)
 }
 
 /// Issue `fchownat(dirfd, name, uid, gid, flags)`.
@@ -104,38 +78,16 @@ pub fn fchownat(
     gid: u32,
     follow_symlinks: bool,
 ) -> io::Result<()> {
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    let flags = if follow_symlinks {
-        0
-    } else {
-        libc::AT_SYMLINK_NOFOLLOW
-    };
-
-    // SAFETY:
-    // - `dirfd.as_raw_fd()` returns a raw fd whose lifetime is bound to
-    //   the borrow and outlives the syscall.
-    // - `c_name.as_ptr()` is a valid NUL-terminated C string.
-    // - `uid as uid_t` / `gid as gid_t` are identity casts on every
-    //   supported target (`uid_t` and `gid_t` are `u32`).
-    // - `flags` is either `0` or `AT_SYMLINK_NOFOLLOW`, the only values
-    //   `fchownat(2)` accepts.
-    #[allow(unsafe_code)]
-    let rc = unsafe {
-        libc::fchownat(
-            dirfd.as_raw_fd(),
-            c_name.as_ptr(),
-            uid as libc::uid_t,
-            gid as libc::gid_t,
-            flags,
-        )
-    };
-
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    use nix::unistd::{Gid, Uid};
+    let uid = Some(Uid::from_raw(uid));
+    let gid = Some(Gid::from_raw(gid));
+    Ok(nix::unistd::fchownat(
+        dirfd,
+        name,
+        uid,
+        gid,
+        at_flags(follow_symlinks),
+    )?)
 }
 
 /// Issue `utimensat(dirfd, name, [atime, mtime], flags)` with nanosecond
@@ -162,40 +114,7 @@ pub fn utimensat(
     mtime: FileTime,
     follow_symlinks: bool,
 ) -> io::Result<()> {
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    let flags = if follow_symlinks {
-        0
-    } else {
-        libc::AT_SYMLINK_NOFOLLOW
-    };
-    let times = [
-        libc::timespec {
-            tv_sec: atime.unix_seconds() as _,
-            tv_nsec: atime.nanoseconds() as _,
-        },
-        libc::timespec {
-            tv_sec: mtime.unix_seconds() as _,
-            tv_nsec: mtime.nanoseconds() as _,
-        },
-    ];
-
-    // SAFETY:
-    // - `dirfd.as_raw_fd()` returns a raw fd whose lifetime outlives the
-    //   syscall.
-    // - `c_name.as_ptr()` is a valid NUL-terminated C string.
-    // - `times.as_ptr()` points at a stack-local `[timespec; 2]` (atime,
-    //   mtime) that the kernel reads through for the duration of the call.
-    // - `flags` is either `0` or `AT_SYMLINK_NOFOLLOW`, the only values
-    //   `utimensat(2)` accepts.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::utimensat(dirfd.as_raw_fd(), c_name.as_ptr(), times.as_ptr(), flags) };
-
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    utimensat_omit(dirfd, name, Some(atime), Some(mtime), follow_symlinks)
 }
 
 /// Chmod `link_path` through the destination sandbox.
@@ -396,9 +315,7 @@ pub fn secure_utimes_at_dirfd(
     mtime: Option<FileTime>,
     follow_symlinks: bool,
 ) -> io::Result<()> {
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    utimensat_omit_raw(parent.as_raw_fd(), &c_name, atime, mtime, follow_symlinks)
+    utimensat_omit(parent, name, atime, mtime, follow_symlinks)
 }
 
 /// Path-based `chown(2)` / `lchown(2)` on `link_path` through the libc
@@ -486,51 +403,43 @@ pub fn secure_chown_at(path: &Path, uid: u32, gid: u32, follow_symlinks: bool) -
     fchownat(dirfd.as_fd(), leaf, uid, gid, follow_symlinks)
 }
 
-/// Build a `timespec` for a `utimensat` slot, mapping `None` to
-/// `UTIME_OMIT` so the corresponding timestamp is left unchanged.
-fn omit_timespec(time: Option<FileTime>) -> libc::timespec {
-    match time {
-        Some(time) => libc::timespec {
-            tv_sec: time.unix_seconds() as _,
-            tv_nsec: time.nanoseconds() as _,
-        },
-        None => libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT,
-        },
+/// `AT_SYMLINK_NOFOLLOW` unless the leaf is to be followed.
+fn at_flags(follow_symlinks: bool) -> nix::fcntl::AtFlags {
+    if follow_symlinks {
+        nix::fcntl::AtFlags::empty()
+    } else {
+        nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW
     }
+}
+
+/// A `utimensat` slot, with `None` mapped to `UTIME_OMIT` so the
+/// corresponding timestamp is left unchanged.
+fn omit_timespec(time: Option<FileTime>) -> nix::sys::time::TimeSpec {
+    use nix::sys::time::TimeSpec;
+    time.map_or(TimeSpec::UTIME_OMIT, |time| {
+        TimeSpec::new(time.unix_seconds() as _, time.nanoseconds() as _)
+    })
 }
 
 /// Issue `utimensat(dirfd, name, [atime, mtime], flags)` where either
 /// slot may be `None` (mapped to `UTIME_OMIT`).
-fn utimensat_omit_raw(
-    dirfd: libc::c_int,
-    c_name: &CStr,
+fn utimensat_omit(
+    dirfd: BorrowedFd<'_>,
+    name: &(impl nix::NixPath + ?Sized),
     atime: Option<FileTime>,
     mtime: Option<FileTime>,
     follow_symlinks: bool,
 ) -> io::Result<()> {
+    use nix::sys::stat::UtimensatFlags;
     let flags = if follow_symlinks {
-        0
+        UtimensatFlags::FollowSymlink
     } else {
-        libc::AT_SYMLINK_NOFOLLOW
+        UtimensatFlags::NoFollowSymlink
     };
-    let times = [omit_timespec(atime), omit_timespec(mtime)];
-    // SAFETY:
-    // - `dirfd` is either a raw fd owned by the caller for the duration of
-    //   the call or `AT_FDCWD`.
-    // - `c_name.as_ptr()` is a valid NUL-terminated C string.
-    // - `times.as_ptr()` points at a stack-local `[timespec; 2]` the
-    //   kernel reads through for the duration of the call.
-    // - `flags` is either `0` or `AT_SYMLINK_NOFOLLOW`, the only values
-    //   `utimensat(2)` accepts.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::utimensat(dirfd, c_name.as_ptr(), times.as_ptr(), flags) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    let (atime, mtime) = (omit_timespec(atime), omit_timespec(mtime));
+    Ok(nix::sys::stat::utimensat(
+        dirfd, name, &atime, &mtime, flags,
+    )?)
 }
 
 /// Set atime/mtime on `path`, resolved against the working directory, with
@@ -544,9 +453,7 @@ pub(crate) fn utimensat_path(
     mtime: Option<FileTime>,
     follow_symlinks: bool,
 ) -> io::Result<()> {
-    let c_path = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    utimensat_omit_raw(libc::AT_FDCWD, &c_path, atime, mtime, follow_symlinks)
+    utimensat_omit(nix::fcntl::AT_FDCWD, path, atime, mtime, follow_symlinks)
 }
 
 /// Set atime/mtime on `path` after walking its parent through
@@ -586,16 +493,10 @@ pub fn secure_utimes_at(
             let leaf = path
                 .file_name()
                 .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-            let c_leaf = CString::new(leaf.as_bytes())
-                .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
             let dirfd = crate::secure_open_dir(parent)?;
-            utimensat_omit_raw(dirfd.as_raw_fd(), &c_leaf, atime, mtime, follow_symlinks)
+            utimensat_omit(dirfd.as_fd(), leaf, atime, mtime, follow_symlinks)
         }
-        _ => {
-            let c_path = CString::new(path.as_os_str().as_bytes())
-                .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-            utimensat_omit_raw(libc::AT_FDCWD, &c_path, atime, mtime, follow_symlinks)
-        }
+        _ => utimensat_omit(nix::fcntl::AT_FDCWD, path, atime, mtime, follow_symlinks),
     }
 }
 
