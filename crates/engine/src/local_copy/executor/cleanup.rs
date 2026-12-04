@@ -2314,4 +2314,34 @@ mod nested_plan_tests {
             ],
         );
     }
+    /// upstream generator.c:383-384 and delete.c:155-156 chmod an owned
+    /// directory u+w (DEL_NO_UID_WRITE) before emptying it, so a doomed tree
+    /// whose directories lack the owner write bit is still removed.
+    #[cfg(unix)]
+    #[test]
+    fn a_doomed_directory_without_owner_write_is_emptied() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dst = tmp.path().join("dst");
+        fs::create_dir_all(dst.join("doomed/sub")).expect("mkdir");
+        fs::write(dst.join("doomed/f"), "x").expect("write");
+        fs::write(dst.join("doomed/sub/g"), "x").expect("write");
+        for dir in ["doomed/sub", "doomed"] {
+            fs::set_permissions(dst.join(dir), fs::Permissions::from_mode(0o555)).expect("chmod");
+        }
+
+        let options = LocalCopyOptions::default().delete(true);
+        let mut context = CopyContext::new(LocalCopyExecution::Apply, options, None, dst.clone());
+        delete_extraneous_entries_via_emitter(
+            &mut context,
+            &dst,
+            None,
+            &[] as &[&str],
+            RealDeleteFs,
+        )
+        .expect("delete pass");
+
+        assert!(!dst.join("doomed").exists(), "doomed tree left behind");
+    }
 }

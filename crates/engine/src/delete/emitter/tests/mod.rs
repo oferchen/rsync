@@ -200,4 +200,14 @@ impl DeleteFs for ScriptedDeleteFs {
         let residue = self.inner.remove_dir_all_at(parent_fd, name)?;
         Ok(self.maybe_peel(Path::new(name)).unwrap_or(residue))
     }
+
+    #[cfg(unix)]
+    fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+        self.inner.grant_owner_write(path)
+    }
+
+    #[cfg(unix)]
+    fn grant_owner_write_at(&self, parent_fd: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+        self.inner.grant_owner_write_at(parent_fd, name)
+    }
 }

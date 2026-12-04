@@ -162,6 +162,20 @@ pub trait DeleteFs: std::fmt::Debug {
         parent_fd: BorrowedFd<'_>,
         name: &OsStr,
     ) -> io::Result<UnlinkResidue>;
+
+    /// Gives the owner write permission on the directory at `path` before
+    /// its published plan is drained, when this process owns it, it lacks
+    /// `S_IWUSR` and we are not root.
+    ///
+    /// upstream: `generator.c:383-384` / `delete.c:155-156` - the
+    /// `DEL_NO_UID_WRITE` chmod ahead of `delete_dir_contents()`. The
+    /// recursive peel does the same inside [`fast_io::recursive_unlinkat`].
+    #[cfg(unix)]
+    fn grant_owner_write(&self, path: &Path) -> io::Result<()>;
+
+    /// Sandbox-anchored sibling of [`Self::grant_owner_write`].
+    #[cfg(unix)]
+    fn grant_owner_write_at(&self, parent_fd: BorrowedFd<'_>, name: &OsStr) -> io::Result<()>;
 }
 
 /// Production [`DeleteFs`] implementation backed by `std::fs` (path
@@ -318,6 +332,16 @@ impl DeleteFs for RealDeleteFs {
             .map(|_residue| ())
     }
 
+    #[cfg(unix)]
+    fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+        DELETE_CONFINEMENT.grant_owner_write(path)
+    }
+
+    #[cfg(unix)]
+    fn grant_owner_write_at(&self, parent_fd: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+        fast_io::grant_owner_write_at(parent_fd, name)
+    }
+
     #[cfg(not(unix))]
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
         fs::remove_dir_all(path)
@@ -388,6 +412,16 @@ impl<F: DeleteFs + ?Sized> DeleteFs for &F {
 
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
         (*self).remove_dir_all(path)
+    }
+
+    #[cfg(unix)]
+    fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+        (*self).grant_owner_write(path)
+    }
+
+    #[cfg(unix)]
+    fn grant_owner_write_at(&self, parent_fd: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+        (*self).grant_owner_write_at(parent_fd, name)
     }
 
     #[cfg(unix)]
@@ -548,5 +582,15 @@ impl DeleteFs for RecordingDeleteFs {
     ) -> io::Result<UnlinkResidue> {
         self.record(Path::new(name), DeleteEntryKind::Dir);
         Ok(UnlinkResidue::default())
+    }
+
+    #[cfg(unix)]
+    fn grant_owner_write(&self, _path: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn grant_owner_write_at(&self, _parent_fd: BorrowedFd<'_>, _name: &OsStr) -> io::Result<()> {
+        Ok(())
     }
 }

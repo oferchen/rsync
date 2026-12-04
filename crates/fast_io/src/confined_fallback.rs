@@ -230,6 +230,25 @@ impl ConfinedFallback {
         self.unlink_at(path, UnlinkFlags::Dir)
     }
 
+    /// Give the owner write permission on the directory at `path` when this
+    /// process owns it, it lacks `S_IWUSR` and we are not root, so its
+    /// entries can be removed.
+    ///
+    /// upstream: `generator.c:383-384` / `delete.c:155-156` - the
+    /// `DEL_NO_UID_WRITE` chmod, issued through `do_chmod_at()`'s arms.
+    ///
+    /// # Errors
+    ///
+    /// Arm 3's refusal, or the stat / chmod errno.
+    pub fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+        match self.resolve(path)? {
+            Resolved::Unconfined => crate::grant_owner_write_path(path),
+            Resolved::Confined { parent, leaf } => {
+                crate::grant_owner_write_at(parent.as_fd(), leaf.as_os_str())
+            }
+        }
+    }
+
     /// Remove the directory at `path` and everything beneath it.
     ///
     /// Upstream has no `do_remove_dir_all_at()`: its recursive delete is the
