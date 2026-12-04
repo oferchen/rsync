@@ -2630,7 +2630,11 @@ mod nested_plan_tests {
     }
 
     #[cfg(unix)]
-    fn run_delete_pass(dst: &Path, execution: LocalCopyExecution, cap: Option<u64>) -> CopyContext {
+    fn run_delete_pass(
+        dst: &Path,
+        execution: LocalCopyExecution,
+        cap: Option<u64>,
+    ) -> CopyContext<'_> {
         let options = LocalCopyOptions::default().delete(true).max_deletions(cap);
         let mut context = CopyContext::new(execution, options, None, dst.to_path_buf());
         delete_extraneous_entries_via_emitter(
