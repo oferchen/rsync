@@ -71,6 +71,8 @@ use std::sync::atomic::{AtomicU16, Ordering};
 
 use io_uring::IoUring as RawIoUring;
 
+use crate::page_aligned::page_size;
+
 mod allocator;
 mod registration;
 
@@ -554,13 +556,6 @@ impl Drop for BufferRing {
             BgidAllocator::deallocate(self.config.bgid);
         }
     }
-}
-
-/// Returns the system page size.
-fn page_size() -> usize {
-    // Safety: sysconf is always safe to call with _SC_PAGESIZE.
-    let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if size <= 0 { 4096 } else { size as usize }
 }
 
 #[cfg(test)]

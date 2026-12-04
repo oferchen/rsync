@@ -87,17 +87,6 @@ mod tests;
 /// limit to avoid kernel rejections.
 pub(super) const MAX_REGISTERED_BUFFERS: usize = 1024;
 
-/// Returns the system page size.
-pub(crate) fn page_size() -> usize {
-    // Safety: sysconf is always safe to call with _SC_PAGESIZE.
-    let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if size <= 0 {
-        4096 // Fallback to 4K, the most common page size.
-    } else {
-        size as usize
-    }
-}
-
 pub use registry::{RegisteredBufferGroup, RegisteredBufferSlot};
 pub use stats::{RegisteredBufferStats, RegisteredBufferStatus};
 #[doc(hidden)]

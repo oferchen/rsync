@@ -237,17 +237,7 @@ mod tests {
         // helper must fall back from `shutdown(SHUT_WR)` (which returns
         // ENOTSOCK on a pipe) to `dup2(/dev/null, STDOUT_FILENO)` so the
         // peer reading our pipe still sees EOF deterministically.
-        let mut fds = [0_i32; 2];
-        // SAFETY: pipe(2) writes two owned descriptors into the array.
-        #[allow(unsafe_code)]
-        let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
-        assert_eq!(rc, 0, "pipe failed: {}", io::Error::last_os_error());
-        // SAFETY: take ownership of both pipe ends so they close at
-        // scope exit even if a test assertion panics.
-        #[allow(unsafe_code)]
-        let read_end = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-        #[allow(unsafe_code)]
-        let write_end = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        let (mut read_end, write_end) = io::pipe().expect("pipe");
 
         let _guard = StdoutRedirect::install(write_end.as_raw_fd()).expect("redirect stdout");
 
@@ -265,10 +255,7 @@ mod tests {
         drop(write_end);
 
         let mut buf = [0u8; 4];
-        // SAFETY: `libc::read` reads up to `buf.len()` bytes into the
-        // start of `buf`. The descriptor is owned by `read_end`.
-        #[allow(unsafe_code)]
-        let n = unsafe { libc::read(read_end.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        let n = read_end.read(&mut buf).expect("read pipe");
         assert_eq!(n, 0, "pipe read should return EOF after close fallback");
     }
 
@@ -277,17 +264,7 @@ mod tests {
         // Direct exercise of the `dup2(/dev/null, fd)` fallback on a
         // pipe FD without redirecting STDOUT_FILENO, so this test runs
         // safely under parallel threads.
-        let mut fds = [0_i32; 2];
-        // SAFETY: pipe(2) writes two owned descriptors into the array.
-        #[allow(unsafe_code)]
-        let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
-        assert_eq!(rc, 0, "pipe failed: {}", io::Error::last_os_error());
-        // SAFETY: take ownership of both pipe ends so they close at
-        // scope exit even if a test assertion panics.
-        #[allow(unsafe_code)]
-        let read_end = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-        #[allow(unsafe_code)]
-        let write_end = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        let (mut read_end, write_end) = io::pipe().expect("pipe");
 
         close_write_side(write_end.as_raw_fd()).expect("close_write_side ok on pipe fd");
 
@@ -296,10 +273,7 @@ mod tests {
         // pipe read end sees EOF.
         drop(write_end);
         let mut buf = [0u8; 4];
-        // SAFETY: `libc::read` reads up to `buf.len()` bytes into the
-        // start of `buf`. The descriptor is owned by `read_end`.
-        #[allow(unsafe_code)]
-        let n = unsafe { libc::read(read_end.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        let n = read_end.read(&mut buf).expect("read pipe");
         assert_eq!(n, 0, "pipe read should return EOF after close_write_side");
     }
 

@@ -10,7 +10,8 @@
 /// Returns the machine's total physical RAM in bytes, or `None` when it cannot
 /// be determined on this platform.
 ///
-/// On Unix this multiplies `sysconf(_SC_PHYS_PAGES)` by the page size; on
+/// On Unix this multiplies `sysconf(_SC_PHYS_PAGES)` by
+/// [`crate::page_aligned::page_size`]; on
 /// Windows it reads `MEMORYSTATUSEX::ullTotalPhys`. Any query failure yields
 /// `None` so callers degrade gracefully instead of panicking.
 #[must_use]
@@ -20,20 +21,14 @@ pub fn total_physical_memory() -> Option<u64> {
 
 #[cfg(unix)]
 fn query() -> Option<u64> {
+    // rustix has no `_SC_PHYS_PAGES` query (its `sysinfo` is Linux-only).
     // SAFETY: `sysconf` takes a single integer name and has no preconditions;
-    // it returns -1 (which we reject below) for an unsupported name. Both
-    // `_SC_PHYS_PAGES` and `_SC_PAGESIZE` are read-only queries with no
-    // out-parameters, so the call cannot corrupt memory.
+    // it returns -1 (rejected below) for an unsupported name. The query is
+    // read-only with no out-parameters, so the call cannot corrupt memory.
     #[allow(unsafe_code)]
     let pages = unsafe { libc::sysconf(libc::_SC_PHYS_PAGES) };
-    // SAFETY: same contract as the `_SC_PHYS_PAGES` query above.
-    #[allow(unsafe_code)]
-    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if pages > 0 && page_size > 0 {
-        (pages as u64).checked_mul(page_size as u64)
-    } else {
-        None
-    }
+    let pages = u64::try_from(pages).ok().filter(|&p| p > 0)?;
+    pages.checked_mul(crate::page_aligned::page_size() as u64)
 }
 
 #[cfg(windows)]

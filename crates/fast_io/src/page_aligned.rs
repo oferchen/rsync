@@ -41,18 +41,7 @@ pub fn page_size() -> usize {
 
 #[cfg(unix)]
 fn query_page_size() -> usize {
-    // SAFETY: sysconf(_SC_PAGESIZE) is documented to be safe with no
-    // preconditions; the return value is always > 0 on supported Unix
-    // platforms.
-    #[allow(unsafe_code)]
-    let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if size <= 0 {
-        // sysconf returning -1 here would indicate a broken libc; fall back
-        // to the universal lower bound rather than panic.
-        4096
-    } else {
-        size as usize
-    }
+    rustix::param::page_size()
 }
 
 #[cfg(windows)]
