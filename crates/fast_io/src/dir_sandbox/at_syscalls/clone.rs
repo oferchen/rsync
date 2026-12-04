@@ -137,12 +137,12 @@ fn clone_at(
         return classify_clone_error(io::Error::last_os_error());
     }
     if let Err(error) = stamp_fresh_times(dirfd, name, fresh) {
-        // SAFETY: `dirfd` and `name` are still valid; an unlink failure is
-        // ignored because the stamp error is the one worth reporting.
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::unlinkat(dirfd.as_raw_fd(), name.as_ptr(), 0);
-        }
+        // An unlink failure is ignored: the stamp error is the one worth reporting.
+        let _ = nix::unistd::unlinkat(
+            dirfd,
+            name.as_c_str(),
+            nix::unistd::UnlinkatFlags::NoRemoveDir,
+        );
         return Err(error);
     }
     Ok(CloneAttempt::Cloned)
@@ -250,12 +250,12 @@ fn clone_at(
     drop(destination);
     // Remove the empty inode the failed reflink left anchored under `dirfd`,
     // so `Unsupported` really does mean "nothing was created".
-    // SAFETY: `dirfd` and `name` are still valid; failure is ignored because
-    // the reflink error is the one worth reporting.
-    #[allow(unsafe_code)]
-    unsafe {
-        libc::unlinkat(dirfd.as_raw_fd(), name.as_ptr(), 0);
-    }
+    // Failure is ignored: the reflink error is the one worth reporting.
+    let _ = nix::unistd::unlinkat(
+        dirfd,
+        name.as_c_str(),
+        nix::unistd::UnlinkatFlags::NoRemoveDir,
+    );
     classify_clone_error(error)
 }
 

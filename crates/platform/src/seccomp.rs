@@ -234,6 +234,16 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
     #[cfg(target_arch = "x86_64")]
     s.push(libc::SYS_readlink);
 
+    // glibc 2.39+ lowers `fchmodat(..., AT_SYMLINK_NOFOLLOW)` to `fchmodat2`.
+    // The confined chmod falls back to that call when the leaf cannot be
+    // opened (an unreadable directory, upstream syscall.c:1924-1940
+    // do_fchmodat_nofollow()), and the generator raises a 0000 directory to
+    // owner rwx through it before the delete sweep lists it. Refused, the
+    // sweep reported `opendir "a" failed: Permission denied` and exited 23
+    // where rsync 3.5.2 exits 0. It is `fchmodat` with a flag, which is
+    // admitted above, so it grants no additional reach.
+    s.push(seccomp_syscall_fchmodat2());
+
     // glibc 2.35+ initialises restartable sequences per thread. `SYS_rseq`
     // is missing from older libc bindings; fall back to the documented
     // numbers from `arch/*/include/uapi/asm/unistd*.h`.
@@ -265,6 +275,22 @@ const fn seccomp_syscall_rseq() -> i64 {
     #[cfg(target_arch = "aarch64")]
     {
         293
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        -1
+    }
+}
+
+/// `fchmodat2(2)` syscall number for the current target.
+///
+/// libc exposes `SYS_fchmodat2` on x86_64 but not on aarch64; both use 452
+/// (`arch/x86/entry/syscalls/syscall_64.tbl`,
+/// `include/uapi/asm-generic/unistd.h`).
+const fn seccomp_syscall_fchmodat2() -> i64 {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    {
+        452
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     {
@@ -404,6 +430,26 @@ mod tests {
             "legacy readlink missing: an identical --link-dest / --compare-dest \
              symlink never matches",
         );
+    }
+
+    /// The symlink-safe chmod reaches `fchmodat2` through glibc when the leaf
+    /// cannot be opened. Refused, a 0000 directory is never raised to owner
+    /// rwx and the daemon's delete sweep cannot list it.
+    #[test]
+    fn allowlist_admits_nofollow_chmod() {
+        let list = worker_seccomp_allowlist();
+        assert!(
+            list.binary_search(&libc::SYS_fchmodat).is_ok(),
+            "fchmodat missing: no mode could be applied by name",
+        );
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        assert!(
+            list.binary_search(&452).is_ok(),
+            "fchmodat2 missing: a mode-0000 directory keeps its mode and the \
+             delete sweep cannot list it",
+        );
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(seccomp_syscall_fchmodat2(), libc::SYS_fchmodat2);
     }
 
     #[test]

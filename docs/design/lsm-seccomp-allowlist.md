@@ -54,6 +54,7 @@ clean run.
 | `fstat` / `fstatat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:193`, `crates/metadata/src/stat_cache.rs` | quick-check, file size, ownership |
 | `statx` | metadata stat cache on Linux | mtime / size / dev / inode lookups |
 | `fchmodat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:763` | apply mode bits |
+| `fchmodat2` | `crates/fast_io/src/dir_sandbox/at_syscalls/metadata_ops.rs` (`chmod_fallthrough`) | glibc's `fchmodat(AT_SYMLINK_NOFOLLOW)` when the leaf cannot be opened (upstream syscall.c `do_fchmodat_nofollow()`) |
 | `fchownat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:821` | apply uid/gid |
 | `utimensat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:888` | preserve mtime/atime |
 | `renameat` / `renameat2` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:1100,1132` | temp-file commit |
