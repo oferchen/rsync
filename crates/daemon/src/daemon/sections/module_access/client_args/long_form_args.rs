@@ -88,6 +88,11 @@ fn apply_long_form_args(
             "--size-only" => {
                 config.file_selection.size_only = true;
             }
+            // upstream: options.c:671-673 set am_root to 2, 0 or -1, last one
+            // wins; clientserver.c:1206-1207 then treats a client's
+            // --fake-super as --super unless the module sets `fake super`.
+            "--super" | "--fake-super" => config.super_mode = Some(true),
+            "--no-super" => config.super_mode = Some(false),
             // upstream: options.c:3140-3141
             "--ignore-errors" => {
                 config.deletion.ignore_errors = true;
