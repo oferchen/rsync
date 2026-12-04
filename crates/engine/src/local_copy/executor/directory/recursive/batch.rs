@@ -358,10 +358,9 @@ fn capture_batch_xattrs(
     let dest_opts = ::metadata::XattrSendOptions {
         role: ::metadata::XattrRole::Generator,
         follow_symlinks: !entry.is_symlink(),
-        am_root: ::metadata::am_root(),
+        am_root: context.options().am_root_level(),
         // The local-copy options carry `-X` as a bool. upstream: xattrs.c:274.
         preserve_xattrs: 1,
-        fake_super: context.options().fake_super_enabled(),
         filter: receiver_filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
         checksum_seed: 0,
     };

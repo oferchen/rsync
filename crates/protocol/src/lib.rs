@@ -86,6 +86,7 @@
 
 /// ACL (Access Control List) wire protocol encoding and decoding.
 pub mod acl;
+mod am_root;
 /// `--debug=BIND` producer emissions for daemon listener setup.
 ///
 /// Hosts the trace helpers that mirror upstream rsync 3.5.1's
@@ -163,6 +164,7 @@ pub mod wire;
 /// Extended attribute wire protocol encoding and decoding.
 pub mod xattr;
 
+pub use am_root::AmRoot;
 pub use compatibility::{
     CompatibilityFlags, KnownCompatibilityFlag, KnownCompatibilityFlagsIter,
     ParseKnownCompatibilityFlagError, effective_s2length,

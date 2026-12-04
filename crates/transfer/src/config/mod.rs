@@ -1119,14 +1119,16 @@ impl ServerConfig {
 }
 
 impl ServerConfig {
-    /// Reports upstream's `am_root != 0`: real root, `--super` or
-    /// `--fake-super`, with a later `--no-super` clearing each of them.
+    /// Upstream's `am_root` for this process: `--fake-super` (-1), `--super`
+    /// (2), `--no-super` (0), the last one given winning, else the euid.
     ///
-    /// upstream: delete.c:155 withholds the `DEL_NO_UID_WRITE` owner-write
-    /// grant whenever this holds.
+    /// upstream: options.c:671-673 sets it from the options, main.c:1877
+    /// from the euid when none was given. Callers test its sign as upstream
+    /// does - delete.c:155 withholds the owner-write grant when it is
+    /// non-zero, xattrs.c:876-884 and :1002 choose what a receiver stores.
     #[must_use]
-    pub fn am_root_nonzero(&self) -> bool {
-        self.fake_super || self.super_mode.unwrap_or_else(metadata::am_root)
+    pub fn am_root(&self) -> protocol::AmRoot {
+        protocol::AmRoot::resolve(self.super_mode, self.fake_super, metadata::am_root())
     }
 }
 
@@ -1198,15 +1200,16 @@ mod tests {
     /// (2) make am_root non-zero, `--no-super` makes it 0, and without
     /// either the euid decides.
     #[test]
-    fn am_root_nonzero_follows_upstream_tri_state() {
+    fn am_root_follows_upstream_tri_state() {
+        use protocol::AmRoot;
         let mut config = ServerConfig::default();
-        assert_eq!(config.am_root_nonzero(), metadata::am_root());
+        assert_eq!(config.am_root().is_privileged(), metadata::am_root());
         config.super_mode = Some(true);
-        assert!(config.am_root_nonzero());
+        assert_eq!(config.am_root(), AmRoot::Privileged);
         config.super_mode = Some(false);
-        assert!(!config.am_root_nonzero());
+        assert_eq!(config.am_root(), AmRoot::Unprivileged);
         config.fake_super = true;
-        assert!(config.am_root_nonzero());
+        assert_eq!(config.am_root(), AmRoot::FakeSuper);
     }
 
     /// options.c:634-637 - a forwarded `--no-inc-recursive` keeps a recursive

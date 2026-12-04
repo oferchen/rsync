@@ -828,6 +828,7 @@ pub(crate) fn copy_symlink_immediate(
         false,
         context.filter_program(),
         Some(context.destination_root()),
+        context.options().am_root_level(),
     )?;
     #[cfg(all(any(unix, windows), feature = "acl"))]
     apply_source_acls_if_requested(

@@ -1099,7 +1099,7 @@ impl ReceiverContext {
                     dest_dir,
                     &entry.rel,
                     &path,
-                    self.config.am_root_nonzero(),
+                    self.config.am_root().is_set(),
                 );
                 #[cfg(not(unix))]
                 let result = std::fs::remove_dir_all(&path);
@@ -1861,7 +1861,7 @@ impl ReceiverContext {
 
         #[cfg(unix)]
         let exec_sandbox = sandbox_for_workers;
-        let am_root = self.config.am_root_nonzero();
+        let am_root = self.config.am_root().is_set();
         let per_dir_results: Vec<(DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>)> =
             crate::parallel_io::map_blocking(plans, threshold, move |plan| {
                 #[cfg(unix)]

@@ -91,7 +91,7 @@ pub(crate) fn copy_fifo(
             context.entry_attrs().xattrs.as_ref(),
             destination,
             false,
-            metadata_options.fake_super_enabled(),
+            context.options().am_root_level(),
             context.filter_program(),
         );
     #[cfg(not(all(unix, feature = "xattr")))]
@@ -270,6 +270,7 @@ pub(crate) fn copy_fifo(
             true,
             context.filter_program(),
             Some(context.destination_root()),
+            context.options().am_root_level(),
         )?;
         #[cfg(all(any(unix, windows), feature = "acl"))]
         apply_source_acls_if_requested(
@@ -428,6 +429,7 @@ pub(crate) fn copy_fifo(
                 true,
                 context.filter_program(),
                 Some(context.destination_root()),
+                context.options().am_root_level(),
             )?;
             #[cfg(all(any(unix, windows), feature = "acl"))]
             apply_source_acls_if_requested(
@@ -558,6 +560,7 @@ pub(crate) fn copy_fifo(
         true,
         context.filter_program(),
         Some(context.destination_root()),
+        context.options().am_root_level(),
     )?;
     #[cfg(all(any(unix, windows), feature = "acl"))]
     apply_source_acls_if_requested(

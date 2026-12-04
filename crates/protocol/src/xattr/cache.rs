@@ -21,6 +21,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 use std::io::{self, Read};
 
+use crate::AmRoot;
 use crate::max_alloc::effective_max_alloc;
 use crate::protocol_violation::protocol_violation;
 use crate::varint::{read_varint, read_varint_bounded};
@@ -229,7 +230,8 @@ impl XattrCache {
     /// # Arguments
     ///
     /// * `reader` - Wire protocol stream
-    /// * `am_root` - Whether receiver has root privileges (affects namespace handling)
+    /// * `am_root` - Upstream's `am_root`; its sign decides whether a non-user
+    ///   name is kept, disguised or dropped
     /// * `preserve_xattrs` - Xattr preservation level (1 = normal, 2 = include rsync.% attrs)
     ///
     /// # Upstream Reference
@@ -237,13 +239,13 @@ impl XattrCache {
     /// See `xattrs.c:receive_xattr()` lines 803-923.
     ///
     /// Deviation from upstream: the `--filter` xattr rules (`saw_xattr_filter`,
-    /// `xattrs.c:868-873`) and the fake-super namespace disguise are not
-    /// applied here, and a name missing its trailing NUL is an `InvalidData`
-    /// error rather than upstream's `RERR_FILEIO` exit.
+    /// `xattrs.c:868-873`) are not applied here, and a name missing its
+    /// trailing NUL is an `InvalidData` error rather than upstream's
+    /// `RERR_FILEIO` exit.
     pub fn receive_xattr<R: Read + ?Sized>(
         &mut self,
         reader: &mut R,
-        am_root: bool,
+        am_root: AmRoot,
         preserve_xattrs: u32,
     ) -> io::Result<u32> {
         // upstream: xattrs.c:812-819 reads ndx and rejects a negative or
@@ -273,10 +275,8 @@ impl XattrCache {
 
         let mut list = XattrList::new();
         // upstream: xattrs.c:807-811, 884 - need_sort starts set on non-Linux
-        // and is set on Linux whenever name translation mutates a name.
-        // Linux keeps user.* verbatim and drops
-        // (non-root) or keeps verbatim (root) a non-user name, so a name is
-        // never rewritten in place; non-Linux receivers always strip the
+        // and is set on Linux whenever name translation mutates a name: the
+        // fake-super disguise prefixes it, and non-Linux receivers strip the
         // user. prefix, so wire ordering can diverge from local ordering
         // after translation.
         let mut need_sort = false;
@@ -512,7 +512,9 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&mime, b"text/plain"), (&tag, b"test")]);
 
         let mut cursor = Cursor::new(buf);
-        let ndx = cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        let ndx = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         assert_eq!(ndx, 0);
         assert_eq!(cache.len(), 1);
@@ -540,14 +542,18 @@ mod tests {
         let attr = user_wire_name(b"attr");
         write_literal_xattr(&mut buf, &[(&attr, b"value")]);
         let mut cursor = Cursor::new(buf);
-        let first_ndx = cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        let first_ndx = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
         assert_eq!(first_ndx, 0);
 
         // Second, receive a cache hit referencing the first set
         let mut buf = Vec::new();
         write_cache_hit(&mut buf, 0);
         let mut cursor = Cursor::new(buf);
-        let hit_ndx = cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        let hit_ndx = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
         assert_eq!(hit_ndx, 0);
 
         // Cache should still have only one entry
@@ -565,8 +571,12 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&b, b"val_b")]);
 
         let mut cursor = Cursor::new(buf);
-        let ndx0 = cache.receive_xattr(&mut cursor, false, 1).unwrap();
-        let ndx1 = cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        let ndx0 = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
+        let ndx1 = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         assert_eq!(ndx0, 0);
         assert_eq!(ndx1, 1);
@@ -580,7 +590,9 @@ mod tests {
         write_literal_xattr(&mut buf, &[]);
 
         let mut cursor = Cursor::new(buf);
-        let ndx = cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        let ndx = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
         assert_eq!(ndx, 0);
 
         let list = cache.get(0).unwrap();
@@ -597,7 +609,9 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&large, &large_value)]);
 
         let mut cursor = Cursor::new(buf);
-        let ndx = cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        let ndx = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
         assert_eq!(ndx, 0);
 
         let list = cache.get(0).unwrap();
@@ -617,7 +631,7 @@ mod tests {
         write_varint(&mut buf, 5).unwrap(); // ndx=5 but cache is empty
         let mut cursor = Cursor::new(buf);
 
-        let result = cache.receive_xattr(&mut cursor, false, 1);
+        let result = cache.receive_xattr(&mut cursor, AmRoot::Unprivileged, 1);
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
@@ -631,7 +645,7 @@ mod tests {
         write_varint(&mut buf, -1).unwrap();
         let mut cursor = Cursor::new(buf);
 
-        let result = cache.receive_xattr(&mut cursor, false, 1);
+        let result = cache.receive_xattr(&mut cursor, AmRoot::Unprivileged, 1);
         assert!(result.is_err());
     }
 
@@ -654,7 +668,7 @@ mod tests {
         buf.push(0x42);
 
         let mut cursor = Cursor::new(buf);
-        let result = cache.receive_xattr(&mut cursor, false, 1);
+        let result = cache.receive_xattr(&mut cursor, AmRoot::Unprivileged, 1);
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.to_string().contains("NUL"));
@@ -699,7 +713,7 @@ mod tests {
         write_varint(&mut buf, 1).unwrap();
 
         let err = cache
-            .receive_xattr(&mut Cursor::new(buf), false, 1)
+            .receive_xattr(&mut Cursor::new(buf), AmRoot::Unprivileged, 1)
             .expect_err("a negative name_len must be refused");
         assert!(err.to_string().contains("name_len"), "{err}");
     }
@@ -717,7 +731,7 @@ mod tests {
         write_varint(&mut buf, -1).unwrap();
 
         let err = cache
-            .receive_xattr(&mut Cursor::new(buf), false, 1)
+            .receive_xattr(&mut Cursor::new(buf), AmRoot::Unprivileged, 1)
             .expect_err("a negative datum_len must be refused");
         assert!(err.to_string().contains("datum_len"), "{err}");
     }
@@ -733,7 +747,7 @@ mod tests {
         let buf = abbreviated_entries_frame(&[(6, MAX_XATTR_VALUE_BYTES + 1)]);
 
         let err = cache
-            .receive_xattr(&mut Cursor::new(buf), false, 1)
+            .receive_xattr(&mut Cursor::new(buf), AmRoot::Unprivileged, 1)
             .expect_err("a value past the per-value cap must be refused");
         assert!(err.to_string().contains("per-value limit"), "{err}");
     }
@@ -754,7 +768,7 @@ mod tests {
         let err = cache
             .receive_xattr(
                 &mut Cursor::new(abbreviated_entries_frame(&entries)),
-                false,
+                AmRoot::Unprivileged,
                 1,
             )
             .expect_err("a list past the per-file cap must be refused");
@@ -790,7 +804,7 @@ mod tests {
         cache
             .receive_xattr(
                 &mut Cursor::new(abbreviated_entries_frame(&entries)),
-                false,
+                AmRoot::Unprivileged,
                 1,
             )
             .expect("a list within both caps must still be accepted");
@@ -804,7 +818,9 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&empty, b"")]);
 
         let mut cursor = Cursor::new(buf);
-        let ndx = cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        let ndx = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
         assert_eq!(ndx, 0);
 
         let list = cache.get(0).unwrap();
@@ -826,7 +842,9 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&first, b"a"), (&second, b"b"), (&third, b"c")]);
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         let list = cache.get(0).unwrap();
         // Entry nums are preserved from wire order even after sorting
@@ -844,7 +862,9 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&test, b"original")]);
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         let list = cache.get_mut(0).unwrap();
         list.entries_mut()[0].set_full_value(b"modified".to_vec());
@@ -879,15 +899,23 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&c, b"3")]);
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         // Now reference the second set (index 1)
         let mut buf = Vec::new();
         write_cache_hit(&mut buf, 1);
         let mut cursor = Cursor::new(buf);
-        let hit = cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        let hit = cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
         assert_eq!(hit, 1);
 
         // Verify the referenced set
@@ -914,7 +942,9 @@ mod tests {
         );
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         let list = cache.get(0).unwrap();
         assert_eq!(list.len(), 3);
@@ -936,7 +966,9 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&my_attr, b"my_value")]);
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         let list = cache.get(0).unwrap();
         assert_eq!(list.len(), 1);
@@ -969,7 +1001,9 @@ mod tests {
         );
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         let list = cache.get(0).unwrap();
         // The internal attr should be filtered out
@@ -1000,7 +1034,9 @@ mod tests {
         );
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 2).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 2)
+            .unwrap();
 
         let list = cache.get(0).unwrap();
         // Both entries should be kept
@@ -1021,7 +1057,9 @@ mod tests {
         write_literal_xattr(&mut buf, &[(&alpha, b"a"), (&middle, b"m"), (&zebra, b"z")]);
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         let list = cache.get(0).unwrap();
         assert_eq!(list.len(), 3);
@@ -1063,7 +1101,9 @@ mod tests {
         );
 
         let mut cursor = Cursor::new(buf);
-        cache.receive_xattr(&mut cursor, false, 1).unwrap();
+        cache
+            .receive_xattr(&mut cursor, AmRoot::Unprivileged, 1)
+            .unwrap();
 
         let list = cache.get(0).unwrap();
         // Internal entry filtered; remaining three keep wire-arrival order.
@@ -1249,7 +1289,7 @@ mod tests {
         let buf = header_declaring_datum_len(b"user.wirecap", MAX_XATTR_VALUE_BYTES + 1);
         let mut cache = XattrCache::new();
         let err = cache
-            .receive_xattr(&mut Cursor::new(buf), false, 1)
+            .receive_xattr(&mut Cursor::new(buf), AmRoot::Unprivileged, 1)
             .expect_err("a datum_len above the per-value ceiling must be refused");
 
         assert_eq!(err.to_string(), "xattr datum_len exceeds per-value limit");
@@ -1284,7 +1324,11 @@ mod tests {
         for count in [MAX_WIRE_XATTR_COUNT as i32 + 1, i32::MAX, -1] {
             let mut cache = XattrCache::new();
             let err = cache
-                .receive_xattr(&mut Cursor::new(literal_frame_with_count(count)), false, 1)
+                .receive_xattr(
+                    &mut Cursor::new(literal_frame_with_count(count)),
+                    AmRoot::Unprivileged,
+                    1,
+                )
                 .expect_err("a count outside [0, MAX_WIRE_XATTR_COUNT] must be refused");
             assert_eq!(
                 err.to_string(),
@@ -1305,7 +1349,7 @@ mod tests {
         let mut buf = literal_frame_with_count(1);
         write_varint(&mut buf, -1).unwrap();
         let err = XattrCache::new()
-            .receive_xattr(&mut Cursor::new(buf), false, 1)
+            .receive_xattr(&mut Cursor::new(buf), AmRoot::Unprivileged, 1)
             .expect_err("a negative name_len must be refused");
         assert!(
             err.get_ref()
@@ -1329,7 +1373,7 @@ mod tests {
         }
         let mut cache = XattrCache::new();
         let idx = cache
-            .receive_xattr(&mut Cursor::new(buf), false, 1)
+            .receive_xattr(&mut Cursor::new(buf), AmRoot::Unprivileged, 1)
             .expect("a count at the bound is legal");
         assert_eq!(cache.get(idx as usize).unwrap().len(), MAX_WIRE_XATTR_COUNT);
     }
@@ -1344,7 +1388,7 @@ mod tests {
         let buf = header_declaring_datum_len(b"user.wirecap", MAX_XATTR_VALUE_BYTES);
         let mut cache = XattrCache::new();
         cache
-            .receive_xattr(&mut Cursor::new(buf), false, 1)
+            .receive_xattr(&mut Cursor::new(buf), AmRoot::Unprivileged, 1)
             .expect("a datum_len exactly at the ceiling is legal");
     }
 }

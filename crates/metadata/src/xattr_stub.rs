@@ -8,6 +8,7 @@
 use crate::error::MetadataError;
 use crate::xattr_send::XattrSendOptions;
 use crate::xattr_send::XattrSyncFilters;
+use protocol::AmRoot;
 use protocol::xattr::XattrList;
 use std::path::Path;
 use std::sync::Once;
@@ -93,6 +94,7 @@ pub fn sync_xattrs_from_list(
     _follow_symlinks: bool,
     _filters: crate::XattrSyncFilters<'_>,
     _confine_root: Option<&Path>,
+    _am_root: AmRoot,
 ) -> Result<(), MetadataError> {
     warn_xattr_unsupported();
     Ok(())
@@ -109,7 +111,7 @@ pub fn apply_xattrs_from_list(
     _basis: Option<&Path>,
     _filter: Option<&dyn Fn(&str) -> bool>,
     _confine_root: Option<&Path>,
-    _fake_super: bool,
+    _am_root: AmRoot,
 ) -> Result<(), MetadataError> {
     warn_xattr_unsupported();
     Ok(())
@@ -151,8 +153,16 @@ mod tests {
         let root = Path::new("/nonexistent");
         assert!(sync_xattrs(src, dst, false, XattrSyncFilters::default(), Some(root)).is_ok());
         assert!(
-            apply_xattrs_from_list(dst, &XattrList::new(), false, None, None, Some(root), false)
-                .is_ok()
+            apply_xattrs_from_list(
+                dst,
+                &XattrList::new(),
+                false,
+                None,
+                None,
+                Some(root),
+                AmRoot::Unprivileged
+            )
+            .is_ok()
         );
     }
 
@@ -168,7 +178,7 @@ mod tests {
         let path = Path::new("/nonexistent/file");
         let opts = XattrSendOptions {
             follow_symlinks: true,
-            am_root: true,
+            am_root: AmRoot::Privileged,
             preserve_xattrs: 2,
             checksum_seed: 42,
             ..XattrSendOptions::new(XattrRole::Sender)
@@ -181,7 +191,15 @@ mod tests {
     fn apply_xattrs_from_list_returns_ok() {
         let dst = Path::new("/nonexistent/dst");
         let xattr_list = XattrList::new();
-        let result = apply_xattrs_from_list(dst, &xattr_list, false, None, None, None, false);
+        let result = apply_xattrs_from_list(
+            dst,
+            &xattr_list,
+            false,
+            None,
+            None,
+            None,
+            AmRoot::Unprivileged,
+        );
         assert!(result.is_ok());
     }
 
@@ -189,7 +207,15 @@ mod tests {
     fn apply_xattrs_from_list_follow_symlinks_returns_ok() {
         let dst = Path::new("/nonexistent/dst");
         let xattr_list = XattrList::new();
-        let result = apply_xattrs_from_list(dst, &xattr_list, true, None, None, None, false);
+        let result = apply_xattrs_from_list(
+            dst,
+            &xattr_list,
+            true,
+            None,
+            None,
+            None,
+            AmRoot::Unprivileged,
+        );
         assert!(result.is_ok());
     }
 }

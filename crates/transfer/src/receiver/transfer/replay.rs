@@ -509,7 +509,7 @@ impl ReceiverContext {
                             Some(&path),
                             filter_ref,
                             Some(dest_dir.as_path()),
-                            self.config.fake_super,
+                            self.config.am_root(),
                         ) {
                             metadata_errors.push((path, e.to_string()));
                         }
@@ -872,7 +872,7 @@ impl ReceiverContext {
                     Some(&file_path),
                     filter_ref,
                     Some(dest_dir.as_path()),
-                    self.config.fake_super,
+                    self.config.am_root(),
                 ) {
                     metadata_errors.push((file_path.clone(), e.to_string()));
                 }

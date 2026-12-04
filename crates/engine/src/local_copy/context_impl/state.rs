@@ -581,6 +581,7 @@ impl<'a> CopyContext<'a> {
                 true,
                 self.receiver_filter_program.as_ref(),
                 Some(self.destination_root()),
+                self.options.am_root_level(),
             )?;
 
             // Sync NFSv4 ACLs separately (stored in system.nfs4_acl xattr)

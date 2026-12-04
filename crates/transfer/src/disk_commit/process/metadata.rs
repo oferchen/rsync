@@ -51,6 +51,7 @@ pub(super) fn apply_file_metadata(
                 acl_id_map: config.acl_id_map.as_deref(),
                 xattr_list: begin.xattr_list.as_ref(),
                 xattr_filter: config.xattr_filter.as_deref(),
+                am_root: config.am_root,
                 pre_transfer_meta,
                 // upstream: xattrs.c:1175 rsync_xal_set(fname, ..., fnamecmp) -
                 // an abbreviated entry the generator left unrequested resolves
@@ -83,6 +84,8 @@ struct MetadataApplyInputs<'a> {
     xattr_list: Option<&'a protocol::xattr::XattrList>,
     /// `x`-modifier xattr name filter.
     xattr_filter: Option<&'a filters::FilterSet>,
+    /// Upstream's `am_root`, deciding which xattr names are stored.
+    am_root: protocol::AmRoot,
     /// Pre-transfer destination stat feeding `dest_mode()`.
     pre_transfer_meta: Option<fast_io::EntryMetadata>,
     /// fnamecmp basis file for abbreviated xattr resolution.
@@ -113,6 +116,7 @@ fn apply_metadata_acls_and_xattrs(
         acl_id_map,
         xattr_list,
         xattr_filter,
+        am_root,
         pre_transfer_meta,
         basis_path,
         dest_root,
@@ -202,7 +206,7 @@ fn apply_metadata_acls_and_xattrs(
             // upstream: rsync.c:582-597 - a confined receiver re-pins the leaf
             // and refuses rather than falling back to a path-based lsetxattr.
             dest_root,
-            opts.fake_super_enabled(),
+            am_root,
         ) {
             return Some((file_path.to_path_buf(), e.to_string()));
         }
