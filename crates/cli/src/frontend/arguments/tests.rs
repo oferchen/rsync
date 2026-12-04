@@ -3134,6 +3134,28 @@ mod super_mode_tests {
         let parsed = parse_test_args(["--super", "--no-super", "src/", "dst/"]).expect("parse");
         assert_eq!(parsed.super_mode, Some(false));
     }
+
+    // upstream: options.c:671-673 - all three options write am_root, so the
+    // last one given wins. A run with --fake-super then --no-super is a plain
+    // non-root run (3.5.2 grants u+w on --delete and removes the tree).
+    #[test]
+    fn no_super_after_fake_super_clears_fake_super() {
+        let parsed =
+            parse_test_args(["--fake-super", "--no-super", "src/", "dst/"]).expect("parse");
+        assert_eq!((parsed.super_mode, parsed.fake_super), (Some(false), None));
+    }
+
+    #[test]
+    fn super_after_fake_super_clears_fake_super() {
+        let parsed = parse_test_args(["--fake-super", "--super", "src/", "dst/"]).expect("parse");
+        assert_eq!((parsed.super_mode, parsed.fake_super), (Some(true), None));
+    }
+
+    #[test]
+    fn fake_super_after_super_clears_super() {
+        let parsed = parse_test_args(["--super", "--fake-super", "src/", "dst/"]).expect("parse");
+        assert_eq!((parsed.super_mode, parsed.fake_super), (None, Some(true)));
+    }
 }
 
 mod device_tests {

@@ -790,7 +790,7 @@ mod tests {
         std::fs::write(&sentinel, b"do-not-touch").expect("write sentinel");
 
         let sandbox = DirSandbox::open_root(&root).expect("open sandbox root");
-        let fs = RealDeleteFs;
+        let fs = RealDeleteFs::default();
 
         // (1) OPEN the cohort dirfd, exactly as dispatch_cohort does.
         let cohort_rel = plan_directory_to_relative(std::path::Path::new("ancestor/cohort"));
@@ -885,7 +885,7 @@ mod tests {
             insecure_links: fast_io::confinement::ModuleInsecureLinks::default(),
         });
         let sandbox = Arc::new(DirSandbox::open_root(&root).expect("open root"));
-        let emitter = ParallelDeleteEmitter::new(RealDeleteFs).with_sandbox(sandbox);
+        let emitter = ParallelDeleteEmitter::new(RealDeleteFs::default()).with_sandbox(sandbox);
 
         let op = DeleteOperation::new(
             root.join("ancestor").join("cohort").join("victim"),

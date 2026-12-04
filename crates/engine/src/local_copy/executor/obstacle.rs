@@ -72,7 +72,7 @@ use std::path::{Path, PathBuf};
 
 use super::cleanup::{
     HeldDir, clear_make_room_contents_capped, grant_owner_write_before_delete, is_dir_not_empty,
-    lacks_owner_write,
+    owner_write_grant,
 };
 use crate::local_copy::{CopyContext, LocalCopyError};
 
@@ -202,7 +202,8 @@ fn peel_or_probe(
             context,
             &HeldDir::default(),
             destination,
-            lacks_owner_write(&metadata),
+            relative.unwrap_or(Path::new("")),
+            owner_write_grant(&metadata, context.options().am_root_nonzero()),
         );
     }
     if !recurse {

@@ -254,6 +254,10 @@ fn forwarded_long_options_set_the_server_fields() {
         Some(false)
     );
     assert_eq!(flags(&["--fake-super", "--super"]).fake_super, Some(false));
+    assert_eq!(flags(&["--super"]).super_mode, Some(true));
+    assert_eq!(flags(&["--super", "--no-super"]).super_mode, Some(false));
+    assert_eq!(flags(&["--no-super", "--super"]).super_mode, Some(true));
+    assert_eq!(flags(&["--fake-super"]).super_mode, None);
     assert_eq!(flags(&["--iconv=utf8", "--no-iconv"]).iconv, None);
     assert_eq!(flags(&["--bwlimit=10", "--no-bwlimit"]).bwlimit, None);
     assert_eq!(flags(&["--timeout=10", "--no-timeout"]).timeout, None);

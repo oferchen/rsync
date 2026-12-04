@@ -88,7 +88,7 @@ impl DaemonFixture {
             vec![DeleteEntry::new("victim".into(), DeleteEntryKind::File)],
         ));
         let cursor = DirTraversalCursor::new(plan_dir.to_path_buf());
-        let mut emitter = DeleteEmitter::new(RealDeleteFs, plans, cursor)
+        let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor)
             .with_sandbox_rooted(self.sandbox(), self.module.clone());
         let outcome = emitter.emit_all();
         (emitter, outcome)

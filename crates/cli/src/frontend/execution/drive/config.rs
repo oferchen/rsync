@@ -107,8 +107,8 @@ pub(crate) struct ConfigInputs {
     pub(crate) executability: bool,
     pub(crate) permissions: bool,
     pub(crate) fake_super: bool,
-    /// Explicit `--super` request (upstream `am_root > 1`), forwarded on push.
-    pub(crate) super_user: bool,
+    /// `--super` / `--no-super` after last-wins resolution (upstream `am_root` 2 / 0).
+    pub(crate) super_mode: Option<bool>,
     pub(crate) times: bool,
     /// Access-time preservation level (0 = off, 1 = `-U`, 2 = `-UU`).
     pub(crate) atimes: u8,
@@ -303,7 +303,7 @@ pub(crate) fn build_base_config(mut inputs: ConfigInputs) -> ClientConfigBuilder
         .executability(inputs.executability)
         .permissions(inputs.permissions)
         .fake_super(inputs.fake_super)
-        .super_user(inputs.super_user)
+        .super_mode(inputs.super_mode)
         .times(inputs.times)
         .atimes(inputs.atimes)
         .crtimes(inputs.crtimes)

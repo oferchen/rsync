@@ -1394,7 +1394,7 @@ fn recursive_unlinkat_removes_three_deep_tree() {
 
     let leaf = Path::new("tree");
     let target = root.join(leaf);
-    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &target)
+    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &target, false)
         .expect("recursive unlinkat");
 
     assert!(!target.exists(), "tree must be gone");
@@ -1412,7 +1412,7 @@ fn recursive_unlinkat_treats_missing_root_as_success() {
 
     let leaf = Path::new("does-not-exist");
     let target = root.join(leaf);
-    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &target)
+    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &target, false)
         .expect("missing leaf must be idempotent success");
 }
 
@@ -1432,7 +1432,7 @@ fn recursive_unlinkat_refuses_to_follow_symlink_at_descent_root() {
 
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
     let leaf = Path::new("link-to-outside");
-    let err = recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &link)
+    let err = recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &link, false)
         .expect_err("symlink at root must be refused");
     // Linux returns ENOTDIR when O_DIRECTORY + O_NOFOLLOW races a symlink
     // (the kernel checks the symlink-not-a-directory class before the
@@ -1465,7 +1465,7 @@ fn recursive_unlinkat_unlinks_symlinks_inside_tree_without_following() {
 
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
     let leaf = Path::new("tree");
-    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &tree)
+    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &tree, false)
         .expect("recursive unlinkat");
     assert!(!tree.exists(), "tree must be gone");
     assert!(
@@ -1489,6 +1489,7 @@ fn recursive_unlinkat_fallback_matches_std_remove_dir_all() {
         &root,
         Path::new("sandbox_tree"),
         &sandbox_target,
+        false,
     )
     .expect("fallback remove");
 
@@ -1508,7 +1509,7 @@ fn recursive_unlinkat_fallback_treats_missing_root_as_success() {
     let (_keep, root) = test_support::create_canonical_tempdir();
     let leaf = Path::new("does-not-exist");
     let target = root.join(leaf);
-    recursive_unlinkat_via_sandbox_or_fallback(None, &root, leaf, &target)
+    recursive_unlinkat_via_sandbox_or_fallback(None, &root, leaf, &target, false)
         .expect("fallback must absorb ENOENT on root");
 }
 
@@ -1526,7 +1527,7 @@ fn recursive_unlinkat_removes_multi_component_relative_end_to_end() {
 
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
     let rel = Path::new("outer/inner");
-    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, rel, &inner)
+    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, rel, &inner, false)
         .expect("multi-component fallback");
 
     assert!(!inner.exists(), "inner tree must be gone");
@@ -1543,7 +1544,7 @@ fn recursive_unlinkat_propagates_enotdir_for_non_directory_leaf() {
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
 
     let leaf = Path::new("not-a-dir");
-    let err = recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &path)
+    let err = recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &path, false)
         .expect_err("non-directory leaf must error");
     assert_eq!(
         err.raw_os_error(),
@@ -1567,7 +1568,7 @@ fn recursive_unlinkat_handles_wide_directory() {
     }
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
     let leaf = Path::new("wide");
-    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &tree)
+    recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &tree, false)
         .expect("recursive unlinkat wide");
     assert!(!tree.exists());
 }
@@ -1578,7 +1579,7 @@ fn recursive_unlinkat_via_sandbox_or_fallback_with_no_sandbox_removes_tree() {
     build_three_deep_tree(&root, "tree");
     let leaf = Path::new("tree");
     let target = root.join(leaf);
-    recursive_unlinkat_via_sandbox_or_fallback(None, &root, leaf, &target)
+    recursive_unlinkat_via_sandbox_or_fallback(None, &root, leaf, &target, false)
         .expect("no-sandbox fallback");
     assert!(!target.exists());
 }
@@ -1612,7 +1613,8 @@ fn recursive_unlinkat_removes_owned_read_only_directory() {
 
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
     let leaf = Path::new("readonly");
-    let result = recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &tree);
+    let result =
+        recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &tree, false);
     // Defensive restore so a failed assertion below still leaves the
     // tempdir removable by the `TempDir` drop.
     let _ = std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o755));
@@ -1639,7 +1641,8 @@ fn recursive_unlinkat_removes_nested_owned_read_only_directory() {
 
     let sandbox = DirSandbox::open_root(&root).expect("sandbox");
     let leaf = Path::new("tree");
-    let result = recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &tree);
+    let result =
+        recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &root, leaf, &tree, false);
     let _ = std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o755));
 
     result.expect("a nested owned read-only directory must not block removal");
@@ -1661,12 +1664,61 @@ fn recursive_unlinkat_fallback_removes_owned_read_only_directory() {
     std::fs::write(tree.join("extraneous"), b"x").expect("write");
     std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o555)).expect("chmod 0555");
 
-    let result =
-        recursive_unlinkat_via_sandbox_or_fallback(None, &root, Path::new("readonly"), &tree);
+    let result = recursive_unlinkat_via_sandbox_or_fallback(
+        None,
+        &root,
+        Path::new("readonly"),
+        &tree,
+        false,
+    );
     let _ = std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o755));
 
     result.expect("the no-sandbox fallback must also honor DEL_NO_UID_WRITE");
     assert!(!tree.exists());
+}
+
+/// Under a non-zero am_root (`--super` or `--fake-super` as non-root)
+/// rsync 3.5.2 withholds the owner-write grant (delete.c:155 `!am_root`),
+/// so the read-only directory and its entry survive and the delete fails.
+fn assert_am_root_keeps_owned_read_only_directory(use_sandbox: bool) {
+    if running_as_root() {
+        return;
+    }
+
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let tree = root.join("readonly");
+    std::fs::create_dir(&tree).expect("mkdir");
+    std::fs::write(tree.join("extraneous"), b"x").expect("write");
+    std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+
+    let sandbox = use_sandbox.then(|| DirSandbox::open_root(&root).expect("sandbox"));
+    let result = recursive_unlinkat_via_sandbox_or_fallback(
+        sandbox.as_ref(),
+        &root,
+        Path::new("readonly"),
+        &tree,
+        true,
+    );
+    let mode = std::fs::metadata(&tree)
+        .expect("tree kept")
+        .permissions()
+        .mode()
+        & 0o777;
+    let _ = std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o755));
+
+    assert!(result.is_err(), "the delete must fail without the grant");
+    assert_eq!(mode, 0o555, "no owner-write bit may be added");
+    assert!(tree.join("extraneous").exists(), "the entry must survive");
+}
+
+#[test]
+fn recursive_unlinkat_am_root_keeps_owned_read_only_directory() {
+    assert_am_root_keeps_owned_read_only_directory(true);
+}
+
+#[test]
+fn recursive_unlinkat_fallback_am_root_keeps_owned_read_only_directory() {
+    assert_am_root_keeps_owned_read_only_directory(false);
 }
 
 // read_dir_via_sandbox_or_fallback tests (SEC-1.q2)
@@ -2322,6 +2374,7 @@ mod no_sandbox_tail {
             &fx.root,
             Path::new("esc/subdir"),
             &fx.root.join("esc").join("subdir"),
+            false,
         )
         .expect_err("the recursive tail must refuse an escaping root");
         assert!(

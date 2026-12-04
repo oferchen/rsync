@@ -136,7 +136,7 @@ fn run_pipeline(pool: &rayon::ThreadPool, specs: &[DirSpec], root: &Path) {
         cursor.observe_segment(spec.dest.clone(), &[]);
     }
 
-    let mut emitter = DeleteEmitter::new(RealDeleteFs, plans, cursor);
+    let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor);
     emitter.emit_all().expect("emit_all");
     std::hint::black_box(emitter.stats());
 }

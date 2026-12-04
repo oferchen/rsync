@@ -126,7 +126,7 @@ fn unlink_file_escapes_when_no_confinement_root_is_installed() {
     let fixture = Fixture::new();
     let victim = fixture.plant_file(&fixture.outside, "victim");
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .unlink_file(&fixture.through_symlink("victim"))
         .expect("the unconfined unlink follows the planted symlink");
 
@@ -141,7 +141,7 @@ fn unlink_file_without_a_symlink_stays_in_the_tree() {
     let bystander = fixture.plant_file(&fixture.outside, "victim");
     let target = fixture.plant_file(&fixture.tree.join("real"), "victim");
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .unlink_file(&fixture.in_tree("victim"))
         .expect("an ordinary in-tree unlink");
 
@@ -163,7 +163,7 @@ fn rmdir_escapes_when_no_confinement_root_is_installed() {
     let victim = fixture.outside.join("victim");
     fs::create_dir(&victim).expect("plant victim dir");
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .rmdir(&fixture.through_symlink("victim"))
         .expect("the unconfined rmdir follows the planted symlink");
 
@@ -179,7 +179,7 @@ fn rmdir_without_a_symlink_stays_in_the_tree() {
     let target = fixture.tree.join("real").join("victim");
     fs::create_dir(&target).expect("plant target dir");
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .rmdir(&fixture.in_tree("victim"))
         .expect("an ordinary in-tree rmdir");
 
@@ -198,7 +198,7 @@ fn unlink_symlink_escapes_when_no_confinement_root_is_installed() {
     let victim = fixture.outside.join("victim");
     plant_symlink(Path::new("/dev/null"), &victim);
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .unlink_symlink(&fixture.through_symlink("victim"))
         .expect("the unconfined unlink follows the planted symlink");
 
@@ -219,7 +219,7 @@ fn unlink_device_escapes_when_no_confinement_root_is_installed() {
     let fixture = Fixture::new();
     let victim = fixture.plant_file(&fixture.outside, "victim");
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .unlink_device(&fixture.through_symlink("victim"))
         .expect("the unconfined unlink follows the planted symlink");
 
@@ -234,7 +234,7 @@ fn unlink_special_escapes_when_no_confinement_root_is_installed() {
     let victim = fixture.outside.join("victim");
     mkfifo(&victim);
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .unlink_special(&fixture.through_symlink("victim"))
         .expect("the unconfined unlink follows the planted symlink");
 
@@ -256,7 +256,7 @@ fn remove_dir_all_escapes_when_no_confinement_root_is_installed() {
     let payload = victim.join("nested").join("payload");
     fs::write(&payload, b"irreplaceable").expect("plant payload");
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .remove_dir_all(&fixture.through_symlink("victim"))
         .expect("the unconfined recursive delete follows the planted symlink");
 
@@ -279,7 +279,7 @@ fn remove_dir_all_without_a_symlink_stays_in_the_tree() {
     fs::create_dir(&target).expect("plant target dir");
     fs::write(target.join("payload"), b"expendable").expect("plant payload");
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .remove_dir_all(&fixture.in_tree("victim"))
         .expect("an ordinary in-tree recursive delete");
 
@@ -330,7 +330,7 @@ fn the_delete_routing_refuses_only_once_a_session_root_is_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    let refused = RealDeleteFs.unlink_file(&fixture.through_symlink("victim"));
+    let refused = RealDeleteFs::default().unlink_file(&fixture.through_symlink("victim"));
 
     assert_refused(&refused, victim.exists(), "unlink_file");
 }
@@ -383,7 +383,7 @@ fn rmdir_refuses_the_escape_once_a_session_root_is_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    let refused = RealDeleteFs.rmdir(&fixture.through_symlink("victim"));
+    let refused = RealDeleteFs::default().rmdir(&fixture.through_symlink("victim"));
 
     assert_refused(&refused, victim.is_dir(), "rmdir");
 }
@@ -397,7 +397,7 @@ fn unlink_symlink_refuses_the_escape_once_a_session_root_is_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    let refused = RealDeleteFs.unlink_symlink(&fixture.through_symlink("victim"));
+    let refused = RealDeleteFs::default().unlink_symlink(&fixture.through_symlink("victim"));
 
     assert_refused(
         &refused,
@@ -418,7 +418,7 @@ fn unlink_device_refuses_the_escape_once_a_session_root_is_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    let refused = RealDeleteFs.unlink_device(&fixture.through_symlink("victim"));
+    let refused = RealDeleteFs::default().unlink_device(&fixture.through_symlink("victim"));
 
     assert_refused(&refused, victim.exists(), "unlink_device");
 }
@@ -432,7 +432,7 @@ fn unlink_special_refuses_the_escape_once_a_session_root_is_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    let refused = RealDeleteFs.unlink_special(&fixture.through_symlink("victim"));
+    let refused = RealDeleteFs::default().unlink_special(&fixture.through_symlink("victim"));
 
     assert_refused(
         &refused,
@@ -457,7 +457,7 @@ fn remove_dir_all_refuses_the_escape_once_a_session_root_is_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    let refused = RealDeleteFs.remove_dir_all(&fixture.through_symlink("victim"));
+    let refused = RealDeleteFs::default().remove_dir_all(&fixture.through_symlink("victim"));
 
     assert_refused(&refused, victim.is_dir(), "remove_dir_all");
     assert!(
@@ -482,7 +482,7 @@ fn an_in_tree_unlink_still_succeeds_with_a_session_root_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .unlink_file(&fixture.in_tree("victim"))
         .expect("a confined in-tree unlink must still succeed");
 
@@ -505,7 +505,7 @@ fn an_in_tree_rmdir_still_succeeds_with_a_session_root_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .rmdir(&fixture.in_tree("victim"))
         .expect("a confined in-tree rmdir must still succeed");
 
@@ -522,7 +522,7 @@ fn an_in_tree_remove_dir_all_still_succeeds_with_a_session_root_installed() {
 
     install_confinement_root(&fixture.tree);
 
-    RealDeleteFs
+    RealDeleteFs::default()
         .remove_dir_all(&fixture.in_tree("victim"))
         .expect("a confined in-tree recursive delete must still succeed");
 

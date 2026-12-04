@@ -83,13 +83,23 @@ impl ClientConfig {
     /// Reports whether the user explicitly requested `--super`.
     ///
     /// Mirrors upstream's `am_root > 1` state, which only an explicit `--super`
-    /// sets (option table, `options.c:670`), not merely running as root. The
+    /// sets (option table, `options.c:671`), not merely running as root. The
     /// remote-invocation builder forwards `--super` on a push under this
-    /// condition, matching `options.c:3028-3029`.
+    /// condition, matching `options.c:3093`.
     #[must_use]
     #[doc(alias = "--super")]
     pub const fn super_user(&self) -> bool {
-        self.super_user
+        matches!(self.super_mode, Some(true))
+    }
+
+    /// Reports `--super` (`Some(true)`), `--no-super` (`Some(false)`) or
+    /// neither (`None`, the euid decides).
+    ///
+    /// upstream: options.c:671-672, main.c:1877 `am_root = our_uid == ROOT_UID`.
+    #[must_use]
+    #[doc(alias = "--no-super")]
+    pub const fn super_mode(&self) -> Option<bool> {
+        self.super_mode
     }
 
     /// Reports whether timestamps should be preserved.

@@ -120,7 +120,7 @@ pub struct ClientConfig {
     pub(super) preserve_executability: bool,
     pub(super) preserve_permissions: bool,
     pub(super) fake_super: bool,
-    pub(super) super_user: bool,
+    pub(super) super_mode: Option<bool>,
     pub(super) preserve_times: bool,
     /// Access-time preservation level: 0 = off, 1 = `-U`, 2 = `-UU`.
     pub(super) preserve_atimes: u8,
@@ -411,7 +411,7 @@ impl Default for ClientConfig {
             preserve_executability: false,
             preserve_permissions: false,
             fake_super: false,
-            super_user: false,
+            super_mode: None,
             preserve_times: false,
             preserve_atimes: 0,
             preserve_crtimes: false,

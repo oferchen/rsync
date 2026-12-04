@@ -250,6 +250,26 @@ mod module_access_tests {
     // upstream: compat.c:175-177 - set_allow_inc_recurse() keys on an explicit
     // --delete-before, so a daemon receiver must keep it apart from the plain
     // --delete / --delete-during it used to fold it into.
+    /// options.c:671-673 last-wins tri-state; clientserver.c:1206-1207
+    /// turns a client's --fake-super into --super on the daemon.
+    #[test]
+    fn apply_long_form_args_records_super_mode() {
+        let cases: [(&[&str], Option<bool>); 5] = [
+            (&[], None),
+            (&["--super"], Some(true)),
+            (&["--fake-super"], Some(true)),
+            (&["--super", "--no-super"], Some(false)),
+            (&["--no-super", "--fake-super"], Some(true)),
+        ];
+        for (args, expected) in cases {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            let mut cfg = ServerConfig::default();
+            assert!(apply_long_form_args(&args, &mut cfg).is_none());
+            assert_eq!(cfg.super_mode, expected, "{args:?}");
+            assert!(!cfg.fake_super, "{args:?}");
+        }
+    }
+
     #[test]
     fn apply_long_form_args_keeps_delete_before_distinct() {
         let mut before = ServerConfig::default();

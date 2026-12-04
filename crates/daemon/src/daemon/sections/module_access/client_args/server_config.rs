@@ -600,9 +600,9 @@ fn build_server_config(
             // daemon module forces fake-super semantics and caps -XX at -X, so
             // the receiver drops a client's own rsync.%FOO xattrs
             // (xattrs.c:902-906) and only set_stat_xattr() writes %stat. A
-            // client's -M--fake-super on any other module is taken as --super,
-            // which oc's server accepts without effect, so it never sets
-            // fake_super here.
+            // client's --fake-super on any other module is taken as --super
+            // (clientserver.c:1206-1207), recorded as `super_mode` by
+            // `apply_long_form_args`, so it never sets fake_super here.
             cfg.fake_super = module.fake_super;
             if module.fake_super {
                 cfg.flags.xattrs_level = cfg.flags.xattrs_level.min(1);

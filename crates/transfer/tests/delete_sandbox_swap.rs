@@ -95,8 +95,9 @@ fn delete_directory_swap_to_symlink_refuses_descent() {
 
     let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
     let leaf = Path::new("swapped");
-    let err = recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &dest, leaf, &swapped)
-        .expect_err("recursive unlinkat must refuse a symlinked descent root");
+    let err =
+        recursive_unlinkat_via_sandbox_or_fallback(Some(&sandbox), &dest, leaf, &swapped, false)
+            .expect_err("recursive unlinkat must refuse a symlinked descent root");
     let errno = err.raw_os_error();
     assert!(
         errno == Some(fast_io::errno::ELOOP) || errno == Some(fast_io::errno::ENOTDIR),
@@ -221,7 +222,7 @@ fn sandbox_off_fallback_matches_std_for_legitimate_delete() {
     assert!(!leaf_path.exists(), "fallback unlink must remove file");
     assert!(dir.join("b").is_file(), "sibling file must survive");
 
-    recursive_unlinkat_via_sandbox_or_fallback(None, &root, Path::new("subdir"), &dir)
+    recursive_unlinkat_via_sandbox_or_fallback(None, &root, Path::new("subdir"), &dir, false)
         .expect("recursive unlink fallback");
     assert!(!dir.exists(), "fallback recursive unlink must remove dir");
 }
@@ -251,6 +252,7 @@ fn delete_removes_owned_read_only_directory_containing_extraneous_file() {
         &root,
         Path::new("readonly"),
         &dir,
+        false,
     );
     // Defensive restore so tempdir cleanup can proceed even if the
     // assertion below fails.

@@ -1309,9 +1309,7 @@ where
         executability: preserve_executability,
         permissions: preserve_permissions,
         fake_super: fake_super.unwrap_or(false),
-        // upstream: options.c:3093 - `am_root > 1` is set only by an explicit
-        // --super (not by running as root). Forwarded on a push (options.c:3028-3029).
-        super_user: super_mode == Some(true),
+        super_mode,
         times: preserve_times,
         // The u8 level (0/1/2) drives the doubled `-UU` compact letter; the
         // boolean `preserve_atimes` derived from it still governs local metadata

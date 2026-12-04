@@ -714,6 +714,9 @@ pub(crate) fn apply_common_server_flags(config: &ClientConfig, server_config: &m
     // remote-shell/daemon transfer even though the local-copy path (and the
     // daemon's own `fake super = yes` module directive) honoured it.
     server_config.fake_super = config.fake_super();
+    // upstream: options.c:671-673 - --super/--no-super set the same am_root
+    // the in-process role reads for its delete grant (delete.c:155).
+    server_config.super_mode = config.super_mode();
 }
 
 #[cfg(test)]
@@ -967,6 +970,18 @@ mod tests {
         let mut server_config = ServerConfig::default();
         apply_common_server_flags(&config, &mut server_config);
         assert!(server_config.fake_super);
+    }
+
+    /// The local half of a transfer keeps its own `--super`/`--no-super`
+    /// (options.c:671-672), which decides the delete grant (delete.c:155).
+    #[test]
+    fn apply_common_server_flags_propagates_super_mode() {
+        for mode in [None, Some(true), Some(false)] {
+            let config = ClientConfig::builder().super_mode(mode).build();
+            let mut server_config = ServerConfig::default();
+            apply_common_server_flags(&config, &mut server_config);
+            assert_eq!(server_config.super_mode, mode);
+        }
     }
 
     #[test]

@@ -424,6 +424,34 @@ pub fn secure_chmod_at_dirfd(
     chmodat_with_chmod_setgid_semantics(parent, name, mode, follow_symlinks)
 }
 
+/// Change the mode of `path` the way upstream `do_chmod()` does.
+///
+/// `lchmod` is tried first, so a symlink is never followed where the platform
+/// can change a mode without following (macOS). Only when it cannot
+/// (`ENOTSUP`, `ENOSYS` - Linux refuses a symlink so) does a non-symlink fall
+/// back to `chmod(2)`, which follows a final-component symlink; a symlink is
+/// then left as it is. `mode` is the full `st_mode` word, file type included,
+/// as upstream passes it.
+///
+/// upstream: rsync-3.5.2 syscall.c:1774 `do_chmod()`
+///
+/// # Errors
+///
+/// The `lchmod` errno, or the `chmod(2)` errno after the fallback.
+pub fn chmod_path(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let bits = mode & 0o7777;
+    match fchmodat(nix::fcntl::AT_FDCWD, path.as_os_str(), bits, false) {
+        Err(e)
+            if matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::ENOSYS))
+                && mode & 0o170_000 != 0o120_000 =>
+        {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits))
+        }
+        other => other,
+    }
+}
+
 /// Chown the single-component leaf `name` under an already-open parent dirfd.
 ///
 /// Shared-dirfd variant of [`secure_chown_at`]; see [`secure_chmod_at_dirfd`]

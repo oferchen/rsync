@@ -635,7 +635,7 @@ mod protect_args_daemon_tests {
     // Shared with the SSH builder via flags::sender_super_stats_args.
     #[test]
     fn build_full_args_forwards_super_on_push_only() {
-        let config = ClientConfig::builder().super_user(true).build();
+        let config = ClientConfig::builder().super_mode(Some(true)).build();
         let request = test_daemon_request();
         let protocol = ProtocolVersion::try_from(32u8).unwrap();
 
@@ -692,7 +692,10 @@ mod protect_args_daemon_tests {
     // SSH<->daemon parity that task #48 established for the SSH path.
     #[test]
     fn build_full_args_super_stats_match_ssh_push_order() {
-        let config = ClientConfig::builder().super_user(true).stats(true).build();
+        let config = ClientConfig::builder()
+            .super_mode(Some(true))
+            .stats(true)
+            .build();
         let request = test_daemon_request();
         let protocol = ProtocolVersion::try_from(32u8).unwrap();
         let args = build_full_daemon_args(&config, &request, protocol, false);

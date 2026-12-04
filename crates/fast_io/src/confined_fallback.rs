@@ -230,21 +230,28 @@ impl ConfinedFallback {
         self.unlink_at(path, UnlinkFlags::Dir)
     }
 
-    /// Give the owner write permission on the directory at `path` when this
-    /// process owns it, it lacks `S_IWUSR` and we are not root, so its
-    /// entries can be removed.
+    /// Change the mode of the entry at `path` as upstream `do_chmod_at()` does.
     ///
-    /// upstream: `generator.c:383-384` / `delete.c:155-156` - the
-    /// `DEL_NO_UID_WRITE` chmod, issued through `do_chmod_at()`'s arms.
+    /// A name with no directory part below the transfer root (`in_root`), a
+    /// symlink's mode, and any name under the opt-out go by path through
+    /// [`chmod_path`](crate::chmod_path) (`do_chmod()`). Every other name has its
+    /// parent resolved confined and its leaf changed by the
+    /// `do_fchmodat_nofollow()` port, which never follows a symlink. `mode` is
+    /// the full `st_mode` word.
+    ///
+    /// upstream: rsync-3.5.2 syscall.c:1980-2046 `do_chmod_at()`
     ///
     /// # Errors
     ///
-    /// Arm 3's refusal, or the stat / chmod errno.
-    pub fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+    /// Arm 3's refusal, or the chmod errno.
+    pub fn chmod(&self, path: &Path, in_root: bool, mode: u32) -> io::Result<()> {
+        if in_root || mode & 0o170_000 == 0o120_000 {
+            return crate::chmod_path(path, mode);
+        }
         match self.resolve(path)? {
-            Resolved::Unconfined => crate::grant_owner_write_path(path),
+            Resolved::Unconfined => crate::chmod_path(path, mode),
             Resolved::Confined { parent, leaf } => {
-                crate::grant_owner_write_at(parent.as_fd(), leaf.as_os_str())
+                crate::secure_chmod_at_dirfd(parent.as_fd(), &leaf, mode, true)
             }
         }
     }
@@ -265,13 +272,13 @@ impl ConfinedFallback {
     /// Arm 3's refusal, or the descent's error. On arm 1 the residue reports a
     /// clean removal, because [`std::fs::remove_dir_all`] returns `Err` rather
     /// than surviving entries.
-    pub fn remove_dir_all_at(&self, path: &Path) -> io::Result<UnlinkResidue> {
+    pub fn remove_dir_all_at(&self, path: &Path, am_root: bool) -> io::Result<UnlinkResidue> {
         match self.resolve(path)? {
             Resolved::Unconfined => {
                 std::fs::remove_dir_all(path).map(|()| UnlinkResidue::default())
             }
             Resolved::Confined { parent, leaf } => {
-                crate::recursive_unlinkat(parent.as_fd(), leaf.as_os_str())
+                crate::recursive_unlinkat(parent.as_fd(), leaf.as_os_str(), am_root)
             }
         }
     }
@@ -726,7 +733,7 @@ mod tests {
         let fx = fixture();
         confine_to(&fx.root);
         let error = ConfinedFallback::confined()
-            .remove_dir_all_at(&fx.escape_dir)
+            .remove_dir_all_at(&fx.escape_dir, false)
             .expect_err("an escaping recursive delete must be refused");
         assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
         assert!(
@@ -743,7 +750,7 @@ mod tests {
         std::fs::write(doomed.join("child"), b"x").expect("write child");
         confine_to(&fx.root);
         let residue = ConfinedFallback::confined()
-            .remove_dir_all_at(&doomed)
+            .remove_dir_all_at(&doomed, false)
             .expect("an in-root recursive delete still works");
         assert!(!residue.not_empty && !residue.had_errors);
         assert!(!doomed.exists());

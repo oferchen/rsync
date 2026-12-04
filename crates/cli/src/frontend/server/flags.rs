@@ -222,6 +222,9 @@ pub(super) struct ServerLongFlags {
     /// ahead of the compact flag string. `None` leaves the value the
     /// transport/daemon already decided (`fake super = yes`) untouched.
     pub(super) fake_super: Option<bool>,
+    /// `--super` (`Some(true)`) or `--no-super` (`Some(false)`) as last given
+    /// (options.c:671-672); `None` keeps the euid default.
+    pub(super) super_mode: Option<bool>,
     /// Re-verify the existing prefix under append (upstream: `--append-verify`,
     /// wire-encoded as a doubled `--append`, `append_mode == 2`).
     ///
@@ -618,6 +621,7 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
         append: false,
         preallocate: false,
         fake_super: None,
+        super_mode: None,
         append_verify: false,
         size_only: false,
         modify_window: None,
@@ -730,16 +734,14 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
             // it here left the receiver refusing at 23 where 3.5.0 exits 0.
             "--force" => flags.force = true,
             // upstream: options.c:3093-3094 - `if (am_root > 1) args[ac++] =
-            // "--super"`, forcing super-user metadata semantics (chown/mknod)
-            // even when the receiver is not literally uid 0. oc gates those
-            // operations on the runtime `metadata::am_root()` check; when the
-            // server runs as root (the condition under which --super has any
-            // effect) that check already reports true, so recognizing the flag
-            // matches upstream. A non-root receiver would only differ by
-            // attempting privileged ops that fail with EPERM, which oc omits.
-            // Both spellings share `am_root` with `--fake-super` (options.c:
-            // 671-673), so either one ends a fake-super set earlier.
-            "--super" | "--no-super" => flags.fake_super = Some(false),
+            // "--super"`. Both spellings share `am_root` with `--fake-super`
+            // (options.c:671-673), so either one ends a fake-super set
+            // earlier, and the value reaches the receiver's delete grant
+            // (delete.c:155).
+            "--super" | "--no-super" => {
+                flags.fake_super = Some(false);
+                flags.super_mode = Some(s.as_ref() == "--super");
+            }
             // upstream: options.c:3239-3240 - `if (preallocate_files && am_sender)
             // args[ac++] = "--preallocate"`, forwarded to a server receiver so
             // it fallocate()s each destination file before writing (receiver.c:

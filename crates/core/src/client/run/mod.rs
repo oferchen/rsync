@@ -1020,6 +1020,9 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
             // instead of chown/mknod. Without this the flag was a silent no-op on
             // the local path and every fake-super round-trip lost its metadata.
             .fake_super(config.fake_super())
+            // upstream: options.c:671-672 - --super / --no-super set am_root to 2 / 0,
+            // which decides mknod attempts and the --delete owner-write grant.
+            .super_mode(config.super_mode())
             .with_copy_as(copy_as_ids)
             .with_chmod(config.chmod().cloned())
             .executability(config.preserve_executability())
@@ -1229,6 +1232,36 @@ mod transfer_checksum_wiring_tests {
             local_copy_checksum_nstr_name(&config(Some("xxh3,md4")), false),
             "xxh3,md4"
         );
+    }
+}
+
+#[cfg(test)]
+mod super_mode_wiring_tests {
+    use std::ffi::OsString;
+
+    use super::build_local_copy_options;
+    use crate::client::config::ClientConfig;
+
+    fn options(super_mode: Option<bool>) -> engine::local_copy::LocalCopyOptions {
+        let config = ClientConfig::builder()
+            .transfer_args([OsString::from("src"), OsString::from("dst")])
+            .super_mode(super_mode)
+            .build();
+        build_local_copy_options(&config, None)
+    }
+
+    /// upstream: options.c:671-672 - --super sets am_root=2 and --no-super 0
+    /// whatever the euid, and a non-zero am_root withholds the --delete
+    /// owner-write grant (delete.c:155). Without the wiring a non-root
+    /// --super run deleted read-only trees 3.5.2 keeps.
+    #[test]
+    fn super_and_no_super_override_the_euid_on_a_local_copy() {
+        for mode in [Some(true), Some(false), None] {
+            assert_eq!(options(mode).super_mode_setting(), mode);
+        }
+        assert!(options(Some(true)).am_root());
+        assert!(!options(Some(false)).am_root());
+        assert_eq!(options(None).am_root(), ::metadata::am_root());
     }
 }
 

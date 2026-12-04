@@ -734,7 +734,7 @@ fn production_drain_refuses_ancestor_symlink_escape() {
     // pins the real inode; the path `root/victim` now names `outside/victim`
     // for any path-based resolver, but the anchored unlink is immune.
     let emitter = ctx
-        .into_emitter(RealDeleteFs)
+        .into_emitter(RealDeleteFs::default())
         .expect("emitter built with sandbox");
     assert!(
         emitter.sandbox().is_some(),
