@@ -206,7 +206,7 @@ fn delete_extraneous_entries_via_emitter<S: AsRef<OsStr>, F>(
     fs: F,
 ) -> Result<(), LocalCopyError>
 where
-    F: DeleteFs + Sync + Send + 'static,
+    F: DeleteFs + Copy + Sync + Send + 'static,
 {
     // Route through the leaf-granular serial executor when any condition
     // holds; the wholesale `remove_dir_all` emitter below cannot serve them:
@@ -266,7 +266,7 @@ fn execute_delete_plan<F>(
     fs: F,
 ) -> Result<(), LocalCopyError>
 where
-    F: DeleteFs + Sync + Send + 'static,
+    F: DeleteFs + Copy + Sync + Send + 'static,
 {
     // Under --one-file-system the wholesale `remove_dir_all` emitter must not
     // run at all: it would recurse across a mount boundary nested inside a
@@ -297,18 +297,64 @@ where
                 Some(base) => base.join(&name_path),
                 None => name_path.clone(),
             };
-            remove_entry_capped(
+            remove_top_entry_capped(
                 context,
                 &path,
                 &entry_relative,
                 &mut skipped,
-                false,
+                Reach::TopLevel,
                 boundary_dev,
             )?;
         }
         return Ok(());
     }
 
+    for chunk in split_after_directories(plan) {
+        execute_delete_chunk(context, destination, relative, chunk, fs)?;
+    }
+    Ok(())
+}
+
+/// Splits `plan` so each chunk ends with an extraneous directory, keeping
+/// emission order.
+///
+/// upstream: generator.c:366-392 delete_in_dir() finishes delete_item() on one
+/// extraneous entry, subtree included, before it looks at the next, and
+/// delete.c:174 frees each listing once its directory is done. Running the
+/// side effects, emitter and row commit per chunk holds one doomed subtree at
+/// a time instead of the whole sweep; plain files stay batched so they share
+/// one held directory.
+fn split_after_directories(plan: DeletePlan) -> Vec<DeletePlan> {
+    let mut chunks = Vec::new();
+    let mut chunk = Vec::new();
+    for entry in plan.extras {
+        let closes_chunk = matches!(entry.kind, DeleteEntryKind::Dir);
+        chunk.push(entry);
+        if closes_chunk {
+            chunks.push(DeletePlan::from_extras(
+                plan.directory.clone(),
+                std::mem::take(&mut chunk),
+            ));
+        }
+    }
+    if !chunk.is_empty() {
+        chunks.push(DeletePlan::from_extras(plan.directory, chunk));
+    }
+    chunks
+}
+
+/// Runs the side effects, the emitter and the row commit for one chunk of a
+/// directory's extras; see [`split_after_directories`].
+fn execute_delete_chunk<F>(
+    context: &mut CopyContext,
+    destination: &Path,
+    relative: Option<&Path>,
+    plan: DeletePlan,
+    fs: F,
+) -> Result<(), LocalCopyError>
+where
+    F: DeleteFs + Sync + Send + 'static,
+{
     // Build a single-directory DeleteContext, observe the segment so the cursor
     // yields the directory, publish the plan directly into the context's map,
     // and drain via emit_one.
@@ -322,23 +368,25 @@ where
     // dry-run path is observably identical to a live unlink. Then
     // (unless dry-run) hand the plan to the emitter for the actual
     // syscalls.
-    let (kept, mut rows) = apply_delete_side_effects(context, destination, relative, &plan)?;
+    let DeleteSideEffects {
+        kept,
+        mut rows,
+        listings,
+    } = apply_delete_side_effects(context, destination, relative, plan)?;
     if context.mode().is_dry_run() {
-        commit_deletion_rows(context, rows, &[]);
+        commit_deletion_rows(context, &listings, rows, &[]);
         return Ok(());
     }
     // A directory a failed listing keeps is emptied entry by entry below;
     // the emitter's wholesale removal would stop at the unlistable child.
-    let mut plan = plan;
-    plan.extras.retain(|entry| {
-        !kept.contains(&transfer_name(
+    let plans_map = Arc::new(DeletePlanMap::new());
+    listings.publish(&plans_map, |entry| {
+        kept.contains(&transfer_name(
             destination,
             relative,
             Path::new(&entry.name),
         ))
     });
-    let plans_map = Arc::new(DeletePlanMap::new());
-    plans_map.insert(plan);
     let ctx = DeleteContext::with_cursor_root(
         plans_map,
         destination.to_path_buf(),
@@ -351,7 +399,8 @@ where
     // multi-segment delete flow.
     ctx.observe_directory(destination.to_path_buf(), &[]);
 
-    let mut failures = remove_pinned_victims(&fs, destination, relative, &kept, &mut rows);
+    let mut failures =
+        remove_pinned_victims(&fs, destination, relative, &kept, &listings, &mut rows);
     let outcome = ctx.emit_one(fs).map_err(|error| {
         LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
     })?;
@@ -368,7 +417,7 @@ where
         .iter()
         .map(|failure| transfer_name(destination, relative, &failure.path))
         .collect();
-    commit_deletion_rows(context, rows, &failed);
+    commit_deletion_rows(context, &listings, rows, &failed);
     for (failure, name) in failures.iter().zip(&failed) {
         report_delete_failure(failure.is_dir, name, &failure.error);
     }
@@ -392,6 +441,7 @@ fn remove_pinned_victims<F: DeleteFs>(
     destination: &Path,
     relative: Option<&Path>,
     kept: &[PathBuf],
+    listings: &Listings,
     rows: &mut [DeletionRow],
 ) -> Vec<DeleteFailure> {
     let mut failures = Vec::new();
@@ -399,27 +449,25 @@ fn remove_pinned_victims<F: DeleteFs>(
         return failures;
     }
     for row in rows.iter_mut() {
-        let DeletionRow::Deleted { name, file_type } = row else {
+        let DeletionRow::Deleted { entry, kind } = *row else {
             continue;
         };
+        let name = listings.name(entry);
         if !kept.iter().any(|dir| name.starts_with(dir)) {
             continue;
         }
-        let path = destination_path(destination, relative, name);
-        let is_dir = file_type.is_dir();
-        let result = if is_dir {
-            fs.rmdir(&path)
-        } else if file_type.is_symlink() {
-            fs.unlink_symlink(&path)
-        } else if file_type.is_file() {
-            fs.unlink_file(&path)
-        } else {
-            fs.unlink_device(&path)
+        let path = destination_path(destination, relative, &name);
+        let is_dir = kind == DeleteEntryKind::Dir;
+        let result = match kind {
+            DeleteEntryKind::Dir => fs.rmdir(&path),
+            DeleteEntryKind::Symlink => fs.unlink_symlink(&path),
+            DeleteEntryKind::File => fs.unlink_file(&path),
+            DeleteEntryKind::Device | DeleteEntryKind::Special => fs.unlink_device(&path),
         };
         match result {
             Ok(()) => {}
             Err(error) if is_dir && error.kind() == io::ErrorKind::DirectoryNotEmpty => {
-                *row = DeletionRow::NotEmpty(std::mem::take(name));
+                *row = DeletionRow::NotEmpty(entry);
             }
             Err(error) => failures.push(DeleteFailure {
                 path,
@@ -523,15 +571,12 @@ fn delete_extraneous_entries_capped<S: AsRef<OsStr>>(
             Some(base) => base.join(&name_path),
             None => name_path.clone(),
         };
-        // `nested = false`: these are the top-level extraneous entries, reached
-        // by upstream's `delete_item` WITHOUT `DEL_DIR_IS_EMPTY`, so a survived
-        // top-level directory is not counted against the skipped total.
-        remove_entry_capped(
+        remove_top_entry_capped(
             context,
             &path,
             &entry_relative,
             &mut skipped,
-            false,
+            Reach::TopLevel,
             boundary_dev,
         )?;
     }
@@ -554,6 +599,191 @@ fn cmp_child_delete_order(a: (&OsStr, bool), b: (&OsStr, bool)) -> std::cmp::Ord
     a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0))
 }
 
+/// How upstream reaches an entry removed under the `--max-delete` cap.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// A top-level extraneous entry: `delete_in_dir()` calls `delete_item()`
+    /// without `DEL_DIR_IS_EMPTY` (generator.c:381-390), so a directory the cap
+    /// left populated is not counted in `skipped`.
+    TopLevel,
+    /// A child met while `delete_dir_contents()` empties a directory; it reaches
+    /// `delete_item(..., DEL_DIR_IS_EMPTY)` (delete.c:162), so a cap-saturated
+    /// non-empty directory is counted.
+    Nested,
+    /// A `--delete-missing-args` entry: `delete_item()` runs before
+    /// `DEL_NO_UID_WRITE` is computed (generator.c:1786-1791, :1813-1815).
+    MissingArg,
+}
+
+/// Whether `metadata` lacks the owner write bit `DEL_NO_UID_WRITE` tests.
+///
+/// upstream: generator.c:383 / delete.c:155 - `!(fp->mode & S_IWUSR)` on the
+/// mode `get_dirlist()` read with `lstat`.
+pub(crate) fn lacks_owner_write(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o200 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+/// Gives an entry we own, but cannot write, the owner write bit before it is
+/// emptied or removed. The ownership and root checks happen at the chmod. A
+/// dry run changes nothing, and the result is not checked: a refused chmod
+/// resurfaces as the removal's own error.
+///
+/// upstream: delete.c:61-69 `del_chmod()` (through the held directory when
+/// there is one), reached from delete.c:155-156 and delete.c:202-203;
+/// syscall.c:3971 returns early under `dry_run`.
+pub(crate) fn grant_owner_write_before_delete(
+    context: &CopyContext,
+    held: &HeldDir,
+    path: &Path,
+    lacks_owner_write: bool,
+) {
+    #[cfg(unix)]
+    if lacks_owner_write && !context.mode().is_dry_run() {
+        let _ = held.grant_owner_write(path);
+    }
+    #[cfg(not(unix))]
+    let _ = (context, held, path, lacks_owner_write);
+}
+
+/// Whether a listing that failed, wholly or for one child, keeps its
+/// directory. After `get_dirlist()` comes back short, upstream still tries the
+/// directory's rmdir; a real one fails with ENOTEMPTY, but a dry run's
+/// "succeeds", so the directory is reported deleted.
+///
+/// upstream: delete.c:111-113 (`!dirlist->used` -> DR_SUCCESS), delete.c:226
+/// rmdir, syscall.c `do_rmdir()` returning 0 under `dry_run`.
+fn failed_listing_keeps_dir(context: &CopyContext) -> bool {
+    !context.mode().is_dry_run()
+}
+
+/// One child of a directory the delete pass lists, typed by its own `lstat`.
+struct ListedChild {
+    name: OsString,
+    file_type: fs::FileType,
+    lacks_owner_write: bool,
+}
+
+/// Directory entries stat'ed per parallel batch: enough to keep every rayon
+/// worker busy, small enough that the transient `DirEntry` buffer stays flat
+/// however large the directory is.
+const STAT_BATCH: usize = 4096;
+
+/// Lists `dir`'s children with an `lstat` of each, made through the open
+/// directory, handing each to `each` in readdir order. Returns `false` when a
+/// child could not be stat'ed, so `dir` cannot be emptied.
+///
+/// The stats are independent reads, so each batch runs them on rayon; reports
+/// and callbacks stay sequential and in order.
+///
+/// upstream: get_dirlist() -> send_directory() -> make_file() lstats every
+/// name; flist.c:1696-1699 drops one whose `readlink_stat` fails after
+/// `readlink_stat(...) failed` with `io_error |= IOERR_GENERAL`.
+fn stat_children(
+    context: &mut CopyContext,
+    dir: &Path,
+    mut read_dir: fs::ReadDir,
+    mut each: impl FnMut(&mut CopyContext, ListedChild),
+) -> Result<bool, LocalCopyError> {
+    let mut complete = true;
+    loop {
+        let batch = read_dir
+            .by_ref()
+            .take(STAT_BATCH)
+            .collect::<io::Result<Vec<fs::DirEntry>>>()
+            .map_err(|error| LocalCopyError::io("read extraneous directory entry", dir, error))?;
+        if batch.is_empty() {
+            return Ok(complete);
+        }
+        let stats: Vec<(OsString, io::Result<(fs::FileType, bool)>)> = batch
+            .into_par_iter()
+            .map(|entry| {
+                let stat = entry
+                    .metadata()
+                    .map(|metadata| (metadata.file_type(), lacks_owner_write(&metadata)));
+                (entry.file_name(), stat)
+            })
+            .collect();
+        for (name, stat) in stats {
+            context.enforce_timeout()?;
+            match stat {
+                Ok((file_type, lacks_owner_write)) => each(
+                    context,
+                    ListedChild {
+                        name,
+                        file_type,
+                        lacks_owner_write,
+                    },
+                ),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    report_generator_failure(
+                        context,
+                        &format!("readlink_stat({}) failed", full_fname(&dir.join(&name))),
+                        &error,
+                    );
+                    context.record_delete_listing_error();
+                    complete = false;
+                }
+            }
+        }
+    }
+}
+
+/// An entry the capped walk removes, typed by the `lstat` that listed it.
+struct Victim<'a> {
+    path: &'a Path,
+    relative: &'a Path,
+    file_type: fs::FileType,
+    lacks_owner_write: bool,
+}
+
+/// `lstat`s a top-level entry and removes it through the capped walk; an entry
+/// that vanished first is left alone.
+fn remove_top_entry_capped(
+    context: &mut CopyContext,
+    path: &Path,
+    relative: &Path,
+    skipped: &mut u64,
+    reach: Reach,
+    boundary_dev: Option<u64>,
+) -> Result<(), LocalCopyError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(LocalCopyError::io(
+                "inspect extraneous destination entry",
+                path.to_path_buf(),
+                error,
+            ));
+        }
+    };
+    let victim = Victim {
+        path,
+        relative,
+        file_type: metadata.file_type(),
+        lacks_owner_write: lacks_owner_write(&metadata),
+    };
+    remove_entry_capped(
+        context,
+        &HeldDir::default(),
+        victim,
+        skipped,
+        reach,
+        boundary_dev,
+    )?;
+    Ok(())
+}
+
 /// Recursively removes one extraneous entry under the `--max-delete` cap,
 /// returning `true` when the entry was fully removed and `false` when it (or
 /// part of its subtree) was left in place because the cap was reached.
@@ -564,34 +794,25 @@ fn cmp_child_delete_order(a: (&OsStr, bool), b: (&OsStr, bool)) -> std::cmp::Ord
 /// removal. `skipped` accumulates the count reported to the user, matching
 /// upstream's `skipped_deletes` (`delete.c:218`).
 ///
-/// `nested` distinguishes a directory reached during the recursion (upstream's
-/// `delete_item(..., DEL_DIR_IS_EMPTY)` call at `delete.c:162`) from a
-/// top-level extraneous entry (upstream's initial `delete_item` without
-/// `DEL_DIR_IS_EMPTY`). Only the former counts a cap-saturated non-empty
-/// directory toward `skipped` - see the `!all_children_removed` branch below.
+/// `reach` says how upstream arrives at the entry; see [`Reach`].
+///
+/// `held` is the open parent directory `path` is removed through, when the
+/// caller is emptying one.
 fn remove_entry_capped(
     context: &mut CopyContext,
-    path: &Path,
-    entry_relative: &Path,
+    held: &HeldDir,
+    victim: Victim<'_>,
     skipped: &mut u64,
-    nested: bool,
+    reach: Reach,
     boundary_dev: Option<u64>,
 ) -> Result<bool, LocalCopyError> {
     context.enforce_timeout()?;
-
-    let file_type = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata.file_type(),
-        // Vanished between scan and delete: upstream treats this as a
-        // successful no-op removal (nothing is left behind).
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
-        Err(error) => {
-            return Err(LocalCopyError::io(
-                "inspect extraneous destination entry",
-                path.to_path_buf(),
-                error,
-            ));
-        }
-    };
+    let Victim {
+        path,
+        relative: entry_relative,
+        file_type,
+        lacks_owner_write,
+    } = victim;
 
     // upstream: generator.c:372 / delete.c:144-152 - a mount point is never
     // deleted and pins its enclosing directory as non-empty. Under
@@ -600,7 +821,7 @@ fn remove_entry_capped(
     // leaves the parent in place. The check runs at every recursion level, so a
     // mount nested inside a doomed subtree pins the whole ancestor chain.
     if is_delete_mount_point(boundary_dev, path, file_type) {
-        if nested {
+        if reach == Reach::Nested {
             // upstream: delete.c:144-149 - inside delete_dir_contents() the
             // mount point is only a DEBUG_GTE(DEL, 1) note.
             debug_log!(
@@ -620,6 +841,14 @@ fn remove_entry_capped(
             );
         }
         return Ok(false);
+    }
+
+    // upstream: generator.c:383-384 sets DEL_NO_UID_WRITE for a top-level
+    // entry and delete.c:155-156 chmods each child, both before the
+    // delete.c:217 cap check; generator.c:1790 deletes a missing argument
+    // without it.
+    if reach != Reach::MissingArg {
+        grant_owner_write_before_delete(context, held, path, lacks_owner_write);
     }
 
     if file_type.is_dir() {
@@ -657,7 +886,7 @@ fn remove_entry_capped(
             // RERR_DEL_LIMIT. `cap_reached` is true exactly when a cap skip
             // occurred, so it distinguishes the two without changing the
             // no-mount behaviour.
-            if nested && cap_reached(context) {
+            if reach == Reach::Nested && cap_reached(context) {
                 *skipped = skipped.saturating_add(1);
             }
             return Ok(false);
@@ -668,7 +897,7 @@ fn remove_entry_capped(
             *skipped = skipped.saturating_add(1);
             return Ok(false);
         }
-        return delete_leaf(context, path, entry_relative, file_type);
+        return delete_leaf(context, held, path, entry_relative, file_type);
     }
 
     // Regular file, symlink, device, or special: a single deletion.
@@ -676,7 +905,77 @@ fn remove_entry_capped(
         *skipped = skipped.saturating_add(1);
         return Ok(false);
     }
-    delete_leaf(context, path, entry_relative, file_type)
+    delete_leaf(context, held, path, entry_relative, file_type)
+}
+
+/// The directory being emptied, held open so each child goes with one
+/// `unlinkat` against it instead of a fresh walk of its whole path.
+///
+/// upstream: delete.c:49-77 `del_held_dfd()` / `del_unlink()`; the directory
+/// is held by `delete_dir_contents()` at delete.c:130-140.
+#[derive(Default)]
+pub(crate) struct HeldDir {
+    #[cfg(unix)]
+    fd: Option<std::os::fd::OwnedFd>,
+}
+
+impl HeldDir {
+    /// Holds `path` open. Holds nothing when confinement is opted out or the
+    /// open is refused; removals then go by full path and refuse on their own,
+    /// as upstream's `-1` from `open_dir_secure()` does.
+    fn open(path: &Path) -> Self {
+        #[cfg(unix)]
+        let fd = RealDeleteFs.open_dir(path).ok().flatten();
+        #[cfg(not(unix))]
+        let _ = path;
+        Self {
+            #[cfg(unix)]
+            fd,
+        }
+    }
+
+    /// Gives the child `path` of the held directory the owner write bit,
+    /// through the held descriptor, or by confined path when nothing is held
+    /// (upstream delete.c:61-69 `del_chmod`).
+    #[cfg(unix)]
+    fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+        use std::os::fd::AsFd;
+        match (&self.fd, path.file_name()) {
+            (Some(dir), Some(name)) => RealDeleteFs::grant_owner_write_at(dir.as_fd(), name),
+            _ => RealDeleteFs::grant_owner_write(path),
+        }
+    }
+
+    /// Removes the child `path` of the held directory.
+    ///
+    /// A non-directory that fails through the held descriptor is retried by
+    /// full path (upstream delete.c:71-77 `del_unlink`); a directory is not
+    /// (delete.c:226).
+    fn remove(&self, path: &Path, file_type: fs::FileType) -> io::Result<()> {
+        let fs = RealDeleteFs;
+        #[cfg(unix)]
+        if let (Some(dir), Some(name)) = (&self.fd, path.file_name()) {
+            use std::os::fd::AsFd;
+            if file_type.is_dir() {
+                return fs.rmdir_at(dir.as_fd(), name);
+            }
+            let held = if file_type.is_symlink() {
+                fs.unlink_symlink_at(dir.as_fd(), name)
+            } else {
+                fs.unlink_file_at(dir.as_fd(), name)
+            };
+            if held.is_ok() {
+                return held;
+            }
+        }
+        if file_type.is_dir() {
+            fs.rmdir(path)
+        } else if file_type.is_symlink() {
+            fs.unlink_symlink(path)
+        } else {
+            fs.unlink_file(path)
+        }
+    }
 }
 /// Whether a filter keeps an entry inside one of `plan`'s extraneous
 /// directories. Only then must they be emptied one checked child at a time;
@@ -812,54 +1111,55 @@ fn remove_children_capped(
 ) -> Result<Option<bool>, LocalCopyError> {
     // Peel the directory's contents depth-first in upstream reverse-sorted
     // order before considering the directory itself.
-    let mut children: Vec<(OsString, bool)> = Vec::new();
-    match fs::read_dir(path) {
-        Ok(iter) => {
-            for child in iter {
-                let child = child.map_err(|error| {
-                    LocalCopyError::io("read extraneous directory entry", path, error)
-                })?;
-                // `file_type()` uses readdir's d_type (falling back to
-                // lstat) and does not follow symlinks, so a symlink to a
-                // directory is classified as a non-directory - matching
-                // upstream's S_ISDIR test on the lstat mode.
-                let is_dir = child.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                children.push((child.file_name(), is_dir));
-            }
-        }
+    let read_dir = match fs::read_dir(path) {
+        Ok(read_dir) => read_dir,
         // An unlisted directory keeps its contents, so it and its parents
         // stay as non-empty directories.
-        Err(error) => return Ok(report_unlistable_dir(context, path, &error).then_some(false)),
-    }
+        Err(error) => {
+            let reported = report_unlistable_dir(context, path, &error);
+            return Ok(reported.then_some(!failed_listing_keeps_dir(context)));
+        }
+    };
+    let mut children = Vec::new();
+    let complete = stat_children(context, path, read_dir, |_, child| children.push(child))?
+        || !failed_listing_keeps_dir(context);
     // upstream: delete.c:105 - push_local_filters() loads this directory's
     // own merge files before its children are judged; the guard pops them.
     let _merge_rules = context.enter_destination_for_deletion(path, Some(entry_relative))?;
     // Peel contents in upstream's reverse-sorted delete order so the
     // prefix that survives when `--max-delete` trips matches upstream.
-    children.sort_unstable_by(|a, b| cmp_child_delete_order((&a.0, a.1), (&b.0, b.1)));
+    children.sort_unstable_by(|a, b| {
+        cmp_child_delete_order(
+            (&a.name, a.file_type.is_dir()),
+            (&b.name, b.file_type.is_dir()),
+        )
+    });
     children.reverse();
+    // upstream: delete.c:114-140 - an empty listing returns before the
+    // directory is held; a dry run removes nothing, so it holds nothing.
+    let held = if children.is_empty() || context.mode().is_dry_run() {
+        HeldDir::default()
+    } else {
+        HeldDir::open(path)
+    };
 
-    let mut all_children_removed = true;
-    for (child_name, is_dir) in children {
-        let child_path = path.join(&child_name);
-        let child_relative = entry_relative.join(&child_name);
+    let mut all_children_removed = complete;
+    for child in children {
+        let child_path = path.join(&child.name);
+        let child_relative = entry_relative.join(&child.name);
         // upstream: delete.c:108-110 - get_dirlist() leaves out a child the
         // filters protect, and counts it so the directory stays non-empty.
-        if !context.allows_deletion(&child_relative, is_dir) {
+        if !context.allows_deletion(&child_relative, child.file_type.is_dir()) {
             all_children_removed = false;
             continue;
         }
-        // Children are reached via the recursion, mirroring upstream's
-        // `delete_item(..., DEL_DIR_IS_EMPTY)` at delete.c:162; mark them
-        // `nested` so a cap-saturated non-empty subdir is counted.
-        if !remove_entry_capped(
-            context,
-            &child_path,
-            &child_relative,
-            skipped,
-            true,
-            boundary_dev,
-        )? {
+        let victim = Victim {
+            path: &child_path,
+            relative: &child_relative,
+            file_type: child.file_type,
+            lacks_owner_write: child.lacks_owner_write,
+        };
+        if !remove_entry_capped(context, &held, victim, skipped, Reach::Nested, boundary_dev)? {
             all_children_removed = false;
         }
     }
@@ -910,7 +1210,14 @@ pub(crate) fn delete_named_entry(
 ) -> Result<(), LocalCopyError> {
     let boundary_dev = delete_boundary_device(context);
     let mut skipped = 0u64;
-    remove_entry_capped(context, path, relative, &mut skipped, false, boundary_dev)?;
+    remove_top_entry_capped(
+        context,
+        path,
+        relative,
+        &mut skipped,
+        Reach::MissingArg,
+        boundary_dev,
+    )?;
     context.record_skipped_deletes(skipped);
     Ok(())
 }
@@ -936,6 +1243,7 @@ fn cap_reached(context: &CopyContext) -> bool {
 /// pass goes on, so the caller leaves the parent in place.
 fn delete_leaf(
     context: &mut CopyContext,
+    held: &HeldDir,
     path: &Path,
     entry_relative: &Path,
     file_type: fs::FileType,
@@ -964,7 +1272,7 @@ fn delete_leaf(
     // only emitted for a directory that is actually removed.
     if is_dir {
         if !context.mode().is_dry_run() {
-            match RealDeleteFs.rmdir(path) {
+            match held.remove(path, file_type) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) if is_dir_not_empty(&error) => {
@@ -989,14 +1297,8 @@ fn delete_leaf(
             }
         }
     } else if !context.mode().is_dry_run() {
-        let fs = RealDeleteFs;
-        let result = if file_type.is_symlink() {
-            fs.unlink_symlink(path)
-        } else {
-            fs.unlink_file(path)
-        };
         // A vanished entry is a benign no-op (upstream ENOENT path).
-        if let Err(error) = result
+        if let Err(error) = held.remove(path, file_type)
             && error.kind() != io::ErrorKind::NotFound
         {
             return Ok(step_over_delete_failure(
@@ -1008,7 +1310,9 @@ fn delete_leaf(
         }
     }
 
-    context.summary_mut().record_deletion(file_type);
+    context
+        .summary_mut()
+        .record_deletion(classify_kind(file_type));
     context.record(
         LocalCopyRecord::new(
             entry_relative.to_path_buf(),
@@ -1253,25 +1557,37 @@ fn classify_kind(file_type: fs::FileType) -> DeleteEntryKind {
 /// Directories recurse into their contents so per-entry counters match
 /// upstream's `delete_in_dir` walk (one count per leaf, mirroring
 /// `target/interop/upstream-src/rsync-3.5.2/generator.c:320-395`).
+///
+/// Every directory the walk lists is kept once, as a shared [`Listing`]; the
+/// rows name entries by position in it and the emitter drains the same plan,
+/// so no name is copied (upstream: delete.c:91-183 delete_dir_contents keeps
+/// one dirlist per directory and deletes from it).
 fn apply_delete_side_effects(
     context: &mut CopyContext,
     destination: &Path,
     relative: Option<&Path>,
-    plan: &DeletePlan,
-) -> Result<(Vec<PathBuf>, Vec<DeletionRow>), LocalCopyError> {
+    plan: DeletePlan,
+) -> Result<DeleteSideEffects, LocalCopyError> {
     let mut kept = Vec::new();
     let mut rows = Vec::new();
-    for entry in &plan.extras {
+    let mut listings = Listings::default();
+    let top = listings.push(plan, relative.map(Path::to_path_buf).unwrap_or_default());
+    let chunk = listings.plan(top);
+    for (index, entry) in chunk.extras.iter().enumerate() {
+        let at = EntryRef {
+            listing: top,
+            entry: index,
+        };
         let name_path = PathBuf::from(entry.name.as_os_str());
         let path = destination.join(&name_path);
         let entry_relative = match relative {
             Some(base) => base.join(&name_path),
-            None => name_path.clone(),
+            None => name_path,
         };
         let is_dir = matches!(entry.kind, DeleteEntryKind::Dir);
 
-        let file_type = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata.file_type(),
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(LocalCopyError::io(
@@ -1281,19 +1597,32 @@ fn apply_delete_side_effects(
                 ));
             }
         };
+        let file_type = metadata.file_type();
+        // upstream: generator.c:383-384 - a top-level entry we own but cannot
+        // write gets u+w (DEL_NO_UID_WRITE) before delete_item() empties,
+        // backs up or removes it.
+        grant_owner_write_before_delete(
+            context,
+            &HeldDir::default(),
+            &path,
+            lacks_owner_write(&metadata),
+        );
 
         if is_dir {
             // Reusable buffers for recursive subtree traversal - avoids
             // per-entry Path::join allocations inside the recursion.
             let mut subtree_path = path.clone();
             let mut subtree_relative = entry_relative.clone();
+            let mark = listings.len();
             if !collect_directory_subtree(
                 context,
                 &mut subtree_path,
                 &mut subtree_relative,
                 &mut rows,
+                &mut listings,
             )? {
-                rows.push(DeletionRow::NotEmpty(entry_relative.clone()));
+                listings.withhold_from(mark);
+                rows.push(DeletionRow::NotEmpty(at));
                 kept.push(entry_relative);
                 continue;
             }
@@ -1318,27 +1647,113 @@ fn apply_delete_side_effects(
                 "generator",
             )?;
         }
-        rows.push(DeletionRow::deleted(entry_relative, file_type));
+        rows.push(DeletionRow::Deleted {
+            entry: at,
+            kind: classify_kind(file_type),
+        });
     }
-    Ok((kept, rows))
+    Ok(DeleteSideEffects {
+        kept,
+        rows,
+        listings,
+    })
+}
+
+/// What [`apply_delete_side_effects`] hands to the emitter dispatch.
+struct DeleteSideEffects {
+    /// Directories a failed listing keeps, transfer-relative.
+    kept: Vec<PathBuf>,
+    /// Held-back output rows in upstream walk order.
+    rows: Vec<DeletionRow>,
+    /// The chunk's own plan first, then one per listed doomed directory.
+    listings: Listings,
+}
+
+/// One directory's entries, shared between the rows that name them and the
+/// emitter that removes them.
+struct Listing {
+    plan: Arc<DeletePlan>,
+    /// Transfer-relative name of `plan.directory`.
+    relative: PathBuf,
+    /// Whether the emitter removes from this listing. A listing under a
+    /// directory a failed listing keeps is read only for its rows.
+    publish: bool,
+}
+
+/// The listings of one chunk, in the order the walk made them.
+#[derive(Default)]
+struct Listings(Vec<Listing>);
+
+impl Listings {
+    fn push(&mut self, plan: DeletePlan, relative: PathBuf) -> usize {
+        self.0.push(Listing {
+            plan: Arc::new(plan),
+            relative,
+            publish: true,
+        });
+        self.0.len() - 1
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn plan(&self, listing: usize) -> Arc<DeletePlan> {
+        Arc::clone(&self.0[listing].plan)
+    }
+
+    /// Keeps every listing from `mark` on away from the emitter.
+    fn withhold_from(&mut self, mark: usize) {
+        for listing in &mut self.0[mark..] {
+            listing.publish = false;
+        }
+    }
+
+    /// Transfer-relative name of `entry`, built when its row is printed.
+    fn name(&self, entry: EntryRef) -> PathBuf {
+        let listing = &self.0[entry.listing];
+        listing
+            .relative
+            .join(&listing.plan.extras[entry.entry].name)
+    }
+
+    /// Hands each publishable listing to the emitter by reference. The
+    /// chunk's own plan leaves out the entries `kept` names; only that
+    /// failure path copies names.
+    fn publish(&self, map: &DeletePlanMap, kept: impl Fn(&DeleteEntry) -> bool) {
+        for (index, listing) in self.0.iter().enumerate() {
+            if !listing.publish {
+                continue;
+            }
+            let plan = &listing.plan;
+            if index == 0 && plan.extras.iter().any(&kept) {
+                let extras = plan.extras.iter().filter(|e| !kept(e)).cloned().collect();
+                map.insert(DeletePlan::from_extras(plan.directory.clone(), extras));
+            } else {
+                map.insert(Arc::clone(plan));
+            }
+        }
+    }
+}
+
+/// Position of one entry: its listing, then its index in that plan.
+#[derive(Clone, Copy)]
+struct EntryRef {
+    listing: usize,
+    entry: usize,
 }
 
 /// One line of the delete pass, held back until the removals it describes
 /// are done so rows and notices keep upstream's depth-first walk order.
+#[derive(Clone, Copy)]
 enum DeletionRow {
-    /// `deleting <name>`, printed only if the removal of `path` succeeded.
+    /// `deleting <name>`, printed only if the removal of the entry succeeded.
     Deleted {
-        name: PathBuf,
-        file_type: fs::FileType,
+        entry: EntryRef,
+        kind: DeleteEntryKind,
     },
     /// `cannot delete non-empty directory: <name>` (upstream: delete.c:178-180).
-    NotEmpty(PathBuf),
-}
-
-impl DeletionRow {
-    fn deleted(name: PathBuf, file_type: fs::FileType) -> Self {
-        Self::Deleted { name, file_type }
-    }
+    NotEmpty(EntryRef),
 }
 
 /// Records each held-back deletion whose removal did not fail, in walk order.
@@ -1346,19 +1761,25 @@ impl DeletionRow {
 /// upstream: delete.c:delete_item() logs `deleting <name>` and bumps the
 /// deletion stats only after do_unlink()/do_rmdir() succeeds; a failed removal
 /// prints its error instead.
-fn commit_deletion_rows(context: &mut CopyContext, rows: Vec<DeletionRow>, failed: &[PathBuf]) {
+fn commit_deletion_rows(
+    context: &mut CopyContext,
+    listings: &Listings,
+    rows: Vec<DeletionRow>,
+    failed: &[PathBuf],
+) {
     for row in rows {
-        let (relative, file_type) = match row {
-            DeletionRow::NotEmpty(relative) => {
-                report_non_empty_dir(&relative);
+        let (entry, kind) = match row {
+            DeletionRow::NotEmpty(entry) => {
+                report_non_empty_dir(&listings.name(entry));
                 continue;
             }
-            DeletionRow::Deleted { name, file_type } => (name, file_type),
+            DeletionRow::Deleted { entry, kind } => (entry, kind),
         };
+        let relative = listings.name(entry);
         if failed.contains(&relative) {
             continue;
         }
-        context.summary_mut().record_deletion(file_type);
+        context.summary_mut().record_deletion(kind);
         context.record(
             LocalCopyRecord::new(
                 relative,
@@ -1368,7 +1789,7 @@ fn commit_deletion_rows(context: &mut CopyContext, rows: Vec<DeletionRow>, faile
                 Duration::default(),
                 None,
             )
-            .with_directory(file_type.is_dir()),
+            .with_directory(kind == DeleteEntryKind::Dir),
         );
         context.register_progress();
     }
@@ -1391,56 +1812,84 @@ pub(crate) fn record_directory_subtree(
     relative_buf: &mut PathBuf,
 ) -> Result<bool, LocalCopyError> {
     let mut rows = Vec::new();
-    let listed = collect_directory_subtree(context, path_buf, relative_buf, &mut rows)?;
-    commit_deletion_rows(context, rows, &[]);
+    let mut listings = Listings::default();
+    let listed =
+        collect_directory_subtree(context, path_buf, relative_buf, &mut rows, &mut listings)?;
+    commit_deletion_rows(context, &listings, rows, &[]);
     Ok(listed)
 }
 
 /// Walks `dir_path`'s contents in upstream `delete_in_dir` order, appending a
 /// held-back row per entry to `rows`; see [`record_directory_subtree`].
+///
+/// Each listed directory becomes one [`Listing`] the rows point into, so the
+/// emitter removes the subtree from this one listing instead of listing it
+/// again (upstream: delete.c:91-183 delete_dir_contents lists a directory once
+/// and deletes from that list).
 fn collect_directory_subtree(
     context: &mut CopyContext,
     path_buf: &mut PathBuf,
     relative_buf: &mut PathBuf,
     rows: &mut Vec<DeletionRow>,
+    listings: &mut Listings,
 ) -> Result<bool, LocalCopyError> {
     let read_dir = match fs::read_dir(path_buf.as_path()) {
         Ok(iter) => iter,
-        Err(error) => return Ok(!report_unlistable_dir(context, path_buf, &error)),
+        Err(error) => {
+            let reported = report_unlistable_dir(context, path_buf, &error);
+            return Ok(!reported || !failed_listing_keeps_dir(context));
+        }
     };
-    // Collect the children with their type, then order them the way upstream
-    // `delete_in_dir` walks a directory (reverse of `get_dirlist`'s sorted
-    // order), so the emitted `*deleting` lines match upstream byte-for-byte.
-    let mut children: Vec<(OsString, fs::FileType)> = Vec::new();
-    for entry in read_dir {
-        context.enforce_timeout()?;
-        let entry = entry.map_err(|error| {
-            LocalCopyError::io("read extraneous directory entry", path_buf.as_path(), error)
-        })?;
-        let file_type = entry.file_type().map_err(|error| {
-            LocalCopyError::io(
-                "inspect extraneous directory entry",
-                path_buf.join(entry.file_name()),
-                error,
-            )
-        })?;
-        children.push((entry.file_name(), file_type));
-    }
-    children.sort_unstable_by(|a, b| {
-        cmp_child_delete_order((&a.0, a.1.is_dir()), (&b.0, b.1.is_dir()))
+    // Read the children straight into the plan's entries, then order them the
+    // way upstream `delete_in_dir` walks a directory (reverse of
+    // `get_dirlist`'s sorted order), so the emitted `*deleting` lines match
+    // upstream byte-for-byte.
+    //
+    // upstream: delete.c:155-156 - a child we own but cannot write gets u+w
+    // before it is entered or removed. The grant adds no read or search
+    // permission, so making it while listing leaves the same tree as making it
+    // just before each removal, and it also reaches a child whose own listing
+    // later fails.
+    let mut extras: Vec<DeleteEntry> = Vec::new();
+    let mut listed = stat_children(context, path_buf, read_dir, |context, child| {
+        if child.lacks_owner_write {
+            grant_owner_write_before_delete(
+                context,
+                &HeldDir::default(),
+                &path_buf.join(&child.name),
+                true,
+            );
+        }
+        extras.push(DeleteEntry::new(child.name, classify_kind(child.file_type)));
+    })? || !failed_listing_keeps_dir(context);
+    let is_dir = |entry: &DeleteEntry| entry.kind == DeleteEntryKind::Dir;
+    extras.sort_unstable_by(|a, b| {
+        cmp_child_delete_order((&a.name, is_dir(a)), (&b.name, is_dir(b)))
     });
-    children.reverse();
+    extras.reverse();
+    let listing = listings.push(
+        DeletePlan::from_extras(path_buf.clone(), extras),
+        relative_buf.clone(),
+    );
+    let plan = listings.plan(listing);
 
-    let mut listed = true;
-    for (name, file_type) in children {
-        path_buf.push(&name);
-        relative_buf.push(&name);
-        let is_dir = file_type.is_dir();
-        if is_dir && !collect_directory_subtree(context, path_buf, relative_buf, rows)? {
-            rows.push(DeletionRow::NotEmpty(relative_buf.clone()));
+    for (index, entry) in plan.extras.iter().enumerate() {
+        let at = EntryRef {
+            listing,
+            entry: index,
+        };
+        path_buf.push(&entry.name);
+        relative_buf.push(&entry.name);
+        if is_dir(entry)
+            && !collect_directory_subtree(context, path_buf, relative_buf, rows, listings)?
+        {
+            rows.push(DeletionRow::NotEmpty(at));
             listed = false;
         } else {
-            rows.push(DeletionRow::deleted(relative_buf.clone(), file_type));
+            rows.push(DeletionRow::Deleted {
+                entry: at,
+                kind: entry.kind,
+            });
         }
         relative_buf.pop();
         path_buf.pop();
@@ -1788,11 +2237,31 @@ mod mount_boundary_tests {
 mod pinned_victim_tests {
     use super::*;
 
-    fn row(root: &Path, name: &str) -> DeletionRow {
-        let file_type = fs::symlink_metadata(root.join(name))
-            .expect("stat")
-            .file_type();
-        DeletionRow::deleted(PathBuf::from(name), file_type)
+    /// One listing per name, keyed on its parent, so each row resolves back
+    /// to the name it was built from.
+    fn rows(root: &Path, names: &[&str]) -> (Listings, Vec<DeletionRow>) {
+        let mut listings = Listings::default();
+        let rows = names
+            .iter()
+            .map(|name| {
+                let name = Path::new(name);
+                let parent = name.parent().unwrap_or(Path::new(""));
+                let leaf = name.file_name().expect("leaf").to_os_string();
+                let file_type = fs::symlink_metadata(root.join(name))
+                    .expect("stat")
+                    .file_type();
+                let extras = vec![DeleteEntry::new(leaf, classify_kind(file_type))];
+                let listing = listings.push(
+                    DeletePlan::from_extras(root.join(parent), extras),
+                    parent.to_path_buf(),
+                );
+                DeletionRow::Deleted {
+                    entry: EntryRef { listing, entry: 0 },
+                    kind: classify_kind(file_type),
+                }
+            })
+            .collect();
+        (listings, rows)
     }
 
     #[test]
@@ -1817,14 +2286,19 @@ mod pinned_victim_tests {
         fs::write(root.join("x/locked/f"), "d").expect("write");
         fs::write(root.join("x/sib"), "y").expect("write");
         fs::create_dir(root.join("x/empty")).expect("mkdir");
-        let mut rows = vec![
-            DeletionRow::NotEmpty(PathBuf::from("x/locked")),
-            row(root, "x/sib"),
-            row(root, "x/empty"),
-        ];
+        let (listings, mut rows) = rows(root, &["x/locked", "x/sib", "x/empty"]);
+        if let DeletionRow::Deleted { entry, .. } = rows[0] {
+            rows[0] = DeletionRow::NotEmpty(entry);
+        }
 
-        let failures =
-            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
+        let failures = remove_pinned_victims(
+            &RealDeleteFs,
+            root,
+            None,
+            &[PathBuf::from("x")],
+            &listings,
+            &mut rows,
+        );
 
         assert!(failures.is_empty(), "{failures:?}");
         assert!(!root.join("x/sib").exists());
@@ -1839,10 +2313,16 @@ mod pinned_victim_tests {
         let root = tmp.path();
         fs::create_dir(root.join("x")).expect("mkdir");
         fs::write(root.join("other"), "o").expect("write");
-        let mut rows = vec![row(root, "other")];
+        let (listings, mut rows) = rows(root, &["other"]);
 
-        let failures =
-            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
+        let failures = remove_pinned_victims(
+            &RealDeleteFs,
+            root,
+            None,
+            &[PathBuf::from("x")],
+            &listings,
+            &mut rows,
+        );
 
         assert!(failures.is_empty());
         assert!(root.join("other").exists());
@@ -1856,12 +2336,451 @@ mod pinned_victim_tests {
         let root = tmp.path();
         fs::create_dir_all(root.join("x/sub")).expect("mkdir");
         fs::write(root.join("x/sub/stays"), "s").expect("write");
-        let mut rows = vec![row(root, "x/sub")];
+        let (listings, mut rows) = rows(root, &["x/sub"]);
 
-        let failures =
-            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
+        let failures = remove_pinned_victims(
+            &RealDeleteFs,
+            root,
+            None,
+            &[PathBuf::from("x")],
+            &listings,
+            &mut rows,
+        );
 
         assert!(failures.is_empty(), "{failures:?}");
-        assert!(matches!(&rows[0], DeletionRow::NotEmpty(rel) if rel == Path::new("x/sub")));
+        assert!(
+            matches!(rows[0], DeletionRow::NotEmpty(at) if listings.name(at) == Path::new("x/sub"))
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod held_dir_tests {
+    use super::*;
+
+    fn file_type(path: &Path) -> fs::FileType {
+        fs::symlink_metadata(path).expect("stat").file_type()
+    }
+
+    /// The point of holding the directory: a child goes through it without
+    /// walking the path again (upstream: delete.c:130-140 + del_unlink).
+    #[test]
+    fn children_go_through_the_held_directory() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("doomed");
+        fs::create_dir_all(dir.join("sub")).expect("mkdir");
+        fs::write(dir.join("f"), "x").expect("write");
+        let held = HeldDir::open(&dir);
+        assert!(held.fd.is_some(), "an in-tree directory is held");
+
+        for name in ["f", "sub"] {
+            let child = dir.join(name);
+            held.remove(&child, file_type(&child)).expect("remove");
+            assert!(!child.exists(), "{name} survived");
+        }
+    }
+
+    /// upstream del_unlink (delete.c:71-77): when the held descriptor cannot
+    /// remove a non-directory, the full path is tried. The held directory here
+    /// is a different one, so only the path fallback can remove the file.
+    #[test]
+    fn a_file_the_held_directory_misses_is_removed_by_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let elsewhere = tmp.path().join("elsewhere");
+        let dir = tmp.path().join("doomed");
+        fs::create_dir(&elsewhere).expect("mkdir");
+        fs::create_dir(&dir).expect("mkdir");
+        let child = dir.join("f");
+        fs::write(&child, "x").expect("write");
+
+        HeldDir::open(&elsewhere)
+            .remove(&child, file_type(&child))
+            .expect("the path fallback removes it");
+        assert!(!child.exists());
+    }
+
+    /// A directory gets no fallback: upstream delete.c:226 picks the held rmdir
+    /// or the path one, never both.
+    #[test]
+    fn a_directory_the_held_directory_misses_is_not_retried_by_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let elsewhere = tmp.path().join("elsewhere");
+        let child = tmp.path().join("doomed/sub");
+        fs::create_dir(&elsewhere).expect("mkdir");
+        fs::create_dir_all(&child).expect("mkdir");
+
+        let error = HeldDir::open(&elsewhere)
+            .remove(&child, file_type(&child))
+            .expect_err("the held rmdir misses and is final");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(child.is_dir());
+    }
+
+    /// Holding nothing (dry run, empty listing, opt-out) removes by path.
+    #[test]
+    fn an_unheld_directory_removes_by_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let child = tmp.path().join("f");
+        fs::write(&child, "x").expect("write");
+        HeldDir::default()
+            .remove(&child, file_type(&child))
+            .expect("remove");
+        assert!(!child.exists());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod nested_plan_tests {
+    use super::*;
+    use crate::delete::{DeleteEvent, RecordingDeleteFs};
+    use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
+
+    /// upstream generator.c:366-392 finishes one extraneous entry before the
+    /// next, so a chunk closes after each directory while a run of files
+    /// stays together.
+    #[test]
+    fn chunks_close_after_each_extraneous_directory() {
+        let entry = |name: &str, kind| DeleteEntry::new(OsString::from(name), kind);
+        let plan = DeletePlan::from_extras(
+            PathBuf::from("/dst"),
+            vec![
+                entry("f1", DeleteEntryKind::File),
+                entry("d1", DeleteEntryKind::Dir),
+                entry("f2", DeleteEntryKind::File),
+                entry("f3", DeleteEntryKind::Symlink),
+                entry("d2", DeleteEntryKind::Dir),
+                entry("f4", DeleteEntryKind::File),
+            ],
+        );
+        let names: Vec<Vec<String>> = split_after_directories(plan)
+            .into_iter()
+            .map(|chunk| {
+                assert_eq!(chunk.directory, PathBuf::from("/dst"));
+                chunk
+                    .extras
+                    .into_iter()
+                    .map(|e| e.name.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [vec!["f1", "d1"], vec!["f2", "f3", "d2"], vec!["f4"]]
+        );
+    }
+
+    /// upstream delete.c:91-183 `delete_dir_contents` lists a doomed directory
+    /// once and deletes from that listing. The side-effect pass already lists
+    /// it, so the emitter must drain that listing entry by entry; a single
+    /// `remove_dir_all` event would mean the directory is listed a second time.
+    #[test]
+    fn a_doomed_directory_is_drained_from_its_first_listing() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dst = tmp.path().join("dst");
+        fs::create_dir_all(dst.join("doomed/sub")).expect("mkdir");
+        for file in ["doomed/a", "doomed/b", "doomed/sub/c"] {
+            fs::write(dst.join(file), "x").expect("write");
+        }
+
+        let options = LocalCopyOptions::default().delete(true);
+        let mut context = CopyContext::new(LocalCopyExecution::Apply, options, None, dst.clone());
+        let recorder: &'static RecordingDeleteFs = Box::leak(Box::new(RecordingDeleteFs::new()));
+        delete_extraneous_entries_via_emitter(&mut context, &dst, None, &[] as &[&str], recorder)
+            .expect("delete pass");
+
+        let event = |name: &str, kind| DeleteEvent {
+            path: PathBuf::from(name),
+            kind,
+        };
+        // Reverse listing order, recursing into a directory before its older
+        // siblings (delete.c:140-162).
+        assert_eq!(
+            recorder.events(),
+            vec![
+                event("c", DeleteEntryKind::File),
+                event("sub", DeleteEntryKind::Dir),
+                event("b", DeleteEntryKind::File),
+                event("a", DeleteEntryKind::File),
+                event("doomed", DeleteEntryKind::Dir),
+            ],
+        );
+    }
+    /// upstream generator.c:383-384 and delete.c:155-156 chmod an owned
+    /// directory u+w (DEL_NO_UID_WRITE) before emptying it, so a doomed tree
+    /// whose directories lack the owner write bit is still removed.
+    #[cfg(unix)]
+    #[test]
+    fn a_doomed_directory_without_owner_write_is_emptied() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dst = tmp.path().join("dst");
+        fs::create_dir_all(dst.join("doomed/sub")).expect("mkdir");
+        fs::write(dst.join("doomed/f"), "x").expect("write");
+        fs::write(dst.join("doomed/sub/g"), "x").expect("write");
+        for dir in ["doomed/sub", "doomed"] {
+            fs::set_permissions(dst.join(dir), fs::Permissions::from_mode(0o555)).expect("chmod");
+        }
+
+        let options = LocalCopyOptions::default().delete(true);
+        let mut context = CopyContext::new(LocalCopyExecution::Apply, options, None, dst.clone());
+        delete_extraneous_entries_via_emitter(
+            &mut context,
+            &dst,
+            None,
+            &[] as &[&str],
+            RealDeleteFs,
+        )
+        .expect("delete pass");
+
+        assert!(!dst.join("doomed").exists(), "doomed tree left behind");
+    }
+
+    #[cfg(unix)]
+    fn read_only_doomed_tree(dst: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::create_dir_all(dst.join("doomed/sub")).expect("mkdir");
+        fs::write(dst.join("doomed/f"), "x").expect("write");
+        fs::write(dst.join("doomed/sub/g"), "x").expect("write");
+        for dir in ["doomed/sub", "doomed"] {
+            fs::set_permissions(dst.join(dir), fs::Permissions::from_mode(0o555)).expect("chmod");
+        }
+    }
+
+    /// The `--max-delete` walk grants owner write the same way
+    /// (generator.c:383-384, delete.c:155-156): rsync 3.5.2 removes the whole
+    /// read-only tree under a cap it does not reach.
+    #[cfg(unix)]
+    #[test]
+    fn a_capped_pass_empties_a_doomed_directory_without_owner_write() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dst = tmp.path().join("dst");
+        read_only_doomed_tree(&dst);
+
+        let options = LocalCopyOptions::default()
+            .delete(true)
+            .max_deletions(Some(100));
+        let mut context = CopyContext::new(LocalCopyExecution::Apply, options, None, dst.clone());
+        delete_extraneous_entries_via_emitter(
+            &mut context,
+            &dst,
+            None,
+            &[] as &[&str],
+            RealDeleteFs,
+        )
+        .expect("delete pass");
+
+        assert!(!dst.join("doomed").exists(), "doomed tree left behind");
+    }
+
+    /// A dry run never chmods (syscall.c:3971 returns before the call).
+    #[cfg(unix)]
+    #[test]
+    fn a_capped_dry_run_leaves_owner_write_off() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dst = tmp.path().join("dst");
+        read_only_doomed_tree(&dst);
+
+        let options = LocalCopyOptions::default()
+            .delete(true)
+            .max_deletions(Some(100));
+        let mut context = CopyContext::new(LocalCopyExecution::DryRun, options, None, dst.clone());
+        delete_extraneous_entries_via_emitter(
+            &mut context,
+            &dst,
+            None,
+            &[] as &[&str],
+            RealDeleteFs,
+        )
+        .expect("delete pass");
+
+        for dir in ["doomed", "doomed/sub"] {
+            let mode = fs::metadata(dst.join(dir))
+                .expect("stat")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o555, "{dir} mode changed by a dry run");
+        }
+    }
+
+    /// Whether the delete pass may chmod: upstream sets `DEL_NO_UID_WRITE` only
+    /// when `!am_root` (generator.c:383, delete.c:155).
+    #[cfg(unix)]
+    fn grants_owner_write() -> bool {
+        !rustix::process::geteuid().is_root()
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(path)
+            .expect("stat")
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    #[cfg(unix)]
+    fn chmod(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+
+    #[cfg(unix)]
+    fn run_delete_pass(
+        dst: &Path,
+        execution: LocalCopyExecution,
+        cap: Option<u64>,
+    ) -> CopyContext<'_> {
+        let options = LocalCopyOptions::default().delete(true).max_deletions(cap);
+        let mut context = CopyContext::new(execution, options, None, dst.to_path_buf());
+        delete_extraneous_entries_via_emitter(
+            &mut context,
+            dst,
+            None,
+            &[] as &[&str],
+            RealDeleteFs,
+        )
+        .expect("delete pass");
+        context
+    }
+
+    /// The u+w grant lands on the inode, so a hard link kept outside the
+    /// destination shows it: rsync 3.5.2 leaves the kept name 0644 after
+    /// deleting a 0444 link (delete.c:155-156 chmods each listed child), on
+    /// the uncapped and the capped walk alike.
+    #[cfg(unix)]
+    #[test]
+    fn a_deleted_read_only_hard_link_leaves_its_kept_name_owner_writable() {
+        for cap in [None, Some(100)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let (dst, kept) = (tmp.path().join("dst"), tmp.path().join("kept"));
+            fs::create_dir_all(dst.join("d")).expect("mkdir");
+            fs::write(&kept, "x").expect("write");
+            chmod(&kept, 0o444);
+            fs::hard_link(&kept, dst.join("d/h")).expect("link");
+
+            run_delete_pass(&dst, LocalCopyExecution::Apply, cap);
+
+            assert!(!dst.join("d").exists(), "cap {cap:?}: d left behind");
+            let expected = if grants_owner_write() { 0o644 } else { 0o444 };
+            assert_eq!(mode_of(&kept), expected, "cap {cap:?}");
+        }
+    }
+
+    /// A child is granted u+w when its parent lists it, before its own listing
+    /// is tried. rsync 3.5.2 therefore leaves an unreadable doomed directory at
+    /// 0200 and its 0555 parent at 0755, both kept because the listing failed.
+    #[cfg(unix)]
+    #[test]
+    fn an_unlistable_doomed_directory_keeps_the_grant_from_its_listing() {
+        for cap in [None, Some(100)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let dst = tmp.path().join("dst");
+            fs::create_dir_all(dst.join("p/e")).expect("mkdir");
+            fs::write(dst.join("p/e/f"), "x").expect("write");
+            chmod(&dst.join("p/e"), 0o000);
+            chmod(&dst.join("p"), 0o555);
+
+            run_delete_pass(&dst, LocalCopyExecution::Apply, cap);
+
+            if grants_owner_write() {
+                assert_eq!(mode_of(&dst.join("p")), 0o755, "cap {cap:?}");
+                assert_eq!(mode_of(&dst.join("p/e")), 0o200, "cap {cap:?}");
+                chmod(&dst.join("p/e"), 0o700);
+            } else {
+                assert!(
+                    !dst.join("p").exists(),
+                    "cap {cap:?}: root lists and removes p"
+                );
+            }
+        }
+    }
+
+    /// A dry run's rmdir "succeeds" (syscall.c `do_rmdir` under `dry_run`), so
+    /// rsync 3.5.2 reports a directory it could not list as deleted rather than
+    /// as non-empty - and changes no mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_dry_run_counts_an_unlistable_doomed_directory_as_deleted() {
+        for cap in [None, Some(100)] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let dst = tmp.path().join("dst");
+            fs::create_dir_all(dst.join("d")).expect("mkdir");
+            fs::write(dst.join("d/f"), "x").expect("write");
+            chmod(&dst.join("d"), 0o000);
+
+            let context = run_delete_pass(&dst, LocalCopyExecution::DryRun, cap);
+
+            assert_eq!(context.summary().deleted_dirs(), 1, "cap {cap:?}");
+            assert_eq!(mode_of(&dst.join("d")), 0o000, "cap {cap:?}");
+            chmod(&dst.join("d"), 0o700);
+        }
+    }
+
+    /// Lists `dst/d`'s child `s` as an owned directory without u+w, then swaps
+    /// it for a symlink to `outside` (0555) before the grant runs, and returns
+    /// `(dst/d, outside)`.
+    #[cfg(unix)]
+    fn swapped_child_fixture(tmp: &Path) -> (PathBuf, PathBuf) {
+        let dir = tmp.join("dst/d");
+        let outside = tmp.join("outside");
+        fs::create_dir_all(dir.join("s")).expect("mkdir");
+        fs::create_dir_all(&outside).expect("mkdir outside");
+        chmod(&outside, 0o555);
+        fs::remove_dir(dir.join("s")).expect("rmdir");
+        std::os::unix::fs::symlink(&outside, dir.join("s")).expect("symlink");
+        (dir, outside)
+    }
+
+    // CVE-2026-29518: a symlink swapped in after the listing must not carry the
+    // u+w grant out of the destination. upstream: delete.c:61-69 del_chmod ->
+    // do_chmod_atfd, which never follows the leaf (syscall.c:3973-3977).
+    #[cfg(unix)]
+    #[test]
+    fn the_grant_through_a_held_directory_never_follows_a_swapped_symlink() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dir, outside) = swapped_child_fixture(tmp.path());
+        let context = CopyContext::new(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().delete(true),
+            None,
+            dir.clone(),
+        );
+        let held = HeldDir::open(&dir);
+        assert!(
+            held.fd.is_some(),
+            "the directory must be held for this route"
+        );
+
+        grant_owner_write_before_delete(&context, &held, &dir.join("s"), true);
+
+        assert_eq!(mode_of(&outside), 0o555, "grant followed the symlink");
+        chmod(&outside, 0o755);
+    }
+
+    // With nothing held, 3.5.2 grants through do_chmod_at, which confines the
+    // parents but follows a leaf symlink (syscall.c:1969-1974). oc fails closed
+    // on the leaf as do_chmod_atfd does; no wire or output effect outside the
+    // race.
+    #[cfg(unix)]
+    #[test]
+    fn the_grant_by_confined_path_never_follows_a_swapped_symlink() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dir, outside) = swapped_child_fixture(tmp.path());
+        let context = CopyContext::new(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().delete(true),
+            None,
+            dir.clone(),
+        );
+
+        grant_owner_write_before_delete(&context, &HeldDir::default(), &dir.join("s"), true);
+
+        assert_eq!(mode_of(&outside), 0o555, "grant followed the symlink");
+        chmod(&outside, 0o755);
     }
 }

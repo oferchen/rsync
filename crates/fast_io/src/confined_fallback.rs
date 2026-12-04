@@ -230,6 +230,25 @@ impl ConfinedFallback {
         self.unlink_at(path, UnlinkFlags::Dir)
     }
 
+    /// Give the owner write permission on the directory at `path` when this
+    /// process owns it, it lacks `S_IWUSR` and we are not root, so its
+    /// entries can be removed.
+    ///
+    /// upstream: `generator.c:383-384` / `delete.c:155-156` - the
+    /// `DEL_NO_UID_WRITE` chmod, issued through `do_chmod_at()`'s arms.
+    ///
+    /// # Errors
+    ///
+    /// Arm 3's refusal, or the stat / chmod errno.
+    pub fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+        match self.resolve(path)? {
+            Resolved::Unconfined => crate::grant_owner_write_path(path),
+            Resolved::Confined { parent, leaf } => {
+                crate::grant_owner_write_at(parent.as_fd(), leaf.as_os_str())
+            }
+        }
+    }
+
     /// Remove the directory at `path` and everything beneath it.
     ///
     /// Upstream has no `do_remove_dir_all_at()`: its recursive delete is the
@@ -399,6 +418,40 @@ impl ConfinedFallback {
             Resolved::Confined { parent, leaf } => {
                 crate::mkdirat(parent.as_fd(), leaf.as_os_str(), mode)
             }
+        }
+    }
+
+    /// Hold the directory `path` open so its entries can be removed through it,
+    /// or `None` when arm 1 applies and the caller removes them by full path.
+    ///
+    /// Each child then costs one `unlinkat` against the held descriptor instead
+    /// of a fresh walk of the whole path. On arm 3 the caller keeps using the
+    /// per-entry path wrappers, which refuse again on their own - upstream
+    /// stores the `-1` the same way and leaves the decision to each
+    /// `do_*_at()`.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/syscall.c:3730` `open_dir_secure()` - `-1` with errno
+    ///   cleared when hardened resolution is off, so the caller uses the
+    ///   full-path wrappers.
+    /// - `rsync-3.5.2/delete.c:130-140` - `delete_dir_contents()` holds the
+    ///   result while it empties the directory.
+    ///
+    /// # Errors
+    ///
+    /// Arm 3's refusal, or the `openat(2)` errno - `ELOOP` or `ENOTDIR` when
+    /// the leaf is a symlink.
+    pub fn open_dir(&self, path: &Path) -> io::Result<Option<OwnedFd>> {
+        match self.resolve(path)? {
+            Resolved::Unconfined => Ok(None),
+            Resolved::Confined { parent, leaf } => crate::openat(
+                parent.as_fd(),
+                leaf.as_os_str(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0,
+            )
+            .map(|dir| Some(dir.into())),
         }
     }
 
@@ -897,6 +950,68 @@ mod tests {
             .mkdir_at(&dir, 0o777)
             .expect_err("second must not succeed");
         assert_eq!(err.raw_os_error(), Some(libc::EEXIST));
+    }
+
+    // open_dir
+
+    /// Arm 2 holds the directory itself, so a child goes with one `unlinkat`
+    /// against the held descriptor - the reason the delete pass asks for it.
+    #[test]
+    fn open_dir_arm_two_holds_the_directory_its_children_are_removed_through() {
+        let fx = fixture();
+        let dir = fx.root.join("doomed");
+        std::fs::create_dir(&dir).expect("mkdir doomed");
+        std::fs::write(dir.join("f"), b"x").expect("write f");
+        confine_to(&fx.root);
+        let held = ConfinedFallback::confined()
+            .open_dir(&dir)
+            .expect("an in-root directory opens")
+            .expect("arm 2 holds a descriptor");
+        crate::unlinkat(held.as_fd(), std::ffi::OsStr::new("f"), UnlinkFlags::File)
+            .expect("the child goes through the held descriptor");
+        assert!(!dir.join("f").exists());
+    }
+
+    /// Arm 1 holds nothing: upstream's `open_dir_secure()` returns `-1` with
+    /// errno cleared so the caller keeps its full-path wrappers.
+    #[test]
+    fn open_dir_arm_one_holds_nothing() {
+        let fx = fixture();
+        confine_to_with_optout(&fx.root);
+        assert!(
+            ConfinedFallback::confined()
+                .open_dir(&fx.root)
+                .expect("the opt-out short-circuits before the walk")
+                .is_none()
+        );
+    }
+
+    /// Arm 3 refuses a directory that lands outside the root.
+    #[test]
+    fn open_dir_arm_three_refuses_an_escaping_directory() {
+        let fx = fixture();
+        confine_to(&fx.root);
+        let error = ConfinedFallback::confined()
+            .open_dir(&fx.escape_dir)
+            .expect_err("an escaping directory must not be held");
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+    }
+
+    /// The leaf itself is opened with `O_NOFOLLOW`: a symlink named as the
+    /// directory to empty is never followed into its target.
+    #[test]
+    fn open_dir_arm_two_refuses_a_leaf_symlink() {
+        let fx = fixture();
+        confine_to(&fx.root);
+        let link = fx.root.join("dirlink");
+        symlink("payload", &link).expect("symlink dirlink");
+        let error = ConfinedFallback::confined()
+            .open_dir(&link)
+            .expect_err("a leaf symlink must not be opened as the directory");
+        assert!(
+            matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)),
+            "unexpected error: {error}"
+        );
     }
 
     // the precondition every routed call site inherits

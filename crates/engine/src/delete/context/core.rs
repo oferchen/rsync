@@ -500,6 +500,9 @@ impl DeleteContext {
             let Some(plan) = plans.take(&dir) else {
                 continue;
             };
+            // The names move into the operations unless a publisher still
+            // reads the plan.
+            let plan = std::sync::Arc::unwrap_or_clone(plan);
             let directory = plan.directory;
             let ops: Vec<DeleteOperation> = plan
                 .extras

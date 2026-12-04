@@ -633,3 +633,41 @@ fn force_overwrite_file_with_file_is_normal_copy() {
         "no force deletion needed for same-type overwrite"
     );
 }
+
+/// A make-room clear grants u+w to each owned read-only directory it lists
+/// (delete.c:155-156), so rsync 3.5.2 replaces a 0555 tree holding a 0555
+/// subdirectory with the incoming file and exits 0.
+#[cfg(unix)]
+#[test]
+fn delete_replaces_a_read_only_directory_tree_with_a_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("src");
+    fs::create_dir_all(&source).expect("create source");
+    fs::write(source.join("d"), b"replacement").expect("write source");
+
+    let destination = temp.path().join("dst");
+    fs::create_dir_all(destination.join("d/s")).expect("create obstacle");
+    fs::write(destination.join("d/f"), b"f").expect("write f");
+    fs::write(destination.join("d/s/g"), b"g").expect("write g");
+    for dir in ["d/s", "d"] {
+        fs::set_permissions(destination.join(dir), fs::Permissions::from_mode(0o555))
+            .expect("chmod");
+    }
+
+    let mut source_operand = source.into_os_string();
+    source_operand.push("/");
+    let operands = vec![source_operand, destination.clone().into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    plan.execute_with_options(
+        LocalCopyExecution::Apply,
+        LocalCopyOptions::default().delete(true),
+    )
+    .expect("make room succeeds");
+
+    assert_eq!(
+        fs::read(destination.join("d")).expect("read replacement"),
+        b"replacement"
+    );
+}

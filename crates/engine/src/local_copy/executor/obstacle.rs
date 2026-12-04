@@ -70,7 +70,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::cleanup::{clear_make_room_contents_capped, is_dir_not_empty};
+use super::cleanup::{
+    HeldDir, clear_make_room_contents_capped, grant_owner_write_before_delete, is_dir_not_empty,
+    lacks_owner_write,
+};
 use crate::local_copy::{CopyContext, LocalCopyError};
 
 /// The kind of item the local-copy executor is clearing the way for.
@@ -191,6 +194,17 @@ fn peel_or_probe(
     relative: Option<&Path>,
     recurse: bool,
 ) -> Result<bool, LocalCopyError> {
+    // upstream: generator.c:1813-1815 sets DEL_NO_UID_WRITE for an obstacle we
+    // own but cannot write, and delete.c:202-203 chmods it before the
+    // emptiness check.
+    if let Ok(metadata) = fs::symlink_metadata(destination) {
+        grant_owner_write_before_delete(
+            context,
+            &HeldDir::default(),
+            destination,
+            lacks_owner_write(&metadata),
+        );
+    }
     if !recurse {
         return directory_is_empty(destination);
     }

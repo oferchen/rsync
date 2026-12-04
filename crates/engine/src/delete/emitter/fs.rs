@@ -177,6 +177,25 @@ pub trait DeleteFs: std::fmt::Debug {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RealDeleteFs;
 
+#[cfg(unix)]
+impl RealDeleteFs {
+    /// Gives the owner write permission on `path` when this process owns it,
+    /// it lacks `S_IWUSR` and we are not root, through the confined path.
+    ///
+    /// upstream: delete.c:61-69 `del_chmod()` without a held directory
+    /// (`do_chmod_at`), for `DEL_NO_UID_WRITE` (generator.c:383-384,
+    /// delete.c:155-156).
+    pub(crate) fn grant_owner_write(path: &Path) -> io::Result<()> {
+        DELETE_CONFINEMENT.grant_owner_write(path)
+    }
+
+    /// [`Self::grant_owner_write`] through a held parent directory
+    /// (upstream `do_chmod_atfd`).
+    pub(crate) fn grant_owner_write_at(parent_fd: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+        fast_io::grant_owner_write_at(parent_fd, name)
+    }
+}
+
 /// The confinement policy the path-based methods resolve under.
 ///
 /// Every entry the emitter deletes is a peer-named destination entry, so the
@@ -235,6 +254,23 @@ pub struct RealDeleteFs;
 /// [`ancillary`]: fast_io::ConfinedFallback::ancillary
 #[cfg(unix)]
 const DELETE_CONFINEMENT: fast_io::ConfinedFallback = fast_io::ConfinedFallback::confined();
+
+impl RealDeleteFs {
+    /// Hold the directory `path` open so its entries can be removed with the
+    /// `*_at` methods, or `None` when confinement is opted out and they go by
+    /// full path.
+    ///
+    /// upstream: delete.c:130-140 - `delete_dir_contents()` holds
+    /// `open_dir_secure()` while it empties a directory.
+    ///
+    /// # Errors
+    ///
+    /// The confinement refusal or the `openat(2)` errno.
+    #[cfg(unix)]
+    pub fn open_dir(self, path: &Path) -> io::Result<Option<std::os::fd::OwnedFd>> {
+        DELETE_CONFINEMENT.open_dir(path)
+    }
+}
 
 impl DeleteFs for RealDeleteFs {
     #[cfg(unix)]

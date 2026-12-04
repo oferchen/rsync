@@ -359,18 +359,13 @@ fn remove_dir_all_with_uid_write_fix(target_path: &Path) -> io::Result<()> {
 /// [`std::fs::symlink_metadata`] is `false` for a symlink regardless of its
 /// target), matching the dirfd path's `O_NOFOLLOW` descent.
 fn fix_uid_write_recursive(path: &Path) {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return;
     };
     if !meta.is_dir() {
         return;
     }
-    if meta.mode() & S_IWUSR == 0 && effective_uid() != 0 && meta.uid() == effective_uid() {
-        let mode = meta.mode() | S_IWUSR;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
-    }
+    let _ = grant_owner_write_path_with(path, &meta);
     let Ok(entries) = std::fs::read_dir(path) else {
         return;
     };
@@ -432,8 +427,60 @@ fn effective_uid() -> u32 {
 ///   `!(fp->mode & S_IWUSR) && !am_root && fp->flags & FLAG_OWNED_BY_US`
 /// - `flist.c:1899-1900` - `FLAG_OWNED_BY_US` is set when
 ///   `am_generator && st.st_uid == our_uid`.
-fn needs_uid_write_fix(meta: &AtMetadata) -> bool {
-    meta.mode() & S_IWUSR == 0 && effective_uid() != 0 && meta.uid() == effective_uid()
+fn needs_uid_write_fix(mode: u32, uid: u32) -> bool {
+    mode & S_IWUSR == 0 && effective_uid() != 0 && uid == effective_uid()
+}
+
+/// Gives the owner write permission on `leaf` under `parent_dirfd` when it
+/// is ours, lacks `S_IWUSR` and we are not root. Applies to any entry type;
+/// for a directory about to be emptied it lets its entries be removed.
+///
+/// # Upstream Reference
+///
+/// - `generator.c:383-384` / `delete.c:155-156` - `DEL_NO_UID_WRITE`, then
+///   `del_chmod(fname, fp->mode | S_IWUSR)` before the directory is emptied.
+///
+/// # Errors
+///
+/// The `fstatat(2)` or `fchmodat(2)` errno. Upstream ignores the chmod
+/// result, so callers may too: a refused chmod resurfaces as the `EACCES`
+/// of the removals that follow.
+pub fn grant_owner_write_at(parent_dirfd: BorrowedFd<'_>, leaf: &OsStr) -> io::Result<()> {
+    let meta = fstatat_nofollow(parent_dirfd, leaf)?;
+    grant_owner_write_with(parent_dirfd, leaf, &meta)
+}
+
+/// Path-based sibling of [`grant_owner_write_at`] for the unconfined arm
+/// (upstream `do_chmod()` on the full path).
+///
+/// # Errors
+///
+/// The `lstat(2)` or `chmod(2)` errno.
+pub fn grant_owner_write_path(path: &Path) -> io::Result<()> {
+    grant_owner_write_path_with(path, &std::fs::symlink_metadata(path)?)
+}
+
+fn grant_owner_write_path_with(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    if !meta.file_type().is_symlink() && needs_uid_write_fix(meta.mode(), meta.uid()) {
+        std::fs::set_permissions(
+            path,
+            std::fs::Permissions::from_mode(meta.mode() & 0o7777 | S_IWUSR),
+        )?;
+    }
+    Ok(())
+}
+
+fn grant_owner_write_with(
+    parent_dirfd: BorrowedFd<'_>,
+    leaf: &OsStr,
+    meta: &AtMetadata,
+) -> io::Result<()> {
+    if needs_uid_write_fix(meta.mode(), meta.uid()) {
+        fchmodat(parent_dirfd, leaf, meta.mode() | S_IWUSR, false)?;
+    }
+    Ok(())
 }
 
 /// Inner recursive walker shared by the public entry point and the
@@ -489,9 +536,7 @@ fn recursive_unlinkat_inner(
     // no-op under POSIX unlink semantics). `leaf` is always a directory
     // here - the `openat` above used `O_DIRECTORY` and would have failed
     // with `ENOTDIR` otherwise.
-    if needs_uid_write_fix(&leaf_meta) {
-        let _ = fchmodat(parent_dirfd, leaf, leaf_meta.mode() | S_IWUSR, false);
-    }
+    let _ = grant_owner_write_with(parent_dirfd, leaf, &leaf_meta);
 
     // Step 3a: drain the children. Names are collected up-front so the
     // per-entry actions cannot race with the open `DIR*` cursor; this
@@ -695,4 +740,46 @@ fn read_dir_entries(dirfile: File) -> io::Result<Vec<std::ffi::OsString>> {
     }
 
     result.map(|()| names)
+}
+
+#[cfg(test)]
+mod stale_metadata_tests {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+    use crate::secure_dir::secure_open_dir;
+
+    // CVE-2026-29518: the leaf is swapped for a symlink after the lstat that
+    // decided the grant. The chmod must not follow it (upstream: syscall.c
+    // do_chmod_atfd -> do_fchmodat_nofollow).
+    #[test]
+    fn a_leaf_swapped_after_the_stat_is_not_followed() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let (_keep, root) = test_support::create_canonical_tempdir();
+        let dir = root.join("dir");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(dir.join("x")).expect("mkdir");
+        std::fs::create_dir(&outside).expect("mkdir outside");
+        std::fs::set_permissions(dir.join("x"), std::fs::Permissions::from_mode(0o555))
+            .expect("chmod x");
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o555))
+            .expect("chmod outside");
+        let dirfd = secure_open_dir(&dir).expect("open dir");
+        let stale = fstatat_nofollow(dirfd.as_fd(), OsStr::new("x")).expect("stat x");
+        std::fs::remove_dir(dir.join("x")).expect("rmdir x");
+        symlink(&outside, dir.join("x")).expect("symlink");
+
+        let _ = grant_owner_write_with(dirfd.as_fd(), OsStr::new("x"), &stale);
+
+        let mode = std::fs::metadata(&outside)
+            .expect("stat outside")
+            .permissions()
+            .mode();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755))
+            .expect("restore");
+        assert_eq!(mode & 0o777, 0o555, "grant followed the swapped leaf");
+    }
 }

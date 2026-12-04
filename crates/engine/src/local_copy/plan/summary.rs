@@ -988,22 +988,18 @@ impl LocalCopySummary {
     /// sub-count for the entry's kind. Mirrors upstream's `stats.deleted_*`
     /// counters (main.c write_del_stats) so `Number of deleted files` renders
     /// the `(reg: .., dir: ..)` breakdown via `output_itemized_counts`.
-    pub(in crate::local_copy) fn record_deletion(&mut self, file_type: std::fs::FileType) {
+    pub(in crate::local_copy) fn record_deletion(&mut self, kind: crate::delete::DeleteEntryKind) {
+        use crate::delete::DeleteEntryKind;
+
         self.items_deleted = self.items_deleted.saturating_add(1);
-        if file_type.is_dir() {
-            self.deleted_dirs = self.deleted_dirs.saturating_add(1);
-        } else if file_type.is_symlink() {
-            self.deleted_symlinks = self.deleted_symlinks.saturating_add(1);
-        } else if !file_type.is_file() {
-            // Block/char devices vs FIFOs/sockets: upstream splits these into
-            // `dev` and `special` (main.c write_del_stats). Reuse the shared
-            // platform-specific classifier used elsewhere in the executor.
-            if super::super::is_device(file_type) {
-                self.deleted_devices = self.deleted_devices.saturating_add(1);
-            } else {
-                self.deleted_specials = self.deleted_specials.saturating_add(1);
-            }
-        }
+        let bucket = match kind {
+            DeleteEntryKind::File => return,
+            DeleteEntryKind::Dir => &mut self.deleted_dirs,
+            DeleteEntryKind::Symlink => &mut self.deleted_symlinks,
+            DeleteEntryKind::Device => &mut self.deleted_devices,
+            DeleteEntryKind::Special => &mut self.deleted_specials,
+        };
+        *bucket = bucket.saturating_add(1);
     }
 
     pub(in crate::local_copy) const fn record_source_removed(&mut self) {
@@ -1511,15 +1507,9 @@ mod tests {
 
     #[test]
     fn record_deletion_and_source_removal() {
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join("f");
-        std::fs::write(&file_path, b"x").unwrap();
-        let file_type = std::fs::symlink_metadata(&file_path).unwrap().file_type();
-        let dir_type = std::fs::symlink_metadata(dir.path()).unwrap().file_type();
-
         let mut summary = LocalCopySummary::default();
-        summary.record_deletion(file_type);
-        summary.record_deletion(dir_type);
+        summary.record_deletion(crate::delete::DeleteEntryKind::File);
+        summary.record_deletion(crate::delete::DeleteEntryKind::Dir);
         summary.record_source_removed();
 
         assert_eq!(summary.items_deleted(), 2);
