@@ -70,42 +70,25 @@ pub fn metadata(path: &Path) -> io::Result<EntryMetadata> {
 /// The underlying `openat` error, or `EINVAL` for a path with an interior NUL.
 #[cfg(unix)]
 pub fn open(path: &Path, flags: libc::c_int, mode: u32) -> io::Result<std::os::fd::OwnedFd> {
-    use std::os::fd::AsRawFd;
+    use std::os::fd::AsFd;
     match crate::confinement::pinned_destination_relative(path) {
-        Some((fd, relative)) => openat_name(fd.as_raw_fd(), &relative, flags, mode),
-        None => openat_name(libc::AT_FDCWD, path, flags, mode),
+        Some((fd, relative)) => openat_name(fd.as_fd(), &relative, flags, mode),
+        None => openat_name(nix::fcntl::AT_FDCWD, path, flags, mode),
     }
 }
 
 /// `openat(dirfd, name, flags | O_CLOEXEC, mode)`.
 #[cfg(unix)]
 fn openat_name(
-    dirfd: libc::c_int,
+    dirfd: std::os::fd::BorrowedFd<'_>,
     name: &Path,
     flags: libc::c_int,
     mode: u32,
 ) -> io::Result<std::os::fd::OwnedFd> {
-    use std::ffi::CString;
-    use std::os::fd::{FromRawFd, OwnedFd};
-    use std::os::unix::ffi::OsStrExt;
-    let c_name = CString::new(name.as_os_str().as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    // SAFETY: the caller keeps `dirfd` - `AT_FDCWD` or a descriptor it holds -
-    // open for the duration of the call; `c_name` is a valid NUL-terminated
-    // string. `openat` returns a new descriptor or -1.
-    let raw = unsafe {
-        libc::openat(
-            dirfd,
-            c_name.as_ptr(),
-            flags | libc::O_CLOEXEC,
-            libc::c_uint::from(mode),
-        )
-    };
-    if raw < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `raw` is a freshly opened descriptor that nothing else owns.
-    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+    use nix::{fcntl::OFlag, sys::stat::Mode};
+    let flags = OFlag::from_bits_retain(flags) | OFlag::O_CLOEXEC;
+    let mode = Mode::from_bits_retain(mode as libc::mode_t);
+    Ok(nix::fcntl::openat(dirfd, name, flags, mode)?)
 }
 
 /// The directory holding `path`'s leaf, resolved beneath the pinned
@@ -204,17 +187,11 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
 /// underlying `openat` error.
 #[cfg(unix)]
 pub fn open_secure(path: &Path, flags: libc::c_int) -> io::Result<Option<std::os::fd::OwnedFd>> {
-    use std::os::fd::AsRawFd;
+    use std::os::fd::AsFd;
     let Some((dir, leaf)) = secure_parent(path)? else {
         return Ok(None);
     };
-    openat_name(
-        dir.as_raw_fd(),
-        Path::new(&leaf),
-        flags | libc::O_NOFOLLOW,
-        0,
-    )
-    .map(Some)
+    openat_name(dir.as_fd(), Path::new(&leaf), flags | libc::O_NOFOLLOW, 0).map(Some)
 }
 
 /// Creates a new destination file for writing, failing if the name exists -

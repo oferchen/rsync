@@ -36,28 +36,10 @@ use super::nested::{ParentAnchor, anchor_parent};
 /// - `ENOENT` when an intermediate component of `name` is missing.
 /// - `ENOTDIR` when `dirfd` is not a directory.
 /// - `EACCES` when the caller lacks write permission on `dirfd`.
-/// - `EINVAL` when `name` contains an interior NUL byte (translated
-///   from [`std::ffi::NulError`]).
+/// - `EINVAL` when `name` contains an interior NUL byte.
 pub fn mkdirat(dirfd: BorrowedFd<'_>, name: &OsStr, mode: u32) -> io::Result<()> {
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-
-    // SAFETY:
-    // - `dirfd.as_raw_fd()` returns the raw fd of a `BorrowedFd<'_>`
-    //   whose lifetime is bound to the borrow and outlives the syscall.
-    // - `c_name.as_ptr()` is a valid NUL-terminated C string borrowed
-    //   for the duration of the call; the kernel does not retain the
-    //   pointer past return.
-    // - `mode` is the requested permission bits; the active umask is
-    //   applied by the kernel in the standard way.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::mkdirat(dirfd.as_raw_fd(), c_name.as_ptr(), mode as libc::mode_t) };
-
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    let mode = nix::sys::stat::Mode::from_bits_retain(mode as libc::mode_t);
+    Ok(nix::sys::stat::mkdirat(dirfd, name, mode)?)
 }
 
 /// Issue `symlinkat(target, dirfd, name)`.
@@ -79,30 +61,9 @@ pub fn mkdirat(dirfd: BorrowedFd<'_>, name: &OsStr, mode: u32) -> io::Result<()>
 /// - `ENOENT` when an intermediate component of `name` is missing.
 /// - `ENOTDIR` when `dirfd` is not a directory.
 /// - `EACCES` when the caller lacks write permission on `dirfd`.
-/// - `EINVAL` when `name` or `target` contains an interior NUL byte
-///   (translated from [`std::ffi::NulError`]).
+/// - `EINVAL` when `name` or `target` contains an interior NUL byte.
 pub fn symlinkat(target: &Path, dirfd: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
-    let c_target = CString::new(target.as_os_str().as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-
-    // SAFETY:
-    // - `c_target.as_ptr()` is a valid NUL-terminated C string borrowed
-    //   for the duration of the call; the kernel does not resolve it.
-    // - `dirfd.as_raw_fd()` returns the raw fd of a `BorrowedFd<'_>`
-    //   whose lifetime is bound to the borrow and outlives the syscall.
-    // - `c_name.as_ptr()` is a valid NUL-terminated C string borrowed
-    //   for the duration of the call; the kernel does not retain the
-    //   pointer past return.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::symlinkat(c_target.as_ptr(), dirfd.as_raw_fd(), c_name.as_ptr()) };
-
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    Ok(nix::unistd::symlinkat(target, dirfd, name)?)
 }
 
 /// Issue `linkat(old_dirfd, old_name, new_dirfd, new_name, 0)`.
@@ -126,43 +87,17 @@ pub fn symlinkat(target: &Path, dirfd: BorrowedFd<'_>, name: &OsStr) -> io::Resu
 /// - `EPERM` when the underlying filesystem refuses hardlinks
 ///   (e.g., directories, or filesystems without hardlink support).
 /// - `EACCES` when the caller lacks the required permissions.
-/// - `EINVAL` when either name contains an interior NUL byte
-///   (translated from [`std::ffi::NulError`]).
+/// - `EINVAL` when either name contains an interior NUL byte.
 pub fn linkat(
     old_dirfd: BorrowedFd<'_>,
     old_name: &OsStr,
     new_dirfd: BorrowedFd<'_>,
     new_name: &OsStr,
 ) -> io::Result<()> {
-    let c_old = CString::new(old_name.as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-    let c_new = CString::new(new_name.as_bytes())
-        .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
-
-    // SAFETY:
-    // - Both `BorrowedFd<'_>` arguments outlive the syscall (lifetime
-    //   bound to the borrows passed in).
-    // - Both `CString` arguments are valid NUL-terminated C strings
-    //   borrowed for the duration of the call; the kernel does not
-    //   retain the pointers past return.
-    // - `flags == 0` is the standard rsync hardlink shape: refuse to
-    //   follow the source if it is a symlink, mirroring `link(2)`.
-    #[allow(unsafe_code)]
-    let rc = unsafe {
-        libc::linkat(
-            old_dirfd.as_raw_fd(),
-            c_old.as_ptr(),
-            new_dirfd.as_raw_fd(),
-            c_new.as_ptr(),
-            0,
-        )
-    };
-
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    let flags = nix::fcntl::AtFlags::empty();
+    Ok(nix::unistd::linkat(
+        old_dirfd, old_name, new_dirfd, new_name, flags,
+    )?)
 }
 
 /// Issue `mknodat(dirfd, name, mode, dev)`.
@@ -965,26 +900,21 @@ pub fn confined_link_anonymous(staged: BorrowedFd<'_>, root: &Path, dest: &Path)
 /// - Otherwise the underlying `openat(2)` error verbatim.
 pub fn confined_create_new(root: &Path, dest: &Path) -> io::Result<std::fs::File> {
     use super::rename::anchor_confined_endpoint;
-    use std::os::fd::FromRawFd;
 
     let endpoint = anchor_confined_endpoint(root, dest)?;
     let (dirfd, name) = endpoint.resolved();
-    let c_name =
-        CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
+    Ok(std::fs::File::from(open_create_new(dirfd, name)?))
+}
 
-    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY:
-    // - `c_name` is a valid NUL-terminated C string borrowed for the duration
-    //   of the call; the kernel does not retain the pointer.
-    // - `dirfd` is either the walked parent (kept open by `endpoint`) or
-    //   `AT_FDCWD`; both outlive the syscall.
-    // - The returned descriptor is owned here and handed to `File`, which
-    //   closes it exactly once.
-    #[allow(unsafe_code)]
-    let fd = unsafe { libc::openat(dirfd.as_raw_fd(), c_name.as_ptr(), flags, 0o666) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    #[allow(unsafe_code)]
-    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+/// `openat(dirfd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666)`:
+/// a fresh regular file that cannot land on an existing name or a symlink.
+pub(super) fn open_create_new(
+    dirfd: BorrowedFd<'_>,
+    name: &(impl nix::NixPath + ?Sized),
+) -> io::Result<std::os::fd::OwnedFd> {
+    use nix::{fcntl::OFlag, sys::stat::Mode};
+    let flags =
+        OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+    let mode = Mode::from_bits_retain(0o666);
+    Ok(nix::fcntl::openat(dirfd, name, flags, mode)?)
 }

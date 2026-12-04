@@ -231,19 +231,7 @@ fn clone_at(
     name: &CString,
     _fresh: CloneFreshTimes,
 ) -> io::Result<CloneAttempt> {
-    use std::os::fd::FromRawFd;
-
-    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: `dirfd` outlives the call and `name` is a valid NUL-terminated
-    // string; the returned descriptor is owned here and closed exactly once by
-    // the `File` below.
-    #[allow(unsafe_code)]
-    let fd = unsafe { libc::openat(dirfd.as_raw_fd(), name.as_ptr(), flags, 0o666) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    #[allow(unsafe_code)]
-    let destination = unsafe { std::fs::File::from_raw_fd(fd) };
+    let destination = std::fs::File::from(super::create::open_create_new(dirfd, name.as_c_str())?);
 
     // SAFETY: both descriptors are owned and open for the duration of the
     // ioctl; `FICLONE` takes the source fd by value, not a pointer.
