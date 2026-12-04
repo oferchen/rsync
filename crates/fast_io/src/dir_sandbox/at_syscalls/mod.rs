@@ -73,9 +73,10 @@ pub use rename::{
     confined_copy_then_unlink, confined_rename, renameat, renameat_via_sandbox_or_fallback,
 };
 pub use unlink::{
-    UnlinkFailure, UnlinkFlags, UnlinkResidue, grant_owner_write_at, grant_owner_write_path,
-    recursive_unlinkat, recursive_unlinkat_via_sandbox_or_fallback, unlink_path,
-    unlink_via_sandbox_or_fallback, unlinkat,
+    UnlinkFailure, UnlinkFlags, UnlinkResidue, grant_owner_write_at,
+    grant_owner_write_at_following, grant_owner_write_path, recursive_unlinkat,
+    recursive_unlinkat_via_sandbox_or_fallback, unlink_path, unlink_via_sandbox_or_fallback,
+    unlinkat,
 };
 
 // Bring the leaf types the `#[cfg(test)]` module references via

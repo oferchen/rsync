@@ -2763,12 +2763,12 @@ mod nested_plan_tests {
     }
 
     // With nothing held, 3.5.2 grants through do_chmod_at, which confines the
-    // parents but follows a leaf symlink (syscall.c:1969-1974). oc fails closed
-    // on the leaf as do_chmod_atfd does; no wire or output effect outside the
-    // race.
+    // parents but follows a leaf symlink: do_chmod() when the secure resolver
+    // is off, else fchmodat(dfd, bname, mode, 0) (syscall.c:2019-2041). oc
+    // mirrors it, so a symlink swapped in after the listing is followed.
     #[cfg(unix)]
     #[test]
-    fn the_grant_by_confined_path_never_follows_a_swapped_symlink() {
+    fn the_grant_by_confined_path_follows_a_swapped_symlink_like_do_chmod_at() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let (dir, outside) = swapped_child_fixture(tmp.path());
         let context = CopyContext::new(
@@ -2780,7 +2780,10 @@ mod nested_plan_tests {
 
         grant_owner_write_before_delete(&context, &HeldDir::default(), &dir.join("s"), true);
 
-        assert_eq!(mode_of(&outside), 0o555, "grant followed the symlink");
+        let granted = mode_of(&outside);
         chmod(&outside, 0o755);
+        if grants_owner_write() {
+            assert_eq!(granted, 0o755, "grant did not follow the symlink");
+        }
     }
 }

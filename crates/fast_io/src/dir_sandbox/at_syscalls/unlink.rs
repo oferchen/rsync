@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 
 use super::errno_location;
 use super::lstat::single_component_leaf;
-use super::metadata::{AtMetadata, fstatat_nofollow};
+use super::metadata::{AtMetadata, fstatat_follow, fstatat_nofollow};
 use super::metadata_ops::fchmodat;
 use super::nested::{ParentAnchor, anchor_parent};
 use super::open::openat;
@@ -450,14 +450,46 @@ pub fn grant_owner_write_at(parent_dirfd: BorrowedFd<'_>, leaf: &OsStr) -> io::R
     grant_owner_write_with(parent_dirfd, leaf, &meta)
 }
 
-/// Path-based sibling of [`grant_owner_write_at`] for the unconfined arm
-/// (upstream `do_chmod()` on the full path).
+/// Sibling of [`grant_owner_write_at`] for a confined parent with no held
+/// directory: the leaf is followed, as upstream `do_chmod_at()` does.
+///
+/// upstream: `syscall.c:2038-2041` - `secure_relative_dirfd()` confines the
+/// parents, then `fchmodat(dfd, bname, mode, 0)` follows a leaf symlink.
 ///
 /// # Errors
 ///
-/// The `lstat(2)` or `chmod(2)` errno.
+/// The `fstatat(2)` or `fchmodat(2)` errno.
+pub fn grant_owner_write_at_following(
+    parent_dirfd: BorrowedFd<'_>,
+    leaf: &OsStr,
+) -> io::Result<()> {
+    let meta = fstatat_follow(parent_dirfd, leaf)?;
+    if needs_uid_write_fix(meta.mode(), meta.uid()) {
+        fchmodat(parent_dirfd, leaf, meta.mode() | S_IWUSR, true)?;
+    }
+    Ok(())
+}
+
+/// Path-based grant for the unconfined arm: like upstream `do_chmod()` on
+/// the full path, a leaf symlink is followed.
+///
+/// upstream: `syscall.c:2019-2020` - `!secure_relpath_active()` returns
+/// `do_chmod(fname, mode)`.
+///
+/// # Errors
+///
+/// The `stat(2)` or `chmod(2)` errno.
 pub fn grant_owner_write_path(path: &Path) -> io::Result<()> {
-    grant_owner_write_path_with(path, &std::fs::symlink_metadata(path)?)
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let meta = std::fs::metadata(path)?;
+    if needs_uid_write_fix(meta.mode(), meta.uid()) {
+        std::fs::set_permissions(
+            path,
+            std::fs::Permissions::from_mode(meta.mode() & 0o7777 | S_IWUSR),
+        )?;
+    }
+    Ok(())
 }
 
 fn grant_owner_write_path_with(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {

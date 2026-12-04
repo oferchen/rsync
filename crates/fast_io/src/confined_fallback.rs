@@ -230,12 +230,13 @@ impl ConfinedFallback {
         self.unlink_at(path, UnlinkFlags::Dir)
     }
 
-    /// Give the owner write permission on the directory at `path` when this
+    /// Give the owner write permission on the entry at `path` when this
     /// process owns it, it lacks `S_IWUSR` and we are not root, so its
-    /// entries can be removed.
+    /// entries can be removed. Both arms follow a leaf symlink.
     ///
     /// upstream: `generator.c:383-384` / `delete.c:155-156` - the
-    /// `DEL_NO_UID_WRITE` chmod, issued through `do_chmod_at()`'s arms.
+    /// `DEL_NO_UID_WRITE` chmod, issued through `do_chmod_at()`'s arms
+    /// (`syscall.c:2019-2041`).
     ///
     /// # Errors
     ///
@@ -244,7 +245,7 @@ impl ConfinedFallback {
         match self.resolve(path)? {
             Resolved::Unconfined => crate::grant_owner_write_path(path),
             Resolved::Confined { parent, leaf } => {
-                crate::grant_owner_write_at(parent.as_fd(), leaf.as_os_str())
+                crate::grant_owner_write_at_following(parent.as_fd(), leaf.as_os_str())
             }
         }
     }
