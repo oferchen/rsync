@@ -248,14 +248,20 @@ fn noatime_retryable(error: &io::Error) -> bool {
 
 /// Applies the macOS `F_NOCACHE` advisory hint for sequential source reads.
 ///
-/// Best-effort: errors and non-macOS platforms are silently ignored. The
-/// helper queries the file's own metadata for the size hint so the call site
-/// stays small.
+/// Best-effort: errors are silently ignored. The hint is sized from the
+/// file's own metadata, so only macOS, the one platform with the hint, pays
+/// that fstat. Elsewhere it would be a second fstat per file: upstream's
+/// sender makes one, on the opened source (`sender.c:738` `do_fstat`).
+#[cfg(target_os = "macos")]
 fn apply_macos_read_hint(file: &fs::File) {
     if let Ok(metadata) = file.metadata() {
         let _ = fast_io::apply_sequential_read_hint(file, metadata.len());
     }
 }
+
+/// No-op off macOS: there is no `F_NOCACHE` hint to size.
+#[cfg(not(target_os = "macos"))]
+fn apply_macos_read_hint(_file: &fs::File) {}
 
 /// Attempts to open a file with `O_NOATIME` on Linux/Android.
 ///
