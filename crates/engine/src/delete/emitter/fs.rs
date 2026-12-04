@@ -179,20 +179,22 @@ pub struct RealDeleteFs;
 
 #[cfg(unix)]
 impl RealDeleteFs {
-    /// Gives the owner write permission on `path` when this process owns it,
-    /// it lacks `S_IWUSR` and we are not root, through the confined path.
+    /// Sets `mode` on `path` with nothing held, as upstream `do_chmod_at()`
+    /// does; `in_root` says the name has no directory part below the
+    /// transfer root.
     ///
-    /// upstream: delete.c:61-69 `del_chmod()` without a held directory
-    /// (`do_chmod_at`), for `DEL_NO_UID_WRITE` (generator.c:383-384,
-    /// delete.c:155-156).
-    pub(crate) fn grant_owner_write(path: &Path) -> io::Result<()> {
-        DELETE_CONFINEMENT.grant_owner_write(path)
+    /// upstream: delete.c:61-69 `del_chmod()` without a held directory.
+    pub(crate) fn chmod(path: &Path, in_root: bool, mode: u32) -> io::Result<()> {
+        DELETE_CONFINEMENT.chmod(path, in_root, mode)
     }
 
-    /// [`Self::grant_owner_write`] through a held parent directory
-    /// (upstream `do_chmod_atfd`).
-    pub(crate) fn grant_owner_write_at(parent_fd: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
-        fast_io::grant_owner_write_at(parent_fd, name)
+    /// Sets `mode` on `name` through its held parent directory, never
+    /// following a symlink there.
+    ///
+    /// upstream: delete.c:61-69 `del_chmod()` -> syscall.c `do_chmod_atfd()`
+    /// -> `do_fchmodat_nofollow()`.
+    pub(crate) fn chmod_at(parent_fd: BorrowedFd<'_>, name: &OsStr, mode: u32) -> io::Result<()> {
+        fast_io::secure_chmod_at_dirfd(parent_fd, name, mode, true)
     }
 }
 

@@ -179,7 +179,7 @@ pub(super) fn effective_am_root(super_mode: Option<bool>, fake_super: bool) -> b
 /// Returns whether the current process is running as the effective root user.
 ///
 /// Delegates to [`metadata::am_root`], the single answer to this question
-/// (also used by `may_attempt_node_creation` and the metadata-sync options),
+/// (also used by `am_root_nonzero` and the metadata-sync options),
 /// which reads the cached **libc** `geteuid` and honours the `--copy-as`
 /// privilege drop. It is `false` on Windows, matching upstream's `am_root = 0`
 /// on platforms without POSIX uid semantics.

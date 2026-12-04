@@ -230,22 +230,28 @@ impl ConfinedFallback {
         self.unlink_at(path, UnlinkFlags::Dir)
     }
 
-    /// Give the owner write permission on the entry at `path` when this
-    /// process owns it, it lacks `S_IWUSR` and we are not root, so its
-    /// entries can be removed. Both arms follow a leaf symlink.
+    /// Change the mode of the entry at `path` as upstream `do_chmod_at()` does.
     ///
-    /// upstream: `generator.c:383-384` / `delete.c:155-156` - the
-    /// `DEL_NO_UID_WRITE` chmod, issued through `do_chmod_at()`'s arms
-    /// (`syscall.c:2019-2041`).
+    /// A name with no directory part below the transfer root (`in_root`), a
+    /// symlink's mode, and any name under the opt-out go by path through
+    /// [`chmod_path`](crate::chmod_path) (`do_chmod()`). Every other name has its
+    /// parent resolved confined and its leaf changed by the
+    /// `do_fchmodat_nofollow()` port, which never follows a symlink. `mode` is
+    /// the full `st_mode` word.
+    ///
+    /// upstream: rsync-3.5.2 syscall.c:1980-2046 `do_chmod_at()`
     ///
     /// # Errors
     ///
-    /// Arm 3's refusal, or the stat / chmod errno.
-    pub fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+    /// Arm 3's refusal, or the chmod errno.
+    pub fn chmod(&self, path: &Path, in_root: bool, mode: u32) -> io::Result<()> {
+        if in_root || mode & 0o170_000 == 0o120_000 {
+            return crate::chmod_path(path, mode);
+        }
         match self.resolve(path)? {
-            Resolved::Unconfined => crate::grant_owner_write_path(path),
+            Resolved::Unconfined => crate::chmod_path(path, mode),
             Resolved::Confined { parent, leaf } => {
-                crate::grant_owner_write_at_following(parent.as_fd(), leaf.as_os_str())
+                crate::secure_chmod_at_dirfd(parent.as_fd(), &leaf, mode, true)
             }
         }
     }

@@ -82,13 +82,12 @@ mod tests;
 
 pub use at_syscalls::{
     AtMetadata, CloneAttempt, CloneFreshTimes, DirEntryView, EntryKind, ReadDirOutcome,
-    UnlinkFailure, UnlinkFlags, UnlinkResidue, confined_clone_file, confined_copy_then_unlink,
-    confined_create_new, confined_link_anonymous, confined_rename,
+    UnlinkFailure, UnlinkFlags, UnlinkResidue, chmod_path, confined_clone_file,
+    confined_copy_then_unlink, confined_create_new, confined_link_anonymous, confined_rename,
     create_dir_all_via_sandbox_or_fallback, create_dir_beneath, fchmodat,
     fchmodat_via_sandbox_or_fallback, fchownat, fchownat_via_sandbox_or_fallback, fstatat_follow,
-    fstatat_nofollow, grant_owner_write_at, grant_owner_write_at_following, grant_owner_write_path,
-    linkat, linkat_via_sandbox_or_fallback, lstat_via_sandbox_or_fallback, make_path_beneath,
-    make_path_beneath_cwd, mkdirat, mkdirat_via_sandbox_or_fallback,
+    fstatat_nofollow, linkat, linkat_via_sandbox_or_fallback, lstat_via_sandbox_or_fallback,
+    make_path_beneath, make_path_beneath_cwd, mkdirat, mkdirat_via_sandbox_or_fallback,
     mknodat_via_sandbox_or_fallback, nested_parent_anchoring_supported,
     open_basis_via_sandbox_or_fallback, open_dir_beneath,
     open_inplace_output_via_sandbox_or_fallback, open_write_via_sandbox_or_fallback, openat,

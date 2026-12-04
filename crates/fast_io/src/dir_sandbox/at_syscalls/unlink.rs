@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 
 use super::errno_location;
 use super::lstat::single_component_leaf;
-use super::metadata::{AtMetadata, fstatat_follow, fstatat_nofollow};
+use super::metadata::{AtMetadata, fstatat_nofollow};
 use super::metadata_ops::fchmodat;
 use super::nested::{ParentAnchor, anchor_parent};
 use super::open::openat;
@@ -429,67 +429,6 @@ fn effective_uid() -> u32 {
 ///   `am_generator && st.st_uid == our_uid`.
 fn needs_uid_write_fix(mode: u32, uid: u32) -> bool {
     mode & S_IWUSR == 0 && effective_uid() != 0 && uid == effective_uid()
-}
-
-/// Gives the owner write permission on `leaf` under `parent_dirfd` when it
-/// is ours, lacks `S_IWUSR` and we are not root. Applies to any entry type;
-/// for a directory about to be emptied it lets its entries be removed.
-///
-/// # Upstream Reference
-///
-/// - `generator.c:383-384` / `delete.c:155-156` - `DEL_NO_UID_WRITE`, then
-///   `del_chmod(fname, fp->mode | S_IWUSR)` before the directory is emptied.
-///
-/// # Errors
-///
-/// The `fstatat(2)` or `fchmodat(2)` errno. Upstream ignores the chmod
-/// result, so callers may too: a refused chmod resurfaces as the `EACCES`
-/// of the removals that follow.
-pub fn grant_owner_write_at(parent_dirfd: BorrowedFd<'_>, leaf: &OsStr) -> io::Result<()> {
-    let meta = fstatat_nofollow(parent_dirfd, leaf)?;
-    grant_owner_write_with(parent_dirfd, leaf, &meta)
-}
-
-/// Sibling of [`grant_owner_write_at`] for a confined parent with no held
-/// directory: the leaf is followed, as upstream `do_chmod_at()` does.
-///
-/// upstream: `syscall.c:2038-2041` - `secure_relative_dirfd()` confines the
-/// parents, then `fchmodat(dfd, bname, mode, 0)` follows a leaf symlink.
-///
-/// # Errors
-///
-/// The `fstatat(2)` or `fchmodat(2)` errno.
-pub fn grant_owner_write_at_following(
-    parent_dirfd: BorrowedFd<'_>,
-    leaf: &OsStr,
-) -> io::Result<()> {
-    let meta = fstatat_follow(parent_dirfd, leaf)?;
-    if needs_uid_write_fix(meta.mode(), meta.uid()) {
-        fchmodat(parent_dirfd, leaf, meta.mode() | S_IWUSR, true)?;
-    }
-    Ok(())
-}
-
-/// Path-based grant for the unconfined arm: like upstream `do_chmod()` on
-/// the full path, a leaf symlink is followed.
-///
-/// upstream: `syscall.c:2019-2020` - `!secure_relpath_active()` returns
-/// `do_chmod(fname, mode)`.
-///
-/// # Errors
-///
-/// The `stat(2)` or `chmod(2)` errno.
-pub fn grant_owner_write_path(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-    let meta = std::fs::metadata(path)?;
-    if needs_uid_write_fix(meta.mode(), meta.uid()) {
-        std::fs::set_permissions(
-            path,
-            std::fs::Permissions::from_mode(meta.mode() & 0o7777 | S_IWUSR),
-        )?;
-    }
-    Ok(())
 }
 
 fn grant_owner_write_path_with(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {

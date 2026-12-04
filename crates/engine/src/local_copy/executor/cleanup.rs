@@ -615,27 +615,34 @@ enum Reach {
     MissingArg,
 }
 
-/// Whether `metadata` lacks the owner write bit `DEL_NO_UID_WRITE` tests.
+/// The mode `DEL_NO_UID_WRITE` sets on an entry, decided from its listing:
+/// `Some(mode | S_IWUSR)` when the entry lacks the owner write bit, this
+/// process owns it and `am_root` is zero, else `None`. `am_root` is the
+/// non-zero test, so `--super` and `--fake-super` withhold the grant too.
 ///
-/// upstream: generator.c:383 / delete.c:155 - `!(fp->mode & S_IWUSR)` on the
-/// mode `get_dirlist()` read with `lstat`.
-pub(crate) fn lacks_owner_write(metadata: &fs::Metadata) -> bool {
+/// upstream: generator.c:383 / delete.c:155 - `!(fp->mode & S_IWUSR) &&
+/// !am_root && fp->flags & FLAG_OWNED_BY_US` on the mode `get_dirlist()` read
+/// with `lstat`; flist.c:1903 sets `FLAG_OWNED_BY_US` when `st_uid ==
+/// our_uid`, and the chmod is given `fp->mode | S_IWUSR`.
+pub(crate) fn owner_write_grant(metadata: &fs::Metadata, am_root: bool) -> Option<u32> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o200 == 0
+        use std::os::unix::fs::MetadataExt;
+        let mode = metadata.mode();
+        let owned = metadata.uid() == ::metadata::identity::effective_uid();
+        (mode & 0o200 == 0 && !am_root && owned).then_some(mode | 0o200)
     }
     #[cfg(not(unix))]
     {
-        let _ = metadata;
-        false
+        let _ = (metadata, am_root);
+        None
     }
 }
 
-/// Gives an entry we own, but cannot write, the owner write bit before it is
-/// emptied or removed. The ownership and root checks happen at the chmod. A
-/// dry run changes nothing, and the result is not checked: a refused chmod
-/// resurfaces as the removal's own error.
+/// Sets the `grant` [`owner_write_grant`] decided on `path` before it is
+/// emptied or removed. A dry run changes nothing, and the result is not
+/// checked: a refused chmod resurfaces as the removal's own error.
+/// `relative` is `path` below the transfer root.
 ///
 /// upstream: delete.c:61-69 `del_chmod()` (through the held directory when
 /// there is one), reached from delete.c:155-156 and delete.c:202-203;
@@ -644,14 +651,17 @@ pub(crate) fn grant_owner_write_before_delete(
     context: &CopyContext,
     held: &HeldDir,
     path: &Path,
-    lacks_owner_write: bool,
+    relative: &Path,
+    grant: Option<u32>,
 ) {
     #[cfg(unix)]
-    if lacks_owner_write && !context.mode().is_dry_run() {
-        let _ = held.grant_owner_write(path);
+    if let Some(mode) = grant
+        && !context.mode().is_dry_run()
+    {
+        let _ = held.chmod(path, relative, mode);
     }
     #[cfg(not(unix))]
-    let _ = (context, held, path, lacks_owner_write);
+    let _ = (context, held, path, relative, grant);
 }
 
 /// Whether a listing that failed, wholly or for one child, keeps its
@@ -669,8 +679,11 @@ fn failed_listing_keeps_dir(context: &CopyContext) -> bool {
 struct ListedChild {
     name: OsString,
     file_type: fs::FileType,
-    lacks_owner_write: bool,
+    owner_write_grant: Option<u32>,
 }
+
+/// A listed child's type and [`owner_write_grant`], or its `lstat` error.
+type ChildStat = io::Result<(fs::FileType, Option<u32>)>;
 
 /// Directory entries stat'ed per parallel batch: enough to keep every rayon
 /// worker busy, small enough that the transient `DirEntry` buffer stays flat
@@ -694,6 +707,7 @@ fn stat_children(
     mut each: impl FnMut(&mut CopyContext, ListedChild),
 ) -> Result<bool, LocalCopyError> {
     let mut complete = true;
+    let am_root = context.options().am_root_nonzero();
     loop {
         let batch = read_dir
             .by_ref()
@@ -703,24 +717,24 @@ fn stat_children(
         if batch.is_empty() {
             return Ok(complete);
         }
-        let stats: Vec<(OsString, io::Result<(fs::FileType, bool)>)> = batch
+        let stats: Vec<(OsString, ChildStat)> = batch
             .into_par_iter()
             .map(|entry| {
                 let stat = entry
                     .metadata()
-                    .map(|metadata| (metadata.file_type(), lacks_owner_write(&metadata)));
+                    .map(|metadata| (metadata.file_type(), owner_write_grant(&metadata, am_root)));
                 (entry.file_name(), stat)
             })
             .collect();
         for (name, stat) in stats {
             context.enforce_timeout()?;
             match stat {
-                Ok((file_type, lacks_owner_write)) => each(
+                Ok((file_type, owner_write_grant)) => each(
                     context,
                     ListedChild {
                         name,
                         file_type,
-                        lacks_owner_write,
+                        owner_write_grant,
                     },
                 ),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -743,7 +757,7 @@ struct Victim<'a> {
     path: &'a Path,
     relative: &'a Path,
     file_type: fs::FileType,
-    lacks_owner_write: bool,
+    owner_write_grant: Option<u32>,
 }
 
 /// `lstat`s a top-level entry and removes it through the capped walk; an entry
@@ -771,7 +785,7 @@ fn remove_top_entry_capped(
         path,
         relative,
         file_type: metadata.file_type(),
-        lacks_owner_write: lacks_owner_write(&metadata),
+        owner_write_grant: owner_write_grant(&metadata, context.options().am_root_nonzero()),
     };
     remove_entry_capped(
         context,
@@ -811,7 +825,7 @@ fn remove_entry_capped(
         path,
         relative: entry_relative,
         file_type,
-        lacks_owner_write,
+        owner_write_grant,
     } = victim;
 
     // upstream: generator.c:372 / delete.c:144-152 - a mount point is never
@@ -848,7 +862,7 @@ fn remove_entry_capped(
     // delete.c:217 cap check; generator.c:1790 deletes a missing argument
     // without it.
     if reach != Reach::MissingArg {
-        grant_owner_write_before_delete(context, held, path, lacks_owner_write);
+        grant_owner_write_before_delete(context, held, path, entry_relative, owner_write_grant);
     }
 
     if file_type.is_dir() {
@@ -934,15 +948,20 @@ impl HeldDir {
         }
     }
 
-    /// Gives the child `path` of the held directory the owner write bit,
-    /// through the held descriptor, or by confined path when nothing is held
-    /// (upstream delete.c:61-69 `del_chmod`).
+    /// Sets `mode` on the child `path` of the held directory through the held
+    /// descriptor, or by path when nothing is held; `relative` is `path`
+    /// below the transfer root, which picks `do_chmod_at()`'s arm.
+    ///
+    /// upstream: delete.c:61-69 `del_chmod()`.
     #[cfg(unix)]
-    fn grant_owner_write(&self, path: &Path) -> io::Result<()> {
+    fn chmod(&self, path: &Path, relative: &Path, mode: u32) -> io::Result<()> {
         use std::os::fd::AsFd;
         match (&self.fd, path.file_name()) {
-            (Some(dir), Some(name)) => RealDeleteFs::grant_owner_write_at(dir.as_fd(), name),
-            _ => RealDeleteFs::grant_owner_write(path),
+            (Some(dir), Some(name)) => RealDeleteFs::chmod_at(dir.as_fd(), name, mode),
+            _ => {
+                let in_root = relative.parent().is_none_or(|p| p.as_os_str().is_empty());
+                RealDeleteFs::chmod(path, in_root, mode)
+            }
         }
     }
 
@@ -1157,7 +1176,7 @@ fn remove_children_capped(
             path: &child_path,
             relative: &child_relative,
             file_type: child.file_type,
-            lacks_owner_write: child.lacks_owner_write,
+            owner_write_grant: child.owner_write_grant,
         };
         if !remove_entry_capped(context, &held, victim, skipped, Reach::Nested, boundary_dev)? {
             all_children_removed = false;
@@ -1605,7 +1624,8 @@ fn apply_delete_side_effects(
             context,
             &HeldDir::default(),
             &path,
-            lacks_owner_write(&metadata),
+            &entry_relative,
+            owner_write_grant(&metadata, context.options().am_root_nonzero()),
         );
 
         if is_dir {
@@ -1846,18 +1866,22 @@ fn collect_directory_subtree(
     // upstream byte-for-byte.
     //
     // upstream: delete.c:155-156 - a child we own but cannot write gets u+w
-    // before it is entered or removed. The grant adds no read or search
+    // before it is entered or removed, through the directory
+    // delete_dir_contents() holds. The grant adds no read or search
     // permission, so making it while listing leaves the same tree as making it
     // just before each removal, and it also reaches a child whose own listing
     // later fails.
     let mut extras: Vec<DeleteEntry> = Vec::new();
+    let mut held: Option<HeldDir> = None;
     let mut listed = stat_children(context, path_buf, read_dir, |context, child| {
-        if child.lacks_owner_write {
+        if child.owner_write_grant.is_some() && !context.mode().is_dry_run() {
+            let held = held.get_or_insert_with(|| HeldDir::open(path_buf));
             grant_owner_write_before_delete(
                 context,
-                &HeldDir::default(),
+                held,
                 &path_buf.join(&child.name),
-                true,
+                &relative_buf.join(&child.name),
+                child.owner_write_grant,
             );
         }
         extras.push(DeleteEntry::new(child.name, classify_kind(child.file_type)));
@@ -2736,54 +2760,144 @@ mod nested_plan_tests {
         (dir, outside)
     }
 
+    /// The mode the listing gave `s` in [`swapped_child_fixture`]: an owned
+    /// directory at 0555, so the grant is `S_IFDIR | 0755`.
+    #[cfg(unix)]
+    const LISTED_DIR_GRANT: u32 = 0o040_755;
+
+    #[cfg(unix)]
+    fn apply_context(dir: &Path) -> CopyContext<'_> {
+        CopyContext::new(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().delete(true),
+            None,
+            dir.to_path_buf(),
+        )
+    }
+
     // CVE-2026-29518: a symlink swapped in after the listing must not carry the
     // u+w grant out of the destination. upstream: delete.c:61-69 del_chmod ->
-    // do_chmod_atfd, which never follows the leaf (syscall.c:3973-3977).
+    // do_chmod_atfd -> do_fchmodat_nofollow, which refuses a symlink leaf.
     #[cfg(unix)]
     #[test]
     fn the_grant_through_a_held_directory_never_follows_a_swapped_symlink() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let (dir, outside) = swapped_child_fixture(tmp.path());
-        let context = CopyContext::new(
-            LocalCopyExecution::Apply,
-            LocalCopyOptions::default().delete(true),
-            None,
-            dir.clone(),
-        );
+        let context = apply_context(&dir);
         let held = HeldDir::open(&dir);
         assert!(
             held.fd.is_some(),
             "the directory must be held for this route"
         );
 
-        grant_owner_write_before_delete(&context, &held, &dir.join("s"), true);
-
-        assert_eq!(mode_of(&outside), 0o555, "grant followed the symlink");
-        chmod(&outside, 0o755);
-    }
-
-    // With nothing held, 3.5.2 grants through do_chmod_at, which confines the
-    // parents but follows a leaf symlink: do_chmod() when the secure resolver
-    // is off, else fchmodat(dfd, bname, mode, 0) (syscall.c:2019-2041). oc
-    // mirrors it, so a symlink swapped in after the listing is followed.
-    #[cfg(unix)]
-    #[test]
-    fn the_grant_by_confined_path_follows_a_swapped_symlink_like_do_chmod_at() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let (dir, outside) = swapped_child_fixture(tmp.path());
-        let context = CopyContext::new(
-            LocalCopyExecution::Apply,
-            LocalCopyOptions::default().delete(true),
-            None,
-            dir.clone(),
+        grant_owner_write_before_delete(
+            &context,
+            &held,
+            &dir.join("s"),
+            Path::new("d/s"),
+            Some(LISTED_DIR_GRANT),
         );
 
-        grant_owner_write_before_delete(&context, &HeldDir::default(), &dir.join("s"), true);
+        assert_eq!(mode_of(&outside), 0o555, "grant followed the symlink");
+    }
+
+    // With nothing held, a name below a subdirectory of the destination goes
+    // through do_chmod_at's confined arm: secure_relative_dirfd() on the
+    // parent, then do_fchmodat_nofollow() on the leaf, which refuses a symlink
+    // (syscall.c:2026-2042). The swapped-in link is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn the_grant_by_path_below_a_subdirectory_never_follows_a_swapped_symlink() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dir, outside) = swapped_child_fixture(tmp.path());
+        let context = apply_context(&dir);
+
+        grant_owner_write_before_delete(
+            &context,
+            &HeldDir::default(),
+            &dir.join("s"),
+            Path::new("d/s"),
+            Some(LISTED_DIR_GRANT),
+        );
+
+        assert_eq!(mode_of(&outside), 0o555, "grant followed the symlink");
+    }
+
+    // A name directly in the destination root has no slash, so do_chmod_at
+    // hands it to do_chmod() (syscall.c:2023-2025): lchmod first, and chmod -
+    // which follows - only where lchmod reports ENOTSUP, as Linux does for a
+    // symlink. Elsewhere lchmod changes the link itself and the target keeps
+    // its mode.
+    #[cfg(unix)]
+    #[test]
+    fn the_grant_by_path_in_the_destination_root_follows_a_symlink_only_without_lchmod() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dir, outside) = swapped_child_fixture(tmp.path());
+        let context = apply_context(&dir);
+
+        grant_owner_write_before_delete(
+            &context,
+            &HeldDir::default(),
+            &dir.join("s"),
+            Path::new("s"),
+            Some(LISTED_DIR_GRANT),
+        );
 
         let granted = mode_of(&outside);
         chmod(&outside, 0o755);
-        if grants_owner_write() {
-            assert_eq!(granted, 0o755, "grant did not follow the symlink");
+        let expected = if cfg!(target_os = "linux") {
+            0o755
+        } else {
+            0o555
+        };
+        assert_eq!(granted, expected);
+    }
+
+    // The chmod is given the listed mode with S_IWUSR added (delete.c:155-156
+    // `fp->mode | S_IWUSR`); a mode change made after the listing is not read
+    // back, on either route.
+    #[cfg(unix)]
+    #[test]
+    fn the_grant_sets_the_listed_mode_not_the_current_one() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("dst/d");
+        fs::create_dir_all(&dir).expect("mkdir");
+        let context = apply_context(&dir);
+        for (held, name) in [(HeldDir::open(&dir), "h"), (HeldDir::default(), "p")] {
+            let file = dir.join(name);
+            fs::write(&file, "x").expect("write");
+            chmod(&file, 0o444);
+            let grant = owner_write_grant(&fs::symlink_metadata(&file).expect("stat"), false);
+            chmod(&file, 0o400);
+
+            grant_owner_write_before_delete(
+                &context,
+                &held,
+                &file,
+                &Path::new("d").join(name),
+                grant,
+            );
+
+            assert_eq!(mode_of(&file), 0o644, "{name}");
         }
+    }
+
+    // DEL_NO_UID_WRITE needs a mode without S_IWUSR and am_root == 0
+    // (generator.c:383, delete.c:155); --super and --fake-super make am_root
+    // non-zero, so they withhold the grant like root does.
+    #[cfg(unix)]
+    #[test]
+    fn owner_write_grant_follows_the_upstream_test() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file = tmp.path().join("f");
+        fs::write(&file, "x").expect("write");
+        let listed = |mode| {
+            chmod(&file, mode);
+            fs::symlink_metadata(&file).expect("stat")
+        };
+
+        assert_eq!(owner_write_grant(&listed(0o444), false), Some(0o100_644));
+        assert_eq!(owner_write_grant(&listed(0o444), true), None);
+        assert_eq!(owner_write_grant(&listed(0o644), false), None);
     }
 }

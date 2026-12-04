@@ -460,15 +460,16 @@ impl LocalCopyOptions {
     /// preserve_devices && ftype == FT_DEVICE) || ...)`.
     #[must_use]
     pub fn may_create_devices(&self) -> bool {
-        self.devices && !self.drop_devices && self.may_attempt_node_creation()
+        self.devices && !self.drop_devices && self.am_root_nonzero()
     }
 
-    /// Upstream's `am_root != 0` test, as used to gate device-node creation.
+    /// Upstream's `am_root != 0` test, which gates device-node creation and
+    /// the delete pass's owner-write grant.
     ///
     /// upstream: options.c:95 `am_root` tri-state - 0 normal, 1 root,
     /// 2 `--super`, -1 `--fake-super`; every non-zero value permits the
-    /// `mknod` attempt.
-    fn may_attempt_node_creation(&self) -> bool {
+    /// `mknod` attempt and withholds `DEL_NO_UID_WRITE`.
+    pub(crate) fn am_root_nonzero(&self) -> bool {
         self.fake_super || self.super_mode.unwrap_or_else(::metadata::am_root)
     }
 

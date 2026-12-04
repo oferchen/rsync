@@ -57,9 +57,10 @@ pub use lstat::{lstat_via_sandbox_or_fallback, stat_via_sandbox_or_fallback};
 pub use metadata::{AtMetadata, fstatat_follow, fstatat_nofollow};
 pub(crate) use metadata_ops::utimensat_path;
 pub use metadata_ops::{
-    fchmodat, fchmodat_via_sandbox_or_fallback, fchownat, fchownat_via_sandbox_or_fallback,
-    secure_chmod_at, secure_chmod_at_dirfd, secure_chown_at, secure_chown_at_dirfd,
-    secure_utimes_at, secure_utimes_at_dirfd, utimensat, utimensat_via_sandbox_or_fallback,
+    chmod_path, fchmodat, fchmodat_via_sandbox_or_fallback, fchownat,
+    fchownat_via_sandbox_or_fallback, secure_chmod_at, secure_chmod_at_dirfd, secure_chown_at,
+    secure_chown_at_dirfd, secure_utimes_at, secure_utimes_at_dirfd, utimensat,
+    utimensat_via_sandbox_or_fallback,
 };
 pub use nested::nested_parent_anchoring_supported;
 pub use open::{
@@ -73,8 +74,7 @@ pub use rename::{
     confined_copy_then_unlink, confined_rename, renameat, renameat_via_sandbox_or_fallback,
 };
 pub use unlink::{
-    UnlinkFailure, UnlinkFlags, UnlinkResidue, grant_owner_write_at,
-    grant_owner_write_at_following, grant_owner_write_path, recursive_unlinkat,
+    UnlinkFailure, UnlinkFlags, UnlinkResidue, recursive_unlinkat,
     recursive_unlinkat_via_sandbox_or_fallback, unlink_path, unlink_via_sandbox_or_fallback,
     unlinkat,
 };
