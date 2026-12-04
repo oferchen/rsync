@@ -180,6 +180,7 @@ pub trait DeleteFs: std::fmt::Debug {
 /// default (main.c:1877).
 #[derive(Debug, Clone, Copy)]
 pub struct RealDeleteFs {
+    #[cfg(unix)]
     am_root: bool,
 }
 
@@ -188,7 +189,12 @@ impl RealDeleteFs {
     /// `am_root` is set (root, `--super` or `--fake-super`).
     #[must_use]
     pub const fn new(am_root: bool) -> Self {
-        Self { am_root }
+        #[cfg(not(unix))]
+        let _ = am_root;
+        Self {
+            #[cfg(unix)]
+            am_root,
+        }
     }
 }
 
