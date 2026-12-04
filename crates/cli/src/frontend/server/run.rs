@@ -619,6 +619,7 @@ where
     // (main.c:1024) and oc's receiver never reads it.
     config.flags.copy_unsafe_links = long_flags.copy_unsafe_links;
     apply_fake_super(&mut config, long_flags.fake_super);
+    config.super_mode = long_flags.super_mode;
     config.file_selection.size_only = long_flags.size_only;
     // upstream: options.c:3068-3069 - `--open-noatime` forwarded to the sender so
     // it opens source files with O_NOATIME (do_open), leaving atime untouched.

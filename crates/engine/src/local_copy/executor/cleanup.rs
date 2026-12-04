@@ -180,7 +180,7 @@ pub(crate) fn delete_extraneous_entries<S: AsRef<OsStr>>(
         destination,
         relative,
         source_entries,
-        RealDeleteFs,
+        RealDeleteFs::new(context.options().am_root_nonzero()),
     )
 }
 
@@ -518,7 +518,13 @@ pub(crate) fn execute_decided_deletion(
     relative: Option<&Path>,
     plan: DeletePlan,
 ) -> Result<(), LocalCopyError> {
-    execute_delete_plan(context, destination, relative, plan, RealDeleteFs)
+    execute_delete_plan(
+        context,
+        destination,
+        relative,
+        plan,
+        RealDeleteFs::new(context.options().am_root_nonzero()),
+    )
 }
 
 /// Leaf-granular, serial deletion path used whenever `--max-delete` or
@@ -939,7 +945,7 @@ impl HeldDir {
     /// as upstream's `-1` from `open_dir_secure()` does.
     fn open(path: &Path) -> Self {
         #[cfg(unix)]
-        let fd = RealDeleteFs.open_dir(path).ok().flatten();
+        let fd = RealDeleteFs::default().open_dir(path).ok().flatten();
         #[cfg(not(unix))]
         let _ = path;
         Self {
@@ -971,7 +977,7 @@ impl HeldDir {
     /// full path (upstream delete.c:71-77 `del_unlink`); a directory is not
     /// (delete.c:226).
     fn remove(&self, path: &Path, file_type: fs::FileType) -> io::Result<()> {
-        let fs = RealDeleteFs;
+        let fs = RealDeleteFs::default();
         #[cfg(unix)]
         if let (Some(dir), Some(name)) = (&self.fd, path.file_name()) {
             use std::os::fd::AsFd;
@@ -2316,7 +2322,7 @@ mod pinned_victim_tests {
         }
 
         let failures = remove_pinned_victims(
-            &RealDeleteFs,
+            &RealDeleteFs::default(),
             root,
             None,
             &[PathBuf::from("x")],
@@ -2340,7 +2346,7 @@ mod pinned_victim_tests {
         let (listings, mut rows) = rows(root, &["other"]);
 
         let failures = remove_pinned_victims(
-            &RealDeleteFs,
+            &RealDeleteFs::default(),
             root,
             None,
             &[PathBuf::from("x")],
@@ -2363,7 +2369,7 @@ mod pinned_victim_tests {
         let (listings, mut rows) = rows(root, &["x/sub"]);
 
         let failures = remove_pinned_victims(
-            &RealDeleteFs,
+            &RealDeleteFs::default(),
             root,
             None,
             &[PathBuf::from("x")],
@@ -2553,7 +2559,7 @@ mod nested_plan_tests {
             &dst,
             None,
             &[] as &[&str],
-            RealDeleteFs,
+            RealDeleteFs::default(),
         )
         .expect("delete pass");
 
@@ -2591,7 +2597,7 @@ mod nested_plan_tests {
             &dst,
             None,
             &[] as &[&str],
-            RealDeleteFs,
+            RealDeleteFs::default(),
         )
         .expect("delete pass");
 
@@ -2617,7 +2623,7 @@ mod nested_plan_tests {
             &dst,
             None,
             &[] as &[&str],
-            RealDeleteFs,
+            RealDeleteFs::default(),
         )
         .expect("delete pass");
 
@@ -2666,7 +2672,7 @@ mod nested_plan_tests {
             dst,
             None,
             &[] as &[&str],
-            RealDeleteFs,
+            RealDeleteFs::default(),
         )
         .expect("delete pass");
         context

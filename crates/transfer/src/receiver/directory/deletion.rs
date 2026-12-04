@@ -717,12 +717,16 @@ fn remove_doomed_dir(
     path: &Path,
     subtree: &mut Vec<DeletedEntry>,
     backup: &VictimBackupPolicy<'_>,
+    am_root: bool,
 ) -> Option<Removal> {
     let already_attempted = !backup.enabled && {
         // SEC-1.q2 audit row #6
         #[cfg(unix)]
-        let wholesale =
-            fast_io::recursive_unlinkat_via_sandbox_or_fallback(sandbox, dest_dir, rel, path);
+        let wholesale = fast_io::recursive_unlinkat_via_sandbox_or_fallback(
+            sandbox, dest_dir, rel, path, am_root,
+        );
+        #[cfg(not(unix))]
+        let _ = am_root;
         #[cfg(not(unix))]
         let wholesale = std::fs::remove_dir_all(path);
         match wholesale {
@@ -1095,6 +1099,7 @@ impl ReceiverContext {
                     dest_dir,
                     &entry.rel,
                     &path,
+                    self.config.am_root_nonzero(),
                 );
                 #[cfg(not(unix))]
                 let result = std::fs::remove_dir_all(&path);
@@ -1856,6 +1861,7 @@ impl ReceiverContext {
 
         #[cfg(unix)]
         let exec_sandbox = sandbox_for_workers;
+        let am_root = self.config.am_root_nonzero();
         let per_dir_results: Vec<(DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>)> =
             crate::parallel_io::map_blocking(plans, threshold, move |plan| {
                 #[cfg(unix)]
@@ -1951,6 +1957,7 @@ impl ReceiverContext {
                                 &path,
                                 &mut subtree,
                                 &backup_policy,
+                                am_root,
                             )
                         } else {
                             // upstream: delete.c:228-237 - back up the

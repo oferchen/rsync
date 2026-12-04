@@ -196,7 +196,7 @@ fn real_delete_fs_round_trip_on_tempdir() {
     let dir = tmp.path().join("d");
     std::fs::create_dir(&dir).expect("mkdir");
 
-    let fs = RealDeleteFs;
+    let fs = RealDeleteFs::default();
     fs.unlink_file(&file).expect("unlink_file");
     fs.rmdir(&dir).expect("rmdir");
 

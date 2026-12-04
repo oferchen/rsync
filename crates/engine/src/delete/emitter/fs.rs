@@ -174,8 +174,29 @@ pub trait DeleteFs: std::fmt::Debug {
 /// mirroring upstream `delete_item` (`delete.c:222-239`): `do_rmdir` for
 /// `S_ISDIR`, `robust_unlink` for everything else,
 /// `delete_dir_contents` for the recursive peel.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RealDeleteFs;
+///
+/// `am_root` is upstream's `am_root != 0` for the recursive peel's
+/// `DEL_NO_UID_WRITE` grant (delete.c:155); [`Default`] takes the euid
+/// default (main.c:1877).
+#[derive(Debug, Clone, Copy)]
+pub struct RealDeleteFs {
+    am_root: bool,
+}
+
+impl RealDeleteFs {
+    /// A dispatcher whose recursive peel withholds the owner-write grant when
+    /// `am_root` is set (root, `--super` or `--fake-super`).
+    #[must_use]
+    pub const fn new(am_root: bool) -> Self {
+        Self { am_root }
+    }
+}
+
+impl Default for RealDeleteFs {
+    fn default() -> Self {
+        Self::new(::metadata::am_root())
+    }
+}
 
 #[cfg(unix)]
 impl RealDeleteFs {
@@ -335,7 +356,7 @@ impl DeleteFs for RealDeleteFs {
     #[cfg(unix)]
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
         DELETE_CONFINEMENT
-            .remove_dir_all_at(path)
+            .remove_dir_all_at(path, self.am_root)
             .map(|_residue| ())
     }
 
@@ -379,7 +400,7 @@ impl DeleteFs for RealDeleteFs {
         // `parent_fd` with O_DIRECTORY | O_NOFOLLOW so a symlink at the
         // root is refused and the kernel anchors every per-entry
         // `unlinkat` on the descent dirfd.
-        fast_io::recursive_unlinkat(parent_fd, name)
+        fast_io::recursive_unlinkat(parent_fd, name, self.am_root)
     }
 }
 

@@ -35,8 +35,8 @@ fn unlink_file_at_removes_regular_file_under_sandbox() {
     let mut cursor = DirTraversalCursor::new(PathBuf::from("d"));
     cursor.observe_segment(PathBuf::from("d"), &[]);
 
-    let mut emitter =
-        DeleteEmitter::new(RealDeleteFs, plans, cursor).with_sandbox(sandbox_for(tmp.path()));
+    let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor)
+        .with_sandbox(sandbox_for(tmp.path()));
     emitter.emit_all().expect("drain succeeds");
 
     assert!(!file.exists(), "sandbox unlinkat removed the file");
@@ -57,8 +57,8 @@ fn rmdir_at_removes_empty_directory_under_sandbox() {
     let mut cursor = DirTraversalCursor::new(PathBuf::from("d"));
     cursor.observe_segment(PathBuf::from("d"), &[]);
 
-    let mut emitter =
-        DeleteEmitter::new(RealDeleteFs, plans, cursor).with_sandbox(sandbox_for(tmp.path()));
+    let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor)
+        .with_sandbox(sandbox_for(tmp.path()));
     emitter.emit_all().expect("drain succeeds");
 
     assert!(!inner.exists(), "sandbox rmdir removed the directory");
@@ -80,8 +80,8 @@ fn unlink_symlink_at_removes_symlink_without_following_it() {
     let mut cursor = DirTraversalCursor::new(PathBuf::from("d"));
     cursor.observe_segment(PathBuf::from("d"), &[]);
 
-    let mut emitter =
-        DeleteEmitter::new(RealDeleteFs, plans, cursor).with_sandbox(sandbox_for(tmp.path()));
+    let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor)
+        .with_sandbox(sandbox_for(tmp.path()));
     emitter.emit_all().expect("drain succeeds");
 
     assert!(!link.exists(), "sandbox unlinkat removed the symlink");
@@ -111,8 +111,8 @@ fn remove_dir_all_at_peels_nested_tree_without_following_symlinks() {
     let mut cursor = DirTraversalCursor::new(PathBuf::from("d"));
     cursor.observe_segment(PathBuf::from("d"), &[]);
 
-    let mut emitter =
-        DeleteEmitter::new(RealDeleteFs, plans, cursor).with_sandbox(sandbox_for(tmp.path()));
+    let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor)
+        .with_sandbox(sandbox_for(tmp.path()));
     emitter.emit_all().expect("drain succeeds");
 
     assert!(!tree.exists(), "recursive peel removed the tree");
@@ -142,7 +142,7 @@ fn sandbox_off_falls_back_to_path_based_methods() {
     let mut cursor = DirTraversalCursor::new(dir.clone());
     cursor.observe_segment(dir.clone(), &[]);
 
-    let mut emitter = DeleteEmitter::new(RealDeleteFs, plans, cursor);
+    let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor);
     assert!(emitter.sandbox().is_none());
     emitter.emit_all().expect("drain succeeds");
 
@@ -176,8 +176,8 @@ fn sandbox_dispatch_handles_device_and_special_leaves() {
     let mut cursor = DirTraversalCursor::new(PathBuf::from("d"));
     cursor.observe_segment(PathBuf::from("d"), &[]);
 
-    let mut emitter =
-        DeleteEmitter::new(RealDeleteFs, plans, cursor).with_sandbox(sandbox_for(tmp.path()));
+    let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor)
+        .with_sandbox(sandbox_for(tmp.path()));
     emitter.emit_all().expect("drain succeeds");
 
     assert!(!dev.exists() && !fifo.exists());
@@ -198,8 +198,8 @@ fn sandbox_with_missing_plan_directory_falls_back_to_path_dispatch() {
     let mut cursor = DirTraversalCursor::new(PathBuf::from("absent"));
     cursor.observe_segment(PathBuf::from("absent"), &[]);
 
-    let mut emitter =
-        DeleteEmitter::new(RealDeleteFs, plans, cursor).with_sandbox(sandbox_for(tmp.path()));
+    let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor)
+        .with_sandbox(sandbox_for(tmp.path()));
     emitter
         .emit_all()
         .expect("drain returns ok under default policy");

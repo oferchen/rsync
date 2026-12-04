@@ -88,6 +88,7 @@ pub struct ServerConfigBuilder {
     do_stats: bool,
     temp_dir: Option<PathBuf>,
     fake_super: bool,
+    super_mode: Option<bool>,
     daemon_incoming_chmod: Option<ChmodModifiers>,
     daemon_outgoing_chmod: Option<ChmodModifiers>,
     chmod: Option<ChmodModifiers>,
@@ -133,6 +134,7 @@ impl ServerConfigBuilder {
             do_stats: false,
             temp_dir: None,
             fake_super: false,
+            super_mode: None,
             daemon_incoming_chmod: None,
             daemon_outgoing_chmod: None,
             chmod: None,
@@ -533,6 +535,15 @@ impl ServerConfigBuilder {
         self
     }
 
+    /// Records `--super` (`Some(true)`) or `--no-super` (`Some(false)`).
+    ///
+    /// upstream: options.c:671-673 - the last of `--super`, `--no-super` and
+    /// `--fake-super` decides `am_root`.
+    pub fn super_mode(&mut self, mode: Option<bool>) -> &mut Self {
+        self.super_mode = mode;
+        self
+    }
+
     /// Sets the parsed `incoming chmod = SPEC` modifiers from the daemon
     /// module definition.
     ///
@@ -688,6 +699,7 @@ impl ServerConfigBuilder {
             do_stats: self.do_stats,
             temp_dir: self.temp_dir.clone(),
             fake_super: self.fake_super,
+            super_mode: self.super_mode,
             daemon_incoming_chmod: self.daemon_incoming_chmod.clone(),
             daemon_outgoing_chmod: self.daemon_outgoing_chmod.clone(),
             chmod: self.chmod.clone(),

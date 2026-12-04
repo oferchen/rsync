@@ -777,6 +777,15 @@ pub struct ServerConfig {
     /// - `loadparm.c` - `fake super` module parameter
     /// - `rsync.c:set_file_attrs()` - fake-super stores ownership in xattrs
     pub fake_super: bool,
+    /// `--super` (`Some(true)`) or `--no-super` (`Some(false)`) as last given;
+    /// `None` keeps the euid default.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `options.c:671-673` - `--super` sets `am_root = 2`, `--no-super`
+    ///   sets `am_root = 0`, and the last of them and `--fake-super` wins
+    /// - `main.c:1877` - `am_root` starts as `our_uid == ROOT_UID`
+    pub super_mode: Option<bool>,
     /// Daemon module `incoming chmod` modifiers applied to received files.
     ///
     /// Parsed from the module's `incoming chmod = SPEC` directive in
@@ -953,6 +962,7 @@ impl Default for ServerConfig {
             do_stats: false,
             temp_dir: None,
             fake_super: false,
+            super_mode: None,
             daemon_incoming_chmod: None,
             daemon_outgoing_chmod: None,
             chmod: None,
@@ -1109,6 +1119,18 @@ impl ServerConfig {
 }
 
 impl ServerConfig {
+    /// Reports upstream's `am_root != 0`: real root, `--super` or
+    /// `--fake-super`, with a later `--no-super` clearing each of them.
+    ///
+    /// upstream: delete.c:155 withholds the `DEL_NO_UID_WRITE` owner-write
+    /// grant whenever this holds.
+    #[must_use]
+    pub fn am_root_nonzero(&self) -> bool {
+        self.fake_super || self.super_mode.unwrap_or_else(metadata::am_root)
+    }
+}
+
+impl ServerConfig {
     /// Promotes plain `--append` to `--append-verify` semantics for legacy
     /// (protocol < 30) peers.
     ///
@@ -1171,6 +1193,21 @@ mod builder_tests;
 mod tests {
     use super::*;
     use std::ffi::OsString;
+
+    /// options.c:671-673 and main.c:1877: `--fake-super` (-1) or `--super`
+    /// (2) make am_root non-zero, `--no-super` makes it 0, and without
+    /// either the euid decides.
+    #[test]
+    fn am_root_nonzero_follows_upstream_tri_state() {
+        let mut config = ServerConfig::default();
+        assert_eq!(config.am_root_nonzero(), metadata::am_root());
+        config.super_mode = Some(true);
+        assert!(config.am_root_nonzero());
+        config.super_mode = Some(false);
+        assert!(!config.am_root_nonzero());
+        config.fake_super = true;
+        assert!(config.am_root_nonzero());
+    }
 
     /// options.c:634-637 - a forwarded `--no-inc-recursive` keeps a recursive
     /// sender from offering incremental recursion (compat.c:171-172).

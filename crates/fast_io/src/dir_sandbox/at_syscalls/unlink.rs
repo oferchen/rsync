@@ -257,6 +257,11 @@ pub fn unlink_via_sandbox_or_fallback(
 ///    the symlink-swap class the carrier closes. Only the opt-out arm still
 ///    reaches [`std::fs::remove_dir_all`], which is what that arm means.
 ///
+/// `am_root` is the caller's upstream `am_root != 0` (root, `--super` or
+/// `--fake-super`, each overridable by a later `--no-super`); it decides
+/// whether an owned directory without owner-write is granted `u+w` before
+/// it is emptied (delete.c:155, `DEL_NO_UID_WRITE`).
+///
 /// `target_path` must point at a directory; a non-directory leaf is
 /// surfaced verbatim from the kernel as `ENOTDIR`. A symlink at the
 /// leaf is refused with `ELOOP` (sandbox path, via `O_NOFOLLOW`; and on the
@@ -287,19 +292,20 @@ pub fn recursive_unlinkat_via_sandbox_or_fallback(
     dest_dir: &Path,
     relative_path: &Path,
     target_path: &Path,
+    am_root: bool,
 ) -> io::Result<()> {
     if let Some(sandbox) = sandbox
         && let Some(leaf) = single_component_leaf(dest_dir, relative_path, target_path)
     {
-        return recursive_unlinkat(sandbox.current_dirfd(), leaf)
+        return recursive_unlinkat(sandbox.current_dirfd(), leaf, am_root)
             .and_then(residue_to_legacy_result);
     }
     if let ParentAnchor::Anchored { dirfd, name } =
         anchor_parent(sandbox, dest_dir, relative_path, target_path)?
     {
-        return recursive_unlinkat(dirfd.as_fd(), name).and_then(residue_to_legacy_result);
+        return recursive_unlinkat(dirfd.as_fd(), name, am_root).and_then(residue_to_legacy_result);
     }
-    remove_dir_all_with_uid_write_fix(target_path)
+    remove_dir_all_with_uid_write_fix(target_path, am_root)
 }
 
 /// Collapses a recursive-descent [`UnlinkResidue`] back to the historical
@@ -328,21 +334,21 @@ fn residue_to_legacy_result(residue: UnlinkResidue) -> io::Result<()> {
 /// but cannot write to, and retries exactly once. Best-effort: a failed
 /// chmod during the walk is swallowed and surfaces later as the retry's
 /// own `EACCES`.
-fn remove_dir_all_with_uid_write_fix(target_path: &Path) -> io::Result<()> {
+fn remove_dir_all_with_uid_write_fix(target_path: &Path, am_root: bool) -> io::Result<()> {
     // BOTH attempts go through the contract. Routing only the first would let
     // the `EACCES` retry re-resolve `target_path` with libc and undo a refusal
     // the walk had just issued - the same "half the fix is inert on the second
     // path" shape as the `--partial-dir` abort path.
     let peel = || {
         crate::ConfinedFallback::confined()
-            .remove_dir_all_at(target_path)
+            .remove_dir_all_at(target_path, am_root)
             .and_then(residue_to_legacy_result)
     };
     match peel() {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-            fix_uid_write_recursive(target_path);
+            fix_uid_write_recursive(target_path, am_root);
             match peel() {
                 Ok(()) => Ok(()),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -358,19 +364,19 @@ fn remove_dir_all_with_uid_write_fix(target_path: &Path) -> io::Result<()> {
 /// [`recursive_unlinkat_inner`]. A symlink is never followed (`is_dir()` on
 /// [`std::fs::symlink_metadata`] is `false` for a symlink regardless of its
 /// target), matching the dirfd path's `O_NOFOLLOW` descent.
-fn fix_uid_write_recursive(path: &Path) {
+fn fix_uid_write_recursive(path: &Path, am_root: bool) {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return;
     };
     if !meta.is_dir() {
         return;
     }
-    let _ = grant_owner_write_path_with(path, &meta);
+    let _ = grant_owner_write_path_with(path, &meta, am_root);
     let Ok(entries) = std::fs::read_dir(path) else {
         return;
     };
     for entry in entries.flatten() {
-        fix_uid_write_recursive(&entry.path());
+        fix_uid_write_recursive(&entry.path(), am_root);
     }
 }
 
@@ -392,6 +398,9 @@ fn fix_uid_write_recursive(path: &Path) {
 /// fallback based on whether the supplied sandbox can resolve the
 /// leaf as a single component.
 ///
+/// `am_root` selects the owner-write grant exactly as for
+/// [`recursive_unlinkat_via_sandbox_or_fallback`].
+///
 /// Returns an [`UnlinkResidue`] describing whether the root was left
 /// non-empty (`ENOTEMPTY` on the final `rmdir`) and whether any genuine
 /// child unlink/rmdir error was logged and stepped over, so the caller can
@@ -405,9 +414,13 @@ fn fix_uid_write_recursive(path: &Path) {
 /// on the descent root is folded into a clean [`UnlinkResidue`], and a
 /// residual `ENOTEMPTY` on the final `rmdir` is reported via
 /// [`UnlinkResidue::not_empty`] rather than as an error.
-pub fn recursive_unlinkat(parent_dirfd: BorrowedFd<'_>, leaf: &OsStr) -> io::Result<UnlinkResidue> {
+pub fn recursive_unlinkat(
+    parent_dirfd: BorrowedFd<'_>,
+    leaf: &OsStr,
+    am_root: bool,
+) -> io::Result<UnlinkResidue> {
     let mut visited: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
-    recursive_unlinkat_inner(parent_dirfd, leaf, &mut visited, false)
+    recursive_unlinkat_inner(parent_dirfd, leaf, am_root, &mut visited, false)
 }
 
 /// Caches the process effective uid (`geteuid(2)` never changes for the
@@ -418,8 +431,10 @@ fn effective_uid() -> u32 {
 }
 
 /// Reports whether `meta` needs the upstream `DEL_NO_UID_WRITE` chmod: it
-/// lacks the owner-write bit, we own it, and we are not root (root can
-/// always write regardless of the mode bit, so upstream never bothers).
+/// lacks the owner-write bit, we own it, and `am_root` is zero. `am_root` is
+/// the caller's upstream tri-state collapsed to "non-zero": real root,
+/// `--super` and `--fake-super` all withhold the grant, and `--no-super`
+/// restores it even for root (options.c:671-673, main.c:1877).
 ///
 /// # Upstream Reference
 ///
@@ -427,14 +442,18 @@ fn effective_uid() -> u32 {
 ///   `!(fp->mode & S_IWUSR) && !am_root && fp->flags & FLAG_OWNED_BY_US`
 /// - `flist.c:1899-1900` - `FLAG_OWNED_BY_US` is set when
 ///   `am_generator && st.st_uid == our_uid`.
-fn needs_uid_write_fix(mode: u32, uid: u32) -> bool {
-    mode & S_IWUSR == 0 && effective_uid() != 0 && uid == effective_uid()
+fn needs_uid_write_fix(mode: u32, uid: u32, am_root: bool) -> bool {
+    mode & S_IWUSR == 0 && !am_root && uid == effective_uid()
 }
 
-fn grant_owner_write_path_with(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {
+fn grant_owner_write_path_with(
+    path: &Path,
+    meta: &std::fs::Metadata,
+    am_root: bool,
+) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-    if !meta.file_type().is_symlink() && needs_uid_write_fix(meta.mode(), meta.uid()) {
+    if !meta.file_type().is_symlink() && needs_uid_write_fix(meta.mode(), meta.uid(), am_root) {
         std::fs::set_permissions(
             path,
             std::fs::Permissions::from_mode(meta.mode() & 0o7777 | S_IWUSR),
@@ -447,8 +466,9 @@ fn grant_owner_write_with(
     parent_dirfd: BorrowedFd<'_>,
     leaf: &OsStr,
     meta: &AtMetadata,
+    am_root: bool,
 ) -> io::Result<()> {
-    if needs_uid_write_fix(meta.mode(), meta.uid()) {
+    if needs_uid_write_fix(meta.mode(), meta.uid(), am_root) {
         fchmodat(parent_dirfd, leaf, meta.mode() | S_IWUSR, false)?;
     }
     Ok(())
@@ -462,6 +482,7 @@ fn grant_owner_write_with(
 fn recursive_unlinkat_inner(
     parent_dirfd: BorrowedFd<'_>,
     leaf: &OsStr,
+    am_root: bool,
     visited: &mut std::collections::HashSet<(u64, u64)>,
     nested: bool,
 ) -> io::Result<UnlinkResidue> {
@@ -507,7 +528,7 @@ fn recursive_unlinkat_inner(
     // no-op under POSIX unlink semantics). `leaf` is always a directory
     // here - the `openat` above used `O_DIRECTORY` and would have failed
     // with `ENOTDIR` otherwise.
-    let _ = grant_owner_write_with(parent_dirfd, leaf, &leaf_meta);
+    let _ = grant_owner_write_with(parent_dirfd, leaf, &leaf_meta, am_root);
 
     // Step 3a: drain the children. Names are collected up-front so the
     // per-entry actions cannot race with the open `DIR*` cursor; this
@@ -536,7 +557,7 @@ fn recursive_unlinkat_inner(
             Err(err) => return Err(err),
         };
         if child_meta.is_dir() {
-            let child = recursive_unlinkat_inner(dirfd, &name, visited, true)?;
+            let child = recursive_unlinkat_inner(dirfd, &name, am_root, visited, true)?;
             had_errors |= child.had_errors;
             failures.extend(child.failures.into_iter().map(|failure| UnlinkFailure {
                 path: Path::new(leaf).join(failure.path),
@@ -743,7 +764,7 @@ mod stale_metadata_tests {
         std::fs::remove_dir(dir.join("x")).expect("rmdir x");
         symlink(&outside, dir.join("x")).expect("symlink");
 
-        let _ = grant_owner_write_with(dirfd.as_fd(), OsStr::new("x"), &stale);
+        let _ = grant_owner_write_with(dirfd.as_fd(), OsStr::new("x"), &stale, false);
 
         let mode = std::fs::metadata(&outside)
             .expect("stat outside")

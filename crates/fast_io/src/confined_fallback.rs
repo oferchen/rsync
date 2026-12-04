@@ -272,13 +272,13 @@ impl ConfinedFallback {
     /// Arm 3's refusal, or the descent's error. On arm 1 the residue reports a
     /// clean removal, because [`std::fs::remove_dir_all`] returns `Err` rather
     /// than surviving entries.
-    pub fn remove_dir_all_at(&self, path: &Path) -> io::Result<UnlinkResidue> {
+    pub fn remove_dir_all_at(&self, path: &Path, am_root: bool) -> io::Result<UnlinkResidue> {
         match self.resolve(path)? {
             Resolved::Unconfined => {
                 std::fs::remove_dir_all(path).map(|()| UnlinkResidue::default())
             }
             Resolved::Confined { parent, leaf } => {
-                crate::recursive_unlinkat(parent.as_fd(), leaf.as_os_str())
+                crate::recursive_unlinkat(parent.as_fd(), leaf.as_os_str(), am_root)
             }
         }
     }
@@ -733,7 +733,7 @@ mod tests {
         let fx = fixture();
         confine_to(&fx.root);
         let error = ConfinedFallback::confined()
-            .remove_dir_all_at(&fx.escape_dir)
+            .remove_dir_all_at(&fx.escape_dir, false)
             .expect_err("an escaping recursive delete must be refused");
         assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
         assert!(
@@ -750,7 +750,7 @@ mod tests {
         std::fs::write(doomed.join("child"), b"x").expect("write child");
         confine_to(&fx.root);
         let residue = ConfinedFallback::confined()
-            .remove_dir_all_at(&doomed)
+            .remove_dir_all_at(&doomed, false)
             .expect("an in-root recursive delete still works");
         assert!(!residue.not_empty && !residue.had_errors);
         assert!(!doomed.exists());
