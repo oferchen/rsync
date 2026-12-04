@@ -4,7 +4,6 @@
 //! requires >= 5.6. The result is cached in process-wide atomics so that
 //! subsequent calls to [`is_io_uring_available`] are a single relaxed load.
 
-use std::ffi::CStr;
 use std::io;
 use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -187,19 +186,13 @@ pub(super) fn parse_kernel_version(release: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-/// Gets the kernel release string using libc uname.
+/// Gets the kernel release string from `uname(2)`.
 fn get_kernel_release() -> Option<String> {
-    // SAFETY: `utsname` is zero-initialised then fully populated by `uname`,
-    // which is sound for the POD struct; the release field is a NUL-terminated
-    // byte array that remains valid for the duration of the `CStr` borrow.
-    unsafe {
-        let mut utsname: libc::utsname = std::mem::zeroed();
-        if libc::uname(&mut utsname) != 0 {
-            return None;
-        }
-        let release = CStr::from_ptr(utsname.release.as_ptr());
-        release.to_str().ok().map(String::from)
-    }
+    rustix::system::uname()
+        .release()
+        .to_str()
+        .ok()
+        .map(String::from)
 }
 
 pub use crate::io_uring_common::IoUringKernelInfo;
