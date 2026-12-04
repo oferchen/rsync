@@ -71,7 +71,11 @@ use std::io;
 pub fn shutdown_stdio_write() -> io::Result<()> {
     #[cfg(unix)]
     {
-        close_write_side(libc::STDOUT_FILENO)
+        use std::os::fd::AsFd;
+
+        close_write_side(io::stdout().as_fd(), |devnull| {
+            Ok(rustix::stdio::dup2_stdout(devnull)?)
+        })
     }
     #[cfg(not(unix))]
     {
@@ -79,66 +83,22 @@ pub fn shutdown_stdio_write() -> io::Result<()> {
     }
 }
 
+/// Half-close `fd`, or, when it is not a socket, hand `/dev/null` to
+/// `redirect` so it can `dup2` the sink over `fd` and close the pipe.
 #[cfg(unix)]
-fn close_write_side(fd: libc::c_int) -> io::Result<()> {
-    // SAFETY: `libc::shutdown` takes a file descriptor and a flag
-    // constant by value. The descriptor is owned by the caller for
-    // the lifetime of the call; no memory is read or written. The
-    // flag `SHUT_WR` is a kernel constant. On success the kernel
-    // marks the write side of the socket shut down and the call
-    // returns 0; on failure it returns -1 and sets `errno`.
-    #[allow(unsafe_code)]
-    let rc = unsafe { libc::shutdown(fd, libc::SHUT_WR) };
-    if rc == 0 {
-        return Ok(());
-    }
-    let err = io::Error::last_os_error();
-    // Non-socket descriptors return ENOTSOCK; pipes are the common
-    // case under the `--rsh=<wrapper>` interop transport. Fall back
-    // to `dup2(/dev/null, fd)` so the peer reading our pipe sees EOF
-    // without depending on process exit. Other errors (EBADF, etc.)
-    // surface to the caller.
-    if err.raw_os_error() != Some(libc::ENOTSOCK) {
-        return Err(err);
-    }
-    redirect_fd_to_devnull(fd)
-}
-
-#[cfg(unix)]
-fn redirect_fd_to_devnull(fd: libc::c_int) -> io::Result<()> {
-    // SAFETY: `libc::open` reads the NUL-terminated literal at the
-    // pointer and returns a fresh file descriptor (or -1 on error).
-    // The C string lives in the binary's read-only segment for the
-    // lifetime of the process. The flag `O_WRONLY` is a kernel
-    // constant; no memory is read or written.
-    #[allow(unsafe_code)]
-    let devnull = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY) };
-    if devnull < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `libc::dup2` atomically reassigns `fd` to refer to the
-    // same open file description as `devnull`. If `fd` was already
-    // open the kernel closes it first, which is exactly what we want:
-    // sending EOF to the peer reading the pipe. On success the call
-    // returns `fd`; on failure -1 with errno set.
-    #[allow(unsafe_code)]
-    let dup_rc = unsafe { libc::dup2(devnull, fd) };
-    let dup_err = if dup_rc < 0 {
-        Some(io::Error::last_os_error())
-    } else {
-        None
-    };
-    // SAFETY: `devnull` was returned by `libc::open` above and is not
-    // shared with any RAII wrapper. Closing it releases the extra
-    // descriptor; `fd` still references the same `/dev/null` open
-    // file description.
-    #[allow(unsafe_code)]
-    unsafe {
-        libc::close(devnull);
-    }
-    match dup_err {
-        Some(e) => Err(e),
-        None => Ok(()),
+fn close_write_side(
+    fd: std::os::fd::BorrowedFd<'_>,
+    redirect: impl FnOnce(&std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    match rustix::net::shutdown(fd, rustix::net::Shutdown::Write) {
+        Ok(()) => Ok(()),
+        // Pipes are the common non-socket case under the `--rsh=<wrapper>`
+        // interop transport; other errors (EBADF, ...) surface to the caller.
+        Err(rustix::io::Errno::NOTSOCK) => {
+            let devnull = std::fs::OpenOptions::new().write(true).open("/dev/null")?;
+            redirect(&devnull)
+        }
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -146,7 +106,7 @@ fn redirect_fd_to_devnull(fd: libc::c_int) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+    use std::os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
     use std::os::unix::net::UnixStream;
 
     /// Replace `STDOUT_FILENO` with `replacement_fd` for the duration of
@@ -260,21 +220,32 @@ mod tests {
     }
 
     #[test]
-    fn close_write_side_pipe_returns_ok() {
+    fn close_write_side_pipe_redirects_to_devnull() {
         // Direct exercise of the `dup2(/dev/null, fd)` fallback on a
         // pipe FD without redirecting STDOUT_FILENO, so this test runs
-        // safely under parallel threads.
-        let (mut read_end, write_end) = io::pipe().expect("pipe");
+        // safely under parallel threads. `write_end` stays open across the
+        // read: the peer sees EOF only because the redirect replaced the
+        // pipe's last writer with /dev/null, and the non-blocking read
+        // turns a missing redirect into `WouldBlock` instead of a hang.
+        let (read_end, write_end) = io::pipe().expect("pipe");
+        let read_end = OwnedFd::from(read_end);
+        let flags = rustix::fs::fcntl_getfl(&read_end).expect("F_GETFL");
+        rustix::fs::fcntl_setfl(&read_end, flags | rustix::fs::OFlags::NONBLOCK).expect("F_SETFL");
+        let mut write_end = OwnedFd::from(write_end);
+        let probe = write_end.try_clone().expect("dup write end");
 
-        close_write_side(write_end.as_raw_fd()).expect("close_write_side ok on pipe fd");
+        close_write_side(probe.as_fd(), |devnull| {
+            Ok(rustix::io::dup2(devnull, &mut write_end)?)
+        })
+        .expect("close_write_side ok on pipe fd");
+        drop(probe);
 
-        // write_end now points at /dev/null; the original pipe write
-        // side has been closed by dup2. Drop write_end and confirm the
-        // pipe read end sees EOF.
-        drop(write_end);
         let mut buf = [0u8; 4];
-        let n = read_end.read(&mut buf).expect("read pipe");
+        let n = std::fs::File::from(read_end)
+            .read(&mut buf)
+            .expect("pipe must report EOF, not WouldBlock");
         assert_eq!(n, 0, "pipe read should return EOF after close_write_side");
+        drop(write_end);
     }
 
     #[test]
