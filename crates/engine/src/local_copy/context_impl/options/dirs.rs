@@ -386,6 +386,47 @@ impl<'a> CopyContext<'a> {
         false
     }
 
+    /// Returns whether an ancestor of `destination` not yet prepared this run is
+    /// missing, or is a non-directory that
+    /// [`prepare_parent_directory`](Self::prepare_parent_directory) will replace.
+    ///
+    /// The entry then counts as missing without a stat. upstream: each parent
+    /// is its own earlier flist entry, so a real run has already replaced it
+    /// before `recv_generator()` stats the leaf, and a dry run marks it
+    /// `dry_missing_dir` and skips the stat (generator.c:1716-1726, :1884).
+    /// Only levels at or below the destination root count: the prefix above it
+    /// is the operator's own path, entered once by `change_dir()` and never a
+    /// file-list entry (main.c `get_local_name()`).
+    pub(in crate::local_copy) fn entry_parent_pending(&self, destination: &Path) -> bool {
+        let Some(parent) = destination.parent() else {
+            return false;
+        };
+        if parent.as_os_str().is_empty()
+            || !parent.starts_with(self.destination_root())
+            || self.verified_parents.contains_key(parent)
+        {
+            return false;
+        }
+        self.destination_ancestors(parent)
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(std::iter::once(parent))
+            .filter(|component| !self.verified_parents.contains_key(*component))
+            .any(
+                |component| match fast_io::destination_at::symlink_metadata(component) {
+                    Ok(existing) if existing.file_type().is_dir() => false,
+                    Ok(existing)
+                        if existing.file_type().is_symlink()
+                            && self.follows_existing_parent_symlink(component, &existing) =>
+                    {
+                        !fast_io::destination_at::metadata(component).is_ok_and(|t| t.is_dir())
+                    }
+                    Ok(_) => true,
+                    Err(error) => error.kind() == io::ErrorKind::NotFound,
+                },
+            )
+    }
+
     /// Records a directory entered before the transfer as a verified parent.
     ///
     /// upstream: main.c:865-868 - the receiver writes a single-file

@@ -82,15 +82,24 @@ pub(crate) fn copy_file(
     // link_stat per destination instead of two. upstream: generator.c:recv_generator().
     let mut existing_metadata = match context.take_cached_destination_metadata(destination) {
         Some(cached) => Some(cached),
-        None => match fast_io::destination_at::symlink_metadata(destination) {
+        None if context.entry_parent_pending(destination) => None,
+        None => match fast_io::destination_at::symlink_metadata_secure(destination) {
             Ok(existing) => Some(existing),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
-                return Err(LocalCopyError::io(
-                    "inspect existing destination",
-                    destination.to_path_buf(),
-                    error,
-                ));
+                // upstream: generator.c:2261-2265 - a stat that fails for any
+                // reason but ENOENT (a parent the secure walk refuses) is
+                // reported FERROR_XFER and the file skipped.
+                let shown = fast_io::refusal_errno::reported_refusal(&error);
+                crate::local_copy::executor::report_generator_failure(
+                    context,
+                    &format!(
+                        "recv_generator: failed to stat {}",
+                        crate::local_copy::executor::full_fname(destination)
+                    ),
+                    shown.as_ref().unwrap_or(&error),
+                );
+                return Ok(true);
             }
         },
     };

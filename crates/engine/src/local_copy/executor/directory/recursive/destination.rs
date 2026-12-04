@@ -67,7 +67,12 @@ pub(super) fn check_destination_state(
     destination: &Path,
     relative: Option<&Path>,
 ) -> Result<DestinationState, LocalCopyError> {
-    let existing = match fast_io::destination_at::symlink_metadata(destination) {
+    let existing = match fast_io::destination_at::symlink_metadata_secure(destination) {
+        _ if context.entry_parent_pending(destination) => {
+            return Ok(
+                gated(context, DestinationEntry::Missing).unwrap_or(DestinationState::Missing)
+            );
+        }
         Ok(existing) => existing,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(
@@ -85,13 +90,14 @@ pub(super) fn check_destination_state(
     let file_type = existing.file_type();
     // upstream: generator.c:1782 gen_entry_stat() - `keep_dirlinks && is_dir`
     // follows a destination symlink, so one resolving to a directory is a
-    // directory for the gate and is merged into.
+    // directory for the gate and is merged into. A follow that fails keeps the
+    // lstat (flist.c:520-524 link_stat()), so a dangling dirlink is replaced.
     let directory = if file_type.is_dir() {
         Some(existing.clone())
     } else if file_type.is_symlink() && context.keep_dirlinks_enabled() {
-        let target = fast_io::destination_at::metadata(destination)
-            .map_err(|error| LocalCopyError::io("inspect symlink target", destination, error))?;
-        target.is_dir().then_some(target)
+        fast_io::destination_at::metadata_secure(destination)
+            .ok()
+            .filter(|target| target.is_dir())
     } else {
         None
     };

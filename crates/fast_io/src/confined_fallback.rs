@@ -116,6 +116,17 @@ enum Resolved {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfinedFallback {
     kind: PathKind,
+    tier: Tier,
+}
+
+/// Which of upstream's two resolvers a call site's parent goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tier {
+    /// `operator_path_resolve` set: the ownership walk.
+    Operator,
+    /// `operator_path_resolve` clear on a receiver: the transfer-relative name
+    /// is resolved beneath the entered destination by the secure walk.
+    TransferRelative,
 }
 
 impl ConfinedFallback {
@@ -126,6 +137,28 @@ impl ConfinedFallback {
     pub const fn confined() -> Self {
         Self {
             kind: PathKind::Confined,
+            tier: Tier::Operator,
+        }
+    }
+
+    /// A transfer-relative destination entry, resolved the way upstream's
+    /// receiver resolves one when `operator_path_resolve` is clear: its parent
+    /// is walked beneath the pinned destination, following a relative symlink
+    /// that stays inside and refusing an absolute target or a `..` above the
+    /// destination with `ELOOP`, whoever owns the link. A path not beneath a
+    /// pinned destination resolves as [`Self::confined`] does.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/syscall.c:117-131` `secure_relpath_active()` - on for a
+    ///   receiver.
+    /// - `rsync-3.5.2/syscall.c:866-905` `do_unlink_at()` - with the operator
+    ///   arm off, the parent comes from `secure_relative_dirfd()`.
+    #[must_use]
+    pub const fn transfer_relative() -> Self {
+        Self {
+            kind: PathKind::Confined,
+            tier: Tier::TransferRelative,
         }
     }
 
@@ -137,6 +170,7 @@ impl ConfinedFallback {
     pub const fn ancillary() -> Self {
         Self {
             kind: PathKind::Ancillary,
+            tier: Tier::Operator,
         }
     }
 
@@ -484,6 +518,11 @@ impl ConfinedFallback {
     fn resolve(&self, path: &Path) -> io::Result<Resolved> {
         if crate::confinement::session_optout_allowed() {
             return Ok(Resolved::Unconfined);
+        }
+        if self.tier == Tier::TransferRelative
+            && let Some((parent, leaf)) = crate::destination_at::secure_parent(path)?
+        {
+            return Ok(Resolved::Confined { parent, leaf });
         }
         let (parent, leaf) = owner_trusted_parent_kind(path, self.kind)?;
         Ok(Resolved::Confined { parent, leaf })

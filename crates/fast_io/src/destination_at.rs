@@ -99,26 +99,33 @@ fn openat_name(
 /// its place is followed only while its target is relative and stays beneath
 /// the pin, whoever owns it. An absolute or empty target, a `..` above the pin
 /// and an exhausted hop budget are refused with `ELOOP`. `None` means nothing
-/// is pinned or `path` is not beneath the pin, and the caller resolves `path`
-/// as it always has.
+/// is pinned, `path` is not beneath the pin, `path` is the pin itself (upstream
+/// names the root `.`, which has no parent to walk) or the opt-out is set, and
+/// the caller resolves `path` as it always has.
 ///
 /// # Errors
 ///
-/// The walk's refusal or the underlying `openat`/`readlinkat` error;
-/// `EISDIR` when `path` is the pinned destination itself.
+/// The walk's refusal or the underlying `openat`/`readlinkat` error.
 ///
 /// # Upstream Reference
 ///
 /// - `rsync-3.5.2/syscall.c:3103-3177` `ds_descend()` - the per-component rule.
 /// - `rsync-3.5.2/syscall.c:3196-3311` `secure_walk_at()`.
 #[cfg(unix)]
-fn secure_parent(path: &Path) -> io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
+pub(crate) fn secure_parent(
+    path: &Path,
+) -> io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
     use std::os::fd::AsFd;
+    // upstream: syscall.c:126-127 secure_relpath_active() - the opt-out turns
+    // the secure resolver off and the name resolves as a plain path.
+    if crate::confinement::session_optout_allowed() {
+        return Ok(None);
+    }
     let Some((pin, relative)) = crate::confinement::pinned_destination_relative(path) else {
         return Ok(None);
     };
     let Some(leaf) = relative.file_name() else {
-        return Err(io::Error::from_raw_os_error(libc::EISDIR));
+        return Ok(None);
     };
     let parent = relative.parent().unwrap_or_else(|| Path::new(""));
     let dir = crate::dir_sandbox::walk_beneath(pin.as_fd(), parent)?;
@@ -144,6 +151,27 @@ pub fn symlink_metadata_secure(path: &Path) -> io::Result<EntryMetadata> {
         return crate::dir_sandbox::fstatat_nofollow(dir.as_fd(), &leaf).map(EntryMetadata::At);
     }
     symlink_metadata(path)
+}
+
+/// `stat` for a destination entry whose directory components a peer can
+/// influence: the parent through the secure walk beneath the pinned
+/// destination (see `secure_parent`), the leaf followed. Unpinned, it is
+/// [`metadata`].
+///
+/// upstream: `rsync-3.5.2/flist.c:514-526` `link_stat()` follows a `-K`
+/// dirlink with `x_stat()`, which goes through `do_stat_at()`
+/// (`syscall.c:2466`): the parent by the secure walk, the leaf followed.
+///
+/// # Errors
+///
+/// The walk's refusal (`ELOOP`) or the underlying `fstatat`/`stat` error.
+pub fn metadata_secure(path: &Path) -> io::Result<EntryMetadata> {
+    #[cfg(unix)]
+    if let Some((dir, leaf)) = secure_parent(path)? {
+        use std::os::fd::AsFd;
+        return crate::dir_sandbox::fstatat_follow(dir.as_fd(), &leaf).map(EntryMetadata::At);
+    }
+    metadata(path)
 }
 
 /// `unlink(2)` of a destination entry whose directory components a peer can
