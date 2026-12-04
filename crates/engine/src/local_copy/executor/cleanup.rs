@@ -372,29 +372,22 @@ where
     let DeleteSideEffects {
         kept,
         mut rows,
-        nested,
-    } = apply_delete_side_effects(context, destination, relative, &plan)?;
+        listings,
+    } = apply_delete_side_effects(context, destination, relative, plan)?;
     if context.mode().is_dry_run() {
-        commit_deletion_rows(context, rows, &[]);
+        commit_deletion_rows(context, &listings, rows, &[]);
         return Ok(());
     }
     // A directory a failed listing keeps is emptied entry by entry below;
     // the emitter's wholesale removal would stop at the unlistable child.
-    let mut plan = plan;
-    plan.extras.retain(|entry| {
-        !kept.contains(&transfer_name(
+    let plans_map = Arc::new(DeletePlanMap::new());
+    listings.publish(&plans_map, |entry| {
+        kept.contains(&transfer_name(
             destination,
             relative,
             Path::new(&entry.name),
         ))
     });
-    let plans_map = Arc::new(DeletePlanMap::new());
-    plans_map.insert(plan);
-    // The emitter drains a published plan for a doomed directory instead of
-    // re-listing it through `remove_dir_all`.
-    for directory in nested {
-        plans_map.insert(directory);
-    }
     let ctx = DeleteContext::with_cursor_root(
         plans_map,
         destination.to_path_buf(),
@@ -407,7 +400,8 @@ where
     // multi-segment delete flow.
     ctx.observe_directory(destination.to_path_buf(), &[]);
 
-    let mut failures = remove_pinned_victims(&fs, destination, relative, &kept, &mut rows);
+    let mut failures =
+        remove_pinned_victims(&fs, destination, relative, &kept, &listings, &mut rows);
     let outcome = ctx.emit_one(fs).map_err(|error| {
         LocalCopyError::io("emit delete plan", destination.to_path_buf(), error)
     })?;
@@ -424,7 +418,7 @@ where
         .iter()
         .map(|failure| transfer_name(destination, relative, &failure.path))
         .collect();
-    commit_deletion_rows(context, rows, &failed);
+    commit_deletion_rows(context, &listings, rows, &failed);
     for (failure, name) in failures.iter().zip(&failed) {
         report_delete_failure(failure.is_dir, name, &failure.error);
     }
@@ -448,6 +442,7 @@ fn remove_pinned_victims<F: DeleteFs>(
     destination: &Path,
     relative: Option<&Path>,
     kept: &[PathBuf],
+    listings: &Listings,
     rows: &mut [DeletionRow],
 ) -> Vec<DeleteFailure> {
     let mut failures = Vec::new();
@@ -455,27 +450,25 @@ fn remove_pinned_victims<F: DeleteFs>(
         return failures;
     }
     for row in rows.iter_mut() {
-        let DeletionRow::Deleted { name, file_type } = row else {
+        let DeletionRow::Deleted { entry, kind } = *row else {
             continue;
         };
+        let name = listings.name(entry);
         if !kept.iter().any(|dir| name.starts_with(dir)) {
             continue;
         }
-        let path = destination_path(destination, relative, name);
-        let is_dir = file_type.is_dir();
-        let result = if is_dir {
-            fs.rmdir(&path)
-        } else if file_type.is_symlink() {
-            fs.unlink_symlink(&path)
-        } else if file_type.is_file() {
-            fs.unlink_file(&path)
-        } else {
-            fs.unlink_device(&path)
+        let path = destination_path(destination, relative, &name);
+        let is_dir = kind == DeleteEntryKind::Dir;
+        let result = match kind {
+            DeleteEntryKind::Dir => fs.rmdir(&path),
+            DeleteEntryKind::Symlink => fs.unlink_symlink(&path),
+            DeleteEntryKind::File => fs.unlink_file(&path),
+            DeleteEntryKind::Device | DeleteEntryKind::Special => fs.unlink_device(&path),
         };
         match result {
             Ok(()) => {}
             Err(error) if is_dir && error.kind() == io::ErrorKind::DirectoryNotEmpty => {
-                *row = DeletionRow::NotEmpty(std::mem::take(name));
+                *row = DeletionRow::NotEmpty(entry);
             }
             Err(error) => failures.push(DeleteFailure {
                 path,
@@ -1138,7 +1131,9 @@ fn delete_leaf(
         }
     }
 
-    context.summary_mut().record_deletion(file_type);
+    context
+        .summary_mut()
+        .record_deletion(classify_kind(file_type));
     context.record(
         LocalCopyRecord::new(
             entry_relative.to_path_buf(),
@@ -1384,25 +1379,31 @@ fn classify_kind(file_type: fs::FileType) -> DeleteEntryKind {
 /// upstream's `delete_in_dir` walk (one count per leaf, mirroring
 /// `target/interop/upstream-src/rsync-3.5.2/generator.c:320-395`).
 ///
-/// Outside a dry run, every directory the walk lists also comes back as a
-/// nested plan, so the emitter removes it without listing it again. Kept
-/// directories contribute no plans.
+/// Every directory the walk lists is kept once, as a shared [`Listing`]; the
+/// rows name entries by position in it and the emitter drains the same plan,
+/// so no name is copied (upstream: delete.c:91-183 delete_dir_contents keeps
+/// one dirlist per directory and deletes from it).
 fn apply_delete_side_effects(
     context: &mut CopyContext,
     destination: &Path,
     relative: Option<&Path>,
-    plan: &DeletePlan,
+    plan: DeletePlan,
 ) -> Result<DeleteSideEffects, LocalCopyError> {
-    let plan_nested = !context.mode().is_dry_run();
     let mut kept = Vec::new();
     let mut rows = Vec::new();
-    let mut nested = Vec::new();
-    for entry in &plan.extras {
+    let mut listings = Listings::default();
+    let top = listings.push(plan, relative.map(Path::to_path_buf).unwrap_or_default());
+    let chunk = listings.plan(top);
+    for (index, entry) in chunk.extras.iter().enumerate() {
+        let at = EntryRef {
+            listing: top,
+            entry: index,
+        };
         let name_path = PathBuf::from(entry.name.as_os_str());
         let path = destination.join(&name_path);
         let entry_relative = match relative {
             Some(base) => base.join(&name_path),
-            None => name_path.clone(),
+            None => name_path,
         };
         let is_dir = matches!(entry.kind, DeleteEntryKind::Dir);
 
@@ -1423,16 +1424,16 @@ fn apply_delete_side_effects(
             // per-entry Path::join allocations inside the recursion.
             let mut subtree_path = path.clone();
             let mut subtree_relative = entry_relative.clone();
-            let nested_mark = nested.len();
+            let mark = listings.len();
             if !collect_directory_subtree(
                 context,
                 &mut subtree_path,
                 &mut subtree_relative,
                 &mut rows,
-                plan_nested.then_some(&mut nested),
+                &mut listings,
             )? {
-                nested.truncate(nested_mark);
-                rows.push(DeletionRow::NotEmpty(entry_relative.clone()));
+                listings.withhold_from(mark);
+                rows.push(DeletionRow::NotEmpty(at));
                 kept.push(entry_relative);
                 continue;
             }
@@ -1457,9 +1458,16 @@ fn apply_delete_side_effects(
                 "generator",
             )?;
         }
-        rows.push(DeletionRow::deleted(entry_relative, file_type));
+        rows.push(DeletionRow::Deleted {
+            entry: at,
+            kind: classify_kind(file_type),
+        });
     }
-    Ok(DeleteSideEffects { kept, rows, nested })
+    Ok(DeleteSideEffects {
+        kept,
+        rows,
+        listings,
+    })
 }
 
 /// What [`apply_delete_side_effects`] hands to the emitter dispatch.
@@ -1468,26 +1476,95 @@ struct DeleteSideEffects {
     kept: Vec<PathBuf>,
     /// Held-back output rows in upstream walk order.
     rows: Vec<DeletionRow>,
-    /// One plan per listed doomed directory, keyed by its absolute path.
-    nested: Vec<DeletePlan>,
+    /// The chunk's own plan first, then one per listed doomed directory.
+    listings: Listings,
+}
+
+/// One directory's entries, shared between the rows that name them and the
+/// emitter that removes them.
+struct Listing {
+    plan: Arc<DeletePlan>,
+    /// Transfer-relative name of `plan.directory`.
+    relative: PathBuf,
+    /// Whether the emitter removes from this listing. A listing under a
+    /// directory a failed listing keeps is read only for its rows.
+    publish: bool,
+}
+
+/// The listings of one chunk, in the order the walk made them.
+#[derive(Default)]
+struct Listings(Vec<Listing>);
+
+impl Listings {
+    fn push(&mut self, plan: DeletePlan, relative: PathBuf) -> usize {
+        self.0.push(Listing {
+            plan: Arc::new(plan),
+            relative,
+            publish: true,
+        });
+        self.0.len() - 1
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn plan(&self, listing: usize) -> Arc<DeletePlan> {
+        Arc::clone(&self.0[listing].plan)
+    }
+
+    /// Keeps every listing from `mark` on away from the emitter.
+    fn withhold_from(&mut self, mark: usize) {
+        for listing in &mut self.0[mark..] {
+            listing.publish = false;
+        }
+    }
+
+    /// Transfer-relative name of `entry`, built when its row is printed.
+    fn name(&self, entry: EntryRef) -> PathBuf {
+        let listing = &self.0[entry.listing];
+        listing
+            .relative
+            .join(&listing.plan.extras[entry.entry].name)
+    }
+
+    /// Hands each publishable listing to the emitter by reference. The
+    /// chunk's own plan leaves out the entries `kept` names; only that
+    /// failure path copies names.
+    fn publish(&self, map: &DeletePlanMap, kept: impl Fn(&DeleteEntry) -> bool) {
+        for (index, listing) in self.0.iter().enumerate() {
+            if !listing.publish {
+                continue;
+            }
+            let plan = &listing.plan;
+            if index == 0 && plan.extras.iter().any(&kept) {
+                let extras = plan.extras.iter().filter(|e| !kept(e)).cloned().collect();
+                map.insert(DeletePlan::from_extras(plan.directory.clone(), extras));
+            } else {
+                map.insert(Arc::clone(plan));
+            }
+        }
+    }
+}
+
+/// Position of one entry: its listing, then its index in that plan.
+#[derive(Clone, Copy)]
+struct EntryRef {
+    listing: usize,
+    entry: usize,
 }
 
 /// One line of the delete pass, held back until the removals it describes
 /// are done so rows and notices keep upstream's depth-first walk order.
+#[derive(Clone, Copy)]
 enum DeletionRow {
-    /// `deleting <name>`, printed only if the removal of `path` succeeded.
+    /// `deleting <name>`, printed only if the removal of the entry succeeded.
     Deleted {
-        name: PathBuf,
-        file_type: fs::FileType,
+        entry: EntryRef,
+        kind: DeleteEntryKind,
     },
     /// `cannot delete non-empty directory: <name>` (upstream: delete.c:178-180).
-    NotEmpty(PathBuf),
-}
-
-impl DeletionRow {
-    fn deleted(name: PathBuf, file_type: fs::FileType) -> Self {
-        Self::Deleted { name, file_type }
-    }
+    NotEmpty(EntryRef),
 }
 
 /// Records each held-back deletion whose removal did not fail, in walk order.
@@ -1495,19 +1572,25 @@ impl DeletionRow {
 /// upstream: delete.c:delete_item() logs `deleting <name>` and bumps the
 /// deletion stats only after do_unlink()/do_rmdir() succeeds; a failed removal
 /// prints its error instead.
-fn commit_deletion_rows(context: &mut CopyContext, rows: Vec<DeletionRow>, failed: &[PathBuf]) {
+fn commit_deletion_rows(
+    context: &mut CopyContext,
+    listings: &Listings,
+    rows: Vec<DeletionRow>,
+    failed: &[PathBuf],
+) {
     for row in rows {
-        let (relative, file_type) = match row {
-            DeletionRow::NotEmpty(relative) => {
-                report_non_empty_dir(&relative);
+        let (entry, kind) = match row {
+            DeletionRow::NotEmpty(entry) => {
+                report_non_empty_dir(&listings.name(entry));
                 continue;
             }
-            DeletionRow::Deleted { name, file_type } => (name, file_type),
+            DeletionRow::Deleted { entry, kind } => (entry, kind),
         };
+        let relative = listings.name(entry);
         if failed.contains(&relative) {
             continue;
         }
-        context.summary_mut().record_deletion(file_type);
+        context.summary_mut().record_deletion(kind);
         context.record(
             LocalCopyRecord::new(
                 relative,
@@ -1517,7 +1600,7 @@ fn commit_deletion_rows(context: &mut CopyContext, rows: Vec<DeletionRow>, faile
                 Duration::default(),
                 None,
             )
-            .with_directory(file_type.is_dir()),
+            .with_directory(kind == DeleteEntryKind::Dir),
         );
         context.register_progress();
     }
@@ -1540,33 +1623,36 @@ pub(crate) fn record_directory_subtree(
     relative_buf: &mut PathBuf,
 ) -> Result<bool, LocalCopyError> {
     let mut rows = Vec::new();
-    let listed = collect_directory_subtree(context, path_buf, relative_buf, &mut rows, None)?;
-    commit_deletion_rows(context, rows, &[]);
+    let mut listings = Listings::default();
+    let listed =
+        collect_directory_subtree(context, path_buf, relative_buf, &mut rows, &mut listings)?;
+    commit_deletion_rows(context, &listings, rows, &[]);
     Ok(listed)
 }
 
 /// Walks `dir_path`'s contents in upstream `delete_in_dir` order, appending a
 /// held-back row per entry to `rows`; see [`record_directory_subtree`].
 ///
-/// With `nested` set, each listed directory also becomes a [`DeletePlan`] in
-/// the same order, so the emitter removes the subtree from this one listing
-/// instead of listing it again (upstream: delete.c:91-183 delete_dir_contents
-/// lists a directory once and deletes from that list).
+/// Each listed directory becomes one [`Listing`] the rows point into, so the
+/// emitter removes the subtree from this one listing instead of listing it
+/// again (upstream: delete.c:91-183 delete_dir_contents lists a directory once
+/// and deletes from that list).
 fn collect_directory_subtree(
     context: &mut CopyContext,
     path_buf: &mut PathBuf,
     relative_buf: &mut PathBuf,
     rows: &mut Vec<DeletionRow>,
-    mut nested: Option<&mut Vec<DeletePlan>>,
+    listings: &mut Listings,
 ) -> Result<bool, LocalCopyError> {
     let read_dir = match fs::read_dir(path_buf.as_path()) {
         Ok(iter) => iter,
         Err(error) => return Ok(!report_unlistable_dir(context, path_buf, &error)),
     };
-    // Collect the children with their type, then order them the way upstream
-    // `delete_in_dir` walks a directory (reverse of `get_dirlist`'s sorted
-    // order), so the emitted `*deleting` lines match upstream byte-for-byte.
-    let mut children: Vec<(OsString, fs::FileType)> = Vec::new();
+    // Read the children straight into the plan's entries, then order them the
+    // way upstream `delete_in_dir` walks a directory (reverse of
+    // `get_dirlist`'s sorted order), so the emitted `*deleting` lines match
+    // upstream byte-for-byte.
+    let mut extras: Vec<DeleteEntry> = Vec::new();
     for entry in read_dir {
         context.enforce_timeout()?;
         let entry = entry.map_err(|error| {
@@ -1579,43 +1665,43 @@ fn collect_directory_subtree(
                 error,
             )
         })?;
-        children.push((entry.file_name(), file_type));
+        extras.push(DeleteEntry::new(
+            entry.file_name(),
+            classify_kind(file_type),
+        ));
     }
-    children.sort_unstable_by(|a, b| {
-        cmp_child_delete_order((&a.0, a.1.is_dir()), (&b.0, b.1.is_dir()))
+    let is_dir = |entry: &DeleteEntry| entry.kind == DeleteEntryKind::Dir;
+    extras.sort_unstable_by(|a, b| {
+        cmp_child_delete_order((&a.name, is_dir(a)), (&b.name, is_dir(b)))
     });
-    children.reverse();
+    extras.reverse();
+    let listing = listings.push(
+        DeletePlan::from_extras(path_buf.clone(), extras),
+        relative_buf.clone(),
+    );
+    let plan = listings.plan(listing);
 
     let mut listed = true;
-    for (name, file_type) in &children {
-        let file_type = *file_type;
-        path_buf.push(name);
-        relative_buf.push(name);
-        let is_dir = file_type.is_dir();
-        if is_dir
-            && !collect_directory_subtree(
-                context,
-                path_buf,
-                relative_buf,
-                rows,
-                nested.as_deref_mut(),
-            )?
+    for (index, entry) in plan.extras.iter().enumerate() {
+        let at = EntryRef {
+            listing,
+            entry: index,
+        };
+        path_buf.push(&entry.name);
+        relative_buf.push(&entry.name);
+        if is_dir(entry)
+            && !collect_directory_subtree(context, path_buf, relative_buf, rows, listings)?
         {
-            rows.push(DeletionRow::NotEmpty(relative_buf.clone()));
+            rows.push(DeletionRow::NotEmpty(at));
             listed = false;
         } else {
-            rows.push(DeletionRow::deleted(relative_buf.clone(), file_type));
+            rows.push(DeletionRow::Deleted {
+                entry: at,
+                kind: entry.kind,
+            });
         }
         relative_buf.pop();
         path_buf.pop();
-    }
-    if let Some(plans) = nested {
-        // The names move into the plan: the listing is not kept twice.
-        let extras = children
-            .into_iter()
-            .map(|(name, file_type)| DeleteEntry::new(name, classify_kind(file_type)))
-            .collect();
-        plans.push(DeletePlan::from_extras(path_buf.clone(), extras));
     }
     Ok(listed)
 }
@@ -1960,11 +2046,31 @@ mod mount_boundary_tests {
 mod pinned_victim_tests {
     use super::*;
 
-    fn row(root: &Path, name: &str) -> DeletionRow {
-        let file_type = fs::symlink_metadata(root.join(name))
-            .expect("stat")
-            .file_type();
-        DeletionRow::deleted(PathBuf::from(name), file_type)
+    /// One listing per name, keyed on its parent, so each row resolves back
+    /// to the name it was built from.
+    fn rows(root: &Path, names: &[&str]) -> (Listings, Vec<DeletionRow>) {
+        let mut listings = Listings::default();
+        let rows = names
+            .iter()
+            .map(|name| {
+                let name = Path::new(name);
+                let parent = name.parent().unwrap_or(Path::new(""));
+                let leaf = name.file_name().expect("leaf").to_os_string();
+                let file_type = fs::symlink_metadata(root.join(name))
+                    .expect("stat")
+                    .file_type();
+                let extras = vec![DeleteEntry::new(leaf, classify_kind(file_type))];
+                let listing = listings.push(
+                    DeletePlan::from_extras(root.join(parent), extras),
+                    parent.to_path_buf(),
+                );
+                DeletionRow::Deleted {
+                    entry: EntryRef { listing, entry: 0 },
+                    kind: classify_kind(file_type),
+                }
+            })
+            .collect();
+        (listings, rows)
     }
 
     #[test]
@@ -1989,14 +2095,19 @@ mod pinned_victim_tests {
         fs::write(root.join("x/locked/f"), "d").expect("write");
         fs::write(root.join("x/sib"), "y").expect("write");
         fs::create_dir(root.join("x/empty")).expect("mkdir");
-        let mut rows = vec![
-            DeletionRow::NotEmpty(PathBuf::from("x/locked")),
-            row(root, "x/sib"),
-            row(root, "x/empty"),
-        ];
+        let (listings, mut rows) = rows(root, &["x/locked", "x/sib", "x/empty"]);
+        if let DeletionRow::Deleted { entry, .. } = rows[0] {
+            rows[0] = DeletionRow::NotEmpty(entry);
+        }
 
-        let failures =
-            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
+        let failures = remove_pinned_victims(
+            &RealDeleteFs,
+            root,
+            None,
+            &[PathBuf::from("x")],
+            &listings,
+            &mut rows,
+        );
 
         assert!(failures.is_empty(), "{failures:?}");
         assert!(!root.join("x/sib").exists());
@@ -2011,10 +2122,16 @@ mod pinned_victim_tests {
         let root = tmp.path();
         fs::create_dir(root.join("x")).expect("mkdir");
         fs::write(root.join("other"), "o").expect("write");
-        let mut rows = vec![row(root, "other")];
+        let (listings, mut rows) = rows(root, &["other"]);
 
-        let failures =
-            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
+        let failures = remove_pinned_victims(
+            &RealDeleteFs,
+            root,
+            None,
+            &[PathBuf::from("x")],
+            &listings,
+            &mut rows,
+        );
 
         assert!(failures.is_empty());
         assert!(root.join("other").exists());
@@ -2028,13 +2145,21 @@ mod pinned_victim_tests {
         let root = tmp.path();
         fs::create_dir_all(root.join("x/sub")).expect("mkdir");
         fs::write(root.join("x/sub/stays"), "s").expect("write");
-        let mut rows = vec![row(root, "x/sub")];
+        let (listings, mut rows) = rows(root, &["x/sub"]);
 
-        let failures =
-            remove_pinned_victims(&RealDeleteFs, root, None, &[PathBuf::from("x")], &mut rows);
+        let failures = remove_pinned_victims(
+            &RealDeleteFs,
+            root,
+            None,
+            &[PathBuf::from("x")],
+            &listings,
+            &mut rows,
+        );
 
         assert!(failures.is_empty(), "{failures:?}");
-        assert!(matches!(&rows[0], DeletionRow::NotEmpty(rel) if rel == Path::new("x/sub")));
+        assert!(
+            matches!(rows[0], DeletionRow::NotEmpty(at) if listings.name(at) == Path::new("x/sub"))
+        );
     }
 }
 

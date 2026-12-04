@@ -30,7 +30,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use super::plan::DeletePlan;
 
@@ -45,7 +45,7 @@ pub struct DeletePlanMap {
     // Single global Mutex is the simplest correct backing
     // store. Bench against `dashmap::DashMap` and a sharded variant
     // before promoting either into the engine crate.
-    inner: Mutex<HashMap<PathBuf, DeletePlan>>,
+    inner: Mutex<HashMap<PathBuf, Arc<DeletePlan>>>,
 }
 
 impl DeletePlanMap {
@@ -67,6 +67,10 @@ impl DeletePlanMap {
 
     /// Inserts a plan, indexed by `plan.directory`.
     ///
+    /// The plan is stored behind an [`Arc`], so a publisher that passes a
+    /// shared plan keeps reading it after the emitter has drained it, with
+    /// no copy of its names.
+    ///
     /// Returns the previously published plan for the same directory, if
     /// any. A non-`None` return indicates the publish-once invariant has
     /// been violated and the caller should treat it as a bug.
@@ -78,7 +82,8 @@ impl DeletePlanMap {
     /// invariant in an undefined state; continuing would risk emitting
     /// duplicate or out-of-order deletes, so the only safe response is
     /// to abort.
-    pub fn insert(&self, plan: DeletePlan) -> Option<DeletePlan> {
+    pub fn insert(&self, plan: impl Into<Arc<DeletePlan>>) -> Option<Arc<DeletePlan>> {
+        let plan = plan.into();
         let key = plan.directory.clone();
         self.inner
             .lock()
@@ -98,7 +103,7 @@ impl DeletePlanMap {
     /// publish-once protocol cannot recover from a producer crash; the
     /// unread half of the map is undefined and continuing would risk
     /// silent under-deletion.
-    pub fn take(&self, dir: &Path) -> Option<DeletePlan> {
+    pub fn take(&self, dir: &Path) -> Option<Arc<DeletePlan>> {
         self.inner
             .lock()
             .expect("DeletePlanMap mutex poisoned")
