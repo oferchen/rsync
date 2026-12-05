@@ -164,6 +164,38 @@ class CfgTestGranularityTests(CensusFixture):
         )
         self.assertNotIn("tested_only", self.tier_names())
 
+    def test_a_fn_under_not_test_is_production(self) -> None:
+        """`cfg(not(test))` names the production build, not the test one."""
+        self.write(
+            "crates/demo/src/lib.rs",
+            "#[cfg(not(test))]\npub fn production_only() {}\n",
+        )
+        self.assertIn("production_only", self.tier_names())
+
+    def test_a_feature_qualified_test_gate_masks_its_item(self) -> None:
+        """String literals are blanked before classifying; the gate must survive."""
+        self.write(
+            "crates/demo/src/lib.rs",
+            '#[cfg(all(test, feature = "x"))]\npub fn test_side() {}\n',
+        )
+        self.assertNotIn("test_side", self.tier_names())
+
+    def test_a_file_behind_a_gated_mod_is_test_side(self) -> None:
+        self.write("crates/demo/src/lib.rs", "#[cfg(all(unix, test))]\nmod oracle;\n")
+        self.write("crates/demo/src/oracle.rs", "pub fn oracle_helper() {}\n")
+        self.assertNotIn("oracle_helper", self.tier_names())
+
+    def test_a_fuzz_package_is_test_side(self) -> None:
+        self.write("fuzz/Cargo.toml", "[package.metadata]\ncargo-fuzz = true\n")
+        self.write("fuzz/src/lib.rs", "pub fn fuzz_helper() {}\n")
+        self.assertNotIn("fuzz_helper", self.tier_names())
+
+    def test_an_ordinary_top_level_package_is_production(self) -> None:
+        """The control for the fuzz case."""
+        self.write("tool/Cargo.toml", '[package]\nname = "tool"\n')
+        self.write("tool/src/lib.rs", "pub fn tool_helper() {}\n")
+        self.assertIn("tool_helper", self.tier_names())
+
 
 class TraitImplTests(CensusFixture):
     def test_a_trait_impl_method_is_excluded(self) -> None:
