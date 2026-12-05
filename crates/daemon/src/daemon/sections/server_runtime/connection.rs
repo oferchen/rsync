@@ -310,6 +310,7 @@ fn fork_session_backing(
     peer_addr: SocketAddr,
     state: &AcceptLoopState<'_>,
 ) -> Option<SessionBacking> {
+    debug_assert_single_threaded();
     match platform::session_fork::fork_session() {
         Ok(platform::session_fork::ForkSide::Child) => {
             // Before anything else the child sheds the listening sockets it
@@ -336,6 +337,22 @@ fn fork_session_backing(
             None
         }
     }
+}
+
+/// Checks, in debug builds, the precondition of the per-connection fork: the
+/// accept loop is the process's only thread. A child forked from a
+/// multithreaded process can inherit locks held by threads it does not have.
+/// A count the platform cannot read passes.
+///
+/// upstream: socket.c:760 forks straight from `start_accept_loop()`, and the
+/// daemon process never starts a thread.
+#[cfg(unix)]
+fn debug_assert_single_threaded() {
+    let threads = platform::session_fork::thread_count();
+    debug_assert!(
+        threads.is_none_or(|count| count == 1),
+        "the daemon forks a session from a multithreaded process ({threads:?} threads)"
+    );
 }
 
 /// Runs one session in the forked child and reduces it to an exit status.
