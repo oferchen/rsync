@@ -8,7 +8,6 @@
 //! and kernel wait channel, plus a user-space backtrace when `eu-stack` is
 //! allowed to attach, and then kills the group so no transfer outlives the test.
 
-use std::fmt::Write as _;
 use std::io;
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, Once};
@@ -117,6 +116,8 @@ fn stat_fields(path: &str) -> Option<StatFields> {
 /// one can be taken.
 #[cfg(target_os = "linux")]
 fn describe_process(pid: u32) -> String {
+    use std::fmt::Write as _;
+
     let read = |p: String| std::fs::read_to_string(p).unwrap_or_default();
     let cmdline = read(format!("/proc/{pid}/cmdline")).replace('\0', " ");
     let mut out = format!("process {pid}: {}", cmdline.trim_end());

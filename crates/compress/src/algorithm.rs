@@ -97,11 +97,11 @@ impl CompressionAlgorithm {
         }
         #[cfg(all(not(feature = "zstd"), feature = "lz4"))]
         {
-            CompressionAlgorithm::Lz4
+            Self::Lz4
         }
         #[cfg(all(not(feature = "zstd"), not(feature = "lz4")))]
         {
-            CompressionAlgorithm::Zlib
+            Self::Zlib
         }
     }
 
