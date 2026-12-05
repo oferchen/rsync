@@ -155,7 +155,7 @@ fn collect_entries(
         };
 
         entries.insert(
-            rel_path.clone(),
+            rel_path,
             FileEntry {
                 content,
                 file_type,
@@ -325,11 +325,7 @@ pub fn setup_scenario(
 }
 
 /// Clean up after a scenario.
-pub fn cleanup_scenario(
-    scenario: &BehaviorScenario,
-    work_dir: &Path,
-    _options: &RunOptions,
-) -> TaskResult<()> {
+pub fn cleanup_scenario(scenario: &BehaviorScenario, work_dir: &Path, _options: &RunOptions) {
     if let Some(ref cleanup) = scenario.cleanup {
         let _ = Command::new("bash")
             .arg("-c")
@@ -339,6 +335,4 @@ pub fn cleanup_scenario(
     }
 
     let _ = fs::remove_dir_all(work_dir);
-
-    Ok(())
 }

@@ -78,7 +78,7 @@ pub fn run(ctx: &ValidateCtx, files: usize) -> TaskResult<()> {
     let root = ctx.work.join("bench");
     let src = root.join("src");
     let bytes = generate(&src, files)?;
-    let flags: Vec<String> = ["-a"].iter().map(|s| s.to_string()).collect();
+    let flags = vec!["-a".to_string()];
 
     eprintln!(
         "\n=== benchmark: {files} files, {:.1} MB, median of {RUNS} ===",

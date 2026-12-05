@@ -45,7 +45,7 @@ impl CopyToSliceError {
 
 impl From<CopyToSliceError> for io::Error {
     fn from(err: CopyToSliceError) -> Self {
-        io::Error::new(io::ErrorKind::InvalidInput, err)
+        Self::new(io::ErrorKind::InvalidInput, err)
     }
 }
 
@@ -133,7 +133,7 @@ impl BufferedCopyTooSmall {
 
 impl From<BufferedCopyTooSmall> for io::Error {
     fn from(err: BufferedCopyTooSmall) -> Self {
-        io::Error::new(io::ErrorKind::InvalidInput, err)
+        Self::new(io::ErrorKind::InvalidInput, err)
     }
 }
 

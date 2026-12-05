@@ -504,6 +504,26 @@ unnecessary_wraps = "allow"
 # requirement; the byte-to-vector pointer cast they need is always sound
 cast_ptr_alignment = "allow"
 
+# Allow unused_self - cfg-gated platform impls keep one method signature on
+# every target: rsync_io quic/udp.rs `Wait::filter`/`writable` (the Unix arm
+# ignores state the Windows arm reads, and the reverse for Windows
+# `writable`) and ssh/wire.rs `into_parent_ends` (only the Unix arm reads
+# `self.sockets`)
+unused_self = "allow"
+
+# Allow unused_async - rsync_io ssh/embedded/auth.rs `try_agent_auth` has a
+# non-Unix no-op stub that keeps the async signature of the Unix arm, which
+# awaits the agent; ssh/async_transport.rs `execute_remote_rsync` is the
+# public async constructor that core awaits, and it spawns through
+# tokio::process, which needs the caller's runtime context
+unused_async = "allow"
+
+# Allow unused_async_trait_impl - russh `Handler` methods must be async fn to
+# match the trait even when they answer without awaiting: rsync_io
+# ssh/embedded/handler.rs `check_server_key` and the test servers' handlers
+# in ssh/embedded/auth.rs and ssh/embedded/connect.rs
+unused_async_trait_impl = "allow"
+
 # ---- Nursery lints that are too experimental or noisy ----
 
 # Allow missing_const_for_fn - too many false positives with complex initialization
@@ -529,6 +549,14 @@ significant_drop_tightening = "allow"
 # Allow needless_pass_by_ref_mut - false positives where &mut is required by
 # a trait or by the caller's exclusive-access contract
 needless_pass_by_ref_mut = "allow"
+
+# Allow iter_with_drain - rsync_io quic/driver.rs `receive` drains the reused
+# `inbox` once per received batch (up to BURST_MAX datagrams) on every QUIC
+# endpoint wakeup, then stores it back in the driver; drain(..) keeps its
+# capacity across batches and wakeups. The lint's into_iter() fix moves
+# `inbox` inside the loop and does not compile; restructuring around it
+# would allocate and regrow a Vec per batch
+iter_with_drain = "allow"
 
 # Allow literal_string_with_formatting_args - upstream message text and
 # generated shell scripts contain literal braces

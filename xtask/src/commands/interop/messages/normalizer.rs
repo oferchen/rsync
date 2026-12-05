@@ -34,7 +34,7 @@ impl NormalizedMessage {
 
     /// Check if this message matches another (ignoring acceptable variations).
     #[cfg(test)]
-    pub fn matches(&self, other: &NormalizedMessage) -> bool {
+    pub fn matches(&self, other: &Self) -> bool {
         self.text == other.text && self.role == other.role
     }
 }

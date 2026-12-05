@@ -218,7 +218,7 @@ mod tests {
             build_ssh_command("user@example.com", &async_view).command_parts();
         let (sync_program, sync_args) = build_ssh_command(
             "user@example.com",
-            &config.clone().with_remote_command(args.iter().cloned()),
+            &config.with_remote_command(args.iter().cloned()),
         )
         .command_parts();
 
@@ -244,7 +244,7 @@ mod tests {
         let config = SshConnectConfig::new()
             .with_connect_timeout(Some(std::time::Duration::from_secs(2)))
             .with_keepalive(None);
-        let args: Vec<OsString> = ["true"].into_iter().map(OsString::from).collect();
+        let args: Vec<OsString> = vec![OsString::from("true")];
 
         let rt = rt();
         let status = rt

@@ -525,7 +525,7 @@ impl SshConfig {
         // the alias has been used for `Host` pattern matching, so it must
         // always win over the alias the user typed on the URL.
         if let Some(ref host) = resolved.hostname {
-            self.host = host.clone();
+            self.host.clone_from(host);
         }
         // For every other directive, URL/explicit value wins over the
         // file - we only fill in fields the user left at their defaults.
@@ -661,7 +661,7 @@ impl SshConfig {
         if self.global_known_hosts_files.is_empty()
             && let Some(ref files) = resolved.global_known_hosts_files
         {
-            self.global_known_hosts_files = files.clone();
+            self.global_known_hosts_files.clone_from(files);
         }
         if let Some(hash) = resolved.hash_known_hosts {
             self.hash_known_hosts = hash;
@@ -1257,7 +1257,7 @@ mod tests {
     #[test]
     fn connect_timeout_large_value() {
         let mut cfg = SshConfig::default();
-        let one_day = Duration::from_secs(86_400);
+        let one_day = Duration::from_hours(24);
         cfg.connect_timeout(one_day);
         assert_eq!(cfg.connect_timeout, one_day);
     }

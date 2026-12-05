@@ -35,20 +35,20 @@ pub enum Category {
 
 impl Category {
     /// Every category, in display order.
-    pub const ALL: [Category; 4] = [
-        Category::Validation,
-        Category::EdgeCases,
-        Category::Security,
-        Category::Wire,
+    pub const ALL: [Self; 4] = [
+        Self::Validation,
+        Self::EdgeCases,
+        Self::Security,
+        Self::Wire,
     ];
 
     /// Stable lowercase label matching the CLI flag that selects it.
     pub fn label(self) -> &'static str {
         match self {
-            Category::Validation => "validation",
-            Category::EdgeCases => "edge-cases",
-            Category::Security => "security",
-            Category::Wire => "wire",
+            Self::Validation => "validation",
+            Self::EdgeCases => "edge-cases",
+            Self::Security => "security",
+            Self::Wire => "wire",
         }
     }
 }
@@ -85,7 +85,7 @@ pub struct ValidateOptions {
 
 impl From<crate::cli::ValidateMatrixArgs> for ValidateOptions {
     fn from(args: crate::cli::ValidateMatrixArgs) -> Self {
-        ValidateOptions {
+        Self {
             transports: args.transports,
             flags: args.flags,
             bench: args.bench,
@@ -147,7 +147,9 @@ pub use unix_impl::{Check, CheckOutcome, ValidateCtx, execute};
 
 #[cfg(unix)]
 mod unix_impl {
-    use super::*;
+    use super::{
+        Category, HashSet, Path, TaskResult, ValidateOptions, bench, checks, skips, transport,
+    };
     use transport::Transport;
 
     /// One check's result for one matrix cell.

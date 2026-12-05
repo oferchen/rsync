@@ -1,6 +1,5 @@
 //! Output formatting for benchmark results (text table and JSON).
 
-use crate::error::TaskResult;
 use std::time::Duration;
 
 use super::runner::BenchmarkResult;
@@ -28,8 +27,7 @@ pub(super) fn output_table_multi(result_sets: &[BenchmarkResultSet]) {
         let baseline = result_set
             .results
             .first()
-            .map(|r| r.mean)
-            .unwrap_or(Duration::ZERO);
+            .map_or(Duration::ZERO, |r| r.mean);
 
         for result in &result_set.results {
             let diff_pct = if baseline > Duration::ZERO {
@@ -100,8 +98,10 @@ fn print_summary_table(result_sets: &[BenchmarkResultSet]) {
                 .results
                 .iter()
                 .find(|r| r.version == *version)
-                .map(|r| format!("{:.3}s", r.mean.as_secs_f64()))
-                .unwrap_or_else(|| "-".to_string());
+                .map_or_else(
+                    || "-".to_string(),
+                    |r| format!("{:.3}s", r.mean.as_secs_f64()),
+                );
             print!(" {time:>12}");
         }
         println!();
@@ -110,7 +110,7 @@ fn print_summary_table(result_sets: &[BenchmarkResultSet]) {
 }
 
 /// Outputs results for multiple URLs as JSON.
-pub(super) fn output_json_multi(result_sets: &[BenchmarkResultSet]) -> TaskResult<()> {
+pub(super) fn output_json_multi(result_sets: &[BenchmarkResultSet]) {
     println!("{{");
     println!("  \"benchmarks\": [");
     for (i, result_set) in result_sets.iter().enumerate() {
@@ -126,7 +126,7 @@ pub(super) fn output_json_multi(result_sets: &[BenchmarkResultSet]) -> TaskResul
                 ""
             };
             let total_bytes: u64 = result.samples.iter().map(|s| s.bytes_received).sum();
-            let total_size: u64 = result.samples.last().map(|s| s.total_size).unwrap_or(0);
+            let total_size: u64 = result.samples.last().map_or(0, |s| s.total_size);
             println!("        {{");
             println!("          \"version\": \"{}\",", result.version);
             println!(
@@ -164,7 +164,6 @@ pub(super) fn output_json_multi(result_sets: &[BenchmarkResultSet]) -> TaskResul
     }
     println!("  ]");
     println!("}}");
-    Ok(())
 }
 
 /// Outputs loopback results as formatted tables.
@@ -191,7 +190,7 @@ fn print_result_table(results: &[BenchmarkResult]) {
     );
     println!("{}", "-".repeat(68));
 
-    let baseline = results.first().map(|r| r.mean).unwrap_or(Duration::ZERO);
+    let baseline = results.first().map_or(Duration::ZERO, |r| r.mean);
 
     for result in results {
         let diff_pct = if baseline > Duration::ZERO {
@@ -233,7 +232,7 @@ fn print_result_table(results: &[BenchmarkResult]) {
 pub(super) fn output_loopback_json(
     client_results: &[BenchmarkResult],
     server_results: &[BenchmarkResult],
-) -> TaskResult<()> {
+) {
     println!("{{");
     println!("  \"mode\": \"loopback\",");
 
@@ -246,7 +245,6 @@ pub(super) fn output_loopback_json(
     println!("  ]");
 
     println!("}}");
-    Ok(())
 }
 
 /// Prints benchmark results as JSON array elements.
@@ -254,7 +252,7 @@ fn print_json_results(results: &[BenchmarkResult]) {
     for (j, result) in results.iter().enumerate() {
         let comma = if j < results.len() - 1 { "," } else { "" };
         let total_bytes: u64 = result.samples.iter().map(|s| s.bytes_received).sum();
-        let total_size: u64 = result.samples.last().map(|s| s.total_size).unwrap_or(0);
+        let total_size: u64 = result.samples.last().map_or(0, |s| s.total_size);
         println!("    {{");
         println!("      \"version\": \"{}\",", result.version);
         println!(

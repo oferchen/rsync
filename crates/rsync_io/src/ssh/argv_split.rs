@@ -118,7 +118,7 @@ pub(in crate::ssh) fn argv_split(
             let c = chars[i];
             if c == '\\' {
                 let next = chars.get(i + 1).copied();
-                let escapes = matches!(next, Some('\'') | Some('"') | Some('\\'))
+                let escapes = matches!(next, Some('\'' | '"' | '\\'))
                     || (quote.is_none() && next == Some(' '));
                 if escapes {
                     i += 1; // skip the '\'
@@ -251,7 +251,7 @@ mod tests {
     /// backslash is dropped and the next character emitted verbatim.
     #[test]
     fn the_four_recognised_escapes_drop_the_backslash() {
-        assert_eq!(split(r#"a\ b"#), ["a b"]);
+        assert_eq!(split(r"a\ b"), ["a b"]);
         assert_eq!(split(r#"a\"b"#), [r#"a"b"#]);
         assert_eq!(split(r"a\'b"), ["a'b"]);
         assert_eq!(split(r"a\\b"), [r"a\b"]);

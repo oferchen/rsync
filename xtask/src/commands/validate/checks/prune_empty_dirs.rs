@@ -38,7 +38,7 @@ impl Check for PruneEmptyDirs {
         if let Err(e) = build_fixture(&root.join("src")) {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -142,12 +142,7 @@ fn surviving_dirs(files: &[PathBuf]) -> BTreeSet<PathBuf> {
 fn source_files(root: &Path) -> Vec<PathBuf> {
     support::rel_entries(root)
         .into_iter()
-        .filter(|rel| {
-            root.join(rel)
-                .symlink_metadata()
-                .map(|m| m.is_file())
-                .unwrap_or(false)
-        })
+        .filter(|rel| root.join(rel).symlink_metadata().is_ok_and(|m| m.is_file()))
         .collect()
 }
 
@@ -155,12 +150,7 @@ fn source_files(root: &Path) -> Vec<PathBuf> {
 fn present_dirs(root: &Path) -> BTreeSet<PathBuf> {
     support::rel_entries(root)
         .into_iter()
-        .filter(|rel| {
-            root.join(rel)
-                .symlink_metadata()
-                .map(|m| m.is_dir())
-                .unwrap_or(false)
-        })
+        .filter(|rel| root.join(rel).symlink_metadata().is_ok_and(|m| m.is_dir()))
         .collect()
 }
 

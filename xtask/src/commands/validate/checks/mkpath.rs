@@ -85,7 +85,7 @@ impl Mkpath {
             return CheckOutcome::skip(self.name(), label, "no sshd on localhost:22");
         }
 
-        let (oc_deep, up_deep) = match self.prepare(root, label) {
+        let (oc_deep, up_deep) = match Self::prepare(root, label) {
             Ok((oc_base, up_base)) => (deep_dst(&oc_base), deep_dst(&up_base)),
             Err(e) => return CheckOutcome::skip(self.name(), label, e),
         };
@@ -97,11 +97,13 @@ impl Mkpath {
             return CheckOutcome::fail(self.name(), label, "deep path existed before transfer");
         }
 
-        let daemon = match self.daemon_for(ctx, transport, src) {
+        let daemon = match Self::daemon_for(ctx, transport, src) {
             Ok(handle) => handle,
             Err(e) => return CheckOutcome::skip(self.name(), label, e),
         };
-        let daemon_url = daemon.as_ref().map(|d| d.module_url());
+        let daemon_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
 
         let up = run_client(
             transport.for_upstream(),
@@ -181,17 +183,19 @@ impl Mkpath {
             return CheckOutcome::skip(self.name(), label.as_str(), "no sshd on localhost:22");
         }
 
-        let bases = match self.prepare(root, &format!("{}-nomkpath", transport.label())) {
+        let bases = match Self::prepare(root, &format!("{}-nomkpath", transport.label())) {
             Ok(bases) => bases,
             Err(e) => return CheckOutcome::skip(self.name(), label.as_str(), e),
         };
         let (oc_deep, up_deep) = (deep_dst(&bases.0), deep_dst(&bases.1));
 
-        let daemon = match self.daemon_for(ctx, transport, src) {
+        let daemon = match Self::daemon_for(ctx, transport, src) {
             Ok(handle) => handle,
             Err(e) => return CheckOutcome::skip(self.name(), label.as_str(), e),
         };
-        let daemon_url = daemon.as_ref().map(|d| d.module_url());
+        let daemon_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
 
         let up = run_client(
             transport.for_upstream(),
@@ -254,7 +258,7 @@ impl Mkpath {
 
     /// Recreate the two per-cell base directories (empty, WITHOUT the deep
     /// suffix) and return their paths, keyed by `tag`.
-    fn prepare(&self, root: &Path, tag: &str) -> Result<(PathBuf, PathBuf), String> {
+    fn prepare(root: &Path, tag: &str) -> Result<(PathBuf, PathBuf), String> {
         let oc_base = root.join(format!("oc-{tag}"));
         let up_base = root.join(format!("up-{tag}"));
         reset_dir(&oc_base)?;
@@ -265,7 +269,6 @@ impl Mkpath {
     /// Start one shared upstream daemon for a daemon cell, or `None` for the
     /// filesystem/ssh transports.
     fn daemon_for(
-        &self,
         ctx: &ValidateCtx,
         transport: Transport,
         src: &Path,

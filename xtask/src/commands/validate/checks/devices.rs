@@ -63,7 +63,7 @@ impl Check for Devices {
         if let Err(e) = build_fixture(&src, make_devices) {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -234,8 +234,7 @@ fn describe(kind: &Special) -> String {
 
 /// Describe an optional kind, rendering `None` as `absent`.
 fn describe_opt(kind: Option<Special>) -> String {
-    kind.map(|k| describe(&k))
-        .unwrap_or_else(|| "absent".to_string())
+    kind.map_or_else(|| "absent".to_string(), |k| describe(&k))
 }
 
 /// Split a device `rdev` into `(major, minor)` for display.
@@ -315,8 +314,7 @@ fn build_fixture(src: &Path, make_devices: bool) -> Result<(), String> {
         let path = src.join(&rel);
         let is_socket = path
             .symlink_metadata()
-            .map(|m| m.file_type().is_socket())
-            .unwrap_or(false);
+            .is_ok_and(|m| m.file_type().is_socket());
         match support::capture(
             "touch",
             &["-h", "-d", "@1614830767", &path.to_string_lossy()],

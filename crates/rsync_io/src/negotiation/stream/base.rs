@@ -168,7 +168,7 @@ impl<R> NegotiatedStream<R> {
     pub fn try_map_inner<F, T, E>(
         self,
         map: F,
-    ) -> Result<NegotiatedStream<T>, TryMapInnerError<NegotiatedStream<R>, E>>
+    ) -> Result<NegotiatedStream<T>, TryMapInnerError<Self, E>>
     where
         F: FnOnce(R) -> Result<T, (E, R)>,
     {

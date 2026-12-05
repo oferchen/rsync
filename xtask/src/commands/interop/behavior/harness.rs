@@ -172,7 +172,7 @@ impl BehaviorHarness {
 
         let differences = compare_results(scenario, &oc_rsync_result, &upstream_result);
 
-        let _ = cleanup_scenario(scenario, work_dir, &run_options);
+        cleanup_scenario(scenario, work_dir, &run_options);
 
         Ok(ComparisonResult {
             scenario_name: scenario.name.clone(),

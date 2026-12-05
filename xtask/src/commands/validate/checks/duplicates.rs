@@ -71,8 +71,10 @@ impl Duplicates {
             },
             _ => None,
         };
-        let module_url = daemon.as_ref().map(|d| d.module_url());
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let module_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         let up_dst = root.join(format!("up-{label}"));
         let oc_dst = root.join(format!("oc-{label}"));

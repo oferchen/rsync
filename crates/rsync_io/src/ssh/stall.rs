@@ -193,10 +193,12 @@ impl IoStallWatchdog {
                 let mut abort = Some(abort);
                 let (lock, cvar) = &*thread_pair;
                 loop {
-                    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let guard = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let (_guard, _res) = cvar
                         .wait_timeout_while(guard, poll, |notified| !*notified)
-                        .unwrap_or_else(|e| e.into_inner());
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
                     if thread_cancelled.load(Ordering::Acquire) {
                         return;

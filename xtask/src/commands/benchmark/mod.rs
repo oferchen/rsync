@@ -36,7 +36,8 @@ use runner::{
 /// Executes the benchmark command.
 pub fn execute(workspace: &Path, options: BenchmarkOptions) -> TaskResult<()> {
     if options.list_mirrors {
-        return list_mirrors();
+        list_mirrors();
+        return Ok(());
     }
 
     println!("=== oc-rsync Performance Benchmark ===\n");
@@ -55,11 +56,11 @@ pub fn execute(workspace: &Path, options: BenchmarkOptions) -> TaskResult<()> {
 
     let urls = match options.mode {
         BenchmarkMode::Local => {
-            if !check_daemon_running(options.port) {
+            if check_daemon_running(options.port) {
+                println!("Using existing rsync daemon on port {}", options.port);
+            } else {
                 println!("Starting rsync daemon on port {}...", options.port);
                 start_daemon(workspace, &options)?;
-            } else {
-                println!("Using existing rsync daemon on port {}", options.port);
             }
             vec![format!(
                 "rsync://localhost:{}/kernel/arch/x86/",
@@ -152,7 +153,7 @@ pub fn execute(workspace: &Path, options: BenchmarkOptions) -> TaskResult<()> {
     }
 
     if options.json {
-        output_json_multi(&all_results)?;
+        output_json_multi(&all_results);
     } else {
         output_table_multi(&all_results);
     }

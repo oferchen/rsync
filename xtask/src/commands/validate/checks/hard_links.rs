@@ -47,7 +47,7 @@ impl Check for HardLinks {
         }
 
         let expected = support::entry_count(&src);
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -158,7 +158,7 @@ pub fn groups(root: &Path) -> BTreeSet<BTreeSet<String>> {
 
 /// A single expected group from string literals, for fixture assertions.
 fn group_of(paths: &[&str]) -> BTreeSet<String> {
-    paths.iter().map(|s| s.to_string()).collect()
+    paths.iter().map(std::string::ToString::to_string).collect()
 }
 
 /// Distinguish a genuine divergence from an unrunnable cell (e.g. ssh refused).

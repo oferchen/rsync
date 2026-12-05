@@ -25,6 +25,7 @@
 //! tolerance; drifting past it is a defect.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::unix_impl::{CheckOutcome, Status};
@@ -188,12 +189,13 @@ impl SkipLedger {
             self.expected.0
         );
         for (reason, n) in self.by_reason() {
-            msg.push_str(&format!("\n  {n:>4}  {reason}"));
+            let _ = write!(msg, "\n  {n:>4}  {reason}");
         }
-        msg.push_str(&format!(
+        let _ = write!(
+            msg,
             "\nFix the cause, or raise ExpectedSkips::DEFAULT with justification. \
              Full list: <work>/{WHYSKIPPED}"
-        ));
+        );
         msg
     }
 
@@ -213,7 +215,7 @@ impl SkipLedger {
             }
         );
         for (reason, n) in self.by_reason() {
-            out.push_str(&format!("\n  {n:>4}  {reason}"));
+            let _ = write!(out, "\n  {n:>4}  {reason}");
         }
         out
     }
@@ -381,17 +383,15 @@ mod tests {
     #[test]
     fn vanished_cells_are_caught_by_the_floor_not_the_skip_budget() {
         // The BSD-touch run: 5 passed, 0 failed, 50 skipped = 55 accounted.
-        let mut outcomes: Vec<CheckOutcome> = (0..5)
+        let accounted = (0..5)
             .map(|i| outcome(Status::Pass, "dirs", &format!("p{i}"), ""))
-            .collect();
-        outcomes.extend(
-            (0..50).map(|i| outcome(Status::Skip, "verbosity", &format!("s{i}"), "no sshd")),
-        );
+            .chain((0..50).map(|i| outcome(Status::Skip, "verbosity", &format!("s{i}"), "no sshd")))
+            .count();
 
         // The skip budget alone does not catch this: 50 skips is over budget
         // here, but on a host with sshd the same collapse would leave far fewer
         // skips and slip through entirely.
-        let msg = cell_shortfall(outcomes.len(), EXPECTED_CELLS, true).expect("must fail");
+        let msg = cell_shortfall(accounted, EXPECTED_CELLS, true).expect("must fail");
         assert!(msg.contains("55 cell(s)"), "{msg}");
         assert!(msg.contains("239"), "{msg}");
         assert!(msg.contains("184 cell(s) produced no outcome"), "{msg}");

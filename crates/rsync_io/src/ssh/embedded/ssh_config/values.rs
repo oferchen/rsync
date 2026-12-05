@@ -126,7 +126,7 @@ impl Bad {
     /// The reader's form of this verdict for `path` line `linenum`.
     fn into_refusal(self, path: &str, linenum: usize) -> Refusal {
         match self {
-            Bad::Error(lines) => Refusal::Counted(
+            Self::Error(lines) => Refusal::Counted(
                 lines
                     .into_iter()
                     .map(|line| match line {
@@ -136,7 +136,7 @@ impl Bad {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
-            Bad::Fatal(reason) => Refusal::Fatal(SshError::SshConfigFatal {
+            Self::Fatal(reason) => Refusal::Fatal(SshError::SshConfigFatal {
                 reason: format!("{path} line {linenum}: {reason}"),
             }),
         }
@@ -242,14 +242,13 @@ fn dollar_expand(s: &[u8], notes: &mut Vec<Line>) -> Option<Vec<u8>> {
                 return None;
             }
             let name = String::from_utf8_lossy(&s[start..start + len]);
-            match std::env::var_os(name.as_ref()) {
-                Some(value) => out.extend_from_slice(value.as_encoded_bytes()),
-                None => {
-                    notes.push(Line::Bare(format!(
-                        "vdollar_percent_expand: env var ${{{name}}} has no value"
-                    )));
-                    missing = true;
-                }
+            if let Some(value) = std::env::var_os(name.as_ref()) {
+                out.extend_from_slice(value.as_encoded_bytes());
+            } else {
+                notes.push(Line::Bare(format!(
+                    "vdollar_percent_expand: env var ${{{name}}} has no value"
+                )));
+                missing = true;
             }
             i = start + len + 1;
             continue;
@@ -284,7 +283,7 @@ fn add_keys_to_agent(tokens: &[String]) -> Result<usize, Bad> {
             (!lifetime_ok(Some(time))).then_some("invalid time value.")
         }
         (None, None) => (!lifetime_ok(arg)).then_some("unsupported option"),
-        (None, Some(_)) | (Some(_), Some(_)) => Some("unsupported option"),
+        (None | Some(_), Some(_)) => Some("unsupported option"),
         (Some(_), None) => None,
     };
     match reason {
@@ -811,6 +810,8 @@ fn ip_qos(tokens: &[String]) -> Result<usize, Bad> {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::super::resolve_host_str;
 
     /// The verdict on a one-line config, in `ssh -G`'s words for a file
@@ -822,10 +823,13 @@ mod tests {
     }
 
     /// A counted refusal: the lines, then upstream's terminating line.
-    fn counted(lines: &[&str]) -> Option<String> {
-        let mut text: String = lines.iter().map(|l| format!("c line 1: {l}\n")).collect();
+    fn counted(lines: &[&str]) -> String {
+        let mut text = lines.iter().fold(String::new(), |mut out, l| {
+            let _ = writeln!(out, "c line 1: {l}");
+            out
+        });
         text.push_str("c: terminating, 1 bad configuration options");
-        Some(text)
+        text
     }
 
     /// Values every arm accepts, each measured to load on the 10.0p1
@@ -912,83 +916,108 @@ mod tests {
         let cases: &[(&str, Option<String>)] = &[
             (
                 "GSSAPIAuthentication maybe",
-                counted(&["unsupported option \"maybe\"."]),
+                Some(counted(&["unsupported option \"maybe\"."])),
             ),
             (
                 "ForwardX11 #c",
-                counted(&["missing argument.", "unsupported option \"(null)\"."]),
+                Some(counted(&[
+                    "missing argument.",
+                    "unsupported option \"(null)\".",
+                ])),
             ),
             (
                 "ForwardX11 \"\"",
-                counted(&["missing argument.", "unsupported option \"\"."]),
+                Some(counted(&["missing argument.", "unsupported option \"\"."])),
             ),
             (
                 "ForwardX11 yes no",
-                counted(&["keyword forwardx11 extra arguments at end of line"]),
+                Some(counted(&[
+                    "keyword forwardx11 extra arguments at end of line",
+                ])),
             ),
-            ("PKCS11Provider \"\"", counted(&["Missing argument."])),
-            ("ForwardX11Timeout x", counted(&["invalid time value."])),
+            ("PKCS11Provider \"\"", Some(counted(&["Missing argument."]))),
+            (
+                "ForwardX11Timeout x",
+                Some(counted(&["invalid time value."])),
+            ),
             (
                 "TCPKeepAlive transport",
-                counted(&["unsupported option \"transport\"."]),
+                Some(counted(&["unsupported option \"transport\"."])),
             ),
             (
                 "Compression true",
-                counted(&["unsupported option \"true\"."]),
+                Some(counted(&["unsupported option \"true\"."])),
             ),
-            ("ConnectionAttempts x", counted(&["integer value invalid."])),
+            (
+                "ConnectionAttempts x",
+                Some(counted(&["integer value invalid."])),
+            ),
             (
                 "ConnectionAttempts 3 4",
-                counted(&["keyword connectionattempts extra arguments at end of line"]),
+                Some(counted(&[
+                    "keyword connectionattempts extra arguments at end of line",
+                ])),
             ),
-            ("IPQoS bogus", counted(&["Bad IPQoS value: bogus"])),
-            ("IPQoS af11 bogus", counted(&["Bad IPQoS value: bogus"])),
-            ("IPQoS 256", counted(&["Bad IPQoS value: 256"])),
+            ("IPQoS bogus", Some(counted(&["Bad IPQoS value: bogus"]))),
+            (
+                "IPQoS af11 bogus",
+                Some(counted(&["Bad IPQoS value: bogus"])),
+            ),
+            ("IPQoS 256", Some(counted(&["Bad IPQoS value: 256"]))),
             (
                 "IPQoS 1 2 3",
-                counted(&["keyword ipqos extra arguments at end of line"]),
+                Some(counted(&["keyword ipqos extra arguments at end of line"])),
             ),
             (
                 "BindInterface a b",
-                counted(&["keyword bindinterface extra arguments at end of line"]),
+                Some(counted(&[
+                    "keyword bindinterface extra arguments at end of line",
+                ])),
             ),
-            ("LocalForward 8080", counted(&["Missing target argument."])),
+            (
+                "LocalForward 8080",
+                Some(counted(&["Missing target argument."])),
+            ),
             (
                 "LocalForward 0 host:80",
-                counted(&["Bad forwarding specification."]),
+                Some(counted(&["Bad forwarding specification."])),
             ),
             (
                 "LocalForward 8080 host:0",
-                counted(&["Bad forwarding specification."]),
+                Some(counted(&["Bad forwarding specification."])),
             ),
             (
                 "LocalForward 8080 host:nosuchsvc589",
-                counted(&["Bad forwarding specification."]),
+                Some(counted(&["Bad forwarding specification."])),
             ),
             (
                 "LocalForward 8080 host:80:extra",
-                counted(&["Bad forwarding specification."]),
+                Some(counted(&["Bad forwarding specification."])),
             ),
             (
                 "LocalForward h:8080 host:80:x",
-                counted(&["Bad forwarding specification."]),
+                Some(counted(&["Bad forwarding specification."])),
             ),
             (
                 "DynamicForward 0",
-                counted(&["Bad forwarding specification."]),
+                Some(counted(&["Bad forwarding specification."])),
             ),
             (
                 "DynamicForward a:b:c",
-                counted(&["Bad forwarding specification."]),
+                Some(counted(&["Bad forwarding specification."])),
             ),
-            ("DynamicForward \"\"", counted(&["Missing argument."])),
+            ("DynamicForward \"\"", Some(counted(&["Missing argument."]))),
             (
                 "PermitRemoteOpen any h:1",
-                counted(&["keyword permitremoteopen \"any\" argument must appear alone."]),
+                Some(counted(&[
+                    "keyword permitremoteopen \"any\" argument must appear alone.",
+                ])),
             ),
             (
                 "PermitRemoteOpen h:1 none",
-                counted(&["keyword permitremoteopen \"none\" argument must appear alone."]),
+                Some(counted(&[
+                    "keyword permitremoteopen \"none\" argument must appear alone.",
+                ])),
             ),
             (
                 "PermitRemoteOpen h",
@@ -1002,34 +1031,45 @@ mod tests {
                 "PermitRemoteOpen h/22",
                 Some("c line 1: missing host in permitremoteopen".to_owned()),
             ),
-            ("EscapeChar ab", counted(&["Bad escape character."])),
-            ("EscapeChar \"\"", counted(&["Missing argument."])),
-            ("StreamLocalBindMask x", counted(&["Bad mask."])),
-            ("StreamLocalBindMask -1", counted(&["Bad mask."])),
-            ("StreamLocalBindMask 1000", counted(&["Bad mask."])),
-            ("TunnelDevice x", counted(&["Bad tun device."])),
-            ("TunnelDevice 1:x", counted(&["Bad tun device."])),
-            ("TunnelDevice 2147483646", counted(&["Bad tun device."])),
+            ("EscapeChar ab", Some(counted(&["Bad escape character."]))),
+            ("EscapeChar \"\"", Some(counted(&["Missing argument."]))),
+            ("StreamLocalBindMask x", Some(counted(&["Bad mask."]))),
+            ("StreamLocalBindMask -1", Some(counted(&["Bad mask."]))),
+            ("StreamLocalBindMask 1000", Some(counted(&["Bad mask."]))),
+            ("TunnelDevice x", Some(counted(&["Bad tun device."]))),
+            ("TunnelDevice 1:x", Some(counted(&["Bad tun device."]))),
+            (
+                "TunnelDevice 2147483646",
+                Some(counted(&["Bad tun device."])),
+            ),
             (
                 "FingerprintHash sha3",
-                counted(&["Invalid hash algorithm \"sha3\"."]),
+                Some(counted(&["Invalid hash algorithm \"sha3\"."])),
             ),
             (
                 "SyslogFacility nope",
-                counted(&["unsupported log facility 'nope'"]),
+                Some(counted(&["unsupported log facility 'nope'"])),
             ),
-            ("LogLevel loud", counted(&["unsupported log level 'loud'"])),
+            (
+                "LogLevel loud",
+                Some(counted(&["unsupported log level 'loud'"])),
+            ),
             (
                 "LogVerbose none a",
-                counted(&["keyword logverbose \"none\" argument must appear alone."]),
+                Some(counted(&[
+                    "keyword logverbose \"none\" argument must appear alone.",
+                ])),
             ),
             (
                 "LogVerbose \"\"",
-                counted(&["keyword logverbose empty argument"]),
+                Some(counted(&["keyword logverbose empty argument"])),
             ),
-            ("SendEnv A=B", counted(&["Invalid environment name."])),
-            ("SendEnv \"\"", counted(&["Invalid environment name."])),
-            ("SetEnv A", counted(&["Invalid SetEnv."])),
+            ("SendEnv A=B", Some(counted(&["Invalid environment name."]))),
+            (
+                "SendEnv \"\"",
+                Some(counted(&["Invalid environment name."])),
+            ),
+            ("SetEnv A", Some(counted(&["Invalid SetEnv."]))),
             (
                 "SetEnv #c",
                 Some("c line 1: no setenv specified".to_owned()),
@@ -1040,44 +1080,49 @@ mod tests {
             ),
             (
                 "ControlPersist YES",
-                counted(&["Bad ControlPersist argument."]),
+                Some(counted(&["Bad ControlPersist argument."])),
             ),
             (
                 "ControlPersist 10x",
-                counted(&["Bad ControlPersist argument."]),
+                Some(counted(&["Bad ControlPersist argument."])),
             ),
             (
                 "ControlPersist \"\"",
-                counted(&["Missing ControlPersist argument."]),
+                Some(counted(&["Missing ControlPersist argument."])),
             ),
             (
                 "ObscureKeystrokeTiming interval:0",
-                counted(&["value out of range."]),
+                Some(counted(&["value out of range."])),
             ),
             (
                 "ObscureKeystrokeTiming interval:1001",
-                counted(&["value out of range."]),
+                Some(counted(&["value out of range."])),
             ),
             (
                 "ObscureKeystrokeTiming interval:x",
-                counted(&["integer value invalid."]),
+                Some(counted(&["integer value invalid."])),
             ),
             (
                 "ObscureKeystrokeTiming interval:",
-                counted(&["integer value missing."]),
+                Some(counted(&["integer value missing."])),
             ),
             (
                 "ObscureKeystrokeTiming maybe",
-                counted(&["unsupported argument \"maybe\""]),
+                Some(counted(&["unsupported argument \"maybe\""])),
             ),
             (
                 "ObscureKeystrokeTiming yes no",
-                counted(&["invalid arguments"]),
+                Some(counted(&["invalid arguments"])),
             ),
-            ("ObscureKeystrokeTiming #c", counted(&["missing argument"])),
+            (
+                "ObscureKeystrokeTiming #c",
+                Some(counted(&["missing argument"])),
+            ),
             (
                 "ChannelTimeout none x=1",
-                counted(&["keyword channeltimeout \"none\" argument must appear alone."]),
+                Some(counted(&[
+                    "keyword channeltimeout \"none\" argument must appear alone.",
+                ])),
             ),
             (
                 "ChannelTimeout session",
@@ -1101,42 +1146,50 @@ mod tests {
             ),
             (
                 "AddKeysToAgent confirm x",
-                counted(&["invalid time value."]),
+                Some(counted(&["invalid time value."])),
             ),
-            ("AddKeysToAgent x", counted(&["unsupported option"])),
-            ("AddKeysToAgent yes 5m", counted(&["unsupported option"])),
+            ("AddKeysToAgent x", Some(counted(&["unsupported option"]))),
+            (
+                "AddKeysToAgent yes 5m",
+                Some(counted(&["unsupported option"])),
+            ),
             (
                 "AddKeysToAgent #c",
-                counted(&["missing argument.", "unsupported option"]),
+                Some(counted(&["missing argument.", "unsupported option"])),
             ),
             (
                 "CASignatureAlgorithms ssh-ed25519-cert-v01@openssh.com",
-                counted(&["Bad key types 'ssh-ed25519-cert-v01@openssh.com'."]),
+                Some(counted(&[
+                    "Bad key types 'ssh-ed25519-cert-v01@openssh.com'.",
+                ])),
             ),
             (
                 "PubkeyAcceptedKeyTypes nope",
-                counted(&["Bad key types 'nope'."]),
+                Some(counted(&["Bad key types 'nope'."])),
             ),
             (
                 "StrictHostKeyChecking maybe",
-                counted(&["unsupported option \"maybe\"."]),
+                Some(counted(&["unsupported option \"maybe\"."])),
             ),
             (
                 "ControlMaster maybe",
-                counted(&["unsupported option \"maybe\"."]),
+                Some(counted(&["unsupported option \"maybe\"."])),
             ),
-            ("Tunnel maybe", counted(&["unsupported option \"maybe\"."])),
+            (
+                "Tunnel maybe",
+                Some(counted(&["unsupported option \"maybe\"."])),
+            ),
             (
                 "RequestTTY maybe",
-                counted(&["unsupported option \"maybe\"."]),
+                Some(counted(&["unsupported option \"maybe\"."])),
             ),
             (
                 "SessionType maybe",
-                counted(&["unsupported option \"maybe\"."]),
+                Some(counted(&["unsupported option \"maybe\"."])),
             ),
             (
                 "VerifyHostKeyDNS maybe",
-                counted(&["unsupported option \"maybe\"."]),
+                Some(counted(&["unsupported option \"maybe\"."])),
             ),
         ];
         for (line, expected) in cases {
@@ -1186,51 +1239,67 @@ mod tests {
         let cases: &[(&str, Option<String>)] = &[
             (
                 "IdentitiesOnly #c",
-                counted(&["missing argument.", "unsupported option \"(null)\"."]),
+                Some(counted(&[
+                    "missing argument.",
+                    "unsupported option \"(null)\".",
+                ])),
             ),
             (
                 "IdentitiesOnly maybe",
-                counted(&["unsupported option \"maybe\"."]),
+                Some(counted(&["unsupported option \"maybe\"."])),
             ),
             (
                 "AddressFamily #c",
-                counted(&["missing argument.", "unsupported option \"(null)\"."]),
+                Some(counted(&[
+                    "missing argument.",
+                    "unsupported option \"(null)\".",
+                ])),
             ),
             (
                 "PubkeyAuthentication \"\"",
-                counted(&["missing argument.", "unsupported option \"\"."]),
+                Some(counted(&["missing argument.", "unsupported option \"\"."])),
             ),
             (
                 "ProxyUseFdpass #c",
-                counted(&["missing argument.", "unsupported option \"(null)\"."]),
+                Some(counted(&[
+                    "missing argument.",
+                    "unsupported option \"(null)\".",
+                ])),
             ),
             (
                 "CheckHostIP yes no",
-                counted(&["keyword checkhostip extra arguments at end of line"]),
+                Some(counted(&[
+                    "keyword checkhostip extra arguments at end of line",
+                ])),
             ),
             (
                 "CanonicalizeHostname x y",
-                counted(&["unsupported option \"x\"."]),
+                Some(counted(&["unsupported option \"x\"."])),
             ),
-            ("Ciphers \"\"", counted(&["Missing argument."])),
+            ("Ciphers \"\"", Some(counted(&["Missing argument."]))),
             (
                 "RekeyLimit 1G 1h x",
-                counted(&["keyword rekeylimit extra arguments at end of line"]),
+                Some(counted(&[
+                    "keyword rekeylimit extra arguments at end of line",
+                ])),
             ),
             (
                 "Port 22 23",
-                counted(&["keyword port extra arguments at end of line"]),
+                Some(counted(&["keyword port extra arguments at end of line"])),
             ),
-            ("Port abc", counted(&["Bad port 'abc'."])),
-            ("Port 0", counted(&["Bad port '0'."])),
-            ("Port 0x10", counted(&["Bad port '0x10'."])),
-            ("User \"\"", counted(&["Missing argument."])),
+            ("Port abc", Some(counted(&["Bad port 'abc'."]))),
+            ("Port 0", Some(counted(&["Bad port '0'."]))),
+            ("Port 0x10", Some(counted(&["Bad port '0x10'."]))),
+            ("User \"\"", Some(counted(&["Missing argument."]))),
             (
                 "User a b",
-                counted(&["keyword user extra arguments at end of line"]),
+                Some(counted(&["keyword user extra arguments at end of line"])),
             ),
-            ("IdentityFile \"\"", counted(&["Missing argument."])),
-            ("IdentityAgent $", counted(&["Invalid environment name $."])),
+            ("IdentityFile \"\"", Some(counted(&["Missing argument."]))),
+            (
+                "IdentityAgent $",
+                Some(counted(&["Invalid environment name $."])),
+            ),
             ("Port 65535", None),
             ("RekeyLimit 1G 1h", None),
         ];
@@ -1264,7 +1333,10 @@ mod tests {
             ("IdentityFile", "identity"),
             ("CertificateFile", "certificate"),
         ] {
-            let text: String = (1..=101).map(|i| format!("{keyword} /k{i}\n")).collect();
+            let text = (1..=101).fold(String::new(), |mut out, i| {
+                let _ = writeln!(out, "{keyword} /k{i}");
+                out
+            });
             let err = resolve_host_str(&text, "a")
                 .expect_err("refused")
                 .to_string();
@@ -1276,7 +1348,10 @@ mod tests {
                 ),
                 "{keyword}"
             );
-            let hundred: String = (1..=100).map(|i| format!("{keyword} /k{i}\n")).collect();
+            let hundred = (1..=100).fold(String::new(), |mut out, i| {
+                let _ = writeln!(out, "{keyword} /k{i}");
+                out
+            });
             assert!(resolve_host_str(&hundred, "a").is_ok(), "{keyword}");
         }
     }

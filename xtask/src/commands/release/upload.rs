@@ -351,8 +351,8 @@ enum CommandLocation {
 impl CommandLocation {
     fn display(&self) -> String {
         match self {
-            CommandLocation::Named(name) => name.clone(),
-            CommandLocation::Explicit(path) => path.display().to_string(),
+            Self::Named(name) => name.clone(),
+            Self::Explicit(path) => path.display().to_string(),
         }
     }
 }

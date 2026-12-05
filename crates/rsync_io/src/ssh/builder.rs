@@ -767,7 +767,7 @@ impl SshCommand {
     /// if no timeout is configured.
     fn connect_timeout_seconds(&self) -> Option<u64> {
         self.connect_timeout
-            .map(|d| d.as_secs() + if d.subsec_nanos() > 0 { 1 } else { 0 })
+            .map(|d| d.as_secs() + u64::from(d.subsec_nanos() > 0))
     }
 
     #[cfg(test)]

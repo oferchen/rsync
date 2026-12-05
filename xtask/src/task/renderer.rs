@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn format_duration_hours() {
         assert_eq!(format_duration(Duration::from_secs(3600)), "~1h");
-        assert_eq!(format_duration(Duration::from_secs(3660)), "~1h 1m");
+        assert_eq!(format_duration(Duration::from_mins(61)), "~1h 1m");
         assert_eq!(format_duration(Duration::from_secs(7200)), "~2h");
     }
 
@@ -318,7 +318,7 @@ mod tests {
             self.children
                 .iter()
                 .map(|_| {
-                    Box::new(TestTask {
+                    Box::new(Self {
                         name: "child",
                         desc: "Child task",
                         duration: Duration::from_secs(5),

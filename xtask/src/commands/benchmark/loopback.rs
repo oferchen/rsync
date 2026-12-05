@@ -204,7 +204,7 @@ fn start_loopback_daemon(
     // Write daemon config: global directives before any [module] section
     let config = if is_oc_rsync {
         format!(
-            r#"pid file = {pid}
+            r"pid file = {pid}
 log file = {log}
 port = {port}
 use chroot = false
@@ -213,14 +213,14 @@ use chroot = false
 path = {data}
 comment = Loopback benchmark data
 read only = true
-"#,
+",
             pid = pid_path.display(),
             log = log_path.display(),
             data = data_dir.display(),
         )
     } else {
         format!(
-            r#"port = {port}
+            r"port = {port}
 pid file = {pid}
 log file = {log}
 use chroot = no
@@ -229,7 +229,7 @@ read only = yes
 [bench]
     path = {data}
     comment = Loopback benchmark data
-"#,
+",
             pid = pid_path.display(),
             log = log_path.display(),
             data = data_dir.display(),
@@ -274,12 +274,12 @@ fn try_start_loopback_daemon(
     port: u16,
     bench_dir: &Path,
     is_oc_rsync: bool,
-) -> TaskResult<Option<DaemonGuard>> {
+) -> Option<DaemonGuard> {
     match start_loopback_daemon(name, binary, data_dir, port, bench_dir, is_oc_rsync) {
-        Ok(guard) => Ok(Some(guard)),
+        Ok(guard) => Some(guard),
         Err(e) => {
             eprintln!("  Warning: {name} daemon failed to start: {e}");
-            Ok(None)
+            None
         }
     }
 }
@@ -403,7 +403,7 @@ pub(super) fn run_loopback_benchmarks(
     for version in &oc_versions {
         let port = version_ports[version];
         let binary = &binaries[version];
-        match try_start_loopback_daemon(version, binary, &data_dir, port, &options.bench_dir, true)?
+        match try_start_loopback_daemon(version, binary, &data_dir, port, &options.bench_dir, true)
         {
             Some(guard) => {
                 guards.push(guard);
@@ -467,7 +467,7 @@ pub(super) fn run_loopback_benchmarks(
     server_results.sort_by_key(|r| r.mean);
 
     if options.json {
-        output_loopback_json(&client_results, &server_results)?;
+        output_loopback_json(&client_results, &server_results);
     } else {
         output_loopback_table(&client_results, &server_results);
     }

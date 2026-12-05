@@ -30,19 +30,16 @@ pub fn execute(workspace: &Path, options: ValidateOptions) -> TaskResult<()> {
     let security_content = read_file_with_context(&security_path)?;
     let security_cves = extract_cve_rows(&security_content);
 
-    let body_content = match options.body {
-        Some(path) => {
-            let resolved = if path.is_absolute() {
-                path
-            } else {
-                workspace.join(path)
-            };
-            read_file_with_context(&resolved)?
-        }
-        None => {
-            let template_path = workspace.join(".github/RELEASE_TEMPLATE.md");
-            read_file_with_context(&template_path)?
-        }
+    let body_content = if let Some(path) = options.body {
+        let resolved = if path.is_absolute() {
+            path
+        } else {
+            workspace.join(path)
+        };
+        read_file_with_context(&resolved)?
+    } else {
+        let template_path = workspace.join(".github/RELEASE_TEMPLATE.md");
+        read_file_with_context(&template_path)?
     };
     let body_cves = extract_cve_rows(&body_content);
 
@@ -162,12 +159,12 @@ mod tests {
 
     #[test]
     fn extract_cve_rows_from_release_template() {
-        let content = r#"
+        let content = r"
 | CVE | Description | Status | Cite |
 |-----|-------------|--------|------|
 | CVE-2026-29518 | Path traversal via symlink race | Fixed | SEC-1 |
 | CVE-2026-43619 | Privilege escalation via TOCTOU | Fixed | SEC-1 |
-"#;
+";
         let rows = extract_cve_rows(content);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].id, "CVE-2026-29518");
@@ -178,13 +175,13 @@ mod tests {
 
     #[test]
     fn extract_cve_rows_from_security_md() {
-        let content = r#"
+        let content = r"
 | CVE | Upstream Issue | oc-rsync Status | Reason |
 |-----|---------------|-----------------|--------|
 | CVE-2024-12084 | Heap overflow | Not vulnerable | Rust Vec |
 | CVE-2024-12088 | --safe-links bypass | Mitigated | Rust path handling |
 | CVE-2026-29518 | TOCTOU symlink race | **Fixed** | All path-based syscalls migrated |
-"#;
+";
         let rows = extract_cve_rows(content);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].id, "CVE-2024-12084");
@@ -197,11 +194,11 @@ mod tests {
 
     #[test]
     fn extract_cve_rows_skips_header_and_separator() {
-        let content = r#"
+        let content = r"
 | CVE | Description | Status | Cite |
 |-----|-------------|--------|------|
 | CVE-2026-29518 | test | Fixed | ref |
-"#;
+";
         let rows = extract_cve_rows(content);
         assert_eq!(rows.len(), 1);
     }
@@ -217,20 +214,20 @@ mod tests {
     fn validate_matching_statuses_succeeds() {
         let dir = test_support::create_tempdir();
 
-        let security = r#"
+        let security = r"
 | CVE | Upstream Issue | oc-rsync Status | Reason |
 |-----|---------------|-----------------|--------|
 | CVE-2026-29518 | Symlink race | **Fixed** | migrated |
 | CVE-2026-43619 | TOCTOU | **Fixed** | migrated |
-"#;
+";
         fs::write(dir.path().join("SECURITY.md"), security).unwrap();
 
-        let body = r#"
+        let body = r"
 | CVE | Description | Status | Cite |
 |-----|-------------|--------|------|
 | CVE-2026-29518 | Path traversal | Fixed | SEC-1 |
 | CVE-2026-43619 | Privilege escalation | Fixed | SEC-1 |
-"#;
+";
         let body_path = dir.path().join("body.md");
         fs::write(&body_path, body).unwrap();
 
@@ -244,18 +241,18 @@ mod tests {
     fn validate_mismatched_status_fails() {
         let dir = test_support::create_tempdir();
 
-        let security = r#"
+        let security = r"
 | CVE | Upstream Issue | oc-rsync Status | Reason |
 |-----|---------------|-----------------|--------|
 | CVE-2026-29518 | Symlink race | **Mitigated** | partially done |
-"#;
+";
         fs::write(dir.path().join("SECURITY.md"), security).unwrap();
 
-        let body = r#"
+        let body = r"
 | CVE | Description | Status | Cite |
 |-----|-------------|--------|------|
 | CVE-2026-29518 | Path traversal | Fixed | SEC-1 |
-"#;
+";
         let body_path = dir.path().join("body.md");
         fs::write(&body_path, body).unwrap();
 
@@ -275,19 +272,19 @@ mod tests {
     #[test]
     fn validate_partially_fixed_and_unverified_mismatch_fails() {
         let dir = test_support::create_tempdir();
-        let security = r#"
+        let security = r"
 | CVE | Severity | Upstream issue | Status | Evidence |
 |-----|----------|----------------|--------|----------|
 | CVE-2026-53796 | MEDIUM | chdir not confined | Partially fixed | one path open |
 | CVE-2026-70461 | HIGH | heap write | Unverified | not established |
-"#;
+";
         fs::write(dir.path().join("SECURITY.md"), security).unwrap();
-        let body = r#"
+        let body = r"
 | CVE | Description | Status | Cite |
 |-----|-------------|--------|------|
 | CVE-2026-53796 | chdir not confined | Unverified | SEC-1 |
 | CVE-2026-70461 | heap write | Partially fixed | SEC-2 |
-"#;
+";
         let body_path = dir.path().join("body.md");
         fs::write(&body_path, body).unwrap();
         let options = ValidateOptions {
@@ -307,17 +304,17 @@ mod tests {
     #[test]
     fn validate_fixed_body_against_partially_fixed_row_reports_the_status() {
         let dir = test_support::create_tempdir();
-        let security = r#"
+        let security = r"
 | CVE | Severity | Upstream issue | Status | Evidence |
 |-----|----------|----------------|--------|----------|
 | CVE-2026-53796 | MEDIUM | chdir not confined | Partially fixed | one path open |
-"#;
+";
         fs::write(dir.path().join("SECURITY.md"), security).unwrap();
-        let body = r#"
+        let body = r"
 | CVE | Description | Status | Cite |
 |-----|-------------|--------|------|
 | CVE-2026-53796 | chdir not confined | Fixed | SEC-1 |
-"#;
+";
         let body_path = dir.path().join("body.md");
         fs::write(&body_path, body).unwrap();
         let options = ValidateOptions {
@@ -336,11 +333,11 @@ mod tests {
         let security = "# Security\nNo CVE table.\n";
         fs::write(dir.path().join("SECURITY.md"), security).unwrap();
 
-        let body = r#"
+        let body = r"
 | CVE | Description | Status | Cite |
 |-----|-------------|--------|------|
 | CVE-2099-99999 | Future vuln | Fixed | ref |
-"#;
+";
         let body_path = dir.path().join("body.md");
         fs::write(&body_path, body).unwrap();
 

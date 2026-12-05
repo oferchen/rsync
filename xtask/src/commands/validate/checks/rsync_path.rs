@@ -201,14 +201,20 @@ impl RsyncPath {
 
 /// Flags for the positive scenario: base flags plus `--rsync-path=<wrapper>`.
 fn honored_flags(wrapper: &Path) -> Vec<String> {
-    let mut flags: Vec<String> = BASE_FLAGS.iter().map(|s| s.to_string()).collect();
+    let mut flags: Vec<String> = BASE_FLAGS
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     flags.push(format!("--rsync-path={}", wrapper.display()));
     flags
 }
 
 /// Flags for the negative scenario: base flags plus a nonexistent `--rsync-path`.
 fn missing_flags() -> Vec<String> {
-    let mut flags: Vec<String> = BASE_FLAGS.iter().map(|s| s.to_string()).collect();
+    let mut flags: Vec<String> = BASE_FLAGS
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     flags.push(format!("--rsync-path={MISSING_RSYNC_PATH}"));
     flags
 }

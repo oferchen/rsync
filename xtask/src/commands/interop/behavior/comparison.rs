@@ -52,10 +52,10 @@ pub enum Difference {
 impl std::fmt::Display for Difference {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Difference::ExitCode { oc_rsync, upstream } => {
+            Self::ExitCode { oc_rsync, upstream } => {
                 write!(f, "Exit code: oc-rsync={}, upstream={}", oc_rsync, upstream)
             }
-            Difference::FileMissing {
+            Self::FileMissing {
                 path,
                 in_oc_rsync,
                 in_upstream,
@@ -76,7 +76,7 @@ impl std::fmt::Display for Difference {
                     write!(f, "File '{}' missing status unclear", path.display())
                 }
             }
-            Difference::ContentDiffers {
+            Self::ContentDiffers {
                 path,
                 oc_rsync_size,
                 upstream_size,
@@ -89,7 +89,7 @@ impl std::fmt::Display for Difference {
                     upstream_size
                 )
             }
-            Difference::FileTypeDiffers {
+            Self::FileTypeDiffers {
                 path,
                 oc_rsync,
                 upstream,
@@ -102,7 +102,7 @@ impl std::fmt::Display for Difference {
                     upstream
                 )
             }
-            Difference::PermissionsDiffer {
+            Self::PermissionsDiffer {
                 path,
                 oc_rsync,
                 upstream,
@@ -115,7 +115,7 @@ impl std::fmt::Display for Difference {
                     upstream & 0o7777
                 )
             }
-            Difference::SymlinkTargetDiffers {
+            Self::SymlinkTargetDiffers {
                 path,
                 oc_rsync,
                 upstream,
@@ -128,7 +128,7 @@ impl std::fmt::Display for Difference {
                     upstream.display()
                 )
             }
-            Difference::HardlinksDiffer { description } => {
+            Self::HardlinksDiffer { description } => {
                 write!(f, "Hardlink structure differs: {}", description)
             }
         }

@@ -290,7 +290,7 @@ pub(crate) fn validate_documentation(
         let missing: Vec<&str> = check
             .required_snippets
             .iter()
-            .map(|snippet| snippet.as_str())
+            .map(std::string::String::as_str)
             .filter(|snippet| !snippet.is_empty() && !contents.contains(snippet))
             .collect();
 

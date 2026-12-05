@@ -79,20 +79,20 @@ impl Scenario {
     /// Stable short label used in the cell name.
     fn label(self) -> &'static str {
         match self {
-            Scenario::Existing => "existing",
-            Scenario::IgnoreExisting => "ignore-existing",
-            Scenario::SizeOnly => "size-only",
-            Scenario::Update => "update",
+            Self::Existing => "existing",
+            Self::IgnoreExisting => "ignore-existing",
+            Self::SizeOnly => "size-only",
+            Self::Update => "update",
         }
     }
 
     /// The rsync flag under test for this scenario.
     fn flag(self) -> &'static str {
         match self {
-            Scenario::Existing => "--existing",
-            Scenario::IgnoreExisting => "--ignore-existing",
-            Scenario::SizeOnly => "--size-only",
-            Scenario::Update => "-u",
+            Self::Existing => "--existing",
+            Self::IgnoreExisting => "--ignore-existing",
+            Self::SizeOnly => "--size-only",
+            Self::Update => "-u",
         }
     }
 
@@ -171,7 +171,9 @@ impl TransferConditions {
         } else {
             None
         };
-        let daemon_url = daemon.as_ref().map(|d| d.module_url());
+        let daemon_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
         let flags = scenario.flags();
 
         match run_client(

@@ -155,7 +155,7 @@ impl ChannelReader {
                 deadline - now
             };
             match self.rx.recv_timeout(remaining) {
-                Ok(_chunk) => continue,
+                Ok(_chunk) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => {
                     return Err(SshError::GoodbyePhaseTimeout { elapsed: budget });
@@ -256,7 +256,7 @@ pub fn connect_and_exec(
 
     let ssh_config = ssh_config.clone();
     let remote_command = remote_command.to_owned();
-    let stdin_data = stdin_data.map(|d| d.to_vec());
+    let stdin_data = stdin_data.map(<[u8]>::to_vec);
 
     std::thread::Builder::new()
         .name("ssh-bridge".to_owned())
@@ -423,21 +423,18 @@ async fn bridge_loop(
                         start_shutdown(&mut shutdown_deadline);
                     }
                     Some(russh::ChannelMsg::Close) | None => break,
-                    _ => continue,
+                    _ => {}
                 }
             }
             write_data = write_rx.recv(), if writes_open => {
-                match write_data {
-                    Some(data) => {
-                        if handle.data(channel_id, data).await.is_err() {
-                            break;
-                        }
+                if let Some(data) = write_data {
+                    if handle.data(channel_id, data).await.is_err() {
+                        break;
                     }
-                    None => {
-                        writes_open = false;
-                        let _ = channel.eof().await;
-                        start_shutdown(&mut shutdown_deadline);
-                    }
+                } else {
+                    writes_open = false;
+                    let _ = channel.eof().await;
+                    start_shutdown(&mut shutdown_deadline);
                 }
             }
             () = grace_expired => break,
@@ -595,7 +592,7 @@ fn joined<T: AsRef<str>>(names: &[T]) -> String {
 /// The time limit that stands for "no time-based re-key": tokio's own
 /// ceiling for a sleep (`tokio::time::sleep` clamps to 30 years), so neither
 /// russh's elapsed-time comparison nor its re-key timer can overflow.
-const NO_REKEY_INTERVAL: Duration = Duration::from_secs(30 * 365 * 86_400);
+const NO_REKEY_INTERVAL: Duration = Duration::from_hours(262800);
 
 /// Maps `RekeyLimit` onto russh's re-key bounds.
 ///
@@ -669,20 +666,17 @@ fn build_host_key_options(cfg: &SshConfig, resolved_ip: Option<String>) -> HostK
         .map(Some)
         .collect::<Vec<Option<PathBuf>>>();
 
-    let (check_sources, learn_target) = match &cfg.user_known_hosts_files {
-        Some(user) => {
-            let mut sources: Vec<Option<PathBuf>> = user.iter().cloned().map(Some).collect();
-            sources.extend(global);
-            // Learn into the first user file, or disable learning when the
-            // user list is empty (an explicit `none`).
-            let learn = user.first().map(|first| Some(first.clone()));
-            (sources, learn)
-        }
-        None => {
-            let mut sources = vec![cfg.known_hosts_file.clone()];
-            sources.extend(global);
-            (sources, Some(cfg.known_hosts_file.clone()))
-        }
+    let (check_sources, learn_target) = if let Some(user) = &cfg.user_known_hosts_files {
+        let mut sources: Vec<Option<PathBuf>> = user.iter().cloned().map(Some).collect();
+        sources.extend(global);
+        // Learn into the first user file, or disable learning when the
+        // user list is empty (an explicit `none`).
+        let learn = user.first().map(|first| Some(first.clone()));
+        (sources, learn)
+    } else {
+        let mut sources = vec![cfg.known_hosts_file.clone()];
+        sources.extend(global);
+        (sources, Some(cfg.known_hosts_file.clone()))
     };
 
     HostKeyOptions {
@@ -1137,7 +1131,12 @@ mod tests {
     fn build_client_config_prefers_curve25519_kex() {
         let ssh_config = SshConfig::default();
         let config = build_client_config(&ssh_config).expect("config builds");
-        let kex_names: Vec<&str> = config.preferred.kex.iter().map(|k| k.as_ref()).collect();
+        let kex_names: Vec<&str> = config
+            .preferred
+            .kex
+            .iter()
+            .map(std::convert::AsRef::as_ref)
+            .collect();
         assert_eq!(
             kex_names[0], "curve25519-sha256",
             "curve25519-sha256 must be first KEX preference"
@@ -1148,9 +1147,12 @@ mod tests {
     fn build_client_config_excludes_post_quantum_kex() {
         let ssh_config = SshConfig::default();
         let config = build_client_config(&ssh_config).expect("config builds");
-        let kex_names: Vec<&str> = config.preferred.kex.iter().map(|k| k.as_ref()).collect();
         assert!(
-            !kex_names.contains(&"mlkem768x25519-sha256"),
+            !config
+                .preferred
+                .kex
+                .iter()
+                .any(|name| name.as_ref() == "mlkem768x25519-sha256"),
             "post-quantum KEX should not be in the fast-path preference list"
         );
     }
@@ -1190,7 +1192,12 @@ mod tests {
         };
 
         let config = build_client_config(&ssh_config).expect("config builds");
-        let cipher_names: Vec<&str> = config.preferred.cipher.iter().map(|c| c.as_ref()).collect();
+        let cipher_names: Vec<&str> = config
+            .preferred
+            .cipher
+            .iter()
+            .map(std::convert::AsRef::as_ref)
+            .collect();
         assert_eq!(cipher_names.len(), 2);
         assert_eq!(cipher_names[0], "aes256-gcm@openssh.com");
         assert_eq!(cipher_names[1], "chacha20-poly1305@openssh.com");
@@ -1200,7 +1207,12 @@ mod tests {
     fn build_client_config_uses_hardware_detected_ciphers_by_default() {
         let ssh_config = SshConfig::default();
         let config = build_client_config(&ssh_config).expect("config builds");
-        let cipher_names: Vec<&str> = config.preferred.cipher.iter().map(|c| c.as_ref()).collect();
+        let cipher_names: Vec<&str> = config
+            .preferred
+            .cipher
+            .iter()
+            .map(std::convert::AsRef::as_ref)
+            .collect();
 
         // Should contain the three ciphers from cipher::default_ciphers().
         assert_eq!(cipher_names.len(), 3);

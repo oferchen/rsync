@@ -21,15 +21,12 @@ pub struct RenderOptions {
 
 /// Renders the release template with substituted placeholders.
 pub fn execute(workspace: &Path, options: RenderOptions) -> TaskResult<()> {
-    let version = match options.version {
-        Some(v) => {
-            let v = v.strip_prefix('v').unwrap_or(&v);
-            format!("v{v}")
-        }
-        None => {
-            let branding = load_workspace_branding(workspace)?;
-            format!("v{}", branding.rust_version)
-        }
+    let version = if let Some(v) = options.version {
+        let v = v.strip_prefix('v').unwrap_or(&v);
+        format!("v{v}")
+    } else {
+        let branding = load_workspace_branding(workspace)?;
+        format!("v{}", branding.rust_version)
     };
 
     let prev_version = find_previous_tag(workspace, &version)?;
@@ -41,26 +38,23 @@ pub fn execute(workspace: &Path, options: RenderOptions) -> TaskResult<()> {
         .replace("{{VERSION}}", &version)
         .replace("{{PREV_VERSION}}", &prev_version);
 
-    match options.output {
-        Some(path) => {
-            let resolved = if path.is_absolute() {
-                path
-            } else {
-                workspace.join(path)
-            };
-            std::fs::write(&resolved, &rendered).map_err(|e| {
-                TaskError::Io(std::io::Error::new(
-                    e.kind(),
-                    format!("failed to write {}: {e}", resolved.display()),
-                ))
-            })?;
-            println!("Rendered release notes to {}", resolved.display());
-        }
-        None => {
-            let stdout = std::io::stdout();
-            let mut handle = stdout.lock();
-            handle.write_all(rendered.as_bytes())?;
-        }
+    if let Some(path) = options.output {
+        let resolved = if path.is_absolute() {
+            path
+        } else {
+            workspace.join(path)
+        };
+        std::fs::write(&resolved, &rendered).map_err(|e| {
+            TaskError::Io(std::io::Error::new(
+                e.kind(),
+                format!("failed to write {}: {e}", resolved.display()),
+            ))
+        })?;
+        println!("Rendered release notes to {}", resolved.display());
+    } else {
+        let stdout = std::io::stdout();
+        let mut handle = stdout.lock();
+        handle.write_all(rendered.as_bytes())?;
     }
 
     Ok(())

@@ -57,7 +57,7 @@ impl<R> Parts<R> {
     ///
     /// Returns `TryMapInnerError` carrying the closure's error and the original value when
     /// `map` fails.
-    pub fn try_map_inner<F, T, E>(self, map: F) -> Result<Parts<T>, TryMapInnerError<Parts<R>, E>>
+    pub fn try_map_inner<F, T, E>(self, map: F) -> Result<Parts<T>, TryMapInnerError<Self, E>>
     where
         F: FnOnce(R) -> Result<T, (E, R)>,
     {
@@ -75,7 +75,7 @@ impl<R> Parts<R> {
             }),
             Err((error, original)) => Err(TryMapInnerError::new(
                 error,
-                Parts {
+                Self {
                     decision,
                     buffer,
                     inner: original,

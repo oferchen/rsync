@@ -20,7 +20,14 @@ pub fn execute(workspace: &Path, options: PackageOptions) -> TaskResult<()> {
     println!("Preparing {}", branding.summary());
 
     if options.build_deb || options.build_rpm {
-        build_workspace_binaries(workspace, &branding, &options.profile, None, None, true)?;
+        build_workspace_binaries(
+            workspace,
+            &branding,
+            options.profile.as_ref(),
+            None,
+            None,
+            true,
+        )?;
     }
 
     if options.build_deb {
@@ -47,7 +54,12 @@ pub fn execute(workspace: &Path, options: PackageOptions) -> TaskResult<()> {
         )?;
 
         if let Some(variant) = &options.deb_variant {
-            rename_deb_with_variant_suffix(workspace, &branding, &options.profile, variant)?;
+            rename_deb_with_variant_suffix(
+                workspace,
+                &branding,
+                options.profile.as_ref(),
+                variant,
+            )?;
         }
     }
 
@@ -126,12 +138,12 @@ pub fn execute(workspace: &Path, options: PackageOptions) -> TaskResult<()> {
             build_workspace_binaries(
                 workspace,
                 &branding,
-                &options.profile,
+                options.profile.as_ref(),
                 Some(build.spec.target_triple),
                 build.linker.as_ref(),
                 true,
             )?;
-            tarball::build_tarball(workspace, &branding, &options.profile, &build.spec)?;
+            tarball::build_tarball(workspace, &branding, options.profile.as_ref(), &build.spec)?;
         }
     }
 
@@ -150,7 +162,7 @@ fn resolve_tarball_builds(
         match resolve_cross_compiler(workspace, &spec, host_arch) {
             Ok(linker) => builds.push(TarballBuild { spec, linker }),
             Err(TaskError::ToolMissing(message)) => {
-                skipped.push(SkippedTarballSpec { spec, message })
+                skipped.push(SkippedTarballSpec { spec, message });
             }
             Err(error) => return Err(error),
         }
@@ -171,7 +183,7 @@ pub(super) fn resolve_tarball_cross_compilers_for_tests(
 pub(super) fn build_workspace_binaries(
     workspace: &Path,
     branding: &WorkspaceBranding,
-    profile: &Option<OsString>,
+    profile: Option<&OsString>,
     target: Option<&str>,
     linker_override: Option<&LinkerOverride>,
     include_legacy: bool,
@@ -261,9 +273,7 @@ fn resolve_cross_compiler(
             Ok(()) => {
                 return candidate.configure(workspace, spec.target_triple);
             }
-            Err(TaskError::ToolMissing(_)) => {
-                continue;
-            }
+            Err(TaskError::ToolMissing(_)) => {}
             Err(error) => {
                 return Err(error);
             }
@@ -329,7 +339,7 @@ impl WorkspaceBuildCommandBuilder {
 }
 
 fn workspace_build_command(
-    profile: &Option<OsString>,
+    profile: Option<&OsString>,
     target: Option<&str>,
     linker_override: Option<&LinkerOverride>,
 ) -> TaskResult<WorkspaceBuildCommand> {
@@ -403,7 +413,7 @@ fn features_to_string(value: &OsStr, var: &str) -> TaskResult<String> {
 fn ensure_legacy_launchers(
     workspace: &Path,
     branding: &WorkspaceBranding,
-    profile: &Option<OsString>,
+    profile: Option<&OsString>,
     target: Option<&str>,
 ) -> TaskResult<()> {
     let mut base = workspace.join("target");
@@ -411,7 +421,7 @@ fn ensure_legacy_launchers(
         base.push(target);
     }
 
-    let profile_dir = profile.as_ref().map_or_else(
+    let profile_dir = profile.map_or_else(
         || String::from("debug"),
         |value| value.to_string_lossy().into_owned(),
     );
@@ -589,10 +599,10 @@ fn create_zig_linker_shim(
 fn rename_deb_with_variant_suffix(
     workspace: &Path,
     branding: &WorkspaceBranding,
-    profile: &Option<OsString>,
+    profile: Option<&OsString>,
     variant: &str,
 ) -> TaskResult<()> {
-    let profile_dir = profile.as_ref().map_or_else(
+    let profile_dir = profile.map_or_else(
         || String::from("debug"),
         |v| v.to_string_lossy().into_owned(),
     );
@@ -608,7 +618,9 @@ fn rename_deb_with_variant_suffix(
                 "{}_{}",
                 branding.client_bin, branding.rust_version
             ))
-            && filename.ends_with(".deb")
+            && Path::new(filename)
+                .extension()
+                .is_some_and(|ext| ext == "deb")
             && !filename.contains(&format!("_{variant}.deb"))
         {
             let new_filename = filename.replace(".deb", &format!("_{variant}.deb"));
@@ -694,7 +706,7 @@ mod build_command_tests {
         guard.set("OC_RSYNC_PACKAGE_DEFAULT_FEATURES", "0");
         guard.set("OC_RSYNC_PACKAGE_FEATURES", "zstd lz4 iconv");
 
-        let command = workspace_build_command(&Some(OsString::from("dist")), None, None)
+        let command = workspace_build_command(Some(&OsString::from("dist")), None, None)
             .expect("command builds");
         let args: Vec<String> = command
             .args
@@ -730,7 +742,7 @@ mod build_command_tests {
 
         // Skip invoking cargo; instead rely on placeholders.
         guard.set("OC_RSYNC_PACKAGE_SKIP_BUILD", "1");
-        ensure_legacy_launchers(workspace, &branding, &Some(OsString::from("dist")), None)
+        ensure_legacy_launchers(workspace, &branding, Some(&OsString::from("dist")), None)
             .expect("ensure legacy launchers succeeds");
 
         let legacy = base.join(format!("{}{}", branding.legacy_client_bin, extension));

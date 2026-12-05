@@ -84,7 +84,9 @@ impl ProtectedRegular {
         } else {
             None
         };
-        let daemon_url = daemon.as_ref().map(|d| d.module_url());
+        let daemon_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
 
         for who in ["up", "oc"] {
             let client = if who == "up" { ctx.upstream } else { ctx.oc };

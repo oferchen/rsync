@@ -106,7 +106,9 @@ impl ModifyWindow {
             },
             _ => None,
         };
-        let module_url = daemon.as_ref().map(|d| d.module_url());
+        let module_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
         let flags = windowed_flags();
 
         match run_client(
@@ -156,7 +158,7 @@ impl ModifyWindow {
 /// The windowed flag set: shared base plus `--modify-window=2`.
 fn windowed_flags() -> Vec<String> {
     BASE.iter()
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
         .chain(std::iter::once(WINDOW.to_string()))
         .collect()
 }
@@ -168,7 +170,7 @@ fn windowed_flags() -> Vec<String> {
 fn assert_control_transfers(upstream: &Path, src: &Path, root: &Path) -> Result<(), String> {
     let dst = root.join("control");
     seed(&dst)?;
-    let flags: Vec<String> = BASE.iter().map(|s| s.to_string()).collect();
+    let flags: Vec<String> = BASE.iter().map(std::string::ToString::to_string).collect();
     let out = run_client(
         Transport::Local,
         upstream,

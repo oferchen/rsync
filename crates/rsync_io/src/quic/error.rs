@@ -205,7 +205,7 @@ mod tests {
 
     fn is_protocol(err: &io::Error) -> bool {
         err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>())
+            .is_some_and(<dyn std::error::Error + Send + Sync>::is::<protocol::ProtocolViolation>)
     }
 
     /// WHY: an idle/handshake timeout must reach `ExitCode::Timeout` (30) - the

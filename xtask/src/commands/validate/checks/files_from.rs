@@ -19,6 +19,7 @@
 //! both client runs, and the ssh transports are skipped when no sshd answers on
 //! localhost:22.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -118,7 +119,9 @@ impl FilesFrom {
         } else {
             None
         };
-        let daemon_url = daemon.as_ref().map(|d| d.module_url());
+        let daemon_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
 
         let up = run_client(
             transport.for_upstream(),
@@ -236,7 +239,10 @@ fn subset_problem(entries: &[String]) -> Option<String> {
 /// entry with `\n`; the `--from0` file terminates each with a NUL byte (`\0`),
 /// which is how rsync distinguishes entries when `--from0` is set.
 fn write_lists(list: &Path, list0: &Path) -> Result<(), String> {
-    let newline: String = REQUIRED.iter().map(|e| format!("{e}\n")).collect();
+    let newline = REQUIRED.iter().fold(String::new(), |mut out, e| {
+        let _ = writeln!(out, "{e}");
+        out
+    });
     let mut nul: Vec<u8> = Vec::new();
     for entry in REQUIRED {
         nul.extend_from_slice(entry.as_bytes());

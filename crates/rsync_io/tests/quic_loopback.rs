@@ -418,7 +418,9 @@ fn cc_round_trip() {
 /// mutation cannot bleed into the parallel default-controller tests.
 #[test]
 fn round_trip_under_each_congestion_controller() {
-    let _guard = CC_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = CC_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for controller in ["bbr", "cubic"] {
         let _cc = platform::env::EnvGuard::set("OC_RSYNC_QUIC_CC", controller);
         cc_round_trip();

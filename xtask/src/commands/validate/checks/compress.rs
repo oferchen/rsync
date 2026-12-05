@@ -68,7 +68,7 @@ impl Compress {
         let flags: Vec<String> = BASE_FLAGS
             .iter()
             .chain(compress_args.iter())
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
 
         match pull_into(
@@ -133,7 +133,7 @@ fn tree_bytes(root: &Path) -> u64 {
     support::rel_entries(root)
         .iter()
         .filter_map(|rel| root.join(rel).symlink_metadata().ok())
-        .filter(|m| m.is_file())
+        .filter(std::fs::Metadata::is_file)
         .map(|m| m.len())
         .sum()
 }

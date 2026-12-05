@@ -30,3 +30,6 @@ regex = "1"
 [dev-dependencies]
 platform = { path = "../crates/platform" }
 test-support = { path = "../crates/test-support" }
+
+[lints]
+workspace = true

@@ -277,7 +277,7 @@ impl<'a> NegotiationBufferedSlices<'a> {
 
                     IoSlice::advance_slices(&mut segments, written);
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) if err.kind() == io::ErrorKind::Unsupported => break,
                 Err(err) => return Err(err),
             }

@@ -28,13 +28,11 @@ fn negotiate_session_detects_binary_transport() {
     assert!(!handshake.remote_protocol_was_clamped());
     assert!(!handshake.local_protocol_was_capped());
 
-    let transport = match handshake.into_binary() {
-        Ok(handshake) => {
-            assert_eq!(handshake.remote_protocol(), remote_version);
-            handshake.into_stream().into_inner()
-        }
-        Err(_) => panic!("binary handshake expected"),
+    let Ok(handshake) = handshake.into_binary() else {
+        panic!("binary handshake expected");
     };
+    assert_eq!(handshake.remote_protocol(), remote_version);
+    let transport = handshake.into_stream().into_inner();
 
     assert_eq!(
         transport.writes(),
@@ -80,13 +78,11 @@ fn negotiate_session_detects_legacy_transport() {
     );
     assert!(!handshake.local_protocol_was_capped());
 
-    let transport = match handshake.into_legacy() {
-        Ok(handshake) => {
-            assert_eq!(handshake.server_greeting().advertised_protocol(), 31);
-            handshake.into_stream().into_inner()
-        }
-        Err(_) => panic!("legacy handshake expected"),
+    let Ok(handshake) = handshake.into_legacy() else {
+        panic!("legacy handshake expected");
     };
+    assert_eq!(handshake.server_greeting().advertised_protocol(), 31);
+    let transport = handshake.into_stream().into_inner();
 
     assert_eq!(transport.writes(), client_greeting(33));
     assert_eq!(transport.flushes(), 1);

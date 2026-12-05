@@ -30,7 +30,7 @@ impl Check for DryRun {
         if let Err(e) = support::build_backdated_tree(&src) {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -157,8 +157,8 @@ fn is_itemize_row(line: &str) -> bool {
 /// either side is reported as an empty string). `None` when the plans are equal.
 fn first_diff(oc: &[String], up: &[String]) -> Option<(usize, String, String)> {
     for idx in 0..oc.len().max(up.len()) {
-        let oc_row = oc.get(idx).map(String::as_str).unwrap_or("");
-        let up_row = up.get(idx).map(String::as_str).unwrap_or("");
+        let oc_row = oc.get(idx).map_or("", String::as_str);
+        let up_row = up.get(idx).map_or("", String::as_str);
         if oc_row != up_row {
             return Some((idx, oc_row.to_string(), up_row.to_string()));
         }

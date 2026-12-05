@@ -233,7 +233,10 @@ impl SshConnection {
     /// reaped.
     pub fn wait(mut self) -> io::Result<ExitStatus> {
         let _ = self.close_stdin();
-        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match guard.take() {
             Some(mut child) => {
                 drop(guard);
@@ -253,7 +256,10 @@ impl SshConnection {
     /// Returns the wait error, or `io::ErrorKind::InvalidInput` when the child was already
     /// reaped.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match guard.as_mut() {
             Some(child) => child.try_wait(),
             None => Err(io::Error::new(
@@ -289,7 +295,10 @@ impl SshConnection {
         })?;
 
         {
-            let guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = self
+                .child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.is_none() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -408,11 +417,13 @@ impl ConnectWatchdog {
             .name("ssh-connect-watchdog".into())
             .spawn(move || {
                 let (lock, cvar) = &*thread_pair;
-                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                let guard = lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 // Wait until timeout or cancellation signal.
                 let (_guard, result) = cvar
                     .wait_timeout_while(guard, timeout, |notified| !*notified)
-                    .unwrap_or_else(|e| e.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
 
                 // If we were cancelled, exit quietly.
                 if thread_cancelled.load(Ordering::Acquire) {
@@ -561,7 +572,10 @@ impl SshChildHandle {
     ///
     /// Returns an error if the child was already taken by a prior wait/drop.
     fn take_and_wait_child(&mut self) -> io::Result<ExitStatus> {
-        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match guard.take() {
             Some(mut child) => {
                 drop(guard);
@@ -601,7 +615,11 @@ impl SshChildHandle {
     pub fn poll_exit_deferred(mut self) -> io::Result<(Option<ExitStatus>, Option<CleanupChild>)> {
         drop(self.connect_watchdog.take());
         drop(self.io_stall_watchdog.take());
-        let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let child = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         let Some(mut child) = child else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -656,7 +674,12 @@ impl Drop for CleanupChild {
             // upstream: util1.c:707 kill_all() ignores kill()'s result.
             let _ = platform::signal::send_sigusr1(pid);
         }
-        drop(self.writer.lock().unwrap_or_else(|e| e.into_inner()).take());
+        drop(
+            self.writer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
     }
 }
 
@@ -670,10 +693,13 @@ impl Drop for SshChildHandle {
         // Reap the child to prevent zombies. Unlike SshConnection::Drop,
         // stdin is not owned here (it lives in SshWriter) so we skip the
         // close_stdin step.
-        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(mut child) = guard.take() {
             drop(guard);
-            if let Ok(None) = child.try_wait() {
+            if matches!(child.try_wait(), Ok(None)) {
                 let _ = child.kill();
             }
             let _ = child.wait();
@@ -738,9 +764,12 @@ impl Drop for SshConnection {
 
         let _ = self.close_stdin();
 
-        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(ref mut child) = *guard {
-            if let Ok(None) = child.try_wait() {
+            if matches!(child.try_wait(), Ok(None)) {
                 let _ = child.kill();
             }
             let _ = child.wait();

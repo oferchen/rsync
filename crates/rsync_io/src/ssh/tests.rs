@@ -219,22 +219,19 @@ fn stalled_read_aborts_with_timeout_error() {
 
     // io_timeout is 300ms, so the watchdog fires at ~300-450ms; 8s tolerates a
     // heavily loaded runner yet is far below any test-harness hang cap.
-    match rx.recv_timeout(std::time::Duration::from_secs(8)) {
-        Ok((elapsed, outcome)) => {
-            worker.join().expect("reader thread panicked");
-            assert_eq!(
-                outcome,
-                Err(std::io::ErrorKind::TimedOut),
-                "stalled read must map to a timeout after {elapsed:?}"
-            );
-        }
-        Err(_) => {
-            // Watchdog never fired: kill the child so the worker unblocks and
-            // the process can exit, then fail loudly.
-            drop(handle);
-            let _ = worker.join();
-            panic!("stalled read did not time out within 8s: watchdog never fired");
-        }
+    if let Ok((elapsed, outcome)) = rx.recv_timeout(std::time::Duration::from_secs(8)) {
+        worker.join().expect("reader thread panicked");
+        assert_eq!(
+            outcome,
+            Err(std::io::ErrorKind::TimedOut),
+            "stalled read must map to a timeout after {elapsed:?}"
+        );
+    } else {
+        // Watchdog never fired: kill the child so the worker unblocks and
+        // the process can exit, then fail loudly.
+        drop(handle);
+        let _ = worker.join();
+        panic!("stalled read did not time out within 8s: watchdog never fired");
     }
 }
 
@@ -1858,8 +1855,9 @@ fn shutting_the_wire_down_ends_a_blocked_write_with_the_shutdown_error() {
         .recv_timeout(Duration::from_secs(60))
         .expect("the blocked write never returned");
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<fast_io::signal::SignalShutdown>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + Send + Sync>::is::<fast_io::signal::SignalShutdown>
+        ),
         "{err}"
     );
     wire_thread.join().expect("wire thread");

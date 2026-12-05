@@ -98,7 +98,9 @@ impl LinkDest {
         } else {
             None
         };
-        let daemon_url = daemon.as_ref().map(|d| d.module_url());
+        let daemon_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
 
         let up = run_client(
             transport.for_upstream(),

@@ -63,7 +63,7 @@ impl Check for Stats {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
         let expected_entries = support::entry_count(&src);
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -140,8 +140,8 @@ impl Stats {
             let oc_val = oc_fields.get(*field);
             let up_val = up_fields.get(*field);
             if oc_val != up_val {
-                let oc_disp = oc_val.map(String::as_str).unwrap_or("(absent)");
-                let up_disp = up_val.map(String::as_str).unwrap_or("(absent)");
+                let oc_disp = oc_val.map_or("(absent)", String::as_str);
+                let up_disp = up_val.map_or("(absent)", String::as_str);
                 return CheckOutcome::fail(
                     self.name(),
                     label,

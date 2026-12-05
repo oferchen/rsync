@@ -202,14 +202,14 @@ impl GoldenMessages {
             .messages
             .iter()
             .filter(|m| m.scenario == scenario)
-            .map(|m| m.to_matcher())
+            .map(StoredMessage::to_matcher)
             .collect();
 
         let groups: Vec<GroupMatcher> = self
             .message_groups
             .iter()
             .filter(|g| g.scenario == scenario)
-            .map(|g| g.to_matcher())
+            .map(StoredMessageGroup::to_matcher)
             .collect();
 
         (matchers, groups)

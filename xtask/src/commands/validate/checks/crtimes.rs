@@ -58,7 +58,7 @@ impl Check for Crtimes {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
         let expected = support::entry_count(&src);
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -181,8 +181,7 @@ fn upstream_supports_crtimes(upstream: &Path) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Probe whether the work filesystem exposes birth times. Writes a throwaway
@@ -195,7 +194,7 @@ fn work_exposes_birth_times(work: &Path) -> bool {
     }
     let raw = support::capture("stat", &["-c", "%W", &probe.to_string_lossy()]).ok();
     let _ = std::fs::remove_file(&probe);
-    raw.map(|v| birth_exposed(&v)).unwrap_or(false)
+    raw.is_some_and(|v| birth_exposed(&v))
 }
 
 /// True when a `stat -c %W` value denotes an exposed birth time. Empty, `-`, and

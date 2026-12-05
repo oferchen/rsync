@@ -4,6 +4,8 @@
 //! TCP connect, host key verification, authentication, key loading, and
 //! I/O during data transfer.
 
+use std::fmt::Write as _;
+
 /// Errors from the embedded SSH transport layer.
 ///
 /// Each variant maps to a distinct failure mode in the SSH connection
@@ -303,7 +305,10 @@ pub enum SshError {
 
 /// Renders each refused line on its own line, ahead of the fatal summary.
 fn render_lines(lines: &[String]) -> String {
-    lines.iter().map(|line| format!("{line}\n")).collect()
+    lines.iter().fold(String::new(), |mut out, line| {
+        let _ = writeln!(out, "{line}");
+        out
+    })
 }
 
 /// A `known_hosts` entry that records a different key than the server sent.
@@ -415,8 +420,10 @@ impl SshError {
     pub fn ssh_stderr(&self) -> String {
         self.ssh_messages()
             .iter()
-            .map(|message| format!("{message}\r\n"))
-            .collect()
+            .fold(String::new(), |mut out, message| {
+                let _ = write!(out, "{message}\r\n");
+                out
+            })
     }
 }
 

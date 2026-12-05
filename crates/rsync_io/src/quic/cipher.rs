@@ -259,7 +259,11 @@ mod tests {
     use rustls::CipherSuite;
 
     fn suite_ids(provider: &CryptoProvider) -> Vec<CipherSuite> {
-        provider.cipher_suites.iter().map(|s| s.suite()).collect()
+        provider
+            .cipher_suites
+            .iter()
+            .map(rustls::SupportedCipherSuite::suite)
+            .collect()
     }
 
     #[test]

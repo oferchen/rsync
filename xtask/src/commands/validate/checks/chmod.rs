@@ -97,7 +97,7 @@ impl Chmod {
         let up_dst = root.join(format!("up-{}-{n}", transport.label()));
         let flags: Vec<String> = ["-rlptgoD", "--numeric-ids", spec.arg]
             .iter()
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
 
         let up = match pull_into(
@@ -203,8 +203,8 @@ fn eprint_modes(oc: &Path, up: &Path) {
     rels.sort();
     rels.dedup();
     for rel in rels {
-        let oc_mode = a.get(rel).map(|m| format!("{m:o}")).unwrap_or("-".into());
-        let up_mode = b.get(rel).map(|m| format!("{m:o}")).unwrap_or("-".into());
+        let oc_mode = a.get(rel).map_or_else(|| "-".into(), |m| format!("{m:o}"));
+        let up_mode = b.get(rel).map_or_else(|| "-".into(), |m| format!("{m:o}"));
         eprintln!("  {}: oc={oc_mode} upstream={up_mode}", rel.display());
     }
 }

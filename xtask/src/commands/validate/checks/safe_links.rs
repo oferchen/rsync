@@ -85,7 +85,7 @@ impl SafeLinks {
 
         let flags: Vec<String> = ["-rlptgoD", "--safe-links", "--numeric-ids"]
             .iter()
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
         let up_dst = root.join(format!("up-{label}"));
         let oc_dst = root.join(format!("oc-{label}"));
