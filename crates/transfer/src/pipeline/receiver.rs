@@ -1777,6 +1777,8 @@ mod tests {
 
     /// Commits an 11-byte file into a 4 MiB `--preallocate` reservation with
     /// the trim told to fail, whole or streamed, and checks the run carries on.
+    /// `poll` collects through the non-blocking drain the transfer loop uses,
+    /// looping on `pending_commits` so a missing emission fails, not hangs.
     ///
     /// A failed trim of the overestimate is reported and the file carries on.
     /// Upstream calls `rsyserr(FERROR_XFER, errno, "ftruncate failed on %s",
@@ -1787,7 +1789,7 @@ mod tests {
     ///
     /// upstream: receiver.c:668-671; log.c:418 - `got_xfer_error = 1`.
     #[cfg(target_os = "linux")]
-    fn assert_failed_trim_is_reported_and_the_file_lands(whole_file: bool) {
+    fn assert_failed_trim_is_reported_and_the_file_lands(whole_file: bool, poll: bool) {
         use crate::generator::io_error_flags::{IOERR_GENERAL, to_exit_code};
 
         let dir = test_support::create_tempdir();
@@ -1843,9 +1845,21 @@ mod tests {
             false,
         );
 
-        let (bytes, errors) = pr
-            .drain_all_results()
-            .expect("a failed trim must not stop the file or the run");
+        let (bytes, errors) = if poll {
+            let (mut bytes, mut errors) = (0, Vec::new());
+            while pr.pending_commits > 0 {
+                let (drained_bytes, drained) = pr
+                    .drain_ready_results()
+                    .expect("a failed trim must not stop the file or the run");
+                bytes += drained_bytes;
+                errors.extend(drained);
+                std::thread::yield_now();
+            }
+            (bytes, errors)
+        } else {
+            pr.drain_all_results()
+                .expect("a failed trim must not stop the file or the run")
+        };
         assert_eq!(
             pr.drain_warnings(),
             vec![(
@@ -1872,13 +1886,19 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_preallocation_trim_on_a_whole_file_is_reported_and_it_lands() {
-        assert_failed_trim_is_reported_and_the_file_lands(true);
+        assert_failed_trim_is_reported_and_the_file_lands(true, false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_preallocation_trim_is_reported_when_results_are_polled() {
+        assert_failed_trim_is_reported_and_the_file_lands(true, true);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_preallocation_trim_on_a_streamed_file_is_reported_and_it_lands() {
-        assert_failed_trim_is_reported_and_the_file_lands(false);
+        assert_failed_trim_is_reported_and_the_file_lands(false, false);
     }
 
     /// The commit path runs mkstemp, backup, rename and metadata behind one
