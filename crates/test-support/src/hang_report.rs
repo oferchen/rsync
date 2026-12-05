@@ -8,6 +8,7 @@
 //! and kernel wait channel, plus a user-space backtrace when `eu-stack` is
 //! allowed to attach, and then kills the group so no transfer outlives the test.
 
+use std::fmt::Write as _;
 use std::io;
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, Once};
@@ -44,7 +45,9 @@ pub fn run_reporting_hangs(command: &mut Command) -> io::Result<Output> {
 }
 
 fn set_watched(group: Option<u32>) {
-    *WATCHED_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = group;
+    *WATCHED_GROUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = group;
 }
 
 fn install_hook() -> io::Result<()> {
@@ -56,7 +59,9 @@ fn install_hook() -> io::Result<()> {
 /// The `SIGTERM` path: report every process of the watched group, kill the
 /// group, and fail the test.
 fn report_and_exit() {
-    let group = *WATCHED_GROUP.lock().unwrap_or_else(|e| e.into_inner());
+    let group = *WATCHED_GROUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(group) = group {
         eprintln!("hang: terminated while waiting on process group {group}");
         for pid in group_members(group) {
@@ -123,11 +128,13 @@ fn describe_process(pid: u32) -> String {
         for tid in tids {
             let task = format!("/proc/{pid}/task/{tid}");
             let state = stat_fields(&format!("{task}/stat")).map_or('?', |f| f.state);
-            out.push_str(&format!(
+            write!(
+                out,
                 "\n  thread {tid} {:<16} state {state} wchan {}",
                 read(format!("{task}/comm")).trim_end(),
                 read(format!("{task}/wchan")).trim_end(),
-            ));
+            )
+            .expect("writing to a String cannot fail");
         }
     }
     match Command::new("eu-stack")

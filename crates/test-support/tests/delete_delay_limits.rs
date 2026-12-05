@@ -136,7 +136,7 @@ const TABLE: &[Row] = &[
 /// Sets `dir`'s mtime to a fixed past instant, so every destination directory
 /// differs from its source and itemizes the same way on every run.
 fn backdate(dir: &Path) {
-    let past = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+    let past = SystemTime::UNIX_EPOCH + Duration::from_mins(25000000);
     fs::File::open(dir)
         .and_then(|handle| handle.set_modified(past))
         .expect("backdate directory");

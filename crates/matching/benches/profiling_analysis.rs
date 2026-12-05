@@ -433,7 +433,7 @@ fn bench_strong_checksum_detailed(c: &mut Criterion) {
         let blocks: Vec<Vec<u8>> = (0..16)
             .map(|i| (0..1024).map(|j| ((i + j) % 251) as u8).collect())
             .collect();
-        let block_refs: Vec<&[u8]> = blocks.iter().map(|b| b.as_slice()).collect();
+        let block_refs: Vec<&[u8]> = blocks.iter().map(std::vec::Vec::as_slice).collect();
 
         group.throughput(Throughput::Bytes(16 * 1024));
         group.bench_function("md4_batch_16x1KB", |b| {
@@ -487,7 +487,7 @@ fn bench_memory_patterns_detailed(c: &mut Criterion) {
                     let mut sum = 0u64;
                     for &i in indices {
                         let block = index.block(i);
-                        sum = sum.wrapping_add(block.rolling().value() as u64);
+                        sum = sum.wrapping_add(u64::from(block.rolling().value()));
                     }
                     black_box(sum)
                 });
@@ -506,7 +506,7 @@ fn bench_memory_patterns_detailed(c: &mut Criterion) {
                     let mut sum = 0u64;
                     for &i in indices {
                         let block = index.block(i);
-                        sum = sum.wrapping_add(block.rolling().value() as u64);
+                        sum = sum.wrapping_add(u64::from(block.rolling().value()));
                     }
                     black_box(sum)
                 });

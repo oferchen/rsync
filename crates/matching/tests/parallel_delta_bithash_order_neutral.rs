@@ -392,7 +392,7 @@ fn shifted_content_bithash_is_order_neutral() {
 fn bithash_fingerprint_is_independent_of_stripe_count() {
     let basis = lcg_bytes(0xF1E1_D0A5_1CE0_2025, 96 * 1024);
     let index = build_index(&basis, BLOCK_LEN);
-    let source = basis.clone();
+    let source = basis;
     let generator = DeltaGenerator::new();
 
     let baseline = admit_fingerprint(&index);

@@ -122,8 +122,8 @@ mod tests {
     #[test]
     fn fuzzy_distance_matches_upstream_format() {
         setup_fuzzy(2);
-        // (1 << 16) | 42 -> integer part 1, fractional part 00042.
-        trace_fuzzy_distance("dir/sibling.txt", (1 << 16) | 42);
+        // (1 << 16) + 42 -> integer part 1, fractional part 00042.
+        trace_fuzzy_distance("dir/sibling.txt", (1 << 16) + 42);
         let msgs = fuzzy_messages();
         assert!(
             msgs.iter()

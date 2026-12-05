@@ -169,9 +169,9 @@ impl Workload {
     /// Stable short label used in Criterion bench IDs and stderr summaries.
     const fn label(self) -> &'static str {
         match self {
-            Workload::Sequential => "sequential",
-            Workload::PureMiss => "pure_miss",
-            Workload::Interleaved => "interleaved",
+            Self::Sequential => "sequential",
+            Self::PureMiss => "pure_miss",
+            Self::Interleaved => "interleaved",
         }
     }
 }

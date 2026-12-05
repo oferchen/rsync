@@ -221,7 +221,7 @@ fn assert_sparse_match_invariants(
     // Seq-match coalesces consecutive matched basis blocks into one fat
     // `DeltaToken::Copy`. The planted prefix is always contiguous, so it
     // collapses to at most one Copy token; planted=0 yields zero.
-    let expected_copy_tokens = if planted == 0 { 0 } else { 1 };
+    let expected_copy_tokens = usize::from(planted != 0);
     assert_eq!(
         copy_tokens, expected_copy_tokens,
         "planted prefix must coalesce into at most one fat copy token"

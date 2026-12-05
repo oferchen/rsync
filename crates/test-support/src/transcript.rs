@@ -455,7 +455,7 @@ pub enum TranscriptError {
 impl std::fmt::Display for TranscriptError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TranscriptError::Missing {
+            Self::Missing {
                 direction,
                 path,
                 source,
@@ -464,12 +464,12 @@ impl std::fmt::Display for TranscriptError {
                 "{direction} capture unreadable at {}: {source}",
                 path.display()
             ),
-            TranscriptError::Empty { direction, path } => write!(
+            Self::Empty { direction, path } => write!(
                 f,
                 "{direction} capture at {} is EMPTY - the trampoline forwarded no bytes",
                 path.display()
             ),
-            TranscriptError::Malformed { direction, reason } => {
+            Self::Malformed { direction, reason } => {
                 write!(f, "{direction} capture is malformed: {reason}")
             }
         }
@@ -479,8 +479,8 @@ impl std::fmt::Display for TranscriptError {
 impl std::error::Error for TranscriptError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            TranscriptError::Missing { source, .. } => Some(source),
-            TranscriptError::Empty { .. } | TranscriptError::Malformed { .. } => None,
+            Self::Missing { source, .. } => Some(source),
+            Self::Empty { .. } | Self::Malformed { .. } => None,
         }
     }
 }

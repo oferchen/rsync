@@ -94,3 +94,6 @@ required-features = ["bench-internal"]
 [[test]]
 name = "repeated_basis_block"
 required-features = ["bench-internal"]
+
+[lints]
+workspace = true

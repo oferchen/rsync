@@ -959,7 +959,7 @@ impl DeltaSignatureIndex {
     /// share the same identifier.
     #[inline]
     pub(super) fn identifier(&self) -> usize {
-        self as *const Self as usize
+        std::ptr::from_ref::<Self>(self) as usize
     }
 }
 

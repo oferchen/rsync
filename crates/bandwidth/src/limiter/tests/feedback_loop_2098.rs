@@ -56,7 +56,8 @@ fn drive_until(
 ) -> WindowSample {
     let mut bytes: u128 = 0;
     let mut sleep = Duration::ZERO;
-    while sleep.as_secs_f64() < min_seconds {
+    let min_sleep = Duration::from_secs_f64(min_seconds);
+    while sleep < min_sleep {
         let s = limiter.register(chunk_bytes);
         bytes = bytes.saturating_add(chunk_bytes as u128);
         sleep = sleep.saturating_add(s.requested());

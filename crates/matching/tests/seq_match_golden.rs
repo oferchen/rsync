@@ -109,7 +109,7 @@ fn seq_match_emits_single_fat_copy_for_full_basis_run() {
                 "fat copy len = block_count * block_len"
             );
         }
-        _ => unreachable!(),
+        DeltaToken::Literal(_) => unreachable!(),
     }
 
     // Total matched bytes must equal the full-length-block portion of the

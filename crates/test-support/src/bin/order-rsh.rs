@@ -54,10 +54,10 @@ mod unix {
 
     /// A second handle on `fd`, which must be a socket.
     fn socket_of(fd: &impl AsFd, what: &str) -> UnixStream {
-        fd.as_fd()
-            .try_clone_to_owned()
-            .map(UnixStream::from)
-            .unwrap_or_else(|e| fail(&format!("dup {what} (it must be a socket)"), e))
+        fd.as_fd().try_clone_to_owned().map_or_else(
+            |e| fail(&format!("dup {what} (it must be a socket)"), e),
+            UnixStream::from,
+        )
     }
 
     pub(super) fn run() {

@@ -48,3 +48,6 @@ required-features = ["test-support"]
 [[test]]
 name = "limiter_property"
 required-features = ["test-support"]
+
+[lints]
+workspace = true

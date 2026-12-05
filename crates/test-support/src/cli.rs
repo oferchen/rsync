@@ -53,14 +53,14 @@ pub enum RunnerError {
 impl std::fmt::Display for RunnerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RunnerError::BinaryNotFound => write!(
+            Self::BinaryNotFound => write!(
                 f,
                 "oc-rsync binary missing at {}; refusing to fall back to a stale build",
                 crate::bin_path::workspace_bin_path("oc-rsync").display()
             ),
-            RunnerError::Spawn(e) => write!(f, "failed to spawn oc-rsync: {e}"),
-            RunnerError::Wait(e) => write!(f, "failed to collect child output: {e}"),
-            RunnerError::Timeout { after, stderr } => write!(
+            Self::Spawn(e) => write!(f, "failed to spawn oc-rsync: {e}"),
+            Self::Wait(e) => write!(f, "failed to collect child output: {e}"),
+            Self::Timeout { after, stderr } => write!(
                 f,
                 "oc-rsync exceeded {after:?} timeout and was killed; stderr so far:\n{stderr}"
             ),

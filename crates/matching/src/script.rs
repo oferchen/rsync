@@ -30,7 +30,7 @@ pub enum DeltaToken<'a> {
     },
 }
 
-impl<'a> DeltaToken<'a> {
+impl DeltaToken<'_> {
     /// Returns the number of bytes contributed by this token.
     #[must_use]
     pub fn byte_len(&self) -> usize {

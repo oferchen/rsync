@@ -194,8 +194,9 @@ pub fn trace_match_counters(false_alarms: u64, hash_hits: u64, matches: u64) {
     );
 }
 
-/// Renders the `total:` match-report line - the ONE owner of upstream's
-/// format string (note the double spaces before `hash_hits=`/`false_alarms=`
+/// Renders the `total:` match-report line.
+///
+/// This is the ONE owner of upstream's format string (note the double spaces before `hash_hits=`/`false_alarms=`
 /// and the single space before `data=`; `data` is `big_num(stats.literal_data)`,
 /// which is plain decimal per inums.h:19-23).
 ///

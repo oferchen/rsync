@@ -120,3 +120,6 @@ path = "src/bin/small-buffer-rsh.rs"
 [[bin]]
 name = "rewrite-rsh"
 path = "src/bin/rewrite-rsh.rs"
+
+[lints]
+workspace = true

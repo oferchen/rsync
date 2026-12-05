@@ -79,7 +79,7 @@ fn limiter_accumulates_debt_across_small_writes() {
     let total = recorded
         .iter()
         .copied()
-        .try_fold(Duration::ZERO, |acc, chunk| acc.checked_add(chunk))
+        .try_fold(Duration::ZERO, std::time::Duration::checked_add)
         .expect("sum fits within Duration::MAX");
     assert!(
         total >= Duration::from_micros(MINIMUM_SLEEP_MICROS as u64),

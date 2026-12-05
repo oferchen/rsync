@@ -34,8 +34,8 @@ pub enum BandwidthParseError {
 impl From<SizeArgError> for BandwidthParseError {
     fn from(error: SizeArgError) -> Self {
         match error {
-            SizeArgError::Invalid => BandwidthParseError::Invalid,
-            SizeArgError::TooLarge => BandwidthParseError::TooLarge,
+            SizeArgError::Invalid => Self::Invalid,
+            SizeArgError::TooLarge => Self::TooLarge,
         }
     }
 }

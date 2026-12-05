@@ -163,7 +163,7 @@ fn split_escaped(deps: &str) -> impl Iterator<Item = String> + '_ {
                     current.push(' ');
                     chars.next();
                 }
-                Some('\n') | Some('\r') => {
+                Some('\n' | '\r') => {
                     chars.next();
                 }
                 _ => current.push('\\'),
@@ -257,7 +257,10 @@ mod tests {
                 profile.display()
             )
         });
-        let subtree = within.components().next().map(|c| c.as_os_str());
+        let subtree = within
+            .components()
+            .next()
+            .map(std::path::Component::as_os_str);
         assert!(
             subtree == Some("deps".as_ref()) || subtree == Some("build".as_ref()),
             "test executable {} is not under <profile>/deps or <profile>/build of {}",

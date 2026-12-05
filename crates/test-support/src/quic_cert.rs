@@ -44,9 +44,10 @@ pub fn localhost_self_signed() -> SelfSignedPem {
     }
 }
 
-/// A `localhost` leaf certificate signed by a freshly minted private CA, with
-/// the CA certificate kept separate - the shape of a daemon behind an internal
-/// CA, as opposed to [`localhost_self_signed`]'s self-anchored leaf.
+/// A `localhost` leaf certificate signed by a freshly minted private CA.
+///
+/// The CA certificate is kept separate - the shape of a daemon behind an
+/// internal CA, as opposed to [`localhost_self_signed`]'s self-anchored leaf.
 pub struct CaSignedPem {
     /// PEM certificate of the issuing CA, for the client `--quic-ca`.
     pub ca_pem: String,
@@ -101,12 +102,13 @@ pub fn localhost_ca_signed() -> CaSignedPem {
 pub fn pem_block(label: &str, der: &[u8]) -> String {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
+    use std::fmt::Write as _;
 
     let mut out = format!("-----BEGIN {label}-----\n");
     for chunk in STANDARD.encode(der).as_bytes().chunks(64) {
         out.push_str(std::str::from_utf8(chunk).expect("base64 output is ASCII"));
         out.push('\n');
     }
-    out.push_str(&format!("-----END {label}-----\n"));
+    writeln!(out, "-----END {label}-----").expect("writing to a String cannot fail");
     out
 }

@@ -73,14 +73,13 @@ pub const HASH_KEY_BITS: u32 = 32;
 /// upstream: hashtable.c:55-63.
 #[inline]
 pub fn trace_created(role: HashtableRole, id: usize, requested: usize, size: usize) {
-    if requested != size {
+    if requested == size {
         debug_log!(
             Hash,
             1,
-            "[{}] created hashtable {:x} (req: {}, size: {}, keys: {}-bit)",
+            "[{}] created hashtable {:x} (size: {}, keys: {}-bit)",
             role,
             id,
-            requested,
             size,
             HASH_KEY_BITS
         );
@@ -88,9 +87,10 @@ pub fn trace_created(role: HashtableRole, id: usize, requested: usize, size: usi
         debug_log!(
             Hash,
             1,
-            "[{}] created hashtable {:x} (size: {}, keys: {}-bit)",
+            "[{}] created hashtable {:x} (req: {}, size: {}, keys: {}-bit)",
             role,
             id,
+            requested,
             size,
             HASH_KEY_BITS
         );

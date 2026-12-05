@@ -77,11 +77,11 @@ impl CompressionAlgorithm {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            CompressionAlgorithm::Zlib => "zlib",
+            Self::Zlib => "zlib",
             #[cfg(feature = "lz4")]
-            CompressionAlgorithm::Lz4 => "lz4",
+            Self::Lz4 => "lz4",
             #[cfg(feature = "zstd")]
-            CompressionAlgorithm::Zstd => "zstd",
+            Self::Zstd => "zstd",
         }
     }
 
@@ -93,7 +93,7 @@ impl CompressionAlgorithm {
     pub const fn default_algorithm() -> Self {
         #[cfg(feature = "zstd")]
         {
-            CompressionAlgorithm::Zstd
+            Self::Zstd
         }
         #[cfg(all(not(feature = "zstd"), feature = "lz4"))]
         {
@@ -107,7 +107,7 @@ impl CompressionAlgorithm {
 
     /// Returns the set of algorithms available in the current build.
     #[must_use]
-    pub const fn available() -> &'static [CompressionAlgorithm] {
+    pub const fn available() -> &'static [Self] {
         #[cfg(all(feature = "zstd", feature = "lz4"))]
         {
             const ALGORITHMS: &[CompressionAlgorithm] = &[
@@ -152,16 +152,16 @@ impl CompressionAlgorithm {
     #[must_use]
     pub fn clamp_level(self, level: i32) -> Option<CompressionLevel> {
         match self {
-            CompressionAlgorithm::Zlib => clamp_zlib_level(level).map(CompressionLevel::Precise),
+            Self::Zlib => clamp_zlib_level(level).map(CompressionLevel::Precise),
             #[cfg(feature = "lz4")]
             // upstream: token.c:82-88 - lz4 forces min/max/def to 0 and never
             // disables; oc represents this as the fastest expressible level.
-            CompressionAlgorithm::Lz4 => Some(CompressionLevel::Precise(clamped(1))),
+            Self::Lz4 => Some(CompressionLevel::Precise(clamped(1))),
             // upstream: token.c:72-79,101-104 - reuse the shared resolver so the
             // encoder and the debug-print paths clamp identically. A negative
             // result is preserved as PreciseSigned instead of being raised to 1.
             #[cfg(feature = "zstd")]
-            CompressionAlgorithm::Zstd => Some(CompressionLevel::from_signed(
+            Self::Zstd => Some(CompressionLevel::from_signed(
                 self.resolve_debug_level(level),
             )),
         }
@@ -183,7 +183,7 @@ impl CompressionAlgorithm {
         match self {
             // upstream: token.c:62-70 - zlib/zlibx min 1, max 9 (Z_BEST_COMPRESSION),
             // def 6. CLVL_NOT_SPECIFIED resolves to def; other values saturate.
-            CompressionAlgorithm::Zlib => {
+            Self::Zlib => {
                 if raw_level == CLVL_NOT_SPECIFIED {
                     ZLIB_DEFAULT_LEVEL
                 } else {
@@ -196,7 +196,7 @@ impl CompressionAlgorithm {
             // so "fast" levels below 1 (e.g. --compress-level=-5) are preserved,
             // not raised to 1.
             #[cfg(feature = "zstd")]
-            CompressionAlgorithm::Zstd => {
+            Self::Zstd => {
                 if raw_level == CLVL_NOT_SPECIFIED || raw_level == 0 {
                     ZSTD_DEFAULT_LEVEL
                 } else {
@@ -205,7 +205,7 @@ impl CompressionAlgorithm {
             }
             // upstream: token.c:82-88 - lz4 forces min/max/def to 0.
             #[cfg(feature = "lz4")]
-            CompressionAlgorithm::Lz4 => 0,
+            Self::Lz4 => 0,
         }
     }
 }
@@ -264,11 +264,11 @@ impl FromStr for CompressionAlgorithm {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "zlib" | "zlibx" => Ok(CompressionAlgorithm::Zlib),
+            "zlib" | "zlibx" => Ok(Self::Zlib),
             #[cfg(feature = "lz4")]
-            "lz4" => Ok(CompressionAlgorithm::Lz4),
+            "lz4" => Ok(Self::Lz4),
             #[cfg(feature = "zstd")]
-            "zstd" => Ok(CompressionAlgorithm::Zstd),
+            "zstd" => Ok(Self::Zstd),
             other => Err(CompressionAlgorithmParseError::new(other.to_owned())),
         }
     }

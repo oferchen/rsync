@@ -247,7 +247,7 @@ fn bound_is_inert_on_a_realistic_basis() {
 
     let mut basis = vec![0u8; HONEST_BLOCKS * HONEST_BLOCK_LEN as usize];
     let mut state: u32 = 0x1234_5678;
-    for byte in basis.iter_mut() {
+    for byte in &mut basis {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         *byte = (state >> 24) as u8;
     }

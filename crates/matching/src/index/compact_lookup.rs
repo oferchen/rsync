@@ -339,7 +339,7 @@ fn log2_buckets_for(n_entries: usize) -> u32 {
     let raw = if target <= 1 {
         MIN_LOG2_BUCKETS
     } else {
-        u64::BITS - (target - 1).leading_zeros()
+        (target - 1).bit_width()
     };
     raw.clamp(MIN_LOG2_BUCKETS, MAX_LOG2_BUCKETS)
 }
@@ -360,8 +360,7 @@ mod tests {
     fn find_missing_returns_empty() {
         let mut table = CompactLookup::with_capacity(16);
         table.insert(100, 200, 42);
-        let results: Vec<usize> = table.find_all(999, 999).collect();
-        assert!(results.is_empty());
+        assert!(table.find_all(999, 999).next().is_none());
     }
 
     /// Equal keys come back highest block index first, as upstream's
@@ -381,7 +380,7 @@ mod tests {
     fn distinct_keys_do_not_interfere() {
         let mut table = CompactLookup::with_capacity(64);
         for i in 0u16..20 {
-            table.insert(i, i.wrapping_mul(7), i as u32);
+            table.insert(i, i.wrapping_mul(7), u32::from(i));
         }
         for i in 0u16..20 {
             let results: Vec<usize> = table.find_all(i, i.wrapping_mul(7)).collect();
@@ -432,8 +431,10 @@ mod tests {
         for i in 0..n {
             let sum1 = (i & 0xFFFF) as u16;
             let sum2 = ((i >> 3) & 0xFFFF) as u16;
-            let results: Vec<usize> = table.find_all(sum1, sum2).collect();
-            assert!(results.contains(&i), "missing entry {i}");
+            assert!(
+                table.find_all(sum1, sum2).any(|idx| idx == i),
+                "missing entry {i}"
+            );
         }
     }
 
@@ -571,10 +572,12 @@ mod tests {
             table.insert((i & 0xFFFF) as u16, ((i >> 5) & 0xFFFF) as u16, i as u32);
         }
         for i in (0..n).step_by(97) {
-            let found: Vec<usize> = table
-                .find_all((i & 0xFFFF) as u16, ((i >> 5) & 0xFFFF) as u16)
-                .collect();
-            assert!(found.contains(&i), "missing entry {i}");
+            assert!(
+                table
+                    .find_all((i & 0xFFFF) as u16, ((i >> 5) & 0xFFFF) as u16)
+                    .any(|idx| idx == i),
+                "missing entry {i}"
+            );
         }
 
         // Duplicate keys come back newest-first in wide mode too: the chain

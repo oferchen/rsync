@@ -121,7 +121,7 @@ fn exact_block_matches_found_at_correct_positions() {
         .iter()
         .filter_map(|t| match t {
             DeltaToken::Copy { index, len } => Some((*index, *len)),
-            _ => None,
+            DeltaToken::Literal(_) => None,
         })
         .collect();
 
@@ -224,7 +224,7 @@ fn multiple_identical_blocks_all_matched() {
         .iter()
         .filter_map(|t| match t {
             DeltaToken::Copy { len, .. } => Some(*len),
-            _ => None,
+            DeltaToken::Literal(_) => None,
         })
         .sum();
     assert_eq!(
@@ -249,7 +249,7 @@ fn block_matches_at_different_alignments() {
     let block_len = index.block_length();
 
     // Test different offset positions before the matching block
-    for offset in [1, 7, 15, 31, 63, 127, 255].iter() {
+    for offset in &[1, 7, 15, 31, 63, 127, 255] {
         let mut input = vec![0xFFu8; *offset]; // Non-matching prefix
         input.extend_from_slice(&basis[..block_len]); // Matching block
 
@@ -448,7 +448,7 @@ fn strong_checksum_distinguishes_different_blocks() {
                 .iter()
                 .filter_map(|t| match t {
                     DeltaToken::Copy { index, .. } => Some(*index),
-                    _ => None,
+                    DeltaToken::Literal(_) => None,
                 })
                 .collect();
 
@@ -616,7 +616,7 @@ fn strong_checksum_rejects_crafted_collisions() {
         .iter()
         .filter_map(|t| match t {
             DeltaToken::Copy { index, .. } => Some(*index),
-            _ => None,
+            DeltaToken::Literal(_) => None,
         })
         .collect();
 

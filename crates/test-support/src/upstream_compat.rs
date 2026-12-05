@@ -41,13 +41,13 @@ impl UpstreamVersion {
     /// Short string used in `target/interop/upstream-install/<dir>/`.
     pub fn directory(self) -> &'static str {
         match self {
-            UpstreamVersion::V3_0_9 => "3.0.9",
-            UpstreamVersion::V3_1_3 => "3.1.3",
-            UpstreamVersion::V3_4_1 => "3.4.1",
-            UpstreamVersion::V3_4_4 => "3.4.4",
-            UpstreamVersion::V3_5_0 => "3.5.0",
-            UpstreamVersion::V3_5_1 => "3.5.1",
-            UpstreamVersion::V3_5_2 => "3.5.2",
+            Self::V3_0_9 => "3.0.9",
+            Self::V3_1_3 => "3.1.3",
+            Self::V3_4_1 => "3.4.1",
+            Self::V3_4_4 => "3.4.4",
+            Self::V3_5_0 => "3.5.0",
+            Self::V3_5_1 => "3.5.1",
+            Self::V3_5_2 => "3.5.2",
         }
     }
 
@@ -56,13 +56,13 @@ impl UpstreamVersion {
     /// Example: `OC_RSYNC_UPSTREAM_BIN_3_4_4=/usr/local/bin/rsync`.
     pub fn env_var(self) -> &'static str {
         match self {
-            UpstreamVersion::V3_0_9 => "OC_RSYNC_UPSTREAM_BIN_3_0_9",
-            UpstreamVersion::V3_1_3 => "OC_RSYNC_UPSTREAM_BIN_3_1_3",
-            UpstreamVersion::V3_4_1 => "OC_RSYNC_UPSTREAM_BIN_3_4_1",
-            UpstreamVersion::V3_4_4 => "OC_RSYNC_UPSTREAM_BIN_3_4_4",
-            UpstreamVersion::V3_5_0 => "OC_RSYNC_UPSTREAM_BIN_3_5_0",
-            UpstreamVersion::V3_5_1 => "OC_RSYNC_UPSTREAM_BIN_3_5_1",
-            UpstreamVersion::V3_5_2 => "OC_RSYNC_UPSTREAM_BIN_3_5_2",
+            Self::V3_0_9 => "OC_RSYNC_UPSTREAM_BIN_3_0_9",
+            Self::V3_1_3 => "OC_RSYNC_UPSTREAM_BIN_3_1_3",
+            Self::V3_4_1 => "OC_RSYNC_UPSTREAM_BIN_3_4_1",
+            Self::V3_4_4 => "OC_RSYNC_UPSTREAM_BIN_3_4_4",
+            Self::V3_5_0 => "OC_RSYNC_UPSTREAM_BIN_3_5_0",
+            Self::V3_5_1 => "OC_RSYNC_UPSTREAM_BIN_3_5_1",
+            Self::V3_5_2 => "OC_RSYNC_UPSTREAM_BIN_3_5_2",
         }
     }
 }
@@ -231,7 +231,9 @@ pub fn require_tool(name: &str) -> Option<PathBuf> {
 }
 
 /// Reports a host capability an oracle cell needs but the host lacks, such
-/// as a filesystem that refuses ACLs or user xattrs. Same rule as
+/// as a filesystem that refuses ACLs or user xattrs.
+///
+/// Same rule as
 /// [`require_tool`]: a panic naming `reason` under
 /// `OC_RSYNC_UPSTREAM_COMPAT=1`, the resolver's skip line otherwise. The
 /// caller returns after it.
@@ -240,7 +242,9 @@ pub fn capability_missing(reason: &str) {
 }
 
 /// Unwraps a fixture step an oracle cell cannot run without, such as its
-/// tempdir or the oc-rsync daemon it drives. An `Err` is reported through
+/// tempdir or the oc-rsync daemon it drives.
+///
+/// An `Err` is reported through
 /// [`capability_missing`] as `"{what}: {error}"` and yields `None`, so under
 /// `OC_RSYNC_UPSTREAM_COMPAT=1` a broken fixture fails the cell instead of
 /// passing it as a skip.
@@ -265,8 +269,9 @@ pub fn in_prerequisite_gate_child() -> bool {
     std::env::var_os(GATE_CHILD).is_some()
 }
 
-/// Proves the prerequisite gate exercised by `cell`: re-runs the current test
-/// binary with only `cell` selected, once under `OC_RSYNC_UPSTREAM_COMPAT=1`,
+/// Proves the prerequisite gate exercised by `cell`.
+///
+/// Re-runs the current test binary with only `cell` selected, once under `OC_RSYNC_UPSTREAM_COMPAT=1`,
 /// where the cell must fail with a panic naming `cause`, and once without,
 /// where it must pass after printing the resolver's skip line naming `cause`,
 /// the line the interop oracle step's check-log rejects.
