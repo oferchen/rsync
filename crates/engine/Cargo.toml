@@ -29,7 +29,6 @@ thiserror = { workspace = true }
 rayon = { workspace = true }
 crossbeam-channel = { workspace = true }
 crossbeam-queue = { workspace = true }
-dashmap = { workspace = true }
 tracing = { workspace = true, optional = true }
 jwalk = { workspace = true }
 rustc-hash = { workspace = true }
@@ -157,6 +156,8 @@ apple-fs = { path = "../apple-fs" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 proptest = { workspace = true }
 criterion = { workspace = true }
+# Bench-only: the DeletePlanMap contention benches compare against it.
+dashmap = { workspace = true }
 rand = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
