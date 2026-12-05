@@ -93,9 +93,15 @@ class NotAReadTests(EnvReferenceFixture):
         self.assert_not_a_read()
 
     def test_a_build_script_read_is_out_of_scope(self) -> None:
+        self.write("crates/demo/Cargo.toml", "")
         self.write("crates/demo/build.rs", READ)
-        self.write("crates/demo/src/build.rs", READ)
         self.assert_not_a_read()
+
+    def test_a_module_named_build_rs_is_production(self) -> None:
+        """Only a `build.rs` beside `Cargo.toml` is a build script."""
+        self.write("crates/demo/Cargo.toml", "")
+        self.write("crates/demo/src/build.rs", READ)
+        self.assertIn("OC_RSYNC_DEMO", self.names_in(problems(self.repo)))
 
     def test_an_integration_test_read_is_out_of_scope(self) -> None:
         self.write("crates/demo/tests/it.rs", READ)

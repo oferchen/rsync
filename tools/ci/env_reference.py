@@ -37,9 +37,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from path_site_sweep import (  # noqa: E402
     SKIP_DIRS,
-    SKIP_FILES,
     dev_only_crates,
     production_lines,
+    skip_file,
     test_only_files,
 )
 
@@ -73,7 +73,7 @@ def production_reads(repo: Path) -> dict[str, list[str]]:
         for dirpath, dirnames, filenames in os.walk(src):
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
             for filename in sorted(filenames):
-                if not filename.endswith(".rs") or filename in SKIP_FILES:
+                if not filename.endswith(".rs") or skip_file(dirpath, filename):
                     continue
                 path = os.path.join(dirpath, filename)
                 if path in gated[scan_root]:

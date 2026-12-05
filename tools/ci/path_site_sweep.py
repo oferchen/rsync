@@ -75,13 +75,14 @@ _MATCHER = re.compile(
     "|".join(f"(?P<{name}>{pattern})" for name, pattern in OPERATION_PATTERNS)
 )
 
-# `#[cfg(test)]` is only the simplest spelling. `#[cfg(all(test, unix))]` and
-# `#[cfg(all(unix, test))]` are equally common and the literal pattern missed
-# every one of them. Match any `cfg` attribute carrying a bare `test` token,
-# after quoted strings are removed so `feature = "test-utils"` does not count.
-_CFG_ATTR = re.compile(r"#\[cfg(?:_attr)?\((?P<pred>.*)\)\]")
-_QUOTED = re.compile(r'"[^"]*"')
-_BARE_TEST = re.compile(r"\btest\b")
+# `#[cfg(test)]` is only the simplest spelling: `#[cfg(all(test, unix))]` and
+# `#[cfg(all(unix, test))]` gate test code too. A bare `test` token is not
+# enough, though - `#[cfg(not(test))]` and `#[cfg(any(windows, test))]` gate
+# code that ships - so the predicate is evaluated, not searched. `cfg_attr` is
+# not matched at all: it adds attributes conditionally and never removes the
+# item, so `#[cfg_attr(not(test), allow(dead_code))]` sits on production code.
+_CFG_ATTR = re.compile(r"#\[cfg\((?P<pred>.*)\)\]")
+_CFG_TOKEN = re.compile(r'\s*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<string>"[^"]*")|(?P<punct>[(),=]))')
 
 # A `mod foo;` declaration, with or without a visibility qualifier. Only the
 # `;` form matters: an inline `mod foo { .. }` body is already covered by the
@@ -91,16 +92,108 @@ _MOD_DECL = re.compile(
 )
 _ATTR_LINE = re.compile(r"^\s*#\[")
 
+_PATH_ATTR = re.compile(r'^\s*#\[path\s*=\s*"(?P<path>[^"]+)"\s*\]')
+
 SKIP_DIRS = frozenset({"tests", "benches", "examples"})
-SKIP_FILES = frozenset({"tests.rs", "build.rs"})
+SKIP_FILES = frozenset({"tests.rs"})
+
+
+def skip_file(dirpath: str, filename: str) -> bool:
+    """True for a file that is never production: `tests.rs`, or a build script.
+
+    Only a `build.rs` beside a `Cargo.toml` is a build script; a module that
+    happens to be named `build.rs` deeper in `src/` ships like any other.
+    """
+    if filename in SKIP_FILES:
+        return True
+    return filename == "build.rs" and os.path.isfile(os.path.join(dirpath, "Cargo.toml"))
+
+
+def _parse_cfg(tokens: list[str], index: int):
+    """Parse one cfg predicate from `tokens` at `index`.
+
+    Returns `(node, next_index)`, where a node is `(name, children)`: an option
+    such as `unix` or `feature = "x"` has no children, and `all`, `any` and
+    `not` carry their operands.
+    """
+    name = tokens[index]
+    index += 1
+    if index < len(tokens) and tokens[index] == "=":
+        # The value is skipped only when present: callers that blank string
+        # literals before classifying (dead_code_census) leave `name =` bare.
+        index += 1
+        if index < len(tokens) and tokens[index].startswith('"'):
+            index += 1
+        return (name, None), index
+    if index < len(tokens) and tokens[index] == "(":
+        children = []
+        index += 1
+        while tokens[index] != ")":
+            child, index = _parse_cfg(tokens, index)
+            children.append(child)
+            if tokens[index] == ",":
+                index += 1
+        return (name, children), index + 1
+    return (name, None), index
+
+
+def _implies(node, test: bool) -> bool:
+    """True when every configuration satisfying `node` has `test` set to `test`."""
+    name, children = node
+    if children is None:
+        return test and name == "test"
+    if name == "not":
+        return _implied_by(not test, children[0])
+    if name == "all":
+        return any(_implies(child, test) for child in children)
+    if name == "any":
+        return bool(children) and all(_implies(child, test) for child in children)
+    return False
+
+
+def _implied_by(test: bool, node) -> bool:
+    """True when every configuration with `test` set to `test` satisfies `node`.
+
+    The dual of `_implies`, needed for `not`: `not(X)` implies `test` exactly
+    when `not test` implies `X`, which is not the same as `X` implying
+    `not test` - `not(all(unix, not(test)))` also holds on a non-unix
+    production build.
+    """
+    name, children = node
+    if children is None:
+        return test and name == "test"
+    if name == "not":
+        return _implies(children[0], not test)
+    if name == "all":
+        return all(_implied_by(test, child) for child in children)
+    if name == "any":
+        return any(_implied_by(test, child) for child in children)
+    return False
 
 
 def is_test_cfg(line: str) -> bool:
-    """True when `line` carries a cfg attribute gated on `test`."""
+    """True when `line` carries a cfg attribute that only holds under `test`.
+
+    The attribute must imply `test`: `all(unix, test)` does, while
+    `not(test)` and `any(windows, test)` do not, because both also hold in a
+    production build. An attribute that does not parse is not a test gate.
+    """
     match = _CFG_ATTR.search(line)
     if not match:
         return False
-    return bool(_BARE_TEST.search(_QUOTED.sub("", match.group("pred"))))
+    text = match.group("pred")
+    tokens, position = [], 0
+    while position < len(text):
+        token = _CFG_TOKEN.match(text, position)
+        if not token or token.end() == position:
+            break
+        tokens.append(token.group(token.lastgroup))
+        position = token.end()
+    try:
+        node, _ = _parse_cfg(tokens, 0)
+    except IndexError:
+        return False
+    return _implies(node, True)
 
 
 def _module_targets(path: str, gated_only: bool):
@@ -110,6 +203,13 @@ def _module_targets(path: str, gated_only: bool):
     either inline or on one of the attribute lines directly above.
     """
     directory = os.path.dirname(path)
+    owner = os.path.splitext(os.path.basename(path))[0]
+    # A non-`mod.rs` file `foo.rs` keeps its children in `foo/`. Crate roots
+    # (`lib.rs`, `main.rs`, `src/bin/*.rs`) keep them beside themselves, hence
+    # the fallback to `directory`.
+    search = [directory]
+    if owner not in ("lib", "main", "mod"):
+        search.insert(0, os.path.join(directory, owner))
     with open(path, errors="replace") as handle:
         lines = handle.read().splitlines()
     for index, line in enumerate(lines):
@@ -118,13 +218,34 @@ def _module_targets(path: str, gated_only: bool):
             continue
         if gated_only and not _declared_under_test_cfg(lines, index):
             continue
-        stem = match.group("name")
-        for candidate in (
-            os.path.join(directory, f"{stem}.rs"),
-            os.path.join(directory, stem, "mod.rs"),
-        ):
+        explicit = _path_attribute(lines, index)
+        if explicit is not None:
+            candidates = [os.path.normpath(os.path.join(directory, explicit))]
+        else:
+            stem = match.group("name")
+            candidates = [
+                candidate
+                for base in search
+                for candidate in (
+                    os.path.join(base, f"{stem}.rs"),
+                    os.path.join(base, stem, "mod.rs"),
+                )
+            ]
+        for candidate in candidates:
             if os.path.isfile(candidate):
                 yield candidate
+                break
+
+
+def _path_attribute(lines: list[str], index: int):
+    """Return the `#[path = ".."]` value on the attribute lines above `index`."""
+    cursor = index - 1
+    while cursor >= 0 and _ATTR_LINE.match(lines[cursor]):
+        match = _PATH_ATTR.match(lines[cursor])
+        if match:
+            return match.group("path")
+        cursor -= 1
+    return None
 
 
 def _declared_under_test_cfg(lines: list[str], index: int) -> bool:
@@ -236,6 +357,12 @@ def code_before_comment(line: str) -> str:
 
 
 def production_lines(path: str):
+    """Yield (lineno, code) for each production line of the file at `path`."""
+    with open(path, errors="replace") as handle:
+        yield from production_code(handle)
+
+
+def production_code(lines):
     """Yield (lineno, code) for code outside any test-gated block or comment.
 
     Brace depth is tracked from the attribute onward so an entire test module
@@ -247,22 +374,21 @@ def production_lines(path: str):
     in_test = False
     opened = False
     depth = 0
-    with open(path, errors="replace") as handle:
-        for lineno, line in enumerate(handle, 1):
-            match = None if in_test else _CFG_ATTR.search(line)
-            if match and is_test_cfg(line):
-                in_test, opened, depth = True, False, 0
-                line = line[match.end():]
-            elif not in_test:
-                code = code_before_comment(line)
-                if code.strip():
-                    yield lineno, code
-                continue
+    for lineno, line in enumerate(lines, 1):
+        match = None if in_test else _CFG_ATTR.search(line)
+        if match and is_test_cfg(line):
+            in_test, opened, depth = True, False, 0
+            line = line[match.end():]
+        elif not in_test:
             code = code_before_comment(line)
-            depth += code.count("{") - code.count("}")
-            opened = opened or "{" in code
-            if (opened and depth <= 0) or (not opened and code.rstrip().endswith(";")):
-                in_test = False
+            if code.strip():
+                yield lineno, code
+            continue
+        code = code_before_comment(line)
+        depth += code.count("{") - code.count("}")
+        opened = opened or "{" in code
+        if (opened and depth <= 0) or (not opened and code.rstrip().endswith(";")):
+            in_test = False
 
 
 def sweep(root: str):
@@ -278,7 +404,7 @@ def sweep(root: str):
         if any(part in SKIP_DIRS for part in dirpath.split(os.sep)):
             continue
         for filename in filenames:
-            if not filename.endswith(".rs") or filename in SKIP_FILES:
+            if not filename.endswith(".rs") or skip_file(dirpath, filename):
                 continue
             path = os.path.join(dirpath, filename)
             if path in skip_paths:
@@ -323,7 +449,7 @@ def main() -> int:
     print("path-mutating / path-opening sites in production code")
     print(
         f"(root={args.root}; test-gated cfg blocks, {'/, '.join(sorted(SKIP_DIRS))}/, "
-        f"{', '.join(sorted(SKIP_FILES))} and comments excluded)\n"
+        f"{', '.join(sorted(SKIP_FILES))}, build scripts and comments excluded)\n"
     )
     print("by operation:")
     for operation, _ in OPERATION_PATTERNS:
