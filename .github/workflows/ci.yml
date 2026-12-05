@@ -200,6 +200,11 @@ jobs:
       run: cargo doc --workspace --all-features --no-deps --locked
     - name: Build rustdoc (workspace, default features, no deps)
       run: cargo doc --workspace --no-deps --locked
+    - name: Documentation validation (xtask docs --validate)
+      # Reuses the default-features rustdoc build above, then runs the
+      # workspace doctests and checks README.md and docs/feature_matrix.md
+      # against the branding metadata in Cargo.toml.
+      run: cargo run --locked -p xtask -- docs --validate
     - name: Build rustdoc (each crate alone, default features, no deps)
       run: |
         set -euo pipefail
