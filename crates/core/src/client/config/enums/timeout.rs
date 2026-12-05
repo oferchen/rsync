@@ -25,17 +25,17 @@ impl TransferTimeout {
     /// `default` is used only for the [`TransferTimeout::Default`] variant.
     pub const fn effective(self, default: Duration) -> Option<Duration> {
         match self {
-            TransferTimeout::Default => Some(default),
-            TransferTimeout::Disabled => None,
-            TransferTimeout::Seconds(seconds) => Some(Duration::from_secs(seconds.get())),
+            Self::Default => Some(default),
+            Self::Disabled => None,
+            Self::Seconds(seconds) => Some(Duration::from_secs(seconds.get())),
         }
     }
 
     /// Returns the configured seconds value, or `None` for `Default`/`Disabled`.
     pub const fn as_seconds(self) -> Option<NonZeroU64> {
         match self {
-            TransferTimeout::Seconds(value) => Some(value),
-            TransferTimeout::Default | TransferTimeout::Disabled => None,
+            Self::Seconds(value) => Some(value),
+            Self::Default | Self::Disabled => None,
         }
     }
 }

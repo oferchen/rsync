@@ -175,13 +175,20 @@ impl Message {
     #[inline]
     #[must_use]
     pub fn byte_len(&self) -> usize {
-        self.with_segments(false, |segments| segments.len())
+        self.with_segments(false, segments_len)
     }
 
     /// Returns the number of bytes in the rendered message including the trailing newline.
     #[inline]
     #[must_use]
     pub fn line_byte_len(&self) -> usize {
-        self.with_segments(true, |segments| segments.len())
+        self.with_segments(true, segments_len)
     }
+}
+
+/// Rendered length of `segments`; a free fn because `with_segments` takes a
+/// closure over any segment lifetime, which the `MessageSegments::len` path
+/// cannot satisfy.
+const fn segments_len(segments: &MessageSegments<'_>) -> usize {
+    segments.len()
 }

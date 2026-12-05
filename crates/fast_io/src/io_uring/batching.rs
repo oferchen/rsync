@@ -273,7 +273,7 @@ fn poll_writable(
         .flags(sqe_flags)
         .user_data(POLL_OUT_USER_DATA);
 
-    let timeout_entry = opcode::LinkTimeout::new(timeout as *const types::Timespec)
+    let timeout_entry = opcode::LinkTimeout::new(std::ptr::from_ref::<types::Timespec>(timeout))
         .build()
         .user_data(POLL_OUT_TIMEOUT_USER_DATA);
 
@@ -317,10 +317,7 @@ fn poll_writable(
             // `ECANCELED` is what the poll reports when the linked timeout
             // fired first; treat that and an explicit `ETIME` as transient
             // backpressure.
-            if matches!(
-                err.raw_os_error(),
-                Some(libc::ETIME) | Some(libc::ECANCELED)
-            ) {
+            if matches!(err.raw_os_error(), Some(libc::ETIME | libc::ECANCELED)) {
                 Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
                     "POLLOUT timed out waiting for socket writability",

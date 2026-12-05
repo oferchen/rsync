@@ -15,10 +15,10 @@ fn message_scratch_with_thread_local_borrows_shared_buffer() {
 #[test]
 fn message_scratch_with_thread_local_reenters_with_fresh_buffer() {
     MessageScratch::with_thread_local(|outer| {
-        let outer_addr = outer as *mut MessageScratch as usize;
+        let outer_addr = std::ptr::from_mut::<MessageScratch>(outer) as usize;
 
         let nested_len = MessageScratch::with_thread_local(|inner| {
-            let inner_addr = inner as *mut MessageScratch as usize;
+            let inner_addr = std::ptr::from_mut::<MessageScratch>(inner) as usize;
             assert_ne!(
                 inner_addr, outer_addr,
                 "reentrant borrow should receive a distinct scratch buffer"
@@ -267,7 +267,9 @@ fn source_location_is_repo_relative() {
         "expected {path:?} to start with {TESTS_DIR:?}"
     );
     assert!(
-        path.ends_with(".rs"),
+        std::path::Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext == "rs"),
         "expected {path:?} to reference a Rust source file"
     );
     assert!(!path.contains('\\'));

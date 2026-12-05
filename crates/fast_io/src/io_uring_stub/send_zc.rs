@@ -43,7 +43,7 @@ pub const SEND_ZC_DISPATCH_MIN_BYTES: usize = 4 * 1024;
 /// route real traffic through the stub.
 #[cfg(feature = "iouring-send-zc")]
 pub struct ZeroCopySender {
-    _fd: RawFd,
+    fd: RawFd,
 }
 
 #[cfg(feature = "iouring-send-zc")]
@@ -79,6 +79,6 @@ impl ZeroCopySender {
     /// Returns the wrapped raw file descriptor.
     #[must_use]
     pub fn raw_fd(&self) -> RawFd {
-        self._fd
+        self.fd
     }
 }

@@ -7,9 +7,10 @@ use protocol::ProtocolVersion;
 const _: () = {
     let workspace_version = workspace::metadata().protocol_version();
     let crate_version = ProtocolVersion::NEWEST.as_u8() as u32;
-    if workspace_version != crate_version {
-        panic!("workspace protocol version must match ProtocolVersion::NEWEST");
-    }
+    assert!(
+        workspace_version == crate_version,
+        "workspace protocol version must match ProtocolVersion::NEWEST"
+    );
 };
 
 /// Program name rendered by the `oc-rsync` client when displaying version banners.

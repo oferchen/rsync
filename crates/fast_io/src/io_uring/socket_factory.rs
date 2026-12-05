@@ -156,10 +156,11 @@ pub fn socket_writer_from_fd(
     }
 }
 
-/// Creates a socket writer that dispatches `IORING_OP_SEND_ZC` when `policy`
-/// permits it ([`crate::send_zc_policy_permits`]) and the running kernel
-/// advertises the opcode; otherwise returns a standard `Write` wrapper over
-/// the raw fd.
+/// Creates a socket writer that can dispatch `IORING_OP_SEND_ZC`.
+///
+/// It sends with SEND_ZC when `policy` permits it
+/// ([`crate::send_zc_policy_permits`]) and the running kernel advertises the
+/// opcode; otherwise it returns a standard `Write` wrapper over the raw fd.
 ///
 /// This is the entry point the daemon-sender uses to opt a plaintext socket
 /// into zero-copy sends. Unlike [`socket_writer_from_fd`], it is keyed on

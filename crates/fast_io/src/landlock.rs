@@ -103,7 +103,7 @@ pub fn is_supported() -> bool {
     Ruleset::default()
         .set_compatibility(CompatLevel::BestEffort)
         .handle_access(access)
-        .and_then(|r| r.create())
+        .and_then(landlock::Ruleset::create)
         .is_ok()
 }
 
@@ -400,7 +400,9 @@ mod tests {
     where
         F: FnOnce() -> Result<(), String> + Send + 'static,
     {
-        let _lock = SERIALISE.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = SERIALISE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let handle = thread::Builder::new()
             .name("landlock-test".into())
             .spawn(scenario)

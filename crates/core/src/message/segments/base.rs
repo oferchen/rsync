@@ -254,8 +254,7 @@ mod tests {
         let mut scratch = MessageScratch::new();
         let msg = Message::info("test");
         let segments = msg.as_segments(&mut scratch, false);
-        let bytes: Vec<&[u8]> = segments.iter_bytes().collect();
-        assert_eq!(bytes.len(), segments.segment_count());
+        assert_eq!(segments.iter_bytes().count(), segments.segment_count());
     }
 
     #[test]
@@ -263,7 +262,7 @@ mod tests {
         let mut scratch = MessageScratch::new();
         let msg = Message::info("test");
         let segments = msg.as_segments(&mut scratch, false);
-        let total: usize = segments.iter_bytes().map(|b| b.len()).sum();
+        let total: usize = segments.iter_bytes().map(<[u8]>::len).sum();
         assert_eq!(total, segments.len());
     }
 

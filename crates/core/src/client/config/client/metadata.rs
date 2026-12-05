@@ -1,4 +1,4 @@
-use super::*;
+use super::{ChmodModifiers, ClientConfig, GroupMapping, OsStr, UserMapping};
 
 impl ClientConfig {
     /// Reports whether ownership preservation was requested.

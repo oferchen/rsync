@@ -101,9 +101,7 @@ pub fn apply_socket_options_reporting(
 
         #[cfg(target_family = "windows")]
         {
-            let parsed_value = value_str
-                .map(parse_socket_option_value)
-                .unwrap_or(std::ffi::c_int::from(1));
+            let parsed_value = value_str.map_or(1, parse_socket_option_value);
             parsed.push(ParsedSocketOption {
                 kind,
                 explicit_value: Some(parsed_value),

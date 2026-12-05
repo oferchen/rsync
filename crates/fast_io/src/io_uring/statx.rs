@@ -181,7 +181,7 @@ pub fn build_statx_sqe_unchecked(args: &mut StatxArgs<'_>) -> squeue::Entry {
     opcode::Statx::new(
         types::Fd(args.dirfd),
         args.pathname.as_ptr(),
-        (args.statx_buf as *mut rustix::fs::Statx).cast::<types::statx>(),
+        std::ptr::from_mut::<rustix::fs::Statx>(args.statx_buf).cast::<types::statx>(),
     )
     .flags(args.flags)
     .mask(args.mask)
@@ -357,7 +357,7 @@ fn submit_statx_batch_io_uring(
             let sqe = opcode::Statx::new(
                 types::Fd(libc::AT_FDCWD),
                 c_path.as_ptr(),
-                (&mut statx_bufs[i] as *mut rustix::fs::Statx).cast::<types::statx>(),
+                (&raw mut statx_bufs[i]).cast::<types::statx>(),
             )
             .flags(flags)
             .mask(mask)
@@ -633,7 +633,10 @@ mod tests {
                 p
             })
             .collect();
-        let paths: Vec<&Path> = paths_owned.iter().map(|p| p.as_path()).collect();
+        let paths: Vec<&Path> = paths_owned
+            .iter()
+            .map(std::path::PathBuf::as_path)
+            .collect();
 
         let results = submit_statx_batch(&paths, true).unwrap();
         assert_eq!(results.len(), 16);
@@ -680,7 +683,10 @@ mod tests {
                 p
             })
             .collect();
-        let paths: Vec<&Path> = paths_owned.iter().map(|p| p.as_path()).collect();
+        let paths: Vec<&Path> = paths_owned
+            .iter()
+            .map(std::path::PathBuf::as_path)
+            .collect();
 
         let results = submit_statx_batch(&paths, true).unwrap();
         assert_eq!(results.len(), sizes.len());

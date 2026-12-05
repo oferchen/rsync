@@ -130,7 +130,7 @@ impl DontcacheFileWriter {
                 Err(e)
                     if matches!(
                         e.raw_os_error(),
-                        Some(libc::EINVAL) | Some(libc::ENOTSUP) | Some(libc::ENOSYS)
+                        Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)
                     ) =>
                 {
                     // Kernel or filesystem does not support RWF_DONTCACHE.
@@ -154,7 +154,7 @@ impl DontcacheFileWriter {
 #[allow(unsafe_code)]
 fn dontcache_write(fd: RawFd, chunk: &[u8]) -> io::Result<usize> {
     let iov = libc::iovec {
-        iov_base: chunk.as_ptr() as *mut libc::c_void,
+        iov_base: chunk.as_ptr().cast_mut().cast::<libc::c_void>(),
         iov_len: chunk.len(),
     };
     // SAFETY: `fd` is a valid open file descriptor owned by the caller's File
@@ -162,7 +162,7 @@ fn dontcache_write(fd: RawFd, chunk: &[u8]) -> io::Result<usize> {
     // immutable slice of `iov_len` bytes; pwritev2 only reads from it. iovcnt
     // is 1 to match the single iovec. offset -1 selects the current file
     // offset (write(2) semantics). No memory is written by this call.
-    let ret = unsafe { libc::pwritev2(fd, &iov as *const libc::iovec, 1, -1, libc::RWF_DONTCACHE) };
+    let ret = unsafe { libc::pwritev2(fd, &raw const iov, 1, -1, libc::RWF_DONTCACHE) };
     if ret < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -193,7 +193,7 @@ pub fn dontcache_read_exact(file: &File, offset: u64, dst: &mut [u8]) -> io::Res
     let mut filled = 0usize;
     while filled < dst.len() {
         let iov = libc::iovec {
-            iov_base: dst[filled..].as_mut_ptr() as *mut libc::c_void,
+            iov_base: dst[filled..].as_mut_ptr().cast::<libc::c_void>(),
             iov_len: dst.len() - filled,
         };
         // SAFETY: `fd` is a valid open descriptor owned by `file` for the call.
@@ -203,7 +203,7 @@ pub fn dontcache_read_exact(file: &File, offset: u64, dst: &mut [u8]) -> io::Res
         let ret = unsafe {
             libc::preadv2(
                 fd,
-                &iov as *const libc::iovec,
+                &raw const iov,
                 1,
                 (offset + filled as u64) as libc::off_t,
                 libc::RWF_DONTCACHE,
@@ -217,7 +217,7 @@ pub fn dontcache_read_exact(file: &File, offset: u64, dst: &mut [u8]) -> io::Res
             if filled == 0
                 && matches!(
                     e.raw_os_error(),
-                    Some(libc::EINVAL) | Some(libc::ENOTSUP) | Some(libc::ENOSYS)
+                    Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)
                 )
             {
                 return Ok(false);

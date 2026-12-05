@@ -51,7 +51,9 @@ struct EnvGuard {
 
 impl EnvGuard {
     fn set(key: &'static str, value: &OsStr) -> Self {
-        let lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let previous = env::var_os(key);
         // SAFETY: serialised via ENV_LOCK; no other thread mutates this
         // variable for the lifetime of the returned guard.

@@ -106,7 +106,7 @@ mod imp {
         // file_clone_range is the ABI struct expected by FICLONERANGE.
         // src_fd is i64 in the ABI - lower bits are the descriptor.
         let arg = libc::file_clone_range {
-            src_fd: basis_fd as i64,
+            src_fd: i64::from(basis_fd),
             src_offset: basis_offset,
             src_length: len,
             dest_offset: dst_offset,
@@ -129,12 +129,14 @@ mod imp {
             // "This filesystem cannot reflink the requested range" - caller
             // falls back to copy_file_range / read+write.
             // libc::ENOTSUP == libc::EOPNOTSUPP on Linux; one suffices.
-            Some(libc::EOPNOTSUPP)
-            | Some(libc::EXDEV)
-            | Some(libc::EINVAL)
-            | Some(libc::ENOSYS)
-            | Some(libc::ETXTBSY)
-            | Some(libc::EPERM) => Ok(false),
+            Some(
+                libc::EOPNOTSUPP
+                | libc::EXDEV
+                | libc::EINVAL
+                | libc::ENOSYS
+                | libc::ETXTBSY
+                | libc::EPERM,
+            ) => Ok(false),
             _ => Err(err),
         }
     }

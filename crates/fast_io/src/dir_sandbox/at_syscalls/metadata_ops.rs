@@ -593,7 +593,7 @@ fn at_flags(follow_symlinks: bool) -> nix::fcntl::AtFlags {
 fn omit_timespec(time: Option<FileTime>) -> nix::sys::time::TimeSpec {
     use nix::sys::time::TimeSpec;
     time.map_or(TimeSpec::UTIME_OMIT, |time| {
-        TimeSpec::new(time.unix_seconds() as _, time.nanoseconds() as _)
+        TimeSpec::new(time.unix_seconds() as _, time.nanoseconds().into())
     })
 }
 

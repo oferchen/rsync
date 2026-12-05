@@ -610,7 +610,7 @@ fn openat_nofollow(parent_fd: BorrowedFd<'_>, child_name: &OsStr) -> io::Result<
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::*;
+    use super::{BorrowedFd, OsStr, OwnedFd, io};
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
@@ -683,7 +683,7 @@ mod linux {
                 libc::SYS_openat2,
                 parent_fd.as_raw_fd(),
                 c_name.as_ptr(),
-                &how as *const libc::open_how,
+                &raw const how,
                 std::mem::size_of::<libc::open_how>(),
             )
         };

@@ -234,7 +234,7 @@ pub(super) fn drain_completions(port: &CompletionPort, max: usize) -> io::Result
                 port.handle(),
                 entries.as_mut_ptr(),
                 batch as u32,
-                &mut removed,
+                &raw mut removed,
                 DRAIN_TIMEOUT_MS,
                 FALSE,
             )
@@ -368,7 +368,7 @@ fn drain_all_ignoring_completion_errors_until(
                 port.handle(),
                 entries.as_mut_ptr(),
                 batch as u32,
-                &mut removed,
+                &raw mut removed,
                 ABORT_DRAIN_WAIT_MS,
                 FALSE,
             )
@@ -487,7 +487,9 @@ mod tests {
     #[test]
     fn abort_drain_returns_on_deadline_instead_of_hanging() {
         let port = CompletionPort::new(1).expect("create completion port");
-        let deadline = Instant::now() - Duration::from_millis(1);
+        let deadline = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .unwrap();
         let bytes = drain_all_ignoring_completion_errors_until(&port, 4, deadline);
         assert_eq!(bytes, 0, "no completions were posted, so no bytes reaped");
     }

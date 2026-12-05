@@ -97,8 +97,8 @@ impl TransferSpec {
     #[must_use]
     pub fn role(&self) -> RemoteRole {
         match self {
-            TransferSpec::Push { .. } => RemoteRole::Sender,
-            TransferSpec::Pull { .. } => RemoteRole::Receiver,
+            Self::Push { .. } => RemoteRole::Sender,
+            Self::Pull { .. } => RemoteRole::Receiver,
         }
     }
 }

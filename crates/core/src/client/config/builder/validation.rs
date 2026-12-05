@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfigBuilder, StrongChecksumChoice};
 
 impl ClientConfigBuilder {
     /// Enables or disables checksum-based change detection.

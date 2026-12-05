@@ -112,7 +112,7 @@ pub fn run_ssh_transfer(
             let (invocation_args, ssh_host, ssh_user, ssh_port, stdin_args) =
                 parse_single_remote(&remote_dest, config, RemoteRole::Sender)?;
             let connection = build_ssh_connection(
-                &ssh_user,
+                ssh_user.as_deref(),
                 &ssh_host,
                 ssh_port,
                 &invocation_args,
@@ -131,7 +131,7 @@ pub fn run_ssh_transfer(
             let (invocation_args, ssh_host, ssh_user, ssh_port, stdin_args) =
                 parse_remote_operands(&remote_sources, config, RemoteRole::Receiver)?;
             let connection = build_ssh_connection(
-                &ssh_user,
+                ssh_user.as_deref(),
                 &ssh_host,
                 ssh_port,
                 &invocation_args,
@@ -180,16 +180,17 @@ fn run_pull_transfer(
     // `start_filesfrom_forwarding(filesfrom_fd)`. The remote sender consumes
     // the forwarded bytes through its protocol stream.
     // Unconverted names when --iconv changed the forwarded list.
-    let mut local_files_from = None;
-    if config
+    let local_files_from = if config
         .files_from()
         .resolve_for(false, config.from0())
         .stage_local_bytes
     {
         let data = read_local_files_from_for_forwarding(config)?;
         server_config.connection.files_from_data = Some(data.wire);
-        local_files_from = data.local;
-    }
+        data.local
+    } else {
+        None
+    };
 
     // upstream: flist.c:1372 recv_file_entry() validates each received name
     // against these implied includes (CVE-2022-29154). Computed after staging

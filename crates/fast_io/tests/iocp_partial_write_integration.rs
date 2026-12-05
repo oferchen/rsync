@@ -72,8 +72,7 @@ fn payload_size() -> usize {
     std::env::var("OC_RSYNC_IOCP_PARTIAL_WRITE_BYTES")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
-        .map(|n| n.min(64 * 1024 * 1024))
-        .unwrap_or(PAYLOAD_BYTES)
+        .map_or(PAYLOAD_BYTES, |n| n.min(64 * 1024 * 1024))
 }
 
 /// Encodes `path` as a NUL-terminated wide string for Win32 APIs.

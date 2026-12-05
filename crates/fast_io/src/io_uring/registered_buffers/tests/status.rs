@@ -26,7 +26,7 @@ fn try_new_with_status_enabled_on_success() {
     let Some(ring) = try_ring(4) else { return };
     let (group, status) = RegisteredBufferGroup::try_new_with_status(&ring, 4096, 4, true);
     assert_ne!(status, RegisteredBufferStatus::Disabled);
-    if let RegisteredBufferStatus::Enabled = status {
+    if status == RegisteredBufferStatus::Enabled {
         assert_eq!(group.expect("Enabled implies a group").count(), 4);
     }
 }

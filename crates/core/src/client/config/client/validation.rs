@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfig, StrongChecksumChoice};
 use engine::signature::SignatureAlgorithm;
 
 impl ClientConfig {

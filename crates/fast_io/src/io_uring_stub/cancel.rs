@@ -10,8 +10,9 @@ pub use crate::io_uring_common::{
 };
 use std::io;
 
-/// Stub mirror of [`crate::io_uring::cancel::CancelOutcome`]. Provided
-/// so cross-platform callers can pattern-match without conditional
+/// Stub mirror of [`crate::io_uring::cancel::CancelOutcome`].
+///
+/// Provided so cross-platform callers can pattern-match without conditional
 /// compilation; no stub entry point ever returns a value of this type
 /// because all entry points fail with `Unsupported`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +25,9 @@ pub enum CancelOutcome {
     AlreadyComplete,
 }
 
-/// Opaque ring placeholder on non-Linux platforms. The Linux entry
-/// points take `&mut io_uring::IoUring`; the stub uses this unit
+/// Opaque ring placeholder on non-Linux platforms.
+///
+/// The Linux entry points take `&mut io_uring::IoUring`; the stub uses this unit
 /// struct so the signatures stay close without exposing the
 /// `io_uring` crate on platforms that do not link it.
 #[derive(Debug, Default)]

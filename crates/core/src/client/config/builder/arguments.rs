@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfigBuilder, OsString};
 
 impl ClientConfigBuilder {
     /// Sets the transfer arguments that should be propagated to the engine.

@@ -408,3 +408,6 @@ harness = false
 [[bench]]
 name = "landlock_overhead"
 harness = false
+
+[lints]
+workspace = true

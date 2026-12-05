@@ -248,7 +248,7 @@ fn large_file_count_single_directory() {
 
         let summary = run_client(config).expect("large file count transfer succeeds");
 
-        let expected_files = file_count as u64 + 2;
+        let expected_files = u64::from(file_count) + 2;
         assert!(
             summary.files_copied() >= expected_files,
             "expected at least {expected_files} files copied, got {}",
@@ -391,7 +391,7 @@ fn second_pass_skips_unchanged_files() {
         );
 
         let config2 = ClientConfig::builder()
-            .transfer_args([source_arg, dest.clone().into_os_string()])
+            .transfer_args([source_arg, dest.into_os_string()])
             .mkpath(true)
             .recursive(true)
             .times(true)

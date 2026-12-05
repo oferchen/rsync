@@ -300,7 +300,7 @@ mod protect_args_daemon_tests {
     fn find_flag_string(args: &[String]) -> &str {
         args.iter()
             .find(|a| a.starts_with('-') && !a.starts_with("--"))
-            .map(|s| s.as_str())
+            .map(String::as_str)
             .expect("flag string not found in daemon args")
     }
 

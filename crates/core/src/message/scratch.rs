@@ -87,7 +87,7 @@ impl MessageScratch {
     #[inline]
     pub fn with_thread_local<F, R>(f: F) -> R
     where
-        F: FnOnce(&mut MessageScratch) -> R,
+        F: FnOnce(&mut Self) -> R,
     {
         with_thread_local_scratch(f)
     }

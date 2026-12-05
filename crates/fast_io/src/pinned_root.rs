@@ -325,7 +325,7 @@ fn anchored_metadata(_path: &Path, _follow: bool) -> Option<io::Result<EntryMeta
 
 #[cfg(unix)]
 mod imp {
-    use super::*;
+    use super::{Path, io};
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     use std::fs::File;

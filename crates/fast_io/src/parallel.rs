@@ -295,7 +295,7 @@ mod tests {
         assert!(result.is_success());
         assert_eq!(result.success_count(), 5);
         let mut values = result.successes;
-        values.sort();
+        values.sort_unstable();
         assert_eq!(values, vec![2, 4, 6, 8, 10]);
     }
 

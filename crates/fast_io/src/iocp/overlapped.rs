@@ -182,7 +182,7 @@ impl OverlappedOp {
         // the pinned allocation. The Pin guarantees the memory won't move.
         #[allow(unsafe_code)]
         unsafe {
-            &mut self.as_mut().get_unchecked_mut().overlapped as *mut OVERLAPPED
+            &raw mut self.as_mut().get_unchecked_mut().overlapped
         }
     }
 

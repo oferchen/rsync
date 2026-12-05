@@ -734,7 +734,7 @@ fn raise_nofile_soft_limit(wanted: libc::rlim_t) -> libc::rlim_t {
             rlim_cur: 0,
             rlim_max: 0,
         };
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) != 0 {
             return 0;
         }
         let target = wanted.min(limit.rlim_max);
@@ -743,7 +743,7 @@ fn raise_nofile_soft_limit(wanted: libc::rlim_t) -> libc::rlim_t {
                 rlim_cur: target,
                 rlim_max: limit.rlim_max,
             };
-            if libc::setrlimit(libc::RLIMIT_NOFILE, &raised) == 0 {
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const raised) == 0 {
                 return target;
             }
         }

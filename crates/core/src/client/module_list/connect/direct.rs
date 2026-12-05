@@ -210,7 +210,7 @@ pub(crate) fn resolve_daemon_addresses(
         AddressMode::Ipv4 => {
             let retain: Vec<SocketAddr> = addresses
                 .into_iter()
-                .filter(|candidate| candidate.is_ipv4())
+                .filter(std::net::SocketAddr::is_ipv4)
                 .collect();
             if retain.is_empty() {
                 return Err(daemon_error(
@@ -223,7 +223,7 @@ pub(crate) fn resolve_daemon_addresses(
         AddressMode::Ipv6 => {
             let retain: Vec<SocketAddr> = addresses
                 .into_iter()
-                .filter(|candidate| candidate.is_ipv6())
+                .filter(std::net::SocketAddr::is_ipv6)
                 .collect();
             if retain.is_empty() {
                 return Err(daemon_error(
@@ -479,7 +479,7 @@ mod tests {
 
     fn candidates(n: usize) -> Vec<SocketAddr> {
         (0..n)
-            .map(|i| SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 10_000 + i as u16))
+            .map(|i| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 10_000 + i as u16))
             .collect()
     }
 

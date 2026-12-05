@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfigBuilder, OsString, PathBuf, ReferenceDirectory, ReferenceDirectoryKind};
 
 impl ClientConfigBuilder {
     /// Adds a `--compare-dest` reference directory consulted during execution.

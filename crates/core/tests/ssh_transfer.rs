@@ -52,8 +52,7 @@ fn ssh_localhost_available() -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Returns `true` when `oc-rsync` (or `rsync`) exists on localhost via SSH.
@@ -71,8 +70,7 @@ fn remote_rsync_available() -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Create a file at `path` with `content`, creating parent dirs as needed.
@@ -164,7 +162,7 @@ fn ssh_localhost_single_file_transfer() {
         });
 
         match result {
-            Ok(_) => {
+            Ok(()) => {
                 let dest_file = dst_dir.join("hello.txt");
                 assert!(
                     dest_file.exists(),
@@ -218,7 +216,7 @@ fn ssh_localhost_pull_transfer() {
         });
 
         match result {
-            Ok(_) => {
+            Ok(()) => {
                 let dest_file = dst_dir.join("pulled.txt");
                 assert!(
                     dest_file.exists(),
@@ -275,7 +273,7 @@ fn ssh_localhost_recursive_transfer() {
         });
 
         match result {
-            Ok(_) => {
+            Ok(()) => {
                 assert!(dst_dir.join("a.txt").exists(), "a.txt should exist");
                 assert!(dst_dir.join("sub/b.txt").exists(), "sub/b.txt should exist");
                 assert!(

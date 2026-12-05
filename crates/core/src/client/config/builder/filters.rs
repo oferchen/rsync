@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfigBuilder, FilterRuleSpec, OsString};
 
 impl ClientConfigBuilder {
     /// Replaces the collected debug flags with the provided list.

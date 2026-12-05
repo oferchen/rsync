@@ -154,9 +154,11 @@ pub fn symlink_metadata_secure(path: &Path) -> io::Result<EntryMetadata> {
 }
 
 /// `stat` for a destination entry whose directory components a peer can
-/// influence: the parent through the secure walk beneath the pinned
-/// destination (see `secure_parent`), the leaf followed. Unpinned, it is
-/// [`metadata`].
+/// influence.
+///
+/// The parent resolves through the secure walk beneath the pinned
+/// destination (see `secure_parent`) and the leaf is followed. Unpinned, it
+/// is [`metadata`].
 ///
 /// upstream: `rsync-3.5.2/flist.c:514-526` `link_stat()` follows a `-K`
 /// dirlink with `x_stat()`, which goes through `do_stat_at()`
@@ -175,7 +177,9 @@ pub fn metadata_secure(path: &Path) -> io::Result<EntryMetadata> {
 }
 
 /// `unlink(2)` of a destination entry whose directory components a peer can
-/// influence, through the secure walk beneath the pinned destination (see
+/// influence.
+///
+/// It goes through the secure walk beneath the pinned destination (see
 /// `secure_parent`); unpinned, it is [`std::fs::remove_file`]. A partial dir
 /// that is a symlink out of the destination is refused instead of having a
 /// file outside the tree removed.
@@ -201,8 +205,11 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
 }
 
 /// `open(2)` of a destination entry whose directory components a peer can
-/// influence: the parent through the secure walk beneath the pinned
-/// destination (see `secure_parent`), the leaf with `flags | O_NOFOLLOW`.
+/// influence.
+///
+/// The parent resolves through the secure walk beneath the pinned
+/// destination (see `secure_parent`) and the leaf opens with
+/// `flags | O_NOFOLLOW`.
 /// `None` when nothing is pinned or `path` is not beneath the pin.
 ///
 /// upstream: `rsync-3.5.2/receiver.c:1083-1087` opens a relative
@@ -344,7 +351,7 @@ pub fn set_mtime(path: &Path, mtime: filetime::FileTime) -> io::Result<()> {
     #[cfg(unix)]
     {
         use nix::sys::{stat::UtimensatFlags, time::TimeSpec};
-        let mtime = TimeSpec::new(mtime.unix_seconds() as _, mtime.nanoseconds() as _);
+        let mtime = TimeSpec::new(mtime.unix_seconds() as _, mtime.nanoseconds().into());
         at_call(path, |dirfd, name| {
             let flags = UtimensatFlags::FollowSymlink;
             nix::sys::stat::utimensat(dirfd, name, &TimeSpec::UTIME_OMIT, &mtime, flags)

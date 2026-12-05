@@ -225,7 +225,7 @@ pub(in crate::client::remote) fn build_server_config_for_generator(
     // receiver ignores its forwarded copy (main.c:1096).
     server_config.connection.bwlimit = config
         .bandwidth_limit()
-        .map(|limit| limit.into_components());
+        .map(crate::client::config::BandwidthLimit::into_components);
 
     // Propagate long-form-only flags that aren't part of the compact flag string.
     // upstream: numeric_ids and delete are --numeric-ids / --delete-* long-form args only.

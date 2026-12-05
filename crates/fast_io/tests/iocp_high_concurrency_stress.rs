@@ -207,7 +207,7 @@ fn stress_10k_alternating_files_via_iocp_writer() {
 
     // Close every writer before reading back so flushes complete and the
     // underlying handles release any sharing locks.
-    for mut w in writers.drain(..) {
+    for mut w in writers {
         w.flush().expect("final flush");
         drop(w);
     }

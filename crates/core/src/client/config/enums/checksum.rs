@@ -48,19 +48,19 @@ impl StrongChecksumAlgorithm {
             // `parse_checksum_choice` sets `file_sum_nni` to the negotiated
             // `valid_checksums.negotiated_nni`, whose ordering lists
             // `CSUM_XXH3_128` first (`checksum.c`).
-            StrongChecksumAlgorithm::Auto => SignatureAlgorithm::Xxh3_128 { seed: 0 },
-            StrongChecksumAlgorithm::Md5 => SignatureAlgorithm::Md5 {
+            Self::Auto => SignatureAlgorithm::Xxh3_128 { seed: 0 },
+            Self::Md5 => SignatureAlgorithm::Md5 {
                 seed_config: Md5Seed::none(),
             },
             // `none` disables delta (whole_file is forced upstream), but a
             // signature algorithm is still required by the engine's type
             // signature. MD4 matches upstream's default fallback semantics
             // and is never actually computed when whole-file is in effect.
-            StrongChecksumAlgorithm::None | StrongChecksumAlgorithm::Md4 => SignatureAlgorithm::Md4,
-            StrongChecksumAlgorithm::Sha1 => SignatureAlgorithm::Sha1,
-            StrongChecksumAlgorithm::Xxh64 => SignatureAlgorithm::Xxh64 { seed: 0 },
-            StrongChecksumAlgorithm::Xxh3 => SignatureAlgorithm::Xxh3 { seed: 0 },
-            StrongChecksumAlgorithm::Xxh128 => SignatureAlgorithm::Xxh3_128 { seed: 0 },
+            Self::None | Self::Md4 => SignatureAlgorithm::Md4,
+            Self::Sha1 => SignatureAlgorithm::Sha1,
+            Self::Xxh64 => SignatureAlgorithm::Xxh64 { seed: 0 },
+            Self::Xxh3 => SignatureAlgorithm::Xxh3 { seed: 0 },
+            Self::Xxh128 => SignatureAlgorithm::Xxh3_128 { seed: 0 },
         }
     }
 
@@ -68,14 +68,14 @@ impl StrongChecksumAlgorithm {
     #[must_use]
     pub const fn canonical_name(self) -> &'static str {
         match self {
-            StrongChecksumAlgorithm::Auto => "auto",
-            StrongChecksumAlgorithm::None => "none",
-            StrongChecksumAlgorithm::Md4 => "md4",
-            StrongChecksumAlgorithm::Md5 => "md5",
-            StrongChecksumAlgorithm::Sha1 => "sha1",
-            StrongChecksumAlgorithm::Xxh64 => "xxh64",
-            StrongChecksumAlgorithm::Xxh3 => "xxh3",
-            StrongChecksumAlgorithm::Xxh128 => "xxh128",
+            Self::Auto => "auto",
+            Self::None => "none",
+            Self::Md4 => "md4",
+            Self::Md5 => "md5",
+            Self::Sha1 => "sha1",
+            Self::Xxh64 => "xxh64",
+            Self::Xxh3 => "xxh3",
+            Self::Xxh128 => "xxh128",
         }
     }
 
@@ -86,14 +86,14 @@ impl StrongChecksumAlgorithm {
     /// be overridden.
     pub const fn to_protocol_algorithm(self) -> Option<protocol::ChecksumAlgorithm> {
         match self {
-            StrongChecksumAlgorithm::Auto => None,
-            StrongChecksumAlgorithm::None => Some(protocol::ChecksumAlgorithm::None),
-            StrongChecksumAlgorithm::Md4 => Some(protocol::ChecksumAlgorithm::MD4),
-            StrongChecksumAlgorithm::Md5 => Some(protocol::ChecksumAlgorithm::MD5),
-            StrongChecksumAlgorithm::Sha1 => Some(protocol::ChecksumAlgorithm::SHA1),
-            StrongChecksumAlgorithm::Xxh64 => Some(protocol::ChecksumAlgorithm::XXH64),
-            StrongChecksumAlgorithm::Xxh3 => Some(protocol::ChecksumAlgorithm::XXH3),
-            StrongChecksumAlgorithm::Xxh128 => Some(protocol::ChecksumAlgorithm::XXH128),
+            Self::Auto => None,
+            Self::None => Some(protocol::ChecksumAlgorithm::None),
+            Self::Md4 => Some(protocol::ChecksumAlgorithm::MD4),
+            Self::Md5 => Some(protocol::ChecksumAlgorithm::MD5),
+            Self::Sha1 => Some(protocol::ChecksumAlgorithm::SHA1),
+            Self::Xxh64 => Some(protocol::ChecksumAlgorithm::XXH64),
+            Self::Xxh3 => Some(protocol::ChecksumAlgorithm::XXH3),
+            Self::Xxh128 => Some(protocol::ChecksumAlgorithm::XXH128),
         }
     }
 }

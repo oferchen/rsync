@@ -106,7 +106,7 @@ impl<'a> StaticCompiledFeaturesIter<'a> {
     }
 }
 
-impl<'a> Iterator for StaticCompiledFeaturesIter<'a> {
+impl Iterator for StaticCompiledFeaturesIter<'_> {
     type Item = CompiledFeature;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -125,7 +125,7 @@ impl<'a> Iterator for StaticCompiledFeaturesIter<'a> {
     }
 }
 
-impl<'a> DoubleEndedIterator for StaticCompiledFeaturesIter<'a> {
+impl DoubleEndedIterator for StaticCompiledFeaturesIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
         if self.start >= self.end {
             return None;
@@ -136,13 +136,13 @@ impl<'a> DoubleEndedIterator for StaticCompiledFeaturesIter<'a> {
     }
 }
 
-impl<'a> ExactSizeIterator for StaticCompiledFeaturesIter<'a> {
+impl ExactSizeIterator for StaticCompiledFeaturesIter<'_> {
     fn len(&self) -> usize {
         self.end.saturating_sub(self.start)
     }
 }
 
-impl<'a> FusedIterator for StaticCompiledFeaturesIter<'a> {}
+impl FusedIterator for StaticCompiledFeaturesIter<'_> {}
 
 impl<'a> IntoIterator for &'a StaticCompiledFeatures {
     type Item = CompiledFeature;

@@ -86,7 +86,7 @@ fn fixture() -> Fixture {
 fn serve_module(module: &Path) -> MutexGuard<'static, ()> {
     let guard = SESSION
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     fast_io::confinement::install_daemon_session(ModuleState {
         root: Some(module.to_path_buf()),
         chrooted: false,
@@ -273,7 +273,7 @@ fn without_a_confinement_root_a_confined_open_still_follows() {
 
     let _guard = SESSION
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     fast_io::confinement::install_local_session(
         fast_io::confinement::LocalInsecureLinks::from_local_flag(false),
         None,

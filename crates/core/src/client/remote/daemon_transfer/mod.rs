@@ -233,7 +233,9 @@ pub fn run_daemon_transfer(
         },
         config.address_mode(),
         config.connect_program(),
-        config.bind_address().map(|b| b.socket()),
+        config
+            .bind_address()
+            .map(super::super::config::BindAddress::socket),
         config.tcp_fastopen(),
         config.sockopts(),
         &quic_dial,

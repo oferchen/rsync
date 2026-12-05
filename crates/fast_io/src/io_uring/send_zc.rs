@@ -164,8 +164,7 @@ fn kernel_meets_send_zc_floor() -> bool {
     super::config::config_detail::get_kernel_release_string()
         .as_deref()
         .and_then(super::config::parse_kernel_version)
-        .map(|(major, minor)| (major, minor) >= SEND_ZC_KERNEL_MIN)
-        .unwrap_or(false)
+        .is_some_and(|(major, minor)| (major, minor) >= SEND_ZC_KERNEL_MIN)
 }
 
 /// One-shot probe: enforce the 6.0 version floor, then build a tiny ring,
@@ -471,8 +470,7 @@ impl ZeroCopySender {
             RegisteredBufferGroup::try_new(&ring, ZERO_COPY_SLOT_BYTES, ZERO_COPY_SLOT_COUNT);
         let slot_bytes = buffers
             .as_ref()
-            .map(RegisteredBufferGroup::buffer_size)
-            .unwrap_or(ZERO_COPY_SLOT_BYTES);
+            .map_or(ZERO_COPY_SLOT_BYTES, RegisteredBufferGroup::buffer_size);
         Ok(Self {
             ring: Arc::new(Mutex::new(ring)),
             fd,

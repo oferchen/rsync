@@ -97,7 +97,7 @@ fn long_path_write_and_read_roundtrip() {
     // Each segment is 50 characters; 6 levels gets us to ~300+ chars.
     let mut deep = dir.path().to_path_buf();
     for i in 0..6 {
-        let segment = format!("{:0>50}", i);
+        let segment = format!("{i:0>50}");
         deep = deep.join(segment);
     }
     fs::create_dir_all(&deep).unwrap();
@@ -131,14 +131,14 @@ fn very_long_path_via_extended_prefix() {
     let base = dir.path().to_path_buf();
 
     // 30 levels of 10-char segments = ~300 chars of nesting.
-    let mut deep = base.clone();
+    let mut deep = base;
     for i in 0..30 {
-        deep = deep.join(format!("d{:0>9}", i));
+        deep = deep.join(format!("d{i:0>9}"));
     }
 
     // Use the \\?\ prefix to create the deep path.
     let prefixed = if deep.starts_with("\\\\?\\") {
-        deep.clone()
+        deep
     } else {
         PathBuf::from(format!("\\\\?\\{}", deep.display()))
     };
@@ -229,7 +229,10 @@ fn case_insensitive_overwrite() {
         entries.len(),
         1,
         "case-insensitive FS should have exactly one file, got: {:?}",
-        entries.iter().map(|e| e.file_name()).collect::<Vec<_>>()
+        entries
+            .iter()
+            .map(std::fs::DirEntry::file_name)
+            .collect::<Vec<_>>()
     );
 
     // Content should be the second write.

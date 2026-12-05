@@ -168,8 +168,8 @@ pub enum AdaptiveReader {
 impl Read for AdaptiveReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
-            AdaptiveReader::Mmap(r) => r.read(buf),
-            AdaptiveReader::Std(r) => r.read(buf),
+            Self::Mmap(r) => r.read(buf),
+            Self::Std(r) => r.read(buf),
         }
     }
 }
@@ -177,22 +177,22 @@ impl Read for AdaptiveReader {
 impl FileReader for AdaptiveReader {
     fn size(&self) -> u64 {
         match self {
-            AdaptiveReader::Mmap(r) => r.size(),
-            AdaptiveReader::Std(r) => r.size(),
+            Self::Mmap(r) => r.size(),
+            Self::Std(r) => r.size(),
         }
     }
 
     fn position(&self) -> u64 {
         match self {
-            AdaptiveReader::Mmap(r) => r.position(),
-            AdaptiveReader::Std(r) => r.position(),
+            Self::Mmap(r) => r.position(),
+            Self::Std(r) => r.position(),
         }
     }
 
     fn seek_to(&mut self, pos: u64) -> io::Result<()> {
         match self {
-            AdaptiveReader::Mmap(r) => r.seek_to(pos),
-            AdaptiveReader::Std(r) => r.seek_to(pos),
+            Self::Mmap(r) => r.seek_to(pos),
+            Self::Std(r) => r.seek_to(pos),
         }
     }
 }

@@ -83,7 +83,7 @@ pub(crate) fn apply_merge_directive(
         let text = filters::depth_limit_exceeded(files.who().as_str(), &display);
         return Err(rsync_error!(11, text));
     }
-    visited.push(guard_key.clone());
+    visited.push(guard_key);
 
     // upstream: exclude.c:696-745 parse_merge_name() joins a nested merge name
     // onto `dirbuf`, which set_filter_dir() has not filled while the options

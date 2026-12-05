@@ -338,7 +338,7 @@ mod linux_tests {
         for (i, b) in backing.iter_mut().enumerate() {
             *b = (i & 0xFF) as u8;
         }
-        let unaligned = &backing[1..1 + 128 * 1024];
+        let unaligned = &backing[1..=(128 * 1024)];
         assert!(!VmspliceFileWriter::should_vmsplice(unaligned));
 
         let n = writer

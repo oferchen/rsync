@@ -199,10 +199,8 @@ pub(super) fn submit_write_batch(
                 let chunk_len = op.buffer.len();
                 if transferred == chunk_len {
                     *bytes_written_out += transferred;
-                    false
                 } else if transferred == 0 {
                     zero_byte_completion = true;
-                    false
                 } else {
                     // Short write: resubmit the unwritten tail at the
                     // appropriate offset.
@@ -211,8 +209,8 @@ pub(super) fn submit_write_batch(
                     let original_offset = read_offset(&op.overlapped);
                     let new_offset = original_offset + transferred as u64;
                     resubmissions.push((new_offset, remaining));
-                    false
                 }
+                false
             } else {
                 // Retire faulted ops too: the kernel dequeued them, so their
                 // pinned buffers are done. Keeping them in-flight would either
@@ -260,7 +258,7 @@ pub(super) fn submit_write_batch(
 
 /// Returns the address of the OVERLAPPED structure pinned inside the boxed op.
 fn pinned_overlapped_addr(op: &Pin<Box<OverlappedOp>>) -> usize {
-    (&op.overlapped as *const OVERLAPPED) as usize
+    (&raw const op.overlapped) as usize
 }
 
 /// Reads the 64-bit offset out of a populated OVERLAPPED.
@@ -270,8 +268,8 @@ fn read_offset(overlapped: &OVERLAPPED) -> u64 {
     // already returned (or that we just initialised).
     #[allow(unsafe_code)]
     unsafe {
-        let lo = overlapped.Anonymous.Anonymous.Offset as u64;
-        let hi = overlapped.Anonymous.Anonymous.OffsetHigh as u64;
+        let lo = u64::from(overlapped.Anonymous.Anonymous.Offset);
+        let hi = u64::from(overlapped.Anonymous.Anonymous.OffsetHigh);
         (hi << 32) | lo
     }
 }
@@ -319,7 +317,7 @@ fn submit_one_write(
             handle,
             op.buffer.as_ptr().cast(),
             op.buffer.len() as u32,
-            &mut bytes_written,
+            &raw mut bytes_written,
             overlapped_ptr,
         )
     };

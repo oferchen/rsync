@@ -1,4 +1,4 @@
-use super::*;
+use super::ClientConfigBuilder;
 
 impl ClientConfigBuilder {
     /// Sets the verbosity level requested by the caller.

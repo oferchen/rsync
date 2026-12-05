@@ -36,10 +36,10 @@ pub(super) fn cluster_size(path: &Path) -> io::Result<u64> {
     let ok = unsafe {
         GetDiskFreeSpaceW(
             root_wide.as_ptr(),
-            &mut sectors_per_cluster,
-            &mut bytes_per_sector,
-            &mut free_clusters,
-            &mut total_clusters,
+            &raw mut sectors_per_cluster,
+            &raw mut bytes_per_sector,
+            &raw mut free_clusters,
+            &raw mut total_clusters,
         )
     };
     if ok == 0 {
@@ -108,7 +108,7 @@ pub(super) fn duplicate_extents(
             std::mem::size_of::<DUPLICATE_EXTENTS_DATA>() as u32,
             std::ptr::null_mut(),
             0,
-            &mut bytes_returned,
+            &raw mut bytes_returned,
             std::ptr::null_mut(),
         )
     };

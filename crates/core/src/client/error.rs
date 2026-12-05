@@ -51,7 +51,7 @@ pub struct ClientError {
     message: Message,
     lead_line: Option<Box<LeadLine>>,
     completed: Option<Box<ClientSummary>>,
-    preceding: Option<Box<ClientError>>,
+    preceding: Option<Box<Self>>,
     peer_error_exit: bool,
     after_trailer: Option<Box<AfterTrailer>>,
 }
@@ -597,7 +597,7 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
         // the file list (flist.c:2117 push_local_filters()), so who_am_i()
         // names the sender.
         LocalCopyErrorKind::FilterSyntax { message } => {
-            fatal_with_cause(message.clone(), ExitCode::Syntax, Role::Sender)
+            fatal_with_cause(message, ExitCode::Syntax, Role::Sender)
         }
         // upstream: main.c:1393 - the local client is the sender when it
         // switches identity.

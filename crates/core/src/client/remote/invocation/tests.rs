@@ -344,7 +344,7 @@ fn detects_push_when_destination_remote() {
             assert_eq!(local_sources, vec!["local.txt"]);
             assert_eq!(remote_dest, "user@host:/remote.txt");
         }
-        _ => panic!("Expected Push transfer"),
+        TransferSpec::Pull { .. } => panic!("Expected Push transfer"),
     }
 }
 
@@ -367,7 +367,7 @@ fn detects_pull_when_source_remote() {
                 RemoteOperands::Single(OsString::from("user@host:/remote.txt"))
             );
         }
-        _ => panic!("Expected Pull transfer"),
+        TransferSpec::Push { .. } => panic!("Expected Pull transfer"),
     }
 }
 
@@ -387,7 +387,7 @@ fn detects_push_with_multiple_sources() {
             assert_eq!(local_sources, vec!["file1.txt", "file2.txt"]);
             assert_eq!(remote_dest, "host:/dest/");
         }
-        _ => panic!("Expected Push transfer"),
+        TransferSpec::Pull { .. } => panic!("Expected Push transfer"),
     }
 }
 
@@ -449,7 +449,7 @@ fn accepts_multiple_remote_sources_same_host() {
                 ])
             );
         }
-        _ => panic!("Expected Pull transfer"),
+        TransferSpec::Push { .. } => panic!("Expected Pull transfer"),
     }
 }
 
@@ -1736,7 +1736,7 @@ fn names_option(args: &[String], opt: &str) -> bool {
 fn find_flag_string(args: &[String]) -> &str {
     args.iter()
         .find(|a| a.starts_with('-') && !a.starts_with("--"))
-        .map(|s| s.as_str())
+        .map(String::as_str)
         .expect("flag string not found in args")
 }
 
@@ -1749,7 +1749,7 @@ fn find_flag_string(args: &[String]) -> &str {
 fn transfer_flags_portion(flag_string: &str) -> &str {
     // The capability string starts at the first 'e.' after the leading '-'.
     if let Some(pos) = flag_string[1..].find("e.") {
-        &flag_string[..pos + 1]
+        &flag_string[..=pos]
     } else {
         flag_string
     }
@@ -1807,9 +1807,10 @@ fn default_config_has_no_long_form_args() {
     let config = ClientConfig::builder().build();
     let args = build_sender_args(&config);
     for arg in &args {
-        if arg.starts_with("--") && arg != "--server" {
-            panic!("default config should not emit long-form arg: {arg}");
-        }
+        assert!(
+            !(arg.starts_with("--") && arg != "--server"),
+            "default config should not emit long-form arg: {arg}"
+        );
     }
 }
 
@@ -3445,7 +3446,7 @@ fn all_flags_enabled_produces_valid_invocation() {
         .open_noatime(true)
         .preallocate(true)
         .stop_at(Some(
-            SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_893_456_000),
+            SystemTime::UNIX_EPOCH + std::time::Duration::from_hours(525960),
         ))
         .set_rsync_path("/custom/rsync")
         .inc_recursive_send(true)
@@ -3820,7 +3821,7 @@ fn local_to_ssh_url_is_push() {
             assert_eq!(local_sources, vec!["/tmp/data"]);
             assert_eq!(remote_dest, "ssh://user@host/remote/path");
         }
-        _ => panic!("expected Push for local -> ssh:// transfer"),
+        TransferSpec::Pull { .. } => panic!("expected Push for local -> ssh:// transfer"),
     }
 }
 

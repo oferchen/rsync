@@ -122,7 +122,7 @@ impl VersionRequirement for IoUringRequirement {
     fn min_version(&self) -> KernelVersion {
         IO_URING_MIN_KERNEL
     }
-    fn feature_name(&self) -> &str {
+    fn feature_name(&self) -> &'static str {
         "io_uring"
     }
 }
@@ -137,7 +137,7 @@ impl VersionRequirement for PbufRingRequirement {
             minor: 19,
         }
     }
-    fn feature_name(&self) -> &str {
+    fn feature_name(&self) -> &'static str {
         "PBUF_RING"
     }
 }
@@ -152,7 +152,7 @@ impl VersionRequirement for LinkatRequirement {
             minor: 15,
         }
     }
-    fn feature_name(&self) -> &str {
+    fn feature_name(&self) -> &'static str {
         "LINKAT"
     }
 }
@@ -167,7 +167,7 @@ impl VersionRequirement for StatxRenameatRequirement {
             minor: 11,
         }
     }
-    fn feature_name(&self) -> &str {
+    fn feature_name(&self) -> &'static str {
         "STATX/RENAMEAT"
     }
 }
@@ -179,7 +179,7 @@ impl VersionRequirement for SendZcRequirement {
     fn min_version(&self) -> KernelVersion {
         KernelVersion { major: 6, minor: 0 }
     }
-    fn feature_name(&self) -> &str {
+    fn feature_name(&self) -> &'static str {
         "SEND_ZC"
     }
 }
@@ -194,7 +194,7 @@ impl VersionRequirement for DontcacheRequirement {
             minor: 14,
         }
     }
-    fn feature_name(&self) -> &str {
+    fn feature_name(&self) -> &'static str {
         "RWF_DONTCACHE"
     }
 }

@@ -37,7 +37,7 @@ fn os_str_bytes(name: &OsStr) -> &[u8] {
 /// sent over stdin immediately after spawning the SSH process, before
 /// returning the connection for protocol negotiation.
 pub(super) fn build_ssh_connection(
-    user: &Option<String>,
+    user: Option<&str>,
     host: &str,
     port: Option<u16>,
     invocation_args: &[OsString],

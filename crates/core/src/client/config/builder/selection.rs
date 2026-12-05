@@ -1,4 +1,4 @@
-use super::*;
+use super::ClientConfigBuilder;
 
 impl ClientConfigBuilder {
     builder_setter! {

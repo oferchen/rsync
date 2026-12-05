@@ -43,6 +43,11 @@ impl CompiledFeaturesDisplay {
         self.features.iter()
     }
 
+    /// Returns a mutable iterator over the compiled features in display order.
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, CompiledFeature> {
+        self.features.iter_mut()
+    }
+
     /// Retains only the features that satisfy the provided predicate.
     pub fn retain<F>(&mut self, mut predicate: F)
     where

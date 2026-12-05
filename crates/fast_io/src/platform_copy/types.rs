@@ -55,13 +55,13 @@ pub enum CopyMethod {
 impl fmt::Display for CopyMethod {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CopyMethod::Ficlone => write!(f, "ficlone"),
-            CopyMethod::CopyFileRange => write!(f, "copy_file_range"),
-            CopyMethod::Clonefile => write!(f, "clonefile"),
-            CopyMethod::Copyfile => write!(f, "copyfile"),
-            CopyMethod::ReFsReflink => write!(f, "ReFS reflink"),
-            CopyMethod::CopyFileEx => write!(f, "CopyFileExW"),
-            CopyMethod::StandardCopy => write!(f, "standard copy"),
+            Self::Ficlone => write!(f, "ficlone"),
+            Self::CopyFileRange => write!(f, "copy_file_range"),
+            Self::Clonefile => write!(f, "clonefile"),
+            Self::Copyfile => write!(f, "copyfile"),
+            Self::ReFsReflink => write!(f, "ReFS reflink"),
+            Self::CopyFileEx => write!(f, "CopyFileExW"),
+            Self::StandardCopy => write!(f, "standard copy"),
         }
     }
 }

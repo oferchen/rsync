@@ -69,8 +69,8 @@ impl std::fmt::Debug for IocpOrStdReader {
 impl Read for IocpOrStdReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
-            IocpOrStdReader::Iocp(r) => r.read(buf),
-            IocpOrStdReader::Std(r) => r.read(buf),
+            Self::Iocp(r) => r.read(buf),
+            Self::Std(r) => r.read(buf),
         }
     }
 }
@@ -78,29 +78,29 @@ impl Read for IocpOrStdReader {
 impl FileReader for IocpOrStdReader {
     fn size(&self) -> u64 {
         match self {
-            IocpOrStdReader::Iocp(r) => r.size(),
-            IocpOrStdReader::Std(r) => r.size(),
+            Self::Iocp(r) => r.size(),
+            Self::Std(r) => r.size(),
         }
     }
 
     fn position(&self) -> u64 {
         match self {
-            IocpOrStdReader::Iocp(r) => r.position(),
-            IocpOrStdReader::Std(r) => r.position(),
+            Self::Iocp(r) => r.position(),
+            Self::Std(r) => r.position(),
         }
     }
 
     fn seek_to(&mut self, pos: u64) -> io::Result<()> {
         match self {
-            IocpOrStdReader::Iocp(r) => r.seek_to(pos),
-            IocpOrStdReader::Std(r) => r.seek_to(pos),
+            Self::Iocp(r) => r.seek_to(pos),
+            Self::Std(r) => r.seek_to(pos),
         }
     }
 
     fn read_all(&mut self) -> io::Result<Vec<u8>> {
         match self {
-            IocpOrStdReader::Iocp(r) => r.read_all(),
-            IocpOrStdReader::Std(r) => r.read_all(),
+            Self::Iocp(r) => r.read_all(),
+            Self::Std(r) => r.read_all(),
         }
     }
 }
@@ -166,15 +166,15 @@ impl std::fmt::Debug for IocpOrStdWriter {
 impl Write for IocpOrStdWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
-            IocpOrStdWriter::Iocp(w) => w.write(buf),
-            IocpOrStdWriter::Std(w) => w.write(buf),
+            Self::Iocp(w) => w.write(buf),
+            Self::Std(w) => w.write(buf),
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
         match self {
-            IocpOrStdWriter::Iocp(w) => w.flush(),
-            IocpOrStdWriter::Std(w) => w.flush(),
+            Self::Iocp(w) => w.flush(),
+            Self::Std(w) => w.flush(),
         }
     }
 }
@@ -182,8 +182,8 @@ impl Write for IocpOrStdWriter {
 impl Seek for IocpOrStdWriter {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         match self {
-            IocpOrStdWriter::Iocp(w) => w.seek(pos),
-            IocpOrStdWriter::Std(w) => w.seek(pos),
+            Self::Iocp(w) => w.seek(pos),
+            Self::Std(w) => w.seek(pos),
         }
     }
 }
@@ -191,22 +191,22 @@ impl Seek for IocpOrStdWriter {
 impl FileWriter for IocpOrStdWriter {
     fn bytes_written(&self) -> u64 {
         match self {
-            IocpOrStdWriter::Iocp(w) => w.bytes_written(),
-            IocpOrStdWriter::Std(w) => w.bytes_written(),
+            Self::Iocp(w) => w.bytes_written(),
+            Self::Std(w) => w.bytes_written(),
         }
     }
 
     fn sync(&mut self) -> io::Result<()> {
         match self {
-            IocpOrStdWriter::Iocp(w) => w.sync(),
-            IocpOrStdWriter::Std(w) => w.sync(),
+            Self::Iocp(w) => w.sync(),
+            Self::Std(w) => w.sync(),
         }
     }
 
     fn preallocate(&mut self, size: u64) -> io::Result<()> {
         match self {
-            IocpOrStdWriter::Iocp(w) => w.preallocate(size),
-            IocpOrStdWriter::Std(w) => w.preallocate(size),
+            Self::Iocp(w) => w.preallocate(size),
+            Self::Std(w) => w.preallocate(size),
         }
     }
 }

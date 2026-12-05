@@ -52,29 +52,34 @@ pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
         Some(ExitCode::FileSelect)
     } else if PeerWriteError::of(error).is_some() {
         Some(ExitCode::SocketIo)
-    } else if error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<protocol::MallocFailure>())
-    {
+    } else if error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::MallocFailure,
+        >,
+    ) {
         Some(ExitCode::Malloc)
-    } else if error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>())
-    {
+    } else if error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::ProtocolViolation,
+        >,
+    ) {
         Some(ExitCode::Protocol)
-    } else if error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<protocol::ChoiceRefused>())
-    {
+    } else if error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::ChoiceRefused,
+        >,
+    ) {
         Some(ExitCode::Unsupported)
     } else {
         None
     }
 }
 
-/// The newline-terminated lines a server reports when `error` ends its
-/// transfer with `code`: the failure's own cause, when upstream prints one,
-/// then the `rsync error: ... (code N) at ... [role=version]` trailer.
+/// The lines a server reports when `error` ends its transfer with `code`.
+///
+/// The failure's own cause comes first, when upstream prints one, then the
+/// `rsync error: ... (code N) at ... [role=version]` trailer. Every line is
+/// newline-terminated.
 ///
 /// upstream: log.c:1025-1051 log_exit()
 #[must_use]
@@ -120,10 +125,11 @@ pub fn fatal_report_lines(
             )
             .into_bytes(),
         );
-    } else if error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<protocol::ChoiceRefused>())
-    {
+    } else if error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::ChoiceRefused,
+        >,
+    ) {
         // upstream: compat.c:448-451 - setup_protocol() refuses the choice
         // before do_server_recv()/do_server_sender() run, while who_am_i()
         // still answers "server" (rsync.c:987-990).

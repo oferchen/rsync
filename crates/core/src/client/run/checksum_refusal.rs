@@ -24,10 +24,8 @@ pub(super) fn reaches_summed_file(sources: &[OsString], recursive: bool, dirs: b
         let lists_contents = source.as_encoded_bytes().ends_with(b"/");
         let depth = if recursive {
             usize::MAX
-        } else if dirs && lists_contents {
-            1
         } else {
-            0
+            usize::from(dirs && lists_contents)
         };
         let metadata = if lists_contents {
             fs::metadata(path)

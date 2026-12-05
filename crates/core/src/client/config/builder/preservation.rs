@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfigBuilder, PathBuf};
 
 impl ClientConfigBuilder {
     /// Enables or disables copying symlink referents.

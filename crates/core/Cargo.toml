@@ -144,3 +144,6 @@ rustix = { workspace = true, features = ["process"] }
 name = "transfer_benchmark"
 harness = false
 
+
+[lints]
+workspace = true

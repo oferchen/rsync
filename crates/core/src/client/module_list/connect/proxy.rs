@@ -600,7 +600,7 @@ mod tests {
 
     #[test]
     fn proxy_credentials_authorization_value_empty_password() {
-        let creds = ProxyCredentials::new("user".to_owned(), "".to_owned());
+        let creds = ProxyCredentials::new("user".to_owned(), String::new());
         assert_eq!(creds.authorization_value(), "dXNlcjo=");
     }
 
@@ -684,7 +684,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
         let addr = listener.local_addr().expect("listener address");
 
-        let server_payload = payload.clone();
+        let server_payload = payload;
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
             stream
@@ -733,7 +733,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
         let addr = listener.local_addr().expect("listener address");
 
-        let server_payload = payload.clone();
+        let server_payload = payload;
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
             stream

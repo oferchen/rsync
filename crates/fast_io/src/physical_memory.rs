@@ -45,7 +45,7 @@ fn query() -> Option<u64> {
     // of the call; `GlobalMemoryStatusEx` populates every field it writes and
     // returns non-zero on success.
     #[allow(unsafe_code)]
-    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    let ok = unsafe { GlobalMemoryStatusEx(&raw mut status) };
     if ok != 0 {
         Some(status.ullTotalPhys)
     } else {

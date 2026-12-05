@@ -545,7 +545,7 @@ pub fn create_dir_all_via_sandbox_or_fallback(
             return Ok(());
         }
         let mut held: Option<std::os::fd::OwnedFd> = None;
-        for name in relative_dir.iter() {
+        for name in relative_dir {
             let parent = held
                 .as_ref()
                 .map_or_else(|| sandbox.current_dirfd(), AsFd::as_fd);

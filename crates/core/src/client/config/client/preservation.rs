@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfig, Path};
 
 impl ClientConfig {
     /// Reports whether symbolic links should be followed when copying files.

@@ -272,14 +272,13 @@ mod linux_only {
             match (&*stream).read(buf) {
                 Ok(n) if n > 0 => return n,
                 Ok(_) => {
-                    if attempts > 100 {
-                        panic!("peer never received the bytes after 100 attempts");
-                    }
+                    assert!(
+                        attempts <= 100,
+                        "peer never received the bytes after 100 attempts"
+                    );
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    if attempts > 100 {
-                        panic!("WouldBlock for too long: {e}");
-                    }
+                    assert!(attempts <= 100, "WouldBlock for too long: {e}");
                 }
                 Err(e) => panic!("peer read failed: {e}"),
             }

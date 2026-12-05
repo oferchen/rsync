@@ -105,9 +105,7 @@ pub const ENV_OPT_IN: &str = "OC_RSYNC_ASYNC_SSH";
 /// Returns `true` when the env var opt-in is active.
 #[must_use]
 pub fn is_enabled_by_env() -> bool {
-    std::env::var(ENV_OPT_IN)
-        .map(|v| is_truthy_env_value(&v))
-        .unwrap_or(false)
+    std::env::var(ENV_OPT_IN).is_ok_and(|v| is_truthy_env_value(&v))
 }
 
 /// Pure parser for the env-var opt-in toggle, factored out so unit

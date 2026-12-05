@@ -54,7 +54,9 @@ pub fn preallocate(file: &File, length: u64) -> io::Result<u64> {
     }
 }
 
-/// Non-Linux platforms lack `fallocate`; upstream compiles the preallocation
+/// No-op preallocation for platforms without `fallocate`.
+///
+/// Upstream compiles the preallocation
 /// path out entirely (`SUPPORT_PREALLOCATION` undefined), so this is a no-op
 /// that reports no reserved extent.
 /// upstream: syscall.c - SUPPORT_PREALLOCATION guards the whole feature.

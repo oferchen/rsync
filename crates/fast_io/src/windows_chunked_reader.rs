@@ -531,7 +531,9 @@ mod tests {
 
     #[test]
     fn explicit_constructor_ignores_env_var() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let prev = std::env::var(CHUNK_SIZE_ENV).ok();
 
         // SAFETY: tests in this module serialize through ENV_LOCK; no other
@@ -562,7 +564,9 @@ mod tests {
     /// is exercised by [`open_uses_env_override_via_cache`].
     #[test]
     fn env_parser_accepts_power_of_two_in_bounds() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let prev = std::env::var(CHUNK_SIZE_ENV).ok();
 
         for valid in [MIN_CHUNK_SIZE, 8 * 1024, 1 << 20, MAX_CHUNK_SIZE] {
@@ -581,7 +585,9 @@ mod tests {
 
     #[test]
     fn env_parser_returns_none_when_unset() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let prev = std::env::var(CHUNK_SIZE_ENV).ok();
 
         unsafe {
@@ -594,7 +600,9 @@ mod tests {
 
     #[test]
     fn env_parser_rejects_invalid_values() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let prev = std::env::var(CHUNK_SIZE_ENV).ok();
 
         // Empty / whitespace / non-numeric / negative / zero all parse to
@@ -641,7 +649,9 @@ mod tests {
     /// the matrix without touching the cache.
     #[test]
     fn open_uses_env_override_via_cache() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         // If a prior test in this process already initialised the cache,
         // its value (or None) is final; assert open() agrees with whatever

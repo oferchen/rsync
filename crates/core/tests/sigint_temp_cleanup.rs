@@ -60,7 +60,7 @@ fn sigint_removes_temp_orphans_from_destination() {
     );
     let leftovers: Vec<_> = fs::read_dir(fixture.dest_path())
         .expect("read dest dir")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .map(|e| e.file_name())
         .collect();
     assert!(

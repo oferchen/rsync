@@ -64,7 +64,7 @@ pub fn mark_file_sparse(file: &File) -> io::Result<bool> {
             0,
             std::ptr::null_mut(),
             0,
-            &mut bytes_returned,
+            &raw mut bytes_returned,
             std::ptr::null_mut(),
         )
     };

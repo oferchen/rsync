@@ -51,12 +51,12 @@ impl CompiledFeature {
     }
 
     /// Canonical ordering of optional capabilities as rendered in `--version` output.
-    pub const ALL: [CompiledFeature; 5] = [
-        CompiledFeature::Acl,
-        CompiledFeature::Xattr,
-        CompiledFeature::Zstd,
-        CompiledFeature::Iconv,
-        CompiledFeature::SdNotify,
+    pub const ALL: [Self; 5] = [
+        Self::Acl,
+        Self::Xattr,
+        Self::Zstd,
+        Self::Iconv,
+        Self::SdNotify,
     ];
 
     pub(crate) const fn bit(self) -> u8 {

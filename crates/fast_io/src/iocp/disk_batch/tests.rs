@@ -347,7 +347,7 @@ fn overlapped_handle_guard_closes_handle_on_drop() {
     let mut flags: u32 = 0;
     // SAFETY: `reopened` is a live handle owned by `guard`.
     #[allow(unsafe_code)]
-    let ok_before = unsafe { GetHandleInformation(reopened, &mut flags) };
+    let ok_before = unsafe { GetHandleInformation(reopened, &raw mut flags) };
     assert_ne!(ok_before, 0, "reopened handle must be valid before drop");
 
     drop(guard);
@@ -357,7 +357,7 @@ fn overlapped_handle_guard_closes_handle_on_drop() {
     // SAFETY: querying a (now closed) handle value is defined; the call only
     // reads kernel handle-table state and cannot dereference user memory.
     #[allow(unsafe_code)]
-    let ok_after = unsafe { GetHandleInformation(reopened, &mut flags) };
+    let ok_after = unsafe { GetHandleInformation(reopened, &raw mut flags) };
     assert_eq!(
         ok_after, 0,
         "guard drop must close the reopened overlapped handle"

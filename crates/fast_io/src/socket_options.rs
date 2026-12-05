@@ -131,8 +131,9 @@ pub fn set_socket_int_option_raw(
     setsockopt_int_raw(fd, level, option, value)
 }
 
-/// Windows counterpart to [`set_socket_int_option_raw`]: same semantics, but
-/// accepts a `RawSocket` so a caller holding a pre-connect `socket2::Socket`
+/// Windows counterpart to [`set_socket_int_option_raw`].
+///
+/// It has the same semantics, but accepts a `RawSocket` so a caller holding a pre-connect `socket2::Socket`
 /// (which has no `TcpStream` yet) can set the handful of options with no
 /// typed `socket2` equivalent.
 ///
@@ -637,12 +638,7 @@ pub fn set_so_busy_poll(stream: &TcpStream, usecs: u32) -> io::Result<bool> {
     {
         match set_socket_int_option(stream, libc::SOL_SOCKET, libc::SO_BUSY_POLL, usecs as i32) {
             Ok(()) => Ok(true),
-            Err(error)
-                if matches!(
-                    error.raw_os_error(),
-                    Some(libc::EPERM) | Some(libc::ENOPROTOOPT)
-                ) =>
-            {
+            Err(error) if matches!(error.raw_os_error(), Some(libc::EPERM | libc::ENOPROTOOPT)) => {
                 // SO_BUSY_POLL needs CAP_NET_ADMIN on many kernels and may be
                 // compiled out; treat both as gracefully unsupported.
                 Ok(false)
@@ -1114,7 +1110,7 @@ mod tests {
                 level,
                 option,
                 std::ptr::from_mut(&mut value).cast::<libc::c_void>(),
-                &mut len,
+                &raw mut len,
             )
         };
         assert_eq!(ret, 0, "getsockopt failed: {}", io::Error::last_os_error());

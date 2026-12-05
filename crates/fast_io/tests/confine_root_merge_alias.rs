@@ -92,7 +92,7 @@ fn aliased() -> Aliased {
 fn confine_to(root: &Path) -> std::sync::MutexGuard<'static, ()> {
     let guard = SESSION
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     fast_io::confinement::install_local_session(
         fast_io::confinement::LocalInsecureLinks::from_local_flag(false),
         Some(root.to_path_buf()),
@@ -214,7 +214,7 @@ fn without_a_root_the_same_read_succeeds() {
 
     let _guard = SESSION
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     fast_io::confinement::install_local_session(
         fast_io::confinement::LocalInsecureLinks::from_local_flag(false),
         None,

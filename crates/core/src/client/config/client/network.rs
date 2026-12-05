@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    AddressMode, BandwidthLimit, BindAddress, ClientConfig, OsStr, OsString, Path, SystemTime,
+    TcpFastOpenMode, TransferTimeout,
+};
 
 impl ClientConfig {
     /// Returns the preferred address family used for daemon or remote-shell connections.

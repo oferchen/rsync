@@ -593,7 +593,14 @@ mod tests {
         // SAFETY: standard Win32 pipe creation; both out parameters are
         // populated on success.
         #[allow(unsafe_code)]
-        let ok = unsafe { CreatePipe(&mut read_handle, &mut write_handle, std::ptr::null(), 0) };
+        let ok = unsafe {
+            CreatePipe(
+                &raw mut read_handle,
+                &raw mut write_handle,
+                std::ptr::null(),
+                0,
+            )
+        };
         if ok != windows_sys::Win32::Foundation::TRUE {
             return; // CreatePipe unavailable in this test environment
         }

@@ -108,9 +108,7 @@ impl SessionPoolConfig {
     /// construction.
     #[must_use]
     pub fn from_io_uring_config(config: &IoUringConfig) -> Self {
-        let detected = thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(1);
+        let detected = thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         let ring_count = detected.clamp(1, DEFAULT_MAX_RINGS);
         Self {
             ring_count,
@@ -243,7 +241,7 @@ pub struct RingLease<'pool> {
     guard: MutexGuard<'pool, RawIoUring>,
 }
 
-impl<'pool> RingLease<'pool> {
+impl RingLease<'_> {
     /// Returns the slot index of the leased ring.
     ///
     /// Useful for tests and tracing; production code should not branch on the
@@ -254,7 +252,7 @@ impl<'pool> RingLease<'pool> {
     }
 }
 
-impl<'pool> Deref for RingLease<'pool> {
+impl Deref for RingLease<'_> {
     type Target = RawIoUring;
 
     fn deref(&self) -> &Self::Target {
@@ -262,7 +260,7 @@ impl<'pool> Deref for RingLease<'pool> {
     }
 }
 
-impl<'pool> DerefMut for RingLease<'pool> {
+impl DerefMut for RingLease<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.guard
     }
@@ -407,11 +405,11 @@ impl ThreadLocalRingPool {
             THREAD_RINGS.with(|cell| -> Option<*const RefCell<Option<RawIoUring>>> {
                 let mut slots = cell.borrow_mut();
                 if let Some(idx) = slots.iter().position(|(pid, _)| *pid == self.id) {
-                    return Some(&*slots[idx].1 as *const _);
+                    return Some(&raw const *slots[idx].1);
                 }
                 slots.push((self.id, Box::new(RefCell::new(None))));
                 let idx = slots.len() - 1;
-                Some(&*slots[idx].1 as *const _)
+                Some(&raw const *slots[idx].1)
             })?;
 
         // SAFETY: `raw_cell_ptr` references the heap-allocated `RefCell`
@@ -457,7 +455,7 @@ pub struct ThreadLocalRingLease<'pool> {
     guard: std::cell::RefMut<'pool, Option<RawIoUring>>,
 }
 
-impl<'pool> Deref for ThreadLocalRingLease<'pool> {
+impl Deref for ThreadLocalRingLease<'_> {
     type Target = RawIoUring;
 
     fn deref(&self) -> &Self::Target {
@@ -467,7 +465,7 @@ impl<'pool> Deref for ThreadLocalRingLease<'pool> {
     }
 }
 
-impl<'pool> DerefMut for ThreadLocalRingLease<'pool> {
+impl DerefMut for ThreadLocalRingLease<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.guard
             .as_mut()
@@ -543,6 +541,7 @@ mod tests {
             leases.push(lease);
         }
         assert_eq!(slots.len(), 4, "four leases must cover four distinct rings");
+        assert_eq!(leases.len(), 4, "every lease stays held until the end");
     }
 
     #[test]

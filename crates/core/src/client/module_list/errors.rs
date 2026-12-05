@@ -55,8 +55,8 @@ pub(crate) fn legacy_daemon_error_payload(line: &str) -> Option<String> {
     if remainder
         .chars()
         .next()
-        .filter(|ch| *ch != ':' && !ch.is_ascii_whitespace())
-        .is_some()
+        .as_ref()
+        .is_some_and(|ch| *ch != ':' && !ch.is_ascii_whitespace())
     {
         return None;
     }
@@ -117,7 +117,7 @@ fn daemon_error_from_invalid_data(error: &io::Error) -> Option<ClientError> {
 
     let payload_candidates = error
         .get_ref()
-        .map(|inner| inner.to_string())
+        .map(std::string::ToString::to_string)
         .into_iter()
         .chain(std::iter::once(error.to_string()));
 
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn legacy_daemon_error_payload_handles_empty_payload() {
         let result = legacy_daemon_error_payload("@ERROR:");
-        assert_eq!(result, Some("".to_owned()));
+        assert_eq!(result, Some(String::new()));
     }
 
     #[test]
