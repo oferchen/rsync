@@ -23,6 +23,7 @@ Exit status 0 only when every mutant is KILLED.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import tomllib
@@ -99,9 +100,19 @@ def run_mutants(mutants: Sequence[Mutant], run: Callable[[Sequence[str]], int]) 
     return results
 
 
+def run_child(argv: Sequence[str], cwd: Path = ROOT) -> int:
+    """Run one test command against the mutated tree, writing no Python bytecode.
+
+    Python trusts a cached .pyc whose recorded source size and whole-second
+    mtime still match. A same-length mutant restored within the same second
+    would leave behind a .pyc of the mutant that every later normal run loads.
+    """
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    return subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+
+
 def nextest(args: Sequence[str]) -> int:
-    argv = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-fail-fast", *args]
-    return subprocess.run(argv, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    return run_child(["cargo", "nextest", "run", "--locked", "--all-features", "--no-fail-fast", *args])
 
 
 def main(argv: Sequence[str] | None = None) -> int:
