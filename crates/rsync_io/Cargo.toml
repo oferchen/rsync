@@ -140,3 +140,6 @@ harness = false
 [[bench]]
 name = "concurrent_session_scaling"
 harness = false
+
+[lints]
+workspace = true

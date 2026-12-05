@@ -33,23 +33,23 @@ pub enum Builder {
 
 impl Builder {
     /// Every receiver builder, in report order.
-    pub const ALL: [Builder; 3] = [Builder::Ssh, Builder::EmbeddedSsh, Builder::Daemon];
+    pub const ALL: [Self; 3] = [Self::Ssh, Self::EmbeddedSsh, Self::Daemon];
 
     /// Stable machine identifier used in the baseline file.
     pub const fn id(self) -> &'static str {
         match self {
-            Builder::Ssh => "ssh",
-            Builder::EmbeddedSsh => "embedded-ssh",
-            Builder::Daemon => "daemon",
+            Self::Ssh => "ssh",
+            Self::EmbeddedSsh => "embedded-ssh",
+            Self::Daemon => "daemon",
         }
     }
 
     /// Workspace-relative path to the builder source file.
     pub const fn relative_path(self) -> &'static str {
         match self {
-            Builder::Ssh => "crates/core/src/client/remote/ssh_transfer/server_config.rs",
-            Builder::EmbeddedSsh => "crates/core/src/client/remote/embedded_ssh_transfer.rs",
-            Builder::Daemon => {
+            Self::Ssh => "crates/core/src/client/remote/ssh_transfer/server_config.rs",
+            Self::EmbeddedSsh => "crates/core/src/client/remote/embedded_ssh_transfer.rs",
+            Self::Daemon => {
                 "crates/core/src/client/remote/daemon_transfer/orchestration/server_config.rs"
             }
         }
@@ -69,8 +69,8 @@ impl Applicability {
     /// Returns `true` when `builder` must propagate the option's field.
     pub fn includes(self, builder: Builder) -> bool {
         match self {
-            Applicability::AllReceivers => true,
-            Applicability::DaemonOnly => builder == Builder::Daemon,
+            Self::AllReceivers => true,
+            Self::DaemonOnly => builder == Builder::Daemon,
         }
     }
 }

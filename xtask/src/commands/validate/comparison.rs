@@ -49,9 +49,8 @@ pub fn content_diff(a: &Path, b: &Path) -> Option<String> {
     }
     for rel in &ea {
         let (pa, pb) = (a.join(rel), b.join(rel));
-        let (ma, mb) = match (pa.symlink_metadata(), pb.symlink_metadata()) {
-            (Ok(ma), Ok(mb)) => (ma, mb),
-            _ => return Some(format!("cannot stat {}", rel.display())),
+        let (Ok(ma), Ok(mb)) = (pa.symlink_metadata(), pb.symlink_metadata()) else {
+            return Some(format!("cannot stat {}", rel.display()));
         };
         let (ta, tb) = (ma.file_type(), mb.file_type());
         if ta.is_symlink() != tb.is_symlink() || ta.is_dir() != tb.is_dir() {
@@ -183,8 +182,7 @@ impl VolatileNormalizer {
                 let boundary = after
                     .chars()
                     .next()
-                    .map(|c| !c.is_ascii_alphanumeric())
-                    .unwrap_or(true);
+                    .is_none_or(|c| !c.is_ascii_alphanumeric());
                 if !alpha || boundary {
                     return after;
                 }
@@ -210,8 +208,8 @@ fn numeric_len(rest: &str) -> usize {
 /// through this to get a precise, human-readable first divergence.
 pub fn first_line_diff(oc: &[String], up: &[String]) -> Option<(usize, String, String)> {
     for i in 0..oc.len().max(up.len()) {
-        let a = oc.get(i).map(String::as_str).unwrap_or("<missing>");
-        let b = up.get(i).map(String::as_str).unwrap_or("<missing>");
+        let a = oc.get(i).map_or("<missing>", String::as_str);
+        let b = up.get(i).map_or("<missing>", String::as_str);
         if a != b {
             return Some((i, a.to_string(), b.to_string()));
         }

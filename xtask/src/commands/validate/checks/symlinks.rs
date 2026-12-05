@@ -46,23 +46,23 @@ enum Scenario {
 
 impl Scenario {
     /// All modes, in report order.
-    const ALL: [Scenario; 3] = [Scenario::Preserve, Scenario::SafeLinks, Scenario::CopyLinks];
+    const ALL: [Self; 3] = [Self::Preserve, Self::SafeLinks, Self::CopyLinks];
 
     /// Stable label used in the cell name and destination directory tag.
     fn name(self) -> &'static str {
         match self {
-            Scenario::Preserve => "preserve",
-            Scenario::SafeLinks => "safe-links",
-            Scenario::CopyLinks => "copy-links",
+            Self::Preserve => "preserve",
+            Self::SafeLinks => "safe-links",
+            Self::CopyLinks => "copy-links",
         }
     }
 
     /// The complete rsync flag set for this mode.
     fn flags(self) -> &'static [&'static str] {
         match self {
-            Scenario::Preserve => &["-rlptgoD", "--numeric-ids"],
-            Scenario::SafeLinks => &["-rlptgoD", "--safe-links", "--numeric-ids"],
-            Scenario::CopyLinks => &["-rLptgoD", "--numeric-ids"],
+            Self::Preserve => &["-rlptgoD", "--numeric-ids"],
+            Self::SafeLinks => &["-rlptgoD", "--safe-links", "--numeric-ids"],
+            Self::CopyLinks => &["-rLptgoD", "--numeric-ids"],
         }
     }
 
@@ -70,9 +70,9 @@ impl Scenario {
     /// violation, or `None` when the mode's effect is genuine.
     fn violation(self, dst: &Path) -> Option<String> {
         match self {
-            Scenario::Preserve => preserve_violation(dst),
-            Scenario::SafeLinks => safe_links_violation(dst),
-            Scenario::CopyLinks => copy_links_violation(dst),
+            Self::Preserve => preserve_violation(dst),
+            Self::SafeLinks => safe_links_violation(dst),
+            Self::CopyLinks => copy_links_violation(dst),
         }
     }
 }
@@ -141,7 +141,11 @@ impl Symlinks {
         let tag = format!("{}-{}", transport.label(), scenario.name());
         let oc_dst = root.join(format!("oc-{tag}"));
         let up_dst = root.join(format!("up-{tag}"));
-        let flags: Vec<String> = scenario.flags().iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = scenario
+            .flags()
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect();
 
         match pull_into(
             transport.for_upstream(),

@@ -22,21 +22,21 @@ pub(super) enum TarballPlatform {
 impl TarballPlatform {
     const fn archive_tag(self) -> &'static str {
         match self {
-            TarballPlatform::Linux => "linux",
-            TarballPlatform::Macos => "darwin",
-            TarballPlatform::Windows => "windows",
+            Self::Linux => "linux",
+            Self::Macos => "darwin",
+            Self::Windows => "windows",
         }
     }
 
     const fn binary_extension(self) -> &'static str {
         match self {
-            TarballPlatform::Windows => ".exe",
-            TarballPlatform::Linux | TarballPlatform::Macos => "",
+            Self::Windows => ".exe",
+            Self::Linux | Self::Macos => "",
         }
     }
 
     const fn includes_daemon(self) -> bool {
-        !matches!(self, TarballPlatform::Windows)
+        !matches!(self, Self::Windows)
     }
 
     fn directories(self, root: &str) -> Vec<String> {
@@ -47,7 +47,7 @@ impl TarballPlatform {
             format!("{root}/libexec/oc-rsync"),
         ];
 
-        if matches!(self, TarballPlatform::Linux) {
+        if matches!(self, Self::Linux) {
             directories.extend_from_slice(&[
                 format!("{root}/lib"),
                 format!("{root}/lib/systemd"),
@@ -71,7 +71,7 @@ impl TarballPlatform {
             ),
         ];
 
-        if matches!(self, TarballPlatform::Linux) {
+        if matches!(self, Self::Linux) {
             entries.extend_from_slice(&[
                 (
                     workspace.join("packaging/systemd/oc-rsyncd.service"),
@@ -101,11 +101,11 @@ impl TarballPlatform {
 
     const fn host() -> Option<Self> {
         if cfg!(target_os = "linux") {
-            Some(TarballPlatform::Linux)
+            Some(Self::Linux)
         } else if cfg!(target_os = "macos") {
-            Some(TarballPlatform::Macos)
+            Some(Self::Macos)
         } else if cfg!(target_os = "windows") {
-            Some(TarballPlatform::Windows)
+            Some(Self::Windows)
         } else {
             None
         }
@@ -260,7 +260,7 @@ fn platform_specs(
 pub(super) fn build_tarball(
     workspace: &Path,
     branding: &WorkspaceBranding,
-    profile: &Option<OsString>,
+    profile: Option<&OsString>,
     spec: &TarballSpec,
 ) -> TaskResult<()> {
     let skip_build = env::var_os("OC_RSYNC_PACKAGE_SKIP_BUILD").is_some();
@@ -358,8 +358,8 @@ pub(super) fn build_tarball(
     Ok(())
 }
 
-fn tarball_profile_name(profile: &Option<OsString>) -> String {
-    profile.as_ref().map_or_else(
+fn tarball_profile_name(profile: Option<&OsString>) -> String {
+    profile.map_or_else(
         || String::from("debug"),
         |value| value.to_string_lossy().into_owned(),
     )
@@ -368,7 +368,7 @@ fn tarball_profile_name(profile: &Option<OsString>) -> String {
 fn resolve_binary_path(
     workspace: &Path,
     spec: &TarballSpec,
-    profile: &Option<OsString>,
+    profile: Option<&OsString>,
     skip_build: bool,
     file_name: &str,
 ) -> TaskResult<PathBuf> {
@@ -403,7 +403,7 @@ fn resolve_binary_path(
 fn tarball_binary_directories(
     workspace: &Path,
     spec: &TarballSpec,
-    profile: &Option<OsString>,
+    profile: Option<&OsString>,
     skip_build: bool,
 ) -> Vec<PathBuf> {
     let mut directories = Vec::new();
@@ -512,15 +512,24 @@ mod tests {
         let mut cross_compile = BTreeMap::new();
         cross_compile.insert(
             String::from("linux"),
-            linux_arches.iter().map(|arch| arch.to_string()).collect(),
+            linux_arches
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
         );
         cross_compile.insert(
             String::from("macos"),
-            mac_arches.iter().map(|arch| arch.to_string()).collect(),
+            mac_arches
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
         );
         cross_compile.insert(
             String::from("windows"),
-            windows_arches.iter().map(|arch| arch.to_string()).collect(),
+            windows_arches
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
         );
 
         let mut branding = test_support::workspace_branding_snapshot();
@@ -588,7 +597,7 @@ mod tests {
         let resolved = resolve_binary_path(
             workspace.path(),
             &spec,
-            &Some(OsString::from(DIST_PROFILE)),
+            Some(&OsString::from(DIST_PROFILE)),
             true,
             "oc-rsync",
         )

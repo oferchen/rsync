@@ -9,29 +9,29 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn decision(&self) -> NegotiationPrologue {
         match self {
-            SessionHandshakeParts::Binary(_) => NegotiationPrologue::Binary,
-            SessionHandshakeParts::Legacy(_) => NegotiationPrologue::LegacyAscii,
+            Self::Binary(_) => NegotiationPrologue::Binary,
+            Self::Legacy(_) => NegotiationPrologue::LegacyAscii,
         }
     }
 
     /// Reports whether the extracted handshake originated from a binary negotiation.
     #[must_use]
     pub const fn is_binary(&self) -> bool {
-        matches!(self, SessionHandshakeParts::Binary(_))
+        matches!(self, Self::Binary(_))
     }
 
     /// Reports whether the extracted handshake originated from the legacy ASCII negotiation.
     #[must_use]
     pub const fn is_legacy(&self) -> bool {
-        matches!(self, SessionHandshakeParts::Legacy(_))
+        matches!(self, Self::Legacy(_))
     }
 
     /// Returns the negotiated protocol version retained by the parts structure.
     #[must_use]
     pub const fn negotiated_protocol(&self) -> ProtocolVersion {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.negotiated_protocol(),
-            SessionHandshakeParts::Legacy(parts) => parts.negotiated_protocol(),
+            Self::Binary(parts) => parts.negotiated_protocol(),
+            Self::Legacy(parts) => parts.negotiated_protocol(),
         }
     }
 
@@ -39,8 +39,8 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn remote_protocol(&self) -> ProtocolVersion {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.remote_protocol(),
-            SessionHandshakeParts::Legacy(parts) => parts.server_protocol(),
+            Self::Binary(parts) => parts.remote_protocol(),
+            Self::Legacy(parts) => parts.server_protocol(),
         }
     }
 
@@ -48,8 +48,8 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn remote_advertised_protocol(&self) -> u32 {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.remote_advertised_protocol(),
-            SessionHandshakeParts::Legacy(parts) => parts.remote_advertised_protocol(),
+            Self::Binary(parts) => parts.remote_advertised_protocol(),
+            Self::Legacy(parts) => parts.remote_advertised_protocol(),
         }
     }
 
@@ -58,8 +58,8 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn local_advertised_protocol(&self) -> ProtocolVersion {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.local_advertised_protocol(),
-            SessionHandshakeParts::Legacy(parts) => parts.local_advertised_protocol(),
+            Self::Binary(parts) => parts.local_advertised_protocol(),
+            Self::Legacy(parts) => parts.local_advertised_protocol(),
         }
     }
 
@@ -67,16 +67,16 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn remote_advertisement(&self) -> RemoteProtocolAdvertisement {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.remote_advertisement(),
-            SessionHandshakeParts::Legacy(parts) => parts.remote_advertisement(),
+            Self::Binary(parts) => parts.remote_advertisement(),
+            Self::Legacy(parts) => parts.remote_advertisement(),
         }
     }
 
     /// Returns the legacy daemon greeting advertised by the server when available.
     pub const fn server_greeting(&self) -> Option<&LegacyDaemonGreetingOwned> {
         match self {
-            SessionHandshakeParts::Binary(_) => None,
-            SessionHandshakeParts::Legacy(parts) => Some(parts.server_greeting()),
+            Self::Binary(_) => None,
+            Self::Legacy(parts) => Some(parts.server_greeting()),
         }
     }
 
@@ -84,8 +84,8 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn stream(&self) -> &NegotiatedStreamParts<R> {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.stream_parts(),
-            SessionHandshakeParts::Legacy(parts) => parts.stream_parts(),
+            Self::Binary(parts) => parts.stream_parts(),
+            Self::Legacy(parts) => parts.stream_parts(),
         }
     }
 
@@ -93,8 +93,8 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn stream_mut(&mut self) -> &mut NegotiatedStreamParts<R> {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.stream_parts_mut(),
-            SessionHandshakeParts::Legacy(parts) => parts.stream_parts_mut(),
+            Self::Binary(parts) => parts.stream_parts_mut(),
+            Self::Legacy(parts) => parts.stream_parts_mut(),
         }
     }
 }

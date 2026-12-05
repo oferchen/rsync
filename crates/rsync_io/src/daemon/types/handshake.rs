@@ -205,7 +205,7 @@ impl<R> LegacyDaemonHandshake<R> {
     pub fn try_map_stream_inner<F, T, E>(
         self,
         map: F,
-    ) -> Result<LegacyDaemonHandshake<T>, TryMapInnerError<LegacyDaemonHandshake<R>, E>>
+    ) -> Result<LegacyDaemonHandshake<T>, TryMapInnerError<Self, E>>
     where
         F: FnOnce(R) -> Result<T, (E, R)>,
     {
@@ -221,7 +221,7 @@ impl<R> LegacyDaemonHandshake<R> {
                 server_greeting,
                 negotiated_protocol,
             }),
-            Err(err) => Err(err.map_original(|stream| LegacyDaemonHandshake {
+            Err(err) => Err(err.map_original(|stream| Self {
                 stream,
                 server_greeting,
                 negotiated_protocol,

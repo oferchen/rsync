@@ -219,10 +219,9 @@ async fn try_agent_auth(
             .await
         {
             Ok(result) if note_reply(&result, methods) => return Ok(true),
-            Ok(_) => continue,
+            Ok(_) => {}
             Err(e) => {
                 logging::debug_log!(Io, 1, "SSH agent auth attempt failed: {}", e);
-                continue;
             }
         }
     }
@@ -254,9 +253,8 @@ async fn try_identity_file_auth(
     methods: &mut String,
 ) -> Result<bool, SshError> {
     for path in identity_files {
-        let key = match load_identity_key_with(path, prompts_allowed) {
-            Some(k) => k,
-            None => continue,
+        let Some(key) = load_identity_key_with(path, prompts_allowed) else {
+            continue;
         };
         let key_with_hash = PrivateKeyWithHashAlg::new(Arc::new(key), None);
         match session
@@ -264,7 +262,7 @@ async fn try_identity_file_auth(
             .await
         {
             Ok(result) if note_reply(&result, methods) => return Ok(true),
-            Ok(_) => continue,
+            Ok(_) => {}
             Err(e) => {
                 logging::debug_log!(
                     Io,
@@ -273,7 +271,6 @@ async fn try_identity_file_auth(
                     path.display(),
                     e
                 );
-                continue;
             }
         }
     }
@@ -429,7 +426,7 @@ async fn try_password_auth(
             };
         match session.authenticate_password(username, &password).await {
             Ok(result) if note_reply(&result, methods) => return Ok(true),
-            Ok(_) => continue,
+            Ok(_) => {}
             Err(e) => return Err(SshError::Connect(e)),
         }
     }
@@ -1569,7 +1566,7 @@ mod tests {
     /// the agent leg of `authenticate()` exercised on every machine, so these
     /// cells never degrade into a silent skip.
     #[cfg(unix)]
-    async fn start_fake_agent(keys: Vec<PrivateKey>) -> (tempfile::TempDir, String) {
+    fn start_fake_agent(keys: Vec<PrivateKey>) -> (tempfile::TempDir, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         const REQUEST_IDENTITIES: u8 = 11;
@@ -1672,7 +1669,7 @@ mod tests {
         OfferLog,
         tempfile::TempDir,
     ) {
-        let (agent_dir, agent_sock) = start_fake_agent(vec![agent_key.clone()]).await;
+        let (agent_dir, agent_sock) = start_fake_agent(vec![agent_key.clone()]);
         let policy = MockAuthPolicy {
             accepted_keys: Vec::new(),
             accepted_password: None,

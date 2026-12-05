@@ -49,7 +49,7 @@ impl<R> SessionHandshakeParts<R> {
         remote_compatibility_flags: CompatibilityFlags,
         stream: NegotiatedStreamParts<R>,
     ) -> Self {
-        SessionHandshakeParts::Binary(
+        Self::Binary(
             BinaryHandshake::from_stream_parts(
                 remote_advertised,
                 remote_protocol,
@@ -73,7 +73,7 @@ impl<R> SessionHandshakeParts<R> {
         negotiated_protocol: ProtocolVersion,
         stream: NegotiatedStreamParts<R>,
     ) -> Self {
-        SessionHandshakeParts::Legacy(
+        Self::Legacy(
             LegacyDaemonHandshake::from_stream_parts(server_greeting, negotiated_protocol, stream)
                 .into_parts(),
         )

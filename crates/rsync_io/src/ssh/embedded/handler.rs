@@ -497,11 +497,12 @@ fn learn_hashed(name: &str, port: u16, key: &PublicKey, path: &Path) -> Result<(
     // Prepend a newline when the file does not already end in one, mirroring
     // russh's `learn_known_hosts_path` so an entry never joins the last line.
     let mut last = [0u8; 1];
-    let mut ends_in_newline = false;
-    if file.seek(SeekFrom::End(-1)).is_ok() {
+    let ends_in_newline = if file.seek(SeekFrom::End(-1)).is_ok() {
         file.read_exact(&mut last)?;
-        ends_in_newline = last[0] == b'\n';
-    }
+        last[0] == b'\n'
+    } else {
+        false
+    };
     file.seek(SeekFrom::End(0))?;
     if !ends_in_newline {
         file.write_all(b"\n")?;
@@ -1207,7 +1208,7 @@ mod tests {
                 preferred.to_vec(),
             ),
             (
-                vec![rsa_key.clone(), p384.clone()],
+                vec![rsa_key, p384.clone()],
                 vec![
                     p384.clone(),
                     rsa(HashAlg::Sha512),
@@ -1219,9 +1220,9 @@ mod tests {
             (
                 vec![p256.clone()],
                 vec![
-                    p256.clone(),
+                    p256,
                     Algorithm::Ed25519,
-                    p384.clone(),
+                    p384,
                     rsa(HashAlg::Sha512),
                     rsa(HashAlg::Sha256),
                 ],

@@ -49,7 +49,7 @@ impl Check for RemoveSourceFiles {
         if let Err(e) = build_source(&reference) {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -231,7 +231,7 @@ mod tests {
     use super::source_diff;
 
     fn owned(items: &[&str]) -> Vec<String> {
-        items.iter().map(|s| s.to_string()).collect()
+        items.iter().map(std::string::ToString::to_string).collect()
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub struct GapReportArgs {
 
 impl From<crate::cli::GapReportArgs> for GapReportArgs {
     fn from(args: crate::cli::GapReportArgs) -> Self {
-        GapReportArgs { check: args.check }
+        Self { check: args.check }
     }
 }
 
@@ -75,10 +75,10 @@ enum Cell {
 impl Cell {
     const fn glyph(self) -> &'static str {
         match self {
-            Cell::Propagated => "yes",
-            Cell::Missing => "NO",
-            Cell::NotApplicable => "n/a",
-            Cell::NoField => "-",
+            Self::Propagated => "yes",
+            Self::Missing => "NO",
+            Self::NotApplicable => "n/a",
+            Self::NoField => "-",
         }
     }
 }
@@ -115,8 +115,7 @@ impl BuilderSources {
         self.contents
             .iter()
             .find(|(candidate, _)| *candidate == builder)
-            .map(|(_, source)| source.as_str())
-            .unwrap_or_default()
+            .map_or_default(|(_, source)| source.as_str())
     }
 }
 

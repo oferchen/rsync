@@ -35,19 +35,19 @@ pub enum TaskError {
 impl fmt::Display for TaskError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TaskError::Usage(message)
-            | TaskError::Validation(message)
-            | TaskError::ToolMissing(message)
-            | TaskError::Metadata(message) => f.write_str(message),
-            TaskError::Io(error) => write!(f, "{error}"),
-            TaskError::BinaryFiles(paths) => {
+            Self::Usage(message)
+            | Self::Validation(message)
+            | Self::ToolMissing(message)
+            | Self::Metadata(message) => f.write_str(message),
+            Self::Io(error) => write!(f, "{error}"),
+            Self::BinaryFiles(paths) => {
                 writeln!(f, "binary files detected in repository:")?;
                 for path in paths {
                     writeln!(f, "  {}", path.display())?;
                 }
                 Ok(())
             }
-            TaskError::CommandFailed { program, status } => {
+            Self::CommandFailed { program, status } => {
                 if let Some(code) = status.code() {
                     write!(f, "{program} exited with status code {code}")
                 } else {
@@ -62,7 +62,7 @@ impl std::error::Error for TaskError {}
 
 impl From<io::Error> for TaskError {
     fn from(error: io::Error) -> Self {
-        TaskError::Io(error)
+        Self::Io(error)
     }
 }
 

@@ -89,8 +89,7 @@ pub(super) fn check_daemon_running(port: u16) -> bool {
     use std::net::TcpStream;
     TcpStream::connect(format!("127.0.0.1:{port}"))
         .or_else(|_| TcpStream::connect(format!("[::1]:{port}")))
-        .map(|_| true)
-        .unwrap_or(false)
+        .is_ok_and(|_| true)
 }
 
 /// Stops any existing rsync daemon.
@@ -120,7 +119,7 @@ pub(super) fn start_daemon(workspace: &Path, options: &BenchmarkOptions) -> Task
     }
 
     let config = format!(
-        r#"port = {}
+        r"port = {}
 pid file = {}
 log file = {}
 use chroot = no
@@ -129,7 +128,7 @@ read only = yes
 [kernel]
     path = {}
     comment = Linux kernel source for benchmarking
-"#,
+",
         options.port,
         pid_path.display(),
         log_path.display(),
@@ -209,7 +208,7 @@ pub(super) fn detect_versions(workspace: &Path) -> TaskResult<Vec<String>> {
 
     let tags: Vec<String> = BufReader::new(&output.stdout[..])
         .lines()
-        .map_while(|l| l.ok())
+        .map_while(std::result::Result::ok)
         .take(3)
         .collect();
 

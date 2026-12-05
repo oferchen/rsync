@@ -319,10 +319,7 @@ fn user_file_claims_the_slot_before_the_system_file() {
     let dir = test_support::create_tempdir();
     let user = fixture_file(&dir, "user", "Compression no\n", false);
     let system = fixture_file(&dir, "system", "Compression yes\n", false);
-    assert!(!enables_compression_in(
-        &[user.clone(), system.clone()],
-        &host_ctx("t")
-    ));
+    assert!(!enables_compression_in(&[user, system], &host_ctx("t")));
     // Swap the CONTENTS: the first file still wins, so a composition
     // that read system-before-user reddens exactly one of the two.
     let user_yes = fixture_file(&dir, "user2", "Compression yes\n", false);

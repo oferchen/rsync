@@ -54,16 +54,16 @@ impl Form {
     /// Stable short label used in the cell name.
     fn label(self) -> &'static str {
         match self {
-            Form::NoSlash => "no-slash",
-            Form::Slash => "slash",
+            Self::NoSlash => "no-slash",
+            Self::Slash => "slash",
         }
     }
 
     /// The trailing-slash suffix appended after the source directory path.
     fn suffix(self) -> &'static str {
         match self {
-            Form::NoSlash => "",
-            Form::Slash => "/",
+            Self::NoSlash => "",
+            Self::Slash => "/",
         }
     }
 }
@@ -110,8 +110,10 @@ impl TrimSlash {
             },
             _ => None,
         };
-        let module_url = daemon.as_ref().map(|d| d.module_url());
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let module_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         let up_dst = root.join(format!("up-{}-{}", transport.label(), form.label()));
         let oc_dst = root.join(format!("oc-{}-{}", transport.label(), form.label()));

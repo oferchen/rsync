@@ -27,7 +27,9 @@ use super::driver::ACCEPT_BACKLOG;
 pub const RETRY_UNDER_LOAD_THRESHOLD: usize = 100;
 
 /// How long a Retry token stays valid: quinn's default of 15 seconds, kept
-/// unchanged. A client echoes the token in its very next Initial, so one
+/// unchanged.
+///
+/// A client echoes the token in its very next Initial, so one
 /// round trip plus loss recovery fits easily; a longer window only widens
 /// replay of a captured token. The token key is the random per-process key
 /// quinn's `ServerConfig::with_crypto` generates, so tokens never outlive the

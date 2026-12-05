@@ -268,9 +268,8 @@ mod tests {
 
         let branding = load_workspace_branding(workspace_root()).expect("load branding");
 
-        let error = match build_bom(&branding, &metadata) {
-            Ok(_) => panic!("expected build_bom to fail"),
-            Err(error) => error,
+        let Err(error) = build_bom(&branding, &metadata) else {
+            panic!("expected build_bom to fail");
         };
         assert!(matches!(error, TaskError::Metadata(message) if message.contains("missing root")));
     }

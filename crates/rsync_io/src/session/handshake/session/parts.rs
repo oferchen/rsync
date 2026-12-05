@@ -19,12 +19,8 @@ impl<R> SessionHandshake<R> {
     #[must_use]
     pub fn into_parts(self) -> SessionHandshakeParts<R> {
         match self {
-            SessionHandshake::Binary(handshake) => {
-                SessionHandshakeParts::Binary(handshake.into_parts())
-            }
-            SessionHandshake::Legacy(handshake) => {
-                SessionHandshakeParts::Legacy(handshake.into_parts())
-            }
+            Self::Binary(handshake) => SessionHandshakeParts::Binary(handshake.into_parts()),
+            Self::Legacy(handshake) => SessionHandshakeParts::Legacy(handshake.into_parts()),
         }
     }
 
@@ -51,10 +47,10 @@ impl<R> SessionHandshake<R> {
     pub fn from_parts(parts: SessionHandshakeParts<R>) -> Self {
         match parts {
             SessionHandshakeParts::Binary(parts) => {
-                SessionHandshake::Binary(BinaryHandshake::from_parts(parts))
+                Self::Binary(BinaryHandshake::from_parts(parts))
             }
             SessionHandshakeParts::Legacy(parts) => {
-                SessionHandshake::Legacy(LegacyDaemonHandshake::from_parts(parts))
+                Self::Legacy(LegacyDaemonHandshake::from_parts(parts))
             }
         }
     }
@@ -68,13 +64,13 @@ impl<R> SessionHandshake<R> {
     #[must_use]
     #[doc(alias = "from_parts")]
     pub fn from_stream_parts(parts: SessionHandshakeParts<R>) -> Self {
-        SessionHandshake::from_parts(parts)
+        Self::from_parts(parts)
     }
 }
 
 impl<R> From<SessionHandshakeParts<R>> for SessionHandshake<R> {
     fn from(parts: SessionHandshakeParts<R>) -> Self {
-        SessionHandshake::from_parts(parts)
+        Self::from_parts(parts)
     }
 }
 
@@ -86,13 +82,13 @@ impl<R> From<SessionHandshake<R>> for SessionHandshakeParts<R> {
 
 impl<R> From<BinaryHandshake<R>> for SessionHandshake<R> {
     fn from(handshake: BinaryHandshake<R>) -> Self {
-        SessionHandshake::Binary(handshake)
+        Self::Binary(handshake)
     }
 }
 
 impl<R> From<LegacyDaemonHandshake<R>> for SessionHandshake<R> {
     fn from(handshake: LegacyDaemonHandshake<R>) -> Self {
-        SessionHandshake::Legacy(handshake)
+        Self::Legacy(handshake)
     }
 }
 

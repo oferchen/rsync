@@ -318,7 +318,7 @@ impl<R> BinaryHandshakeParts<R> {
     pub fn try_map_stream_inner<F, T, E>(
         self,
         map: F,
-    ) -> Result<BinaryHandshakeParts<T>, TryMapInnerError<BinaryHandshakeParts<R>, E>>
+    ) -> Result<BinaryHandshakeParts<T>, TryMapInnerError<Self, E>>
     where
         F: FnOnce(R) -> Result<T, (E, R)>,
     {
@@ -343,7 +343,7 @@ impl<R> BinaryHandshakeParts<R> {
             })
             .map_err(|err| {
                 err.map_original(|stream| {
-                    BinaryHandshakeParts::from_components(
+                    Self::from_components(
                         remote_advertisement,
                         negotiated_protocol,
                         local_advertised,

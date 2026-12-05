@@ -62,9 +62,9 @@ impl Scenario {
     /// Stable scenario label used in the cell name.
     fn label(self) -> &'static str {
         match self {
-            Scenario::Append => "append",
-            Scenario::AppendVerify => "append-verify",
-            Scenario::Inplace => "inplace",
+            Self::Append => "append",
+            Self::AppendVerify => "append-verify",
+            Self::Inplace => "inplace",
         }
     }
 
@@ -72,9 +72,9 @@ impl Scenario {
     /// same-length seed is not skipped by the quick-check.
     fn flags(self) -> &'static [&'static str] {
         match self {
-            Scenario::Append => &["-rlptgoD", "--append", "--numeric-ids"],
-            Scenario::AppendVerify => &["-rlptgoD", "--append-verify", "--numeric-ids"],
-            Scenario::Inplace => &["-rlptgoD", "--inplace", "-I", "--numeric-ids"],
+            Self::Append => &["-rlptgoD", "--append", "--numeric-ids"],
+            Self::AppendVerify => &["-rlptgoD", "--append-verify", "--numeric-ids"],
+            Self::Inplace => &["-rlptgoD", "--inplace", "-I", "--numeric-ids"],
         }
     }
 
@@ -83,8 +83,8 @@ impl Scenario {
     /// Both differ from `source`, so the reuse path is genuinely exercised.
     fn seed(self, source: &[u8]) -> Vec<u8> {
         match self {
-            Scenario::Append | Scenario::AppendVerify => prefix(source, PREFIX_LEN),
-            Scenario::Inplace => mutate(source),
+            Self::Append | Self::AppendVerify => prefix(source, PREFIX_LEN),
+            Self::Inplace => mutate(source),
         }
     }
 }
@@ -161,7 +161,9 @@ impl AppendInplace {
         } else {
             None
         };
-        let daemon_url = daemon.as_ref().map(|d| d.module_url());
+        let daemon_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
         let flags = scenario.flags();
 
         let up = match run_client(

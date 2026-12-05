@@ -256,7 +256,7 @@ impl<R> BinaryHandshake<R> {
     pub fn try_map_stream_inner<F, T, E>(
         self,
         map: F,
-    ) -> Result<BinaryHandshake<T>, TryMapInnerError<BinaryHandshake<R>, E>>
+    ) -> Result<BinaryHandshake<T>, TryMapInnerError<Self, E>>
     where
         F: FnOnce(R) -> Result<T, (E, R)>,
     {
@@ -278,7 +278,7 @@ impl<R> BinaryHandshake<R> {
                 remote_compatibility_flags,
             })
             .map_err(|err| {
-                err.map_original(|stream| BinaryHandshake {
+                err.map_original(|stream| Self {
                     stream,
                     remote_advertisement,
                     negotiated_protocol,

@@ -39,7 +39,7 @@ impl Check for Filters {
         if let Err(e) = build_fixture(&src) {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -144,12 +144,9 @@ fn exclusion_violation(dst: &Path) -> Option<String> {
             return Some(format!("excluded directory survived: {name}"));
         }
     }
-    let kept_file = entries.iter().any(|rel| {
-        dst.join(rel)
-            .symlink_metadata()
-            .map(|m| m.is_file())
-            .unwrap_or(false)
-    });
+    let kept_file = entries
+        .iter()
+        .any(|rel| dst.join(rel).symlink_metadata().is_ok_and(|m| m.is_file()));
     if !kept_file {
         return Some("no file survived the filter (vacuous result)".to_string());
     }

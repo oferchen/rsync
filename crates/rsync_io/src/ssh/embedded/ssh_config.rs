@@ -477,7 +477,7 @@ fn follow_cname(resolved: &ResolvedHost, direct: bool, name: &mut String, cname:
             && match_pattern_list(cname, target, true) == PatternListMatch::Positive
     });
     if permitted {
-        *name = cname.to_owned();
+        cname.clone_into(name);
     }
 }
 
@@ -516,7 +516,7 @@ fn canonicalize_host(
             }
             let full = format!("{host}.{domain}.");
             if let Ok(cname) = probe(&full, family) {
-                *host = full[..full.len() - 1].to_owned();
+                full[..full.len() - 1].clone_into(host);
                 follow_cname(resolved, direct, host, &cname);
                 return Ok(true);
             }
@@ -2217,8 +2217,7 @@ fn run_match_exec(command: &str) -> bool {
         .arg("-c")
         .arg(command)
         .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .is_ok_and(|status| status.success())
 }
 
 #[cfg(windows)]
@@ -2233,8 +2232,7 @@ fn run_match_exec(command: &str) -> bool {
         .arg("/C")
         .arg(command)
         .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .is_ok_and(|status| status.success())
 }
 
 #[cfg(not(any(unix, windows)))]

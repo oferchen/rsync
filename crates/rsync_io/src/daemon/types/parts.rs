@@ -143,7 +143,7 @@ impl<R> LegacyDaemonHandshakeParts<R> {
     pub fn try_map_stream_inner<F, T, E>(
         self,
         map: F,
-    ) -> Result<LegacyDaemonHandshakeParts<T>, TryMapInnerError<LegacyDaemonHandshakeParts<R>, E>>
+    ) -> Result<LegacyDaemonHandshakeParts<T>, TryMapInnerError<Self, E>>
     where
         F: FnOnce(R) -> Result<T, (E, R)>,
     {
@@ -160,7 +160,7 @@ impl<R> LegacyDaemonHandshakeParts<R> {
                 stream,
             )),
             (Err(err), greeting) => Err(err.map_original(|stream| {
-                LegacyDaemonHandshakeParts::from_components(greeting, negotiated_protocol, stream)
+                Self::from_components(greeting, negotiated_protocol, stream)
             })),
         }
     }

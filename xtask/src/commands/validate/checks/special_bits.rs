@@ -43,7 +43,7 @@ impl Check for SpecialBits {
             )];
         }
         let expected = support::entry_count(&src);
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -165,9 +165,7 @@ fn missing_special_bit(dst: &Path) -> Option<String> {
 
 /// True when `path` exists and `mode & bit` is set.
 fn has_bit(path: &Path, bit: u32) -> bool {
-    path.symlink_metadata()
-        .map(|m| m.mode() & bit == bit)
-        .unwrap_or(false)
+    path.symlink_metadata().is_ok_and(|m| m.mode() & bit == bit)
 }
 
 /// Print each entry's oc/upstream permission word for verbose diagnostics.

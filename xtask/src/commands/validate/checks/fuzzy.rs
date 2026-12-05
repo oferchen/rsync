@@ -378,7 +378,9 @@ mod tests {
             "basis must share the target stem"
         );
         assert!(
-            BASIS.ends_with(".bak"),
+            std::path::Path::new(BASIS)
+                .extension()
+                .is_some_and(|ext| ext == "bak"),
             "basis uses the `.bak` suffix scheme"
         );
     }

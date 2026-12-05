@@ -161,7 +161,7 @@ fn classification_display_is_stable() {
 proptest! {
     #[test]
     fn within_byte_range_matches_direct_comparison(
-        advertised in 0u32..=u8::MAX as u32,
+        advertised in 0u32..=u32::from(u8::MAX),
     ) {
         let newest = u32::from(ProtocolVersion::NEWEST.as_u8());
         let expected = advertised > newest;
@@ -173,7 +173,7 @@ proptest! {
 
     #[test]
     fn out_of_range_values_always_report_clamp(
-        advertised in (u8::MAX as u32 + 1)..=u32::MAX,
+        advertised in (u32::from(u8::MAX) + 1)..=u32::MAX,
     ) {
         prop_assert!(remote_advertisement_was_clamped(advertised));
     }
@@ -189,7 +189,7 @@ proptest! {
 
     #[test]
     fn advertised_round_trips_to_raw_value(
-        advertised in 0u32..=u16::MAX as u32,
+        advertised in 0u32..=u32::from(u16::MAX),
     ) {
         let negotiated = if remote_advertisement_was_clamped(advertised) {
             ProtocolVersion::NEWEST
@@ -202,7 +202,7 @@ proptest! {
         let expected = if remote_advertisement_was_clamped(advertised) {
             advertised
         } else {
-            negotiated.as_u8() as u32
+            u32::from(negotiated.as_u8())
         };
 
         prop_assert_eq!(classification.advertised(), expected);

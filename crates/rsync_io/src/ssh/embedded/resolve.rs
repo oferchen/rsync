@@ -68,8 +68,14 @@ fn filter_by_preference(
             sorted.sort_by_key(|addr| !addr.is_ipv6());
             sorted
         }
-        IpPreference::ForceV4 => addrs.into_iter().filter(|a| a.is_ipv4()).collect(),
-        IpPreference::ForceV6 => addrs.into_iter().filter(|a| a.is_ipv6()).collect(),
+        IpPreference::ForceV4 => addrs
+            .into_iter()
+            .filter(std::net::SocketAddr::is_ipv4)
+            .collect(),
+        IpPreference::ForceV6 => addrs
+            .into_iter()
+            .filter(std::net::SocketAddr::is_ipv6)
+            .collect(),
     };
 
     if filtered.is_empty() {
@@ -141,7 +147,7 @@ mod tests {
     fn force_v4_removes_ipv6() {
         let result = filter_by_preference(mixed_addrs(), "host", IpPreference::ForceV4).unwrap();
         assert_eq!(result.len(), 2);
-        assert!(result.iter().all(|a| a.is_ipv4()));
+        assert!(result.iter().all(std::net::SocketAddr::is_ipv4));
         assert_eq!(result[0], v4(192, 168, 1, 1, 22));
         assert_eq!(result[1], v4(10, 0, 0, 1, 22));
     }
@@ -150,7 +156,7 @@ mod tests {
     fn force_v6_removes_ipv4() {
         let result = filter_by_preference(mixed_addrs(), "host", IpPreference::ForceV6).unwrap();
         assert_eq!(result.len(), 2);
-        assert!(result.iter().all(|a| a.is_ipv6()));
+        assert!(result.iter().all(std::net::SocketAddr::is_ipv6));
     }
 
     #[test]
@@ -297,10 +303,10 @@ mod tests {
         match result {
             Ok(addrs) => {
                 assert!(!addrs.is_empty());
-                assert!(addrs.iter().all(|a| a.is_ipv6()));
+                assert!(addrs.iter().all(std::net::SocketAddr::is_ipv6));
             }
             // Some CI environments lack IPv6 - acceptable.
-            Err(SshError::DnsResolution { .. }) | Err(SshError::HostUnresolvable { .. }) => {}
+            Err(SshError::DnsResolution { .. } | SshError::HostUnresolvable { .. }) => {}
             Err(e) => panic!("unexpected error: {e}"),
         }
     }
@@ -310,9 +316,9 @@ mod tests {
         let result = resolve_host("localhost", 22, IpPreference::ForceV4).await;
         match result {
             Ok(addrs) => {
-                assert!(addrs.iter().all(|a| a.is_ipv4()));
+                assert!(addrs.iter().all(std::net::SocketAddr::is_ipv4));
             }
-            Err(SshError::DnsResolution { .. }) | Err(SshError::HostUnresolvable { .. }) => {}
+            Err(SshError::DnsResolution { .. } | SshError::HostUnresolvable { .. }) => {}
             Err(e) => panic!("unexpected error: {e}"),
         }
     }

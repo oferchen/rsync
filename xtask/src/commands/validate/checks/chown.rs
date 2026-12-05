@@ -229,7 +229,7 @@ impl Chown {
 fn flags(extra: &[String]) -> Vec<String> {
     BASE_FLAGS
         .iter()
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
         .chain(extra.iter().cloned())
         .collect()
 }

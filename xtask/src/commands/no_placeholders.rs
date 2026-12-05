@@ -133,7 +133,7 @@ fn contains_marker_annotation(haystack: &[u8], word: &[u8]) -> bool {
         if candidate.eq_ignore_ascii_case(word) {
             let before_ok = index == 0 || !is_identifier_byte(haystack[index - 1]);
             let after = haystack.get(index + word.len()).copied();
-            let annotation = matches!(after, Some(b':') | Some(b'('));
+            let annotation = matches!(after, Some(b':' | b'('));
 
             if before_ok && annotation && !is_identifier_cased(candidate) {
                 return true;

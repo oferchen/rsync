@@ -152,7 +152,7 @@ impl ConnInfo {
         let thishost = local_hostname();
         let shorthost = thishost.split('.').next().unwrap_or_default().to_owned();
         let portstr = port.to_string();
-        let remuser = remuser.map(str::to_owned).unwrap_or_else(local_user_name);
+        let remuser = remuser.map_or_else(local_user_name, str::to_owned);
         let jmphost = jump_last_host(jump_hosts);
         let conn_hash_hex = connection_hash(&thishost, remhost, &portstr, &remuser, &jmphost);
         Self {

@@ -109,8 +109,8 @@ impl Direction {
     /// Stable direction label used in the cell name.
     const fn label(self) -> &'static str {
         match self {
-            Direction::Pull => "pull",
-            Direction::Push => "push",
+            Self::Pull => "pull",
+            Self::Push => "push",
         }
     }
 }
@@ -128,16 +128,16 @@ impl Verbosity {
     /// Stable verbosity label used in the cell name.
     const fn label(self) -> &'static str {
         match self {
-            Verbosity::Default => "default",
-            Verbosity::Verbose => "verbose",
+            Self::Default => "default",
+            Self::Verbose => "verbose",
         }
     }
 
     /// Extra flags this verbosity adds to [`BASE_FLAGS`].
     const fn flags(self) -> &'static [&'static str] {
         match self {
-            Verbosity::Default => &[],
-            Verbosity::Verbose => &["-v"],
+            Self::Default => &[],
+            Self::Verbose => &["-v"],
         }
     }
 
@@ -153,11 +153,11 @@ impl Verbosity {
     /// (`log.c:314`) and forwards it as `MSG_WARNING` when `am_server`.
     const fn expected_warnings(self) -> ExpectedWarnings {
         match self {
-            Verbosity::Default => ExpectedWarnings {
+            Self::Default => ExpectedWarnings {
                 stdout: &[],
                 stderr: &[],
             },
-            Verbosity::Verbose => ExpectedWarnings {
+            Self::Verbose => ExpectedWarnings {
                 stdout: &[],
                 stderr: &[WARNING],
             },

@@ -412,25 +412,22 @@ mod sys {
             timeout: Option<Duration>,
             mut recv: impl FnMut(&UdpSocket) -> io::Result<usize>,
         ) -> io::Result<usize> {
-            let result = match timeout {
-                Some(timeout) => {
-                    // Quantize to whole milliseconds, never past the deadline,
-                    // so bulk transfers do not re-issue setsockopt per wait.
-                    let ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
-                    let ms = if ms >= 20 { ms - ms % 20 } else { ms.max(1) };
-                    let timeout = Duration::from_millis(ms);
-                    if self.current_timeout != Some(timeout) {
-                        socket.set_read_timeout(Some(timeout))?;
-                        self.current_timeout = Some(timeout);
-                    }
-                    recv(socket)
+            let result = if let Some(timeout) = timeout {
+                // Quantize to whole milliseconds, never past the deadline,
+                // so bulk transfers do not re-issue setsockopt per wait.
+                let ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+                let ms = if ms >= 20 { ms - ms % 20 } else { ms.max(1) };
+                let timeout = Duration::from_millis(ms);
+                if self.current_timeout != Some(timeout) {
+                    socket.set_read_timeout(Some(timeout))?;
+                    self.current_timeout = Some(timeout);
                 }
-                None => {
-                    socket.set_nonblocking(true)?;
-                    let result = recv(socket);
-                    socket.set_nonblocking(false)?;
-                    result
-                }
+                recv(socket)
+            } else {
+                socket.set_nonblocking(true)?;
+                let result = recv(socket);
+                socket.set_nonblocking(false)?;
+                result
             };
             match result {
                 Err(e)

@@ -151,7 +151,7 @@ impl<R> SessionHandshake<R> {
     pub fn try_map_stream_inner<F, T, E>(
         self,
         map: F,
-    ) -> Result<SessionHandshake<T>, TryMapInnerError<SessionHandshake<R>, E>>
+    ) -> Result<SessionHandshake<T>, TryMapInnerError<Self, E>>
     where
         F: FnOnce(R) -> Result<T, (E, R)>,
     {
@@ -204,7 +204,7 @@ impl<R> SessionHandshake<R> {
     /// # Errors
     ///
     /// Returns the original value unchanged when it holds the other handshake variant.
-    pub fn into_binary(self) -> Result<BinaryHandshake<R>, SessionHandshake<R>> {
+    pub fn into_binary(self) -> Result<BinaryHandshake<R>, Self> {
         match self {
             Self::Binary(handshake) => Ok(handshake),
             Self::Legacy(_) => Err(self),
@@ -216,7 +216,7 @@ impl<R> SessionHandshake<R> {
     /// # Errors
     ///
     /// Returns the original value unchanged when it holds the other handshake variant.
-    pub fn into_legacy(self) -> Result<LegacyDaemonHandshake<R>, SessionHandshake<R>> {
+    pub fn into_legacy(self) -> Result<LegacyDaemonHandshake<R>, Self> {
         match self {
             Self::Binary(_) => Err(self),
             Self::Legacy(handshake) => Ok(handshake),

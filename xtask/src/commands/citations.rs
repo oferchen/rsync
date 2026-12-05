@@ -125,6 +125,7 @@
 use crate::error::TaskResult;
 use crate::util::{list_sources_via_git_unfiltered, validation_error};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
@@ -618,7 +619,9 @@ impl ReferenceSection {
     fn new(source: &str) -> Self {
         Self {
             inside: false,
-            markdown: source.ends_with(".md") || source.ends_with(".markdown"),
+            markdown: Path::new(source)
+                .extension()
+                .is_some_and(|ext| ext == "md" || ext == "markdown"),
         }
     }
 
@@ -673,7 +676,7 @@ pub fn scan_contents(
                     out.push(Violation::BackwardsRange {
                         source: source.to_owned(),
                         line: lineno + 1,
-                        upstream: cited_path.clone(),
+                        upstream: cited_path,
                         start,
                         end,
                     });
@@ -851,9 +854,8 @@ pub fn collect_violations(workspace: &Path) -> TaskResult<ScanReport> {
     manifest.extend(openssh);
     let mut report = ScanReport::default();
     for relative in list_sources_via_git_unfiltered(workspace)? {
-        let contents = match fs::read_to_string(workspace.join(&relative)) {
-            Ok(c) => c,
-            Err(_) => continue,
+        let Ok(contents) = fs::read_to_string(workspace.join(&relative)) else {
+            continue;
         };
         report.files_read += 1;
         report.violations.extend(scan_contents(
@@ -931,7 +933,7 @@ pub fn write_manifest(workspace: &Path) -> TaskResult<()> {
     let rows = derive_manifest(&root)?;
     let mut out = String::from(MANIFEST_HEADER);
     for (rel, n) in &rows {
-        out.push_str(&format!("{rel}\t{n}\n"));
+        let _ = writeln!(out, "{rel}\t{n}");
     }
     fs::write(workspace.join(MANIFEST_PATH), out)?;
     eprintln!("wrote {MANIFEST_PATH}: {} files", rows.len());
@@ -949,7 +951,7 @@ pub fn write_openssh_manifest(workspace: &Path) -> TaskResult<()> {
     let rows = derive_manifest(&root)?;
     let mut out = String::from(OPENSSH_MANIFEST_HEADER);
     for (rel, n) in &rows {
-        out.push_str(&format!("{rel}\t{n}\n"));
+        let _ = writeln!(out, "{rel}\t{n}");
     }
     fs::write(workspace.join(OPENSSH_MANIFEST_PATH), out)?;
     eprintln!("wrote {OPENSSH_MANIFEST_PATH}: {} files", rows.len());

@@ -161,7 +161,7 @@ pub(super) fn url_short_name(url: &str) -> String {
 }
 
 /// Lists available public rsync mirrors to stdout.
-pub(super) fn list_mirrors() -> crate::error::TaskResult<()> {
+pub(super) fn list_mirrors() {
     println!("=== Available Public Rsync Mirrors ===\n");
     println!("{:<12} {:<55} Description", "Name", "URL");
     println!("{}", "-".repeat(100));
@@ -172,5 +172,4 @@ pub(super) fn list_mirrors() -> crate::error::TaskResult<()> {
         );
     }
     println!("\nUsage: cargo xtask benchmark --mode remote [--url <custom-url>]");
-    Ok(())
 }

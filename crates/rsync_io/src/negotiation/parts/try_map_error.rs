@@ -441,7 +441,7 @@ mod tests {
     #[test]
     fn map_error_transforms_error() {
         let err = TryMapInnerError::new("original error", 42);
-        let mapped = err.map_error(|s| s.len());
+        let mapped = err.map_error(str::len);
         assert_eq!(mapped.error(), &14); // "original error".len()
         assert_eq!(mapped.original(), &42);
     }

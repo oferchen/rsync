@@ -1027,8 +1027,8 @@ impl QuicStream {
     /// stream into a blocking [`Read`] half and a blocking [`Write`] half - the
     /// shape the daemon `@RSYNCD` handshake needs - without cloning a socket.
     #[must_use]
-    pub fn try_clone(&self) -> QuicStream {
-        QuicStream {
+    pub fn try_clone(&self) -> Self {
+        Self {
             io: Arc::clone(&self.io),
         }
     }
@@ -1077,10 +1077,7 @@ impl QuicStream {
     /// The returned writer owns this handle; obtain the read half first via
     /// [`QuicStream::try_clone`] when a split read/write pair is needed.
     #[must_use]
-    pub fn throttled_writer(
-        self,
-        limiter: Option<BandwidthLimiter>,
-    ) -> ThrottlingWriter<QuicStream> {
+    pub fn throttled_writer(self, limiter: Option<BandwidthLimiter>) -> ThrottlingWriter<Self> {
         ThrottlingWriter::new(self, limiter)
     }
 
@@ -1474,13 +1471,14 @@ mod tests {
     /// wrapped) between the standard `-----BEGIN/END <label>-----` markers.
     fn der_to_pem(label: &str, der: &[u8]) -> String {
         use base64::Engine as _;
+        use std::fmt::Write as _;
         let body = base64::engine::general_purpose::STANDARD.encode(der);
         let mut out = format!("-----BEGIN {label}-----\n");
         for chunk in body.as_bytes().chunks(64) {
             out.push_str(std::str::from_utf8(chunk).expect("base64 is ascii"));
             out.push('\n');
         }
-        out.push_str(&format!("-----END {label}-----\n"));
+        let _ = writeln!(out, "-----END {label}-----");
         out
     }
 

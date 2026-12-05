@@ -186,7 +186,7 @@ fn native_oracle() -> Result<(), Skipped> {
         Some(bin) => native_oracle_on(
             Path::new(&bin)
                 .parent()
-                .map_or(OsStr::new(""), Path::as_os_str),
+                .map_or_else(|| OsStr::new(""), Path::as_os_str),
         ),
         None => native_oracle_on(&env::var_os("PATH").unwrap_or_default()),
     }
@@ -269,25 +269,22 @@ const PINNED_ORACLE: &str = "OpenSSH_10.0p2";
 fn oracle_ssh() -> OsString {
     static ORACLE: OnceLock<OsString> = OnceLock::new();
     ORACLE
-        .get_or_init(|| match env::var_os(ORACLE_BIN) {
-            Some(bin) => {
-                let version = ssh_version(&bin).unwrap_or_else(|err| {
-                    panic!("{ORACLE_BIN}={} cannot be run: {err}", bin.display())
-                });
-                if let Err(why) = check_pinned_version(&version) {
-                    panic!("{ORACLE_BIN}={}: {why}", bin.display());
-                }
-                bin
+        .get_or_init(|| if let Some(bin) = env::var_os(ORACLE_BIN) {
+            let version = ssh_version(&bin).unwrap_or_else(|err| {
+                panic!("{ORACLE_BIN}={} cannot be run: {err}", bin.display())
+            });
+            if let Err(why) = check_pinned_version(&version) {
+                panic!("{ORACLE_BIN}={}: {why}", bin.display());
             }
-            None => {
-                let bin = OsString::from("ssh");
-                if let Ok(version) = ssh_version(&bin) {
-                    eprintln!(
-                        "ssh -G oracle: `ssh` from PATH reports {version:?}; set {ORACLE_BIN} to the pinned {PINNED_ORACLE} build"
-                    );
-                }
-                bin
+            bin
+        } else {
+            let bin = OsString::from("ssh");
+            if let Ok(version) = ssh_version(&bin) {
+                eprintln!(
+                    "ssh -G oracle: `ssh` from PATH reports {version:?}; set {ORACLE_BIN} to the pinned {PINNED_ORACLE} build"
+                );
             }
+            bin
         })
         .clone()
 }
@@ -822,11 +819,10 @@ mod tests {
     }
 
     fn report_skip(what: &str, why: &Skipped) {
-        if std::env::var_os(REQUIRE_ORACLE).is_some() {
-            panic!(
-                "{REQUIRE_ORACLE} is set but the ssh -G oracle was unusable for {what}: {why:?}"
-            );
-        }
+        assert!(
+            std::env::var_os(REQUIRE_ORACLE).is_none(),
+            "{REQUIRE_ORACLE} is set but the ssh -G oracle was unusable for {what}: {why:?}"
+        );
         eprintln!("ssh -G differential SKIPPED for {what}: {why:?}");
     }
 
@@ -2561,7 +2557,7 @@ mod tests {
         std::fs::write(&system, SYSTEM_FIXTURE).expect("write system fixture");
 
         // oc arm: the -F composition through the ONE load-order owner.
-        let files = config_files_from(Some(user.clone()), None, system.clone());
+        let files = config_files_from(Some(user.clone()), None, system);
         assert_eq!(
             files,
             vec![ConfigFile {

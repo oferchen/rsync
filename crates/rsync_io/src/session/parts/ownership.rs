@@ -15,8 +15,8 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub fn into_stream_parts(self) -> NegotiatedStreamParts<R> {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.into_stream_parts(),
-            SessionHandshakeParts::Legacy(parts) => parts.into_stream_parts(),
+            Self::Binary(parts) => parts.into_stream_parts(),
+            Self::Legacy(parts) => parts.into_stream_parts(),
         }
     }
 
@@ -45,12 +45,8 @@ impl<R> SessionHandshakeParts<R> {
         F: FnOnce(R) -> T,
     {
         match self {
-            SessionHandshakeParts::Binary(parts) => {
-                SessionHandshakeParts::Binary(parts.map_stream_inner(map))
-            }
-            SessionHandshakeParts::Legacy(parts) => {
-                SessionHandshakeParts::Legacy(parts.map_stream_inner(map))
-            }
+            Self::Binary(parts) => SessionHandshakeParts::Binary(parts.map_stream_inner(map)),
+            Self::Legacy(parts) => SessionHandshakeParts::Legacy(parts.map_stream_inner(map)),
         }
     }
 
@@ -63,16 +59,16 @@ impl<R> SessionHandshakeParts<R> {
     pub fn try_map_stream_inner<F, T, E>(
         self,
         map: F,
-    ) -> Result<SessionHandshakeParts<T>, TryMapInnerError<SessionHandshakeParts<R>, E>>
+    ) -> Result<SessionHandshakeParts<T>, TryMapInnerError<Self, E>>
     where
         F: FnOnce(R) -> Result<T, (E, R)>,
     {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts
+            Self::Binary(parts) => parts
                 .try_map_stream_inner(map)
                 .map(SessionHandshakeParts::Binary)
                 .map_err(|err| err.map_original(SessionHandshakeParts::Binary)),
-            SessionHandshakeParts::Legacy(parts) => parts
+            Self::Legacy(parts) => parts
                 .try_map_stream_inner(map)
                 .map(SessionHandshakeParts::Legacy)
                 .map_err(|err| err.map_original(SessionHandshakeParts::Legacy)),
@@ -86,7 +82,7 @@ impl<R> SessionHandshakeParts<R> {
     /// Returns the original value unchanged when it holds the other handshake variant.
     pub fn into_binary(self) -> HandshakePartsResult<BinaryHandshakeComponents<R>, R> {
         match self {
-            SessionHandshakeParts::Binary(parts) => {
+            Self::Binary(parts) => {
                 let (
                     remote_advertised,
                     remote_protocol,
@@ -104,7 +100,7 @@ impl<R> SessionHandshakeParts<R> {
                     stream,
                 ))
             }
-            SessionHandshakeParts::Legacy(parts) => Err(SessionHandshakeParts::Legacy(parts)),
+            Self::Legacy(parts) => Err(Self::Legacy(parts)),
         }
     }
 
@@ -115,10 +111,10 @@ impl<R> SessionHandshakeParts<R> {
     /// # Errors
     ///
     /// Returns the original value unchanged when it holds the other handshake variant.
-    pub fn into_binary_parts(self) -> Result<BinaryHandshakeParts<R>, SessionHandshakeParts<R>> {
+    pub fn into_binary_parts(self) -> Result<BinaryHandshakeParts<R>, Self> {
         match self {
-            SessionHandshakeParts::Binary(parts) => Ok(parts),
-            SessionHandshakeParts::Legacy(parts) => Err(SessionHandshakeParts::Legacy(parts)),
+            Self::Binary(parts) => Ok(parts),
+            Self::Legacy(parts) => Err(Self::Legacy(parts)),
         }
     }
 
@@ -129,8 +125,8 @@ impl<R> SessionHandshakeParts<R> {
     /// Returns the original value unchanged when it holds the other handshake variant.
     pub fn into_legacy(self) -> HandshakePartsResult<LegacyHandshakeComponents<R>, R> {
         match self {
-            SessionHandshakeParts::Binary(parts) => Err(SessionHandshakeParts::Binary(parts)),
-            SessionHandshakeParts::Legacy(parts) => {
+            Self::Binary(parts) => Err(Self::Binary(parts)),
+            Self::Legacy(parts) => {
                 let (greeting, negotiated, stream) = parts.into_components();
                 Ok((greeting, negotiated, stream))
             }
@@ -145,12 +141,10 @@ impl<R> SessionHandshakeParts<R> {
     /// # Errors
     ///
     /// Returns the original value unchanged when it holds the other handshake variant.
-    pub fn into_legacy_parts(
-        self,
-    ) -> Result<LegacyDaemonHandshakeParts<R>, SessionHandshakeParts<R>> {
+    pub fn into_legacy_parts(self) -> Result<LegacyDaemonHandshakeParts<R>, Self> {
         match self {
-            SessionHandshakeParts::Binary(parts) => Err(SessionHandshakeParts::Binary(parts)),
-            SessionHandshakeParts::Legacy(parts) => Ok(parts),
+            Self::Binary(parts) => Err(Self::Binary(parts)),
+            Self::Legacy(parts) => Ok(parts),
         }
     }
 
@@ -158,8 +152,8 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn remote_protocol_was_clamped(&self) -> bool {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.remote_protocol_was_clamped(),
-            SessionHandshakeParts::Legacy(parts) => parts.remote_protocol_was_clamped(),
+            Self::Binary(parts) => parts.remote_protocol_was_clamped(),
+            Self::Legacy(parts) => parts.remote_protocol_was_clamped(),
         }
     }
 
@@ -172,8 +166,8 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub const fn local_protocol_was_capped(&self) -> bool {
         match self {
-            SessionHandshakeParts::Binary(parts) => parts.local_protocol_was_capped(),
-            SessionHandshakeParts::Legacy(parts) => parts.local_protocol_was_capped(),
+            Self::Binary(parts) => parts.local_protocol_was_capped(),
+            Self::Legacy(parts) => parts.local_protocol_was_capped(),
         }
     }
 
@@ -181,10 +175,10 @@ impl<R> SessionHandshakeParts<R> {
     #[must_use]
     pub fn into_handshake(self) -> crate::session::SessionHandshake<R> {
         match self {
-            SessionHandshakeParts::Binary(parts) => {
+            Self::Binary(parts) => {
                 crate::session::SessionHandshake::Binary(BinaryHandshake::from_parts(parts))
             }
-            SessionHandshakeParts::Legacy(parts) => {
+            Self::Legacy(parts) => {
                 crate::session::SessionHandshake::Legacy(LegacyDaemonHandshake::from_parts(parts))
             }
         }

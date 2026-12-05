@@ -232,7 +232,7 @@ fn ensure_metadata_string(table: &Value, key: &str, expected: &str) -> TaskResul
 
 fn ensure_metadata_protocol(table: &Value, expected: u32) -> TaskResult<()> {
     match table.get("protocol") {
-        Some(Value::Integer(value)) if *value == expected as i64 => Ok(()),
+        Some(Value::Integer(value)) if *value == i64::from(expected) => Ok(()),
         Some(Value::Integer(value)) => Err(metadata_error(format!(
             "metadata field 'protocol' must be {expected} but was {value}"
         ))),

@@ -61,8 +61,8 @@ impl Scenario {
     /// Stable scenario label, also the flag's long name.
     fn label(self) -> &'static str {
         match self {
-            Scenario::Compare => "compare-dest",
-            Scenario::Copy => "copy-dest",
+            Self::Compare => "compare-dest",
+            Self::Copy => "copy-dest",
         }
     }
 
@@ -136,7 +136,9 @@ impl CompareDest {
         } else {
             None
         };
-        let daemon_url = daemon.as_ref().map(|d| d.module_url());
+        let daemon_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
 
         let up = run_client(
             transport.for_upstream(),

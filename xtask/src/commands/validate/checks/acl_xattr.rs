@@ -36,15 +36,12 @@ impl Check for AclXattr {
                 "setfacl/getfacl/setfattr/getfattr missing",
             )];
         }
-        let uid = match current_uid() {
-            Some(uid) => uid,
-            None => {
-                return vec![CheckOutcome::skip(
-                    self.name(),
-                    "support",
-                    "cannot determine uid",
-                )];
-            }
+        let Some(uid) = current_uid() else {
+            return vec![CheckOutcome::skip(
+                self.name(),
+                "support",
+                "cannot determine uid",
+            )];
         };
         if !fs_supports_acl_xattr(ctx.work, uid) {
             return vec![CheckOutcome::skip(
@@ -60,7 +57,7 @@ impl Check for AclXattr {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
         let expected = support::entry_count(&src);
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()

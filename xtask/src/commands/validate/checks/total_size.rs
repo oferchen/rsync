@@ -32,7 +32,7 @@ impl Check for TotalSize {
             Err(e) => return vec![CheckOutcome::skip(self.name(), "fixture", e)],
         };
         let expected_entries = support::entry_count(&src);
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()

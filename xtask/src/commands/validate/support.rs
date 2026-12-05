@@ -158,8 +158,7 @@ fn portable_stat(args: &[&str]) -> TaskResult<String> {
 /// matching GNU `stat`'s `0` for an unexposed timestamp.
 fn system_time_secs(time: Option<SystemTime>) -> i64 {
     time.and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// True if a TCP connection to localhost:22 succeeds (sshd likely present).
@@ -186,7 +185,7 @@ pub fn entry_count(dir: &Path) -> usize {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             count += 1;
-            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 count += entry_count(&entry.path());
             }
         }
@@ -209,7 +208,7 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
             if let Ok(rel) = path.strip_prefix(root) {
                 out.push(rel.to_path_buf());
             }
-            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 collect(root, &path, out);
             }
         }

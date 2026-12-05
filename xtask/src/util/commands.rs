@@ -109,9 +109,7 @@ pub fn ensure_command_available(program: &str, install_hint: &str) -> TaskResult
 
                     return Ok(());
                 }
-                Ok(_) | Err(_) => {
-                    continue;
-                }
+                Ok(_) | Err(_) => {}
             }
         }
     }
@@ -347,8 +345,7 @@ mod tests {
         Command::new("rustup")
             .arg("--version")
             .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+            .is_ok_and(|o| o.status.success())
     }
 
     #[test]

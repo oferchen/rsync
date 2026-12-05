@@ -175,8 +175,8 @@ enum Direction {
 impl Direction {
     const fn label(self) -> &'static str {
         match self {
-            Direction::Pull => "pull",
-            Direction::Push => "push",
+            Self::Pull => "pull",
+            Self::Push => "push",
         }
     }
 }

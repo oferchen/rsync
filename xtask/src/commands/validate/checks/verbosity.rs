@@ -87,7 +87,7 @@ impl Verbosity {
         let flags: Vec<String> = BASE_FLAGS
             .iter()
             .chain(std::iter::once(&level))
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
         let slug = level.trim_start_matches('-');
         let oc_dst = root.join(format!("oc-{label}-{slug}"));
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn spurious_dot_slash_name_diverges() {
-        let names: HashSet<String> = ["a.txt".to_string()].into_iter().collect();
+        let names = HashSet::from(["a.txt".to_string()]);
         let upstream = "receiving incremental file list\na.txt\n";
         // oc emits an extra `./` the upstream did not: kept as a name line, so
         // the two otherwise-equal cores differ.

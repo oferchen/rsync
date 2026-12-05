@@ -41,7 +41,7 @@ impl Check for CvsExclude {
         if let Err(e) = build_fixture(&src) {
             return vec![CheckOutcome::skip(self.name(), "fixture", e)];
         }
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()

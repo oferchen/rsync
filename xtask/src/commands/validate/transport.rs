@@ -30,36 +30,31 @@ pub enum Transport {
 
 impl Transport {
     /// All transports, in matrix order.
-    pub const ALL: [Transport; 4] = [
-        Transport::Local,
-        Transport::SshSubprocess,
-        Transport::Russh,
-        Transport::Daemon,
-    ];
+    pub const ALL: [Self; 4] = [Self::Local, Self::SshSubprocess, Self::Russh, Self::Daemon];
 
     /// Stable short label used in reports and CLI selection.
     pub fn label(self) -> &'static str {
         match self {
-            Transport::Local => "local",
-            Transport::SshSubprocess => "ssh-subprocess",
-            Transport::Russh => "russh",
-            Transport::Daemon => "daemon",
+            Self::Local => "local",
+            Self::SshSubprocess => "ssh-subprocess",
+            Self::Russh => "russh",
+            Self::Daemon => "daemon",
         }
     }
 
     /// Parse a CLI `--transport` value; `None` if unrecognized.
-    pub fn parse(value: &str) -> Option<Transport> {
+    pub fn parse(value: &str) -> Option<Self> {
         if value.is_empty() {
             return None;
         }
-        Transport::ALL
+        Self::ALL
             .into_iter()
             .find(|t| t.label() == value || t.label().starts_with(value))
     }
 
     /// True when the transport needs a reachable sshd on localhost.
     pub fn needs_ssh(self) -> bool {
-        matches!(self, Transport::SshSubprocess | Transport::Russh)
+        matches!(self, Self::SshSubprocess | Self::Russh)
     }
 
     /// Transport the upstream reference should use for this cell.
@@ -67,9 +62,9 @@ impl Transport {
     /// Upstream rsync has no embedded russh client, so the `ssh://` (russh) cell
     /// is validated against upstream over the ssh subprocess - an identical
     /// transfer, differing only in the client's SSH implementation.
-    pub fn for_upstream(self) -> Transport {
+    pub fn for_upstream(self) -> Self {
         match self {
-            Transport::Russh => Transport::SshSubprocess,
+            Self::Russh => Self::SshSubprocess,
             other => other,
         }
     }
@@ -197,18 +192,14 @@ pub struct DaemonHandle {
 impl DaemonHandle {
     /// Start `daemon_bin --daemon` exporting `export_dir` read-only (no chroot)
     /// on a free loopback port. Waits until the port accepts connections.
-    pub fn start(daemon_bin: &Path, export_dir: &Path, work: &Path) -> TaskResult<DaemonHandle> {
+    pub fn start(daemon_bin: &Path, export_dir: &Path, work: &Path) -> TaskResult<Self> {
         Self::start_with(daemon_bin, export_dir, work, true)
     }
 
     /// Start a daemon exporting `export_dir` writable, so a client can push into
     /// the module. Used by [`push_into`] to route an rsync:// push at an upstream
     /// receiver.
-    pub fn start_writable(
-        daemon_bin: &Path,
-        export_dir: &Path,
-        work: &Path,
-    ) -> TaskResult<DaemonHandle> {
+    pub fn start_writable(daemon_bin: &Path, export_dir: &Path, work: &Path) -> TaskResult<Self> {
         Self::start_with(daemon_bin, export_dir, work, false)
     }
 
@@ -217,7 +208,7 @@ impl DaemonHandle {
         export_dir: &Path,
         work: &Path,
         read_only: bool,
-    ) -> TaskResult<DaemonHandle> {
+    ) -> TaskResult<Self> {
         let port = free_port()?;
         let conf = work.join(format!("rsyncd-{port}.conf"));
         let read_only = if read_only { "true" } else { "false" };
@@ -238,7 +229,7 @@ impl DaemonHandle {
             .spawn()
             .map_err(|e| TaskError::Validation(format!("spawn daemon on {port}: {e}")))?;
 
-        let handle = DaemonHandle { child, port, conf };
+        let handle = Self { child, port, conf };
         if !wait_for_port(port, Duration::from_secs(5)) {
             return Err(TaskError::Validation(format!(
                 "daemon did not open port {port} within 5s"

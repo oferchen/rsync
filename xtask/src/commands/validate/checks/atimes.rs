@@ -77,7 +77,7 @@ impl Check for Atimes {
         // values rather than a moving target.
         let src_atimes = source_file_atimes(&src);
         let expected = support::entry_count(&src);
-        let flags: Vec<String> = FLAGS.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = FLAGS.iter().map(std::string::ToString::to_string).collect();
 
         ctx.transports
             .iter()
@@ -239,8 +239,7 @@ fn source_file_atimes(src: &Path) -> Vec<(PathBuf, String)> {
 /// True when `path` is a regular file (not a directory or symlink).
 fn is_regular_file(path: &Path) -> bool {
     path.symlink_metadata()
-        .map(|m| m.file_type().is_file())
-        .unwrap_or(false)
+        .is_ok_and(|m| m.file_type().is_file())
 }
 
 /// Print each file's oc/upstream access time for verbose diagnostics.
@@ -274,8 +273,7 @@ fn upstream_supports_atimes(upstream: &Path) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Probe whether the work filesystem honors an explicitly-set access time.

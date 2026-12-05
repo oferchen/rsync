@@ -73,11 +73,10 @@ fn regenerate_goldens(workspace: &Path, options: MessagesOptions) -> TaskResult<
                 "Upstream rsync version {} not found",
                 v
             )));
-        } else {
-            return Err(crate::error::TaskError::ToolMissing(
-                "No upstream rsync binaries found".to_owned(),
-            ));
         }
+        return Err(crate::error::TaskError::ToolMissing(
+            "No upstream rsync binaries found".to_owned(),
+        ));
     }
 
     for binary in &binaries_to_test {

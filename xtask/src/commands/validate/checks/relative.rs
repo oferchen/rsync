@@ -95,9 +95,15 @@ impl Relative {
             },
             _ => None,
         };
-        let module_url = daemon.as_ref().map(|d| d.module_url());
+        let module_url = daemon
+            .as_ref()
+            .map(super::super::transport::DaemonHandle::module_url);
 
-        let flags: Vec<String> = scenario.flags.iter().map(|s| s.to_string()).collect();
+        let flags: Vec<String> = scenario
+            .flags
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect();
         let up_dst = root.join(format!("up-{}-{}", transport.label(), scenario.name));
         let oc_dst = root.join(format!("oc-{}-{}", transport.label(), scenario.name));
 

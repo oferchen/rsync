@@ -51,7 +51,7 @@ impl ProxyDial {
     /// (openssh/ssh.c:1298 `option_clear_or_none`). A `ProxyUseFdpass yes`
     /// paired with an active proxy is refused here rather than silently
     /// downgraded to stdio.
-    pub(super) fn from_config(cfg: &SshConfig) -> Result<ProxyDial, SshError> {
+    pub(super) fn from_config(cfg: &SshConfig) -> Result<Self, SshError> {
         let template = if let Some(cmd) = cfg.proxy_command.as_deref() {
             (!is_none_token(cmd)).then(|| cmd.to_owned())
         } else if let Some(jump) = cfg.jump_hosts.as_deref() {
@@ -67,12 +67,12 @@ impl ProxyDial {
         match template {
             // `ProxyUseFdpass` is inert without a proxy command, exactly as
             // upstream leaves it unused on a direct connection.
-            None => Ok(ProxyDial::Direct),
+            None => Ok(Self::Direct),
             Some(template) => {
                 if cfg.proxy_use_fdpass {
                     return Err(SshError::ProxyUseFdpassUnsupported);
                 }
-                Ok(ProxyDial::Command(template))
+                Ok(Self::Command(template))
             }
         }
     }

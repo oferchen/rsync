@@ -6,6 +6,7 @@
 //! shorthands, so `127.1` becomes `127.0.0.1`, and prints IPv6 in
 //! `inet_ntop` form. Both halves are ported here.
 
+use std::fmt::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::ssh::config_options::AddressFamily;
@@ -123,7 +124,7 @@ fn inet_ntop6(addr: Ipv6Addr) -> String {
             out.push_str(&Ipv4Addr::new(a, b, c, d).to_string());
             break;
         }
-        out.push_str(&format!("{word:x}"));
+        let _ = write!(out, "{word:x}");
     }
     if best_base.is_some_and(|base| base + best_len == words.len()) {
         out.push(':');
