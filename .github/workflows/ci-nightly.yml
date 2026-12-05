@@ -48,7 +48,7 @@ jobs:
       with:
         channel: ${{ matrix.toolchain }}
     - name: Rust cache
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      uses: ./.github/actions/rust-cache
       with:
         shared-key: ci-${{ runner.os }}-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
         key: test
@@ -266,7 +266,7 @@ jobs:
     - name: Install musl libacl (release image packages)
       run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      uses: ./.github/actions/rust-cache
       with:
         shared-key: ci-musl-x86_64-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
     - name: Install cargo-nextest

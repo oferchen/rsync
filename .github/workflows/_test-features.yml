@@ -107,7 +107,7 @@ jobs:
           channel: ${{ inputs.rust_toolchain }}
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/rust-cache
         with:
           shared-key: ci-${{ runner.os }}-cargo-${{ inputs.cache_version }}-${{ hashFiles('**/Cargo.lock') }}
           key: features-${{ matrix.row.name }}-${{ matrix.os }}
@@ -302,7 +302,7 @@ jobs:
         run: bash tools/ci/ensure_apt_packages.sh ${{ matrix.apt }}
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/rust-cache
         with:
           shared-key: ci-${{ runner.os }}-cargo-${{ inputs.cache_version }}-${{ hashFiles('**/Cargo.lock') }}
           key: features-${{ matrix.name }}-linux
