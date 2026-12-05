@@ -30,9 +30,7 @@
 //! `throughput::governed_work_queue` in `GovernorMode::Observe`, which no
 //! transfer selects; every live queue uses a fixed capacity. The parallel
 //! receive-delta pipeline that once built an adaptive queue here was removed
-//! (#8220). [`adaptive_queue_enabled`] still parses `OC_RSYNC_ADAPTIVE_QUEUE`
-//! (a disabling value - `0`/`false`/`off`/`no` - pins the static
-//! [`bounded`](super::bounded()) queue), but no production path consults it.
+//! (#8220).
 //!
 //! # Invariants
 //!
@@ -49,14 +47,6 @@ use std::sync::Arc;
 use super::adaptive_semaphore::{AdaptiveSemaphore, SemStats};
 use super::bounded::DynamicWorkQueue;
 use super::limiter::{AimdLimiter, LimiterConfig, OverloadReason};
-
-/// Environment escape hatch pinning the deterministic static work-queue depth.
-///
-/// The adaptive controller is the default. Setting this to a disabling value
-/// (`0`/`false`/`off`/`no`, case-insensitive) forces the fixed static depth for
-/// reproducible, controller-free behaviour; any other value (or leaving it
-/// unset) keeps adaptation on.
-pub const ADAPTIVE_QUEUE_ENV: &str = "OC_RSYNC_ADAPTIVE_QUEUE";
 
 /// Block-rate threshold at or above which the controller treats the window as
 /// backpressure (slow destination) and shrinks the depth.
@@ -271,45 +261,12 @@ impl AdaptiveQueueController {
     }
 }
 
-/// Returns `true` when the adaptive work-queue controller should run.
-///
-/// Adaptive is the default, so this returns `true` unless
-/// [`ADAPTIVE_QUEUE_ENV`] is set to a disabling value (`0`, `false`, `off`,
-/// `no`, or empty, case-insensitive), which pins the deterministic static
-/// depth. Every other value - and the unset default - keeps adaptation on.
-#[must_use]
-pub fn adaptive_queue_enabled() -> bool {
-    match std::env::var(ADAPTIVE_QUEUE_ENV) {
-        Ok(v) => {
-            let v = v.trim();
-            !v.is_empty()
-                && !matches!(
-                    v.to_ascii_lowercase().as_str(),
-                    "0" | "false" | "off" | "no"
-                )
-        }
-        // Unset: adaptation is the default.
-        Err(_) => true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::concurrent_delta::work_queue::bounded_dynamic;
-    use platform::env::EnvGuard;
-    use std::sync::{Mutex, MutexGuard, OnceLock};
     use std::thread;
     use std::time::{Duration, Instant};
-
-    /// Serialises the env-var mutation across this module's gate tests, since
-    /// `std::env::set_var`/`remove_var` mutate process-global state.
-    fn env_lock() -> MutexGuard<'static, ()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
 
     /// Pumps `n` non-blocking acquire/release cycles on the semaphore so the
     /// controller observes a window with a zero block rate (worker starvation
@@ -357,40 +314,6 @@ mod tests {
         }
         for h in handles {
             h.join().unwrap();
-        }
-    }
-
-    #[test]
-    fn adaptive_enabled_by_default_when_unset() {
-        let _lock = env_lock();
-        let _guard = EnvGuard::remove(ADAPTIVE_QUEUE_ENV);
-        assert!(
-            adaptive_queue_enabled(),
-            "adaptation must be the default when the env var is unset"
-        );
-    }
-
-    #[test]
-    fn disabling_spellings_pin_static_depth() {
-        let _lock = env_lock();
-        for val in ["", "0", "false", "off", "no", "FALSE", "Off"] {
-            let _guard = EnvGuard::set(ADAPTIVE_QUEUE_ENV, val);
-            assert!(
-                !adaptive_queue_enabled(),
-                "value {val:?} must pin the deterministic static depth"
-            );
-        }
-    }
-
-    #[test]
-    fn other_values_keep_adaptation_on() {
-        let _lock = env_lock();
-        for val in ["1", "true", "yes", "on", "auto"] {
-            let _guard = EnvGuard::set(ADAPTIVE_QUEUE_ENV, val);
-            assert!(
-                adaptive_queue_enabled(),
-                "value {val:?} must keep adaptation on"
-            );
         }
     }
 

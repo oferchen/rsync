@@ -712,9 +712,7 @@ dead code**, confirmed by the `#247` investigation:
 - `crates/transfer/src/delta_pipeline/` - `ParallelDeltaPipeline`,
   `SequentialDeltaPipeline`, `ThresholdDeltaPipeline`, `ReceiverDeltaPipeline`.
 - `crates/engine/src/concurrent_delta/` - `DeltaConsumer`, `DynamicWorkQueue`,
-  `AdaptiveQueueController`, `bounded_dynamic`, plus the
-  `OC_RSYNC_ADAPTIVE_QUEUE` env knob
-  (`crates/engine/src/concurrent_delta/work_queue/controller.rs:60`).
+  `AdaptiveQueueController`, `bounded_dynamic`.
 
 This stack sits on the **receiver apply** path - precisely the stage the
 invariant table marks unparallelizable by construction (single monotone

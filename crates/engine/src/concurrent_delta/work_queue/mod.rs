@@ -111,10 +111,7 @@ pub use bounded::{
     bounded_with_capacity,
 };
 pub use capacity::{adaptive_queue_depth, default_capacity};
-pub use controller::{
-    ADAPTIVE_QUEUE_ENV, AdaptiveQueueController, ControllerStats, TickOutcome,
-    adaptive_queue_enabled,
-};
+pub use controller::{AdaptiveQueueController, ControllerStats, TickOutcome};
 pub use iter::WorkQueueIter;
 pub use limiter::{AimdLimiter, LimiterConfig, OverloadReason, Ticket};
 
