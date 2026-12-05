@@ -11,11 +11,13 @@ Run one instance at a time: every cargo step takes the build-directory lock.
     python3 tools/dev/gates.py                         # lint and repository gates
     python3 tools/dev/gates.py -p engine -p transfer   # plus nextest on two crates
     python3 tools/dev/gates.py -E 'test(/delete/)'     # plus a nextest filter
+    python3 tools/dev/gates.py --ndf-crate core        # no-default-features clippy on one crate
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import time
@@ -45,11 +47,38 @@ class Outcome:
     seconds: float
 
 
+def workspace_crates() -> list[str]:
+    """Every workspace package, sorted.
+
+    The same list the `clippy (no default features)` job in ci.yml loops over:
+    `cargo metadata --no-deps` package names.
+    """
+    out = subprocess.run(
+        ("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"),
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    ).stdout
+    return sorted(package["name"] for package in json.loads(out)["packages"])
+
+
+def no_default_features_clippy(crate: str) -> Gate:
+    """Clippy on one crate alone with no default features, as the CI job runs it.
+
+    A lint can fire only when a feature-gated item is compiled out (a wildcard
+    arm that covers one variant less), which the all-features gate never sees.
+    """
+    return Gate(
+        f"clippy-ndf:{crate}",
+        ("cargo", "clippy", "--locked", "-p", crate, "--no-default-features", "--all-targets",
+         "--no-deps", *CLIPPY_DENY),
+    )
+
+
 def build_gates(
     crates: Sequence[str],
     filter_expr: str | None,
     windows_gnu: bool,
     upstream_tree: Path = UPSTREAM_TREE,
+    ndf_crates: Sequence[str] = (),
 ) -> list[Gate]:
     """The gate list, in the order CONTRIBUTING.md gives it."""
     py = sys.executable
@@ -63,6 +92,7 @@ def build_gates(
         gates.append(
             Gate("clippy-windows-gnu", (*clippy, "--target", WINDOWS_GNU, "--no-deps", *CLIPPY_DENY))
         )
+    gates += [no_default_features_clippy(crate) for crate in ndf_crates]
     gates += [
         Gate("no-placeholders", ("cargo", "run", "--locked", "-q", "-p", "xtask", "--", "no-placeholders")),
         Gate("unsafe-owner-deps", (py, "tools/ci/unsafe_owner_deps.py", "gate")),
@@ -100,7 +130,7 @@ def run_gates(gates: Sequence[Gate], run: Callable[[Gate], int]) -> list[Outcome
             start = time.monotonic()
             rc = run(gate)
             outcome = Outcome(gate, "ok" if rc == 0 else "FAIL", time.monotonic() - start)
-        print(f"{outcome.status:7} {gate.name:20} {outcome.seconds:7.1f}s"
+        print(f"{outcome.status:7} {gate.name:24} {outcome.seconds:7.1f}s"
               + (f"  ({gate.skip_reason})" if gate.skip_reason else ""), flush=True)
         outcomes.append(outcome)
     return outcomes
@@ -134,14 +164,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("-E", "--filter", dest="filter_expr", help="nextest filter expression")
     parser.add_argument("--no-windows-gnu", dest="windows_gnu", action="store_false",
                         help=f"skip the {WINDOWS_GNU} clippy gate")
+    parser.add_argument("--ndf-crate", dest="ndf_crates", action="append", default=[],
+                        help="run the no-default-features clippy gate on this crate only "
+                             "(repeatable; default: every workspace crate)")
     parser.add_argument("--log", type=Path, default=ROOT / "target/gates.log",
                         help="gate output log (default: %(default)s)")
     args = parser.parse_args(argv)
+    members = workspace_crates()
+    unknown = sorted(set(args.ndf_crates) - set(members))
+    if unknown:
+        parser.error(f"--ndf-crate: not a workspace crate: {', '.join(unknown)}")
 
     args.log.parent.mkdir(parents=True, exist_ok=True)
     args.log.write_text("")
-    outcomes = run_gates(build_gates(args.crates, args.filter_expr, args.windows_gnu),
-                         logging_runner(args.log))
+    plan = build_gates(args.crates, args.filter_expr, args.windows_gnu,
+                       ndf_crates=args.ndf_crates or members)
+    outcomes = run_gates(plan, logging_runner(args.log))
     print(f"{summary(outcomes)}; log: {args.log}")
     return exit_code(outcomes)
 

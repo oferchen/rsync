@@ -12,6 +12,8 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,6 +54,52 @@ class GateListTest(unittest.TestCase):
             missing = Path(tmp) / "absent"
             gate = next(g for g in gates.build_gates([], None, True, missing) if g.name == "surface-diff")
         self.assertIn(str(missing), gate.skip_reason)
+
+
+class NoDefaultFeaturesClippyTest(unittest.TestCase):
+    """The no-default-features clippy gate must check what the CI job checks.
+
+    The job in ci.yml loops over its own crate list; if the gate's list drifts
+    from it, a crate CI lints is never linted before a push, and the PR goes red
+    on a finding the gates reported clean (#9020).
+    """
+
+    WORKFLOW = gates.ROOT / ".github/workflows/ci.yml"
+
+    def ci_step(self) -> str:
+        text = self.WORKFLOW.read_text()
+        job = re.search(r"^  clippy-no-default-features:\n(.*?)(?=^  [\w-]+:\n)", text, re.M | re.S)
+        self.assertIsNotNone(job, "ci.yml has no clippy-no-default-features job")
+        return job.group(1)
+
+    def test_one_gate_per_named_crate_after_the_other_clippy_gates(self):
+        names = [g.name for g in gates.build_gates([], None, True, Path("/"), ndf_crates=["core", "engine"])]
+        self.assertEqual(names[names.index("clippy-windows-gnu") + 1:][:2],
+                         ["clippy-ndf:core", "clippy-ndf:engine"])
+        self.assertFalse(any(n.startswith("clippy-ndf:") for n in
+                             (g.name for g in gates.build_gates([], None, True, Path("/")))))
+
+    def test_the_gate_runs_the_ci_command_and_denies_warnings(self):
+        command = re.search(r"cargo clippy ([^;\n]+?); then", self.ci_step())
+        self.assertIsNotNone(command, "the CI step no longer runs `cargo clippy ...; then`")
+        ci_args = command.group(1).replace('"${crate}"', "CRATE").split()
+        argv = gates.no_default_features_clippy("CRATE").argv
+        self.assertEqual(argv[:2], ("cargo", "clippy"))
+        self.assertEqual(sorted(argv[2:-3]), sorted(ci_args))
+        self.assertEqual(argv[-3:], gates.CLIPPY_DENY)
+
+    def test_the_gate_and_the_ci_job_list_the_same_crates(self):
+        missing = [tool for tool in ("cargo", "jq") if shutil.which(tool) is None]
+        if missing:
+            message = f"needs {', '.join(missing)} on PATH"
+            if os.environ.get("CI") == "true":
+                self.fail(f"{message}; the tools unit tests job must provide it")
+            self.skipTest(message)
+        source = re.search(r"for crate in \$\((.+?)\); do", self.ci_step())
+        self.assertIsNotNone(source, "the CI step no longer loops `for crate in $(...)`")
+        listed = subprocess.run(("bash", "-c", f"set -euo pipefail; {source.group(1)}"),
+                                cwd=gates.ROOT, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(sorted(listed.split()), gates.workspace_crates())
 
 
 class GateRunTest(unittest.TestCase):
