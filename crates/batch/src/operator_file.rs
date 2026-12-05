@@ -30,12 +30,12 @@ use std::path::Path;
 ///
 /// Owner-only: the batch stream carries the transferred file *contents*, so a
 /// world-readable batch would publish everything the transfer moved.
-pub(crate) const BATCH_FILE_MODE: u32 = 0o600;
+pub const BATCH_FILE_MODE: u32 = 0o600;
 
 /// Mode upstream creates the `.sh` companion with (`batch.c:254`).
 ///
 /// Owner-only plus execute, because the generated script is meant to be run.
-pub(crate) const BATCH_SCRIPT_MODE: u32 = 0o700;
+pub const BATCH_SCRIPT_MODE: u32 = 0o700;
 
 /// Opens an operator-named file for reading, refusing a component symlink owned
 /// by a uid that is neither root nor our own.
@@ -43,7 +43,7 @@ pub(crate) const BATCH_SCRIPT_MODE: u32 = 0o700;
 /// On non-Unix targets the ownership walk has no meaning - there is no `st_uid`
 /// to trust - so this degrades to a plain open, matching how the rest of the
 /// tree gates `fast_io`'s operator-path helpers.
-pub(crate) fn open_read(path: &Path) -> io::Result<File> {
+pub fn open_read(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
         fast_io::operator_open_read(path)
@@ -64,7 +64,7 @@ pub(crate) fn open_read(path: &Path) -> io::Result<File> {
 /// On non-Unix targets this degrades to a plain create, as above; `mode` has no
 /// counterpart there and is ignored, which is also why the caller must not rely
 /// on it for anything but Unix parity.
-pub(crate) fn create_write(path: &Path, mode: u32) -> io::Result<File> {
+pub fn create_write(path: &Path, mode: u32) -> io::Result<File> {
     #[cfg(unix)]
     {
         fast_io::operator_open_write_create(path, mode)

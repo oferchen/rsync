@@ -983,7 +983,7 @@ mod flist_deserialization_tests {
         reader.read_header().unwrap();
 
         let read_entries = reader.read_protocol_flist().unwrap();
-        assert!(read_entries.is_empty());
+        assert_eq!(read_entries, [] as [protocol::flist::FileEntry; 0]);
         assert_eq!(reader.io_error(), 0);
     }
 }
@@ -1029,7 +1029,7 @@ mod token_delta_tests {
             protocol::wire::DeltaOp::Literal(data) => {
                 assert_eq!(data, b"hello batch world");
             }
-            _ => panic!("expected literal op"),
+            protocol::wire::DeltaOp::Copy { .. } => panic!("expected literal op"),
         }
     }
 

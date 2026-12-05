@@ -61,10 +61,10 @@ pub fn rid_to_account_name(rid: u32) -> Option<String> {
             PCWSTR::null(),
             0,
             FILTER_NORMAL_ACCOUNT,
-            &mut buf_ptr,
+            &raw mut buf_ptr,
             u32::MAX,
-            &mut entries_read,
-            &mut total_entries,
+            &raw mut entries_read,
+            &raw mut total_entries,
             None,
         )
     };
@@ -162,10 +162,10 @@ pub fn sid_account(sid: &[u8]) -> Option<(u32, bool, String)> {
             PCWSTR::null(),
             psid,
             None,
-            &mut name_len,
+            &raw mut name_len,
             None,
-            &mut domain_len,
-            &mut sid_type,
+            &raw mut domain_len,
+            &raw mut sid_type,
         )
     };
     if name_len == 0 {
@@ -180,10 +180,10 @@ pub fn sid_account(sid: &[u8]) -> Option<(u32, bool, String)> {
             PCWSTR::null(),
             psid,
             Some(PWSTR(name.as_mut_ptr())),
-            &mut name_len,
+            &raw mut name_len,
             Some(PWSTR(domain.as_mut_ptr())),
-            &mut domain_len,
-            &mut sid_type,
+            &raw mut domain_len,
+            &raw mut sid_type,
         )
     }
     .ok()?;
@@ -220,10 +220,10 @@ fn lookup_account_name(name: &str) -> Option<(Vec<u8>, windows::Win32::Security:
             PCWSTR::null(),
             PCWSTR(name_wide.as_ptr()),
             None,
-            &mut sid_size,
+            &raw mut sid_size,
             None,
-            &mut domain_size,
-            &mut sid_type,
+            &raw mut domain_size,
+            &raw mut sid_type,
         )
     };
     if sid_size == 0 {
@@ -238,10 +238,10 @@ fn lookup_account_name(name: &str) -> Option<(Vec<u8>, windows::Win32::Security:
             PCWSTR::null(),
             PCWSTR(name_wide.as_ptr()),
             Some(PSID(sid.as_mut_ptr().cast())),
-            &mut sid_size,
+            &raw mut sid_size,
             Some(PWSTR(domain.as_mut_ptr())),
-            &mut domain_size,
-            &mut sid_type,
+            &raw mut domain_size,
+            &raw mut sid_type,
         )
     }
     .ok()?;

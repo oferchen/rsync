@@ -55,9 +55,9 @@ pub fn lookup_group_members(group_name: &str) -> Result<Option<Vec<String>>, io:
             libc::getgrnam_r(
                 c_name.as_ptr(),
                 grp.as_mut_ptr(),
-                buffer.as_mut_ptr() as *mut libc::c_char,
+                buffer.as_mut_ptr().cast::<libc::c_char>(),
                 buffer.len(),
-                &mut result,
+                &raw mut result,
             )
         };
 
@@ -143,10 +143,10 @@ pub fn lookup_group_members(group_name: &str) -> Result<Option<Vec<String>>, io:
             PCWSTR::null(),
             PCWSTR(group_wide.as_ptr()),
             3,
-            &mut buf_ptr,
+            &raw mut buf_ptr,
             u32::MAX,
-            &mut entries_read,
-            &mut total_entries,
+            &raw mut entries_read,
+            &raw mut total_entries,
             None,
         )
     };
@@ -220,10 +220,10 @@ pub fn local_groups_of_user(username: &str) -> Result<Vec<String>, io::Error> {
             PCWSTR(user_wide.as_ptr()),
             0,
             LG_INCLUDE_INDIRECT,
-            &mut buf_ptr,
+            &raw mut buf_ptr,
             MAX_PREFERRED_LENGTH,
-            &mut entries_read,
-            &mut total_entries,
+            &raw mut entries_read,
+            &raw mut total_entries,
         )
     };
 
@@ -284,10 +284,13 @@ mod tests {
         assert!(root_result.is_ok());
         assert!(wheel_result.is_ok());
 
-        if root_result.as_ref().is_ok_and(|r| r.is_some()) {
+        if root_result.as_ref().is_ok_and(std::option::Option::is_some) {
             let _ = root_result.unwrap().unwrap();
         }
-        if wheel_result.as_ref().is_ok_and(|r| r.is_some()) {
+        if wheel_result
+            .as_ref()
+            .is_ok_and(std::option::Option::is_some)
+        {
             let _ = wheel_result.unwrap().unwrap();
         }
     }

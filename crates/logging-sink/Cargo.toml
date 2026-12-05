@@ -21,3 +21,6 @@ platform = { path = "../platform" }
 
 [target.'cfg(unix)'.dependencies]
 syslog = "7"
+
+[lints]
+workspace = true

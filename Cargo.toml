@@ -450,6 +450,45 @@ items_after_statements = "allow"
 # Allow doc_markdown - false positives on technical terms and identifiers
 doc_markdown = "allow"
 
+# Allow assert_is_empty - its fix turns assert!(x.is_empty()) into
+# assert_eq!(x, [] as [u8; 0]), which reads worse than the original
+assert_is_empty = "allow"
+
+# Allow needless_pass_by_value - owned parameters are part of public builder
+# and constructor signatures by design
+needless_pass_by_value = "allow"
+
+# Allow default_trait_access - Default::default() at field initialisers is
+# as clear as naming the type
+default_trait_access = "allow"
+
+# Allow match_same_arms - name and code tables map aliases to one value
+# (e.g. syslog "auth" and "security"); merged patterns hide the table shape
+match_same_arms = "allow"
+
+# Allow option_option - a few settings are deliberately tri-state
+# (unset / set to none / set to a value)
+option_option = "allow"
+
+# Allow naive_bytecount - its fix needs the bytecount crate; std is preferred
+naive_bytecount = "allow"
+
+# Allow missing_fields_in_debug - manual Debug impls omit scratch buffers and
+# raw handles on purpose
+missing_fields_in_debug = "allow"
+
+# Allow many_single_char_names - checksum and hash code follows the
+# single-letter names of its reference algorithms
+many_single_char_names = "allow"
+
+# Allow unnecessary_debug_formatting - user-visible message text mirrors
+# upstream rsync; changing a format specifier changes the output
+unnecessary_debug_formatting = "allow"
+
+# Allow suboptimal_flops - mul_add changes rounding; rate and progress
+# arithmetic must match upstream's C float results
+suboptimal_flops = "allow"
+
 # ---- Nursery lints that are too experimental or noisy ----
 
 # Allow missing_const_for_fn - too many false positives with complex initialization
@@ -463,6 +502,22 @@ future_not_send = "allow"
 
 # Allow option_if_let_else - sometimes if-let is clearer than map/unwrap_or
 option_if_let_else = "allow"
+
+# Allow redundant_pub_crate - pub(crate) inside private modules documents the
+# intended visibility; the lint contradicts rustc's unreachable_pub
+redundant_pub_crate = "allow"
+
+# Allow significant_drop_tightening - reports guards whose scope is already
+# minimal or must cover the whole critical section
+significant_drop_tightening = "allow"
+
+# Allow needless_pass_by_ref_mut - false positives where &mut is required by
+# a trait or by the caller's exclusive-access contract
+needless_pass_by_ref_mut = "allow"
+
+# Allow literal_string_with_formatting_args - upstream message text and
+# generated shell scripts contain literal braces
+literal_string_with_formatting_args = "allow"
 
 # ---- Enable additional strict lints for correctness and safety ----
 

@@ -383,7 +383,7 @@ fn windows_impersonate(account_name: &str) -> io::Result<()> {
             PCWSTR::null(), // no password - requires appropriate privileges
             LOGON32_LOGON_NETWORK,
             LOGON32_PROVIDER_DEFAULT,
-            &mut token,
+            &raw mut token,
         )
         .map_err(|e| {
             io::Error::new(
@@ -557,7 +557,7 @@ mod tests {
         let mut local_tm: libc::tm = unsafe { std::mem::zeroed() };
         // SAFETY: `localtime_r` writes into a stack-allocated `tm` we own.
         // The returned pointer aliases that buffer; we only read `tm_hour`.
-        let ret = unsafe { libc::localtime_r(&utc_epoch, &mut local_tm) };
+        let ret = unsafe { libc::localtime_r(&raw const utc_epoch, &raw mut local_tm) };
         assert!(!ret.is_null(), "localtime_r returned null for EST5 epoch");
 
         // EST5 is UTC-5 with no DST: 00:00 UTC -> 19:00 previous day local.
@@ -614,7 +614,7 @@ mod tests {
         let count = std::cell::Cell::new(0u32);
         for _ in 0..1000 {
             warn_once_if(privilege_drop_requested(Some(1000), &[27]), &warned, || {
-                count.set(count.get() + 1)
+                count.set(count.get() + 1);
             });
         }
         assert_eq!(count.get(), 1, "a requested drop must warn exactly once");
@@ -631,7 +631,7 @@ mod tests {
         let count = std::cell::Cell::new(0u32);
         for _ in 0..1000 {
             warn_once_if(privilege_drop_requested(None, &[]), &warned, || {
-                count.set(count.get() + 1)
+                count.set(count.get() + 1);
             });
         }
         assert_eq!(count.get(), 0);

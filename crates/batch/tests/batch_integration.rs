@@ -1254,12 +1254,12 @@ mod file_entry_tests {
 
         // Note: mtime is stored as i32, so values outside that range are truncated
         let mtimes = [
-            0i64,            // Unix epoch
-            1,               // Just after epoch
-            -1,              // Before epoch
-            i32::MAX as i64, // Max positive i32
-            i32::MIN as i64, // Min negative i32
-            1609459200,      // 2021-01-01 00:00:00 UTC
+            0i64,                // Unix epoch
+            1,                   // Just after epoch
+            -1,                  // Before epoch
+            i64::from(i32::MAX), // Max positive i32
+            i64::from(i32::MIN), // Min negative i32
+            1609459200,          // 2021-01-01 00:00:00 UTC
         ];
 
         let config = BatchConfig::new(BatchMode::Write, path_str.clone(), 30);
@@ -1279,7 +1279,7 @@ mod file_entry_tests {
         for &original_mtime in &mtimes {
             let read_entry = reader.read_file_entry().unwrap().unwrap();
             // mtime is truncated to i32 then sign-extended back to i64
-            let expected = (original_mtime as i32) as i64;
+            let expected = i64::from(original_mtime as i32);
             assert_eq!(expected, read_entry.mtime);
         }
     }
@@ -2041,7 +2041,7 @@ mod protocol_flist_round_trip {
         reader.read_header().unwrap();
 
         let entries = reader.read_protocol_flist().unwrap();
-        assert!(entries.is_empty());
+        assert_eq!(entries, [] as [protocol::flist::FileEntry; 0]);
     }
 
     #[test]

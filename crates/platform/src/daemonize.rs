@@ -136,13 +136,13 @@ mod tests {
                 let result = redirect_stdio_to_devnull();
                 // SAFETY: _exit is safe in the child process.
                 unsafe {
-                    libc::_exit(if result.is_ok() { 0 } else { 1 });
+                    libc::_exit(i32::from(result.is_err()));
                 }
             }
             child_pid => {
                 let mut status: libc::c_int = 0;
                 // SAFETY: waitpid with a valid child PID is safe.
-                let waited = unsafe { libc::waitpid(child_pid, &mut status, 0) };
+                let waited = unsafe { libc::waitpid(child_pid, &raw mut status, 0) };
                 assert_ne!(waited, -1, "waitpid failed");
                 assert!(libc::WIFEXITED(status), "child did not exit normally");
                 assert_eq!(
@@ -185,13 +185,13 @@ mod tests {
                 });
                 // SAFETY: _exit is safe in the child process.
                 unsafe {
-                    libc::_exit(if ok { 0 } else { 1 });
+                    libc::_exit(i32::from(!ok));
                 }
             }
             child_pid => {
                 let mut status: libc::c_int = 0;
                 // SAFETY: waitpid with a valid child PID is safe.
-                let waited = unsafe { libc::waitpid(child_pid, &mut status, 0) };
+                let waited = unsafe { libc::waitpid(child_pid, &raw mut status, 0) };
                 assert_ne!(waited, -1, "waitpid failed");
                 assert!(libc::WIFEXITED(status), "child did not exit normally");
                 assert_eq!(libc::WEXITSTATUS(status), 0, "stdin moved or output kept");

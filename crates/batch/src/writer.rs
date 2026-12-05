@@ -139,9 +139,11 @@ impl BatchWriter {
         )
         .and_then(|()| file.flush())
         .map_err(|e| {
-            if e.get_ref()
-                .is_some_and(|inner| inner.is::<crate::script::RuleRefused>())
-            {
+            if e.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::script::RuleRefused,
+                >,
+            ) {
                 return BatchError::FilterRuleRefused(
                     crate::script::NEWLINE_RULE_REFUSAL.to_owned(),
                 );

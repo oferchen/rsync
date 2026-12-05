@@ -64,9 +64,9 @@ pub enum CommandKind {
 impl CommandKind {
     const fn description(self) -> &'static str {
         match self {
-            CommandKind::Client => "client",
-            CommandKind::Server => "server",
-            CommandKind::Daemon => "daemon",
+            Self::Client => "client",
+            Self::Server => "server",
+            Self::Daemon => "daemon",
         }
     }
 }

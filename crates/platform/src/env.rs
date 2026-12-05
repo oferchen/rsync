@@ -70,8 +70,9 @@ impl Drop for EnvGuard {
     }
 }
 
-/// Drops `DISPLAY` from the process environment unless `SSH_ASKPASS` is set,
-/// so a remote shell spawned later cannot reach an X11 display. A set but
+/// Drops `DISPLAY` from the process environment unless `SSH_ASKPASS` is set.
+///
+/// A remote shell spawned later then cannot reach an X11 display. A set but
 /// empty `SSH_ASKPASS` still keeps `DISPLAY`, as `getenv` returns non-NULL.
 ///
 /// Must run before any thread is spawned: it mutates the process environment.
@@ -259,7 +260,7 @@ mod tests {
         // Every supported CI host has a hostname; a `Some` must never be
         // empty, since consumers derive `%L` by splitting at the first dot.
         if let Some(name) = super::hostname() {
-            assert!(!name.is_empty());
+            assert_ne!(name, "");
         }
     }
 }

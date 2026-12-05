@@ -53,6 +53,6 @@ mod tests {
     #[test]
     fn reports_a_codeset() {
         let codeset = init_ctype_locale().expect("nl_langinfo(CODESET)");
-        assert!(!codeset.is_empty());
+        assert_ne!(codeset, "");
     }
 }

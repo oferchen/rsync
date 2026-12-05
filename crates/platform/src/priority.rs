@@ -20,7 +20,7 @@ pub const IOPRIO_CLASS_IDLE: u8 = 3;
 pub fn set_io_priority(kernel_class: u8, data: u8) -> io::Result<()> {
     const IOPRIO_WHO_PROCESS: libc::c_int = 1;
     const IOPRIO_CLASS_SHIFT: u32 = 13;
-    let ioprio = ((kernel_class as libc::c_int) << IOPRIO_CLASS_SHIFT) | (data as libc::c_int);
+    let ioprio = (libc::c_int::from(kernel_class) << IOPRIO_CLASS_SHIFT) | libc::c_int::from(data);
     // SAFETY: `SYS_ioprio_set` with `IOPRIO_WHO_PROCESS` and pid `0` targets
     // the calling process with scalar integer arguments only.
     let rc = unsafe { libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, ioprio) };
