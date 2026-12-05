@@ -7,9 +7,9 @@
 //!
 //! Each scenario:
 //!
-//! 1. Spawns the daemon with an empty module table on a pre-bound ephemeral
-//!    loopback port, injecting `SignalFlags` so the test can drive a clean
-//!    shutdown after the flood.
+//! 1. Spawns the daemon, as a process of its own, with an empty module table
+//!    on a pre-bound ephemeral loopback port. It forks a session per
+//!    connection, so it must not run on a thread of this multithreaded test.
 //! 2. Launches `N` client threads (in batches of `CLIENT_BATCH_SIZE` for
 //!    higher connection counts to avoid client-side thread exhaustion).
 //!    Each client opens a TCP connection, reads the `@RSYNCD: <ver>`
@@ -17,14 +17,15 @@
 //!    closes the socket. This
 //!    exercises the accept loop, thread spawn, handshake write, and worker
 //!    join paths without doing any file transfer work.
-//! 3. Records wall time, peak RSS (via `getrusage(RUSAGE_SELF).ru_maxrss`),
+//! 3. Records wall time, this client process's peak RSS (via
+//!    `getrusage(RUSAGE_SELF).ru_maxrss`; the daemon is a separate process),
 //!    baseline RSS (before the flood), per-connection latencies with
 //!    percentile breakdown (p50/p95/p99), success count, and refusal
 //!    counters (`ECONNREFUSED` / `EMFILE` / generic).
 //! 4. Computes per-connection RSS overhead and thread-stack memory
 //!    estimates based on the platform's default stack size.
-//! 5. Sets `shutdown = true` on the daemon's signal flags so the accept
-//!    loop exits and the worker drain completes.
+//! 5. Asks the daemon to shut down, as SIGTERM does, so the accept loop
+//!    exits and the worker drain completes.
 //!
 //! Because this is a multi-second stress harness (not a microbench), the
 //! tests are marked `#[ignore]` and skipped by default. To run them
@@ -49,8 +50,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use daemon::{DaemonConfig, run_daemon};
-use platform::signal::SignalFlags;
+#[cfg(not(unix))]
+use daemon::DaemonConfigBuilder;
+use daemon::{DaemonConfig, DaemonError, run_daemon};
+
+// The forked test-daemon harness the unit tests use; each binary uses a subset.
+#[allow(dead_code)]
+#[path = "../src/tests/daemon_process.rs"]
+mod daemon_process;
+use daemon_process::DaemonHandle;
 
 /// Per-connection deadline. Includes connect, greeting read, and the
 /// daemon's worker setup latency under heavy concurrent load.
@@ -214,27 +222,20 @@ impl StressResult {
 /// Allocates an ephemeral loopback listener and returns its port plus the
 /// listener itself (passed to the daemon via `pre_bound_listener`).
 fn allocate_listener() -> (u16, TcpListener) {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind ephemeral");
+    let listener = daemon_process::bind_test_listener((Ipv4Addr::LOCALHOST, 0).into())
+        .expect("bind ephemeral");
     let port = listener.local_addr().expect("local addr").port();
     (port, listener)
 }
 
-/// Spawns the daemon on an injected listener using injected signal flags.
+/// Spawns the daemon process on an injected listener.
 ///
-/// Returns the join handle together with the shared signal flags. The
-/// caller sets `flags.shutdown = true` once the flood finishes; the
-/// accept loop notices on its next poll and drains its workers, so the
-/// daemon thread exits cleanly even if some of the attempted client
-/// connections were refused at the kernel level (which would otherwise
-/// leave `--max-sessions` waiting forever for the missing accepts).
-fn spawn_daemon(
-    listener: TcpListener,
-    port: u16,
-) -> (
-    thread::JoinHandle<Result<(), daemon::DaemonError>>,
-    SignalFlags,
-) {
-    let flags = SignalFlags::new();
+/// The caller calls `terminate()` once the flood finishes; the accept loop
+/// notices on its next poll and drains its workers, so the daemon exits
+/// cleanly even if some of the attempted client connections were refused at
+/// the kernel level (which would otherwise leave `--max-sessions` waiting
+/// forever for the missing accepts).
+fn spawn_daemon(listener: TcpListener, port: u16) -> DaemonHandle {
     let config = DaemonConfig::builder()
         .disable_default_paths()
         .arguments([
@@ -243,10 +244,8 @@ fn spawn_daemon(
             port.to_string(),
         ])
         .pre_bound_listener(listener)
-        .signal_flags(flags.clone())
         .build();
-    let handle = thread::spawn(move || run_daemon(config));
-    (handle, flags)
+    DaemonHandle::spawn(config)
 }
 
 /// One client iteration: connect, read the greeting line, send a matching
@@ -439,7 +438,7 @@ fn run_scenario(label: &'static str, target_connections: u32) -> StressResult {
 
     let (port, listener) = allocate_listener();
     let target = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let (daemon_handle, daemon_flags) = spawn_daemon(listener, port);
+    let daemon = spawn_daemon(listener, port);
 
     // Wait briefly so the daemon has time to enter its accept loop before
     // the flood starts. Without this, the first batch of connect attempts
@@ -507,8 +506,8 @@ fn run_scenario(label: &'static str, target_connections: u32) -> StressResult {
     // even when some attempted connections were refused before reaching
     // the accept loop, which would otherwise stall a `--max-sessions`
     // teardown.
-    daemon_flags.shutdown.store(true, Ordering::Relaxed);
-    let _ = daemon_handle.join();
+    daemon.terminate();
+    let _ = daemon.join();
 
     let mut latency_samples = latencies.lock().expect("latency lock").clone();
     let latency = LatencyPercentiles::from_samples(&mut latency_samples);

@@ -95,8 +95,9 @@ fn os(bytes: &[u8]) -> OsString {
     std::ffi::OsStr::from_bytes(bytes).to_os_string()
 }
 
-/// One cell: oc must give `rc` and `expected`, and so must 3.5.2.
-fn check(cell: &str, extra: &[&str], rc: i32, expected: &[&[u8]]) {
+/// One cell: oc must give `rc` and `expected`, and so must 3.5.2. Returns
+/// oc's output.
+fn check(cell: &str, extra: &[&str], rc: i32, expected: &[&[u8]]) -> Output {
     let fixture = Fixture::new();
     let (oc, oc_tree) = fixture.pull(&oc_rsync_bin(), extra);
     assert_eq!(oc.status.code(), Some(rc), "{cell}: {oc:?}");
@@ -110,13 +111,31 @@ fn check(cell: &str, extra: &[&str], rc: i32, expected: &[&[u8]]) {
             "{cell}: oc differs from rsync 3.5.2: {reference:?}"
         );
     }
+    oc
 }
 
 /// Under `-s` the list is converted for the sender, and the name it requested
 /// is accepted when it arrives - landing in the client's charset.
+#[cfg(not(target_vendor = "apple"))]
 #[test]
 fn a_converted_files_from_name_is_accepted_as_requested() {
     check("-s --iconv", &["-s", ICONV], 0, &[LATIN1_NAME, b"plain"]);
+}
+
+/// Under `-s` the requested name is accepted, but APFS refuses a name that is
+/// not valid UTF-8, so the receiver's temp file for it cannot be created:
+/// exit 23, only `plain` arrives. rsync 3.5.2 gets the same EILSEQ from the
+/// same step (receiver.c:466 `mkstemp %s failed`). A refusal as unrequested
+/// would exit 4 without reaching it.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn a_converted_files_from_name_is_accepted_as_requested() {
+    let oc = check("-s --iconv", &["-s", ICONV], 23, &[b"plain"]);
+    let stderr = String::from_utf8_lossy(&oc.stderr);
+    assert!(
+        stderr.contains("mkstemp ") && stderr.contains(" failed: Illegal byte sequence (92)"),
+        "-s --iconv: {oc:?}"
+    );
 }
 
 /// Without `-s` the list is forwarded unconverted (compat.c:820-827), so the
