@@ -131,7 +131,7 @@ impl RemoteShell {
         command.extend(self.args.iter().cloned());
         command.push(host.to_string());
         command.push(rsync_path.to_string());
-        command.extend(server_args.iter().map(|s| s.to_string()));
+        command.extend(server_args.iter().map(std::string::ToString::to_string));
 
         command
     }
@@ -242,9 +242,7 @@ pub fn parse_shell_command(command: &str) -> Vec<String> {
     let mut in_single_quote = false;
     let mut in_double_quote = false;
     let mut escaped = false;
-    let chars = command.chars().peekable();
-
-    for ch in chars {
+    for ch in command.chars() {
         if escaped {
             current.push(ch);
             escaped = false;
@@ -321,9 +319,8 @@ pub fn parse_ssh_uri(uri: &str) -> Option<(Option<&str>, &str, &str)> {
             let user = &host_part[..at_pos];
             let host = &host_part[at_pos + 1..];
             return Some((Some(user), host, path_part));
-        } else {
-            return Some((None, host_part, path_part));
         }
+        return Some((None, host_part, path_part));
     }
 
     let colon_pos = uri.find(':')?;

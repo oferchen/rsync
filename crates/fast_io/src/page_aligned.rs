@@ -55,7 +55,7 @@ fn query_page_size() -> usize {
     // pointer is valid for the lifetime of the call.
     #[allow(unsafe_code)]
     unsafe {
-        GetSystemInfo(&mut info);
+        GetSystemInfo(&raw mut info);
     }
     info.dwPageSize as usize
 }

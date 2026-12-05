@@ -83,7 +83,7 @@ pub(crate) fn read_dir_names_owned(dir: std::os::fd::OwnedFd) -> io::Result<Vec<
 
 #[cfg(unix)]
 mod imp {
-    use super::*;
+    use super::{OsString, Path, io};
 
     use std::ffi::CStr;
     use std::os::fd::{BorrowedFd, IntoRawFd};
@@ -173,7 +173,7 @@ mod imp {
 
 #[cfg(not(unix))]
 mod imp {
-    use super::*;
+    use super::{OsString, Path, io};
 
     pub(super) fn read_dir_confined(_root: &Path, _relative: &Path) -> io::Result<Vec<OsString>> {
         // No dirfd model to anchor on, matching the platform limitation the

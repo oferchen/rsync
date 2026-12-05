@@ -107,7 +107,7 @@ fn bench_restrict_to_module_paths(c: &mut Criterion) {
                         .name("landlock-bench".into())
                         .spawn(move || {
                             let refs: Vec<&std::path::Path> =
-                                roots.iter().map(|p| p.as_path()).collect();
+                                roots.iter().map(std::path::PathBuf::as_path).collect();
                             let start = Instant::now();
                             let outcome = restrict_to_module_paths(&refs);
                             let elapsed = start.elapsed();

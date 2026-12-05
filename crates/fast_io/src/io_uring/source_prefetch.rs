@@ -191,7 +191,7 @@ impl Batch {
                 .as_ref()
                 .expect("pending slots carry a path");
             let entry = if self.confined {
-                opcode::OpenAt2::new(types::Fd(dirfd), path.as_ptr(), &self.how).build()
+                opcode::OpenAt2::new(types::Fd(dirfd), path.as_ptr(), &raw const self.how).build()
             } else {
                 opcode::OpenAt::new(types::Fd(dirfd), path.as_ptr())
                     .flags(self.open_flags)
@@ -224,7 +224,7 @@ impl Batch {
             let statx = opcode::Statx::new(
                 types::Fd(fd),
                 c"".as_ptr(),
-                (&mut slot.statx as *mut rustix::fs::Statx).cast::<types::statx>(),
+                (&raw mut slot.statx).cast::<types::statx>(),
             )
             .flags(libc::AT_EMPTY_PATH)
             .mask(STATX_MASK)

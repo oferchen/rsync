@@ -386,7 +386,7 @@ const EINVAL: i32 = 22;
 
 #[cfg(unix)]
 mod imp {
-    use super::*;
+    use super::{DestLeaf, File, LeafPolicy, Path, io};
     use std::ffi::OsStr;
     use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
@@ -790,7 +790,7 @@ mod imp {
                     libc::SYS_openat2,
                     root_fd.as_raw_fd(),
                     c_rel.as_ptr(),
-                    &how as *const libc::open_how,
+                    &raw const how,
                     std::mem::size_of::<libc::open_how>(),
                 )
             };
@@ -835,7 +835,7 @@ mod imp {
 
 #[cfg(not(unix))]
 mod imp {
-    use super::*;
+    use super::{DestLeaf, File, LeafPolicy, Path, io};
 
     pub(super) fn open_source_confined(
         _root: &Path,

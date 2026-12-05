@@ -105,7 +105,7 @@ impl IocpReader {
                 self.handle,
                 buffer_ptr.cast(),
                 buf.len() as u32,
-                &mut bytes_read,
+                &raw mut bytes_read,
                 overlapped_ptr,
             )
         };
@@ -139,9 +139,9 @@ impl IocpReader {
         let wait_ok = unsafe {
             GetQueuedCompletionStatus(
                 self.port.handle(),
-                &mut transferred,
-                &mut key,
-                &mut overlapped_out,
+                &raw mut transferred,
+                &raw mut key,
+                &raw mut overlapped_out,
                 u32::MAX,
             )
         };
@@ -200,7 +200,7 @@ impl IocpReader {
                         self.handle,
                         buffer_ptr.cast(),
                         op_size as u32,
-                        &mut bytes_read,
+                        &raw mut bytes_read,
                         overlapped_ptr,
                     )
                 };
@@ -224,9 +224,9 @@ impl IocpReader {
                 let wait_ok = unsafe {
                     GetQueuedCompletionStatus(
                         self.port.handle(),
-                        &mut transferred,
-                        &mut key,
-                        &mut overlapped_out,
+                        &raw mut transferred,
+                        &raw mut key,
+                        &raw mut overlapped_out,
                         u32::MAX,
                     )
                 };

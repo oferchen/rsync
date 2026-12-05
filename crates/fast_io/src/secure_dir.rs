@@ -124,7 +124,7 @@ pub fn open_trusted_dir(path: &Path) -> io::Result<OwnedFd> {
 
 #[cfg(unix)]
 mod imp {
-    use super::*;
+    use super::{OwnedFd, Path, io};
     use std::ffi::CString;
     use std::os::fd::FromRawFd;
     use std::os::unix::ffi::OsStrExt;
@@ -216,7 +216,7 @@ mod imp {
 
     #[cfg(target_os = "linux")]
     pub(super) mod linux {
-        use super::*;
+        use super::{CString, FromRawFd, OwnedFd, io};
         use crate::linux_capabilities::openat2_supported;
 
         /// Attempts an `openat2` with `RESOLVE_NO_SYMLINKS`.
@@ -270,7 +270,7 @@ mod imp {
                     libc::SYS_openat2,
                     libc::AT_FDCWD,
                     c_path.as_ptr(),
-                    &how as *const libc::open_how,
+                    &raw const how,
                     std::mem::size_of::<libc::open_how>(),
                 )
             };

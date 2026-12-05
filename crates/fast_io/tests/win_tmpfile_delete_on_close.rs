@@ -190,7 +190,7 @@ mod windows {
         let handle = strategy.create(&dest).expect("create");
         let temp_path = match &handle.kind {
             TempFileKind::DeleteOnClose { temp_path } => temp_path.clone(),
-            _ => panic!("expected delete-on-close"),
+            TempFileKind::Named { .. } => panic!("expected delete-on-close"),
         };
 
         assert!(temp_path.exists());

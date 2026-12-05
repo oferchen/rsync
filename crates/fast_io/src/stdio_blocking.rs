@@ -115,7 +115,7 @@ mod tests {
         let mut status = 0;
         // SAFETY: waitpid on the child we just forked, writing into a local int.
         #[allow(unsafe_code)]
-        let rc = unsafe { libc::waitpid(pid, &mut status, 0) };
+        let rc = unsafe { libc::waitpid(pid, &raw mut status, 0) };
         assert_eq!(rc, pid);
         assert!(
             libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,

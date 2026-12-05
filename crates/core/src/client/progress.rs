@@ -447,7 +447,7 @@ impl<'a> ClientProgressForwarder<'a> {
     }
 }
 
-impl<'a> LocalCopyRecordHandler for ClientProgressForwarder<'a> {
+impl LocalCopyRecordHandler for ClientProgressForwarder<'_> {
     fn handle(&mut self, record: LocalCopyRecord) {
         let event = ClientEvent::from_record_owned(record, Arc::clone(&self.destination_root));
         let opens_block = !self.dry_run && event.opens_progress_block();

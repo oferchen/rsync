@@ -1477,9 +1477,8 @@ pub fn operator_open_dir(path: &Path) -> io::Result<OwnedFd> {
 ///
 /// See [`operator_open_dir`].
 pub fn operator_open_destination(dest: &Path) -> io::Result<OwnedFd> {
-    let absolute = std::env::current_dir()
-        .map(|cwd| cwd.join(dest))
-        .unwrap_or_else(|_| dest.to_path_buf());
+    let absolute =
+        std::env::current_dir().map_or_else(|_| dest.to_path_buf(), |cwd| cwd.join(dest));
     let trimmed: std::path::PathBuf = absolute.components().collect();
     operator_open_dir(&trimmed)
 }
@@ -2990,7 +2989,7 @@ mod tests {
                 op: "operator_create_dir_all_confined",
                 option_family: "--backup-dir (parent chain)",
                 escape: Box::new(|| {
-                    super::operator_create_dir_all_confined(&esc("mkdir_esc"), 0o700).map(|_| ())
+                    super::operator_create_dir_all_confined(&esc("mkdir_esc"), 0o700)
                 }),
                 contained: Box::new(|| !outside.join("mkdir_esc").exists()),
                 control: Box::new(|| {
@@ -2998,7 +2997,6 @@ mod tests {
                         &root.join("newtree").join("sub"),
                         0o700,
                     )
-                    .map(|_| ())
                 }),
             },
             Cell {
@@ -3006,7 +3004,6 @@ mod tests {
                 option_family: "--temp-dir commit / --backup-dir rename",
                 escape: Box::new(|| {
                     super::operator_rename_confined(&root.join("rename_src"), &esc("moved"), true)
-                        .map(|_| ())
                 }),
                 contained: Box::new(|| {
                     !outside.join("moved").exists() && root.join("rename_src").exists()
@@ -3017,7 +3014,6 @@ mod tests {
                         &root.join("rename_dst"),
                         true,
                     )
-                    .map(|_| ())
                 }),
             },
             Cell {
@@ -3025,12 +3021,10 @@ mod tests {
                 option_family: "--link-dest / --copy-dest hardlink",
                 escape: Box::new(|| {
                     super::operator_link_confined(&root.join("link_src"), &esc("linked"))
-                        .map(|_| ())
                 }),
                 contained: Box::new(|| !outside.join("linked").exists()),
                 control: Box::new(|| {
                     super::operator_link_confined(&root.join("link_ctl"), &root.join("link_dst"))
-                        .map(|_| ())
                 }),
             },
             Cell {
@@ -3038,24 +3032,18 @@ mod tests {
                 option_family: "--backup-dir symlink recreation",
                 escape: Box::new(|| {
                     super::operator_symlink_confined(Path::new("payload"), &esc("symed"))
-                        .map(|_| ())
                 }),
                 contained: Box::new(|| outside.join("symed").symlink_metadata().is_err()),
                 control: Box::new(|| {
                     super::operator_symlink_confined(Path::new("payload"), &root.join("symed_ok"))
-                        .map(|_| ())
                 }),
             },
             Cell {
                 op: "operator_remove_file_confined",
                 option_family: "--backup-dir obstruction clear",
-                escape: Box::new(|| {
-                    super::operator_remove_file_confined(&esc("rm_victim")).map(|_| ())
-                }),
+                escape: Box::new(|| super::operator_remove_file_confined(&esc("rm_victim"))),
                 contained: Box::new(|| outside.join("rm_victim").exists()),
-                control: Box::new(|| {
-                    super::operator_remove_file_confined(&root.join("rm_ctl")).map(|_| ())
-                }),
+                control: Box::new(|| super::operator_remove_file_confined(&root.join("rm_ctl"))),
             },
             Cell {
                 op: "operator_mknod_confined",
@@ -3067,7 +3055,6 @@ mod tests {
                 // both. A FIFO needs no privilege, so the in-root control creates.
                 escape: Box::new(|| {
                     super::operator_mknod_confined(&esc("fifo"), 0o010000 | 0o600, 0, false)
-                        .map(|_| ())
                 }),
                 contained: Box::new(|| !outside.join("fifo").exists()),
                 control: Box::new(|| {
@@ -3077,7 +3064,6 @@ mod tests {
                         0,
                         false,
                     )
-                    .map(|_| ())
                 }),
             },
             Cell {

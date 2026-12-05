@@ -73,8 +73,8 @@ impl std::fmt::Debug for IoUringOrStdReader {
 impl Read for IoUringOrStdReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
-            IoUringOrStdReader::IoUring(r) => r.read(buf),
-            IoUringOrStdReader::Std(r) => r.read(buf),
+            Self::IoUring(r) => r.read(buf),
+            Self::Std(r) => r.read(buf),
         }
     }
 }
@@ -82,29 +82,29 @@ impl Read for IoUringOrStdReader {
 impl FileReader for IoUringOrStdReader {
     fn size(&self) -> u64 {
         match self {
-            IoUringOrStdReader::IoUring(r) => r.size(),
-            IoUringOrStdReader::Std(r) => r.size(),
+            Self::IoUring(r) => r.size(),
+            Self::Std(r) => r.size(),
         }
     }
 
     fn position(&self) -> u64 {
         match self {
-            IoUringOrStdReader::IoUring(r) => r.position(),
-            IoUringOrStdReader::Std(r) => r.position(),
+            Self::IoUring(r) => r.position(),
+            Self::Std(r) => r.position(),
         }
     }
 
     fn seek_to(&mut self, pos: u64) -> io::Result<()> {
         match self {
-            IoUringOrStdReader::IoUring(r) => r.seek_to(pos),
-            IoUringOrStdReader::Std(r) => r.seek_to(pos),
+            Self::IoUring(r) => r.seek_to(pos),
+            Self::Std(r) => r.seek_to(pos),
         }
     }
 
     fn read_all(&mut self) -> io::Result<Vec<u8>> {
         match self {
-            IoUringOrStdReader::IoUring(r) => r.read_all(),
-            IoUringOrStdReader::Std(r) => r.read_all(),
+            Self::IoUring(r) => r.read_all(),
+            Self::Std(r) => r.read_all(),
         }
     }
 }
@@ -194,15 +194,15 @@ impl std::fmt::Debug for IoUringOrStdWriter {
 impl Write for IoUringOrStdWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
-            IoUringOrStdWriter::IoUring(w) => w.write(buf),
-            IoUringOrStdWriter::Std(w) => w.write(buf),
+            Self::IoUring(w) => w.write(buf),
+            Self::Std(w) => w.write(buf),
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
         match self {
-            IoUringOrStdWriter::IoUring(w) => w.flush(),
-            IoUringOrStdWriter::Std(w) => w.flush(),
+            Self::IoUring(w) => w.flush(),
+            Self::Std(w) => w.flush(),
         }
     }
 }
@@ -210,8 +210,8 @@ impl Write for IoUringOrStdWriter {
 impl Seek for IoUringOrStdWriter {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         match self {
-            IoUringOrStdWriter::IoUring(w) => w.seek(pos),
-            IoUringOrStdWriter::Std(w) => w.seek(pos),
+            Self::IoUring(w) => w.seek(pos),
+            Self::Std(w) => w.seek(pos),
         }
     }
 }
@@ -219,22 +219,22 @@ impl Seek for IoUringOrStdWriter {
 impl FileWriter for IoUringOrStdWriter {
     fn bytes_written(&self) -> u64 {
         match self {
-            IoUringOrStdWriter::IoUring(w) => w.bytes_written(),
-            IoUringOrStdWriter::Std(w) => w.bytes_written(),
+            Self::IoUring(w) => w.bytes_written(),
+            Self::Std(w) => w.bytes_written(),
         }
     }
 
     fn sync(&mut self) -> io::Result<()> {
         match self {
-            IoUringOrStdWriter::IoUring(w) => w.sync(),
-            IoUringOrStdWriter::Std(w) => w.sync(),
+            Self::IoUring(w) => w.sync(),
+            Self::Std(w) => w.sync(),
         }
     }
 
     fn preallocate(&mut self, size: u64) -> io::Result<()> {
         match self {
-            IoUringOrStdWriter::IoUring(w) => w.preallocate(size),
-            IoUringOrStdWriter::Std(w) => w.preallocate(size),
+            Self::IoUring(w) => w.preallocate(size),
+            Self::Std(w) => w.preallocate(size),
         }
     }
 }

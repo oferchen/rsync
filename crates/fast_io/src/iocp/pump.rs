@@ -367,7 +367,7 @@ fn drain_loop(inner: Arc<PumpInner>) -> io::Result<()> {
                 inner.port.handle(),
                 entries.as_mut_ptr(),
                 entries.len() as u32,
-                &mut removed,
+                &raw mut removed,
                 DRAIN_TIMEOUT_MS,
                 FALSE,
             )

@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfig, OsStr, Path, PathBuf};
 
 impl ClientConfig {
     /// Returns the ordered list of link-destination directories supplied by the caller.

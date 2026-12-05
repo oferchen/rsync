@@ -40,9 +40,7 @@ pub const fn concurrent_ops_for_cpus(cpus: u32) -> u32 {
 /// `std::thread::available_parallelism()` for parity with the Windows path.
 #[must_use]
 pub fn default_concurrent_ops() -> u32 {
-    let cpus = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1);
+    let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let cpus_u32 = u32::try_from(cpus).unwrap_or(u32::MAX);
     concurrent_ops_for_cpus(cpus_u32)
 }

@@ -157,7 +157,7 @@ impl IocpSocketReader {
         // reader between calls. WSAOVERLAPPED is layout-compatible with
         // OVERLAPPED; the pump dispatches by pointer address.
         let mut overlapped: Box<OVERLAPPED> = Box::new(zeroed_overlapped());
-        let overlapped_ptr: *mut OVERLAPPED = overlapped.as_mut() as *mut OVERLAPPED;
+        let overlapped_ptr: *mut OVERLAPPED = std::ptr::from_mut::<OVERLAPPED>(overlapped.as_mut());
 
         let wsabuf = WSABUF {
             len: buf.len() as u32,
@@ -181,10 +181,10 @@ impl IocpSocketReader {
         let rc = unsafe {
             WSARecv(
                 self.socket,
-                &wsabuf,
+                &raw const wsabuf,
                 1,
-                &mut bytes_received,
-                &mut flags,
+                &raw mut bytes_received,
+                &raw mut flags,
                 overlapped_ptr,
                 None,
             )
@@ -287,7 +287,7 @@ impl IocpSocketWriter {
         }
 
         let mut overlapped: Box<OVERLAPPED> = Box::new(zeroed_overlapped());
-        let overlapped_ptr: *mut OVERLAPPED = overlapped.as_mut() as *mut OVERLAPPED;
+        let overlapped_ptr: *mut OVERLAPPED = std::ptr::from_mut::<OVERLAPPED>(overlapped.as_mut());
 
         let wsabuf = WSABUF {
             len: buf.len() as u32,
@@ -295,7 +295,7 @@ impl IocpSocketWriter {
             // field is `*mut u8` in the windows-sys binding. The kernel
             // does not write through the buffer for a send; we cast away
             // const purely to match the FFI signature.
-            buf: buf.as_ptr() as *mut u8,
+            buf: buf.as_ptr().cast_mut(),
         };
 
         let (handler, rx) = oneshot_handler();
@@ -312,9 +312,9 @@ impl IocpSocketWriter {
         let rc = unsafe {
             WSASend(
                 self.socket,
-                &wsabuf,
+                &raw const wsabuf,
                 1,
-                &mut bytes_sent,
+                &raw mut bytes_sent,
                 0,
                 overlapped_ptr,
                 None,

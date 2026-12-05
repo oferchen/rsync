@@ -131,6 +131,7 @@ pub mod entry_metadata;
 pub mod errno;
 /// Unix-only: ownership, mode and `lstat` calls routed through the C library
 /// symbols, so an `LD_PRELOAD` interposer such as fakeroot sees them.
+///
 #[cfg(unix)]
 pub mod libc_calls;
 pub use entry_metadata::{EntryFileType, EntryMetadata};
@@ -150,6 +151,7 @@ pub mod heap_stats;
 pub mod held_dir;
 /// The receiver's in-place output open: upstream's three-arm chain
 /// (`receiver.c:1212-1241`) with the path resolution injected.
+///
 pub mod inplace_open;
 /// Kernel version parsing and io_uring probe logging.
 pub mod kernel_version;
@@ -164,6 +166,7 @@ pub mod linux_capabilities;
 /// Receiver-side socket-read seam: the `NetReader` abstraction and the
 /// `for_socket` factory that selects an accelerated socket reader by policy
 /// with a behaviour-preserving standard-read fallback.
+///
 pub mod net_reader;
 /// Receiver-side basis open with `O_NOFOLLOW` on the basename, matching
 /// upstream rsync's `do_open_at()` dirname/basename split.
@@ -174,6 +177,7 @@ pub mod open_flags;
 /// Unix-only: ownership-trusted resolution for operator-supplied paths
 /// (`--backup-dir`, `--temp-dir`, alt-dests), mirroring upstream
 /// `owner_walk_parent` (`syscall.c:704`).
+///
 #[cfg(unix)]
 pub mod owner_walk;
 /// Page-aligned buffer pool for IOCP no-buffering mode.
@@ -185,6 +189,7 @@ pub mod parallel;
 pub mod path_limit;
 /// Unix-only: path-based, unconfined `mkfifo(3)` / `mknod(2)` for callers
 /// with no directory descriptor (Apple targets, test fixtures).
+///
 #[cfg(unix)]
 pub mod path_node;
 /// Total physical memory detection (for the buffer pool's RAM-derived cap).
@@ -232,6 +237,7 @@ pub mod source_roots;
 /// Cross-platform temporary file strategy abstraction.
 pub mod temp_file_strategy;
 /// Test-only: make the owner walk judge a named symlink as another uid's.
+///
 /// Exists only under `cfg(test)` or the `test-seams` feature, which crates
 /// enable from `[dev-dependencies]` alone (`tools/ci/test_seam_gate.py`).
 #[cfg(all(unix, any(test, feature = "test-seams")))]
@@ -258,9 +264,12 @@ pub mod xattr_macos;
 pub mod ewma;
 
 /// Linux `FICLONERANGE` partial-reflink wrapper for the delta-apply COPY-token
-/// fast path. Returns `Ok(true)` on metadata-only clone, `Ok(false)` when the
+/// fast path.
+///
+/// Returns `Ok(true)` on metadata-only clone, `Ok(false)` when the
 /// platform / filesystem / alignment is unsuitable so the caller can fall
 /// back to a real copy.
+///
 pub mod clone_file_range;
 /// Offset-aware basis-to-destination range copy via `copy_file_range(2)` for
 /// the delta-apply COPY-token fast path (IUD-10).
@@ -270,6 +279,7 @@ pub mod copy_file_ex;
 /// High-performance file copying with tiered fallback.
 pub mod copy_file_range;
 /// Uncached bulk file writer that lands chunks via `pwritev2` + `RWF_DONTCACHE`.
+///
 pub mod dontcache_writer;
 /// Anonymous temporary file creation via `O_TMPFILE` and finalization via `linkat`.
 pub mod o_tmpfile;
@@ -277,6 +287,7 @@ pub mod o_tmpfile;
 pub mod platform_copy;
 /// Destination file preallocation via `fallocate(FALLOC_FL_KEEP_SIZE)`, reserving
 /// blocks for a file's eventual length before writing (upstream `--preallocate`).
+///
 pub mod preallocate;
 /// Sparse-file hole punching via `fallocate(PUNCH_HOLE)` with a zero-write
 /// fallback, for reclaiming/zeroing basis blocks during in-place sparse writes.
@@ -317,6 +328,7 @@ pub mod syscall_batch;
 pub mod vmsplice_writer;
 /// No-follow temp-create and handle-anchored commit rename for the Windows
 /// receiver (reparse-point TOCTOU hardening, CVE-2024-12747 residual).
+///
 pub mod win_atomic_commit;
 /// Windows extended-length path (`\\?\`) prefixing helper.
 pub mod win_path;
@@ -338,16 +350,20 @@ pub mod mmap_reader;
 #[path = "mmap_reader_stub.rs"]
 pub mod mmap_reader;
 
-/// Bounded-RSS chunked file reader for Windows. Production replacement for
+/// Bounded-RSS chunked file reader for Windows.
+///
+/// Production replacement for
 /// `mmap_reader_stub`'s `Vec<u8>`-per-file allocation, capping peak RSS at the
 /// configured chunk size rather than the file size. See the module-level
 /// documentation for the call-site migration path and the
 /// `OC_RSYNC_WIN_CHUNK_BYTES` tuning override.
+///
 #[cfg(windows)]
 pub mod windows_chunked_reader;
 /// Non-Windows stub aliasing `WindowsChunkedReader` to [`std::fs::File`] so
 /// cross-platform callers can name the type without `#[cfg(windows)]`
 /// plumbing. Mirrors the `iocp_stub` / `io_uring_stub` pattern.
+///
 #[cfg(not(windows))]
 #[path = "windows_chunked_reader_stub.rs"]
 pub mod windows_chunked_reader;
@@ -441,6 +457,7 @@ mod send_zc_stats;
 /// SQM-3: pin mmap'd basis windows in memory before SQPOLL submissions
 /// so the kthread cannot fault on a page the userspace task has not
 /// touched. See `docs/design/sqm-2b-implementation-design.md`.
+///
 pub mod sqpoll_basis;
 mod status;
 

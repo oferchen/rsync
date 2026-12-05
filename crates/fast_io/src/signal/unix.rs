@@ -40,9 +40,9 @@ pub fn install_signal_handler(signum: c_int, handler: SignalHandlerFn) -> io::Re
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = handler as *const () as libc::sighandler_t;
-        libc::sigemptyset(&mut action.sa_mask as *mut libc::sigset_t);
+        libc::sigemptyset(&raw mut action.sa_mask);
 
-        if libc::sigaction(signum, &action, std::ptr::null_mut()) != 0 {
+        if libc::sigaction(signum, &raw const action, std::ptr::null_mut()) != 0 {
             return Err(io::Error::last_os_error());
         }
     }

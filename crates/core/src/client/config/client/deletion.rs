@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfig, DeleteMode};
 
 impl ClientConfig {
     /// Returns whether the run should avoid mutating the destination filesystem.

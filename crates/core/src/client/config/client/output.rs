@@ -1,4 +1,4 @@
-use super::*;
+use super::ClientConfig;
 
 impl ClientConfig {
     /// Returns the requested verbosity level.

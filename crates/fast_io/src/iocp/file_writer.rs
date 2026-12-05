@@ -140,7 +140,7 @@ impl IocpWriter {
         #[allow(unsafe_code)]
         unsafe {
             let mut new_pos: i64 = 0;
-            if SetFilePointerEx(writer.handle, size as i64, &mut new_pos, 0) != TRUE {
+            if SetFilePointerEx(writer.handle, size as i64, &raw mut new_pos, 0) != TRUE {
                 let err = io::Error::last_os_error();
                 windows_sys::Win32::Foundation::CloseHandle(writer.handle);
                 return Err(err);
@@ -173,7 +173,7 @@ impl IocpWriter {
                 self.handle,
                 op.buffer.as_ptr().cast(),
                 data.len() as u32,
-                &mut bytes_written,
+                &raw mut bytes_written,
                 overlapped_ptr,
             )
         };
@@ -201,9 +201,9 @@ impl IocpWriter {
         let wait_ok = unsafe {
             GetQueuedCompletionStatus(
                 self.port.handle(),
-                &mut transferred,
-                &mut key,
-                &mut overlapped_out,
+                &raw mut transferred,
+                &raw mut key,
+                &raw mut overlapped_out,
                 u32::MAX,
             )
         };
@@ -332,7 +332,7 @@ impl FileWriter for IocpWriter {
         #[allow(unsafe_code)]
         unsafe {
             let mut new_pos: i64 = 0;
-            if SetFilePointerEx(self.handle, size as i64, &mut new_pos, 0) != TRUE {
+            if SetFilePointerEx(self.handle, size as i64, &raw mut new_pos, 0) != TRUE {
                 return Err(io::Error::last_os_error());
             }
             if SetEndOfFile(self.handle) != TRUE {
@@ -340,7 +340,7 @@ impl FileWriter for IocpWriter {
             }
             // SetEndOfFile leaves the pointer at `size`; restore it so that the
             // next overlapped write resumes at the caller's logical offset.
-            if SetFilePointerEx(self.handle, self.file_offset as i64, &mut new_pos, 0) != TRUE {
+            if SetFilePointerEx(self.handle, self.file_offset as i64, &raw mut new_pos, 0) != TRUE {
                 return Err(io::Error::last_os_error());
             }
         }

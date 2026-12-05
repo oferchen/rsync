@@ -223,7 +223,7 @@ fn iouring_statx_batch_all(paths: &[PathBuf]) -> usize {
 
     let mut count = 0usize;
     for chunk in paths.chunks(STAT_BATCH_SIZE) {
-        let path_refs: Vec<&Path> = chunk.iter().map(|p| p.as_path()).collect();
+        let path_refs: Vec<&Path> = chunk.iter().map(std::path::PathBuf::as_path).collect();
         let results = submit_statx_batch(&path_refs, true).expect("submit_statx_batch");
         for result in &results {
             match result {
@@ -391,7 +391,7 @@ fn bench_readdir_stat(c: &mut Criterion) {
                                     .map(|e| e.expect("entry").path())
                                     .collect();
                                 let refs: Vec<&Path> =
-                                    entries.iter().map(|p| p.as_path()).collect();
+                                    entries.iter().map(std::path::PathBuf::as_path).collect();
                                 let results =
                                     submit_statx_batch(&refs, true).expect("submit_statx_batch");
                                 for r in &results {

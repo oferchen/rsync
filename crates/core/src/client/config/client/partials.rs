@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfig, Path, PathBuf};
 
 impl ClientConfig {
     /// Reports whether partial transfers were requested.

@@ -169,8 +169,7 @@ fn run_embedded_pull(
     // upstream: main.c:1432-1435 - pull with a local --files-from forwards the
     // file's bytes back to the remote sender via the protocol stream.
     // Unconverted names when --iconv changed the forwarded list.
-    let mut local_files_from = None;
-    if config
+    let local_files_from = if config
         .files_from()
         .resolve_for(false, config.from0())
         .stage_local_bytes
@@ -180,8 +179,10 @@ fn run_embedded_pull(
                 config,
             )?;
         server_config.connection.files_from_data = Some(data.wire);
-        local_files_from = data.local;
-    }
+        data.local
+    } else {
+        None
+    };
 
     // upstream: main.c:1585,1605 / io.c:512,549 / flist.c:1372 - record each
     // requested source path (or each local --files-from entry) as an implied
@@ -288,7 +289,7 @@ fn apply_cli_overrides(
         }
 
         if !opts.identity_files.is_empty() {
-            ssh_config.identity_files = opts.identity_files.clone();
+            ssh_config.identity_files.clone_from(&opts.identity_files);
         }
 
         if opts.no_agent {
@@ -800,7 +801,7 @@ fn build_server_config_for_generator(
     // receiver ignores its forwarded copy (main.c:1096).
     server_config.connection.bwlimit = config
         .bandwidth_limit()
-        .map(|limit| limit.into_components());
+        .map(super::super::config::BandwidthLimit::into_components);
 
     server_config.flags.numeric_ids = crate::server::NumericIds::from_client(config.numeric_ids());
     server_config.flags.delete = config.delete_mode().is_enabled() || config.delete_excluded();

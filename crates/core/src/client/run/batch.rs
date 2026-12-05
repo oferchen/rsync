@@ -476,9 +476,11 @@ fn replay_batch(
 /// `exit_cleanup(RERR_PROTOCOL)` (exit 2). Every other failure keeps the
 /// generic replay-failure code.
 fn map_replay_error(e: std::io::Error) -> ClientError {
-    if e.get_ref()
-        .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>())
-    {
+    if e.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::ProtocolViolation,
+        >,
+    ) {
         return ClientError::new(2, rsync_error!(2, "{}", e).with_role(Role::Client));
     }
     let msg = format!("batch replay failed: {e}");
@@ -524,9 +526,11 @@ fn map_batch_error(e: engine::batch::BatchError) -> ClientError {
         // reader tags this case with protocol::ProtocolViolation; detect it
         // and mirror the exit code and message exactly.
         engine::batch::BatchError::Io(ref io_err)
-            if io_err
-                .get_ref()
-                .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()) =>
+            if io_err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >,
+            ) =>
         {
             ClientError::new(2, rsync_error!(2, "{}", io_err).with_role(Role::Client))
         }
@@ -840,7 +844,7 @@ mod tests {
         let options = LocalCopyOptions::default()
             .recursive(true)
             .batch_writer(Some(Arc::clone(&writer)));
-        let mut src_os = source.clone().into_os_string();
+        let mut src_os = source.into_os_string();
         src_os.push("/");
         let operands = vec![src_os, temp.path().join("write_dest").into_os_string()];
         let plan = LocalCopyPlan::from_operands(&operands).unwrap();
@@ -995,7 +999,7 @@ mod tests {
         let options = LocalCopyOptions::default()
             .recursive(true)
             .batch_writer(Some(Arc::clone(&writer)));
-        let mut src_os = source.clone().into_os_string();
+        let mut src_os = source.into_os_string();
         src_os.push("/");
         let operands = vec![src_os, temp.path().join("write_dest").into_os_string()];
         let plan = LocalCopyPlan::from_operands(&operands).unwrap();

@@ -216,13 +216,15 @@ impl IconvSetting {
                         trace_peer_charset(IconvRole::Client, Some(local));
                         Some(converter)
                     }
-                    Err(_error) => {
+                    Err(error) => {
                         #[cfg(feature = "tracing")]
                         tracing::warn!(
                             local = %local,
-                            error = %_error,
+                            error = %error,
                             "--iconv: unsupported local charset; filenames will not be transcoded locally",
                         );
+                        #[cfg(not(feature = "tracing"))]
+                        let _ = error;
                         None
                     }
                 }
@@ -271,14 +273,16 @@ impl IconvSetting {
             Self::Explicit { local, remote } => {
                 let remote_charset = remote.as_deref().unwrap_or("UTF-8");
                 FilenameConverter::new(local, remote_charset)
-                    .inspect_err(|_error| {
+                    .inspect_err(|error| {
                         #[cfg(feature = "tracing")]
                         tracing::warn!(
                             local = %local,
                             remote = %remote_charset,
-                            error = %_error,
+                            error = %error,
                             "--iconv: unsupported charset pair; local-copy filenames will not be transcoded",
                         );
+                        #[cfg(not(feature = "tracing"))]
+                        let _ = error;
                     })
                     .ok()
             }

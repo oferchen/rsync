@@ -212,7 +212,7 @@ fn windows_argv_model_matches_msdn_reference_vectors() {
             .collect();
         assert_eq!(
             got_str,
-            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            expected.iter().map(ToString::to_string).collect::<Vec<_>>(),
             "CommandLineToArgvW model diverged on {input:?}"
         );
     }

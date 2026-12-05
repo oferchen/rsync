@@ -132,7 +132,7 @@ mod tests {
     fn long_drive_path_is_prefixed() {
         let mut deep = PathBuf::from(r"C:\");
         for i in 0..30 {
-            deep.push(format!("segment_{:0>5}", i));
+            deep.push(format!("segment_{i:0>5}"));
         }
         assert!(deep.as_os_str().len() > 260);
         let out = to_extended_path(&deep);

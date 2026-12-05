@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfigBuilder, DeleteMode};
 
 impl ClientConfigBuilder {
     /// Enables or disables deletion of extraneous destination files.

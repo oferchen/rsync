@@ -77,39 +77,33 @@ mod tests {
     fn lookup_socket_option_finds_so_keepalive() {
         let result = lookup_socket_option("SO_KEEPALIVE");
         assert!(result.is_some());
-        match result.unwrap() {
-            SocketOptionKind::Bool { level, option } => {
-                assert_eq!(level, consts::SOL_SOCKET);
-                assert_eq!(option, consts::SO_KEEPALIVE);
-            }
-            _ => panic!("expected Bool variant"),
-        }
+        let SocketOptionKind::Bool { level, option } = result.unwrap() else {
+            panic!("expected Bool variant");
+        };
+        assert_eq!(level, consts::SOL_SOCKET);
+        assert_eq!(option, consts::SO_KEEPALIVE);
     }
 
     #[test]
     fn lookup_socket_option_finds_so_sndbuf() {
         let result = lookup_socket_option("SO_SNDBUF");
         assert!(result.is_some());
-        match result.unwrap() {
-            SocketOptionKind::Int { level, option } => {
-                assert_eq!(level, consts::SOL_SOCKET);
-                assert_eq!(option, consts::SO_SNDBUF);
-            }
-            _ => panic!("expected Int variant"),
-        }
+        let SocketOptionKind::Int { level, option } = result.unwrap() else {
+            panic!("expected Int variant");
+        };
+        assert_eq!(level, consts::SOL_SOCKET);
+        assert_eq!(option, consts::SO_SNDBUF);
     }
 
     #[test]
     fn lookup_socket_option_finds_tcp_nodelay() {
         let result = lookup_socket_option("TCP_NODELAY");
         assert!(result.is_some());
-        match result.unwrap() {
-            SocketOptionKind::Bool { level, option } => {
-                assert_eq!(level, consts::IPPROTO_TCP);
-                assert_eq!(option, consts::TCP_NODELAY);
-            }
-            _ => panic!("expected Bool variant"),
-        }
+        let SocketOptionKind::Bool { level, option } = result.unwrap() else {
+            panic!("expected Bool variant");
+        };
+        assert_eq!(level, consts::IPPROTO_TCP);
+        assert_eq!(option, consts::TCP_NODELAY);
     }
 
     #[test]
@@ -177,52 +171,44 @@ mod tests {
     fn lookup_socket_option_finds_so_reuseaddr() {
         let result = lookup_socket_option("SO_REUSEADDR");
         assert!(result.is_some());
-        match result.unwrap() {
-            SocketOptionKind::Bool { level, option } => {
-                assert_eq!(level, consts::SOL_SOCKET);
-                assert_eq!(option, consts::SO_REUSEADDR);
-            }
-            _ => panic!("expected Bool variant"),
-        }
+        let SocketOptionKind::Bool { level, option } = result.unwrap() else {
+            panic!("expected Bool variant");
+        };
+        assert_eq!(level, consts::SOL_SOCKET);
+        assert_eq!(option, consts::SO_REUSEADDR);
     }
 
     #[test]
     fn lookup_socket_option_finds_so_rcvbuf() {
         let result = lookup_socket_option("SO_RCVBUF");
         assert!(result.is_some());
-        match result.unwrap() {
-            SocketOptionKind::Int { level, option } => {
-                assert_eq!(level, consts::SOL_SOCKET);
-                assert_eq!(option, consts::SO_RCVBUF);
-            }
-            _ => panic!("expected Int variant"),
-        }
+        let SocketOptionKind::Int { level, option } = result.unwrap() else {
+            panic!("expected Int variant");
+        };
+        assert_eq!(level, consts::SOL_SOCKET);
+        assert_eq!(option, consts::SO_RCVBUF);
     }
 
     #[test]
     fn lookup_socket_option_finds_so_sndtimeo() {
         let result = lookup_socket_option("SO_SNDTIMEO");
         assert!(result.is_some());
-        match result.unwrap() {
-            SocketOptionKind::Int { level, option } => {
-                assert_eq!(level, consts::SOL_SOCKET);
-                assert_eq!(option, consts::SO_SNDTIMEO);
-            }
-            _ => panic!("expected Int variant"),
-        }
+        let SocketOptionKind::Int { level, option } = result.unwrap() else {
+            panic!("expected Int variant");
+        };
+        assert_eq!(level, consts::SOL_SOCKET);
+        assert_eq!(option, consts::SO_SNDTIMEO);
     }
 
     #[test]
     fn lookup_socket_option_finds_so_rcvtimeo() {
         let result = lookup_socket_option("SO_RCVTIMEO");
         assert!(result.is_some());
-        match result.unwrap() {
-            SocketOptionKind::Int { level, option } => {
-                assert_eq!(level, consts::SOL_SOCKET);
-                assert_eq!(option, consts::SO_RCVTIMEO);
-            }
-            _ => panic!("expected Int variant"),
-        }
+        let SocketOptionKind::Int { level, option } = result.unwrap() else {
+            panic!("expected Int variant");
+        };
+        assert_eq!(level, consts::SOL_SOCKET);
+        assert_eq!(option, consts::SO_RCVTIMEO);
     }
 
     #[cfg(any(target_family = "unix", target_os = "windows"))]
@@ -230,12 +216,10 @@ mod tests {
     fn lookup_socket_option_finds_so_broadcast() {
         let result = lookup_socket_option("SO_BROADCAST");
         assert!(result.is_some());
-        match result.unwrap() {
-            SocketOptionKind::Bool { level, option } => {
-                assert_eq!(level, consts::SOL_SOCKET);
-                assert_eq!(option, consts::SO_BROADCAST);
-            }
-            _ => panic!("expected Bool variant"),
-        }
+        let SocketOptionKind::Bool { level, option } = result.unwrap() else {
+            panic!("expected Bool variant");
+        };
+        assert_eq!(level, consts::SOL_SOCKET);
+        assert_eq!(option, consts::SO_BROADCAST);
     }
 }

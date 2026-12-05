@@ -59,7 +59,7 @@ fn append_normalized_os_str_handles_unc_prefixes() {
 #[test]
 fn append_normalized_os_str_preserves_trailing_backslash() {
     let mut rendered = String::new();
-    append_normalized_os_str(&mut rendered, OsStr::new(r#"C:\path\to\dir\"#));
+    append_normalized_os_str(&mut rendered, OsStr::new(r"C:\path\to\dir\"));
 
     assert_eq!(rendered, "C:/path/to/dir/");
 }

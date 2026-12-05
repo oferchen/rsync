@@ -58,7 +58,7 @@ pub fn read_sddl(path: &Path) -> io::Result<String> {
             ptr::null_mut(),
             ptr::null_mut(),
             ptr::null_mut(),
-            &mut descriptor,
+            &raw mut descriptor,
         )
     };
     let descriptor = LocalBuffer(descriptor);
@@ -75,8 +75,8 @@ pub fn read_sddl(path: &Path) -> io::Result<String> {
             descriptor.0,
             SDDL_REVISION_1,
             info,
-            &mut text,
-            &mut len,
+            &raw mut text,
+            &raw mut len,
         )
     };
     let text = LocalBuffer(text.cast());
@@ -114,7 +114,7 @@ pub fn write_sddl(path: &Path, sddl: &str) -> io::Result<()> {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl_wide.as_ptr(),
             SDDL_REVISION_1,
-            &mut descriptor,
+            &raw mut descriptor,
             ptr::null_mut(),
         )
     };
@@ -194,9 +194,9 @@ pub fn read_dacl(path: &Path) -> io::Result<Option<Vec<Option<DaclEntry>>>> {
             DACL_SECURITY_INFORMATION,
             ptr::null_mut(),
             ptr::null_mut(),
-            &mut dacl,
+            &raw mut dacl,
             ptr::null_mut(),
-            &mut descriptor,
+            &raw mut descriptor,
         )
     };
     let descriptor = LocalBuffer(descriptor);
@@ -237,7 +237,7 @@ fn dacl_entry(dacl: *const ACL, index: u32) -> Option<DaclEntry> {
     let mut ace: *mut core::ffi::c_void = ptr::null_mut();
     // SAFETY: `dacl` is a valid ACL owned by the caller's descriptor and
     // `index` is below its `AceCount`.
-    if unsafe { GetAce(dacl, index, &mut ace) } == 0 || ace.is_null() {
+    if unsafe { GetAce(dacl, index, &raw mut ace) } == 0 || ace.is_null() {
         return None;
     }
     // SAFETY: every ACE starts with `ACE_HEADER` followed by a `u32` mask,
@@ -273,7 +273,9 @@ fn dacl_entry(dacl: *const ACL, index: u32) -> Option<DaclEntry> {
 }
 
 /// Replaces the DACL of `path` with one allow entry per `(sid, mask)` pair,
-/// in order. The DACL is written unprotected, so the path keeps inheriting
+/// in order.
+///
+/// The DACL is written unprotected, so the path keeps inheriting
 /// from its parent. An empty list writes an empty DACL, which grants nothing.
 ///
 /// # Errors
@@ -366,21 +368,22 @@ impl DescriptorParts {
         // SAFETY: `descriptor` is a valid self-relative descriptor owned by
         // the caller; every out-pointer is a live local.
         let ok = unsafe {
-            GetSecurityDescriptorOwner(descriptor, &mut owner, &mut defaulted) != 0
-                && GetSecurityDescriptorGroup(descriptor, &mut group, &mut defaulted) != 0
+            GetSecurityDescriptorOwner(descriptor, &raw mut owner, &raw mut defaulted) != 0
+                && GetSecurityDescriptorGroup(descriptor, &raw mut group, &raw mut defaulted) != 0
                 && GetSecurityDescriptorDacl(
                     descriptor,
-                    &mut dacl_present,
-                    &mut dacl,
-                    &mut defaulted,
+                    &raw mut dacl_present,
+                    &raw mut dacl,
+                    &raw mut defaulted,
                 ) != 0
                 && GetSecurityDescriptorSacl(
                     descriptor,
-                    &mut sacl_present,
-                    &mut sacl,
-                    &mut defaulted,
+                    &raw mut sacl_present,
+                    &raw mut sacl,
+                    &raw mut defaulted,
                 ) != 0
-                && GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0
+                && GetSecurityDescriptorControl(descriptor, &raw mut control, &raw mut revision)
+                    != 0
         };
         if !ok {
             return Err(io::Error::last_os_error());

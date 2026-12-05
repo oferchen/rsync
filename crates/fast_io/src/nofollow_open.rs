@@ -59,8 +59,9 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-/// Open `path` for reading with upstream `do_open_at()` semantics: the
-/// parent directory is resolved normally (symlinks followed) and the
+/// Open `path` for reading with upstream `do_open_at()` semantics.
+///
+/// The parent directory is resolved normally (symlinks followed) and the
 /// basename is opened with `O_NOFOLLOW` so a symlinked leaf component
 /// is rejected with `ELOOP`.
 ///
@@ -98,8 +99,9 @@ pub fn open_basis_nofollow(path: &Path) -> io::Result<File> {
     require_regular_basis(file)
 }
 
-/// Opens a `--partial-dir` basis named relative to the destination: its
-/// directory components resolve through upstream's secure walk beneath the
+/// Opens a `--partial-dir` basis named relative to the destination.
+///
+/// Its directory components resolve through upstream's secure walk beneath the
 /// pinned destination, so a partial dir that is a symlink to an absolute path,
 /// or one climbing above the destination, is refused rather than read; the
 /// leaf is never followed. An unpinned path opens as
@@ -142,7 +144,7 @@ pub(crate) fn require_regular_basis(file: File) -> io::Result<File> {
 
 #[cfg(unix)]
 mod imp {
-    use super::*;
+    use super::{File, Path, io};
     use std::os::fd::AsFd;
     use std::os::unix::fs::OpenOptionsExt;
 
@@ -207,7 +209,7 @@ mod imp {
 
 #[cfg(not(unix))]
 mod imp {
-    use super::*;
+    use super::{File, Path, io};
 
     /// NTFS reparse-point resolution is governed by separate flags on
     /// `CreateFileW` and is not part of the rsync upstream `O_NOFOLLOW`

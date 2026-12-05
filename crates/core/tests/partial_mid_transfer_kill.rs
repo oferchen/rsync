@@ -86,7 +86,7 @@ fn no_partial_flag_cleans_up_on_mid_transfer_kill() {
 
     let leftovers: Vec<_> = fs::read_dir(fixture.dest_path())
         .expect("read dest dir")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .map(|e| e.file_name())
         .collect();
     assert!(

@@ -139,9 +139,9 @@ mod imp {
         let ret = unsafe {
             libc::copy_file_range(
                 src.as_raw_fd(),
-                &mut src_off as *mut libc::loff_t,
+                &raw mut src_off,
                 dst.as_raw_fd(),
-                &mut dst_off as *mut libc::loff_t,
+                &raw mut dst_off,
                 0,
                 0,
             )
@@ -203,9 +203,9 @@ mod imp {
             let ret = unsafe {
                 libc::copy_file_range(
                     basis_fd,
-                    &mut src_off as *mut libc::loff_t,
+                    &raw mut src_off,
                     dest_fd,
-                    &mut dst_off as *mut libc::loff_t,
+                    &raw mut dst_off,
                     chunk,
                     0,
                 )
@@ -309,8 +309,8 @@ mod imp {
                     basis_handle,
                     buf.as_mut_ptr().cast(),
                     chunk as u32,
-                    &mut bytes_read,
-                    &mut read_overlapped,
+                    &raw mut bytes_read,
+                    &raw mut read_overlapped,
                 )
             };
 
@@ -363,8 +363,8 @@ mod imp {
                         dest_handle,
                         buf[total_written..].as_ptr().cast(),
                         write_chunk as u32,
-                        &mut bytes_written,
-                        &mut write_overlapped,
+                        &raw mut bytes_written,
+                        &raw mut write_overlapped,
                     )
                 };
 

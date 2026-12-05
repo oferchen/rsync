@@ -105,7 +105,7 @@ pub struct RingLease<'pool> {
     _private: std::marker::PhantomData<&'pool ()>,
 }
 
-impl<'pool> RingLease<'pool> {
+impl RingLease<'_> {
     /// Always unreachable on this platform.
     #[must_use]
     pub fn slot(&self) -> usize {
@@ -113,7 +113,7 @@ impl<'pool> RingLease<'pool> {
     }
 }
 
-impl<'pool> Deref for RingLease<'pool> {
+impl Deref for RingLease<'_> {
     type Target = ();
 
     fn deref(&self) -> &Self::Target {
@@ -121,7 +121,7 @@ impl<'pool> Deref for RingLease<'pool> {
     }
 }
 
-impl<'pool> DerefMut for RingLease<'pool> {
+impl DerefMut for RingLease<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         unreachable!("RingLease cannot be constructed on this platform")
     }
@@ -180,7 +180,7 @@ pub struct ThreadLocalRingLease<'pool> {
     _private: std::marker::PhantomData<&'pool ()>,
 }
 
-impl<'pool> Deref for ThreadLocalRingLease<'pool> {
+impl Deref for ThreadLocalRingLease<'_> {
     type Target = ();
 
     fn deref(&self) -> &Self::Target {
@@ -188,7 +188,7 @@ impl<'pool> Deref for ThreadLocalRingLease<'pool> {
     }
 }
 
-impl<'pool> DerefMut for ThreadLocalRingLease<'pool> {
+impl DerefMut for ThreadLocalRingLease<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         unreachable!("ThreadLocalRingLease cannot be constructed on this platform")
     }

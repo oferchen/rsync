@@ -364,19 +364,6 @@ fn test_writer_buffering() {
     let dir = test_support::create_tempdir();
     let path = dir.path().join("buffering_test.txt");
 
-    let _config = IoUringConfig {
-        sq_entries: 32,
-        buffer_size: 128,
-        direct_io: false,
-        register_files: true,
-        sqpoll: false,
-        sqpoll_idle_ms: 1000,
-        mmap_basis_active: false,
-        register_buffers: false,
-        registered_buffer_count: 0,
-        zero_copy_policy: crate::ZeroCopyPolicy::Auto,
-    };
-
     let factory = IoUringWriterFactory::default().force_fallback(true);
     let mut writer = factory.create(&path).unwrap();
 
@@ -865,7 +852,7 @@ fn make_socket_pair() -> (RawFd, RawFd) {
     // the call writes both fds and returns 0 on success.
     let ret = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) };
     assert_eq!(ret, 0, "socketpair failed");
-    (fds[0], fds[1])
+    fds.into()
 }
 
 /// Closes a raw file descriptor.
@@ -1209,14 +1196,14 @@ fn test_socket_send_no_deadlock_under_backpressure_1872() {
                 fd,
                 libc::SOL_SOCKET,
                 libc::SO_SNDBUF,
-                (&small as *const libc::c_int).cast(),
+                (&raw const small).cast(),
                 std::mem::size_of::<libc::c_int>() as libc::socklen_t,
             );
             libc::setsockopt(
                 fd,
                 libc::SOL_SOCKET,
                 libc::SO_RCVBUF,
-                (&small as *const libc::c_int).cast(),
+                (&raw const small).cast(),
                 std::mem::size_of::<libc::c_int>() as libc::socklen_t,
             );
         }
@@ -1277,7 +1264,7 @@ fn test_socket_send_no_deadlock_under_backpressure_1872() {
         .collect();
     debug_assert!(payload.iter().all(|&b| b != PREFILL_MARKER));
     let payload_len = payload.len();
-    let payload_for_writer = payload.clone();
+    let payload_for_writer = payload;
 
     let (done_tx, done_rx) = mpsc::channel::<std::io::Result<usize>>();
 

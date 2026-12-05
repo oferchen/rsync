@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfig, FilesFromSource, ModifyWindow};
 
 impl ClientConfig {
     /// Returns the minimum file size filter, if configured.

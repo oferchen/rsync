@@ -93,7 +93,7 @@ fn bench_splice_pipe(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("read_write_baseline", label),
             &(),
-            |b, _| {
+            |b, ()| {
                 b.iter_with_setup(make_drained_pipe, |(writer_fd, drain)| {
                     run_read_write(&payload, writer_fd);
                     drain.join().expect("drain thread");
@@ -107,7 +107,7 @@ fn bench_splice_pipe(c: &mut Criterion) {
         for &(label, size) in SIZES {
             let payload = create_payload(size);
             group.throughput(Throughput::Bytes(size as u64));
-            group.bench_with_input(BenchmarkId::new("splice_transfer", label), &(), |b, _| {
+            group.bench_with_input(BenchmarkId::new("splice_transfer", label), &(), |b, ()| {
                 b.iter_with_setup(
                     || {
                         let src = File::open(payload.path()).expect("open payload");
@@ -126,13 +126,17 @@ fn bench_splice_pipe(c: &mut Criterion) {
         for &(label, size) in SIZES {
             let buf: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
             group.throughput(Throughput::Bytes(size as u64));
-            group.bench_with_input(BenchmarkId::new("vmsplice_transfer", label), &(), |b, _| {
-                b.iter_with_setup(test_support::create_named_tempfile, |dest| {
-                    let n = fast_io::splice::try_vmsplice_to_file(&buf, dest.as_file())
-                        .expect("vmsplice_to_file");
-                    black_box(n);
-                });
-            });
+            group.bench_with_input(
+                BenchmarkId::new("vmsplice_transfer", label),
+                &(),
+                |b, ()| {
+                    b.iter_with_setup(test_support::create_named_tempfile, |dest| {
+                        let n = fast_io::splice::try_vmsplice_to_file(&buf, dest.as_file())
+                            .expect("vmsplice_to_file");
+                        black_box(n);
+                    });
+                },
+            );
         }
     } else {
         eprintln!("splice(2) not available on this kernel - skipping splice/vmsplice benches");

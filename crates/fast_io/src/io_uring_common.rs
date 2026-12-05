@@ -379,16 +379,16 @@ impl From<BufferRingError> for io::Error {
         match &e {
             BufferRingError::KernelTooOld { .. }
             | BufferRingError::KernelVersionUnknown
-            | BufferRingError::Unsupported => io::Error::new(io::ErrorKind::Unsupported, e),
+            | BufferRingError::Unsupported => Self::new(io::ErrorKind::Unsupported, e),
             BufferRingError::InvalidRingSize(_)
             | BufferRingError::InvalidBufferSize
             | BufferRingError::BufferIdOutOfRange { .. } => {
-                io::Error::new(io::ErrorKind::InvalidInput, e)
+                Self::new(io::ErrorKind::InvalidInput, e)
             }
-            BufferRingError::BgidExhausted => io::Error::new(io::ErrorKind::OutOfMemory, e),
+            BufferRingError::BgidExhausted => Self::new(io::ErrorKind::OutOfMemory, e),
             BufferRingError::MmapFailed(_)
             | BufferRingError::RegisterFailed(_)
-            | BufferRingError::AllocationFailed(_) => io::Error::other(e),
+            | BufferRingError::AllocationFailed(_) => Self::other(e),
         }
     }
 }
@@ -438,7 +438,7 @@ impl From<BgidAllocError> for io::Error {
     /// namespace has been used up". `Other` would be lossy and `InvalidInput`
     /// would mislead callers into blaming their arguments.
     fn from(e: BgidAllocError) -> Self {
-        io::Error::new(io::ErrorKind::OutOfMemory, e)
+        Self::new(io::ErrorKind::OutOfMemory, e)
     }
 }
 
@@ -446,7 +446,7 @@ impl From<BgidAllocError> for BufferRingError {
     /// Allows allocator failures to flow through call sites that return
     /// [`BufferRingError`] via the `?` operator.
     fn from(_: BgidAllocError) -> Self {
-        BufferRingError::BgidExhausted
+        Self::BgidExhausted
     }
 }
 

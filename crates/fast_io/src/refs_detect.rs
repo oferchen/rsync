@@ -83,7 +83,9 @@ mod platform {
         let volume_root = get_volume_root(path)?;
 
         {
-            let guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = CACHE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(map) = guard.as_ref()
                 && let Some(&cached) = map.get(&volume_root)
             {
@@ -94,7 +96,9 @@ mod platform {
         let is_refs = query_filesystem_name(&volume_root)?;
 
         {
-            let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = CACHE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let map = guard.get_or_insert_with(HashMap::new);
             map.insert(volume_root, is_refs);
         }
@@ -103,7 +107,9 @@ mod platform {
     }
 
     pub(super) fn clear_cache() {
-        let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = None;
     }
 

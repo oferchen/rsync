@@ -101,7 +101,7 @@ pub fn renameat(
                 // overwrite-or-not check becomes a TOCTOU on those
                 // kernels. The same trade-off is documented for the
                 // upstream renameat2 backstop in `util1.c`.
-                Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::EOPNOTSUPP) => {}
+                Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP) => {}
                 _ => return Err(err),
             }
         }
@@ -370,7 +370,9 @@ pub fn confined_rename(
 }
 
 /// Move `old_path` to `new_path` by copying its bytes and then unlinking the
-/// source: the cross-filesystem arm of a rename that failed with `EXDEV`, as
+/// source.
+///
+/// This is the cross-filesystem arm of a rename that failed with `EXDEV`, as
 /// when `--temp-dir`, `--partial-dir` or `--backup-dir` sits on another
 /// filesystem.
 ///

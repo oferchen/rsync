@@ -280,7 +280,7 @@ mod tests {
     fn edge_case_very_long_timeout() {
         let config = TimeoutConfig::new().with_io_timeout(86400); // 24 hours
         let tracker = TimeoutTracker::new(config);
-        assert_eq!(config.io_timeout(), Some(Duration::from_secs(86400)));
+        assert_eq!(config.io_timeout(), Some(Duration::from_hours(24)));
         assert!(tracker.check_io_timeout().is_ok());
     }
 

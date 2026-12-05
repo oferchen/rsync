@@ -58,21 +58,21 @@ fn version_info_report_renders_default_report() {
     assert!(!actual.contains("Build info:"));
     let checksum_algorithms = default_checksum_algorithms()
         .iter()
-        .map(|algo| algo.as_ref())
+        .map(AsRef::as_ref)
         .collect::<Vec<_>>()
         .join(" ");
     assert!(actual.contains(&format!("Checksum list:\n    {checksum_algorithms}\n")));
 
     let compress_algorithms = default_compress_algorithms()
         .iter()
-        .map(|algo| algo.as_ref())
+        .map(AsRef::as_ref)
         .collect::<Vec<_>>()
         .join(" ");
     assert!(actual.contains(&format!("Compress list:\n    {compress_algorithms}\n")));
 
     let daemon_auth_algorithms = default_daemon_auth_algorithms()
         .iter()
-        .map(|algo| algo.as_ref())
+        .map(AsRef::as_ref)
         .collect::<Vec<_>>()
         .join(" ");
     assert!(actual.contains(&format!(
@@ -85,7 +85,7 @@ fn version_info_report_renders_default_report() {
     } else {
         let build_features = build_features_list
             .iter()
-            .map(|feat| feat.as_ref())
+            .map(AsRef::as_ref)
             .collect::<Vec<_>>()
             .join(" ");
         assert!(actual.contains(&format!("Build features:\n    {build_features}\n")));

@@ -61,7 +61,7 @@ where
     }
 
     let keys: Vec<K> = items.iter().map(&key_fn).collect();
-    let mut perm = permutation::sort_by(&keys, |a, b| a.cmp(b));
+    let mut perm = permutation::sort_by(&keys, std::cmp::Ord::cmp);
     perm.apply_slice_in_place(items);
 }
 
@@ -89,7 +89,7 @@ where
     // Preserved by par_iter().map().collect() (rayon preserves index order).
     // Violation permutes items by wrong keys, producing incorrectly sorted file lists.
     let keys: Vec<K> = items.par_iter().map(&key_fn).collect();
-    let mut perm = permutation::sort_by(&keys, |a, b| a.cmp(b));
+    let mut perm = permutation::sort_by(&keys, std::cmp::Ord::cmp);
     perm.apply_slice_in_place(items);
 }
 

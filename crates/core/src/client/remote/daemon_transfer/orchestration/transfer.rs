@@ -62,7 +62,7 @@ pub(crate) fn run_pull_transfer(
     handshake.buffered = buffered;
     let bytes_read = Arc::new(AtomicU64::new(0));
     // upstream: io.c:259-266 check_timeout() names the --timeout in force.
-    let io_timeout = config.timeout().as_seconds().map(|s| s.get());
+    let io_timeout = config.timeout().as_seconds().map(std::num::NonZero::get);
 
     let fork_point = Arc::new(crate::server::ForkPoint::default());
     let mut server_config = build_server_config_for_receiver(config, local_paths, filter_rules)?;
@@ -71,8 +71,7 @@ pub(crate) fn run_pull_transfer(
     // local file or stdin, the client reads the file list locally and forwards
     // it to the daemon's generator over the protocol stream.
     // Unconverted names when --iconv changed the forwarded list.
-    let mut local_files_from = None;
-    if config
+    let local_files_from = if config
         .files_from()
         .resolve_for(false, config.from0())
         .stage_local_bytes
@@ -82,8 +81,10 @@ pub(crate) fn run_pull_transfer(
                 config,
             )?;
         server_config.connection.files_from_data = Some(data.wire);
-        local_files_from = data.local;
-    }
+        data.local
+    } else {
+        None
+    };
 
     // upstream: main.c:1585 / io.c:512,549 / flist.c:1372 - the requested daemon
     // source (module/path), or each local --files-from entry, is recorded as an
@@ -204,7 +205,7 @@ pub(crate) fn run_push_transfer(
     handshake.buffered = buffered;
     let bytes_read = Arc::new(AtomicU64::new(0));
     // upstream: io.c:259-266 check_timeout() names the --timeout in force.
-    let io_timeout = config.timeout().as_seconds().map(|s| s.get());
+    let io_timeout = config.timeout().as_seconds().map(std::num::NonZero::get);
 
     let server_config = build_server_config_for_generator(config, local_paths, filter_rules)?;
     let dry_run = config.dry_run();
@@ -369,7 +370,7 @@ fn build_daemon_handshake(config: &ClientConfig, protocol: ProtocolVersion) -> H
         buffered: Vec::new(),
         compat_exchanged: false,
         client_args: None,
-        io_timeout: config.timeout().as_seconds().map(|s| s.get()),
+        io_timeout: config.timeout().as_seconds().map(std::num::NonZero::get),
         negotiated_algorithms: None,
         compat_flags: None,
         checksum_seed: 0,

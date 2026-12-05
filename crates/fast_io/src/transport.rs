@@ -393,7 +393,7 @@ mod windows {
             // SAFETY: `fd` is one valid, initialised WSAPOLLFD on the stack and
             // the count passed is 1, so WSAPoll reads and writes only it. The
             // socket it names is owned by `self.stream`, which outlives the call.
-            let rc = unsafe { WSAPoll(&mut fd, 1, timeout_ms) };
+            let rc = unsafe { WSAPoll(&raw mut fd, 1, timeout_ms) };
             if rc == SOCKET_ERROR {
                 return Err(io::Error::last_os_error());
             }
@@ -586,8 +586,9 @@ mod tests {
         let err = super::retry_interrupted(|| interrupted_twice(&mut calls)).unwrap_err();
         assert_eq!(calls, 1, "the interrupted call must not be reissued");
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::signal::SignalShutdown>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + Send + Sync>::is::<crate::signal::SignalShutdown>
+            ),
             "{err}"
         );
         crate::signal::reset_shutdown_for_testing();
@@ -636,8 +637,9 @@ mod tests {
             .recv_timeout(Duration::from_secs(60))
             .expect("the blocked write never returned");
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::signal::SignalShutdown>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + Send + Sync>::is::<crate::signal::SignalShutdown>
+            ),
             "{err}"
         );
         writer.join().unwrap();
@@ -685,8 +687,9 @@ mod tests {
             .expect("the blocked wait never returned");
         let err = result.unwrap_err();
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::signal::SignalShutdown>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + Send + Sync>::is::<crate::signal::SignalShutdown>
+            ),
             "{err}"
         );
         waiter.join().unwrap();

@@ -50,7 +50,8 @@ mod tests;
 /// valid, or a generic "unknown error" message otherwise.
 #[must_use]
 pub fn exit_code_description(code: i32) -> String {
-    ExitCode::from_i32(code)
-        .map(|c| c.description().to_string())
-        .unwrap_or_else(|| format!("unknown error code: {code}"))
+    ExitCode::from_i32(code).map_or_else(
+        || format!("unknown error code: {code}"),
+        |c| c.description().to_string(),
+    )
 }

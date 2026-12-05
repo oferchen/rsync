@@ -240,7 +240,7 @@ fn build_basis(path: &Path, size: u64) {
     let mut remaining = size;
     while remaining > 0 {
         let take = remaining.min(CHUNK_BYTES as u64) as usize;
-        for b in buf[..take].iter_mut() {
+        for b in &mut buf[..take] {
             *b = (rng.next_u64() & 0xff) as u8;
         }
         f.write_all(&buf[..take]).expect("basis write");
@@ -351,8 +351,8 @@ fn run_mmap_sequential(file: &File, size: u64) -> u64 {
     while off < end {
         let take = CHUNK_BYTES.min(end - off);
         let slice = &mmap[off..off + take];
-        acc = acc.wrapping_add(slice[0] as u64);
-        acc = acc.wrapping_add(slice[take - 1] as u64);
+        acc = acc.wrapping_add(u64::from(slice[0]));
+        acc = acc.wrapping_add(u64::from(slice[take - 1]));
         off += take;
     }
     acc
@@ -424,8 +424,8 @@ fn run_read_fixed_sequential(ring: &mut IoUring, file: &File, bufs: &RegBufs, si
             // of the chunk the kernel just wrote.
             unsafe {
                 let p = bufs.ptrs[slot].as_ptr();
-                acc = acc.wrapping_add(*p as u64);
-                acc = acc.wrapping_add(*p.add(len - 1) as u64);
+                acc = acc.wrapping_add(u64::from(*p));
+                acc = acc.wrapping_add(u64::from(*p.add(len - 1)));
             }
             got += 1;
         }
@@ -449,7 +449,7 @@ fn bench_mmap(c: &mut Criterion) {
     let mut group = c.benchmark_group("mmap_vs_read_fixed_basis/mmap/sequential");
     group.sample_size(10);
 
-    for &(size, label) in selected_sizes().iter() {
+    for &(size, label) in &selected_sizes() {
         group.throughput(Throughput::Bytes(size));
         group.bench_with_input(BenchmarkId::from_parameter(label), &size, |b, &size| {
             let dir = test_support::create_tempdir();
@@ -500,7 +500,7 @@ fn bench_read_fixed_sqpoll(c: &mut Criterion) {
     let mut group = c.benchmark_group("mmap_vs_read_fixed_basis/read_fixed_sqpoll/sequential");
     group.sample_size(10);
 
-    for &(size, label) in selected_sizes().iter() {
+    for &(size, label) in &selected_sizes() {
         group.throughput(Throughput::Bytes(size));
         group.bench_with_input(BenchmarkId::from_parameter(label), &size, |b, &size| {
             let dir = test_support::create_tempdir();

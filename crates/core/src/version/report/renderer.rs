@@ -192,19 +192,19 @@ impl VersionInfoReport {
     pub fn write_human_readable<W: FmtWrite>(&self, writer: &mut W) -> fmt::Result {
         self.metadata.write_standard_banner(writer)?;
         self.write_info_sections(writer)?;
-        self.write_platform_io(writer)?;
-        self.write_io_uring_detail(writer)?;
-        self.write_named_list(writer, "Checksum list", &self.checksum_algorithms)?;
-        self.write_named_list(writer, "Compress list", &self.compress_algorithms)?;
-        self.write_named_list(writer, "Daemon auth list", &self.daemon_auth_algorithms)?;
-        self.write_named_list(writer, "Build features", &compiled_build_features())?;
+        Self::write_platform_io(writer)?;
+        Self::write_io_uring_detail(writer)?;
+        Self::write_named_list(writer, "Checksum list", &self.checksum_algorithms)?;
+        Self::write_named_list(writer, "Compress list", &self.compress_algorithms)?;
+        Self::write_named_list(writer, "Daemon auth list", &self.daemon_auth_algorithms)?;
+        Self::write_named_list(writer, "Build features", &compiled_build_features())?;
         writer.write_char('\n')?;
 
         self.write_gpl_footer(writer)
     }
 
     /// Writes the "Platform I/O" section listing runtime-detected fast I/O paths.
-    fn write_platform_io<W: FmtWrite>(&self, writer: &mut W) -> fmt::Result {
+    fn write_platform_io<W: FmtWrite>(writer: &mut W) -> fmt::Result {
         let caps = fast_io::platform_io_capabilities();
         if caps.is_empty() {
             return Ok(());
@@ -221,7 +221,7 @@ impl VersionInfoReport {
     }
 
     /// Writes the io_uring availability detail line.
-    fn write_io_uring_detail<W: FmtWrite>(&self, writer: &mut W) -> fmt::Result {
+    fn write_io_uring_detail<W: FmtWrite>(writer: &mut W) -> fmt::Result {
         let detail = fast_io::io_uring_status_detail();
         writeln!(writer, "io_uring: {detail}")
     }
@@ -284,9 +284,9 @@ impl VersionInfoReport {
         self.write_json_info_sections(writer)?;
 
         // Algorithm lists.
-        self.write_json_list(writer, "checksum_list", &self.checksum_algorithms)?;
-        self.write_json_list(writer, "compress_list", &self.compress_algorithms)?;
-        self.write_json_list(writer, "daemon_auth_list", &self.daemon_auth_algorithms)?;
+        Self::write_json_list(writer, "checksum_list", &self.checksum_algorithms)?;
+        Self::write_json_list(writer, "compress_list", &self.compress_algorithms)?;
+        Self::write_json_list(writer, "daemon_auth_list", &self.daemon_auth_algorithms)?;
 
         // Closing metadata.
         write!(writer, ",\n  \"license\": \"GPLv3\"")?;
@@ -337,7 +337,6 @@ impl VersionInfoReport {
     /// Writes a JSON array for an algorithm list.
     /// upstream: usage.c:241-272 `output_nno_list()` with f == FNONE
     fn write_json_list<W: FmtWrite>(
-        &self,
         writer: &mut W,
         name: &str,
         entries: &[Cow<'static, str>],
@@ -348,7 +347,7 @@ impl VersionInfoReport {
         // only in the human-readable list. Emitting them as array entries would
         // advertise a bogus `--checksum-choice` value.
         let mut emitted = 0usize;
-        for entry in entries.iter() {
+        for entry in entries {
             if entry.starts_with('(') {
                 continue;
             }
@@ -416,7 +415,6 @@ impl VersionInfoReport {
     }
 
     fn write_named_list<W: FmtWrite>(
-        &self,
         writer: &mut W,
         name: &str,
         entries: &[Cow<'static, str>],
@@ -914,7 +912,7 @@ mod tests {
         let entry = bits_entry::<u64>("test");
         match entry {
             InfoItem::Entry(text) => assert!(text.contains("64-bit test")),
-            _ => panic!("Expected Entry variant"),
+            InfoItem::Section(_) => panic!("Expected Entry variant"),
         }
     }
 
@@ -923,7 +921,7 @@ mod tests {
         let entry = capability_entry("test-cap", true);
         match entry {
             InfoItem::Entry(text) => assert_eq!(text, "test-cap"),
-            _ => panic!("Expected Entry variant"),
+            InfoItem::Section(_) => panic!("Expected Entry variant"),
         }
     }
 
@@ -932,7 +930,7 @@ mod tests {
         let entry = capability_entry("test-cap", false);
         match entry {
             InfoItem::Entry(text) => assert_eq!(text, "no test-cap"),
-            _ => panic!("Expected Entry variant"),
+            InfoItem::Section(_) => panic!("Expected Entry variant"),
         }
     }
 

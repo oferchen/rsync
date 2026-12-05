@@ -242,11 +242,11 @@ fn create_junction(target: &Path, link: &Path) -> io::Result<()> {
         DeviceIoControl(
             handle,
             FSCTL_SET_REPARSE_POINT,
-            buf.as_ptr() as *const core::ffi::c_void,
+            buf.as_ptr().cast::<core::ffi::c_void>(),
             buf.len() as u32,
             std::ptr::null_mut(),
             0,
-            &mut bytes_returned,
+            &raw mut bytes_returned,
             std::ptr::null_mut(),
         )
     };

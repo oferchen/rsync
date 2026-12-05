@@ -252,7 +252,7 @@ mod imp {
         // invocation idiom (mirrors `looks_like_nfs` in
         // `engine/benches/per_op_thresholds.rs`).
         let mut buf: libc::statfs = unsafe { std::mem::zeroed() };
-        let rc = unsafe { libc::statfs(cpath.as_ptr(), &mut buf) };
+        let rc = unsafe { libc::statfs(cpath.as_ptr(), &raw mut buf) };
         if rc != 0 {
             return Err(io::Error::last_os_error());
         }

@@ -29,7 +29,9 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// user data.
 #[test]
 fn cleanup_removes_only_registered_paths() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let manager = CleanupManager::global();
     manager.reset_for_testing();
 
@@ -69,7 +71,9 @@ fn cleanup_removes_only_registered_paths() {
 /// temps behind is the orphan case this whole suite exists to prevent.
 #[test]
 fn cleanup_still_runs_after_an_abort_request() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let manager = CleanupManager::global();
     manager.reset_for_testing();
     core::signal::reset_for_testing();

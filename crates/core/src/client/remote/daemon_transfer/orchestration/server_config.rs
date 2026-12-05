@@ -178,7 +178,7 @@ pub(crate) fn build_server_config_for_generator(
     // daemon receiver ignores its forwarded copy (main.c:1096).
     server_config.connection.bwlimit = config
         .bandwidth_limit()
-        .map(|limit| limit.into_components());
+        .map(crate::client::config::BandwidthLimit::into_components);
 
     apply_common_daemon_config(config, &mut server_config, filter_rules);
     server_config.reference_directories = config.reference_directories().to_vec();

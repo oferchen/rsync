@@ -169,9 +169,10 @@ fn run_upstream(source: &str, dest: &Path, extra_args: &[&str]) -> Duration {
 
 /// Run oc-rsync and measure time.
 fn run_oc_rsync(source: &str, dest: &Path, extra_args: &[&str]) -> Duration {
-    if !Path::new(OC_RSYNC).exists() {
-        panic!("oc-rsync not found at {OC_RSYNC}. Run: cargo build --release");
-    }
+    assert!(
+        Path::new(OC_RSYNC).exists(),
+        "oc-rsync not found at {OC_RSYNC}. Run: cargo build --release"
+    );
     let start = Instant::now();
     let status = Command::new(OC_RSYNC)
         .args(extra_args)

@@ -307,8 +307,7 @@ mod tests {
     #[test]
     fn static_compiled_features_into_iter() {
         let static_features = compiled_features_static();
-        let collected: Vec<_> = static_features.into_iter().collect();
-        assert_eq!(collected.len(), static_features.len());
+        assert_eq!(static_features.into_iter().count(), static_features.len());
     }
 
     #[test]

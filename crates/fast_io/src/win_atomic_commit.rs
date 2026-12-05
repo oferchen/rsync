@@ -70,7 +70,8 @@ mod verbatim {
 
     /// True for an ASCII drive letter (`A`-`Z` / `a`-`z`) as a UTF-16 unit.
     fn is_drive_letter(c: u16) -> bool {
-        (b'A' as u16..=b'Z' as u16).contains(&c) || (b'a' as u16..=b'z' as u16).contains(&c)
+        (u16::from(b'A')..=u16::from(b'Z')).contains(&c)
+            || (u16::from(b'a')..=u16::from(b'z')).contains(&c)
     }
 
     /// Returns the extended-length (`\\?\`) verbatim form of a UTF-16 Windows
@@ -435,7 +436,7 @@ mod imp {
         #[allow(unsafe_code)]
         unsafe {
             let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-            let ok = GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info);
+            let ok = GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &raw mut info);
             if ok == 0 {
                 return Err(io::Error::last_os_error());
             }

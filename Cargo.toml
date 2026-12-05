@@ -508,8 +508,40 @@ cast_ptr_alignment = "allow"
 # every target: rsync_io quic/udp.rs `Wait::filter`/`writable` (the Unix arm
 # ignores state the Windows arm reads, and the reverse for Windows
 # `writable`) and ssh/wire.rs `into_parent_ends` (only the Unix arm reads
-# `self.sockets`)
+# `self.sockets`); core module_list/connect/rsh.rs
+# `ConnectDeadlineReader::wait_until` (the non-Unix stub ignores the deadline
+# the Unix arm polls against); fast_io inplace_open.rs `open_write` (only the
+# Unix arm reads `self` to pick the confined walk)
 unused_self = "allow"
+
+# ---- Style-only lints whose fixes change codegen on hot I/O paths ----
+# Each of these only enforces a spelling. Measured on fast_io (release asm,
+# per function, master vs fixed): the rewrite changes register allocation and
+# block layout in per-file and per-chunk I/O functions, and `if let ... else`
+# drops scrutinee temporaries earlier than the `match` it replaces.
+
+# Allow trivially_copy_pass_by_ref - fast_io confined_fallback.rs
+# `ConfinedFallback::resolve(&self)` is called on every confined open, unlink,
+# rename, mkdir and chmod; by-value changes all ten callers' codegen
+trivially_copy_pass_by_ref = "allow"
+
+# Allow if_not_else - fast_io io_uring/shared_ring.rs `sqe_fd_for`; swapping
+# the branches changes submit_read, submit_send and submit_poll_write
+if_not_else = "allow"
+
+# Allow single_match_else - fast_io io_uring/socket_writer.rs `flush_buffer`
+# (SEND_ZC fallback) and confined_open.rs `pin_dest_leaf_confined`; the
+# if-let rewrite reorders the blocks and drops the error temporary earlier
+single_match_else = "allow"
+
+# Allow manual_let_else - fast_io io_uring_ops.rs `try_rename_via_io_uring`;
+# the let-else rewrite changes the function's codegen
+manual_let_else = "allow"
+
+# Allow needless_continue - fast_io splice/syscalls.rs EINTR retry arms in
+# `vmsplice_buffer_via_pipe` and `splice_fd_to_file_via_pipe`; an explicit
+# `continue` in the retry loop states the intent and its removal changes codegen
+needless_continue = "allow"
 
 # Allow unused_async - rsync_io ssh/embedded/auth.rs `try_agent_auth` has a
 # non-Unix no-op stub that keeps the async signature of the Unix arm, which
@@ -555,8 +587,16 @@ needless_pass_by_ref_mut = "allow"
 # endpoint wakeup, then stores it back in the driver; drain(..) keeps its
 # capacity across batches and wakeups. The lint's into_iter() fix moves
 # `inbox` inside the loop and does not compile; restructuring around it
-# would allocate and regrow a Vec per batch
+# would allocate and regrow a Vec per batch. core client/summary/
+# listing_order.rs `listing_order` drains `requests` at each file-list
+# boundary and refills it for the next list, keeping its capacity
 iter_with_drain = "allow"
+
+# Allow or_fun_call - fast_io temp_file_strategy.rs
+# `DefaultTempFileStrategy::create` passes a const `Path::new(".")` to
+# unwrap_or; the closure form the lint asks for changes the per-file temp
+# create's codegen for no gain
+or_fun_call = "allow"
 
 # Allow literal_string_with_formatting_args - upstream message text and
 # generated shell scripts contain literal braces

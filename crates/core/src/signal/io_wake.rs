@@ -92,7 +92,9 @@ mod tests {
 
     #[test]
     fn waker_fires_while_registered_and_not_after_drop() {
-        let _serial = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let hits = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&hits);
         let guard = register_io_waker(Arc::new(move || {
@@ -114,7 +116,9 @@ mod tests {
 
     #[test]
     fn wake_is_repeatable_for_a_live_registration() {
-        let _serial = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let hits = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&hits);
         let _guard = register_io_waker(Arc::new(move || {

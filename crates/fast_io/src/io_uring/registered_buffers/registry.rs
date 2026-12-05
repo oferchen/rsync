@@ -75,7 +75,7 @@ pub struct RegisteredBufferSlot<'a> {
     index: u16,
 }
 
-impl<'a> RegisteredBufferSlot<'a> {
+impl RegisteredBufferSlot<'_> {
     /// Returns the buffer index for use in `ReadFixed`/`WriteFixed` SQEs.
     #[inline]
     #[must_use]

@@ -214,7 +214,7 @@ fn test_send_file_to_fd_large() {
 
     // 512KB exceeds the default 64KB pipe buffer, so we must drain it from
     // another thread to avoid blocking the sender.
-    let expected_content = content.clone();
+    let expected_content = content;
     let reader_thread = thread::spawn(move || {
         let mut received = Vec::new();
         let mut buf = [0u8; 8192];

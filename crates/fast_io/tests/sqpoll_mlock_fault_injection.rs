@@ -42,7 +42,7 @@ fn get_memlock_limit() -> (libc::rlim_t, libc::rlim_t) {
         rlim_cur: 0,
         rlim_max: 0,
     };
-    let rc = unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut rl) };
+    let rc = unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &raw mut rl) };
     assert_eq!(rc, 0, "getrlimit failed");
     (rl.rlim_cur, rl.rlim_max)
 }
@@ -63,7 +63,7 @@ fn set_memlock_soft(soft: libc::rlim_t) {
     };
     // SAFETY: `setrlimit` reads `rl` by const pointer and copies it; the
     // value lives for the call.
-    let rc = unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &rl) };
+    let rc = unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &raw const rl) };
     assert_eq!(
         rc,
         0,

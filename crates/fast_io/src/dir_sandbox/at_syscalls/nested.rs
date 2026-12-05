@@ -349,7 +349,7 @@ mod linux {
                 libc::SYS_openat2,
                 parent_fd.as_raw_fd(),
                 c_rel.as_ptr(),
-                &how as *const libc::open_how,
+                &raw const how,
                 std::mem::size_of::<libc::open_how>(),
             )
         };
@@ -364,7 +364,7 @@ mod linux {
 
         let err = io::Error::last_os_error();
         match err.raw_os_error() {
-            Some(libc::ENOSYS) | Some(libc::EINVAL) => Ok(None),
+            Some(libc::ENOSYS | libc::EINVAL) => Ok(None),
             _ => Err(err),
         }
     }

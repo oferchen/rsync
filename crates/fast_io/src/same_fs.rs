@@ -190,7 +190,7 @@ fn windows_file_info(
     #[allow(unsafe_code)]
     unsafe {
         let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-        if GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) == 0 {
+        if GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &raw mut info) == 0 {
             return Err(std::io::Error::last_os_error());
         }
         Ok(info)

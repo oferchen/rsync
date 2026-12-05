@@ -1,4 +1,4 @@
-use super::*;
+use super::{ChmodModifiers, ClientConfigBuilder, GroupMapping, OsString, UserMapping};
 
 impl ClientConfigBuilder {
     /// Requests that ownership be preserved when applying metadata.

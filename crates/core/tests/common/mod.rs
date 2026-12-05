@@ -402,21 +402,30 @@ struct Stop {
 #[allow(dead_code)]
 impl Stop {
     fn is_set(&self) -> bool {
-        *self.stopped.lock().unwrap_or_else(|e| e.into_inner())
+        *self
+            .stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn set(&self) {
-        *self.stopped.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        *self
+            .stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         self.released.notify_all();
     }
 
     fn wait(&self) {
-        let mut stopped = self.stopped.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stopped = self
+            .stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while !*stopped {
             stopped = self
                 .released
                 .wait(stopped)
-                .unwrap_or_else(|e| e.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 }
@@ -556,7 +565,7 @@ fn tree_has_data(root: &Path) -> bool {
             if tree_has_data(&path) {
                 return true;
             }
-        } else if entry.metadata().map(|m| m.len()).unwrap_or(0) > 0 {
+        } else if entry.metadata().map_or(0, |m| m.len()) > 0 {
             return true;
         }
     }

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ClientConfig, CompressRequest, CompressionAlgorithm, CompressionLevel, CompressionSetting,
+    SkipCompressList,
+};
 use crate::client::config::compress_request::level_value;
 use std::num::{NonZeroU8, NonZeroU32, NonZeroUsize};
 
@@ -307,7 +310,7 @@ impl ClientConfig {
         self.allow_inc_recurse(false)
             && self
                 .protocol_version()
-                .is_none_or(|protocol| protocol.supports_inc_recurse())
+                .is_none_or(protocol::ProtocolVersion::supports_inc_recurse)
     }
 }
 

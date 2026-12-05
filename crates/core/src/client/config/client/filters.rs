@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfig, FilterRuleSpec, OsString};
 
 impl ClientConfig {
     /// Returns the ordered list of filter rules supplied by the caller.

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    BandwidthLimit, ClientConfigBuilder, CompressRequest, CompressionAlgorithm, CompressionLevel,
+    CompressionSetting, SkipCompressList,
+};
 use std::num::{NonZeroU8, NonZeroU32, NonZeroUsize};
 
 impl ClientConfigBuilder {

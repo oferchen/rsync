@@ -482,7 +482,7 @@ fn current_in_flight() -> u16 {
         .lock()
         .expect("bgid free-list poisoned")
         .len() as u32;
-    issued.saturating_sub(free).min(u16::MAX as u32) as u16
+    issued.saturating_sub(free).min(u32::from(u16::MAX)) as u16
 }
 
 /// Returns the high-water mark for concurrently-allocated bgids since

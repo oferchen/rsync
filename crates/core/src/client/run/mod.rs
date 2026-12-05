@@ -478,12 +478,14 @@ fn run_client_internal(
     // single source we synthesize a placeholder destination. List-only output
     // is rendered from the source flist in DryRun mode and never touches the
     // destination, so the placeholder is inert.
-    let mut synthesized_operands: Option<Vec<std::ffi::OsString>> = None;
-    if config.list_only() && config.transfer_args().len() == 1 {
-        let mut operands = config.transfer_args().to_vec();
-        operands.push(std::ffi::OsString::from("."));
-        synthesized_operands = Some(operands);
-    }
+    let synthesized_operands: Option<Vec<std::ffi::OsString>> =
+        if config.list_only() && config.transfer_args().len() == 1 {
+            let mut operands = config.transfer_args().to_vec();
+            operands.push(std::ffi::OsString::from("."));
+            Some(operands)
+        } else {
+            None
+        };
     let plan_operands = synthesized_operands
         .as_deref()
         .unwrap_or_else(|| config.transfer_args());
@@ -834,15 +836,15 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
         let config = self.config;
         let mut options = LocalCopyOptions::default();
 
-        options = self.apply_recursion_and_delete(options, config);
-        options = self.apply_core_limits_and_bandwidth(options, config);
-        options = self.apply_compression(options, config);
-        options = self.apply_metadata_preservation(options, config);
-        options = self.apply_behavioral_flags(options, config);
-        options = self.apply_paths_and_backups(options, config);
-        options = self.apply_time_and_timeout(options, config);
-        options = self.apply_reference_directories(options, config);
-        options = self.apply_iconv(options, config);
+        options = Self::apply_recursion_and_delete(options, config);
+        options = Self::apply_core_limits_and_bandwidth(options, config);
+        options = Self::apply_compression(options, config);
+        options = Self::apply_metadata_preservation(options, config);
+        options = Self::apply_behavioral_flags(options, config);
+        options = Self::apply_paths_and_backups(options, config);
+        options = Self::apply_time_and_timeout(options, config);
+        options = Self::apply_reference_directories(options, config);
+        options = Self::apply_iconv(options, config);
         options = Self::apply_cow_policy(options, config);
         options = self
             .apply_filter_program(options)
@@ -923,12 +925,11 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     /// - `flist.c:963-979` `recv_file_entry()` receiver filename transcode.
     /// - `options.c::recv_iconv_settings`
     /// - `compat.c:716-718`
-    fn apply_iconv(&self, options: LocalCopyOptions, config: &ClientConfig) -> LocalCopyOptions {
+    fn apply_iconv(options: LocalCopyOptions, config: &ClientConfig) -> LocalCopyOptions {
         options.with_iconv(config.iconv().resolve_local_copy_converter())
     }
 
     const fn apply_recursion_and_delete(
-        &self,
         mut options: LocalCopyOptions,
         config: &ClientConfig,
     ) -> LocalCopyOptions {
@@ -957,7 +958,6 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     }
 
     fn apply_core_limits_and_bandwidth(
-        &self,
         options: LocalCopyOptions,
         config: &ClientConfig,
     ) -> LocalCopyOptions {
@@ -973,16 +973,15 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
             )
     }
 
-    fn apply_compression(
-        &self,
-        options: LocalCopyOptions,
-        config: &ClientConfig,
-    ) -> LocalCopyOptions {
+    fn apply_compression(options: LocalCopyOptions, config: &ClientConfig) -> LocalCopyOptions {
         // upstream: batch.c tees compressed wire bytes using zlib by default.
         // The batch header records do_compression but not which algorithm,
         // so upstream rsync cannot decode zstd/lz4 batch data; force zlib for
         // cross-tool interop.
-        let algorithm = if config.batch_config().is_some_and(|bc| bc.is_write_mode()) {
+        let algorithm = if config
+            .batch_config()
+            .is_some_and(engine::BatchConfig::is_write_mode)
+        {
             compress::algorithm::CompressionAlgorithm::Zlib
         } else {
             config.compression_algorithm()
@@ -999,7 +998,6 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     }
 
     fn apply_metadata_preservation(
-        &self,
         mut options: LocalCopyOptions,
         config: &ClientConfig,
     ) -> LocalCopyOptions {
@@ -1048,7 +1046,6 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     }
 
     fn apply_behavioral_flags(
-        &self,
         options: LocalCopyOptions,
         config: &ClientConfig,
     ) -> LocalCopyOptions {
@@ -1105,7 +1102,6 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     }
 
     fn apply_paths_and_backups(
-        &self,
         options: LocalCopyOptions,
         config: &ClientConfig,
     ) -> LocalCopyOptions {
@@ -1121,7 +1117,6 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     }
 
     fn apply_time_and_timeout(
-        &self,
         options: LocalCopyOptions,
         config: &ClientConfig,
     ) -> LocalCopyOptions {
@@ -1134,7 +1129,6 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     }
 
     fn apply_reference_directories(
-        &self,
         mut options: LocalCopyOptions,
         config: &ClientConfig,
     ) -> LocalCopyOptions {
@@ -1508,7 +1502,7 @@ mod run_client_tests {
         let summary = run_client(
             ClientConfig::builder()
                 .transfer_args([
-                    source.clone().into_os_string(),
+                    source.into_os_string(),
                     destination.clone().into_os_string(),
                 ])
                 .update(true)
@@ -1535,7 +1529,7 @@ mod run_client_tests {
         fs::write(source_root.join("skip.tmp"), b"skip").expect("write skip");
 
         let config = ClientConfig::builder()
-            .transfer_args([source_root.clone(), dest_root.clone()])
+            .transfer_args([source_root, dest_root.clone()])
             .extend_filter_rules([FilterRuleSpec::exclude("*.tmp".to_string())])
             .build();
 
@@ -1562,7 +1556,7 @@ mod run_client_tests {
 
         let destination_link = tmp.path().join("dest-link");
         let config = ClientConfig::builder()
-            .transfer_args([source_link.clone(), destination_link.clone()])
+            .transfer_args([source_link, destination_link.clone()])
             .links(true)
             .force_event_collection(true)
             .build();
@@ -1612,7 +1606,7 @@ mod run_client_tests {
         assert_eq!(src_mtime, mtime);
 
         let config = ClientConfig::builder()
-            .transfer_args([source.clone(), destination.clone()])
+            .transfer_args([source, destination.clone()])
             .permissions(true)
             .times(true)
             .build();
@@ -1650,7 +1644,7 @@ mod run_client_tests {
 
         let destination_dir = tmp.path().join("dest-dir");
         let config = ClientConfig::builder()
-            .transfer_args([source_dir.clone(), destination_dir.clone()])
+            .transfer_args([source_dir, destination_dir.clone()])
             .permissions(true)
             .times(true)
             .build();
@@ -1706,7 +1700,7 @@ mod run_client_tests {
         set_file_times(&dest_nested, dest_atime, dest_mtime).expect("set dest nested timestamps");
 
         let config = ClientConfig::builder()
-            .transfer_args([source_dir.clone(), dest_root.clone()])
+            .transfer_args([source_dir, dest_root.clone()])
             .permissions(true)
             .times(true)
             .build();
@@ -1806,7 +1800,7 @@ mod run_client_tests {
         fs::write(&file_path, b"contents").expect("write file");
 
         let dest_root = tmp.path().join("dest");
-        let mut source_arg = source_root.clone().into_os_string();
+        let mut source_arg = source_root.into_os_string();
         source_arg.push(std::path::MAIN_SEPARATOR.to_string());
 
         let config = ClientConfig::builder()
@@ -1844,7 +1838,7 @@ mod run_client_tests {
         set_file_times(&destination, filetime, filetime).expect("dest times");
 
         let operands = vec![
-            source.clone().into_os_string(),
+            source.into_os_string(),
             destination.clone().into_os_string(),
         ];
 

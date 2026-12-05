@@ -350,7 +350,7 @@ fn timespec_from_option(time: Option<SystemTime>) -> libc::timespec {
             libc::timespec {
                 #[allow(deprecated)]
                 tv_sec: duration.as_secs() as libc::time_t,
-                tv_nsec: duration.subsec_nanos() as libc::c_long,
+                tv_nsec: libc::c_long::from(duration.subsec_nanos()),
             }
         }
         None => libc::timespec {
@@ -399,7 +399,7 @@ mod tests {
         let temp_dir = test_support::create_tempdir();
         let path = create_test_file(&temp_dir, "test.txt", b"hello").unwrap();
 
-        let ops = vec![MetadataOp::Stat(path.clone())];
+        let ops = vec![MetadataOp::Stat(path)];
         let results = execute_metadata_ops_individual(&ops);
 
         assert_eq!(results.len(), 1);
@@ -416,7 +416,7 @@ mod tests {
         let temp_dir = test_support::create_tempdir();
         let path = create_test_file(&temp_dir, "test.txt", b"hello world").unwrap();
 
-        let ops = vec![MetadataOp::Lstat(path.clone())];
+        let ops = vec![MetadataOp::Lstat(path)];
         let results = execute_metadata_ops_individual(&ops);
 
         assert_eq!(results.len(), 1);
@@ -436,9 +436,9 @@ mod tests {
         let path3 = create_test_file(&temp_dir, "file3.txt", b"content333").unwrap();
 
         let ops = vec![
-            MetadataOp::Stat(path1.clone()),
-            MetadataOp::Stat(path2.clone()),
-            MetadataOp::Stat(path3.clone()),
+            MetadataOp::Stat(path1),
+            MetadataOp::Stat(path2),
+            MetadataOp::Stat(path3),
         ];
         let results = execute_metadata_ops_batched(&ops);
 
@@ -555,9 +555,9 @@ mod tests {
         let path3 = create_test_file(&temp_dir, "file3.txt", b"ccc").unwrap();
 
         let ops = vec![
-            MetadataOp::Lstat(path1.clone()),
-            MetadataOp::Stat(path2.clone()),
-            MetadataOp::Lstat(path3.clone()),
+            MetadataOp::Lstat(path1),
+            MetadataOp::Stat(path2),
+            MetadataOp::Lstat(path3),
         ];
         let results = execute_metadata_ops_batched(&ops);
 
@@ -589,12 +589,12 @@ mod tests {
         let ops = vec![
             MetadataOp::Stat(path1.clone()),
             MetadataOp::SetPermissions {
-                path: path2.clone(),
+                path: path2,
                 mode: 0o755,
             },
-            MetadataOp::Lstat(path3.clone()),
+            MetadataOp::Lstat(path3),
             MetadataOp::SetTimes {
-                path: path1.clone(),
+                path: path1,
                 atime: None,
                 mtime: Some(new_mtime),
             },
@@ -629,9 +629,9 @@ mod tests {
         let path3 = create_test_file(&temp_dir, "exists2.txt", b"world").unwrap();
 
         let ops = vec![
-            MetadataOp::Stat(path1.clone()),
-            MetadataOp::Stat(path2.clone()),
-            MetadataOp::Stat(path3.clone()),
+            MetadataOp::Stat(path1),
+            MetadataOp::Stat(path2),
+            MetadataOp::Stat(path3),
         ];
         let results = execute_metadata_ops_batched(&ops);
 
@@ -680,10 +680,10 @@ mod tests {
         let path4 = create_test_file(&temp_dir, "file4.txt", b"content4").unwrap();
 
         let ops = vec![
-            MetadataOp::Stat(path1.clone()),
-            MetadataOp::Lstat(path2.clone()),
-            MetadataOp::Stat(path3.clone()),
-            MetadataOp::Lstat(path4.clone()),
+            MetadataOp::Stat(path1),
+            MetadataOp::Lstat(path2),
+            MetadataOp::Stat(path3),
+            MetadataOp::Lstat(path4),
         ];
 
         let results_individual = execute_metadata_ops_individual(&ops);

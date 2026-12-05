@@ -93,7 +93,7 @@ fn buffer_id_from_cqe_flags_zero_id() {
 
 #[test]
 fn buffer_id_from_cqe_flags_max_id() {
-    let flags = (u16::MAX as u32) << IORING_CQE_BUFFER_SHIFT | IORING_CQE_F_BUFFER;
+    let flags = u32::from(u16::MAX) << IORING_CQE_BUFFER_SHIFT | IORING_CQE_F_BUFFER;
     assert_eq!(buffer_id_from_cqe_flags(flags), Some(u16::MAX));
 }
 

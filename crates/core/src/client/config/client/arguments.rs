@@ -1,4 +1,4 @@
-use super::*;
+use super::{ClientConfig, OsString, ReferenceDirectory};
 
 impl ClientConfig {
     /// Returns the raw transfer arguments provided by the caller.
@@ -100,10 +100,7 @@ impl ClientConfig {
 
         let (sources, destination) = self.transfer_args.split_at(self.transfer_args.len() - 1);
         let any_source_remote = sources.iter().any(|s| operand_is_remote(s));
-        let dest_remote = destination
-            .first()
-            .map(|d| operand_is_remote(d))
-            .unwrap_or(false);
+        let dest_remote = destination.first().is_some_and(|d| operand_is_remote(d));
 
         // Push (remote dest, no remote sources): local is the SSH/daemon
         //   sender -> upstream emits `<`, return true.

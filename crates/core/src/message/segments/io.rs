@@ -3,7 +3,7 @@ use std::io::{self, IoSlice, Write as IoWrite};
 use super::super::OVERREPORTED_BYTES_ERROR;
 use super::base::MessageSegments;
 
-impl<'a> MessageSegments<'a> {
+impl MessageSegments<'_> {
     /// Streams the message segments into the provided writer.
     ///
     /// The helper prefers vectored writes when the message spans multiple
@@ -91,9 +91,9 @@ impl<'a> MessageSegments<'a> {
     }
 }
 
-fn write_owned_view<'a, W: IoWrite>(
+fn write_owned_view<W: IoWrite>(
     writer: &mut W,
-    mut view: &mut [IoSlice<'a>],
+    mut view: &mut [IoSlice<'_>],
     mut remaining: usize,
 ) -> io::Result<()> {
     while !view.is_empty() && remaining != 0 {

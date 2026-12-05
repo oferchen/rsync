@@ -484,10 +484,7 @@ fn secure_chmod_at_refuses_symlinked_parent_leaf() {
     // the parent open was refused before any chmod issued.
     let raw = err.raw_os_error();
     assert!(
-        matches!(
-            raw,
-            Some(libc::ELOOP) | Some(libc::EXDEV) | Some(libc::ENOTDIR)
-        ),
+        matches!(raw, Some(libc::ELOOP | libc::EXDEV | libc::ENOTDIR)),
         "expected ELOOP/EXDEV/ENOTDIR, got {raw:?}"
     );
     let outside_mode = std::fs::metadata(&outside_target)
@@ -1978,10 +1975,7 @@ fn nested_symlinkat_via_sandbox_refuses_interior_symlink_escape() {
         let err = result.expect_err("interior symlink escape must be refused");
         let raw = err.raw_os_error();
         assert!(
-            matches!(
-                raw,
-                Some(libc::EXDEV) | Some(libc::ELOOP) | Some(libc::ENOTDIR)
-            ),
+            matches!(raw, Some(libc::EXDEV | libc::ELOOP | libc::ENOTDIR)),
             "expected EXDEV/ELOOP/ENOTDIR, got {raw:?}"
         );
         assert!(
@@ -2018,10 +2012,7 @@ fn nested_unlinkat_via_sandbox_refuses_interior_symlink_escape() {
         let err = result.expect_err("unlink through interior symlink escape must be refused");
         let raw = err.raw_os_error();
         assert!(
-            matches!(
-                raw,
-                Some(libc::EXDEV) | Some(libc::ELOOP) | Some(libc::ENOTDIR)
-            ),
+            matches!(raw, Some(libc::EXDEV | libc::ELOOP | libc::ENOTDIR)),
             "expected EXDEV/ELOOP/ENOTDIR, got {raw:?}"
         );
         assert!(
@@ -2146,10 +2137,7 @@ fn nested_fifo_via_sandbox_refuses_interior_symlink_escape() {
         let err = result.expect_err("interior symlink escape must be refused");
         let raw = err.raw_os_error();
         assert!(
-            matches!(
-                raw,
-                Some(libc::EXDEV) | Some(libc::ELOOP) | Some(libc::ENOTDIR)
-            ),
+            matches!(raw, Some(libc::EXDEV | libc::ELOOP | libc::ENOTDIR)),
             "expected EXDEV/ELOOP/ENOTDIR, got {raw:?}"
         );
         assert!(

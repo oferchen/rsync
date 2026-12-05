@@ -55,7 +55,7 @@ mod tests {
 
         let err = fs::remove_dir(dir.path()).expect_err("non-empty dir");
         assert!(
-            matches!(err.raw_os_error(), Some(ENOTEMPTY) | Some(EEXIST)),
+            matches!(err.raw_os_error(), Some(ENOTEMPTY | EEXIST)),
             "{err}"
         );
         assert_eq!(

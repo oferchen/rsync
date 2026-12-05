@@ -199,7 +199,7 @@ mod tests {
         // peer reading our pipe still sees EOF deterministically.
         let (mut read_end, write_end) = io::pipe().expect("pipe");
 
-        let _guard = StdoutRedirect::install(write_end.as_raw_fd()).expect("redirect stdout");
+        let guard = StdoutRedirect::install(write_end.as_raw_fd()).expect("redirect stdout");
 
         shutdown_stdio_write().expect("close on a pipe should succeed via /dev/null fallback");
 
@@ -208,7 +208,7 @@ mod tests {
         // handle; once the test runner's stdout is also restored on
         // guard drop, the read end will see EOF. Drop the guard now to
         // restore stdout and then verify the pipe reader sees EOF.
-        drop(_guard);
+        drop(guard);
         // After guard drop, the kernel reference count on the pipe
         // write side drops to zero - `write_end` is the only remaining
         // handle and we close it now.

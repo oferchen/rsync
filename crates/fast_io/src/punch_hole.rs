@@ -41,7 +41,7 @@ pub fn punch_hole(file: &mut File, pos: u64, len: u64) -> io::Result<()> {
 
     // fallocate's offset/length args are signed; fall back when either would
     // overflow i64.
-    if pos <= i64::MAX as u64 && len <= i64::MAX as u64 {
+    if i64::try_from(pos).is_ok() && i64::try_from(len).is_ok() {
         // upstream: syscall.c do_punch_hole() - PUNCH_HOLE | KEEP_SIZE first.
         let punch_flags = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
         match fallocate(&*file, punch_flags, pos, len) {

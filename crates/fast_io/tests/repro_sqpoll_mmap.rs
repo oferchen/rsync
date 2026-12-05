@@ -163,15 +163,15 @@ enum IterStatus {
 impl std::fmt::Display for IterStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            IterStatus::Ok { bytes, elapsed } => write!(f, "ok bytes={bytes} elapsed={elapsed:?}"),
-            IterStatus::Short { bytes } => write!(f, "short bytes={bytes}"),
-            IterStatus::EFault => write!(f, "efault"),
-            IterStatus::EAgain => write!(f, "eagain"),
-            IterStatus::NegativeErrno(e) => write!(f, "errno={e}"),
-            IterStatus::Timeout => write!(f, "timeout"),
-            IterStatus::SqpollUnavailable => write!(f, "sqpoll-unavailable"),
-            IterStatus::RegisterFailed(e) => write!(f, "register-failed: {e}"),
-            IterStatus::SubmitFailed(e) => write!(f, "submit-failed: {e}"),
+            Self::Ok { bytes, elapsed } => write!(f, "ok bytes={bytes} elapsed={elapsed:?}"),
+            Self::Short { bytes } => write!(f, "short bytes={bytes}"),
+            Self::EFault => write!(f, "efault"),
+            Self::EAgain => write!(f, "eagain"),
+            Self::NegativeErrno(e) => write!(f, "errno={e}"),
+            Self::Timeout => write!(f, "timeout"),
+            Self::SqpollUnavailable => write!(f, "sqpoll-unavailable"),
+            Self::RegisterFailed(e) => write!(f, "register-failed: {e}"),
+            Self::SubmitFailed(e) => write!(f, "submit-failed: {e}"),
         }
     }
 }

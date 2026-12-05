@@ -110,9 +110,7 @@ impl CorkedTcpWriter {
     /// the option leaves `corked` false so `flush`/`Drop` never issue a
     /// dangling uncork, and never fails the write path.
     fn cork(&mut self) {
-        if !self.corked
-            && let Ok(true) = fast_io::set_tcp_cork(&self.stream, true)
-        {
+        if !self.corked && matches!(fast_io::set_tcp_cork(&self.stream, true), Ok(true)) {
             self.corked = true;
         }
     }
@@ -708,10 +706,10 @@ impl DaemonStreamGuard {
     /// upstream: socket.c:1054-1084 `sock_exec()` forks the connect program and
     /// never signals it; the child ends when the socket closes.
     pub(crate) fn finish(mut self) -> Option<io::Result<std::process::ExitStatus>> {
-        match &mut self {
-            Self::Child(child) => child.take().map(|mut child| child.wait()),
-            _ => None,
-        }
+        let Self::Child(child) = &mut self else {
+            return None;
+        };
+        child.take().map(|mut child| child.wait())
     }
 }
 
@@ -724,7 +722,7 @@ impl Drop for DaemonStreamGuard {
             // child cannot be waited for; kill it rather than block. Mirrors
             // `SshChildHandle::drop`.
             Self::Child(Some(child)) => {
-                if let Ok(None) = child.try_wait() {
+                if matches!(child.try_wait(), Ok(None)) {
                     let _ = child.kill();
                 }
                 let _ = child.wait();

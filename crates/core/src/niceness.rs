@@ -225,10 +225,11 @@ impl PriorityOptions {
         let setting = self.local;
         self.local = PrioritySetting::default();
 
-        let mut cpu_applied = true;
-        if let Some(cpu) = setting.cpu {
-            cpu_applied = apply_cpu_priority(role, cpu);
-        }
+        let cpu_applied = if let Some(cpu) = setting.cpu {
+            apply_cpu_priority(role, cpu)
+        } else {
+            true
+        };
         if let Some(io) = setting.io {
             if role == ProcessRole::Daemon
                 && setting.cpu.is_some()

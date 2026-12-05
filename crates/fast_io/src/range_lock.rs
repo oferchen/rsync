@@ -105,7 +105,7 @@ pub fn try_lock_exclusive_range(file: &File, offset: u64, len: u64) -> io::Resul
             0,
             len as u32,
             (len >> 32) as u32,
-            &mut overlapped,
+            &raw mut overlapped,
         )
     };
     if locked != 0 {

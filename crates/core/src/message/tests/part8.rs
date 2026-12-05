@@ -590,7 +590,9 @@ fn source_location_uses_basename_and_parens_matching_upstream() {
         "basename must omit path separators, got: {basename:?}"
     );
     assert!(
-        basename.ends_with(".rs"),
+        std::path::Path::new(basename)
+            .extension()
+            .is_some_and(|ext| ext == "rs"),
         "basename must point at a Rust source file, got: {basename:?}"
     );
     assert!(

@@ -5,7 +5,7 @@ use super::super::errors::map_message_reserve_error;
 use super::base::MessageSegments;
 use super::error::CopyToSliceError;
 
-impl<'a> MessageSegments<'a> {
+impl MessageSegments<'_> {
     /// Attempts to extend the provided buffer with the rendered message bytes without mapping
     /// allocation failures.
     ///

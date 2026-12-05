@@ -491,7 +491,7 @@ pub(crate) fn perform_daemon_handshake<R: std::io::Read, W: Write>(
 
         if let Some(challenge) = trimmed.strip_prefix("@RSYNCD: AUTHREQD ") {
             let secret = password_override
-                .map(|s| s.to_vec())
+                .map(<[u8]>::to_vec)
                 .or_else(load_daemon_password)
                 .ok_or_else(|| {
                     daemon_error(

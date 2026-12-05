@@ -69,7 +69,7 @@ pub struct ClientConfig {
     pub(super) dirs_explicit: bool,
     /// The local sender's own config when `-M` gave this, the receiver's, a
     /// different option set.
-    pub(super) local_sender: Option<Box<ClientConfig>>,
+    pub(super) local_sender: Option<Box<Self>>,
     pub(super) min_file_size: Option<u64>,
     pub(super) max_file_size: Option<u64>,
     pub(super) block_size_override: Option<NonZeroU32>,
@@ -628,14 +628,14 @@ impl ClientConfig {
     /// upstream: pipe.c:144-149 local_child() re-runs parse_arguments() over
     /// the `-M` values in the forked receiver only.
     #[must_use]
-    pub fn with_local_sender(mut self, sender: ClientConfig) -> Self {
+    pub fn with_local_sender(mut self, sender: Self) -> Self {
         self.local_sender = Some(Box::new(sender));
         self
     }
 
     /// The local sender's own config, when it differs from this one.
     #[must_use]
-    pub fn local_sender(&self) -> Option<&ClientConfig> {
+    pub fn local_sender(&self) -> Option<&Self> {
         self.local_sender.as_deref()
     }
 

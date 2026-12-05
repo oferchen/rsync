@@ -315,7 +315,7 @@ impl BufferRing {
                 libc::SYS_io_uring_register,
                 ring_fd,
                 IORING_REGISTER_PBUF_RING,
-                &reg as *const IoUringBufReg,
+                &raw const reg,
                 1u32,
             )
         };
@@ -531,7 +531,7 @@ impl Drop for BufferRing {
                 libc::SYS_io_uring_register,
                 self.ring_fd,
                 IORING_UNREGISTER_PBUF_RING,
-                &reg as *const IoUringBufReg,
+                &raw const reg,
                 1u32,
             );
         }
