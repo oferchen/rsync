@@ -388,7 +388,7 @@ impl TempFileGuard {
     /// Create a new guard for the given temp file path.
     ///
     /// The Drop cleanup uses [`std::fs::remove_file`] against the stored
-    /// path. Use [`open_tmpfile_sandboxed`] to install a sandbox
+    /// path. Use `open_tmpfile_sandboxed` to install a sandbox
     /// anchor that routes the unlink through `unlinkat`.
     #[inline]
     pub const fn new(path: PathBuf) -> Self {

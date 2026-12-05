@@ -196,7 +196,7 @@ pub mod windows;
 /// flag (`generator.c:596-597`). Always `false` on Windows, matching upstream's
 /// `am_root = 0` on platforms without POSIX uid semantics.
 ///
-/// Delegates to [`identity::is_root`] rather than issuing a fresh `geteuid`, so
+/// Delegates to `identity::is_root` rather than issuing a fresh `geteuid`, so
 /// this answers the same question upstream's `am_root` does. Upstream computes
 /// it once from `our_uid = MY_UID()` (`main.c:1871-1873`), the libc `geteuid`,
 /// which gives two properties a raw syscall cannot:

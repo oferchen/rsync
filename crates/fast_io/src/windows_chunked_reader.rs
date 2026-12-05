@@ -14,7 +14,8 @@
 //!
 //! Chunk size is tunable via `OC_RSYNC_WIN_CHUNK_BYTES` for benchmarking; the
 //! default of 4 MiB matches the IOCP file-reader page-aligned slab. Explicit
-//! per-instance overrides go through [`WindowsChunkedReader::open_with_chunk_size`]
+//! per-instance overrides go through
+//! [`WindowsChunkedReader::open_with_chunk_size`](crate::windows_chunked_reader::WindowsChunkedReader::open_with_chunk_size)
 //! and take precedence over the environment variable.
 //!
 //! `as_slice()` is retained for delta-apply, the single call site that needs

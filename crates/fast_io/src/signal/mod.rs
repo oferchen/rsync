@@ -38,9 +38,9 @@ static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// Marks that a graceful shutdown has been requested.
 ///
-/// Async-signal-safe: an atomic store, then, once [`arm_wake`] has created
+/// Async-signal-safe: an atomic store, then, once `arm_wake` has created
 /// the wake pipe, at most one non-blocking `write(2)` to it, so a transport
-/// waiting on another thread returns (see [`wake_fd`]).
+/// waiting on another thread returns (see `wake_fd`).
 #[inline]
 pub fn mark_shutdown() {
     SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);

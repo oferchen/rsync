@@ -8,7 +8,7 @@
 //! non-chroot daemon behaviour upstream restored for issue #715.
 //!
 //! This is the sender-side analogue of the receiver's
-//! [`crate::secure_dir::secure_open_dir`] / [`crate::dir_sandbox::DirSandbox`]
+//! `crate::secure_dir::secure_open_dir` / `crate::dir_sandbox::DirSandbox`
 //! confinement. It exists to close the TOCTOU window where an attacker who
 //! controls the module tree swaps a directory component for a symlink
 //! between the file-list scan and the source open, redirecting the read to
@@ -41,7 +41,7 @@
 //!   in-tree symlinks are still followed - the same split upstream builds by
 //!   hand. Escapes fail with `EXDEV`.
 //! - Older Linux and every other Unix target: the shared per-component
-//!   resolver ([`crate::dir_sandbox::DirSandbox::open_dest_anchor_confined`])
+//!   resolver (`crate::dir_sandbox::DirSandbox::open_dest_anchor_confined`)
 //!   walks the parent directories, mirroring upstream's `ds_descend()`, then
 //!   the leaf is opened against the resolved parent dirfd.
 //! - Non-Unix: unsupported. The oc daemon (the only caller) is Unix-only,

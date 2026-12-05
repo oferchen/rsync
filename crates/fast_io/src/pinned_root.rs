@@ -13,7 +13,7 @@
 //!
 //! These helpers restore upstream's position without giving up absolute paths.
 //! Each one asks
-//! [`pinned_root_relative`](crate::confinement::pinned_root_relative) whether
+//! `pinned_root_relative` whether
 //! the path lies beneath the pinned root; if it does the lookup is issued
 //! `*at`-style against the pinned descriptor, and if it does not - no daemon,
 //! no pin, or a path outside the module - it is the ordinary `std::fs` call it
@@ -25,7 +25,7 @@
 //! Answering `lstat(<module root>)` from the pin means answering it about the
 //! directory the pin names, so the pin has to be the directory the module
 //! resolves to and nothing else. It is:
-//! [`pin_session_root_fd`](crate::confinement::pin_session_root_fd) opens the
+//! `pin_session_root_fd` opens the
 //! root through the ownership walk, which is what upstream's `change_dir()`
 //! does for a non-chrooted daemon (`util1.c:1351-1360`), so a symlink an
 //! attacker planted at a component of the configured `path =` is refused and
@@ -62,11 +62,11 @@
 //!
 //! [`std::fs::Metadata`] has no public constructor, so an `fstatat` answer
 //! cannot be spelled as one - the same wall that produced
-//! [`AtMetadata`].
+//! `AtMetadata`.
 //! [`EntryMetadata`] is the pattern every anchored
 //! lookup answers with, source scan included: one arm per syscall
 //! shape, one accessor surface over both, named and widened after
-//! [`std::os::unix::fs::MetadataExt`] so a caller reads the same field names
+//! `std::os::unix::fs::MetadataExt` so a caller reads the same field names
 //! off either.
 //!
 //! # Upstream Reference

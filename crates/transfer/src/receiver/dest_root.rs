@@ -290,7 +290,7 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 /// Accepting a symlinked dest is safe because per-entry writes are sandboxed
 /// downstream of this helper:
 ///
-/// - Every per-entry open routes through a [`DirSandbox`]
+/// - Every per-entry open routes through a `DirSandbox`
 ///   anchored at the resolved canonical path (see `transfer::setup`), and
 ///   each path-component open uses `openat2(RESOLVE_BENEATH |
 ///   RESOLVE_NO_SYMLINKS)` on Linux 5.6+ or `openat(O_NOFOLLOW |
@@ -308,8 +308,6 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
 /// destination argument in `get_local_name()` (`main.c:731-750`). oc mirrors
 /// that in `ReceiverContext::reject_daemon_excluded_destination`, which runs
 /// before this helper.
-///
-/// [`DirSandbox`]: fast_io::DirSandbox
 ///
 /// # Upstream Reference
 ///

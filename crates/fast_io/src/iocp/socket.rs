@@ -5,7 +5,7 @@
 //! `crates/fast_io/src/io_uring/socket_writer.rs`) for the Windows IOCP
 //! backend. Each socket operation is submitted as an overlapped Winsock
 //! request whose completion is dispatched by the shared
-//! [`CompletionPump`](super::pump::CompletionPump). Multiple sockets and the
+//! `CompletionPump`. Multiple sockets and the
 //! existing IOCP file readers/writers can therefore share a single drain
 //! thread.
 //!

@@ -77,7 +77,7 @@ const DEFAULT_BUFFER_CAPACITY: usize = 256 * 1024;
 
 /// Batched IOCP disk writer for the disk commit phase.
 ///
-/// Owns a single [`CompletionPort`] reused across every file it processes.
+/// Owns a single `CompletionPort` reused across every file it processes.
 /// When a new file is started via [`begin_file`](Self::begin_file), the
 /// previous file's data is flushed, its overlapped handle is closed, and the
 /// new file is associated with the port using a fresh per-file completion
@@ -87,7 +87,7 @@ const DEFAULT_BUFFER_CAPACITY: usize = 256 * 1024;
 ///
 /// When [`IocpConfig::unbuffered`] is set the writer allocates its
 /// accumulation buffer through [`PageAlignedBuffer`], and each `WriteFile`
-/// submission uses [`crate::iocp::overlapped::OverlappedOp::new_write_aligned`]
+/// submission uses `crate::iocp::overlapped::OverlappedOp::new_write_aligned`
 /// so the per-chunk pinned buffer is also page-aligned. The handle is
 /// reopened with `FILE_FLAG_NO_BUFFERING` (and optionally
 /// `FILE_FLAG_WRITE_THROUGH`) so the kernel can issue the I/O directly from

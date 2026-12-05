@@ -8,7 +8,7 @@
 //! directory that was entered.
 //!
 //! oc keeps absolute destination paths and never `chdir`s. Each helper here
-//! asks [`crate::confinement::pinned_destination_relative`] whether the path
+//! asks `crate::confinement::pinned_destination_relative` whether the path
 //! lies beneath the pinned destination; if it does the call is issued
 //! `*at`-style on the held descriptor, which is the inode upstream's cwd
 //! names, and if it does not - nothing pinned, or a path elsewhere such as an
@@ -391,7 +391,7 @@ fn at_call(
 /// A pinned path that has no such spelling - `/proc` not mounted (a chroot
 /// without it), or a Unix without `/proc/self/fd` - gives `call` `None`: the
 /// consumer then reaches the entry through a descriptor opened beneath the pin
-/// ([`open`], [`open_dir`]), or by the means its platform offers, rather than
+/// (`open`, `open_dir`), or by the means its platform offers, rather than
 /// resolving `path` from `/` as if nothing were pinned.
 pub fn with_anchored_path<T>(path: &Path, call: impl FnOnce(Option<&Path>) -> T) -> T {
     #[cfg(unix)]

@@ -25,11 +25,11 @@
 //!
 //! # API Layers
 //!
-//! - [`try_splice_to_file`] - Low-level: attempts `splice(2)` only, returns error
+//! - `try_splice_to_file` - Low-level: attempts `splice(2)` only, returns error
 //!   on unsupported platforms or syscall failure. Callers must handle fallback.
-//! - [`try_vmsplice_to_file`] - Low-level: moves a userspace buffer into a file
+//! - `try_vmsplice_to_file` - Low-level: moves a userspace buffer into a file
 //!   via `vmsplice(2)` + `splice(2)`. Returns error on unsupported platforms.
-//! - [`recv_fd_to_file`] - High-level: tries `splice(2)` for transfers >= 64KB,
+//! - `recv_fd_to_file` - High-level: tries `splice(2)` for transfers >= 64KB,
 //!   automatically falls back to buffered `read`/`write` on failure or for small
 //!   transfers. Analogous to [`crate::sendfile::send_file_to_fd`] for the receive
 //!   direction.

@@ -652,7 +652,7 @@ jobs:
     name: Windows GNU cross-check
     runs-on: ubuntu-latest
     needs: lint
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -671,7 +671,7 @@ jobs:
       run: sudo dpkg -i ~/mingw-w64-debs/*.deb
     - name: Install mingw-w64
       # Bounded on its own: a stalled mirror fails this step, with apt's
-      # output, instead of the job being cancelled at its 20 minutes with no
+      # output, instead of the job being cancelled at its timeout with no
       # cause on record (issue #9007). A cold download normally takes seconds.
       timeout-minutes: 8
       env:
@@ -707,6 +707,16 @@ jobs:
         shared-key: ci-windows-gnu-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
     - name: Check compilation
       run: cargo check --locked --workspace --target x86_64-pc-windows-gnu
+    # rustdoc resolves links per target, so links in Windows-only code are
+    # checked only here; the rustdoc-links job builds for Linux (issue #8802).
+    - name: Build rustdoc (all features, no deps)
+      env:
+        RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links
+      run: cargo doc --locked --workspace --all-features --no-deps --target x86_64-pc-windows-gnu
+    - name: Build rustdoc (default features, no deps)
+      env:
+        RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links
+      run: cargo doc --locked --workspace --no-deps --target x86_64-pc-windows-gnu
   macos-test:
     name: macOS (${{ matrix.toolchain }})
     runs-on: ${{ needs.changes.outputs.docs_only == 'true' && 'ubuntu-latest' || 'macos-latest' }}
