@@ -6,7 +6,9 @@
 //!
 //! Captures every network cell (or the named ones) with each build, from one
 //! shared backdated fixture, and compares the transcripts direction by
-//! direction. Prints one row per cell and exits 1 when any cell differs, so a
+//! direction in canonical form (`WireTranscript::canonical`: MSG_DATA frame
+//! boundaries follow peer timing, so they are ignored and nothing else is).
+//! Prints one row per cell and exits 1 when any cell differs, so a
 //! refactor that must not move a wire byte can be checked against the commit
 //! it started from. Cell names: `rsh-push`, `rsh-pull`, `daemon-push`,
 //! `daemon-pull`. The `capture-rsh` trampoline is taken from this binary's own
@@ -83,25 +85,13 @@ mod ab {
         })
     }
 
-    /// The first offset at which `a` and `b` differ, or `None` when equal.
-    fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
-        (a != b).then(|| {
-            a.iter()
-                .zip(b)
-                .position(|(x, y)| x != y)
-                .unwrap_or(a.len().min(b.len()))
-        })
-    }
-
-    fn verdict(baseline: &[u8], candidate: &[u8]) -> String {
-        match first_difference(baseline, candidate) {
-            None => format!("same ({} bytes)", baseline.len()),
-            Some(at) => format!(
-                "DIFFERS at {at} ({} vs {} bytes)",
-                baseline.len(),
-                candidate.len()
-            ),
-        }
+    fn verdict(same: bool, baseline: &[u8], candidate: &[u8]) -> String {
+        let label = if same { "same" } else { "DIFFERS" };
+        format!(
+            "{label} ({} vs {} raw bytes)",
+            baseline.len(),
+            candidate.len()
+        )
     }
 
     fn capture(
@@ -157,11 +147,26 @@ mod ab {
                     return 2;
                 }
             };
-            differs |= base != cand;
+            let (canon_base, canon_cand) = match (base.canonical(), cand.canonical()) {
+                (Ok(b), Ok(c)) => (b, c),
+                (Err(error), _) | (_, Err(error)) => {
+                    eprintln!("transcript-ab: {cell}: {error}");
+                    return 2;
+                }
+            };
+            differs |= canon_base != canon_cand;
             println!(
                 "| {cell} | {} | {} |",
-                verdict(&base.client_to_server, &cand.client_to_server),
-                verdict(&base.server_to_client, &cand.server_to_client)
+                verdict(
+                    canon_base.client_to_server == canon_cand.client_to_server,
+                    &base.client_to_server,
+                    &cand.client_to_server
+                ),
+                verdict(
+                    canon_base.server_to_client == canon_cand.server_to_client,
+                    &base.server_to_client,
+                    &cand.server_to_client
+                )
             );
         }
         i32::from(differs)

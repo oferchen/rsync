@@ -54,7 +54,10 @@ pub use skip::{
     locate_command_on_path, locate_workspace_binary, require_binary, require_command_on_path,
     require_unix,
 };
-pub use transcript::{TranscriptError, TranscriptRecorder, WireTranscript};
+pub use transcript::{
+    CanonicalStream, CanonicalTranscript, TranscriptError, TranscriptRecorder, WireTranscript,
+    assert_same_wire,
+};
 #[cfg(unix)]
 pub use umask::umask_masked;
 pub use upstream_compat::{
