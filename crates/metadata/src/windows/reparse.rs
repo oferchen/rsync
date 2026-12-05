@@ -34,11 +34,11 @@
 //! through.
 //!
 //! In addition to classification, the module exposes the per-kind payload
-//! parsers [`parse_symlink_reparse`], [`parse_junction_reparse`], and
-//! [`parse_mount_point_reparse`]. Each parser validates the buffer against
+//! parsers `parse_symlink_reparse`, `parse_junction_reparse`, and
+//! `parse_mount_point_reparse`. Each parser validates the buffer against
 //! the documented `SYMBOLIC_LINK_REPARSE_BUFFER` / `MOUNT_POINT_REPARSE_BUFFER`
 //! layout from `winnt.h` and returns the substitute and print names as
-//! [`OsString`] values plus, for symlinks, the `SYMLINK_FLAG_RELATIVE`
+//! [`OsString`](std::ffi::OsString) values plus, for symlinks, the `SYMLINK_FLAG_RELATIVE`
 //! bit. Cloud and `AF_UNIX` payloads are not parsed because they carry
 //! opaque per-provider blobs.
 
@@ -169,7 +169,7 @@ pub enum ReparseKind {
 /// # Behaviour
 ///
 /// On success the leading `REPARSE_DATA_BUFFER` header is inspected and
-/// the entry is classified via [`classify_from_buffer`]. Unknown tags
+/// the entry is classified via `classify_from_buffer`. Unknown tags
 /// surface as [`ReparseKind::Other`].
 pub fn classify_reparse_point(handle: &impl AsRawHandle) -> io::Result<ReparseKind> {
     let buffer = fast_io::reparse_point::read_data(handle)?;

@@ -7,8 +7,8 @@
 //! selected without the caller naming the concrete reader.
 //!
 //! [`NetReader`](crate::net_reader::NetReader) is the abstraction;
-//! [`for_socket`](crate::net_reader::for_socket) is the factory. The
-//! factory delegates to the already-tested [`crate::socket_reader_from_fd`],
+//! `for_socket` is the factory. The
+//! factory delegates to the already-tested `crate::socket_reader_from_fd`,
 //! whose default arm is a behaviour-preserving standard blocking read, so
 //! wiring this seam in is a no-op until an accelerated policy is selected.
 
@@ -23,7 +23,7 @@ use std::io::Read;
 /// one socket implementation.
 ///
 /// The blanket impl means every existing `Read + Send` type - the standard
-/// fallback reader and [`crate::IoUringSocketReader`] alike - satisfies the
+/// fallback reader and `crate::IoUringSocketReader` alike - satisfies the
 /// trait with no extra code.
 pub trait NetReader: Read + Send {}
 

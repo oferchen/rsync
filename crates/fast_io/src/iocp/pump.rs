@@ -148,7 +148,7 @@ struct PumpInner {
 
 /// IOCP completion-port pump.
 ///
-/// Owns a [`CompletionPort`] plus a worker thread driving
+/// Owns a `CompletionPort` plus a worker thread driving
 /// `GetQueuedCompletionStatusEx`. File handles are associated via
 /// [`associate_handle`](Self::associate_handle); per-operation completion
 /// handlers are registered via [`register`](Self::register) before the
@@ -227,7 +227,7 @@ impl CompletionPump {
     ///
     /// `key` is returned with each completion entry from the worker; it
     /// identifies the originating handle when the pump is shared across many
-    /// files. Reserved key [`SHUTDOWN_KEY`] (`usize::MAX`) must not be used.
+    /// files. Reserved key `SHUTDOWN_KEY` (`usize::MAX`) must not be used.
     pub fn associate_handle(&self, file_handle: HANDLE, key: usize) -> io::Result<()> {
         if key == SHUTDOWN_KEY {
             return Err(io::Error::new(

@@ -2,13 +2,13 @@
 //!
 //! [`std::fs::Metadata`] has no public constructor, so a lookup that resolves
 //! through `fstatat` cannot report its answer as one. That is the wall
-//! [`AtMetadata`] was built for; [`EntryMetadata`] is the either/or it forces -
+//! `AtMetadata` was built for; [`EntryMetadata`] is the either/or it forces -
 //! one variant per syscall, one accessor surface over both - shared by the
 //! sender's source scan and the receiver's destination stats, and
 //! [`EntryFileType`] is the same thing for the type bits.
 //!
 //! The accessors are named and widened after
-//! [`std::os::unix::fs::MetadataExt`] on purpose: the caller is code that used
+//! `std::os::unix::fs::MetadataExt` on purpose: the caller is code that used
 //! to hold a [`std::fs::Metadata`], and keeping the names identical is what
 //! makes the cutover a change of type rather than a change of meaning.
 
@@ -207,8 +207,8 @@ impl EntryMetadata {
 
     /// Modification time, matching [`std::fs::Metadata::modified`].
     ///
-    /// The wire encoder reads [`mtime`](Self::mtime) and
-    /// [`mtime_nsec`](Self::mtime_nsec), which is what upstream's `make_file()`
+    /// The wire encoder reads `mtime` and
+    /// `mtime_nsec`, which is what upstream's `make_file()`
     /// sends; this is the same field as a [`SystemTime`] for comparisons.
     ///
     /// # Errors
@@ -413,7 +413,7 @@ impl EntryMetadata {
 /// The type bits of a [`EntryMetadata`], from whichever lookup answered.
 ///
 /// Mirrors [`std::fs::FileType`] plus the
-/// [`std::os::unix::fs::FileTypeExt`] predicates, for the same reason
+/// `std::os::unix::fs::FileTypeExt` predicates, for the same reason
 /// [`EntryMetadata`] mirrors `MetadataExt`.
 #[derive(Clone, Copy, Debug)]
 pub enum EntryFileType {

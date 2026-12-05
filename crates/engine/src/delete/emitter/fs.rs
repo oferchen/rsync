@@ -64,7 +64,7 @@ use crate::util::poison::lock_or_recover;
 ///
 /// Every path-based method has a unix-only `*_at` sibling that takes a
 /// parent dirfd plus a single-component leaf. When the emitter is built
-/// with [`super::DeleteEmitter::with_sandbox`], it dispatches through
+/// with `super::DeleteEmitter::with_sandbox`, it dispatches through
 /// the `*_at` siblings; otherwise it falls back to the path-based
 /// methods. The dirfd-anchored shape pins the parent at receiver setup
 /// so a mid-syscall symlink swap on a mid-path component cannot redirect
@@ -73,29 +73,29 @@ pub trait DeleteFs: std::fmt::Debug {
     /// Unlinks a regular file by absolute path.
     ///
     /// Used in the no-sandbox fallback. The sandbox-anchored sibling
-    /// [`Self::unlink_file_at`] closes the symlink-swap TOCTOU class on
-    /// the parent walk; prefer it when a [`fast_io::DirSandbox`] is
+    /// `Self::unlink_file_at` closes the symlink-swap TOCTOU class on
+    /// the parent walk; prefer it when a `fast_io::DirSandbox` is
     /// available.
     fn unlink_file(&self, path: &Path) -> io::Result<()>;
 
     /// Removes an empty directory by absolute path.
     ///
-    /// See [`Self::rmdir_at`] for the sandbox-anchored sibling.
+    /// See `Self::rmdir_at` for the sandbox-anchored sibling.
     fn rmdir(&self, path: &Path) -> io::Result<()>;
 
     /// Unlinks a symbolic link by absolute path.
     ///
-    /// See [`Self::unlink_symlink_at`] for the sandbox-anchored sibling.
+    /// See `Self::unlink_symlink_at` for the sandbox-anchored sibling.
     fn unlink_symlink(&self, path: &Path) -> io::Result<()>;
 
     /// Unlinks a block or character device node by absolute path.
     ///
-    /// See [`Self::unlink_device_at`] for the sandbox-anchored sibling.
+    /// See `Self::unlink_device_at` for the sandbox-anchored sibling.
     fn unlink_device(&self, path: &Path) -> io::Result<()>;
 
     /// Unlinks a FIFO or socket by absolute path.
     ///
-    /// See [`Self::unlink_special_at`] for the sandbox-anchored sibling.
+    /// See `Self::unlink_special_at` for the sandbox-anchored sibling.
     fn unlink_special(&self, path: &Path) -> io::Result<()>;
 
     /// Recursively removes a directory and everything beneath it by
@@ -106,7 +106,7 @@ pub trait DeleteFs: std::fmt::Debug {
     /// [`super::super::DeletePlan`] has been published for the offending
     /// child (upstream `delete.c:86-183 delete_dir_contents`).
     ///
-    /// See [`Self::remove_dir_all_at`] for the sandbox-anchored sibling.
+    /// See `Self::remove_dir_all_at` for the sandbox-anchored sibling.
     fn remove_dir_all(&self, path: &Path) -> io::Result<()>;
 
     /// Unlinks a regular file via `unlinkat(parent_fd, name, 0)`.
@@ -169,8 +169,8 @@ pub trait DeleteFs: std::fmt::Debug {
 ///
 /// All file-like kinds route to [`std::fs::remove_file`] (Unix `unlink(2)`,
 /// Windows `DeleteFileW`) on the path fallback. The sandbox path routes
-/// every leaf-removal through [`fast_io::unlinkat`] for the non-recursive
-/// kinds and [`fast_io::recursive_unlinkat`] for the recursive fallback,
+/// every leaf-removal through `fast_io::unlinkat` for the non-recursive
+/// kinds and `fast_io::recursive_unlinkat` for the recursive fallback,
 /// mirroring upstream `delete_item` (`delete.c:222-239`): `do_rmdir` for
 /// `S_ISDIR`, `robust_unlink` for everything else,
 /// `delete_dir_contents` for the recursive peel.

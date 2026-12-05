@@ -6,12 +6,12 @@
 //! progress output. Optionally benchmarks a 10k-file workload across the same
 //! transports to feed performance work.
 //!
-//! Each check is a self-contained [`Check`] strategy that owns its fixture and
-//! comparison and reports one [`CheckOutcome`] per matrix cell; the runner just
+//! Each check is a self-contained `Check` strategy that owns its fixture and
+//! comparison and reports one `CheckOutcome` per matrix cell; the runner just
 //! aggregates. This keeps checks independent and individually testable.
 //!
 //! The upstream side of every comparison is the pinned rsync build the interop
-//! harness installs, verified by its `--version` banner; see [`oracle`] for the
+//! harness installs, verified by its `--version` banner; see `oracle` for the
 //! resolution rules and the `OC_RSYNC_VALIDATE_UPSTREAM` override.
 
 use std::collections::HashSet;
@@ -19,7 +19,7 @@ use std::path::Path;
 
 use crate::error::TaskResult;
 
-/// A group a [`Check`] belongs to, used to select subsets of the matrix from
+/// A group a `Check` belongs to, used to select subsets of the matrix from
 /// the CLI. A check may belong to several categories.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Category {

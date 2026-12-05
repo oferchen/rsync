@@ -8,7 +8,7 @@
 //! 2. on Linux, a retry without `O_CREAT` when that returned `EACCES` - the
 //!    `fs.protected_regular` sysctl refuses an `O_CREAT` open of an existing
 //!    file we do not own in a sticky, world-writable directory;
-//! 3. on a still-`EACCES`, [`crate::readonly_inplace::open_readonly_inplace`],
+//! 3. on a still-`EACCES`, `crate::readonly_inplace::open_readonly_inplace`,
 //!    which grants owner-write for the duration of the open and restores the
 //!    prior mode before returning.
 //!
@@ -51,7 +51,7 @@ pub enum InplaceResolution {
     /// authority - not location - is the trust signal.
     ///
     /// Unix only. `fast_io` has no ownership walk on other platforms
-    /// ([`crate::owner_walk`] is `#[cfg(unix)]`), so this degrades to
+    /// (`crate::owner_walk` is `#[cfg(unix)]`), so this degrades to
     /// [`Self::Direct`] there; what path confinement should mean on Windows is
     /// an open design question, not an oversight here.
     OperatorWalk,

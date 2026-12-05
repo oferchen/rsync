@@ -39,7 +39,7 @@ pub enum PrefetchOpen<'a> {
         nofollow: bool,
     },
     /// `openat2(root, relative, RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)`,
-    /// the kernel arm of [`crate::open_source_confined`].
+    /// the kernel arm of `crate::open_source_confined`.
     ///
     /// Paths are given in full; the module-relative part is the path with
     /// `root` stripped. A path outside `root`, or a kernel without `openat2`,

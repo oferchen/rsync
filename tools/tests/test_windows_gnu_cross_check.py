@@ -11,6 +11,11 @@ checked too.
 A cold download is also bounded on its own (issue #9007): a stalled mirror
 fails the install step instead of running out the job's timeout, which
 cancels the job with no cause on record.
+
+The job also builds rustdoc for the Windows target (issue #8802). rustdoc
+resolves intra-doc links per target, so a broken link in `#[cfg(windows)]`
+code is invisible to the Linux rustdoc-links job: 63 such links had
+accumulated before this build was added.
 """
 
 from __future__ import annotations
@@ -68,7 +73,51 @@ class MingwDownloadTests(unittest.TestCase):
                          "steps.mingw-cache.outputs.cache-hit == 'true'")
 
     def test_the_job_never_links(self) -> None:
-        self.assertRegex(_run("Check compilation"), r"^cargo check\b")
+        cargo = [line.strip() for step in _job()["steps"] if "run" in step
+                 for line in _commands(step["name"]).splitlines()
+                 if line.strip().startswith("cargo ")]
+        self.assertTrue(cargo, "the job runs no cargo command")
+        for command in cargo:
+            self.assertRegex(command, r"^cargo (check|doc)\b",
+                             "only check and doc builds avoid the mingw linker")
+
+
+WINDOWS_TARGET = "--target x86_64-pc-windows-gnu"
+DOC_STEPS = {
+    "Build rustdoc (all features, no deps)": "--all-features",
+    "Build rustdoc (default features, no deps)": None,
+}
+
+
+def _rustdoc_links_flags() -> str:
+    jobs = yaml.safe_load(CI_YML.read_text())["jobs"]
+    return jobs["rustdoc-links"]["env"]["RUSTDOCFLAGS"]
+
+
+class WindowsRustdocLinksTests(unittest.TestCase):
+    def test_rustdoc_builds_for_windows_with_both_feature_sets(self) -> None:
+        for name, features in DOC_STEPS.items():
+            command = _commands(name).strip()
+            self.assertRegex(command, r"^cargo doc\b", name)
+            self.assertIn(WINDOWS_TARGET, command,
+                          f"{name}: a host build never sees cfg(windows) links")
+            self.assertIn("--workspace", command, name)
+            if features:
+                self.assertIn(features, command, name)
+            else:
+                self.assertNotIn("--all-features", command, name)
+                self.assertNotIn("--no-default-features", command, name)
+
+    def test_broken_and_private_links_fail_the_step(self) -> None:
+        flags = _rustdoc_links_flags()
+        self.assertIn("-D rustdoc::broken_intra_doc_links", flags)
+        self.assertIn("-D rustdoc::private_intra_doc_links", flags)
+        for name in DOC_STEPS:
+            step = _step(name)
+            self.assertEqual(step.get("env", {}).get("RUSTDOCFLAGS"), flags,
+                             f"{name}: deny the same lints as the rustdoc-links job")
+            self.assertNotIn("continue-on-error", step, name)
+            self.assertNotIn("if", step, f"{name} must run on every change")
 
 
 if __name__ == "__main__":

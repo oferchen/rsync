@@ -14,8 +14,8 @@
 //! it must follow directory symlinks (issue #715 regression test
 //! `symlink-dirlink-basis.test`) while still refusing to follow a
 //! symlinked leaf component. Path-confinement (`RESOLVE_BENEATH`) is
-//! handled separately by [`crate::secure_dir::secure_open_dir`] and
-//! [`crate::DirSandbox`]; this helper deliberately does not enforce it,
+//! handled separately by `crate::secure_dir::secure_open_dir` and
+//! `crate::DirSandbox`; this helper deliberately does not enforce it,
 //! because the receiver already resolves the destination root before
 //! reaching the basis lookup.
 //!

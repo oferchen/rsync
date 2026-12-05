@@ -22,7 +22,7 @@
 //!
 //! # Minimum file size
 //!
-//! Files smaller than [`IOCP_MIN_FILE_SIZE`] (64 KB) use standard buffered
+//! Files smaller than `IOCP_MIN_FILE_SIZE` (64 KB) use standard buffered
 //! I/O since the completion port setup overhead exceeds the async benefit.
 
 mod completion_port;

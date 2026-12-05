@@ -5,7 +5,7 @@
 //! creates its temp file with `openat(dirfd, leaf, O_CREAT | O_EXCL |
 //! O_NOFOLLOW)` and commits it with `renameat(dirfd, leaf, dirfd, leaf)`, both
 //! resolved against a directory file descriptor pinned at receiver setup (see
-//! [`crate::dir_sandbox`]). That anchoring means an attacker who swaps a path
+//! `crate::dir_sandbox`). That anchoring means an attacker who swaps a path
 //! component for a symlink/junction/mount-point between the check and the use
 //! cannot redirect the write or the final rename outside the destination tree.
 //!
@@ -293,7 +293,7 @@ mod imp {
     /// one holds its pin, the other's replace can fail with
     /// `ERROR_SHARING_VIOLATION` (32) or `ERROR_ACCESS_DENIED` (5). That
     /// contention is transient - the pin drops the instant the other commit
-    /// returns - so [`is_transient_rename_contention`] gates a bounded retry
+    /// returns - so `is_transient_rename_contention` gates a bounded retry
     /// loop (`MAX_RETRY_ATTEMPTS` attempts, ~1 s cap) that re-opens and
     /// re-validates the parent on every attempt, preserving the anti-swap
     /// invariant across retries. oc-specific robustness: upstream rsync never
