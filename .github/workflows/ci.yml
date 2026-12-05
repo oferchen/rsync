@@ -758,8 +758,26 @@ jobs:
         # macOS while every required check stayed green, because no cell ran
         # the crate off Linux. Measured on master before adding it: 665 tests,
         # 662 passed, 3 failed - the whole cost of closing the hole.
-        rustup run "$OC_RUST_TOOLCHAIN" cargo nextest run --locked -p core -p engine -p cli -p metadata -p apple-fs -p fast_io --all-features 2>&1 | tee nextest-run.log
+        #
+        # test-support forks every test daemon (ForkedServer); its tests pin
+        # the Apple-only parker hazard of forking from a thread that already
+        # waited, which no other required macOS cell runs.
+        rustup run "$OC_RUST_TOOLCHAIN" cargo nextest run --locked -p core -p engine -p cli -p metadata -p apple-fs -p fast_io -p test-support --all-features 2>&1 | tee nextest-run.log
         bash tools/ci/nextest_flaky_summary.sh nextest-run.log
+    # A test process killed by a signal leaves no Rust panic text in the log;
+    # macOS writes the faulting frame to a crash report instead.
+    - name: Upload macOS crash reports
+      if: failure() && needs.changes.outputs.docs_only != 'true'
+      # Diagnostic files only: an upload outage must not mask the test failure.
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: macos-crash-reports-${{ matrix.toolchain }}
+        path: |
+          ~/Library/Logs/DiagnosticReports/*.ips
+          /Library/Logs/DiagnosticReports/*.ips
+        if-no-files-found: ignore
+        retention-days: 14
     - name: Build quic forwarding (rsync_io + cli + daemon, --features quic)
       if: needs.changes.outputs.docs_only != 'true'
       timeout-minutes: 15

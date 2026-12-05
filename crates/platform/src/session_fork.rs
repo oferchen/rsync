@@ -357,10 +357,81 @@ pub fn wait_for_child(child_pid: i32) -> io::Result<ChildEnd> {
     }
 }
 
+/// Number of threads in the calling process, for checking the single-threaded
+/// precondition of [`fork_session`].
+///
+/// `None` where the count cannot be read - on targets without a supported
+/// source, or if the source fails - so no caller mistakes "unknown" for one.
+#[must_use]
+pub fn thread_count() -> Option<usize> {
+    thread_count_impl()
+}
+
+#[cfg(target_os = "linux")]
+fn thread_count_impl() -> Option<usize> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Threads:"))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code)]
+fn thread_count_impl() -> Option<usize> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::zeroed();
+    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
+    // SAFETY: `info` is a writable buffer of exactly `size` bytes, the size
+    // PROC_PIDTASKINFO fills; the kernel writes at most that many. A count
+    // below `size` means nothing usable was written, and `info` is not read.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if written < size {
+        return None;
+    }
+    // SAFETY: the kernel filled the whole struct (checked above), and every
+    // field is a plain integer, so any bit pattern is valid.
+    let info = unsafe { info.assume_init() };
+    usize::try_from(info.pti_threadnum).ok()
+}
+
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+fn thread_count_impl() -> Option<usize> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// The count follows the process: one more thread while a spawned one is
+    /// alive. Compared to itself, so the test runner's own threads do not
+    /// matter.
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    #[test]
+    fn thread_count_sees_a_spawned_thread() {
+        let before = thread_count().expect("thread count");
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let (started, ready) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || {
+            started.send(()).expect("report start");
+            let _ = wait.recv();
+        });
+        ready.recv().expect("worker started");
+        assert_eq!(thread_count(), Some(before + 1));
+        drop(release);
+        worker.join().expect("worker");
+    }
 
     /// A child that exec'd inside the caller's group cannot be moved, and no
     /// group of its own exists, so the refusal is returned.

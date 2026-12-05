@@ -325,6 +325,12 @@ include!("daemon/sections/session_process.rs");
 /// (inetd/connect-program mode) or binds a TCP listener and enters the
 /// connection accept loop.
 ///
+/// On Unix the accept loop forks a child per connection, so call it from a
+/// single-threaded process: a child forked from a multithreaded one can
+/// inherit locks held by threads it does not have. Debug builds check this.
+/// upstream: socket.c:760 forks straight from `start_accept_loop()`, and the
+/// daemon process never starts a thread.
+///
 /// upstream: clientserver.c:1810-1824 - `daemon_main()` checks
 /// `is_inetd_socket(STDIN_FILENO)` before binding TCP. When stdin is a
 /// connected stream socket with an `AF_INET`/`AF_INET6` peer (inetd, xinetd,

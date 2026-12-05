@@ -107,13 +107,14 @@
 //!
 //! Launching the daemon binds a TCP listener (defaulting to `0.0.0.0:873`),
 //! accepts a legacy connection, and responds with an explanatory error.
+//! `run_daemon` forks a child per connection, so it must run on the process's
+//! only thread. The client therefore connects and queues its lines before the
+//! daemon starts, and reads the replies once `--once` has served it.
 //!
 //! ```
 //! use daemon::{run_daemon, DaemonConfig};
 //! use std::io::{BufRead, BufReader, Write};
 //! use std::net::{TcpListener, TcpStream};
-//! use std::thread;
-//! use std::time::Duration;
 //!
 //! # fn demo() -> Result<(), Box<dyn std::error::Error>> {
 //! # unsafe {
@@ -123,35 +124,23 @@
 //!
 //! let listener = TcpListener::bind("127.0.0.1:0")?;
 //! let port = listener.local_addr()?.port();
-//! drop(listener);
+//!
+//! let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+//! stream.write_all(b"@RSYNCD: 33.0 sha512 sha256 sha1 md5 md4\n")?;
+//! // Send a non-existent module name
+//! stream.write_all(b"module\n")?;
 //!
 //! let config = DaemonConfig::builder()
 //!     .disable_default_paths()
 //!     .arguments(["--port", &port.to_string(), "--once", "--no-detach"])
+//!     .pre_bound_listener(listener)
 //!     .build();
+//! run_daemon(config).expect("daemon run succeeds");
 //!
-//! let handle = thread::spawn(move || run_daemon(config));
-//!
-//! let mut stream = loop {
-//!     match TcpStream::connect(("127.0.0.1", port)) {
-//!         Ok(stream) => break stream,
-//!         Err(error) => {
-//!             if error.kind() != std::io::ErrorKind::ConnectionRefused {
-//!                 return Err(Box::new(error));
-//!             }
-//!         }
-//!     }
-//!     thread::sleep(Duration::from_millis(20));
-//! };
-//! let mut reader = BufReader::new(stream.try_clone()?);
+//! let mut reader = BufReader::new(stream);
 //! let mut line = String::new();
 //! reader.read_line(&mut line)?;
 //! assert_eq!(line, "@RSYNCD: 33.0 sha512 sha256 sha1 md5 md4\n");
-//! stream.write_all(b"@RSYNCD: 33.0 sha512 sha256 sha1 md5 md4\n")?;
-//! stream.flush()?;
-//! // Send a non-existent module name
-//! stream.write_all(b"module\n")?;
-//! stream.flush()?;
 //! // For unknown modules, daemon sends @ERROR directly (no OK for unknown modules)
 //! line.clear();
 //! reader.read_line(&mut line)?;
@@ -160,8 +149,6 @@
 //! // @ERROR as fatal (clientserver.c:424-430), so the socket just closes.
 //! line.clear();
 //! assert_eq!(reader.read_line(&mut line)?, 0);
-//!
-//! handle.join().expect("thread").expect("daemon run succeeds");
 //! # Ok(())
 //! # }
 //! # demo().unwrap();

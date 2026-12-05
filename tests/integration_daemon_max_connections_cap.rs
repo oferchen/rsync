@@ -26,7 +26,15 @@ use std::sync::{Barrier, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use daemon::{DaemonConfig, run_daemon};
+use daemon::{DaemonConfig, DaemonError, run_daemon};
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the shared daemon harness serves several test binaries"
+)]
+#[path = "../crates/daemon/src/tests/daemon_process.rs"]
+mod daemon_process;
+use daemon_process::DaemonHandle;
 use tempfile::tempdir;
 
 /// Serialise daemon-spawning tests in this binary so port + log files
@@ -261,7 +269,7 @@ fn daemon_caps_concurrent_module_connections_at_max_connections() {
         .pre_bound_listener(listener)
         .build();
 
-    let daemon_handle = thread::spawn(move || run_daemon(config));
+    let daemon_handle = DaemonHandle::spawn(config);
 
     let all_classified = Barrier::new(TOTAL_CLIENTS);
     let outcomes: Vec<Result<ClientOutcome, ClientError>> = thread::scope(|scope| {

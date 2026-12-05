@@ -13,6 +13,18 @@
 //! holds only its own descriptors. It also forks sessions from a
 //! single-threaded parent, the precondition `platform::session_fork` states.
 //!
+//! The fork happens on a thread spawned for it, never on the test's own
+//! thread. On Apple platforms a thread's parker is a dispatch semaphore whose
+//! Mach port is created the first time the thread blocks in it, and `fork()`
+//! does not carry Mach ports into the child. The invariant is therefore: no
+//! thread that has blocked in its parker may fork a child that will. A test
+//! thread has often blocked already, in the CLI runner's channel receive for
+//! one, and a server forked from it traps in libdispatch with SIGTRAP on its
+//! first blocking wait. A fresh thread has never blocked, so its child creates
+//! the port on first use. The sessions a server forks inherit the same thread,
+//! so the server must not block in its parker before forking them: the
+//! daemon's accept loop waits only in `poll(2)`, kqueue or `sleep`.
+//!
 //! The run is a closure, so the harness names no server API: the daemon's own
 //! tests and the client tests that need a daemon both hand it
 //! `move || run_daemon(config)`. Forking the test process also means no binary
@@ -166,7 +178,7 @@ impl ForkedServer {
     ///
     /// When the outcome directory cannot be created, the fork fails, or the
     /// server cannot be put in a process group of its own.
-    pub fn spawn<F: FnOnce() -> RunResult>(run: F) -> Self {
+    pub fn spawn<F: FnOnce() -> RunResult + Send>(run: F) -> Self {
         Self::fork(run, None)
     }
 
@@ -180,12 +192,14 @@ impl ForkedServer {
     /// # Panics
     ///
     /// As [`spawn`](Self::spawn), and when the pipe cannot be created.
-    pub fn spawn_capturing_stderr<F: FnOnce() -> RunResult>(run: F) -> (Self, std::io::PipeReader) {
+    pub fn spawn_capturing_stderr<F: FnOnce() -> RunResult + Send>(
+        run: F,
+    ) -> (Self, std::io::PipeReader) {
         let (reader, writer) = std::io::pipe().expect("server stderr pipe");
         (Self::fork(run, Some(writer)), reader)
     }
 
-    fn fork<F: FnOnce() -> RunResult>(run: F, stderr: Option<std::io::PipeWriter>) -> Self {
+    fn fork<F: FnOnce() -> RunResult + Send>(run: F, stderr: Option<std::io::PipeWriter>) -> Self {
         Self::fork_leading(
             || platform::session_fork::lead_process_group(0),
             run,
@@ -203,10 +217,15 @@ impl ForkedServer {
     /// ECONNRESET at the greeting. Waiting for the child's report means the
     /// group exists when the handle is returned, and a child that could not
     /// lead one fails the spawn with its error.
+    ///
+    /// The fork runs on a scoped thread of its own, so the server never
+    /// inherits the parker of a thread that has already waited (see the
+    /// module docs). The child carries on as that thread; the parent's copy
+    /// only hands back the pid.
     fn fork_leading<L, F>(lead: L, run: F, stderr: Option<std::io::PipeWriter>) -> Self
     where
-        L: FnOnce() -> io::Result<()>,
-        F: FnOnce() -> RunResult,
+        L: FnOnce() -> io::Result<()> + Send,
+        F: FnOnce() -> RunResult + Send,
     {
         use platform::session_fork::{
             ForkSide, exit_child, fork_session, redirect_stderr, wait_for_child,
@@ -215,57 +234,65 @@ impl ForkedServer {
 
         let outcome_dir = tempfile::tempdir().expect("server outcome dir");
         let outcome_path = outcome_dir.path().join("outcome");
-        let (mut lead_reader, mut lead_writer) = std::io::pipe().expect("server group pipe");
-        match fork_session().expect("fork the test server") {
-            ForkSide::Child => {
-                drop(lead_reader);
-                let report = match lead() {
-                    Ok(()) => String::from(GROUP_LED),
-                    Err(error) => format!("could not lead a process group: {error}"),
-                };
-                let led = report == GROUP_LED;
-                let _ = lead_writer.write_all(report.as_bytes());
-                // Closed before `run`, so the parent's read ends here and no
-                // session the server forks inherits the write end.
-                drop(lead_writer);
-                if !led {
-                    exit_child(PANIC_EXIT_CODE);
-                }
-                let run = move || {
-                    if let Some(writer) = stderr {
-                        redirect_stderr(&writer).expect("route the server's stderr to its pipe");
-                    }
-                    run()
-                };
-                exit_child(run_in_child(run, &outcome_path))
-            }
-            ForkSide::Parent { child_pid } => {
-                // The parent's copy of everything `run` captured - a pre-bound
-                // listener included - goes here; only the server may hold it.
-                // So does its copy of the stderr pipe's write end, or the
-                // reader would never see EOF.
-                drop(run);
-                drop(stderr);
-                drop(lead_writer);
-                let mut report = String::new();
-                let read = lead_reader.read_to_string(&mut report);
-                if read.is_err() || report != GROUP_LED {
-                    let _ = wait_for_child(child_pid);
-                    let cause = match read {
-                        Err(error) => format!("could not report its process group: {error}"),
-                        Ok(_) if report.is_empty() => {
-                            String::from("ended before leading a process group")
+        let (lead_reader, mut lead_writer) = std::io::pipe().expect("server group pipe");
+        let forked = std::thread::scope(|scope| {
+            scope
+                .spawn(
+                    move || match fork_session().expect("fork the test server") {
+                        ForkSide::Child => {
+                            drop(lead_reader);
+                            let report = match lead() {
+                                Ok(()) => String::from(GROUP_LED),
+                                Err(error) => format!("could not lead a process group: {error}"),
+                            };
+                            let led = report == GROUP_LED;
+                            let _ = lead_writer.write_all(report.as_bytes());
+                            // Closed before `run`, so the parent's read ends here and no
+                            // session the server forks inherits the write end.
+                            drop(lead_writer);
+                            if !led {
+                                exit_child(PANIC_EXIT_CODE);
+                            }
+                            let run = move || {
+                                if let Some(writer) = stderr {
+                                    redirect_stderr(&writer)
+                                        .expect("route the server's stderr to its pipe");
+                                }
+                                run()
+                            };
+                            exit_child(run_in_child(run, &outcome_path))
                         }
-                        Ok(_) => report,
-                    };
-                    panic!("test server {child_pid} {cause}");
-                }
-                Self {
-                    pid: child_pid,
-                    outcome_dir,
-                    reaped: false,
-                }
-            }
+                        ForkSide::Parent { child_pid } => {
+                            // The parent's copy of everything `run` captured - a pre-bound
+                            // listener included - goes here; only the server may hold it.
+                            // So does its copy of the stderr pipe's write end, or the
+                            // reader would never see EOF.
+                            drop(run);
+                            drop(stderr);
+                            drop(lead_writer);
+                            (child_pid, lead_reader)
+                        }
+                    },
+                )
+                .join()
+        });
+        let (child_pid, mut lead_reader) =
+            forked.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        let mut report = String::new();
+        let read = lead_reader.read_to_string(&mut report);
+        if read.is_err() || report != GROUP_LED {
+            let _ = wait_for_child(child_pid);
+            let cause = match read {
+                Err(error) => format!("could not report its process group: {error}"),
+                Ok(_) if report.is_empty() => String::from("ended before leading a process group"),
+                Ok(_) => report,
+            };
+            panic!("test server {child_pid} {cause}");
+        }
+        Self {
+            pid: child_pid,
+            outcome_dir,
+            reaped: false,
         }
     }
 
@@ -492,6 +519,77 @@ mod tests {
             ForkedServer::spawn(move || Err(failure)).join(),
             Ok(Err(expected))
         );
+    }
+
+    /// The server must not run as the thread that called `spawn`: a test
+    /// thread may already have blocked in its parker, and on Apple platforms
+    /// a child forked from such a thread inherits a parker whose Mach port
+    /// does not exist in the child, so its first blocking wait traps
+    /// (#8999). This holds on every platform, so a regression shows up on Linux
+    /// too.
+    #[cfg(unix)]
+    #[test]
+    fn the_server_does_not_run_as_the_spawning_thread() {
+        let spawning_thread = std::thread::current().id();
+        let server = ForkedServer::spawn(move || {
+            if std::thread::current().id() == spawning_thread {
+                Err(RunFailure {
+                    exit_code: 1,
+                    message: String::from("the server runs as the spawning thread"),
+                })
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(server.join(), Ok(Ok(())));
+    }
+
+    /// The macOS symptom itself: the test thread blocks in its parker first,
+    /// as the CLI runner's channel receive does, and then the server blocks
+    /// in its own. Without a fresh forking thread the server dies of SIGTRAP
+    /// in libdispatch on Apple platforms; elsewhere the parker holds no Mach
+    /// port and this passes either way.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_can_block_after_the_spawning_thread_has_blocked() {
+        let briefly = std::time::Duration::from_nanos(1);
+        // Twice: a pending unpark would end the first call without waiting.
+        std::thread::park_timeout(briefly);
+        std::thread::park_timeout(briefly);
+        let server = ForkedServer::spawn(move || {
+            std::thread::park_timeout(briefly);
+            Ok(())
+        });
+        assert_eq!(server.join(), Ok(Ok(())));
+    }
+
+    /// One level down: a session the server forks blocks in its parker too,
+    /// after the test thread has. It runs as the server's thread, which has
+    /// not blocked before the fork, as the daemon's accept loop does not.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_forked_by_the_server_can_block() {
+        use platform::session_fork::{
+            ChildEnd, ForkSide, exit_child, fork_session, wait_for_child,
+        };
+
+        let briefly = std::time::Duration::from_nanos(1);
+        std::thread::park_timeout(briefly);
+        std::thread::park_timeout(briefly);
+        let server = ForkedServer::spawn(move || match fork_session().expect("fork a session") {
+            ForkSide::Child => {
+                std::thread::park_timeout(briefly);
+                exit_child(0)
+            }
+            ForkSide::Parent { child_pid } => match wait_for_child(child_pid) {
+                Ok(ChildEnd::Exited(0)) => Ok(()),
+                end => Err(RunFailure {
+                    exit_code: 1,
+                    message: format!("the session ended with {end:?}"),
+                }),
+            },
+        });
+        assert_eq!(server.join(), Ok(Ok(())));
     }
 
     #[cfg(unix)]

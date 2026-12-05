@@ -1,15 +1,14 @@
 //! One malformed client must not take the daemon's accept loop down with it.
 //!
-//! oc-rsync serves each accepted connection on a thread, so a session error
-//! travels back to the accept loop through a `JoinHandle`. Upstream serves
-//! each connection in a forked child and the parent reaps it with
+//! On Unix oc-rsync serves each accepted connection in a forked child, as
+//! upstream does at socket.c:760, and the parent reaps it with
 //! `waitpid(-1, NULL, WNOHANG)` (socket.c:687) - a NULL status pointer, so the
 //! child's outcome is discarded outright. The parent's `while (1)` accept loop
 //! (socket.c:732-786) has no error exit at all: `poll` failure, `accept`
 //! failure and `fork` failure each `continue`. Only listener setup can end the
 //! daemon (`exit_cleanup(RERR_SOCKETIO)` at socket.c:707 and socket.c:723).
 //!
-//! This test pins that contract for the threaded model: client one drives a
+//! This test pins that contract: client one drives a
 //! genuine session error, and client two must still complete a real transfer
 //! against the same listener afterwards.
 //!
@@ -28,10 +27,17 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::thread;
 
 use core::client::ClientConfig;
-use daemon::{DaemonConfig, run_daemon};
+use daemon::{DaemonConfig, DaemonError, run_daemon};
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the shared daemon harness serves several test binaries"
+)]
+#[path = "../crates/daemon/src/tests/daemon_process.rs"]
+mod daemon_process;
+use daemon_process::DaemonHandle;
 use tempfile::tempdir;
 
 const MODULE_NAME: &str = "uploads";
@@ -140,7 +146,7 @@ fn session_error_does_not_stop_the_accept_loop() {
         .pre_bound_listener(held_listener)
         .build();
 
-    let daemon_handle = thread::spawn(move || run_daemon(daemon_config));
+    let daemon_handle = DaemonHandle::spawn(daemon_config);
 
     let provoker = run_provoker(port);
 
@@ -153,7 +159,7 @@ fn session_error_does_not_stop_the_accept_loop() {
         .build();
     let client_result = core::client::run_client(client_config);
 
-    let daemon_result = daemon_handle.join().expect("daemon thread panicked");
+    let daemon_result = daemon_handle.join().expect("daemon process crashed");
     let log_contents = fs::read_to_string(&log_path).unwrap_or_default();
 
     // The property: the second client's transfer completes. Asserted on the

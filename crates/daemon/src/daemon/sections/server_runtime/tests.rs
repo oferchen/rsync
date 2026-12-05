@@ -1167,13 +1167,23 @@ fn accept_loop_recovers_after_disconnect() {
 ///
 /// `state.served` is what discriminates: the refusal arm returns before
 /// incrementing it, and both arms return `false`.
+///
+/// Admission forks a real session, so the body runs in a forked server: the
+/// fork then comes from a single-threaded process, as the daemon's does, and
+/// the client connects without a thread because the listen backlog completes
+/// the handshake before `accept`.
 #[test]
 fn admission_reaps_before_consulting_the_connection_cap() {
+    use test_support::forked_server::ForkedServer;
+
+    let server = ForkedServer::spawn(admit_with_an_ended_session_holding_the_cap);
+    assert!(matches!(server.join(), Ok(Ok(()))));
+}
+
+fn admit_with_an_ended_session_holding_the_cap() -> test_support::forked_server::RunResult {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let local = listener.local_addr().expect("local addr");
-    let client_handle = thread::spawn(move || TcpStream::connect(local).expect("connect"));
+    let client = TcpStream::connect(listener.local_addr().expect("local addr")).expect("connect");
     let (server_stream, peer) = listener.accept().expect("accept");
-    let client = client_handle.join().expect("client connect");
 
     let flags = no_op_signal_flags();
     let config_path: Option<PathBuf> = None;
@@ -1207,7 +1217,7 @@ fn admission_reaps_before_consulting_the_connection_cap() {
          this connection is admitted rather than refused",
     );
 
-    // The admitted session runs in a child forked from this test process, so
+    // The admitted session runs in a child forked from this server, so
     // it holds a duplicate of `client`; closing ours would not reach it.
     // shutdown(2) acts on the socket itself, so the session reads EOF and
     // ends, and reaping it keeps it from outliving the test.
@@ -1215,7 +1225,9 @@ fn admission_reaps_before_consulting_the_connection_cap() {
         .shutdown(std::net::Shutdown::Both)
         .expect("end the admitted session");
     drain_workers(&mut state.workers, None);
+    Ok(())
 }
+
 #[test]
 fn default_listen_backlog_matches_upstream() {
     // upstream: daemon-parm.txt:12 declares `INTEGER listen_backlog 5` and
@@ -2797,4 +2809,39 @@ fn reload_config_reapplies_the_zero_copy_policy() {
         modules[0].definition.zero_copy_policy,
         fast_io::ZeroCopyPolicy::Enabled
     );
+}
+
+/// A daemon process with only its accept thread forks sessions without
+/// tripping the single-thread check.
+#[cfg(unix)]
+#[test]
+fn the_session_fork_check_passes_on_a_single_threaded_process() {
+    use test_support::forked_server::ForkedServer;
+
+    let server = ForkedServer::spawn(|| {
+        debug_assert_single_threaded();
+        Ok(())
+    });
+    assert_eq!(server.join(), Ok(Ok(())));
+}
+
+/// A thread started beside the accept loop breaks the fork precondition, and
+/// the check says so before the fork rather than leaving a session to inherit
+/// a lock its owner will never release.
+#[cfg(all(debug_assertions, any(target_os = "linux", target_vendor = "apple")))]
+#[test]
+fn the_session_fork_check_trips_once_a_second_thread_runs() {
+    use test_support::forked_server::ForkedServer;
+
+    let crash = ForkedServer::spawn(|| {
+        let (_keep, wait) = std::sync::mpsc::channel::<()>();
+        let _worker = thread::spawn(move || {
+            let _ = wait.recv();
+        });
+        debug_assert_single_threaded();
+        Ok(())
+    })
+    .join()
+    .expect_err("a second thread must trip the check");
+    assert!(crash.0.contains("multithreaded process"), "{crash}");
 }
