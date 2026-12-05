@@ -400,6 +400,29 @@ impl PipelinedReceiver {
         meta_errors.push(failure);
     }
 
+    /// Queues the lines the disk thread produced while receiving a file, in
+    /// upstream's order: the `do_fallocate` warning (`receiver.c:496`), then a
+    /// failed trim of the preallocated overestimate as `FERROR_XFER`
+    /// (`receiver.c:668-671`), which also ends the run with code 23. Both are
+    /// already full `rsyserr` lines.
+    fn queue_receive_notices(
+        &mut self,
+        result: &mut CommitResult,
+        meta_errors: &mut Vec<(PathBuf, String)>,
+    ) {
+        if let Some(line) = result.preallocate_warning.take() {
+            self.events
+                .push(PeerEvent::Message(MessageCode::Warning, line));
+        }
+        if let Some(failure) = result.truncate_error.take() {
+            self.events.push(PeerEvent::Message(
+                MessageCode::ErrorXfer,
+                failure.1.clone(),
+            ));
+            meta_errors.push(failure);
+        }
+    }
+
     /// Returns a reference to the channel sender for `FileMessage` items.
     ///
     /// Pass this to [`crate::transfer_ops::process_file_response_streaming`].
@@ -555,9 +578,7 @@ impl PipelinedReceiver {
                 Ok(Ok(mut result)) => {
                     // upstream: receiver.c:668-671 - the ftruncate line comes
                     // before the verify (receiver.c:677) and finish_transfer().
-                    if let Some(err) = result.truncate_error.take() {
-                        self.queue_xfer_failure(err, &mut meta_errors);
-                    }
+                    self.queue_receive_notices(&mut result, &mut meta_errors);
                     self.queue_backup_notice(&result);
                     self.verify_checksum(&result)?;
                     bytes += result.bytes_written;
@@ -610,9 +631,7 @@ impl PipelinedReceiver {
                 Ok(Ok(mut result)) => {
                     // upstream: receiver.c:668-671 - the ftruncate line comes
                     // before the verify (receiver.c:677) and finish_transfer().
-                    if let Some(err) = result.truncate_error.take() {
-                        self.queue_xfer_failure(err, &mut meta_errors);
-                    }
+                    self.queue_receive_notices(&mut result, &mut meta_errors);
                     self.queue_backup_notice(&result);
                     self.verify_checksum(&result)?;
                     bytes += result.bytes_written;
@@ -1016,6 +1035,7 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
+            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1069,6 +1089,7 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
+            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1112,6 +1133,7 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
+            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: expected,
@@ -1166,6 +1188,7 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
+            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: expected,
@@ -1233,6 +1256,7 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
+            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1289,6 +1313,7 @@ mod tests {
                 touched_blocks_4k: 0,
                 file_entry_index: index,
                 truncate_error: None,
+                preallocate_warning: None,
                 metadata_error: None,
                 computed_checksum: Some(ComputedChecksum {
                     bytes: computed,
@@ -1789,9 +1814,21 @@ mod tests {
     ///
     /// upstream: receiver.c:668-671; log.c:418 - `got_xfer_error = 1`.
     #[cfg(target_os = "linux")]
-    fn assert_failed_trim_is_reported_and_the_file_lands(whole_file: bool, poll: bool) {
-        use crate::generator::io_error_flags::{IOERR_GENERAL, to_exit_code};
-
+    /// Receives an 11-byte file the file list sized at 4 MiB under
+    /// `--preallocate`, through either commit path, and returns the receiver,
+    /// the destination, the bytes reported and the recorded errors. `arm`
+    /// runs before the file is sent, to arm a fault seam.
+    fn receive_short_preallocated_file(
+        whole_file: bool,
+        poll: bool,
+        arm: impl FnOnce(),
+    ) -> (
+        PipelinedReceiver,
+        tempfile::TempDir,
+        PathBuf,
+        u64,
+        Vec<(PathBuf, String)>,
+    ) {
         let dir = test_support::create_tempdir();
         let file_path = dir.path().join("payload.dat");
         let config = DiskCommitConfig {
@@ -1799,7 +1836,7 @@ mod tests {
             ..DiskCommitConfig::default()
         };
         let mut pr = PipelinedReceiver::new(config).unwrap();
-        crate::disk_commit::truncate_fault::arm(fast_io::errno::EIO);
+        arm();
 
         let begin = Box::new(BeginMessage {
             file_path: file_path.clone(),
@@ -1860,6 +1897,16 @@ mod tests {
             pr.drain_all_results()
                 .expect("a failed trim must not stop the file or the run")
         };
+        (pr, dir, file_path, bytes, errors)
+    }
+
+    fn assert_failed_trim_is_reported_and_the_file_lands(whole_file: bool, poll: bool) {
+        use crate::generator::io_error_flags::{IOERR_GENERAL, to_exit_code};
+
+        let (mut pr, _dir, file_path, bytes, errors) =
+            receive_short_preallocated_file(whole_file, poll, || {
+                crate::disk_commit::commit_fault::TRUNCATE.arm(fast_io::errno::EIO);
+            });
         assert_eq!(
             pr.drain_warnings(),
             vec![(
@@ -1899,6 +1946,35 @@ mod tests {
     #[test]
     fn a_failed_preallocation_trim_on_a_streamed_file_is_reported_and_it_lands() {
         assert_failed_trim_is_reported_and_the_file_lands(false, false);
+    }
+
+    /// upstream: receiver.c:495-496 - a failed `do_fallocate()` is an
+    /// `FWARNING` naming the file; the file is received and committed, and
+    /// nothing is recorded against the exit code. Nothing was reserved, so
+    /// there is no trim either.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_preallocation_warns_and_the_file_lands_without_an_error() {
+        for whole_file in [true, false] {
+            let (mut pr, _dir, file_path, bytes, errors) =
+                receive_short_preallocated_file(whole_file, false, || {
+                    crate::disk_commit::commit_fault::FALLOCATE.arm(fast_io::errno::ENOSPC);
+                });
+            assert_eq!(
+                pr.drain_warnings(),
+                vec![(
+                    MessageCode::Warning,
+                    format!(
+                        "rsync: [receiver] do_fallocate \"{}\": No space left on device (28)",
+                        file_path.display()
+                    ),
+                )],
+                "exactly upstream's line, on FWARNING (whole_file={whole_file})"
+            );
+            assert_eq!(bytes, 11);
+            assert_eq!(std::fs::read(&file_path).unwrap(), b"hello world");
+            assert!(errors.is_empty(), "a warning does not change the exit code");
+        }
     }
 
     /// The commit path runs mkstemp, backup, rename and metadata behind one
@@ -2438,6 +2514,7 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
+            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -2504,6 +2581,7 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
+            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -2665,6 +2743,7 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
+            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: None,
             delayed_path: Some(PathBuf::from("/dest/.~tmp~/file.txt")),

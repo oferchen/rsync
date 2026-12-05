@@ -354,24 +354,41 @@ fn spawn_and_shutdown() {
 /// Receives `payload` for a file the file list sized at `target_size` under
 /// `--preallocate`, and returns the committed file's allocated bytes.
 #[cfg(target_os = "linux")]
-fn preallocated_receive_allocation(target_size: u64, payload: &[u8], whole_file: bool) -> u64 {
+fn preallocated_receive_allocation(
+    target_size: u64,
+    payload: &[u8],
+    whole_file: bool,
+    use_sparse: bool,
+) -> u64 {
     use std::os::unix::fs::MetadataExt;
 
     let _registry_lock = test_support::cleanup_registry_test_guard();
     let dir = test_support::create_tempdir();
 
-    // The fixture is meaningless where KEEP_SIZE reserves nothing (tmpfs on
-    // old kernels): fail rather than pass without reserving a block.
-    let probe = fs::File::create(dir.path().join("probe")).unwrap();
-    fast_io::preallocate(&probe, target_size).expect("fallocate KEEP_SIZE on the test filesystem");
+    // The fixture is meaningless where the filesystem cannot reserve blocks
+    // (KEEP_SIZE) or punch them back out (--sparse): fail rather than pass
+    // without exercising either.
+    let mut probe = fs::File::create(dir.path().join("probe")).unwrap();
+    fast_io::preallocate(&probe, target_size, !use_sparse)
+        .expect("fallocate on the test filesystem");
+    let reserved = probe.metadata().unwrap().blocks() * 512;
     assert!(
-        probe.metadata().unwrap().blocks() * 512 >= target_size - 4096,
-        "the test filesystem must reserve blocks for a KEEP_SIZE fallocate"
+        reserved >= target_size - 4096,
+        "the test filesystem must reserve blocks for a fallocate: {reserved}"
     );
+    if use_sparse {
+        fast_io::punch_hole(&mut probe, 0, target_size)
+            .expect("punch a hole on the test filesystem");
+        assert!(
+            probe.metadata().unwrap().blocks() * 512 < 64 << 10,
+            "the test filesystem must free punched blocks"
+        );
+    }
 
     let file_path = dir.path().join("shrunk.dat");
     let config = DiskCommitConfig {
         preallocate: true,
+        use_sparse,
         ..DiskCommitConfig::default()
     };
     let h = spawn_disk_thread(config).unwrap();
@@ -426,7 +443,7 @@ fn preallocated_receive_allocation(target_size: u64, payload: &[u8], whole_file:
 #[cfg(target_os = "linux")]
 #[test]
 fn preallocate_overestimate_is_trimmed_on_a_streamed_temp() {
-    let allocated = preallocated_receive_allocation(4 << 20, b"hello world", false);
+    let allocated = preallocated_receive_allocation(4 << 20, b"hello world", false, false);
     assert!(
         allocated < 64 << 10,
         "a 4 MiB reservation must be released, {allocated} bytes still allocated"
@@ -437,10 +454,49 @@ fn preallocate_overestimate_is_trimmed_on_a_streamed_temp() {
 #[cfg(target_os = "linux")]
 #[test]
 fn preallocate_overestimate_is_trimmed_on_a_whole_file_temp() {
-    let allocated = preallocated_receive_allocation(4 << 20, b"hello world", true);
+    let allocated = preallocated_receive_allocation(4 << 20, b"hello world", true, false);
     assert!(
         allocated < 64 << 10,
         "a 4 MiB reservation must be released, {allocated} bytes still allocated"
+    );
+}
+
+/// A mostly-zero payload with data at both ends, sized exactly as the file
+/// list said.
+fn mostly_zero_megabyte() -> Vec<u8> {
+    let mut payload = vec![0u8; 1 << 20];
+    payload[..4096].fill(b'a');
+    let tail = payload.len() - 4096;
+    payload[tail..].fill(b'z');
+    payload
+}
+
+/// `--preallocate --sparse` must still produce a sparse file: the reservation
+/// is made at full size, without `KEEP_SIZE`, and its size is handed to the
+/// sparse writer so every zero run is punched back out. A `KEEP_SIZE`
+/// reservation lies beyond end of file, where a punch cannot reach it, and a
+/// writer that seeks over the runs leaves them allocated.
+/// upstream: syscall.c:2799-2841 do_fallocate(), fileio.c:88 write_sparse().
+#[cfg(target_os = "linux")]
+#[test]
+fn preallocate_sparse_punches_the_zero_runs_on_a_streamed_temp() {
+    let payload = mostly_zero_megabyte();
+    let allocated = preallocated_receive_allocation(payload.len() as u64, &payload, false, true);
+    assert!(
+        allocated < 256 << 10,
+        "a 1 MiB file with 8 KiB of data must stay sparse, {allocated} bytes allocated"
+    );
+}
+
+/// The coalesced single-message path stays sparse the same way.
+#[cfg(target_os = "linux")]
+#[test]
+fn preallocate_sparse_punches_the_zero_runs_on_a_whole_file_temp() {
+    let payload = mostly_zero_megabyte();
+    let allocated = preallocated_receive_allocation(payload.len() as u64, &payload, true, true);
+    assert!(
+        allocated < 256 << 10,
+        "a 1 MiB file with 8 KiB of data must stay sparse, {allocated} bytes allocated"
     );
 }
 

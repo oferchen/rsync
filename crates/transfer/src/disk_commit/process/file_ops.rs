@@ -176,6 +176,7 @@ fn withhold_failed_commit(
     touched_blocks_4k: u64,
     computed_checksum: Option<ComputedChecksum>,
     truncate_error: Option<(std::path::PathBuf, String)>,
+    preallocate_warning: Option<String>,
 ) -> CommitResult {
     // upstream: receiver.c:1318-1335 - a one_inplace update that fails
     // verification is neither kept nor unlinked: it stays in the partial file
@@ -191,6 +192,7 @@ fn withhold_failed_commit(
         touched_blocks_4k,
         file_entry_index: begin.file_entry_index,
         truncate_error,
+        preallocate_warning,
         metadata_error: None,
         computed_checksum,
         delayed_path: None,
@@ -484,6 +486,7 @@ pub(in crate::disk_commit) fn process_file(
                         touched_blocks_4k,
                         computed_checksum,
                         truncate_error,
+                        preallocation.warning,
                     ));
                 }
 
@@ -548,6 +551,7 @@ pub(in crate::disk_commit) fn process_file(
                     touched_blocks_4k,
                     file_entry_index: begin.file_entry_index,
                     truncate_error,
+                    preallocate_warning: preallocation.warning,
                     metadata_error,
                     computed_checksum,
                     delayed_path: outcome.delayed_path,
@@ -669,7 +673,13 @@ pub(in crate::disk_commit) fn process_whole_file(
     // upstream: receiver.c:receive_data - a coalesced whole-file rewrite starts
     // the in-place destination empty so the sparse writer seeks over interior
     // zero runs instead of punching holes (see truncate_for_whole_file_sparse).
-    let preallocated_len = truncate_for_whole_file_sparse(&file, &begin, preallocation.sparse_len);
+    // upstream: receiver.c:492-499 - the else-if: only when --preallocate did
+    // not run.
+    let preallocated_len = if preallocation.attempted {
+        preallocation.sparse_len
+    } else {
+        truncate_for_whole_file_sparse(&file, &begin, preallocation.sparse_len)
+    };
 
     let mut output = make_writer(
         file,
@@ -751,6 +761,7 @@ pub(in crate::disk_commit) fn process_whole_file(
             touched_blocks_4k,
             computed_checksum,
             truncate_error,
+            preallocation.warning,
         ));
     }
 
@@ -795,6 +806,7 @@ pub(in crate::disk_commit) fn process_whole_file(
         touched_blocks_4k,
         file_entry_index: begin.file_entry_index,
         truncate_error,
+        preallocate_warning: preallocation.warning,
         metadata_error,
         computed_checksum,
         delayed_path: outcome.delayed_path,
@@ -971,7 +983,7 @@ fn size_one_inplace_output(
 ///
 /// A failure is not fatal: upstream prints the line as `FERROR_XFER` and the
 /// file goes on to verification and commit, so the run ends with code 23.
-/// Returns that line for the receiver to report.
+/// Returns the full `rsyserr` line for the receiver to report.
 ///
 /// upstream: receiver.c:668-671 - `if ((inplace_sizing || preallocated_len >
 /// offset) && fd != -1 && !IS_DEVICE(file->mode)) if (do_ftruncate(fd,
@@ -990,9 +1002,11 @@ fn trim_preallocation(
     let name = crate::full_fname::full_fname_path(&begin.file_path, config.full_fname_paths());
     Some((
         begin.file_path.clone(),
-        format!(
-            "ftruncate failed on {name}: {}",
-            logging::upstream_errno_text(&error)
+        logging::rsyserr_io(
+            "rsync",
+            "receiver",
+            format_args!("ftruncate failed on {name}"),
+            &error,
         ),
     ))
 }
@@ -1002,39 +1016,62 @@ fn truncate_seam(file: &fs::File, len: u64) -> io::Result<()> {
     file.set_len(len)
 }
 
-/// Test build: honours a fault armed with [`truncate_fault::arm`] before
+/// Test build: honours a fault armed on [`commit_fault::TRUNCATE`] before
 /// delegating to the real truncate.
 #[cfg(test)]
 fn truncate_seam(file: &fs::File, len: u64) -> io::Result<()> {
-    match truncate_fault::take() {
+    match commit_fault::TRUNCATE.take() {
         Some(error) => Err(error),
         None => file.set_len(len),
     }
 }
 
-/// Fault seam for the preallocation trim: no filesystem the test suite can
-/// rely on refuses `ftruncate(2)` on a file it just let us write, so the next
-/// trim is told to fail.
+#[cfg(not(test))]
+fn fallocate_seam(file: &fs::File, len: u64, keep_size: bool) -> io::Result<u64> {
+    fast_io::preallocate(file, len, keep_size)
+}
+
+/// Test build: honours a fault armed on [`commit_fault::FALLOCATE`] before
+/// delegating to the real reservation.
+#[cfg(test)]
+fn fallocate_seam(file: &fs::File, len: u64, keep_size: bool) -> io::Result<u64> {
+    match commit_fault::FALLOCATE.take() {
+        Some(error) => Err(error),
+        None => fast_io::preallocate(file, len, keep_size),
+    }
+}
+
+/// Fault seams for the `--preallocate` syscalls: no filesystem the test suite
+/// can rely on refuses `fallocate(2)` or `ftruncate(2)` on a file it just
+/// opened, so the next call is told to fail.
 ///
-/// Process-wide because the trim runs on the disk thread; nextest runs each
+/// Process-wide because the calls run on the disk thread; nextest runs each
 /// test in its own process, so an armed fault cannot leak into another test.
 #[cfg(test)]
-pub(crate) mod truncate_fault {
+pub(crate) mod commit_fault {
     use std::io;
     use std::sync::atomic::{AtomicI32, Ordering};
 
-    static ERRNO: AtomicI32 = AtomicI32::new(0);
+    /// An errno armed for the next call through one seam.
+    pub(crate) struct Fault(AtomicI32);
 
-    /// Makes the next preallocation trim fail with `errno`.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn arm(errno: i32) {
-        ERRNO.store(errno, Ordering::SeqCst);
-    }
+    /// The trim of a preallocated overestimate.
+    pub(crate) static TRUNCATE: Fault = Fault(AtomicI32::new(0));
+    /// The reservation itself.
+    pub(crate) static FALLOCATE: Fault = Fault(AtomicI32::new(0));
 
-    pub(super) fn take() -> Option<io::Error> {
-        match ERRNO.swap(0, Ordering::SeqCst) {
-            0 => None,
-            errno => Some(io::Error::from_raw_os_error(errno)),
+    impl Fault {
+        /// Makes the next call through this seam fail with `errno`.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn arm(&self, errno: i32) {
+            self.0.store(errno, Ordering::SeqCst);
+        }
+
+        pub(super) fn take(&self) -> Option<io::Error> {
+            match self.0.swap(0, Ordering::SeqCst) {
+                0 => None,
+                errno => Some(io::Error::from_raw_os_error(errno)),
+            }
         }
     }
 }
@@ -1198,6 +1235,12 @@ struct Preallocation {
     /// Bytes `fallocate` reserved, `0` when nothing was reserved. A received
     /// length below it is trimmed with [`trim_preallocation`].
     reserved: u64,
+    /// The `--preallocate` branch ran, whether or not `fallocate` succeeded;
+    /// upstream's `else if (inplace_sizing)` sizing is then skipped
+    /// (`receiver.c:492-499`).
+    attempted: bool,
+    /// The `do_fallocate` warning when `fallocate` failed (`receiver.c:496`).
+    warning: Option<String>,
 }
 
 /// Preallocates the destination file to its eventual length under
@@ -1209,10 +1252,14 @@ struct Preallocation {
 /// so this never propagates an error - preallocation is a best-effort
 /// optimization and its failure must not abort the receive.
 ///
-/// Upstream's `do_fallocate()` return also overrides the inplace basis length
-/// as the sparse writer's `preallocated_len`. Here that is `0` after any
-/// reservation: oc always reserves with `KEEP_SIZE`, so the blocks lie past end
-/// of file where a hole punch cannot reach them.
+/// `KEEP_SIZE` is used only without `--sparse`; with it the file is allocated
+/// at full size so the sparse writer can punch its zero runs back out
+/// (`syscall.c:2807`). `do_fallocate()`'s return becomes the sparse writer's
+/// `preallocated_len`, overriding the inplace basis length.
+///
+/// Deviation: on a failure upstream sets `preallocated_len` to `-1`, so an
+/// in-place sparse write seeks over zero runs and leaves stale basis bytes
+/// under them. oc keeps the basis length there, so those runs are punched.
 /// upstream: receiver.c:495 - preallocated_len = do_fallocate(fd, 0, total_size)
 fn maybe_preallocate(
     file: &fs::File,
@@ -1223,6 +1270,8 @@ fn maybe_preallocate(
     let fallback = Preallocation {
         sparse_len: fallback_preallocated_len,
         reserved: 0,
+        attempted: false,
+        warning: None,
     };
     if !config.preallocate {
         return fallback;
@@ -1237,20 +1286,28 @@ fn maybe_preallocate(
     if begin.target_size == 0 || (writes_in_place(begin) && begin.target_size <= existing_len) {
         return fallback;
     }
-    match fast_io::preallocate(file, begin.target_size) {
+    match fallocate_seam(file, begin.target_size, !config.use_sparse) {
         Ok(reserved) => Preallocation {
-            sparse_len: 0,
+            sparse_len: reserved,
             reserved,
+            attempted: true,
+            warning: None,
         },
-        // upstream: receiver.c:496 - rsyserr(FWARNING, ...) then continue.
+        // upstream: receiver.c:496 - rsyserr(FWARNING, errno, "do_fallocate
+        // %s", full_fname(fname)), then the file carries on.
         Err(err) => {
-            logging::debug_log!(
-                Io,
-                1,
-                "preallocate {}: {err}; continuing without preallocation",
-                begin.file_path.display()
-            );
-            fallback
+            let name =
+                crate::full_fname::full_fname_path(&begin.file_path, config.full_fname_paths());
+            Preallocation {
+                attempted: true,
+                warning: Some(logging::rsyserr_io(
+                    "rsync",
+                    "receiver",
+                    format_args!("do_fallocate {name}"),
+                    &err,
+                )),
+                ..fallback
+            }
         }
     }
 }
@@ -1267,11 +1324,10 @@ fn maybe_preallocate(
 /// identical; the truncate just replaces a `PUNCH_HOLE` syscall per zero run with
 /// a cheap seek over never-written space.
 ///
-/// A non-zero `preallocated_len` here is exactly the in-place basis length:
-/// [`maybe_preallocate`] returns 0 whenever `--preallocate` reserved the blocks
-/// (those must stay punched, not seeked) and for every non-sparse or non-inplace
-/// target, so `preallocated_len > 0` uniquely identifies upstream's `else if
-/// (inplace_sizing)` branch that the `do_ftruncate(fd, 0)` is nested in. Skipped
+/// Called only when `--preallocate` did not run, upstream's `else if
+/// (inplace_sizing)` branch, so a non-zero `preallocated_len` is exactly the
+/// in-place basis length; [`maybe_preallocate`] returns 0 for every non-sparse
+/// or non-inplace target. Skipped
 /// in append mode (`append_offset > 0`), which must keep the existing prefix and
 /// which upstream forbids together with `--whole-file` (`options.c:2607-2610`). The
 /// truncate is best-effort: on failure the caller keeps the basis length and

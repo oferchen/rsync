@@ -53,10 +53,10 @@ pub use self::thread::{DiskThreadHandle, spawn_disk_thread};
 pub(crate) use self::config::BackupEnv;
 #[cfg(test)]
 pub(crate) use self::process::ForceExdev;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use self::process::commit_fault;
 pub(crate) use self::process::make_backup;
 pub(crate) use self::process::make_backup_copy;
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use self::process::truncate_fault;
 #[cfg(all(test, unix))]
 pub(crate) use self::writer::close_fault;
 /// The checked close every receive path ends a written file with, shared by the

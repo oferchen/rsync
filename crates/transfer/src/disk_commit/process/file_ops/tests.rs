@@ -7,7 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::{
-    BeginMessage, DiskCommitConfig, open_output_file, seek_to_append_offset, trim_preallocation,
+    BeginMessage, DiskCommitConfig, maybe_preallocate, open_output_file, seek_to_append_offset,
+    trim_preallocation,
 };
 
 const READ_ONLY: u32 = 0o444;
@@ -329,4 +330,84 @@ fn a_reservation_within_the_received_length_is_not_trimmed() {
         None
     );
     assert_eq!(fs::metadata(&path).unwrap().len(), 100);
+}
+
+/// upstream: syscall.c:2807 - `KEEP_SIZE` only when `sparse_files <= 0`. A
+/// plain reservation leaves the size alone until data lands; a `--sparse` one
+/// allocates at full size, so the sparse writer can punch its zero runs back
+/// out, and hands it the allocated bytes as `preallocated_len`
+/// (`syscall.c:2826-2831`).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_reservation_keeps_the_size_only_without_sparse() {
+    use std::os::unix::fs::MetadataExt;
+
+    const TARGET: u64 = 1 << 20;
+    for use_sparse in [false, true] {
+        let dir = test_support::create_tempdir();
+        let path = dir.path().join("target");
+        let file = fs::File::create(&path).unwrap();
+        let mut begin = inplace_begin(&path);
+        begin.is_inplace = false;
+        begin.target_size = TARGET;
+        let config = DiskCommitConfig {
+            preallocate: true,
+            use_sparse,
+            ..DiskCommitConfig::default()
+        };
+
+        let reservation = maybe_preallocate(&file, &config, &begin, 0);
+
+        let meta = file.metadata().unwrap();
+        assert!(reservation.attempted && reservation.warning.is_none());
+        assert_eq!(reservation.sparse_len, reservation.reserved);
+        if use_sparse {
+            assert_eq!(meta.len(), TARGET - 1, "--sparse allocates at full size");
+            assert_eq!(
+                reservation.reserved,
+                meta.blocks() * 512,
+                "--sparse returns the allocated bytes"
+            );
+        } else {
+            assert_eq!(meta.len(), 0, "KEEP_SIZE leaves the size alone");
+            assert_eq!(
+                reservation.reserved,
+                TARGET - 1,
+                "KEEP_SIZE returns the length"
+            );
+        }
+    }
+}
+
+/// upstream: receiver.c:495-496 - a failed `do_fallocate()` prints
+/// `rsyserr(FWARNING, errno, "do_fallocate %s", full_fname(fname))` and the
+/// file carries on. oc keeps the basis length as `preallocated_len` where
+/// upstream sets -1 (see `maybe_preallocate`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_reservation_warns_with_upstreams_line() {
+    let dir = test_support::create_tempdir();
+    let (path, file) = written_file(dir.path(), 0);
+    let mut begin = inplace_begin(&path);
+    begin.target_size = 1 << 20;
+    let config = DiskCommitConfig {
+        preallocate: true,
+        ..DiskCommitConfig::default()
+    };
+    super::commit_fault::FALLOCATE.arm(fast_io::errno::ENOSPC);
+
+    let reservation = maybe_preallocate(&file, &config, &begin, 4096);
+
+    assert_eq!(
+        reservation.warning.as_deref(),
+        Some(
+            format!(
+                "rsync: [receiver] do_fallocate \"{}\": No space left on device (28)",
+                path.display()
+            )
+            .as_str()
+        )
+    );
+    assert!(reservation.attempted, "the else-if sizing is still skipped");
+    assert_eq!((reservation.reserved, reservation.sparse_len), (0, 4096));
 }

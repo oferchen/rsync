@@ -265,10 +265,14 @@ pub struct CommitResult {
     pub touched_blocks_4k: u64,
     /// Index into the file list (correlates with `BeginMessage::file_entry_index`).
     pub file_entry_index: usize,
-    /// Failed trim of a `--preallocate` overestimate (path, description):
+    /// Failed trim of a `--preallocate` overestimate (path, full line):
     /// reported as a transfer error while the file carries on to
     /// verification and commit (upstream: receiver.c:668-671).
     pub truncate_error: Option<(PathBuf, String)>,
+    /// `do_fallocate` warning for a failed `--preallocate` reservation,
+    /// printed as `FWARNING` without affecting the exit code
+    /// (upstream: receiver.c:496).
+    pub preallocate_warning: Option<String>,
     /// Non-fatal metadata error, if any (path, description).
     pub metadata_error: Option<(PathBuf, String)>,
     /// Computed per-file checksum, if verification was deferred to the disk thread.
