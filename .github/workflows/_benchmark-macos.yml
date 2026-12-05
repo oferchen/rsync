@@ -47,7 +47,7 @@ jobs:
           channel: ${{ inputs.rust_toolchain || 'stable' }}
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/rust-cache
         with:
           shared-key: ci-${{ runner.os }}-cargo-${{ inputs.cache_version || 'v1' }}-${{ hashFiles('**/Cargo.lock') }}
           key: benchmark-macos

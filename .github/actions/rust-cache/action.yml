@@ -1,0 +1,49 @@
+name: Rust cache
+description: >-
+  Swatinem/rust-cache, saving only from refs/heads/master. Every other ref
+  restores and never saves.
+
+# The one place a job caches Rust builds. The repository cache is capped at
+# 10 GB and evicts least recently used entries first. In issue #9007 Rust
+# caches filled it (11.1 GB in 49 entries); a third of that was saved from one
+# pull request's ref, which no other ref can restore, and the 64 MB mingw-w64
+# package set the Windows GNU cross-check restores on every run was evicted on
+# 19 of 25 master runs. Pull requests and merge-queue refs can still restore
+# master's entries, so they start warm; they just stop adding entries of their
+# own. Scheduled and manual runs on master save as before.
+
+inputs:
+  prefix-key:
+    description: Swatinem/rust-cache prefix-key.
+    required: false
+    default: v0-rust
+  shared-key:
+    description: Swatinem/rust-cache shared-key.
+    required: false
+    default: ''
+  key:
+    description: Swatinem/rust-cache key.
+    required: false
+    default: ''
+  cache-on-failure:
+    description: Swatinem/rust-cache cache-on-failure.
+    required: false
+    default: 'false'
+  save-if:
+    description: >-
+      Set to 'false' to never save, even on master. 'true' still saves only
+      from refs/heads/master.
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Rust cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        prefix-key: ${{ inputs.prefix-key }}
+        shared-key: ${{ inputs.shared-key }}
+        key: ${{ inputs.key }}
+        cache-on-failure: ${{ inputs.cache-on-failure }}
+        save-if: ${{ inputs.save-if == 'true' && github.ref == 'refs/heads/master' }}

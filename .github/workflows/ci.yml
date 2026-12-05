@@ -122,7 +122,7 @@ jobs:
         channel: stable
         components: rustfmt, clippy
     - name: Rust cache
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      uses: ./.github/actions/rust-cache
       with:
         shared-key: ci-${{ runner.os }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
     - name: Regenerate Cargo.lock
@@ -338,7 +338,7 @@ jobs:
         channel: ${{ matrix.toolchain }}
     - name: Rust cache
       if: needs.changes.outputs.docs_only != 'true'
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      uses: ./.github/actions/rust-cache
       with:
         shared-key: ci-${{ runner.os }}-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
         key: test
@@ -455,7 +455,7 @@ jobs:
       with:
         channel: stable
     - name: Rust cache
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      uses: ./.github/actions/rust-cache
       with:
         shared-key: ci-${{ runner.os }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
         key: linux-quic
@@ -499,7 +499,7 @@ jobs:
     - name: Install musl libacl (release image packages)
       run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      uses: ./.github/actions/rust-cache
       with:
         shared-key: ci-musl-x86_64-stable-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
         key: linux-musl-quic
@@ -666,63 +666,43 @@ jobs:
       with:
         path: ~/mingw-w64-debs
         key: mingw-w64-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-v2
+    - name: Unpack cached mingw-w64 packages
+      if: steps.mingw-cache.outputs.cache-hit == 'true'
+      run: sudo dpkg -i ~/mingw-w64-debs/*.deb
     - name: Install mingw-w64
+      # Bounded on its own: a stalled mirror fails this step, with apt's
+      # output, instead of the job being cancelled at its 20 minutes with no
+      # cause on record (issue #9007). A cold download normally takes seconds.
+      timeout-minutes: 8
+      env:
+        CACHE_HIT: ${{ steps.mingw-cache.outputs.cache-hit }}
       run: |
         set -euo pipefail
-        export DEBIAN_FRONTEND=noninteractive
         debs="$HOME/mingw-w64-debs"
-
-        if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
-          echo "mingw-w64 already in the image: $(x86_64-w64-mingw32-gcc --version | head -1)"
-          exit 0
-        fi
-
-        # Cold miss only: resolve and download the package set once. There is
-        # no retry - a failure here fails the job immediately and loudly, with
-        # the apt diagnostics needed to tell a mirror outage from a package
-        # that has been renamed out from under us. The index refresh goes
-        # through apt_update.sh, which forwards every failure except the one
-        # apt itself declares ignorable (a third-party repo's index that was
-        # skipped in favour of the cached copy); the download below is what
-        # decides whether the compiler is actually resolvable.
-        if ! compgen -G "$debs/*.deb" >/dev/null; then
-          # Empty apt's archive dir first so the copy below picks up only what
-          # this install resolves, never leftovers from the image build - an
-          # unrelated .deb swept into the cache would be dpkg -i'd on every
-          # later hit.
-          sudo apt-get clean
-          if ! bash tools/ci/apt_update.sh; then
-            echo "apt-get update failed; mingw-w64 cannot be resolved" >&2
-            apt-cache policy gcc-mingw-w64-x86-64-posix 2>&1 | head -30 >&2 || true
-            exit 1
-          fi
-          # Only the posix-threads compiler. gcc-mingw-w64-x86-64 depends on
-          # both the posix and the win32 variant (111 MB on resolute); one is
-          # enough here (63 MB), because `cargo check` never links and build
-          # scripts only compile C. Either variant installs the
-          # x86_64-w64-mingw32-gcc alternative. On 2026-11-18 a cold miss
-          # fetched the full set at about 100 kB/s and ran out the job's
-          # 20 minutes on the last package. --download-only pulls the package
-          # AND its dependencies, so the cached set is self-sufficient on a
-          # later hit.
-          sudo apt-get install -y --no-install-recommends --download-only \
-            gcc-mingw-w64-x86-64-posix
+        # Empty apt's archive dir so the copy below picks up only what this
+        # install downloads, never leftovers from the image build: every
+        # cached .deb is dpkg -i'd on later hits.
+        sudo find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -delete
+        # Only the posix-threads compiler. gcc-mingw-w64-x86-64 depends on
+        # both the posix and the win32 variant (111 MB on resolute); one is
+        # enough here (63 MB), because `cargo check` never links and build
+        # scripts only compile C. Either variant installs the
+        # x86_64-w64-mingw32-gcc alternative. After a cache hit this finds
+        # the package installed and downloads nothing.
+        bash tools/ci/ensure_apt_packages.sh gcc-mingw-w64-x86-64-posix
+        if [ "$CACHE_HIT" != true ]; then
           mkdir -p "$debs"
-          sudo cp /var/cache/apt/archives/*.deb "$debs"/
-          sudo chown -R "$(id -u):$(id -g)" "$debs"
+          if compgen -G "/var/cache/apt/archives/*.deb" >/dev/null; then
+            cp /var/cache/apt/archives/*.deb "$debs"/
+          else
+            echo "::warning::mingw-w64 was installed but apt kept no .deb files; nothing will be cached"
+          fi
         fi
-
-        sudo dpkg -i "$debs"/*.deb
-
         # Verify the binary actually landed rather than trusting an exit code:
         # apt has reported success while leaving the compiler absent.
-        if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
-          echo "install reported success but x86_64-w64-mingw32-gcc is missing" >&2
-          exit 1
-        fi
         x86_64-w64-mingw32-gcc --version | head -1
     - name: Rust cache
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      uses: ./.github/actions/rust-cache
       with:
         shared-key: ci-windows-gnu-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
     - name: Check compilation
@@ -846,7 +826,7 @@ jobs:
       run: sudo bash tools/ci/install_musl_libacl.sh x86_64 tools/ci/musl-libacl.sha256 /usr/local/x86_64-linux-musl
     - name: Rust cache
       if: needs.changes.outputs.docs_only != 'true'
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      uses: ./.github/actions/rust-cache
       with:
         shared-key: ci-musl-x86_64-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
     - name: Install cargo-nextest
