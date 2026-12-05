@@ -38,6 +38,12 @@ pub enum CommitOp {
     Open,
     /// Moving the pre-image aside under `--backup`.
     Backup,
+    /// Creating the `--backup-dir` itself, the first time a file is backed
+    /// up. The operand is the backup directory. Upstream prints nothing for
+    /// it: `get_backup_name()` returns NULL when `make_path()` fails
+    /// (`rsync-3.5.2/backup.c:206-208`) and `finish_transfer()` ends the run
+    /// on its exit line alone (`rsync-3.5.2/rsync.c:897-900`).
+    BackupDir,
     /// Renaming the finished temp file onto its destination. The operand is
     /// the temp file and the destination is the rename target.
     Rename,
@@ -70,7 +76,8 @@ pub enum CommitOp {
 }
 
 impl CommitOp {
-    /// Renders upstream's diagnostic for a failure of this operation.
+    /// Renders upstream's diagnostic for a failure of this operation, or
+    /// `None` for [`Self::BackupDir`], which upstream fails without a message.
     ///
     /// `name` is the operand already rendered the way `full_fname()` does
     /// (quoted, with any daemon-module suffix); `target` is the second path
@@ -102,8 +109,8 @@ impl CommitOp {
         target: Option<&Path>,
         reason: &str,
         offset: Option<u64>,
-    ) -> String {
-        match (self, target) {
+    ) -> Option<String> {
+        let line = match (self, target) {
             (Self::Mkstemp, _) => format!("rsync: [receiver] mkstemp {name} failed: {reason}"),
             (Self::Open, _) => format!("rsync: [receiver] open {name} failed: {reason}"),
             (Self::Close, _) => format!("rsync: [receiver] close failed on {name}: {reason}"),
@@ -129,7 +136,9 @@ impl CommitOp {
                 "Unable to create partial-dir for {} -- discarding completed file.",
                 target.map_or_else(String::new, |t| t.display().to_string())
             ),
-        }
+            (Self::BackupDir, _) => return None,
+        };
+        Some(line)
     }
 }
 
@@ -281,7 +290,8 @@ impl CommitDisposition {
     ///   `discard_receive_data()` and `continue`: per-file.
     /// - `rsync.c:918-927` - `rename %s -> "%s"`, `finish_transfer()` returns
     ///   0 and `recv_files()` moves on: per-file.
-    /// - `rsync.c:897-900` - a failed backup is `exit_cleanup(RERR_FILEIO)`.
+    /// - `rsync.c:897-900` - a failed backup is `exit_cleanup(RERR_FILEIO)`,
+    ///   also when the backup directory could not be made (`backup.c:206-208`).
     /// - `receiver.c:1296-1300` - a failed `close()` is
     ///   `rsyserr(FERROR, ...)` then `exit_cleanup(RERR_FILEIO)`, and so is a
     ///   failed `--fsync` (`receiver.c:679-681`).
@@ -296,9 +306,10 @@ impl CommitDisposition {
             Some((CommitOp::Mkstemp | CommitOp::Open | CommitOp::Rename | CommitOp::Copy, _)) => {
                 Self::SkipFile
             }
-            Some((CommitOp::Backup | CommitOp::Write | CommitOp::Seek, _)) => {
-                Self::Abort(MessageCode::ErrorXfer)
-            }
+            Some((
+                CommitOp::Backup | CommitOp::BackupDir | CommitOp::Write | CommitOp::Seek,
+                _,
+            )) => Self::Abort(MessageCode::ErrorXfer),
             Some((CommitOp::Close | CommitOp::Fsync, _)) => Self::Abort(MessageCode::Error),
             Some((CommitOp::PartialDir, _)) => Self::Discard,
             None => Self::Propagate,
@@ -339,16 +350,24 @@ mod tests {
         for (op, target, body) in cases {
             assert_eq!(
                 op.failure_line(name, target, reason, None),
-                format!("rsync: [receiver] {body}: {reason}")
+                Some(format!("rsync: [receiver] {body}: {reason}"))
             );
         }
         assert_eq!(
             CommitOp::Seek.failure_line(name, None, reason, Some(4096)),
-            format!("rsync: [receiver] lseek of {name} returned -1, not 4096: {reason}")
+            Some(format!(
+                "rsync: [receiver] lseek of {name} returned -1, not 4096: {reason}"
+            ))
         );
         assert_eq!(
             CommitOp::PartialDir.failure_line(name, Some(Path::new("sub/a")), reason, None),
-            "Unable to create partial-dir for sub/a -- discarding completed file."
+            Some("Unable to create partial-dir for sub/a -- discarding completed file.".into())
+        );
+        // upstream: backup.c:206-208 - a backup dir that cannot be made ends
+        // the run with no line of its own.
+        assert_eq!(
+            CommitOp::BackupDir.failure_line(name, target, reason, None),
+            None
         );
     }
 

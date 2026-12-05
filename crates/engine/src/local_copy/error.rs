@@ -483,12 +483,15 @@ impl LocalCopyError {
         };
         let target = commit_op_destination(source)
             .map(|target| target.strip_prefix(destination_root).unwrap_or(target));
-        let line = op.failure_line(
+        let Some(line) = op.failure_line(
             &logging::full_fname(operand),
             target,
             &upstream_io_error(source),
             crate::commit_failure::commit_op_offset(source),
-        );
+        ) else {
+            // upstream: backup.c:206-208 - nothing is printed before the exit.
+            return Err(Self::backup_dir_failed());
+        };
         // upstream: rsync.c:897-900, receiver.c:545-548, receiver.c:658-660,
         // receiver.c:679-681 and receiver.c:1296-1300 print their line, then
         // exit_cleanup(RERR_FILEIO) from the receiver.

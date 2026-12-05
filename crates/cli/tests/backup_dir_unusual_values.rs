@@ -14,6 +14,10 @@
 //! - a missing directory followed by `..`, or a directory below one that is
 //!   not writable: make_path() fails the same silent way (util1.c:280-281).
 //!
+//! Each cell runs as a local copy, a push and a pull, the remote side reached
+//! through a shell shim with the same binary as `--rsync-path`. The receiver
+//! decides the outcome, so all three legs end alike.
+//!
 //! Every cell asserts the rsync 3.5.2 result measured on glibc. When the 3.5.2
 //! oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under
 //! `OC_RSYNC_UPSTREAM_COMPAT=1`), each cell also runs 3.5.2 and both results
@@ -44,6 +48,9 @@ impl Fixture {
         fs::write(base.join("out/dst/f"), b"old\n").expect("write destination");
         fs::set_permissions(base.join("out/dst/ro"), fs::Permissions::from_mode(0o555))
             .expect("chmod 555");
+        let rsh = base.join("rsh");
+        fs::write(&rsh, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write rsh");
+        fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
         Self { dir }
     }
 
@@ -55,16 +62,25 @@ impl Fixture {
         self.base().join("out/dst")
     }
 
-    /// Runs `client -a --backup-dir=<value> src/ out/dst/` and returns the
-    /// exit code with stderr.
-    fn run(&self, client: &Path, backup_dir: &str) -> (Option<i32>, String) {
-        let output = Command::new(client)
-            .arg("-a")
-            .arg(format!("--backup-dir={backup_dir}"))
-            .arg(format!("{}/src/", self.base().display()))
-            .arg(format!("{}/", self.dst().display()))
-            .output()
-            .expect("run rsync");
+    /// Runs `client -a --backup-dir=<value> src/ out/dst/` over `leg` and
+    /// returns the exit code with stderr.
+    fn run(&self, client: &Path, leg: Leg, backup_dir: &str) -> (Option<i32>, String) {
+        let src = format!("{}/src/", self.base().display());
+        let dst = format!("{}/", self.dst().display());
+        let mut command = Command::new(client);
+        command.arg("-a").arg(format!("--backup-dir={backup_dir}"));
+        if leg != Leg::Local {
+            command
+                .arg("-e")
+                .arg(self.base().join("rsh"))
+                .arg(format!("--rsync-path={}", client.display()));
+        }
+        let (src, dst) = match leg {
+            Leg::Local => (src, dst),
+            Leg::Push => (src, format!("lh:{dst}")),
+            Leg::Pull => (format!("lh:{src}"), dst),
+        };
+        let output = command.arg(src).arg(dst).output().expect("run rsync");
         (
             output.status.code(),
             String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -75,6 +91,16 @@ impl Fixture {
         fs::metadata(self.base()).expect("stat tempdir").uid() == 0
     }
 }
+
+/// Where the receiver runs relative to the client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leg {
+    Local,
+    Push,
+    Pull,
+}
+
+const LEGS: [Leg; 3] = [Leg::Local, Leg::Push, Leg::Pull];
 
 /// What rsync 3.5.2 does with one `--backup-dir` value.
 enum Outcome {
@@ -149,41 +175,61 @@ fn clients() -> Vec<(&'static str, PathBuf)> {
 
 fn check(cell: &Cell) {
     for (who, client) in clients() {
-        let fixture = Fixture::new();
-        let case = format!("--backup-dir={} ({}) / {who}", cell.backup_dir, cell.name);
-        if cell.unprivileged_only && fixture.is_root() {
-            eprintln!("SKIPPED {case}: root may write where the cell expects a refusal");
-            return;
+        for leg in LEGS {
+            check_leg(cell, who, &client, leg);
         }
-        let (code, stderr) = fixture.run(&client, cell.backup_dir);
-        let destination = fs::read(fixture.dst().join("f")).expect("read destination");
-        match cell.outcome {
-            Outcome::BackedUp(backup) => {
-                assert_eq!(code, Some(0), "{case}: {stderr}");
-                assert_eq!(stderr, "", "{case}");
-                assert_eq!(destination, b"new content\n", "{case}");
-                assert_eq!(
-                    fs::read(fixture.base().join(backup)).expect("read backup"),
-                    b"old\n",
-                    "{case}: the old file is not at {backup}"
-                );
-            }
-            Outcome::FileIo => {
-                assert_eq!(code, Some(11), "{case}: {stderr}");
-                // upstream: backup.c:206-208 - get_backup_name() fails without
-                // a message, so log_exit()'s line is all the receiver prints;
-                // its source location is the binary's own.
-                assert_eq!(stderr.lines().count(), 1, "{case}: {stderr}");
-                assert!(
-                    stderr.contains("error: error in file IO (code 11) at ")
-                        && stderr.contains("[receiver="),
-                    "{case}: expected the receiver's code-11 exit line in {stderr}"
-                );
-                assert_eq!(
-                    destination, b"old\n",
-                    "{case}: the file was replaced without a backup"
-                );
-            }
+    }
+}
+
+fn check_leg(cell: &Cell, who: &str, client: &Path, leg: Leg) {
+    let fixture = Fixture::new();
+    let case = format!(
+        "--backup-dir={} ({}) / {who} / {leg:?}",
+        cell.backup_dir, cell.name
+    );
+    if cell.unprivileged_only && fixture.is_root() {
+        eprintln!("SKIPPED {case}: root may write where the cell expects a refusal");
+        return;
+    }
+    let (code, stderr) = fixture.run(client, leg, cell.backup_dir);
+    let destination = fs::read(fixture.dst().join("f")).expect("read destination");
+    match cell.outcome {
+        Outcome::BackedUp(backup) => {
+            assert_eq!(code, Some(0), "{case}: {stderr}");
+            assert_eq!(stderr, "", "{case}");
+            assert_eq!(destination, b"new content\n", "{case}");
+            assert_eq!(
+                fs::read(fixture.base().join(backup)).expect("read backup"),
+                b"old\n",
+                "{case}: the old file is not at {backup}"
+            );
+        }
+        Outcome::FileIo => {
+            assert_eq!(code, Some(11), "{case}: {stderr}");
+            // upstream: backup.c:206-208 - get_backup_name() fails without
+            // a message, so log_exit()'s line is all the receiver prints;
+            // its source location is the binary's own. On a pull 3.5.2's
+            // sender adds its own exit line, so every line must be an exit
+            // line and one of them the receiver's.
+            assert!(
+                stderr.lines().all(|line| line.contains(" error: ")),
+                "{case}: a line other than an exit line in {stderr}"
+            );
+            assert_eq!(
+                stderr
+                    .lines()
+                    .filter(
+                        |line| line.contains("error: error in file IO (code 11) at ")
+                            && line.contains("[receiver=")
+                    )
+                    .count(),
+                1,
+                "{case}: expected one receiver code-11 exit line in {stderr}"
+            );
+            assert_eq!(
+                destination, b"old\n",
+                "{case}: the file was replaced without a backup"
+            );
         }
     }
 }

@@ -1155,6 +1155,12 @@ fn backup_hardlink_tier(env: BackupEnv<'_>, old_path: &Path, new_path: &Path) ->
 /// [`create_dir_all_sandboxed`]. Without `--backup-dir` the backup lands
 /// alongside the destination, whose parent already exists, so upstream runs no
 /// `copy_valid_path` (backup.c:195) and a plain create suffices.
+///
+/// A failure to make the `--backup-dir` itself is tagged
+/// [`CommitOp::BackupDir`](crate::temp_guard::CommitOp::BackupDir): upstream's
+/// `get_backup_name()` makes that directory with `make_path()` and returns NULL
+/// without a message when it cannot (backup.c:206-208), so the run ends on the
+/// exit line alone.
 fn create_backup_path_parents(
     parent: &Path,
     backup_config: &BackupConfig,
@@ -1163,14 +1169,34 @@ fn create_backup_path_parents(
     match backup_config.backup_dir.as_deref() {
         Some(backup_dir) => {
             let metadata_opts = env.metadata_opts.cloned().unwrap_or_default();
+            // Built only after a failure, so a successful backup pays nothing.
+            // `join` keeps an absolute `backup_dir` as is, like the helper's
+            // own resolution of the root.
+            let backup_root = || backup_config.dest_dir.join(backup_dir);
+            let mut root_failed = false;
             create_backup_dir_parents(
                 &backup_config.dest_dir,
                 backup_dir,
                 parent,
                 &metadata_opts,
                 &backup_config.dir_cache,
-                |path| create_dir_all_sandboxed(env, path, 0o777),
+                |path| {
+                    let created = create_dir_all_sandboxed(env, path, 0o777);
+                    root_failed |= created.is_err() && path == backup_root();
+                    created
+                },
             )
+            .map_err(|error| {
+                if root_failed {
+                    crate::temp_guard::attach_commit_op(
+                        crate::temp_guard::CommitOp::BackupDir,
+                        &backup_root(),
+                        error,
+                    )
+                } else {
+                    error
+                }
+            })
         }
         None if dest_exists(env, parent) => Ok(()),
         None => create_dir_all_sandboxed(env, parent, 0o777),
