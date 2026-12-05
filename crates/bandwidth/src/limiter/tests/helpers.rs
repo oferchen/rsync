@@ -74,7 +74,7 @@ fn sleep_for_splits_large_durations_into_chunks() {
     let total = recorded
         .iter()
         .copied()
-        .try_fold(Duration::ZERO, |acc, chunk| acc.checked_add(chunk))
+        .try_fold(Duration::ZERO, std::time::Duration::checked_add)
         .expect("sum fits within Duration::MAX");
     assert_eq!(total, requested);
     assert!(
@@ -282,7 +282,7 @@ fn sleep_for_preserves_exact_total_duration() {
     let total = recorded
         .iter()
         .copied()
-        .try_fold(Duration::ZERO, |acc, chunk| acc.checked_add(chunk))
+        .try_fold(Duration::ZERO, std::time::Duration::checked_add)
         .expect("sum should fit");
 
     assert_eq!(total, specific);

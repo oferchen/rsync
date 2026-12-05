@@ -113,8 +113,10 @@ fn bucket_collisions_resolved_by_lower_half_check() {
     assert_eq!(b, vec![22]);
     assert_eq!(c, vec![33]);
 
-    let none: Vec<usize> = table.find_all(0x00FF, bucket_sum2).collect();
-    assert!(none.is_empty(), "unrelated discriminator must not leak");
+    assert!(
+        table.find_all(0x00FF, bucket_sum2).next().is_none(),
+        "unrelated discriminator must not leak"
+    );
 
     let synthesized_rsum = (u32::from(bucket_sum2) << 16) | 0x0001;
     assert_eq!(

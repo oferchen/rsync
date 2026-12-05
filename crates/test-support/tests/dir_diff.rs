@@ -226,7 +226,7 @@ fn large_file_streaming_compare_matches() {
     );
 
     // Flip one byte deep in the file; the streaming compare must catch it.
-    let mut corrupted = big.clone();
+    let mut corrupted = big;
     let mid = corrupted.len() / 2;
     corrupted[mid] ^= 0xff;
     write(b.path(), "big", &corrupted);

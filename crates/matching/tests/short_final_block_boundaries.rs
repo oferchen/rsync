@@ -182,7 +182,7 @@ fn a_wrapped_window_still_matches_the_tail_through_the_scan() {
 
     // Break an early block so the scan slides byte-by-byte and the ring buffer
     // wraps, instead of clearing on every aligned match.
-    let mut source = basis.clone();
+    let mut source = basis;
     source[BLOCK_LEN as usize + 1] ^= 0xFF;
 
     let script = scan(&source, &index);

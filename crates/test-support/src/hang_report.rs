@@ -44,7 +44,9 @@ pub fn run_reporting_hangs(command: &mut Command) -> io::Result<Output> {
 }
 
 fn set_watched(group: Option<u32>) {
-    *WATCHED_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = group;
+    *WATCHED_GROUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = group;
 }
 
 fn install_hook() -> io::Result<()> {
@@ -56,7 +58,9 @@ fn install_hook() -> io::Result<()> {
 /// The `SIGTERM` path: report every process of the watched group, kill the
 /// group, and fail the test.
 fn report_and_exit() {
-    let group = *WATCHED_GROUP.lock().unwrap_or_else(|e| e.into_inner());
+    let group = *WATCHED_GROUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(group) = group {
         eprintln!("hang: terminated while waiting on process group {group}");
         for pid in group_members(group) {
@@ -112,6 +116,8 @@ fn stat_fields(path: &str) -> Option<StatFields> {
 /// one can be taken.
 #[cfg(target_os = "linux")]
 fn describe_process(pid: u32) -> String {
+    use std::fmt::Write as _;
+
     let read = |p: String| std::fs::read_to_string(p).unwrap_or_default();
     let cmdline = read(format!("/proc/{pid}/cmdline")).replace('\0', " ");
     let mut out = format!("process {pid}: {}", cmdline.trim_end());
@@ -123,11 +129,13 @@ fn describe_process(pid: u32) -> String {
         for tid in tids {
             let task = format!("/proc/{pid}/task/{tid}");
             let state = stat_fields(&format!("{task}/stat")).map_or('?', |f| f.state);
-            out.push_str(&format!(
+            write!(
+                out,
                 "\n  thread {tid} {:<16} state {state} wchan {}",
                 read(format!("{task}/comm")).trim_end(),
                 read(format!("{task}/wchan")).trim_end(),
-            ));
+            )
+            .expect("writing to a String cannot fail");
         }
     }
     match Command::new("eu-stack")

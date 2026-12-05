@@ -736,7 +736,7 @@ fn matching_at_various_offsets() {
     let block_len = index.block_length();
 
     // Test different offset positions
-    for offset in [1, 10, 50, 100, 255, 512].iter() {
+    for offset in &[1, 10, 50, 100, 255, 512] {
         let mut input = vec![0xFFu8; *offset];
         input.extend_from_slice(&basis[..block_len]);
 
@@ -834,7 +834,7 @@ fn script_byte_accounting() {
     let basis: Vec<u8> = (0..10000).map(|i| (i % 251) as u8).collect();
     let index = build_index(&basis).expect("should build index");
 
-    let mut input = basis.clone();
+    let mut input = basis;
     // Modify some bytes to create mixed copy/literal
     for i in 0..100 {
         input[1000 + i] = 0xFF;
@@ -1509,7 +1509,7 @@ mod algorithm_correctness {
         let basis: Vec<u8> = (0..8192).map(|i| (i % 251) as u8).collect();
         let index = build_index(&basis).expect("index");
 
-        let mut input = basis.clone();
+        let mut input = basis;
         input[1000] = 0xFF;
 
         let script1 = generate_delta(&input[..], &index).expect("delta 1");
@@ -1536,7 +1536,7 @@ mod algorithm_correctness {
         // match it (`match.c:254-256`).
         let num_blocks = index.block_count();
 
-        let input = basis.clone();
+        let input = basis;
         let script = generate_delta(&input[..], &index).expect("delta");
 
         for token in script.tokens() {
@@ -1633,7 +1633,7 @@ mod algorithm_correctness {
                 // Various input modifications
                 let inputs: Vec<Vec<u8>> = vec![
                     basis.clone(),
-                    basis.iter().cloned().skip(100).collect(),
+                    basis.iter().copied().skip(100).collect(),
                     {
                         let mut v = vec![0xAA; 100];
                         v.extend_from_slice(basis);

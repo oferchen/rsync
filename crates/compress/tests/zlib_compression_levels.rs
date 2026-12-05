@@ -462,7 +462,7 @@ fn compression_level_from_numeric_valid_range() {
         let compression_level = result.unwrap();
         match compression_level {
             CompressionLevel::Precise(n) => {
-                assert_eq!(n.get() as u32, level);
+                assert_eq!(u32::from(n.get()), level);
             }
             _ => panic!("Expected Precise variant for level {level}"),
         }

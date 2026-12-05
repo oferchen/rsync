@@ -87,13 +87,13 @@ fn many_follower_records_do_not_stall_the_transfer() {
         Cell {
             label: "pull from 3.5.2",
             client: oc.clone(),
-            server: up.clone(),
+            server: up,
             pull: true,
         },
         Cell {
             label: "pull from this server",
             client: oc.clone(),
-            server: oc.clone(),
+            server: oc,
             pull: true,
         },
     ];

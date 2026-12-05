@@ -75,7 +75,7 @@ fn token_bucket_just_under_minimum_threshold() {
     // 99_999 bytes at 1 MB/s = 99.999ms < 100ms threshold
     let sleep = limiter.register(99_999);
 
-    assert!(sleep.is_noop() || sleep.requested() < Duration::from_micros(100_000));
+    assert!(sleep.is_noop() || sleep.requested() < Duration::from_millis(100));
 }
 
 #[test]

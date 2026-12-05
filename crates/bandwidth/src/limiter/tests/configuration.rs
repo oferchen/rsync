@@ -29,7 +29,7 @@ fn limiter_update_limit_resets_internal_state() {
     let expected_requested = baseline_sleeps
         .iter()
         .copied()
-        .fold(Duration::ZERO, |acc, chunk| acc.saturating_add(chunk));
+        .fold(Duration::ZERO, std::time::Duration::saturating_add);
     assert_eq!(sleep.requested(), expected_requested);
 }
 
@@ -61,7 +61,7 @@ fn limiter_reset_clears_state_and_preserves_configuration() {
     let expected_requested = baseline_sleeps
         .iter()
         .copied()
-        .fold(Duration::ZERO, |acc, chunk| acc.saturating_add(chunk));
+        .fold(Duration::ZERO, std::time::Duration::saturating_add);
     assert_eq!(sleep.requested(), expected_requested);
 }
 
@@ -163,9 +163,10 @@ fn limiter_change_combine_all_matches_folded_combination() {
         LimiterChange::Disabled,
     ];
 
-    let folded = changes
-        .into_iter()
-        .fold(LimiterChange::Unchanged, |acc, change| acc.combine(change));
+    let folded = changes.into_iter().fold(
+        LimiterChange::Unchanged,
+        super::super::change::LimiterChange::combine,
+    );
     assert_eq!(LimiterChange::combine_all(changes), folded);
 
     assert_eq!(

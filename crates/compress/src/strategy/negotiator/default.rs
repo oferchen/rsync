@@ -458,7 +458,7 @@ mod tests {
         // Base list is zlibx, zlib, none; zstd and lz4 each add one entry when
         // their feature is enabled (lz4 was added once its wire format was
         // validated against upstream).
-        let expected = 3 + cfg!(feature = "zstd") as usize + cfg!(feature = "lz4") as usize;
+        let expected = 3 + usize::from(cfg!(feature = "zstd")) + usize::from(cfg!(feature = "lz4"));
         assert_eq!(supported.len(), expected);
     }
 

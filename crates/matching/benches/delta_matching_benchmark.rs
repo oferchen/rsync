@@ -34,7 +34,7 @@ fn create_test_data(size: usize, change_percent: u8) -> (Vec<u8>, Vec<u8>) {
     let basis: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
 
     let mut modified = basis.clone();
-    let change_count = (size as f64 * (change_percent as f64 / 100.0)) as usize;
+    let change_count = (size as f64 * (f64::from(change_percent) / 100.0)) as usize;
 
     // Use deterministic "random" positions based on change_percent
     let seed = change_percent as usize * 7919;

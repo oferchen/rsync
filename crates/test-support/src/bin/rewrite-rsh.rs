@@ -22,12 +22,11 @@ fn main() {
     use std::thread;
 
     fn var(name: &str) -> Vec<u8> {
-        match env::var_os(name) {
-            Some(value) => value.into_encoded_bytes(),
-            None => {
-                eprintln!("rewrite-rsh: {name} is not set");
-                exit(1);
-            }
+        if let Some(value) = env::var_os(name) {
+            value.into_encoded_bytes()
+        } else {
+            eprintln!("rewrite-rsh: {name} is not set");
+            exit(1);
         }
     }
 

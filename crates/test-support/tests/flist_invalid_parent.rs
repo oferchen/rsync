@@ -224,13 +224,7 @@ fn an_entry_whose_parent_was_not_sent_aborts_the_transfer() {
 
     let dst = fx.root.join("push");
     fs::create_dir(&dst).unwrap();
-    let out = run(
-        &fx,
-        &oc,
-        &oc,
-        Rewrite::PushList,
-        &[src.clone(), remote(&dst) + "/"],
-    );
+    let out = run(&fx, &oc, &oc, Rewrite::PushList, &[src, remote(&dst) + "/"]);
     assert_aborted("push", &out);
     assert_eq!(
         tree(&dst),

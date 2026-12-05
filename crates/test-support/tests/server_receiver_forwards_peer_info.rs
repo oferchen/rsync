@@ -282,7 +282,7 @@ fn assert_server_frames_peer_info(side: ServerSide) {
         result.status,
         String::from_utf8_lossy(&result.stderr)
     );
-    if let ServerSide::Receiver = side {
+    if matches!(side, ServerSide::Receiver) {
         assert_eq!(
             fs::read(replay_dest.join("a.bin")).expect("replayed file"),
             content

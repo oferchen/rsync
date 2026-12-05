@@ -113,8 +113,8 @@ impl BitHash {
     }
 
     /// Zeroes every bit and re-sizes the array for `n_blocks`, preserving the
-    /// backing allocation, so the result equals
-    /// [`Self::with_block_count`]`(n_blocks)`.
+    /// backing allocation, so the result equals what
+    /// [`Self::with_block_count`] returns for `n_blocks`.
     ///
     /// Used by [`super::DeltaSignatureIndex::rebuild`] to recycle the bithash
     /// across files without re-allocating.
@@ -137,7 +137,7 @@ impl BitHash {
     #[allow(dead_code)]
     pub(super) fn utilization(&self) -> f64 {
         let set: u32 = self.bits.iter().map(|w| w.count_ones()).sum();
-        let total = (self.bits.len() as u64) * u64::BITS as u64;
+        let total = (self.bits.len() as u64) * u64::from(u64::BITS);
         if total == 0 {
             0.0
         } else {
@@ -165,7 +165,7 @@ impl BitHash {
 fn geometry(n_blocks: usize) -> (usize, u32) {
     let total_bits = 1usize << log2_bits_for(n_blocks);
     let words = total_bits / u64::BITS as usize;
-    let mask = ((total_bits - 1) as u64 & u32::MAX as u64) as u32;
+    let mask = ((total_bits - 1) as u64 & u64::from(u32::MAX)) as u32;
     (words, mask)
 }
 
@@ -182,7 +182,7 @@ fn log2_bits_for(n_blocks: usize) -> u32 {
         MIN_LOG2_BITS
     } else {
         // Smallest k with 2^k >= target_bits is `64 - leading_zeros(target_bits - 1)`.
-        let raw = u64::BITS - (target_bits - 1).leading_zeros();
+        let raw = (target_bits - 1).bit_width();
         raw.max(MIN_LOG2_BITS)
     };
     log2.min(MAX_LOG2_BITS)
@@ -228,14 +228,14 @@ mod tests {
     fn min_size_is_clamped() {
         let bh = BitHash::with_block_count(0);
         assert_eq!(bh.bits.len(), 1usize << (MIN_LOG2_BITS - 6));
-        assert_eq!(bh.mask as u64, (1u64 << MIN_LOG2_BITS) - 1);
+        assert_eq!(u64::from(bh.mask), (1u64 << MIN_LOG2_BITS) - 1);
     }
 
     #[test]
     fn max_size_is_capped() {
         let bh = BitHash::with_block_count(usize::MAX);
         assert_eq!(bh.bits.len(), 1usize << (MAX_LOG2_BITS - 6));
-        assert_eq!(bh.mask as u64, (1u64 << MAX_LOG2_BITS) - 1);
+        assert_eq!(u64::from(bh.mask), (1u64 << MAX_LOG2_BITS) - 1);
     }
 
     #[test]
@@ -279,7 +279,7 @@ mod tests {
         for i in 0..n_blocks as u64 {
             // Spread the rsums across the address space using a cheap mixer
             // so we approximate the uniform-random density bound.
-            let rsum = (i.wrapping_mul(0x9E37_79B9_7F4A_7C15) & u32::MAX as u64) as u32;
+            let rsum = (i.wrapping_mul(0x9E37_79B9_7F4A_7C15) & u64::from(u32::MAX)) as u32;
             bh.insert(rsum);
         }
         let util = bh.utilization();

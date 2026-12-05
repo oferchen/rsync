@@ -123,14 +123,12 @@ fn transfer(client: &Path, root: &Path, cell: &Cell) -> Output {
 }
 
 fn temps(dir: &Path) -> Vec<String> {
-    fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-                .filter(|name| name.starts_with(".z."))
-                .collect()
-        })
-        .unwrap_or_default()
+    fs::read_dir(dir).map_or_default(|entries| {
+        entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".z."))
+            .collect()
+    })
 }
 
 /// Asserts the 3.5.2 outcome for one cell.

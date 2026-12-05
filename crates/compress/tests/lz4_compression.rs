@@ -409,7 +409,7 @@ mod frame_streaming {
         let data = b"single byte test";
         let mut encoder = CountingLz4Encoder::with_sink(Vec::new(), CompressionLevel::Default);
 
-        for &byte in data.iter() {
+        for &byte in data {
             encoder.write(&[byte]).unwrap();
         }
 

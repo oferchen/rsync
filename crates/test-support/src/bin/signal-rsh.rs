@@ -138,7 +138,7 @@ fn hold(socket: &str) -> ! {
             std::io::stdout().lock(),
             c2s_at,
             fire,
-        )
+        );
     });
     let mut sink = [0u8; 1];
     while !matches!(link.read(&mut sink), Ok(0) | Err(_)) {}

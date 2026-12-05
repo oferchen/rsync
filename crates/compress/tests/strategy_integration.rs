@@ -142,8 +142,7 @@ fn algorithm_kind_for_protocol_version_follows_rsync_defaults() {
             assert_eq!(
                 CompressionAlgorithmKind::for_protocol_version(version),
                 CompressionAlgorithmKind::Zlib,
-                "Protocol version {} should fall back to Zlib when Zstd unavailable",
-                version
+                "Protocol version {version} should fall back to Zlib when Zstd unavailable"
             );
         }
     }

@@ -30,7 +30,7 @@ fn main() {
 fn run() -> i32 {
     use std::process::Command;
 
-    let mut args = std::env::args().skip(1).peekable();
+    let mut args = std::env::args().skip(1);
 
     let mut user: Option<String> = None;
     // Default matches upstream: cd to the user's home unless the host is "lh"
@@ -80,10 +80,10 @@ fn run() -> i32 {
         let script = if do_cd {
             match std::env::var("HOME") {
                 Ok(home) => format!("cd '{home}' && {joined}"),
-                Err(_) => joined.clone(),
+                Err(_) => joined,
             }
         } else {
-            joined.clone()
+            joined
         };
         let mut c = Command::new("sudo");
         c.args(["-H", "-u", &user, "sh", "-c", &script]);

@@ -32,7 +32,7 @@ pub enum LshError {
 impl std::fmt::Display for LshError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LshError::StubNotFound => write!(
+            Self::StubNotFound => write!(
                 f,
                 "lsh-stub binary missing at {}; refusing to fall back to a stale build",
                 crate::bin_path::workspace_bin_path(LSH_STUB_BIN).display()

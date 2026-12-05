@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn limiter_sleep_very_large_durations() {
-        let sleep = LimiterSleep::new(Duration::from_secs(86400), Duration::from_secs(86400));
+        let sleep = LimiterSleep::new(Duration::from_hours(24), Duration::from_hours(24));
         assert_eq!(sleep.requested().as_secs(), 86400);
         assert_eq!(sleep.actual().as_secs(), 86400);
     }

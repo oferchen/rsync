@@ -66,7 +66,7 @@ impl ScanCounters {
     /// Pairs the scan's confirmed `matches` with the replayed upstream
     /// counters, which stay zero when they were not replayed.
     fn from_replay(matches: u64, replay: Option<&UpstreamHashTable>) -> Self {
-        let probes = replay.map(UpstreamHashTable::counters).unwrap_or_default();
+        let probes = replay.map_or_default(UpstreamHashTable::counters);
         Self {
             matches,
             hash_hits: probes.hash_hits,
@@ -85,8 +85,7 @@ fn replay_unprobed_tail(
     window: &RingBuffer,
     offset: u64,
 ) {
-    let (front, back) = window.as_slices();
-    let tail = [front, back].concat();
+    let tail = <[&[u8]; 2]>::from(window.as_slices()).concat();
     let probed = usize::from(window.is_full());
     replay.probe_shrinking_tail(index, &tail[probed..], offset + probed as u64);
 }
@@ -324,7 +323,7 @@ fn merge_copy_runs<'a>(
 /// the previous full-block `Copy` whenever the next block continues it
 /// reproduces the sequential token stream exactly. A short final block is
 /// always its own token, as in the sequential scan.
-fn push_merged_copy<'a>(tokens: &mut Vec<DeltaToken<'a>>, run: &CopyRun, block_len: usize) {
+fn push_merged_copy(tokens: &mut Vec<DeltaToken<'_>>, run: &CopyRun, block_len: usize) {
     if run.len == block_len
         && let Some(DeltaToken::Copy { index, len }) = tokens.last_mut()
         && *len % block_len == 0
@@ -833,10 +832,10 @@ impl DeltaGenerator {
                     // bites, fewer than a tail's worth of bytes remain after
                     // this refill, so the EOF tail probe cannot run either.
                     let (w1, w2) = window.as_slices();
-                    let last_byte = if !w2.is_empty() {
-                        w2[w2.len() - 1]
-                    } else {
+                    let last_byte = if w2.is_empty() {
                         w1[w1.len() - 1]
+                    } else {
+                        w2[w2.len() - 1]
                     };
                     if emit_literals {
                         let skip1 = if w2.is_empty() {
@@ -1086,7 +1085,6 @@ impl DeltaGenerator {
                 if copy_runs.is_none() {
                     flush_seq_match_run(&mut tokens, &mut run_start_idx, &mut run_len, block_len);
                 }
-                continue;
             }
         }
 
@@ -1375,16 +1373,14 @@ impl DeltaGenerator {
                 index.find_match_slices_with(digest, first, second, inplace_ok);
 
             let Some(mut match_idx) = matched else {
-                if !had_weak_candidate {
-                    consecutive_false_offsets = 0;
-                } else {
+                if had_weak_candidate {
                     consecutive_false_offsets += 1;
                     if consecutive_false_offsets >= 4 && block_len > 1 {
                         let (w1, w2) = window.as_slices();
-                        let last_byte = if !w2.is_empty() {
-                            w2[w2.len() - 1]
-                        } else {
+                        let last_byte = if w2.is_empty() {
                             w1[w1.len() - 1]
+                        } else {
+                            w2[w2.len() - 1]
                         };
                         let skip1 = if w2.is_empty() {
                             w1.len() - 1
@@ -1426,6 +1422,8 @@ impl DeltaGenerator {
                         offset += (block_len - 1) as u64;
                         consecutive_false_offsets = 3;
                     }
+                } else {
+                    consecutive_false_offsets = 0;
                 }
                 continue;
             };
@@ -1522,12 +1520,11 @@ impl DeltaGenerator {
                 let adj = index
                     .try_next_match_slices(match_idx, adj_digest, f, s)
                     .filter(|&idx| self.basis_offset_ok(index, block_len, idx, offset));
-                match adj {
-                    Some(next_idx) => match_idx = next_idx,
-                    None => {
-                        recheck_window = true;
-                        break;
-                    }
+                if let Some(next_idx) = adj {
+                    match_idx = next_idx;
+                } else {
+                    recheck_window = true;
+                    break;
                 }
             }
 
@@ -2270,7 +2267,7 @@ mod tests {
             .iter()
             .filter_map(|t| match t {
                 DeltaToken::Copy { len, .. } => Some(*len),
-                _ => None,
+                DeltaToken::Literal(_) => None,
             })
             .sum();
         // The fallback is the ungated scan, which also takes the short final
@@ -2468,7 +2465,9 @@ mod tests {
                 assert_eq!(*idx, 0, "the coalesced run must start at basis block 0");
                 assert_eq!(*len, data.len(), "the run must cover every basis block");
             }
-            other => panic!("expected a single Copy token, got {other:?}"),
+            other @ DeltaToken::Literal(_) => {
+                panic!("expected a single Copy token, got {other:?}")
+            }
         }
 
         // Block-skip proof: the matched path takes the adjacency fast-path

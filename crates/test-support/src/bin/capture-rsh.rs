@@ -31,12 +31,11 @@ use std::time::Duration;
 use test_support::transcript::{TRANSCRIPT_C2S_ENV as C2S_ENV, TRANSCRIPT_S2C_ENV as S2C_ENV};
 
 fn capture_path(var: &str) -> PathBuf {
-    match env::var_os(var) {
-        Some(path) => PathBuf::from(path),
-        None => {
-            eprintln!("capture-rsh: {var} is not set; refusing to run without a capture sink");
-            exit(1);
-        }
+    if let Some(path) = env::var_os(var) {
+        PathBuf::from(path)
+    } else {
+        eprintln!("capture-rsh: {var} is not set; refusing to run without a capture sink");
+        exit(1);
     }
 }
 

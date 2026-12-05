@@ -137,10 +137,10 @@ pub enum DirDiffError {
 impl std::fmt::Display for DirDiffError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DirDiffError::Unsupported(attr) => {
+            Self::Unsupported(attr) => {
                 write!(f, "DirDiff option {attr} is not yet implemented")
             }
-            DirDiffError::Io(e) => write!(f, "DirDiff traversal failed: {e}"),
+            Self::Io(e) => write!(f, "DirDiff traversal failed: {e}"),
         }
     }
 }
@@ -149,7 +149,7 @@ impl std::error::Error for DirDiffError {}
 
 impl From<io::Error> for DirDiffError {
     fn from(e: io::Error) -> Self {
-        DirDiffError::Io(e)
+        Self::Io(e)
     }
 }
 
@@ -247,9 +247,9 @@ pub enum DirDiffEntry {
 impl std::fmt::Display for DirDiffEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DirDiffEntry::OnlyInExpected(p) => write!(f, "only in expected: {}", p.display()),
-            DirDiffEntry::OnlyInActual(p) => write!(f, "only in actual: {}", p.display()),
-            DirDiffEntry::TypeMismatch {
+            Self::OnlyInExpected(p) => write!(f, "only in expected: {}", p.display()),
+            Self::OnlyInActual(p) => write!(f, "only in actual: {}", p.display()),
+            Self::TypeMismatch {
                 path,
                 expected,
                 actual,
@@ -258,7 +258,7 @@ impl std::fmt::Display for DirDiffEntry {
                 "type mismatch at {}: expected {expected}, actual {actual}",
                 path.display()
             ),
-            DirDiffEntry::ContentMismatch {
+            Self::ContentMismatch {
                 path,
                 expected_len,
                 actual_len,
@@ -267,7 +267,7 @@ impl std::fmt::Display for DirDiffEntry {
                 "content mismatch at {}: expected {expected_len} bytes, actual {actual_len} bytes",
                 path.display()
             ),
-            DirDiffEntry::ModeMismatch {
+            Self::ModeMismatch {
                 path,
                 expected,
                 actual,
@@ -276,7 +276,7 @@ impl std::fmt::Display for DirDiffEntry {
                 "mode mismatch at {}: expected {expected:04o}, actual {actual:04o}",
                 path.display()
             ),
-            DirDiffEntry::OwnerMismatch {
+            Self::OwnerMismatch {
                 path,
                 expected,
                 actual,
@@ -289,7 +289,7 @@ impl std::fmt::Display for DirDiffEntry {
                 actual.0,
                 actual.1
             ),
-            DirDiffEntry::MtimeMismatch {
+            Self::MtimeMismatch {
                 path,
                 expected,
                 actual,
@@ -298,7 +298,7 @@ impl std::fmt::Display for DirDiffEntry {
                 "mtime mismatch at {}: expected {expected}, actual {actual}",
                 path.display()
             ),
-            DirDiffEntry::SymlinkMismatch {
+            Self::SymlinkMismatch {
                 path,
                 expected,
                 actual,
@@ -440,8 +440,9 @@ fn compare_metadata(
             });
         }
     }
+    #[cfg(unix)]
     if opts.check_owner
-        && let (Some(eo), Some(ao)) = (owner(em), owner(am))
+        && let (eo, ao) = (owner(em), owner(am))
         && eo != ao
     {
         out.push(DirDiffEntry::OwnerMismatch {
@@ -473,7 +474,7 @@ fn files_equal(a: &Path, b: &Path, len: u64) -> Result<bool, DirDiffError> {
     loop {
         let na = read_full(&mut fa, &mut ba)?;
         let nb = read_full(&mut fb, &mut bb)?;
-        if na != nb || ba[..na] != bb[..nb] {
+        if ba[..na] != bb[..nb] {
             return Ok(false);
         }
         if na == 0 {
@@ -520,14 +521,9 @@ fn mode_bits(m: &fs::Metadata) -> u32 {
 }
 
 #[cfg(unix)]
-fn owner(m: &fs::Metadata) -> Option<(u32, u32)> {
+fn owner(m: &fs::Metadata) -> (u32, u32) {
     use std::os::unix::fs::MetadataExt;
-    Some((m.uid(), m.gid()))
-}
-
-#[cfg(not(unix))]
-fn owner(_m: &fs::Metadata) -> Option<(u32, u32)> {
-    None
+    (m.uid(), m.gid())
 }
 
 fn mtime_secs(m: &fs::Metadata) -> Option<i64> {

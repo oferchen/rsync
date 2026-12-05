@@ -262,7 +262,7 @@ fn seq_match_falls_back_on_mismatch() {
         .expect("script");
 
     // Apply round-trip must hold even with the fallback path engaged.
-    let mut basis_cursor = Cursor::new(basis.clone());
+    let mut basis_cursor = Cursor::new(basis);
     let mut output = Vec::new();
     apply_delta(&mut basis_cursor, &mut output, &index, &script).expect("apply");
     assert_eq!(output, source);
@@ -368,16 +368,15 @@ fn generator_emits_single_copy_token_over_full_basis() {
     let index = build_index(&basis).expect("index");
     let generator = DeltaGenerator::new();
     let script = generator
-        .generate(Cursor::new(basis.clone()), &index)
+        .generate(Cursor::new(basis), &index)
         .expect("script");
-    let copy_tokens: Vec<&DeltaToken> = script
+    let copy_tokens = script
         .tokens()
         .iter()
         .filter(|t| matches!(t, DeltaToken::Copy { .. }))
-        .collect();
+        .count();
     assert_eq!(
-        copy_tokens.len(),
-        1,
+        copy_tokens, 1,
         "seq-match must coalesce the chain into one Copy token"
     );
 }

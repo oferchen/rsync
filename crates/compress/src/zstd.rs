@@ -629,9 +629,8 @@ mod tests {
                 workers,
             );
             if workers.is_some() && !SUPPORTS_MULTITHREAD {
-                let err = match result {
-                    Ok(_) => panic!("expected Unsupported for {workers:?}"),
-                    Err(e) => e,
+                let Err(err) = result else {
+                    panic!("expected Unsupported for {workers:?}")
                 };
                 assert_eq!(err.kind(), io::ErrorKind::Unsupported);
                 continue;

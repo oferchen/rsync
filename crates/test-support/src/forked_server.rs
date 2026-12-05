@@ -335,7 +335,7 @@ impl Drop for ForkedServer {
             // says so: a client still queued on a listener whose last holder
             // exits reads ECONNRESET. Name how the server ended.
             Ok(end) if std::thread::panicking() => {
-                if let Some(report) = self.early_end_report(&end) {
+                if let Some(report) = self.early_end_report(end) {
                     eprintln!("{report}");
                 }
             }
@@ -351,7 +351,7 @@ impl ForkedServer {
     ///
     /// A server the handle had to kill records no outcome and ends by the
     /// `SIGKILL` it was sent; anything else is an end of its own.
-    fn early_end_report(&self, end: &platform::session_fork::ChildEnd) -> Option<String> {
+    fn early_end_report(&self, end: platform::session_fork::ChildEnd) -> Option<String> {
         use platform::session_fork::ChildEnd;
 
         let pid = self.pid;
@@ -369,7 +369,7 @@ impl ForkedServer {
                 }
                 None => format!("test server {pid} had already ended ({end:?}): {text:?}"),
             }),
-            Err(_) if *end == ChildEnd::Signalled(platform::signal::SIGKILL) => None,
+            Err(_) if end == ChildEnd::Signalled(platform::signal::SIGKILL) => None,
             Err(_) => Some(format!(
                 "test server {pid} had already ended without an outcome ({end:?})"
             )),
@@ -524,7 +524,7 @@ mod tests {
         });
         await_child_end(server.pid).expect("observe the end");
         let report = server
-            .early_end_report(&ChildEnd::Exited(5))
+            .early_end_report(ChildEnd::Exited(5))
             .expect("an early end is reported");
         assert!(report.contains("exit 5: could not start"), "{report}");
     }
@@ -564,7 +564,7 @@ mod tests {
             .expect_err("the queued connection is reset");
         assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
         let report = server
-            .early_end_report(&ChildEnd::Exited(10))
+            .early_end_report(ChildEnd::Exited(10))
             .expect("an early end is reported");
         assert!(report.contains("ended before accepting"), "{report}");
     }
@@ -603,7 +603,7 @@ mod tests {
             }
         });
         assert_eq!(
-            server.early_end_report(&ChildEnd::Signalled(platform::signal::SIGKILL)),
+            server.early_end_report(ChildEnd::Signalled(platform::signal::SIGKILL)),
             None
         );
     }
