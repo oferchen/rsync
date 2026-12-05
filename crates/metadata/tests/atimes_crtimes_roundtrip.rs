@@ -114,14 +114,11 @@ fn crtimes_round_trip_preserves_source_birthtime() {
     // Linux exposes birthtime via statx only on kernel 4.11+ and only when
     // the filesystem reports it. If `created()` is unavailable, the apply
     // path is a no-op by design and there is nothing to assert.
-    let source_created = match source_meta.created() {
-        Ok(c) => c,
-        Err(_) => {
-            eprintln!(
-                "skipping: source filesystem does not expose a birthtime (statx STATX_BTIME unsupported)",
-            );
-            return;
-        }
+    let Ok(source_created) = source_meta.created() else {
+        eprintln!(
+            "skipping: source filesystem does not expose a birthtime (statx STATX_BTIME unsupported)",
+        );
+        return;
     };
 
     let opts = MetadataOptions::new()

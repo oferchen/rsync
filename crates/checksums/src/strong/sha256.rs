@@ -105,7 +105,7 @@ impl StrongDigest for Sha256 {
     const DIGEST_LEN: usize = 32;
 
     fn with_seed((): Self::Seed) -> Self {
-        Sha256::new()
+        Self::new()
     }
 
     fn update(&mut self, data: &[u8]) {
@@ -359,7 +359,7 @@ mod tests {
         let expected = Sha256::digest(data);
 
         let mut hasher = Sha256::new();
-        for &byte in data.iter() {
+        for &byte in data {
             hasher.update(&[byte]);
         }
         assert_eq!(hasher.finalize(), expected);

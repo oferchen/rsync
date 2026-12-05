@@ -420,7 +420,7 @@ mod streaming_api {
     fn streaming_byte_by_byte() {
         let data = b"The quick brown fox jumps over the lazy dog";
         let mut hasher = Md5::new();
-        for &byte in data.iter() {
+        for &byte in data {
             hasher.update(&[byte]);
         }
         let streaming = hasher.finalize();
@@ -599,7 +599,7 @@ mod system_md5sum_comparison {
 
         // md5sum output format: "hash  -" or "hash  filename"
         let stdout = String::from_utf8(output.stdout).ok()?;
-        stdout.split_whitespace().next().map(|s| s.to_lowercase())
+        stdout.split_whitespace().next().map(str::to_lowercase)
     }
 
     #[test]
@@ -939,9 +939,9 @@ mod batch_api {
     #[test]
     fn batch_matches_sequential() {
         let inputs: Vec<Vec<u8>> = (0..100)
-            .map(|i| (0..((i % 50) + 1)).map(|j| (j % 256) as u8).collect())
+            .map(|i| (0..=(i % 50)).map(|j| (j % 256) as u8).collect())
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = md5_digest_batch(&input_refs);
         let sequential_results: Vec<[u8; 16]> = inputs.iter().map(|v| Md5::digest(v)).collect();

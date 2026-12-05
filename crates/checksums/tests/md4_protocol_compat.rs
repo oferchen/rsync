@@ -141,7 +141,7 @@ fn streaming_byte_by_byte() {
     let oneshot = Md4::digest(data);
 
     let mut hasher = Md4::new();
-    for &byte in data.iter() {
+    for &byte in data {
         hasher.update(&[byte]);
     }
     let streaming = hasher.finalize();

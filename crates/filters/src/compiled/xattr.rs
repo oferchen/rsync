@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use super::pattern::{CompiledPattern, compile_patterns};
-use crate::{FilterAction, FilterError, FilterRule};
+use crate::{FilterAction, FilterRule};
 
 /// Which end of the transfer is consulting the xattr chain.
 ///
@@ -61,26 +61,20 @@ impl CompiledXattrRule {
     /// rules (via [`compile_patterns`]) is used so wildcard semantics stay in
     /// lockstep with the path chain.
     ///
-    /// Returns `Ok(None)` for a meta action, which carries no xattr decision.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FilterError`] if the pattern is not a valid glob.
-    pub(crate) fn new(rule: FilterRule) -> Result<Option<Self>, FilterError> {
+    /// Returns `None` for a meta action, which carries no xattr decision.
+    pub(crate) fn new(rule: FilterRule) -> Option<Self> {
         debug_assert!(rule.xattr_only, "non-xattr rule compiled as xattr rule");
-        let Some(action) = rule.action.xattr_decision() else {
-            return Ok(None);
-        };
+        let action = rule.action.xattr_decision()?;
         let mut patterns = std::collections::HashSet::with_capacity(1);
         patterns.insert(rule.pattern.clone());
-        let matchers = compile_patterns(patterns, false)?;
-        Ok(Some(Self {
+        let matchers = compile_patterns(patterns, false);
+        Some(Self {
             action,
             matchers,
             negate: rule.negate,
             applies_to_sender: rule.applies_to_sender,
             applies_to_receiver: rule.applies_to_receiver,
-        }))
+        })
     }
 
     /// Returns the rule's action, used to resolve the first-match-wins decision.

@@ -96,7 +96,7 @@ impl FilterSet {
         // single source-ordered pass.
         let mut order = 0usize;
 
-        for rule in rules.into_iter() {
+        for rule in rules {
             // upstream: exclude.c:1013 rule_matches() - an `x`-modifier rule
             // matches xattr names only, never a path. Route it into its own
             // chain instead of dropping it so `--filter='-x user.foo'` can be
@@ -106,20 +106,20 @@ impl FilterSet {
                 // decision: the four side-bound spellings all collapse onto
                 // upstream's include/exclude pair (exclude.c:1345-1358), and a
                 // meta action yields None.
-                if let Some(compiled) = CompiledXattrRule::new(rule)? {
+                if let Some(compiled) = CompiledXattrRule::new(rule) {
                     xattr.push(compiled);
                 }
                 continue;
             }
             match rule.action {
                 FilterAction::Include | FilterAction::Exclude => {
-                    let mut compiled = CompiledRule::new(rule)?;
+                    let mut compiled = CompiledRule::new(rule);
                     compiled.order = order;
                     order += 1;
                     include_exclude.push(compiled);
                 }
                 FilterAction::Protect | FilterAction::Risk => {
-                    let mut compiled = CompiledRule::new(rule)?;
+                    let mut compiled = CompiledRule::new(rule);
                     compiled.order = order;
                     order += 1;
                     protect_risk.push(compiled);
@@ -817,8 +817,7 @@ mod tests {
 
     #[test]
     fn cvs_exclusion_rules_not_empty() {
-        let rules: Vec<_> = cvs_exclusion_rules(false).collect();
-        assert!(!rules.is_empty());
+        assert!(cvs_exclusion_rules(false).next().is_some());
     }
 
     #[test]
@@ -890,8 +889,7 @@ mod tests {
 
     #[test]
     fn apple_double_exclusion_rules_not_empty() {
-        let rules: Vec<_> = apple_double_exclusion_rules(false).collect();
-        assert!(!rules.is_empty());
+        assert!(apple_double_exclusion_rules(false).next().is_some());
     }
 
     #[test]

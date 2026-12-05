@@ -203,7 +203,7 @@ fn accumulate_chunk_sse2(
         while chunk.len() >= SSE2_BLOCK_LEN {
             // SAFETY: the loop condition guarantees 16 readable bytes at
             // `chunk.as_ptr()`, and `_mm_loadu_si128` has no alignment requirement.
-            let block = unsafe { _mm_loadu_si128(chunk.as_ptr() as *const __m128i) };
+            let block = unsafe { _mm_loadu_si128(chunk.as_ptr().cast::<__m128i>()) };
             // Sign-extend bytes to i16 in two halves: unpack against `cmplt(block,0)`
             // which gives 0xFF where the byte is negative, replicating the sign bit
             // into the high byte of each i16 lane.
@@ -277,7 +277,7 @@ fn accumulate_chunk_avx2(
         while chunk.len() >= AVX2_BLOCK_LEN {
             // SAFETY: the loop condition guarantees 32 readable bytes at
             // `chunk.as_ptr()`, and `_mm256_loadu_si256` has no alignment requirement.
-            let block = unsafe { _mm256_loadu_si256(chunk.as_ptr() as *const __m256i) };
+            let block = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast::<__m256i>()) };
 
             // s2 += AVX2_BLOCK_LEN * s1, in-vector. Uses ss1 *before* the
             // byte-sum is folded in. Upstream:

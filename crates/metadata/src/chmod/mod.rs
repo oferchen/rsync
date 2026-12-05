@@ -59,7 +59,7 @@ impl ChmodModifiers {
     }
 
     /// Appends clauses from another [`ChmodModifiers`] value.
-    pub fn extend(&mut self, other: ChmodModifiers) {
+    pub fn extend(&mut self, other: Self) {
         self.clauses.extend(other.clauses);
     }
 

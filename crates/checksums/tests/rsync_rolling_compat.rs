@@ -51,10 +51,10 @@ fn single_byte_matches_formula() {
         let mut checksum = RollingChecksum::new();
         checksum.update(&[byte]);
 
-        let signed = ((byte as i8) as i32) as u32;
+        let signed = i32::from(byte as i8) as u32;
         let expected_s1 = (signed & 0xFFFF) as u16;
         let expected_s2 = (signed & 0xFFFF) as u16;
-        let expected_value = ((expected_s2 as u32) << 16) | (expected_s1 as u32);
+        let expected_value = (u32::from(expected_s2) << 16) | u32::from(expected_s1);
 
         assert_eq!(
             checksum.digest().sum1(),
@@ -86,7 +86,7 @@ fn two_bytes_matches_formula() {
 
     let expected_s1 = (0x12 + 0x34) as u16; // 0x46
     let expected_s2 = (0x12 + 0x46) as u16; // 0x58
-    let expected_value = ((expected_s2 as u32) << 16) | (expected_s1 as u32);
+    let expected_value = (u32::from(expected_s2) << 16) | u32::from(expected_s1);
 
     assert_eq!(checksum.digest().sum1(), expected_s1);
     assert_eq!(checksum.digest().sum2(), expected_s2);
@@ -109,8 +109,8 @@ fn components_truncated_to_16_bits() {
     // Both are u16 (16-bit values)
     // Verify value packing
     let value = checksum.value();
-    assert_eq!(value & 0xFFFF, s1 as u32);
-    assert_eq!(value >> 16, s2 as u32);
+    assert_eq!(value & 0xFFFF, u32::from(s1));
+    assert_eq!(value >> 16, u32::from(s2));
 }
 
 /// Test rolling update matches recomputation.
@@ -431,7 +431,7 @@ fn simd_scalar_compatibility() {
         // Verify internal consistency
         assert_eq!(
             value,
-            ((digest.sum2() as u32) << 16) | (digest.sum1() as u32)
+            (u32::from(digest.sum2()) << 16) | u32::from(digest.sum1())
         );
         assert_eq!(digest.len(), data.len());
     }

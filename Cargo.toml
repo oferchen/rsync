@@ -493,6 +493,17 @@ unnecessary_debug_formatting = "allow"
 # arithmetic must match upstream's C float results
 suboptimal_flops = "allow"
 
+# Allow unnecessary_wraps - a cfg-gated function keeps one signature on every
+# platform; its no-op stub (e.g. Windows ownership, special files) returns
+# Ok(()) where the Unix body can fail, and unwrapping it would force cfg on
+# every caller
+unnecessary_wraps = "allow"
+
+# Allow cast_ptr_alignment - SIMD unaligned loads (_mm_loadu_si128,
+# _mm256_loadu_si256) take a vector-typed pointer but have no alignment
+# requirement; the byte-to-vector pointer cast they need is always sound
+cast_ptr_alignment = "allow"
+
 # ---- Nursery lints that are too experimental or noisy ----
 
 # Allow missing_const_for_fn - too many false positives with complex initialization

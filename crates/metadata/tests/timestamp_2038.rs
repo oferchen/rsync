@@ -324,7 +324,7 @@ fn no_overflow_at_i32_max_boundary() {
     fs::write(&dest, b"overflow test").expect("write dest");
 
     // Test exactly at i32::MAX (the overflow point)
-    let critical_timestamp = FileTime::from_unix_time(i32::MAX as i64, 999_999_999);
+    let critical_timestamp = FileTime::from_unix_time(i64::from(i32::MAX), 999_999_999);
     set_file_times(&source, critical_timestamp, critical_timestamp).expect("set times at i32::MAX");
 
     let metadata = fs::metadata(&source).expect("source metadata");
@@ -353,7 +353,7 @@ fn no_overflow_just_past_i32_max() {
     fs::write(&dest, b"overflow test").expect("write dest");
 
     // Test one second past i32::MAX
-    let past_overflow = FileTime::from_unix_time((i32::MAX as i64) + 1, 0);
+    let past_overflow = FileTime::from_unix_time(i64::from(i32::MAX) + 1, 0);
     set_file_times(&source, past_overflow, past_overflow).expect("set times past i32::MAX");
 
     let metadata = fs::metadata(&source).expect("source metadata");

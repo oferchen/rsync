@@ -57,7 +57,7 @@ fn dir_merge_config_perishable() {
 #[test]
 fn dir_merge_config_clone() {
     let config = DirMergeConfig::new(".rsync-filter").with_inherit(false);
-    let cloned = config.clone();
+    let cloned = config;
     assert_eq!(cloned.filename(), ".rsync-filter");
     assert!(!cloned.inherits());
 }

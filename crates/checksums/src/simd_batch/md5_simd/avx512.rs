@@ -1085,9 +1085,9 @@ unsafe fn process_block_avx512(
         b = in(reg) state_b.0.as_mut_ptr(),
         c = in(reg) state_c.0.as_mut_ptr(),
         d = in(reg) state_d.0.as_mut_ptr(),
-        m = in(reg) m.as_ptr() as *const u32,
+        m = in(reg) m.as_ptr().cast::<u32>(),
         k = in(reg) k_ptr,
-        mask = in(reg) mask_bits as u32,
+        mask = in(reg) u32::from(mask_bits),
         // Clobber all ZMM registers used
         out("zmm0") _, out("zmm1") _, out("zmm2") _, out("zmm3") _,
         out("zmm4") _, out("zmm5") _, out("zmm6") _, out("zmm7") _,

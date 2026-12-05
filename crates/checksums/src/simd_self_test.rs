@@ -173,7 +173,7 @@ fn generate_pattern(size: usize, size_idx: usize, pattern_idx: usize) -> Vec<u8>
             let mut state: u64 = 0x9E37_79B9_7F4A_7C15
                 ^ ((size_idx as u64) << 32)
                 ^ (pattern_idx as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            for slot in data.iter_mut() {
+            for slot in &mut data {
                 state = state
                     .wrapping_mul(6_364_136_223_846_793_005)
                     .wrapping_add(1_442_695_040_888_963_407);

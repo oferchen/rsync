@@ -1145,17 +1145,14 @@ fn rule_separator_is_space_or_underscore_only() {
     ];
     for &(line, expected) in cases {
         let parsed = parse_rules(line, Path::new("test"));
-        match expected {
-            Some((action, pattern)) => {
-                let rules = parsed.unwrap_or_else(|e| panic!("`{line:?}` must parse: {e}"));
-                assert_eq!(rules.len(), 1, "{line:?}");
-                assert_eq!(rules[0].action(), action, "{line:?}");
-                assert_eq!(rules[0].pattern(), pattern, "{line:?}");
-            }
-            None => {
-                let rendered = parsed.expect_err(line).to_string();
-                assert_modifier_rejected_without_echo(&rendered, line);
-            }
+        if let Some((action, pattern)) = expected {
+            let rules = parsed.unwrap_or_else(|e| panic!("`{line:?}` must parse: {e}"));
+            assert_eq!(rules.len(), 1, "{line:?}");
+            assert_eq!(rules[0].action(), action, "{line:?}");
+            assert_eq!(rules[0].pattern(), pattern, "{line:?}");
+        } else {
+            let rendered = parsed.expect_err(line).to_string();
+            assert_modifier_rejected_without_echo(&rendered, line);
         }
     }
 }

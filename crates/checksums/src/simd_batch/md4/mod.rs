@@ -156,7 +156,7 @@ impl Md4Dispatcher {
             Backend::Avx512 => {
                 #[cfg(target_arch = "x86_64")]
                 {
-                    self.digest_batch_avx512(inputs)
+                    Self::digest_batch_avx512(inputs)
                 }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
@@ -166,7 +166,7 @@ impl Md4Dispatcher {
             Backend::Avx2 => {
                 #[cfg(target_arch = "x86_64")]
                 {
-                    self.digest_batch_avx2(inputs)
+                    Self::digest_batch_avx2(inputs)
                 }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
@@ -176,7 +176,7 @@ impl Md4Dispatcher {
             Backend::Sse41 | Backend::Ssse3 | Backend::Sse2 => {
                 #[cfg(target_arch = "x86_64")]
                 {
-                    self.digest_batch_sse2(inputs)
+                    Self::digest_batch_sse2(inputs)
                 }
                 #[cfg(not(target_arch = "x86_64"))]
                 {
@@ -186,7 +186,7 @@ impl Md4Dispatcher {
             Backend::Neon => {
                 #[cfg(target_arch = "aarch64")]
                 {
-                    self.digest_batch_neon(inputs)
+                    Self::digest_batch_neon(inputs)
                 }
                 #[cfg(not(target_arch = "aarch64"))]
                 {
@@ -196,7 +196,7 @@ impl Md4Dispatcher {
             Backend::Wasm => {
                 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
                 {
-                    self.digest_batch_wasm(inputs)
+                    Self::digest_batch_wasm(inputs)
                 }
                 #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
                 {
@@ -214,7 +214,7 @@ impl Md4Dispatcher {
     /// AVX-512 batched digest implementation.
     #[cfg(target_arch = "x86_64")]
     #[allow(unsafe_code)]
-    fn digest_batch_avx512<T: AsRef<[u8]>>(&self, inputs: &[T]) -> Vec<Digest> {
+    fn digest_batch_avx512<T: AsRef<[u8]>>(inputs: &[T]) -> Vec<Digest> {
         let mut results = Vec::with_capacity(inputs.len());
         let chunks = inputs.chunks(16);
 
@@ -258,7 +258,7 @@ impl Md4Dispatcher {
     /// AVX2 batched digest implementation.
     #[cfg(target_arch = "x86_64")]
     #[allow(unsafe_code)]
-    fn digest_batch_avx2<T: AsRef<[u8]>>(&self, inputs: &[T]) -> Vec<Digest> {
+    fn digest_batch_avx2<T: AsRef<[u8]>>(inputs: &[T]) -> Vec<Digest> {
         let mut results = Vec::with_capacity(inputs.len());
         let chunks = inputs.chunks(8);
 
@@ -294,7 +294,7 @@ impl Md4Dispatcher {
     /// SSE2 batched digest implementation.
     #[cfg(target_arch = "x86_64")]
     #[allow(unsafe_code)]
-    fn digest_batch_sse2<T: AsRef<[u8]>>(&self, inputs: &[T]) -> Vec<Digest> {
+    fn digest_batch_sse2<T: AsRef<[u8]>>(inputs: &[T]) -> Vec<Digest> {
         let mut results = Vec::with_capacity(inputs.len());
         let chunks = inputs.chunks(4);
 
@@ -326,7 +326,7 @@ impl Md4Dispatcher {
     /// NEON batched digest implementation.
     #[cfg(target_arch = "aarch64")]
     #[allow(unsafe_code)]
-    fn digest_batch_neon<T: AsRef<[u8]>>(&self, inputs: &[T]) -> Vec<Digest> {
+    fn digest_batch_neon<T: AsRef<[u8]>>(inputs: &[T]) -> Vec<Digest> {
         let mut results = Vec::with_capacity(inputs.len());
         let chunks = inputs.chunks(4);
 
@@ -357,7 +357,7 @@ impl Md4Dispatcher {
 
     /// WASM SIMD batched digest implementation.
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    fn digest_batch_wasm<T: AsRef<[u8]>>(&self, inputs: &[T]) -> Vec<Digest> {
+    fn digest_batch_wasm<T: AsRef<[u8]>>(inputs: &[T]) -> Vec<Digest> {
         let mut results = Vec::with_capacity(inputs.len());
         let chunks = inputs.chunks(4);
 

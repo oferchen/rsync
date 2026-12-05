@@ -748,9 +748,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        inner
-            .include_exclude
-            .push(CompiledRule::new(rule).expect("compile"));
+        inner.include_exclude.push(CompiledRule::new(rule));
     }
 
     /// UTS-V3.B regression: `+ /bar/` under Deletion against `./bar/.filt`

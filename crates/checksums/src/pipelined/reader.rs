@@ -363,7 +363,7 @@ fn read_exact_or_eof<R: Read>(reader: &mut R, buffer: &mut [u8]) -> io::Result<u
         match reader.read(&mut buffer[total_read..]) {
             Ok(0) => break,
             Ok(n) => total_read += n,
-            Err(ref e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(ref e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
         }
     }

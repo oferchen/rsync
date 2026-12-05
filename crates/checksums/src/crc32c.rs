@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn each_single_byte_is_unique() {
         let checksums: Vec<u32> = (0u8..=255).map(|b| crc32c_bytes(&[b])).collect();
-        let mut sorted = checksums.clone();
+        let mut sorted = checksums;
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), 256);
@@ -243,7 +243,7 @@ mod tests {
         let expected = crc32c_bytes(data);
 
         let mut hasher = Crc32cHasher::new();
-        for &byte in data.iter() {
+        for &byte in data {
             hasher.update(&[byte]);
         }
         assert_eq!(hasher.finalize(), expected);

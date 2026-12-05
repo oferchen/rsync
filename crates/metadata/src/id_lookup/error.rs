@@ -74,7 +74,7 @@ impl From<LookupError> for io::Error {
         let kind = match &err {
             LookupError::Database(inner) | LookupError::Converter(inner) => inner.kind(),
         };
-        io::Error::new(kind, err)
+        Self::new(kind, err)
     }
 }
 

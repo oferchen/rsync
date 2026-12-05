@@ -158,7 +158,7 @@ unsafe fn process_block_avx512(
     m: &[Aligned512; 16],
     mask_bits: u16,
 ) {
-    let m_ptr = m.as_ptr() as *const u32;
+    let m_ptr = m.as_ptr().cast::<u32>();
 
     // Register allocation:
     // zmm0 = a, zmm1 = b, zmm2 = c, zmm3 = d
@@ -388,7 +388,7 @@ unsafe fn process_block_avx512(
         "vmovdqu32 [{state_c}], zmm2",
         "vmovdqu32 [{state_d}], zmm3",
 
-        mask = in(reg) mask_bits as u32,
+        mask = in(reg) u32::from(mask_bits),
         state_a = in(reg) state_a.0.as_mut_ptr(),
         state_b = in(reg) state_b.0.as_mut_ptr(),
         state_c = in(reg) state_c.0.as_mut_ptr(),

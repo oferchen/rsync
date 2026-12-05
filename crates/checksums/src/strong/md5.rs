@@ -246,8 +246,8 @@ impl fmt::Debug for Md5Backend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             #[cfg(feature = "openssl")]
-            Md5Backend::OpenSsl(_) => f.write_str("OpenSsl"),
-            Md5Backend::Rust(_) => f.write_str("Rust"),
+            Self::OpenSsl(_) => f.write_str("OpenSsl"),
+            Self::Rust(_) => f.write_str("Rust"),
         }
     }
 }

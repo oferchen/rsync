@@ -74,7 +74,7 @@ impl StrongDigest for Sha512 {
     const DIGEST_LEN: usize = 64;
 
     fn with_seed((): Self::Seed) -> Self {
-        Sha512::new()
+        Self::new()
     }
 
     fn update(&mut self, data: &[u8]) {
@@ -169,7 +169,7 @@ mod tests {
         let expected = Sha512::digest(data);
 
         let mut hasher = Sha512::new();
-        for &byte in data.iter() {
+        for &byte in data {
             hasher.update(&[byte]);
         }
         assert_eq!(hasher.finalize(), expected);

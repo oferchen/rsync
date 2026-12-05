@@ -205,7 +205,7 @@ impl ImpliedIncludes {
             } else {
                 anchor(&drop_nonwild_bracket_escapes(&joined))
             };
-            self.push_rule(&base, &base, false)?;
+            self.push_rule(&base, &base, false);
 
             // upstream: exclude.c:592-624 - with --relative every parent
             // directory of the arg is implied as a directory-only include.
@@ -237,7 +237,7 @@ impl ImpliedIncludes {
                         anchor(&drop_nonwild_bracket_escapes(&raw))
                     };
                     parent.push(b'/');
-                    self.push_rule(&parent, &upstream, true)?;
+                    self.push_rule(&parent, &upstream, true);
                 }
             }
         }
@@ -260,7 +260,7 @@ impl ImpliedIncludes {
             };
             let suffix: &[u8] = if self.opts.recurse { b"**" } else { b"*" };
             let pattern = [base.as_slice(), b"/", suffix].concat();
-            self.push_rule(&pattern, &pattern, false)?;
+            self.push_rule(&pattern, &pattern, false);
             // upstream: exclude.c:1155-1164 - `/**` / `/*` are the only implied
             // patterns that accept the transfer root's own contents, and only an
             // empty (root) arg produces them.
@@ -376,12 +376,7 @@ impl ImpliedIncludes {
     ///
     /// `upstream` is the text upstream stores for the rule; it differs from
     /// `pattern` only for a parent rule, which has no bracket companion then.
-    fn push_rule(
-        &mut self,
-        pattern: &[u8],
-        upstream: &[u8],
-        directory_only: bool,
-    ) -> Result<(), FilterError> {
+    fn push_rule(&mut self, pattern: &[u8], upstream: &[u8], directory_only: bool) {
         let companion = escape_live_brackets(upstream);
         if let Some(who) = self.trace_who {
             trace_add_implied_include(who, upstream, directory_only);
@@ -394,18 +389,17 @@ impl ImpliedIncludes {
         }
         self.upstream_patterns.insert(upstream.to_vec());
         if self.seen.insert(pattern.to_vec()) {
-            let compiled = CompiledRule::new(FilterRule::include(pattern.to_vec()))?;
+            let compiled = CompiledRule::new(FilterRule::include(pattern.to_vec()));
             debug_assert_eq!(compiled.has_trailing_slash(), directory_only);
             self.rules.push(compiled);
         }
         if let Some(escaped) = escape_live_brackets(pattern)
             && self.seen.insert(escaped.clone())
         {
-            let compiled = CompiledRule::new(FilterRule::include(escaped))?;
+            let compiled = CompiledRule::new(FilterRule::include(escaped));
             debug_assert_eq!(compiled.has_trailing_slash(), directory_only);
             self.rules.push(compiled);
         }
-        Ok(())
     }
 }
 

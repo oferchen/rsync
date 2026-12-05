@@ -89,9 +89,7 @@ fn target_triplet_mismatch() -> bool {
 }
 
 fn is_musl_target() -> bool {
-    env::var("CARGO_CFG_TARGET_ENV")
-        .map(|env| env == "musl")
-        .unwrap_or(false)
+    env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "musl")
 }
 
 fn target_exposes_acl_via_libsystem() -> bool {

@@ -567,9 +567,7 @@ pub fn sync_nfsv4_acls(
 /// Use [`get_nfsv4_acl`] directly when error distinction matters.
 #[must_use]
 pub fn has_nfsv4_acl(path: &Path, follow_symlinks: bool) -> bool {
-    get_nfsv4_acl(path, follow_symlinks)
-        .map(|acl| acl.is_some())
-        .unwrap_or(false)
+    get_nfsv4_acl(path, follow_symlinks).is_ok_and(|acl| acl.is_some())
 }
 
 #[cfg(test)]

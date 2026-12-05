@@ -103,21 +103,18 @@ impl NameMapping {
             MappingKind::User => lookup_user_by_name(name.as_bytes()),
             MappingKind::Group => lookup_group_by_name(name.as_bytes()),
         };
-        match resolved {
-            Ok(Some(id)) => {
-                *target = MappingTarget::Id(id);
-                true
-            }
+        if let Ok(Some(id)) = resolved {
+            *target = MappingTarget::Id(id);
+            true
+        } else {
             // A lookup error (e.g. NSS failure) is treated like an unknown name,
             // matching upstream where any non-True user_to_uid return drops the rule.
-            Ok(None) | Err(_) => {
-                let flag = match kind {
-                    MappingKind::User => "user",
-                    MappingKind::Group => "group",
-                };
-                eprintln!("Unknown --{flag}map name on receiver: {name}");
-                false
-            }
+            let flag = match kind {
+                MappingKind::User => "user",
+                MappingKind::Group => "group",
+            };
+            eprintln!("Unknown --{flag}map name on receiver: {name}");
+            false
         }
     }
 

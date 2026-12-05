@@ -4,7 +4,10 @@
 //! SSE2 is baseline for x86_64, so this is always available on 64-bit Intel/AMD processors.
 
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::*;
+use std::arch::x86_64::{
+    _mm_add_epi32, _mm_and_si128, _mm_andnot_si128, _mm_or_si128, _mm_set1_epi32, _mm_setr_epi32,
+    _mm_setzero_si128, _mm_slli_epi32, _mm_srli_epi32, _mm_xor_si128,
+};
 
 use super::super::super::lanes::lanes_x4;
 use super::super::super::{Digest, MAX_INPUT_SIZE};

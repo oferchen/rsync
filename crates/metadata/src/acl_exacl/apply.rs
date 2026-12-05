@@ -122,18 +122,16 @@ pub fn apply_acls_from_cache(
         // upstream: acls.c:change_sacl_perms() - reconstruct base entries from mode
         let reconstructed = reconstruct_acl(acl, mode);
         let entries = rsync_acl_to_entries(&reconstructed, id_map);
-        if !entries.is_empty() {
-            if let Err(e) = setfacl(&[destination], &entries, None)
-                && !is_unsupported_error(&e)
-            {
-                return Err(MetadataError::new(
-                    "apply ACL from cache",
-                    destination,
-                    io::Error::other(e.to_string()),
-                ));
-            }
-        } else {
+        if entries.is_empty() {
             reset_acl_from_mode(destination)?;
+        } else if let Err(e) = setfacl(&[destination], &entries, None)
+            && !is_unsupported_error(&e)
+        {
+            return Err(MetadataError::new(
+                "apply ACL from cache",
+                destination,
+                io::Error::other(e.to_string()),
+            ));
         }
 
         // upstream: acls.c:change_sacl_perms() + rsync.c:806-820 - applying the access ACL
@@ -151,18 +149,16 @@ pub fn apply_acls_from_cache(
         && let Some(def_acl) = cache.get_default(def_ndx)
     {
         let entries = rsync_acl_to_entries(def_acl, id_map);
-        if !entries.is_empty() {
-            if let Err(e) = setfacl(&[destination], &entries, Some(AclOption::DEFAULT_ACL))
-                && !is_unsupported_error(&e)
-            {
-                return Err(MetadataError::new(
-                    "apply default ACL from cache",
-                    destination,
-                    io::Error::other(e.to_string()),
-                ));
-            }
-        } else {
+        if entries.is_empty() {
             clear_default_acl(destination)?;
+        } else if let Err(e) = setfacl(&[destination], &entries, Some(AclOption::DEFAULT_ACL))
+            && !is_unsupported_error(&e)
+        {
+            return Err(MetadataError::new(
+                "apply default ACL from cache",
+                destination,
+                io::Error::other(e.to_string()),
+            ));
         }
     }
 

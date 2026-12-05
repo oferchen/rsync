@@ -102,10 +102,11 @@ pub fn parse_rule_modifiers(
     Ok(mods)
 }
 
-/// [`parse_rule_modifiers`] for a run that is a slice of `rule`, reporting a
-/// refused byte's offset within the whole rule - the position upstream prints
-/// (exclude.c:1374-1375, `s - *rulestr_ptr`). A run that is not a slice of
-/// `rule` is measured from its own start.
+/// [`parse_rule_modifiers`] for a run that is a slice of `rule`.
+///
+/// A refused byte's offset is reported within the whole rule - the position
+/// upstream prints (exclude.c:1374-1375, `s - *rulestr_ptr`). A run that is
+/// not a slice of `rule` is measured from its own start.
 ///
 /// # Errors
 ///

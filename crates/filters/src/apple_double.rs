@@ -62,8 +62,7 @@ mod tests {
 
     #[test]
     fn default_patterns_contains_apple_double() {
-        let patterns: Vec<&str> = default_patterns().collect();
-        assert!(patterns.contains(&"._*"));
+        assert!(default_patterns().any(|pattern| pattern == "._*"));
     }
 
     #[test]

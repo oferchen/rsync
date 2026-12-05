@@ -520,7 +520,7 @@ mod streaming_vs_oneshot {
         let data = b"streaming test data for xxh3-128 algorithm verification";
 
         let mut hasher = Xxh3_128::new(0);
-        for &byte in data.iter() {
+        for &byte in data {
             hasher.update(&[byte]);
         }
         let streaming = hasher.finalize();
@@ -809,8 +809,8 @@ mod seed_variations {
             0xFFFFFFFF00000000u64,
             0x00000000FFFFFFFFu64,
             0x123456789ABCDEFu64,
-            u32::MAX as u64,
-            u32::MAX as u64 + 1,
+            u64::from(u32::MAX),
+            u64::from(u32::MAX) + 1,
         ];
 
         for &seed in &seeds {
@@ -830,7 +830,7 @@ mod seed_variations {
             256,
             65535,
             0x12345678,
-            u32::MAX as u64,
+            u64::from(u32::MAX),
             u64::MAX,
         ];
 

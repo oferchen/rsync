@@ -651,7 +651,7 @@ mod tests {
 
     /// Encode a UTF-16 little-endian byte sequence for a `&str`.
     fn utf16_le(s: &str) -> Vec<u8> {
-        s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+        s.encode_utf16().flat_map(u16::to_le_bytes).collect()
     }
 
     /// Build a synthetic `MOUNT_POINT_REPARSE_BUFFER` with the supplied
@@ -985,9 +985,9 @@ mod integration_tests {
             ])
             .status();
 
-        let status = match status {
-            Ok(s) => s,
-            Err(_) => return, // cmd.exe unavailable; skip
+        // cmd.exe unavailable; skip
+        let Ok(status) = status else {
+            return;
         };
         if !status.success() {
             return; // junction creation refused; skip rather than fail
@@ -1015,9 +1015,9 @@ mod integration_tests {
             ])
             .status();
 
-        let status = match status {
-            Ok(s) => s,
-            Err(_) => return, // cmd.exe unavailable; skip
+        // cmd.exe unavailable; skip
+        let Ok(status) = status else {
+            return;
         };
         if !status.success() {
             return; // junction creation refused; skip rather than fail

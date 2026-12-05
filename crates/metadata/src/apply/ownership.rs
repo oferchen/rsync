@@ -132,14 +132,14 @@ fn trace_chown_change(
     let path = destination.display().to_string();
     if let Some(new_uid) = owner {
         let new_raw: u32 = new_uid;
-        let from = existing.map(|m| m.uid()).unwrap_or(new_raw);
+        let from = existing.map_or(new_raw, fast_io::EntryMetadata::uid);
         if from != new_raw {
             trace_set_uid(&path, from, new_raw);
         }
     }
     if let Some(new_gid) = group {
         let new_raw: u32 = new_gid;
-        let from = existing.map(|m| m.gid()).unwrap_or(new_raw);
+        let from = existing.map_or(new_raw, fast_io::EntryMetadata::gid);
         if from != new_raw {
             trace_set_gid(&path, from, new_raw);
         }
@@ -186,9 +186,7 @@ fn id_is_impossible(resolved: Option<u32>, pre_chown_id: Option<u32>) -> bool {
 /// upstream: rsync.c:697-704 - `if (sxp->st.st_mode & (S_ISUID | S_ISGID)) link_stat(...)`.
 #[cfg(unix)]
 fn suid_sgid_needs_restat(pre_chown_mode: Option<u32>) -> bool {
-    pre_chown_mode
-        .map(|mode| mode & (0o4000 | 0o2000) != 0)
-        .unwrap_or(false)
+    pre_chown_mode.is_some_and(|mode| mode & (0o4000 | 0o2000) != 0)
 }
 
 /// Performs upstream's post-`do_lchown` bookkeeping from `set_file_attrs()`.
@@ -207,13 +205,13 @@ fn post_chown_bookkeeping(
     group: Option<u32>,
     pre_chown: Option<&fast_io::EntryMetadata>,
 ) -> bool {
-    if id_is_impossible(owner, pre_chown.map(|meta| meta.uid())) {
+    if id_is_impossible(owner, pre_chown.map(fast_io::EntryMetadata::uid)) {
         warn_impossible_id("uid", destination);
     }
-    if id_is_impossible(group, pre_chown.map(|meta| meta.gid())) {
+    if id_is_impossible(group, pre_chown.map(fast_io::EntryMetadata::gid)) {
         warn_impossible_id("gid", destination);
     }
-    suid_sgid_needs_restat(pre_chown.map(|meta| meta.mode()))
+    suid_sgid_needs_restat(pre_chown.map(fast_io::EntryMetadata::mode))
 }
 
 /// Returns `true` when the current process may set a file's group to `gid`
@@ -470,19 +468,11 @@ pub(super) fn resolve_ownership(
 /// upstream: rsync.c:set_file_attrs() - skips chown when uid/gid already match
 #[cfg(unix)]
 pub(super) fn ownership_matches(
-    owner: &Option<u32>,
-    group: &Option<u32>,
+    owner: Option<u32>,
+    group: Option<u32>,
     existing: &fast_io::EntryMetadata,
 ) -> bool {
-    let uid_ok = match owner {
-        Some(uid) => *uid == existing.uid(),
-        None => true,
-    };
-    let gid_ok = match group {
-        Some(gid) => *gid == existing.gid(),
-        None => true,
-    };
-    uid_ok && gid_ok
+    owner.is_none_or(|uid| uid == existing.uid()) && group.is_none_or(|gid| gid == existing.gid())
 }
 
 /// Applies ownership (chown) to a path, optionally following symlinks.
@@ -524,7 +514,7 @@ pub(super) fn set_owner_like(
         }
 
         if let Some(existing) = existing
-            && ownership_matches(&owner, &group, existing)
+            && ownership_matches(owner, group, existing)
         {
             return Ok(false);
         }
@@ -586,7 +576,7 @@ pub(super) fn set_owner_like_with_fd(
     }
 
     if let Some(existing) = existing
-        && ownership_matches(&owner, &group, existing)
+        && ownership_matches(owner, group, existing)
     {
         return Ok(false);
     }
@@ -904,7 +894,7 @@ mod own_debug_tests {
         let tmp = test_support::create_tempdir();
         let path = tmp.path().join("probe");
         let meta = fake_existing(&path);
-        let current_uid = meta.uid() as u64;
+        let current_uid = u64::from(meta.uid());
         let new_uid = current_uid as u32 ^ 1; // any value distinct from current
         let owner = Some(new_uid);
 
@@ -931,7 +921,7 @@ mod own_debug_tests {
         let tmp = test_support::create_tempdir();
         let path = tmp.path().join("probe");
         let meta = fake_existing(&path);
-        let current_gid = meta.gid() as u64;
+        let current_gid = u64::from(meta.gid());
         let new_gid = current_gid as u32 ^ 1;
         let group = Some(new_gid);
 

@@ -650,11 +650,8 @@ mod tests {
         let path = temp.path().join("test.txt");
         fs::write(&path, b"content").expect("write");
 
-        let result = fetch_metadata_optimized(&path);
-        assert!(result.is_ok());
-
-        let meta = result.unwrap();
-        let _readonly = meta.readonly;
+        let meta = fetch_metadata_optimized(&path).expect("fetch metadata");
+        assert!(!meta.readonly, "a freshly written file is not read-only");
     }
 
     #[test]

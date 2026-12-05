@@ -623,10 +623,7 @@ fn symlink_owner_override_non_root_chown_is_skipped_not_fatal() {
         &MetadataOptions::new()
             .preserve_owner(true)
             .with_owner_override(Some(0)),
-        cached_meta
-            .clone()
-            .map(fast_io::EntryMetadata::from)
-            .as_ref(),
+        cached_meta.map(fast_io::EntryMetadata::from).as_ref(),
     )
     .expect("non-root symlink --chown to an unreachable uid must be skipped, not fatal");
 
@@ -677,10 +674,7 @@ fn symlink_group_override_non_root_chown_to_foreign_group_is_skipped_not_fatal()
         &MetadataOptions::new()
             .preserve_group(true)
             .with_group_override(Some(foreign_gid)),
-        cached_meta
-            .clone()
-            .map(fast_io::EntryMetadata::from)
-            .as_ref(),
+        cached_meta.map(fast_io::EntryMetadata::from).as_ref(),
     )
     .expect("non-root symlink --chown to a foreign group must be skipped, not fatal");
 
@@ -1021,7 +1015,7 @@ fn chmod_without_perms_pre_transfer_rides_the_exists_split() {
         &dest,
         &source_meta,
         &opts,
-        Some(&fast_io::EntryMetadata::from(pre_meta.clone())),
+        Some(&fast_io::EntryMetadata::from(pre_meta)),
     )
     .expect("apply dest_mode");
     let existing_got = current_mode(&dest) & 0o7777;
@@ -1078,7 +1072,7 @@ fn chmod_without_perms_directory_rides_the_exists_split() {
         &existing,
         &src_meta,
         opts.clone(),
-        Some(&fast_io::EntryMetadata::from(pre_meta.clone())),
+        Some(&fast_io::EntryMetadata::from(pre_meta)),
     )
     .expect("apply dir metadata");
     let existing_got = fs::symlink_metadata(&existing).expect("restat").mode() & 0o7777;
@@ -1768,16 +1762,14 @@ fn fake_super_chmod_deflects_directory_real_mode() {
 
     // The real directory mode must stay self-accessible (0700), never 000.
     let real = fs::metadata(&dst).expect("stat dst").mode() & 0o777;
+    assert_eq!(real, 0o700, "real dir mode must be deflected to 0700");
+    // Without xattr backing (e.g. tmpfs sans user_xattr) only the real mode
+    // is checkable; with it, assert the full upstream contract.
     if let Ok(Some(stat)) = load_fake_super(&dst) {
-        // Filesystem supports xattrs: assert the full upstream contract.
-        assert_eq!(real, 0o700, "real dir mode must be deflected to 0700");
         assert_eq!(
             stat.mode, 0o040_000,
             "xattr must record the chmod-applied mode (040000), not the source mode"
         );
-    } else {
-        // No xattr backing (e.g. tmpfs sans user_xattr): still must be readable.
-        assert_eq!(real, 0o700, "real dir mode must be deflected to 0700");
     }
 }
 
@@ -1917,9 +1909,8 @@ fn fake_super_writes_stat_xattr_via_local_metadata() {
     apply_file_metadata_with_options(&dest, &metadata, &opts)
         .expect("apply with fake-super via fs::Metadata");
 
-    let raw = match xattr::get(&dest, FAKE_SUPER_XATTR) {
-        Ok(Some(value)) => value,
-        Ok(None) | Err(_) => return,
+    let Ok(Some(raw)) = xattr::get(&dest, FAKE_SUPER_XATTR) else {
+        return;
     };
     let decoded =
         FakeSuperStat::decode(std::str::from_utf8(&raw).expect("xattr utf-8")).expect("decode");
@@ -1984,7 +1975,7 @@ fn metadata_unchanged_returns_true_when_all_attrs_match() {
         metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return true when all attributes match"
@@ -2022,7 +2013,7 @@ fn metadata_unchanged_returns_false_on_permission_mismatch() {
         !metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return false when permissions differ"
@@ -2056,7 +2047,7 @@ fn metadata_unchanged_returns_false_on_mtime_mismatch() {
         !metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return false when mtime differs"
@@ -2121,7 +2112,7 @@ fn metadata_unchanged_honors_modify_window() {
         !metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::from_secs(2)
         ),
         "mtime delta (3s) > window (2s) must be changed"
@@ -2191,7 +2182,7 @@ fn metadata_unchanged_detects_readonly_difference() {
         !metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "a read-only-only difference must be reported as changed"
@@ -2245,7 +2236,7 @@ fn metadata_unchanged_ignores_perms_when_not_preserved() {
         metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return true when perms differ but preservation is off"
@@ -2286,7 +2277,7 @@ fn metadata_unchanged_detects_executability_presence_mismatch() {
         !metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "executable source vs non-executable dest must force the attr pass"
@@ -2301,7 +2292,7 @@ fn metadata_unchanged_detects_executability_presence_mismatch() {
         !metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "non-executable source vs executable dest must force the attr pass"
@@ -2338,7 +2329,7 @@ fn metadata_unchanged_executability_ignores_matching_presence_and_non_files() {
         metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "matching exec presence must not force the attr pass"
@@ -2356,7 +2347,7 @@ fn metadata_unchanged_executability_ignores_matching_presence_and_non_files() {
         metadata_unchanged(
             &dir_entry,
             &opts,
-            &fast_io::EntryMetadata::from(dir_meta.clone()),
+            &fast_io::EntryMetadata::from(dir_meta),
             crate::ModifyWindow::ZERO
         ),
         "-E never applies to directories"
@@ -2389,7 +2380,7 @@ fn metadata_unchanged_returns_false_when_chmod_would_change_mode() {
         !metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return false when the tweaked flist mode differs under --perms"
@@ -2425,7 +2416,7 @@ fn metadata_unchanged_ignores_chmod_without_perms_on_existing_dest() {
         metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "an existing destination keeps its own bits when --perms is off"
@@ -2464,7 +2455,7 @@ fn metadata_unchanged_returns_true_when_chmod_is_noop() {
         metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return true when chmod modifier does not change mode"
@@ -2498,7 +2489,7 @@ fn metadata_unchanged_returns_true_when_owner_override_matches() {
         metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return true when owner override matches current uid"
@@ -2532,7 +2523,7 @@ fn metadata_unchanged_returns_false_when_owner_override_differs() {
         !metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return false when owner override differs from current uid"
@@ -2566,7 +2557,7 @@ fn metadata_unchanged_returns_true_when_group_override_matches() {
         metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "should return true when group override matches current gid"
@@ -2605,7 +2596,7 @@ fn metadata_unchanged_ignores_atime() {
         metadata_unchanged(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::ZERO
         ),
         "an atime-only difference is not an unchanged_attrs difference"
@@ -2694,7 +2685,7 @@ fn atime_needs_set_mirrors_set_file_attrs_atime_leg() {
         !atime_needs_set(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             w0,
             accurate | AttrsFlags::SKIP_ATIME
         ),
@@ -2717,7 +2708,7 @@ fn atime_needs_set_mirrors_set_file_attrs_atime_leg() {
         !atime_needs_set(
             &entry,
             &opts,
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             crate::ModifyWindow::from_secs(2),
             none
         ),
@@ -2732,7 +2723,7 @@ fn atime_needs_set_mirrors_set_file_attrs_atime_leg() {
         !atime_needs_set(
             &dir_entry,
             &opts,
-            &fast_io::EntryMetadata::from(dir_meta.clone()),
+            &fast_io::EntryMetadata::from(dir_meta),
             w0,
             accurate
         ),
@@ -3091,7 +3082,7 @@ fn operator_destination_root_symlink_is_followed_without_keep_dirlinks() {
         .preserve_permissions(true)
         .preserve_times(false)
         .with_destination_root(Some(std::sync::Arc::new(crate::DestinationRoot::new(
-            dest_root.clone(),
+            dest_root,
         ))));
 
     apply_file_metadata_with_options(&dest_file, &source_meta, &options)
@@ -3743,7 +3734,7 @@ fn apply_directory_metadata_sets_times_before_readonly_chmod() {
         &dest,
         &metadata,
         opts,
-        Some(&fast_io::EntryMetadata::from(pre.clone())),
+        Some(&fast_io::EntryMetadata::from(pre)),
     )
     .expect("apply directory metadata");
 
@@ -3841,7 +3832,7 @@ fn apply_file_metadata_if_changed_sets_times_before_readonly_chmod() {
     apply_file_metadata_if_changed(
         &dest,
         &metadata,
-        &fast_io::EntryMetadata::from(existing.clone()),
+        &fast_io::EntryMetadata::from(existing),
         &opts,
     )
     .expect("apply metadata");
@@ -4069,9 +4060,7 @@ fn fake_super_stat_does_not_follow_a_leaf_symlink() {
     };
     let options = MetadataOptions::new()
         .fake_super(true)
-        .with_destination_root(Some(std::sync::Arc::new(crate::DestinationRoot::new(
-            root.clone(),
-        ))));
+        .with_destination_root(Some(std::sync::Arc::new(crate::DestinationRoot::new(root))));
     let _ = apply_fake_super_stat(&leaf, &intended, &options, None);
     assert_eq!(
         fs::metadata(&victim)
