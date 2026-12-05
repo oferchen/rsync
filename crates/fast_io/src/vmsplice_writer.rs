@@ -225,32 +225,37 @@ mod linux_tests {
     use std::fs::OpenOptions;
     use std::io::Read;
 
-    /// Allocates a `Vec<u8>` whose backing pointer is page-aligned.
+    /// A page-aligned, initialised byte buffer for driving the vmsplice path.
     ///
-    /// `Vec<u8>` carries the default `u8` alignment (1), so the standard
-    /// allocator is free to place the buffer anywhere. This helper allocates
-    /// with an explicit page-aligned `Layout`, fills the bytes, and hands
-    /// the allocation to a `Vec` via `from_raw_parts` so the test can pass
-    /// the buffer to [`VmspliceFileWriter::write_chunk`] and have the
-    /// allocator free it on drop with the matching layout.
-    #[allow(unsafe_code)]
-    fn page_aligned_vec(len: usize, fill: u8) -> Vec<u8> {
-        assert!(len > 0, "page_aligned_vec requires non-zero length");
-        let layout = std::alloc::Layout::from_size_align(len, ASSUMED_PAGE_SIZE)
-            .expect("layout for page-aligned buffer");
-        // SAFETY: layout has non-zero size and a valid power-of-two alignment.
-        // The allocation is handed to a Vec via from_raw_parts with matching
-        // capacity, so the global allocator will free it with the same layout
-        // on drop.
-        let ptr = unsafe { std::alloc::alloc(layout) };
-        assert!(!ptr.is_null(), "allocation failed");
-        // SAFETY: ptr is non-null and the allocation is len bytes; write_bytes
-        // initialises every byte. The resulting Vec owns the allocation with
-        // capacity == len, matching what alloc returned. Vec<u8> uses the
-        // global allocator and frees with the original layout when dropped.
-        unsafe {
-            std::ptr::write_bytes(ptr, fill, len);
-            Vec::from_raw_parts(ptr, len, len)
+    /// `Vec<u8>` has alignment 1, so its data pointer can sit anywhere. The
+    /// buffer over-allocates by one page and exposes the page-aligned window
+    /// inside it, so the allocation is freed by the `Vec` that made it.
+    struct PageAligned {
+        buf: Vec<u8>,
+        start: usize,
+        len: usize,
+    }
+
+    impl PageAligned {
+        fn new(len: usize, fill: u8) -> Self {
+            let buf = vec![fill; len + ASSUMED_PAGE_SIZE];
+            let start = buf.as_ptr().align_offset(ASSUMED_PAGE_SIZE);
+            assert!(start < ASSUMED_PAGE_SIZE, "no page boundary in the buffer");
+            Self { buf, start, len }
+        }
+    }
+
+    impl std::ops::Deref for PageAligned {
+        type Target = [u8];
+
+        fn deref(&self) -> &[u8] {
+            &self.buf[self.start..self.start + self.len]
+        }
+    }
+
+    impl std::ops::DerefMut for PageAligned {
+        fn deref_mut(&mut self) -> &mut [u8] {
+            &mut self.buf[self.start..self.start + self.len]
         }
     }
 
@@ -275,14 +280,18 @@ mod linux_tests {
             .expect("create file");
 
         let mut writer = VmspliceFileWriter::new(file).expect("vmsplice writer");
-        let chunk = page_aligned_vec(1024 * 1024, 0xAB);
+        let chunk = PageAligned::new(1024 * 1024, 0xAB);
+        assert!(
+            (chunk.as_ptr() as usize).is_multiple_of(ASSUMED_PAGE_SIZE),
+            "the chunk must be page-aligned to reach the vmsplice path"
+        );
         let n = writer.write_chunk(&chunk).expect("write_chunk 1 MiB");
         assert_eq!(n, chunk.len());
         drop(writer);
 
         let actual = read_back(&path);
         assert_eq!(actual.len(), chunk.len());
-        assert_eq!(actual, chunk);
+        assert_eq!(actual, *chunk);
     }
 
     #[test]
@@ -325,7 +334,7 @@ mod linux_tests {
         // Build a backing buffer one page longer than the slice we hand to
         // the writer, then slice from offset 1 so the data pointer is
         // guaranteed misaligned to ASSUMED_PAGE_SIZE.
-        let mut backing = page_aligned_vec(128 * 1024 + ASSUMED_PAGE_SIZE, 0u8);
+        let mut backing = PageAligned::new(128 * 1024 + ASSUMED_PAGE_SIZE, 0u8);
         for (i, b) in backing.iter_mut().enumerate() {
             *b = (i & 0xFF) as u8;
         }
