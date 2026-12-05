@@ -28,3 +28,6 @@ checksums = { path = "../checksums" }
 test-support = { path = "../test-support" }
 tempfile = { workspace = true }
 protocol = { path = "../protocol" }
+
+[lints]
+workspace = true

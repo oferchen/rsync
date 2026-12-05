@@ -46,7 +46,7 @@ fn empty_container_round_trips() {
     let container = AppleDouble::new();
     let bytes = container.encode().expect("encode");
     let decoded = AppleDouble::decode(&bytes).expect("decode");
-    assert!(decoded.entries.is_empty());
+    assert_eq!(decoded.entries, [] as [apple_fs::apple_double::Entry; 0]);
 }
 
 #[cfg(target_os = "macos")]

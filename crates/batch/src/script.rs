@@ -280,16 +280,15 @@ fn write_replay_options<W: Write>(
         let batch_opt = [&b"--write-batch"[..], b"--only-write-batch"]
             .into_iter()
             .find_map(|opt| p.strip_prefix(opt));
-        match batch_opt {
-            Some(rest) => match rest.strip_prefix(b"=") {
+        if let Some(rest) = batch_opt {
+            match rest.strip_prefix(b"=") {
                 Some(name) => write_opt(out, b"--read-batch", name)?,
                 None => out.write_all(b" --read-batch")?,
-            },
-            None => {
-                // upstream: batch.c:331-334 - pass through all other arguments.
-                out.write_all(b" ")?;
-                out.write_all(&shell_quote(p))?;
             }
+        } else {
+            // upstream: batch.c:331-334 - pass through all other arguments.
+            out.write_all(b" ")?;
+            out.write_all(&shell_quote(p))?;
         }
         i += 1;
     }
@@ -1015,7 +1014,7 @@ mod tests {
 
         generate_script_with_filters(
             &config,
-            Some("- *.tmp\n".as_bytes()),
+            Some(b"- *.tmp\n"),
             Some(std::ffi::OsStr::new("dst/")),
         )
         .unwrap();

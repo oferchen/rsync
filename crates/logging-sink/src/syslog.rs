@@ -818,10 +818,7 @@ mod tests {
                 "per-module syslog reconfiguration active",
             );
         }
-        let restored_is_none = logger_slot()
-            .lock()
-            .map(|slot| slot.is_none())
-            .unwrap_or(false);
+        let restored_is_none = logger_slot().lock().is_ok_and(|slot| slot.is_none());
         assert!(
             restored_is_none,
             "reconfigure guard must restore the previously-active logger on drop"

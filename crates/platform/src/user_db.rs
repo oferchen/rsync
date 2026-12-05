@@ -96,7 +96,12 @@ pub fn passwd_entry(uid: u32) -> io::Result<Option<PasswdEntry>> {
 /// Returns the `getgroups(2)` error, for example `EPERM` from a seccomp filter.
 pub fn supplementary_groups() -> io::Result<Vec<u32>> {
     rustix::process::getgroups()
-        .map(|groups| groups.into_iter().map(|gid| gid.as_raw()).collect())
+        .map(|groups| {
+            groups
+                .into_iter()
+                .map(rustix::process::Gid::as_raw)
+                .collect()
+        })
         .map_err(io::Error::from)
 }
 
@@ -147,7 +152,7 @@ fn lookup_entry<E, T>(
             entry.as_mut_ptr(),
             buffer.as_mut_ptr().cast(),
             buffer.len(),
-            &mut result,
+            &raw mut result,
         );
         match errno {
             0 if result.is_null() => return Ok(None),
@@ -176,7 +181,7 @@ fn entry_name(name: *const libc::c_char) -> Vec<u8> {
 fn group_list(name: &CStr, primary: u32) -> io::Result<Vec<u32>> {
     let groups = nix::unistd::getgrouplist(name, nix::unistd::Gid::from_raw(primary))
         .map_err(|err| io::Error::from_raw_os_error(err as i32))?;
-    Ok(groups.into_iter().map(|gid| gid.as_raw()).collect())
+    Ok(groups.into_iter().map(nix::unistd::Gid::as_raw).collect())
 }
 
 /// Apple targets: `nix` gates out `getgrouplist`, and Apple's variant takes an
@@ -194,7 +199,7 @@ fn group_list(name: &CStr, primary: u32) -> io::Result<Vec<u32>> {
                 name.as_ptr(),
                 primary as libc::c_int,
                 groups.as_mut_ptr(),
-                &mut ngroups,
+                &raw mut ngroups,
             )
         };
         if rc >= 0 {

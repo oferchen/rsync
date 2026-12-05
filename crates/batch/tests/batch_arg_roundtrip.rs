@@ -95,7 +95,7 @@ fn batch_sh_options_round_trip_through_the_shell_to_the_replay_set() {
 
     generate_script_with_filters(
         &config,
-        Some("+ keep\n- *\n".as_bytes()),
+        Some(b"+ keep\n- *\n"),
         Some(std::ffi::OsStr::new("destdir")),
     )
     .expect("generate .sh");
@@ -215,16 +215,17 @@ const HOSTILE_RULES: &str = "- `touch CANARY`\n- $(touch CANARY);x>CANARY\n+ it'
 /// embedded `'` becomes `'\''`.
 fn upstream_write_arg(arg: &str) -> String {
     let mut out = String::new();
-    let mut rest = arg;
-    if let Some(x) = arg.find('=')
+    let rest = if let Some(x) = arg.find('=')
         && arg.starts_with('-')
         && arg[..x]
             .bytes()
             .all(|c| c == b'-' || c == b'_' || c.is_ascii_alphanumeric())
     {
         out.push_str(&arg[..=x]);
-        rest = &arg[x + 1..];
-    }
+        &arg[x + 1..]
+    } else {
+        arg
+    };
     out.push('\'');
     out.push_str(&rest.replace('\'', r"'\''"));
     out.push('\'');
@@ -363,7 +364,7 @@ fn emitted_script_is_byte_identical_to_upstream() {
         .with_operands(["src/".to_string(), "d`touch PWN`x/".to_string()]);
     generate_script_with_filters(
         &config,
-        Some("- *.tmp\n".as_bytes()),
+        Some(b"- *.tmp\n"),
         Some(std::ffi::OsStr::new("d`touch PWN`x/")),
     )
     .expect("generate .sh");

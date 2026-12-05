@@ -59,12 +59,10 @@ where
     ) -> io::Result<()> {
         let mut rendered = Vec::new();
         message.append_to_vec_with_scratch(&mut self.scratch, &mut rendered)?;
-        let mut body = rendered.as_slice();
-        let mut trailing_newline = append_newline;
-        if let Some(rest) = body.strip_suffix(b"\n") {
-            body = rest;
-            trailing_newline = true;
-        }
+        let (body, trailing_newline) = match rendered.strip_suffix(b"\n") {
+            Some(rest) => (rest, true),
+            None => (rendered.as_slice(), append_newline),
+        };
         let mut line = escape::escape_for_output(body, style);
         if trailing_newline {
             line.push(b'\n');

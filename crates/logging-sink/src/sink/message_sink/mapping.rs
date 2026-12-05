@@ -13,7 +13,7 @@ impl<W> MessageSink<W> {
     where
         F: FnOnce(W) -> W2,
     {
-        let MessageSink {
+        let Self {
             writer,
             scratch,
             line_mode,
@@ -35,7 +35,7 @@ impl<W> MessageSink<W> {
     where
         F: FnOnce(W) -> Result<W2, (W, E)>,
     {
-        let MessageSink {
+        let Self {
             writer,
             scratch,
             line_mode,
@@ -50,7 +50,7 @@ impl<W> MessageSink<W> {
                 Ok(sink)
             }
             Err((writer, error)) => {
-                let mut sink = MessageSink::with_parts_and_brand(writer, scratch, line_mode, brand);
+                let mut sink = Self::with_parts_and_brand(writer, scratch, line_mode, brand);
                 sink.terminal_escaping = terminal_escaping;
                 Err(TryMapWriterError::new(sink, error))
             }

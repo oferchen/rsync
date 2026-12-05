@@ -440,7 +440,7 @@ mod check_flags_tests {
         };
         let reconciled = check_batch_flags(BatchFlags::default(), active, 29).unwrap();
         assert_eq!(reconciled.flags, active);
-        assert!(reconciled.notices.is_empty());
+        assert_eq!(reconciled.notices, [] as [std::string::String; 0]);
     }
 
     #[test]

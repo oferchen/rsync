@@ -29,7 +29,7 @@ pub fn local_utc_offset_seconds(unix_secs: i64) -> i32 {
     // SAFETY: `localtime_r` is POSIX-thread-safe; it writes the broken-down
     // local time into the caller-owned `tm` and returns its address (or NULL
     // on failure). We pass a valid `time_t` and an owned, zeroed `tm`.
-    let result = unsafe { libc::localtime_r(&t, &mut tm) };
+    let result = unsafe { libc::localtime_r(&raw const t, &raw mut tm) };
     if result.is_null() {
         return 0;
     }

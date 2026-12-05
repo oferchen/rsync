@@ -250,7 +250,7 @@ fn observe_exit(child_pid: i32, extra: WaitIdOptions) -> io::Result<()> {
         ) {
             // Not a retry policy: `EINTR` means the kernel never ran the wait,
             // so nothing is being re-attempted and nothing is backed off.
-            Err(Errno::INTR) => continue,
+            Err(Errno::INTR) => {}
             result => return result.map(drop).map_err(io::Error::from),
         }
     }
@@ -347,11 +347,11 @@ pub fn wait_for_child(child_pid: i32) -> io::Result<ChildEnd> {
         match waitpid(Some(pid), WaitOptions::empty()) {
             Ok(Some((_, status))) => return Ok(ChildEnd::from_status(status)),
             // Only `NOHANG` answers `None`; a blocking wait reports a status.
-            Ok(None) => continue,
+            Ok(None) => {}
             // Resuming a syscall the kernel never completed is not a retry
             // policy - no work was done and nothing is being backed off. A
             // daemon with signal handlers installed sees EINTR here routinely.
-            Err(Errno::INTR) => continue,
+            Err(Errno::INTR) => {}
             Err(errno) => return Err(errno.into()),
         }
     }
@@ -476,7 +476,7 @@ mod tests {
             ForkSide::Child => {
                 let tied = die_with_parent(parent).is_ok();
                 let wrong_refused = die_with_parent(parent.wrapping_add(1)).is_err();
-                exit_child(if tied && wrong_refused { 0 } else { 1 });
+                exit_child(i32::from(!(tied && wrong_refused)));
             }
             ForkSide::Parent { child_pid } => {
                 assert_eq!(
@@ -589,13 +589,11 @@ mod tests {
     fn poll_until_reaped(child_pid: i32) -> ChildEnd {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            match try_reap(child_pid).expect("try_reap failed") {
-                Some(end) => return end,
-                None => {
-                    assert!(Instant::now() < deadline, "child was never reaped");
-                    std::thread::yield_now();
-                }
+            if let Some(end) = try_reap(child_pid).expect("try_reap failed") {
+                return end;
             }
+            assert!(Instant::now() < deadline, "child was never reaped");
+            std::thread::yield_now();
         }
     }
 

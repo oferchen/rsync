@@ -96,8 +96,12 @@ impl SuspendedChild {
         let this = std::mem::ManuallyDrop::new(self);
         // SAFETY: `this` is never dropped, so each handle is read out exactly
         // once and ownership moves to the returned value or is closed here.
-        let (process, thread) =
-            unsafe { (std::ptr::read(&this.process), std::ptr::read(&this.thread)) };
+        let (process, thread) = unsafe {
+            (
+                std::ptr::read(&raw const this.process),
+                std::ptr::read(&raw const this.thread),
+            )
+        };
         drop(thread);
         Ok(SessionChild {
             process,
@@ -146,7 +150,7 @@ impl SessionChild {
         let mut code = 0u32;
         // SAFETY: the process has exited, `handle` is still open and `code`
         // is a valid out-pointer.
-        unsafe { GetExitCodeProcess(handle, &mut code) }.map_err(io::Error::from)?;
+        unsafe { GetExitCodeProcess(handle, &raw mut code) }.map_err(io::Error::from)?;
         Ok(Some(code))
     }
 }
@@ -197,8 +201,8 @@ pub fn spawn_suspended(program: &Path, stdio: &ChildStdio<'_>) -> io::Result<Sus
             CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
             None,
             PCWSTR::null(),
-            &startup.StartupInfo,
-            &mut info,
+            &raw const startup.StartupInfo,
+            &raw mut info,
         )
     }
     .map_err(io::Error::from)?;
@@ -235,18 +239,14 @@ pub fn duplicate_socket(socket: &TcpStream, pid: u32) -> io::Result<Vec<u8>> {
     // SAFETY: the raw socket is valid while `socket` is borrowed, and `info`
     // is a valid out-pointer of the documented type.
     let status =
-        unsafe { WSADuplicateSocketW(SOCKET(socket.as_raw_socket() as usize), pid, &mut info) };
+        unsafe { WSADuplicateSocketW(SOCKET(socket.as_raw_socket() as usize), pid, &raw mut info) };
     if status != 0 {
         return Err(wsa_error());
     }
     // SAFETY: `info` is fully initialised by the successful call and viewed
     // as its own bytes, which stay valid for the copy.
-    let bytes = unsafe {
-        std::slice::from_raw_parts(
-            (&info as *const WSAPROTOCOL_INFOW).cast::<u8>(),
-            SOCKET_INFO_LEN,
-        )
-    };
+    let bytes =
+        unsafe { std::slice::from_raw_parts((&raw const info).cast::<u8>(), SOCKET_INFO_LEN) };
     Ok(bytes.to_vec())
 }
 
@@ -273,7 +273,7 @@ pub fn adopt_socket(info: &[u8]) -> io::Result<TcpStream> {
             FROM_PROTOCOL_INFO,
             FROM_PROTOCOL_INFO,
             FROM_PROTOCOL_INFO,
-            Some(&protocol),
+            Some(&raw const protocol),
             0,
             WSA_FLAG_OVERLAPPED,
         )
@@ -322,7 +322,7 @@ fn winsock_startup() -> io::Result<()> {
         // every supported Windows provide. The reference is never released:
         // the process needs WinSock until it exits.
         let mut data: WSADATA = unsafe { zeroed() };
-        status = unsafe { WSAStartup(0x0202, &mut data) };
+        status = unsafe { WSAStartup(0x0202, &raw mut data) };
     });
     if status != 0 {
         return Err(io::Error::from_raw_os_error(status));
@@ -341,7 +341,10 @@ fn wide(text: &OsStr) -> Vec<u16> {
 
 /// An initialised `PROC_THREAD_ATTRIBUTE_LIST` holding one handle list.
 struct AttributeList {
-    buffer: Vec<u8>,
+    list: LPPROC_THREAD_ATTRIBUTE_LIST,
+    /// The list's storage. Its heap block does not move with the struct, so
+    /// `list`, taken once from `as_mut_ptr`, stays valid until Drop.
+    _storage: Vec<u8>,
 }
 
 impl AttributeList {
@@ -350,7 +353,7 @@ impl AttributeList {
         // SAFETY: the sizing call takes a null list and only writes `size`;
         // it reports ERROR_INSUFFICIENT_BUFFER by design, so its result is
         // ignored and `size` checked instead.
-        let _ = unsafe { InitializeProcThreadAttributeList(None, 1, None, &mut size) };
+        let _ = unsafe { InitializeProcThreadAttributeList(None, 1, None, &raw mut size) };
         if size == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -358,9 +361,12 @@ impl AttributeList {
         let list = LPPROC_THREAD_ATTRIBUTE_LIST(buffer.as_mut_ptr().cast());
         // SAFETY: `buffer` has the size the sizing call asked for and outlives
         // the list, which is deleted in Drop before the buffer is freed.
-        unsafe { InitializeProcThreadAttributeList(Some(list), 1, None, &mut size) }
+        unsafe { InitializeProcThreadAttributeList(Some(list), 1, None, &raw mut size) }
             .map_err(io::Error::from)?;
-        let this = Self { buffer };
+        let this = Self {
+            list,
+            _storage: buffer,
+        };
         // SAFETY: the list was initialised above; `handles` outlives every use
         // of the list (the caller keeps it alive across CreateProcessW), and
         // the size passed is exactly the array's byte length.
@@ -379,8 +385,8 @@ impl AttributeList {
         Ok(this)
     }
 
-    fn as_ptr(&self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
-        LPPROC_THREAD_ATTRIBUTE_LIST(self.buffer.as_ptr() as *mut _)
+    const fn as_ptr(&self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        self.list
     }
 }
 

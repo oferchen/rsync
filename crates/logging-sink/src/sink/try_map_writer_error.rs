@@ -121,7 +121,7 @@ impl<W, E> TryMapWriterError<W, E> {
 
 impl<W, E> From<(MessageSink<W>, E)> for TryMapWriterError<W, E> {
     fn from((sink, error): (MessageSink<W>, E)) -> Self {
-        TryMapWriterError::new(sink, error)
+        Self::new(sink, error)
     }
 }
 

@@ -106,12 +106,9 @@ impl BatchReader {
                 ))
             })?;
 
-        let inc_recurse = header
-            .compat_flags
-            .map(|cf| {
-                CompatibilityFlags::from_bits(cf as u32).contains(CompatibilityFlags::INC_RECURSE)
-            })
-            .unwrap_or(false);
+        let inc_recurse = header.compat_flags.is_some_and(|cf| {
+            CompatibilityFlags::from_bits(cf as u32).contains(CompatibilityFlags::INC_RECURSE)
+        });
 
         // Build the flist reader, configuring preserve flags to match the
         // options that were active when the batch was written.
@@ -195,12 +192,9 @@ impl BatchReader {
         // numeric_ids <= 0), so none are present in the stream and the reader
         // must not attempt to consume them.
         if !inc_recurse {
-            let id0_names = header
-                .compat_flags
-                .map(|cf| {
-                    CompatibilityFlags::from_bits(cf as u32).contains(CompatibilityFlags::ID0_NAMES)
-                })
-                .unwrap_or(false);
+            let id0_names = header.compat_flags.is_some_and(|cf| {
+                CompatibilityFlags::from_bits(cf as u32).contains(CompatibilityFlags::ID0_NAMES)
+            });
             let proto_ver = protocol_version.as_u8();
 
             // upstream: uidlist.c:467 - (preserve_uid || preserve_acls) && numeric_ids <= 0

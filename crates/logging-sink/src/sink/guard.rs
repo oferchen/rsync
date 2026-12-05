@@ -65,7 +65,7 @@ impl<'a, W> LineModeGuard<'a, W> {
     }
 }
 
-impl<'a, W> Drop for LineModeGuard<'a, W> {
+impl<W> Drop for LineModeGuard<'_, W> {
     fn drop(&mut self) {
         if let Some(sink) = self.sink.take() {
             sink.set_line_mode(self.previous);
@@ -73,7 +73,7 @@ impl<'a, W> Drop for LineModeGuard<'a, W> {
     }
 }
 
-impl<'a, W> std::ops::Deref for LineModeGuard<'a, W> {
+impl<W> std::ops::Deref for LineModeGuard<'_, W> {
     type Target = MessageSink<W>;
 
     fn deref(&self) -> &Self::Target {
@@ -83,7 +83,7 @@ impl<'a, W> std::ops::Deref for LineModeGuard<'a, W> {
     }
 }
 
-impl<'a, W> std::ops::DerefMut for LineModeGuard<'a, W> {
+impl<W> std::ops::DerefMut for LineModeGuard<'_, W> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.sink
             .as_deref_mut()

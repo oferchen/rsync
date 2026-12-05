@@ -124,7 +124,7 @@ mod windows_impl {
 
         let service_table = [
             SERVICE_TABLE_ENTRYW {
-                lpServiceName: PWSTR(service_name.as_ptr() as *mut u16),
+                lpServiceName: PWSTR(service_name.as_ptr().cast_mut()),
                 lpServiceProc: Some(service_main_entry),
             },
             SERVICE_TABLE_ENTRYW {
@@ -155,14 +155,13 @@ mod windows_impl {
         // that stop/shutdown events arriving during start-up are handled.
         // SAFETY: service_name is a valid null-terminated UTF-16 string.
         // handler_function matches the LPHANDLER_FUNCTION signature.
-        let status_handle = match unsafe {
+        let Ok(status_handle) = (unsafe {
             RegisterServiceCtrlHandlerW(
                 PCWSTR(service_name.as_ptr()),
                 Some(service_control_handler),
             )
-        } {
-            Ok(handle) => handle,
-            Err(_) => return,
+        }) else {
+            return;
         };
 
         let _ = SERVICE_STATUS_HANDLE.set(SendSyncHandle(status_handle));
@@ -226,15 +225,15 @@ mod windows_impl {
         exit_code: u32,
         wait_hint: u32,
     ) -> Result<(), io::Error> {
-        let mut accepted = windows::Win32::System::Services::SERVICE_ACCEPT_STOP
-            | windows::Win32::System::Services::SERVICE_ACCEPT_SHUTDOWN
-            | windows::Win32::System::Services::SERVICE_ACCEPT_PARAMCHANGE
-            | windows::Win32::System::Services::SERVICE_ACCEPT_PRESHUTDOWN;
-
         // When stopped or stop-pending, don't accept any controls.
-        if state == SERVICE_STOPPED || state == SERVICE_STOP_PENDING {
-            accepted = 0;
-        }
+        let accepted = if state == SERVICE_STOPPED || state == SERVICE_STOP_PENDING {
+            0
+        } else {
+            windows::Win32::System::Services::SERVICE_ACCEPT_STOP
+                | windows::Win32::System::Services::SERVICE_ACCEPT_SHUTDOWN
+                | windows::Win32::System::Services::SERVICE_ACCEPT_PARAMCHANGE
+                | windows::Win32::System::Services::SERVICE_ACCEPT_PRESHUTDOWN
+        };
 
         let status = SERVICE_STATUS {
             dwServiceType: SERVICE_WIN32_OWN_PROCESS,
@@ -252,7 +251,7 @@ mod windows_impl {
 
         // SAFETY: handle is a valid SERVICE_STATUS_HANDLE obtained from
         // RegisterServiceCtrlHandlerW. status is a properly initialized struct.
-        unsafe { SetServiceStatus(handle, &status) }
+        unsafe { SetServiceStatus(handle, &raw const status) }
             .map_err(|e| io::Error::from(WindowsServiceError::SetServiceStatusFailed(e)))?;
 
         Ok(())

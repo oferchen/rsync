@@ -28,7 +28,7 @@ pub enum SignalRegistrationError {
 
 impl From<SignalRegistrationError> for io::Error {
     fn from(err: SignalRegistrationError) -> Self {
-        io::Error::other(err)
+        Self::other(err)
     }
 }
 
@@ -74,7 +74,7 @@ pub enum WindowsServiceError {
 
 impl From<WindowsServiceError> for io::Error {
     fn from(err: WindowsServiceError) -> Self {
-        io::Error::other(err)
+        Self::other(err)
     }
 }
 

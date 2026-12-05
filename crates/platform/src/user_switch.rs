@@ -132,7 +132,7 @@ pub fn holds_impersonate_privilege() -> io::Result<bool> {
     // require closing. OpenProcessToken writes the real token handle
     // into `token`, which we then own and close via the RAII guard.
     unsafe {
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token)
             .map_err(|err| io::Error::other(format!("OpenProcessToken failed: {err}")))?;
     }
     let _token_guard = CloseHandleGuard(token);
@@ -143,7 +143,7 @@ pub fn holds_impersonate_privilege() -> io::Result<bool> {
     // string from the `windows` crate; PCWSTR::null() requests the
     // local system; `luid` is a local out-parameter we own.
     unsafe {
-        LookupPrivilegeValueW(PCWSTR::null(), SE_IMPERSONATE_NAME, &mut luid)
+        LookupPrivilegeValueW(PCWSTR::null(), SE_IMPERSONATE_NAME, &raw mut luid)
             .map_err(|err| io::Error::other(format!("LookupPrivilegeValueW failed: {err}")))?;
     }
 
@@ -160,7 +160,7 @@ pub fn holds_impersonate_privilege() -> io::Result<bool> {
     // RAII guard); `privilege_set` is a properly initialised
     // single-entry structure we own; `result` is a local BOOL we own.
     unsafe {
-        PrivilegeCheck(token, &mut privilege_set, &mut result)
+        PrivilegeCheck(token, &raw mut privilege_set, &raw mut result)
             .map_err(|err| io::Error::other(format!("PrivilegeCheck failed: {err}")))?;
     }
 

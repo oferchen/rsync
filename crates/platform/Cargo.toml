@@ -40,3 +40,6 @@ tempfile = { workspace = true }
 # The pidfd test polls the descriptor it gets back.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rustix = { workspace = true, features = ["event"] }
+
+[lints]
+workspace = true

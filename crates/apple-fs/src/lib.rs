@@ -88,8 +88,7 @@ pub fn normalize_filename(name: &std::ffi::OsStr) -> std::ffi::OsString {
 /// ```
 pub fn is_apple_double_name(name: &OsStr) -> bool {
     name.to_str()
-        .map(|s| s.len() > APPLE_DOUBLE_PREFIX.len() && s.starts_with(APPLE_DOUBLE_PREFIX))
-        .unwrap_or(false)
+        .is_some_and(|s| s.len() > APPLE_DOUBLE_PREFIX.len() && s.starts_with(APPLE_DOUBLE_PREFIX))
 }
 
 /// Returns the AppleDouble companion path for `path`.

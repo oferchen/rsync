@@ -56,14 +56,14 @@ fn scratch_accessors_expose_reusable_buffer() {
     let mut sink = MessageSink::new(Vec::<u8>::new());
     let shared_ptr = {
         let scratch = sink.scratch();
-        scratch as *const MessageScratch
+        std::ptr::from_ref::<MessageScratch>(scratch)
     };
     let mutable_ptr = {
         let scratch = sink.scratch_mut();
-        scratch as *mut MessageScratch
+        std::ptr::from_mut::<MessageScratch>(scratch)
     };
 
-    assert_eq!(shared_ptr, mutable_ptr as *const MessageScratch);
+    assert_eq!(shared_ptr, mutable_ptr.cast_const());
 
     *sink.scratch_mut() = MessageScratch::new();
     sink.write(Message::info("ready"))

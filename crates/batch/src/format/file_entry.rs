@@ -75,7 +75,7 @@ impl FileEntry {
         let path = super::wire::read_string(reader)?;
         let mode = read_u32(reader)?;
         let size = read_u64(reader)?;
-        let mtime = read_i32(reader)? as i64;
+        let mtime = i64::from(read_i32(reader)?);
 
         let uid = if read_varint(reader)? != 0 {
             Some(read_u32(reader)?)
