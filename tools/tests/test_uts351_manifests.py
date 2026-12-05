@@ -26,12 +26,14 @@ from pathlib import Path
 
 import yaml
 
+from tools.tests import upstream_tree
+
 REPO = Path(__file__).resolve().parents[2]
 CI_DIR = REPO / "tools" / "ci"
 WORKFLOW = REPO / ".github" / "workflows" / "upstream-testsuite-3.5.2.yml"
 TESTSUITE_REUSABLES = ("_upstream-testsuite.yml", "_upstream-testsuite-macos.yml")
 GATE_VERSION = "${{ vars.UPSTREAM_TESTSUITE_VERSION || '3.5.2' }}"
-SUITE = REPO / "target" / "interop" / "upstream-src" / "rsync-3.5.2" / "testsuite"
+SUITE = upstream_tree.TREE / "testsuite"
 
 CONTEXTS = [
     f"upstream-3.5.2-expect.{plat}{priv}{tcp}.txt"
@@ -107,9 +109,8 @@ class Uts351ManifestTests(unittest.TestCase):
             pipe = {r[0] for r in _rows(CI_DIR / name.replace(".tcp.txt", ".txt"))}
             self.assertLessEqual(tcp, pipe, f"{name}: rows absent from the pipe leg")
 
-    def test_every_row_names_a_real_3_5_1_test(self) -> None:
-        if not SUITE.is_dir():
-            self.skipTest(f"upstream 3.5.2 tree not extracted at {SUITE}")
+    def test_every_row_names_a_real_3_5_2_test(self) -> None:
+        upstream_tree.require(self, SUITE)
         corpus = {p.name[: -len("_test.py")] for p in SUITE.glob("*_test.py")}
         for name in CONTEXTS:
             unknown = {r[0] for r in _rows(CI_DIR / name)} - corpus
