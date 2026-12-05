@@ -15,13 +15,18 @@
 //!    the file data (client->server on a push, server->client on a pull),
 //!    and an independently rebuilt original fixture restores identity. The
 //!    revert arm is what makes the gate able to fail.
+//!
+//! Transcripts are compared with `test_support::assert_same_wire`: every
+//! handshake byte, payload byte and message in order, but not where one
+//! MSG_DATA frame ends and the next begins, which follows peer timing
+//! (upstream: io.c perform_io()).
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::path::Path;
 
-use test_support::WireTranscript;
 use test_support::transcript_cells::{CellBinaries, NetworkCell, build_fixture, capture_cell};
+use test_support::{CanonicalStream, WireTranscript};
 
 const DAEMON_CELLS: [NetworkCell; 2] = [NetworkCell::DaemonPush, NetworkCell::DaemonPull];
 
@@ -43,12 +48,16 @@ fn capture(cell: NetworkCell, mutation: bool) -> WireTranscript {
     transcript
 }
 
-/// The stream that carries file content in `cell`.
-fn data_stream(cell: NetworkCell, transcript: &WireTranscript) -> &[u8] {
+/// The stream that carries file content in `cell`, without its MSG_DATA
+/// framing ([`WireTranscript::canonical`]).
+fn data_stream(cell: NetworkCell, transcript: &WireTranscript) -> CanonicalStream {
+    let canonical = transcript
+        .canonical()
+        .unwrap_or_else(|e| panic!("{cell}: {e}"));
     if cell == NetworkCell::DaemonPush {
-        &transcript.client_to_server
+        canonical.client_to_server
     } else {
-        &transcript.server_to_client
+        canonical.server_to_client
     }
 }
 
@@ -75,18 +84,7 @@ fn daemon_transcripts_are_deterministic() {
     for cell in DAEMON_CELLS {
         let first = capture(cell, false);
         let second = capture(cell, false);
-        assert!(
-            first.client_to_server == second.client_to_server,
-            "{cell}: client->server differs between identical runs ({} vs {} bytes)",
-            first.client_to_server.len(),
-            second.client_to_server.len()
-        );
-        assert!(
-            first.server_to_client == second.server_to_client,
-            "{cell}: server->client differs between identical runs ({} vs {} bytes)",
-            first.server_to_client.len(),
-            second.server_to_client.len()
-        );
+        test_support::assert_same_wire(&first, &second, &format!("{cell}: identical runs"));
     }
 }
 
@@ -100,9 +98,10 @@ fn daemon_transcripts_see_a_one_byte_change_and_revert() {
             "{cell}: a one-byte content change must move the data stream"
         );
         let reverted = capture(cell, false);
-        assert!(
-            base == reverted,
-            "{cell}: a rebuilt original fixture must restore byte identity"
+        test_support::assert_same_wire(
+            &base,
+            &reverted,
+            &format!("{cell}: a rebuilt original fixture must restore wire identity"),
         );
     }
 }

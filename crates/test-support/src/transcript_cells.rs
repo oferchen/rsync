@@ -197,8 +197,8 @@ fn backdate(path: &Path) -> io::Result<()> {
 
 /// Runs `cell` once from the fixture at `src` and returns its transcript.
 ///
-/// A pull's trailing flist timings are masked
-/// ([`WireTranscript::mask_pull_flist_times`]), since they are wall clock.
+/// A pull's timing-dependent stats are masked
+/// ([`WireTranscript::mask_pull_stats`]).
 ///
 /// # Errors
 ///
@@ -211,7 +211,7 @@ pub fn capture_cell(
 ) -> Result<WireTranscript, CellError> {
     let mut transcript = capture_cell_with(cell, binaries, src, &[])?;
     if cell.is_pull() {
-        transcript.mask_pull_flist_times()?;
+        transcript.mask_pull_stats()?;
     }
     Ok(transcript)
 }

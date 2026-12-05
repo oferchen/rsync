@@ -16,6 +16,11 @@
 //! producer, so a per-direction engagement cell proves that through the
 //! sender's `--debug=pipeline2` trace. The trace goes to a separate run, because
 //! debug output would itself move the wire.
+//!
+//! Transcripts are compared with `test_support::assert_same_wire`: every
+//! handshake byte, payload byte and message in order, but not where one
+//! MSG_DATA frame ends and the next begins, which follows peer timing
+//! (upstream: io.c perform_io()).
 
 #![cfg(unix)]
 
@@ -168,9 +173,7 @@ fn run(src: &Path, direction: Direction, opts: &[&str], lazy: bool, server: &Pat
     );
     let mut transcript = recorder.finish().expect("read captures");
     if matches!(direction, Direction::Pull) {
-        transcript
-            .mask_pull_flist_times()
-            .expect("mask pull flist times");
+        transcript.mask_pull_stats().expect("mask pull stats");
     }
     Run {
         transcript,
@@ -187,18 +190,7 @@ fn assert_lazy_matches_eager(direction: Direction, opts: &[&str]) {
     let eager = run(src.path(), direction, opts, false, &server);
     let lazy = run(src.path(), direction, opts, true, &server);
     let what = format!("{direction:?} {opts:?}");
-    assert!(
-        eager.transcript.client_to_server == lazy.transcript.client_to_server,
-        "{what}: client->server streams differ ({} vs {} bytes)",
-        eager.transcript.client_to_server.len(),
-        lazy.transcript.client_to_server.len()
-    );
-    assert!(
-        eager.transcript.server_to_client == lazy.transcript.server_to_client,
-        "{what}: server->client streams differ ({} vs {} bytes)",
-        eager.transcript.server_to_client.len(),
-        lazy.transcript.server_to_client.len()
-    );
+    test_support::assert_same_wire(&eager.transcript, &lazy.transcript, &what);
     assert_eq!(eager.dest, lazy.dest, "{what}: destination trees differ");
     assert_eq!(
         count_lines(&eager.output),

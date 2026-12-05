@@ -15,7 +15,7 @@ use protocol::codec::{MonotonicNdxWriter, NdxCodecEnum, create_ndx_codec};
 use crate::pipeline::PipelineConfig;
 use crate::pipeline::receiver::DelayedUpdate;
 use crate::receiver::PipelineSetup;
-use crate::receiver::ndx_stream::{NdxFrame, read_marker_aware_ndx, read_ndx_and_attrs};
+use crate::receiver::ndx_stream::read_ndx_and_attrs;
 use crate::receiver::stats::TransferStats;
 use crate::receiver::{REDO_CHECKSUM_LENGTH, ReceiverContext};
 
@@ -734,9 +734,7 @@ impl ReceiverContext {
                 self.release_completed_segment_if_older(
                     segment_idx,
                     &all_redo_indices,
-                    reader,
                     &mut ndx_write_codec,
-                    &mut ndx_read_codec,
                     writer,
                 )?;
                 segment_idx += 1;
@@ -899,9 +897,7 @@ impl ReceiverContext {
                 self.release_completed_segment_if_older(
                     segment_idx,
                     &all_redo_indices,
-                    reader,
                     &mut ndx_write_codec,
-                    &mut ndx_read_codec,
                     writer,
                 )?;
             }
@@ -1050,27 +1046,26 @@ impl ReceiverContext {
 
     /// Emits one per-segment `NDX_DONE` for the oldest not-yet-released segment
     /// when `cur_segment_idx` has advanced strictly past it (upstream R13:
-    /// `cur_flist != first_flist`), the segment has no files awaiting the
-    /// phase-2 redo (R17), and drains the sender's echo. Increments
-    /// `segments_released_mid_walk` so `exchange_phase_done` emits the remainder
-    /// and the total per-segment `NDX_DONE` count on the wire is unchanged.
+    /// `cur_flist != first_flist`) and the segment has no files awaiting the
+    /// phase-2 redo (R17). Increments `segments_released_mid_walk` so
+    /// `exchange_phase_done` emits the remainder and the total per-segment
+    /// `NDX_DONE` count on the wire is unchanged.
     ///
-    /// The echo is read through the segment-absorbing marker-aware reader (the
-    /// receiver context is the sink), because the sender may have queued further
-    /// sub-list segments ahead of its `NDX_DONE` echo; a phase-boundary reader
-    /// would reject them.
+    /// The sender's echo is not awaited here: it is owed
+    /// (`segment_echoes_owed`) and absorbed by whichever later read meets it,
+    /// which then frees the segment locally. Waiting for it cost one round
+    /// trip per segment, which upstream's generator never pays.
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2691-2712` - `check_for_finished_files` frees `first_flist`
-    ///   and writes `NDX_DONE`; `sender.c:534-549` echoes it.
-    fn release_completed_segment_if_older<Rd: Read, W: Write + ?Sized>(
+    /// - `generator.c:2738-2748` - `check_for_finished_files` writes `NDX_DONE`
+    ///   and goes on; `sender.c:534-549` echoes it.
+    /// - `receiver.c:858-864` - `recv_files` frees `first_flist` on the echo.
+    fn release_completed_segment_if_older<W: Write + ?Sized>(
         &mut self,
         cur_segment_idx: usize,
         pending_redo: &[usize],
-        reader: &mut Rd,
         ndx_write_codec: &mut MonotonicNdxWriter,
-        ndx_read_codec: &mut NdxCodecEnum,
         writer: &mut W,
     ) -> io::Result<()> {
         use protocol::codec::NdxCodec;
@@ -1100,32 +1095,13 @@ impl ReceiverContext {
             return Ok(());
         }
 
-        // Emit one NDX_DONE (frees the sender's oldest flist) and flush so the
-        // sender sees it promptly and refills its window (the pump; upstream
-        // maybe_flush_socket at generator.c:2703 gates on backlog < MIN/2, and an
-        // unconditional flush here is a safe superset).
+        // Flushed at once so the sender can refill its window; a superset of
+        // upstream's maybe_flush_socket(), which flushes only after flist_eof
+        // and relies on perform_io() draining output before any blocking read.
         ndx_write_codec.write_ndx_done(&mut *writer)?;
         writer.flush()?;
-
-        // Drain the sender's echo, absorbing any sub-list segments it queued
-        // ahead of the echo (marker-aware read, receiver as the sink).
-        match read_marker_aware_ndx(reader, ndx_read_codec, self)? {
-            NdxFrame::Done => {}
-            NdxFrame::File(ndx) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "expected NDX_DONE echo for a completed sub-list segment, got {ndx} \
-                         {}{}",
-                        crate::role_trailer::error_location!(),
-                        crate::role_trailer::receiver()
-                    ),
-                ));
-            }
-        }
-
+        self.segment_echoes_owed += 1;
         self.segments_released_mid_walk += 1;
-        self.release_segment_locally(rel);
         Ok(())
     }
 
@@ -1650,17 +1626,9 @@ mod itemize_order_tests {
             // as the walk advances cur = 1..num_segments (the streaming driver's
             // per-segment-boundary release).
             let mut mid_write = MonotonicNdxWriter::new(PROTO);
-            let mut mid_read = create_ndx_codec(PROTO);
             for cur in 1..num_segments {
-                ctx.release_completed_segment_if_older(
-                    cur,
-                    &[],
-                    &mut reader,
-                    &mut mid_write,
-                    &mut mid_read,
-                    &mut sink,
-                )
-                .expect("mid-walk release must not error");
+                ctx.release_completed_segment_if_older(cur, &[], &mut mid_write, &mut sink)
+                    .expect("mid-walk release must not error");
             }
             let released = ctx.segments_released_mid_walk;
 
@@ -1754,17 +1722,9 @@ mod itemize_order_tests {
             let mut reader = Cursor::new(echo_buf);
             let mut sink: Vec<u8> = Vec::new();
             let mut mid_write = MonotonicNdxWriter::new(PROTO);
-            let mut mid_read = create_ndx_codec(PROTO);
             for cur in 1..SEGMENTS {
-                ctx.release_completed_segment_if_older(
-                    cur,
-                    &[],
-                    &mut reader,
-                    &mut mid_write,
-                    &mut mid_read,
-                    &mut sink,
-                )
-                .expect("mid-walk release");
+                ctx.release_completed_segment_if_older(cur, &[], &mut mid_write, &mut sink)
+                    .expect("mid-walk release");
             }
             // The finalize handshake must cope with the released prefix.
             let mut fin_write = create_ndx_codec(PROTO);
@@ -1808,8 +1768,6 @@ mod itemize_order_tests {
     /// makes the two diverge, so deleting the R17 check reddens this.
     #[test]
     fn r17_redo_bearing_segment_is_pinned_mid_walk() {
-        use std::io::Cursor;
-
         use protocol::CompatibilityFlags;
         use protocol::codec::{MonotonicNdxWriter, NdxCodec, create_ndx_codec};
 
@@ -1850,27 +1808,21 @@ mod itemize_order_tests {
             ctx.first_segment_idx = 0;
             ctx.segments_released_mid_walk = 0;
 
-            // Plenty of echoes so a wrongly-unpinned release still finds one.
-            let mut echo_buf = Vec::new();
-            let mut enc = create_ndx_codec(PROTO);
-            for _ in 0..num_segments {
-                enc.write_ndx_done(&mut echo_buf).unwrap();
-            }
-            let mut reader = Cursor::new(echo_buf);
             let mut sink: Vec<u8> = Vec::new();
             let mut mid_write = MonotonicNdxWriter::new(PROTO);
-            let mut mid_read = create_ndx_codec(PROTO);
             for cur in 1..num_segments {
                 ctx.release_completed_segment_if_older(
                     cur,
                     pending_redo,
-                    &mut reader,
                     &mut mid_write,
-                    &mut mid_read,
                     &mut sink,
                 )
                 .expect("mid-walk release must not error");
             }
+            assert_eq!(
+                ctx.segment_echoes_owed, ctx.segments_released_mid_walk,
+                "each mid-walk NDX_DONE owes one echo, read later, never here"
+            );
             (ctx.segments_released_mid_walk, sink.len() / ndx_done_len)
         };
 

@@ -95,6 +95,12 @@ pub struct ReceiverContext {
     /// 0 on every non-streaming transfer (the live/batch path), which keeps that
     /// finalize byte-identical.
     pub(in crate::receiver) segments_released_mid_walk: usize,
+    /// How many of those mid-walk `NDX_DONE`s the sender has not echoed yet.
+    ///
+    /// The receiver writes the `NDX_DONE` and moves on; the echo is absorbed by
+    /// whichever read meets it, which frees the oldest released segment
+    /// locally (`receiver.c:858-864`).
+    pub(in crate::receiver) segment_echoes_owed: usize,
     /// Directory entries of segments released from `file_list` mid-walk, with
     /// their flat indices, oldest first.
     ///
@@ -796,6 +802,7 @@ impl ReceiverContext {
             segment_parent_dir_ndx: vec![None],
             first_segment_idx: 0,
             segments_released_mid_walk: 0,
+            segment_echoes_owed: 0,
             touched_blocks_4k: 0,
             released_dirs: Vec::new(),
             dir_flist: DirFlist::default(),
@@ -1540,13 +1547,13 @@ impl ReceiverContext {
     /// Drops the entries of segment `segment_idx` - the oldest resident one -
     /// keeping its directories for the end-of-walk directory passes.
     ///
-    /// Called right after the per-segment `NDX_DONE` that frees the same list
-    /// on the sender, so both sides release in lockstep.
+    /// Called when the sender echoes the per-segment `NDX_DONE` that freed the
+    /// same list on its side.
     ///
     /// # Upstream Reference
     ///
-    /// - `generator.c:2700-2711` - `check_for_finished_files()` writes
-    ///   `NDX_DONE`, then `flist_free(first_flist)`.
+    /// - `receiver.c:858-864` - `recv_files()` frees `first_flist` on that
+    ///   echo.
     pub(in crate::receiver) fn release_segment_locally(&mut self, segment_idx: usize) {
         if !self.releases_segments_locally() || segment_idx + 1 >= self.ndx_segments.len() {
             return;

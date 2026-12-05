@@ -22,6 +22,11 @@
 //! framing included (upstream: io.c:776 perform_io() and io.c:1180
 //! send_msg() write the 4-byte frame headers into the same stream), taken by
 //! the `capture-rsh` trampoline.
+//!
+//! Transcripts are compared with `test_support::assert_same_wire`: every
+//! handshake byte, payload byte and message in order, but not where one
+//! MSG_DATA frame ends and the next begins, which follows peer timing
+//! (upstream: io.c perform_io()).
 
 #![cfg(unix)]
 
@@ -158,21 +163,6 @@ fn capture(src: &Path, label: &str, configure: impl FnOnce(&mut Command)) -> Wir
     transcript
 }
 
-fn assert_transcripts_eq(left: &WireTranscript, right: &WireTranscript, what: &str) {
-    assert!(
-        left.client_to_server == right.client_to_server,
-        "{what}: client->server streams differ ({} vs {} bytes)",
-        left.client_to_server.len(),
-        right.client_to_server.len()
-    );
-    assert!(
-        left.server_to_client == right.server_to_client,
-        "{what}: server->client streams differ ({} vs {} bytes)",
-        left.server_to_client.len(),
-        right.server_to_client.len()
-    );
-}
-
 /// Cell 1: the instrument is stable - same binary, same fixture, twice.
 #[test]
 fn transcript_is_deterministic_for_same_binary_and_fixture() {
@@ -181,7 +171,7 @@ fn transcript_is_deterministic_for_same_binary_and_fixture() {
 
     let first = capture(src.path(), "determinism run 1", |_| {});
     let second = capture(src.path(), "determinism run 2", |_| {});
-    assert_transcripts_eq(&first, &second, "same binary, same fixture");
+    test_support::assert_same_wire(&first, &second, "same binary, same fixture");
 }
 
 /// Cell 2: the instrument can SEE change - and only the planted change.
@@ -197,7 +187,8 @@ fn transcript_moves_on_a_one_byte_fixture_change_and_reverts() {
     // The flipped content byte crosses client->server on a push; a comparison
     // blind to it would be a vacuous gate for every later producer change.
     assert!(
-        base.client_to_server != mutated.client_to_server,
+        base.canonical().expect("base").client_to_server
+            != mutated.canonical().expect("mutated").client_to_server,
         "a one-byte content change must move the client->server stream"
     );
 
@@ -207,7 +198,7 @@ fn transcript_moves_on_a_one_byte_fixture_change_and_reverts() {
     let reverted_src = test_support::create_tempdir();
     build_fixture(reverted_src.path(), false);
     let reverted = capture(reverted_src.path(), "sensitivity reverted", |_| {});
-    assert_transcripts_eq(&base, &reverted, "reverted fixture");
+    test_support::assert_same_wire(&base, &reverted, "reverted fixture");
 }
 
 /// Cell 3: `OC_RSYNC_LAZY_FLIST=off` is byte-identical to the flag unset.
@@ -226,7 +217,7 @@ fn transcript_unchanged_by_lazy_flist_env_off() {
     let off = capture(src.path(), "lazy-flist off", |cmd| {
         cmd.env("OC_RSYNC_LAZY_FLIST", "off");
     });
-    assert_transcripts_eq(&unset, &off, "OC_RSYNC_LAZY_FLIST=off vs unset");
+    test_support::assert_same_wire(&unset, &off, "OC_RSYNC_LAZY_FLIST=off vs unset");
 }
 
 /// Cell 4: setting `OC_RSYNC_LAZY_FLIST=1` does not perturb the wire.
@@ -256,5 +247,5 @@ fn transcript_unchanged_by_lazy_flist_env_on() {
     let on = capture(src.path(), "lazy-flist on", |cmd| {
         cmd.env("OC_RSYNC_LAZY_FLIST", "1");
     });
-    assert_transcripts_eq(&unset, &on, "OC_RSYNC_LAZY_FLIST=1 vs unset");
+    test_support::assert_same_wire(&unset, &on, "OC_RSYNC_LAZY_FLIST=1 vs unset");
 }

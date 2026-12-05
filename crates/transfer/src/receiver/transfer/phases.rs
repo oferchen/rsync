@@ -20,7 +20,8 @@ use protocol::codec::{
 
 use crate::receiver::ReceiverContext;
 use crate::receiver::ndx_stream::{
-    FlistMarkerSink, NdxFrame, NoLazyFlist, StreamRole, read_marker_aware_ndx, read_ndx_and_attrs,
+    FlistMarkerSink, NdxFrame, NdxStep, NoLazyFlist, StreamRole, read_marker_aware_ndx,
+    read_ndx_and_attrs, read_ndx_step,
 };
 use crate::receiver::stats::SenderStats;
 use crate::transfer_state::TransferPhase;
@@ -60,6 +61,8 @@ impl ReceiverContext {
         };
 
         if inc_recurse {
+            writer.flush()?;
+            self.drain_segment_echoes(reader, ndx_read_codec)?;
             let num_segments = self.ndx_segments.len();
             // The streaming driver may already have emitted some
             // per-segment NDX_DONEs mid-walk to free the sender's window
@@ -202,6 +205,32 @@ impl ReceiverContext {
     pub(in crate::receiver) fn note_early_sender_ndx_done(&self) {
         self.early_sender_ndx_dones
             .set(self.early_sender_ndx_dones.get() + 1);
+    }
+
+    /// Reads the sender's echoes of mid-walk per-segment `NDX_DONE`s that no
+    /// earlier read met, so the finalize exchange starts past them.
+    ///
+    /// upstream: receiver.c:858-864 - each echo frees the oldest list; a file
+    /// index in its place is a desync.
+    fn drain_segment_echoes<R: Read + ?Sized>(
+        &mut self,
+        reader: &mut R,
+        ndx_read_codec: &mut NdxCodecEnum,
+    ) -> io::Result<()> {
+        while self.segment_echoes_owed > 0 {
+            if let NdxStep::File(ndx) = read_ndx_step(reader, ndx_read_codec, self)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "expected NDX_DONE echo for a completed sub-list segment, got {ndx} \
+                         {}{}",
+                        crate::role_trailer::error_location!(),
+                        crate::role_trailer::receiver()
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Counts one consumed sender `NDX_DONE` toward

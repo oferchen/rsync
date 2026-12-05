@@ -42,6 +42,11 @@
 //! framing included (upstream: io.c:776 perform_io() and io.c:1180 send_msg()
 //! write the 4-byte frame headers into the same stream), taken by the
 //! `capture-rsh` trampoline.
+//!
+//! Transcripts are compared with `test_support::assert_same_wire`: every
+//! handshake byte, payload byte and message in order, but not where one
+//! MSG_DATA frame ends and the next begins, which follows peer timing
+//! (upstream: io.c perform_io()).
 #![cfg(unix)]
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -169,11 +174,9 @@ fn capture(src: &Path, label: &str, configure: impl FnOnce(&mut Command)) -> Wir
         String::from_utf8_lossy(&output.stderr)
     );
     let mut transcript = recorder.finish().expect("read captures");
-    // The sender's trailing flist build/transfer times are wall-clock ms and
-    // move under host load; mask them so the gate compares protocol bytes.
-    transcript
-        .mask_pull_flist_times()
-        .expect("mask pull flist times");
+    // The sender's trailing stats hold wall-clock times and a byte count that
+    // follows its framing; mask them so the gate compares protocol bytes.
+    transcript.mask_pull_stats().expect("mask pull stats");
     // Print the sizes so a reviewer can see real bytes were captured; the
     // zero-byte case is already a loud TranscriptError in finish().
     println!(
@@ -184,20 +187,6 @@ fn capture(src: &Path, label: &str, configure: impl FnOnce(&mut Command)) -> Wir
     );
     transcript
 }
-fn assert_transcripts_eq(left: &WireTranscript, right: &WireTranscript, what: &str) {
-    assert!(
-        left.client_to_server == right.client_to_server,
-        "{what}: client->server streams differ ({} vs {} bytes)",
-        left.client_to_server.len(),
-        right.client_to_server.len()
-    );
-    assert!(
-        left.server_to_client == right.server_to_client,
-        "{what}: server->client streams differ ({} vs {} bytes)",
-        left.server_to_client.len(),
-        right.server_to_client.len()
-    );
-}
 /// Cell 1: the instrument is stable - same binary, same fixture, twice.
 #[test]
 fn pull_transcript_is_deterministic_for_same_binary_and_fixture() {
@@ -205,7 +194,7 @@ fn pull_transcript_is_deterministic_for_same_binary_and_fixture() {
     build_fixture(src.path(), false);
     let first = capture(src.path(), "determinism run 1", |_| {});
     let second = capture(src.path(), "determinism run 2", |_| {});
-    assert_transcripts_eq(&first, &second, "same binary, same fixture");
+    test_support::assert_same_wire(&first, &second, "same binary, same fixture");
 }
 /// Cell 2: the instrument can SEE change - and only the planted change.
 #[test]
@@ -220,7 +209,8 @@ fn pull_transcript_moves_on_a_one_byte_fixture_change_and_reverts() {
     // server->client. A comparison blind to it would be a vacuous gate for
     // every later transfer change.
     assert!(
-        base.server_to_client != mutated.server_to_client,
+        base.canonical().expect("base").server_to_client
+            != mutated.canonical().expect("mutated").server_to_client,
         "a one-byte content change must move the server->client stream on a pull"
     );
     // Revert arm: an independently built fixture WITHOUT the mutation must
@@ -229,7 +219,7 @@ fn pull_transcript_moves_on_a_one_byte_fixture_change_and_reverts() {
     let reverted_src = test_support::create_tempdir();
     build_fixture(reverted_src.path(), false);
     let reverted = capture(reverted_src.path(), "sensitivity reverted", |_| {});
-    assert_transcripts_eq(&base, &reverted, "reverted fixture");
+    test_support::assert_same_wire(&base, &reverted, "reverted fixture");
 }
 /// Cell 3: the receiver's outbound stream is substantive and
 /// scales with the entry count.
@@ -316,9 +306,7 @@ fn capture_into(
         String::from_utf8_lossy(&output.stderr)
     );
     let mut transcript = recorder.finish().expect("read captures");
-    transcript
-        .mask_pull_flist_times()
-        .expect("mask pull flist times");
+    transcript.mask_pull_stats().expect("mask pull flist times");
     transcript
 }
 
@@ -371,13 +359,14 @@ fn pull_inc_recurse_flag_engages_and_transfers_the_tree() {
         cmd.env(PULL_INC_RECURSE_ENV, "0");
     });
 
-    assert_transcripts_eq(
+    test_support::assert_same_wire(
         &default_run,
         &on,
         "default pull must match explicit enabled override byte-for-byte",
     );
     assert!(
-        off.server_to_client != default_run.server_to_client,
+        off.canonical().expect("off").server_to_client
+            != default_run.canonical().expect("default").server_to_client,
         "{PULL_INC_RECURSE_ENV}=0 opt-out must switch the pull to whole-list flist"
     );
     let expected = tree_listing(src.path());
@@ -417,12 +406,12 @@ fn pull_inc_recurse_flag_is_inert_under_no_inc_recursive_and_whole_list_deletes(
         let on = capture_into(src.path(), on_dir.path(), extra, |cmd| {
             cmd.arg(extra).env(PULL_INC_RECURSE_ENV, "1");
         });
-        assert_transcripts_eq(
+        test_support::assert_same_wire(
             &default_run,
             &opt_out,
             &format!("{extra} default vs opt-out"),
         );
-        assert_transcripts_eq(
+        test_support::assert_same_wire(
             &default_run,
             &on,
             &format!("{extra} default vs explicit on"),
@@ -460,7 +449,8 @@ fn pull_inc_recurse_flag_engages_under_per_directory_deletes() {
             cmd.arg(extra).env(PULL_INC_RECURSE_ENV, "0");
         });
         assert!(
-            default_run.server_to_client != opt_out.server_to_client,
+            default_run.canonical().expect("default").server_to_client
+                != opt_out.canonical().expect("opt out").server_to_client,
             "{extra}: default pull must use INC_RECURSE sub-lists and differ from opt-out"
         );
         assert_eq!(
