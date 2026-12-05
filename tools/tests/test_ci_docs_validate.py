@@ -1,4 +1,4 @@
-"""Guard that CI runs `xtask docs --validate` and `xtask docs --static-only`.
+"""Guard that CI runs the documentation checks.
 
 The validator checks README.md and docs/feature_matrix.md against the
 branding metadata in Cargo.toml (version string, binary names, source URL,
@@ -11,7 +11,8 @@ extra work.
 The rustdoc job is skipped on documentation-only changes, which are the
 changes most likely to break those checks. `--static-only` runs the same
 document checks without building anything, in the tools job, which has no
-docs-only condition.
+docs-only condition. The environment-reference gate (every `OC_*` name
+production code reads has a row, every row is read) runs in the same job.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ STATIC_JOB = "tools-tests"
 DOC_BUILD = "cargo doc --workspace --no-deps --locked"
 VALIDATE = "cargo run --locked -p xtask -- docs --validate"
 STATIC = "cargo run --locked -p xtask -- docs --static-only"
+ENV_GATE = "python3 tools/ci/env_reference.py gate"
 
 
 def _commands(step: dict) -> str:
@@ -69,6 +71,13 @@ class DocsValidateStepTests(unittest.TestCase):
                          "a static-check failure must fail the job")
         self.assertNotIn("if", step,
                          "the static checks must run whenever the job runs")
+
+    def test_the_tools_job_runs_the_env_reference_gate(self) -> None:
+        step = _steps(STATIC_JOB)[_index(ENV_GATE, STATIC_JOB)]
+        self.assertNotIn("continue-on-error", step,
+                         "an env-reference failure must fail the job")
+        self.assertNotIn("if", step,
+                         "the env-reference gate must run whenever the job runs")
 
     def test_the_static_checks_run_on_docs_only_changes(self) -> None:
         job_if = str(_job(STATIC_JOB).get("if", ""))

@@ -267,6 +267,8 @@ jobs:
       run: python3 tools/ci/unsafe_owner_sites.py gate
     - name: Debug-profile debuginfo gate
       run: python3 tools/ci/ci_debuginfo.py gate
+    - name: Environment reference gate
+      run: python3 tools/ci/env_reference.py gate
     - name: Static documentation checks (xtask docs --static-only)
       # The rustdoc job's `docs --validate` is skipped on documentation-only
       # changes; these checks build nothing, so they run here on every change.

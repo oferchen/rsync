@@ -386,6 +386,19 @@ Directives:
 - `quic cert file`, `quic key file`, `quic client ca file`, `quic port`
   (global, `quic` feature) - QUIC listener identity and port.
 
+## Reserved variables
+
+These names are read by code that no transfer runs yet. They are listed so
+the name stays reserved; setting them has no effect on current builds.
+
+### OC_RSYNC_GOVERNOR
+
+Reserved for the throughput governor, which samples per-stage throughput to
+find the bottleneck stage (`crates/engine/src/throughput/governor.rs`). `on`,
+`observe`, `1` or `true` select observe mode; anything else, or unset, keeps
+it off. No transfer starts the governor yet, so the variable changes nothing
+today.
+
 ## Legacy variables
 
 `OC_RSYNC_FALLBACK` and `OC_RSYNC_DAEMON_FALLBACK` are historical names
