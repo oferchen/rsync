@@ -47,7 +47,7 @@ impl SignatureError {
     const fn digest_mismatch(algorithm: SignatureAlgorithm, requested: usize) -> Self {
         let requested = NonZeroUsize::new(requested)
             .expect("strong digest length requested by layout must be non-zero");
-        SignatureError::DigestLengthMismatch {
+        Self::DigestLengthMismatch {
             algorithm,
             requested,
         }

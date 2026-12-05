@@ -152,11 +152,10 @@ pub fn generate_signature_pipelined<R: Read + Send + 'static>(
                         chunk.len()
                     ),
                 )));
-            } else {
-                return Err(SignatureError::TrailingData {
-                    bytes: (chunk.len() - expected_len) as u64,
-                });
             }
+            return Err(SignatureError::TrailingData {
+                bytes: (chunk.len() - expected_len) as u64,
+            });
         }
 
         total_bytes = total_bytes.saturating_add(chunk.len() as u64);
@@ -166,7 +165,7 @@ pub fn generate_signature_pipelined<R: Read + Send + 'static>(
         block_index += 1;
 
         if batch_data.len() >= BATCH_SIZE || block_index == expected_blocks_usize {
-            let batch_slices: Vec<&[u8]> = batch_data.iter().map(|v| v.as_slice()).collect();
+            let batch_slices: Vec<&[u8]> = batch_data.iter().map(std::vec::Vec::as_slice).collect();
             let strong_digests = algorithm.compute_truncated_batch(&batch_slices, strong_len);
 
             for (i, strong) in strong_digests.into_iter().enumerate() {

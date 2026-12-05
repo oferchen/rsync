@@ -522,7 +522,7 @@ fn verbose_level_2_preserves_chronological_order() {
     }
     match &events[2] {
         DiagnosticEvent::Info { message, .. } => {
-            assert_eq!(message, ">f..t...... file2.txt")
+            assert_eq!(message, ">f..t...... file2.txt");
         }
         _ => panic!("expected info event"),
     }

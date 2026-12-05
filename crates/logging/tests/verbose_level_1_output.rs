@@ -503,19 +503,13 @@ fn verbose_1_no_files_transferred() {
     assert_eq!(events.len(), 2);
 
     // No Name events should appear
-    let name_events: Vec<_> = events
-        .iter()
-        .filter(|e| {
-            matches!(
-                e,
-                DiagnosticEvent::Info {
-                    flag: InfoFlag::Name,
-                    ..
-                }
-            )
-        })
-        .collect();
-    assert_eq!(name_events.len(), 0);
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        DiagnosticEvent::Info {
+            flag: InfoFlag::Name,
+            ..
+        }
+    )));
 }
 
 /// Verifies verbose level 1 output is distinct from level 0.

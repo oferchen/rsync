@@ -44,20 +44,20 @@ pub enum InfoFlag {
 }
 impl InfoFlag {
     /// Every flag, in declaration order.
-    pub const ALL: [InfoFlag; 13] = [
-        InfoFlag::Backup,
-        InfoFlag::Copy,
-        InfoFlag::Del,
-        InfoFlag::Flist,
-        InfoFlag::Misc,
-        InfoFlag::Mount,
-        InfoFlag::Name,
-        InfoFlag::Nonreg,
-        InfoFlag::Progress,
-        InfoFlag::Remove,
-        InfoFlag::Skip,
-        InfoFlag::Stats,
-        InfoFlag::Symsafe,
+    pub const ALL: [Self; 13] = [
+        Self::Backup,
+        Self::Copy,
+        Self::Del,
+        Self::Flist,
+        Self::Misc,
+        Self::Mount,
+        Self::Name,
+        Self::Nonreg,
+        Self::Progress,
+        Self::Remove,
+        Self::Skip,
+        Self::Stats,
+        Self::Symsafe,
     ];
 }
 

@@ -386,6 +386,10 @@ targets = ["x86_64-unknown-linux-gnu"]
 # Clippy Lints - Strict Code Quality Configuration
 # ============================================================================
 
+[workspace.lints.rust]
+# Deny deprecated APIs to catch outdated code early
+deprecated = "deny"
+
 [workspace.lints.clippy]
 # Enable pedantic and nursery lint groups for high code quality standards
 pedantic = { level = "warn", priority = -1 }
@@ -520,9 +524,6 @@ needless_pass_by_ref_mut = "allow"
 literal_string_with_formatting_args = "allow"
 
 # ---- Enable additional strict lints for correctness and safety ----
-
-# Deny deprecated APIs to catch outdated code early
-deprecated = "deny"
 
 # Warn on inefficient string operations
 inefficient_to_string = "warn"

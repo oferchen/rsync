@@ -25,9 +25,10 @@ pub const PROTOCOL_VERSION: u32 = crate::generated::PROTOCOL_VERSION;
 #[must_use]
 pub const fn protocol_version_u8() -> u8 {
     let value = metadata().protocol_version();
-    if value > u8::MAX as u32 {
-        panic!("workspace protocol version must fit within a u8");
-    }
+    assert!(
+        value <= u8::MAX as u32,
+        "workspace protocol version must fit within a u8"
+    );
     value as u8
 }
 
@@ -59,9 +60,12 @@ mod tests {
     #[test]
     fn protocol_accessors_match_metadata_protocol() {
         let snapshot = metadata();
-        assert_eq!(protocol_version_u8() as u32, snapshot.protocol_version());
         assert_eq!(
-            protocol_version_nonzero_u8().get() as u32,
+            u32::from(protocol_version_u8()),
+            snapshot.protocol_version()
+        );
+        assert_eq!(
+            u32::from(protocol_version_nonzero_u8().get()),
             snapshot.protocol_version()
         );
     }

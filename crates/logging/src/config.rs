@@ -18,7 +18,10 @@ use super::levels::{DebugFlag, DebugLevels, InfoFlag, InfoLevels};
 /// upstream: options.c:245-252 `debug_verbosity[]` - rows 0 and 1 are NULL,
 /// so `-v` enables no debug category.
 const DEBUG_VERBOSITY: [&[(DebugFlag, u8)]; 6] = {
-    use DebugFlag::*;
+    use DebugFlag::{
+        Acl, Backup, Bind, Chdir, Cmd, Connect, Del, Deltasum, Dup, Exit, Filter, Flist, Fuzzy,
+        Genr, Hash, Hlink, Iconv, Own, Proto, Recv, Send, Time,
+    };
     [
         &[],
         &[],
@@ -85,7 +88,9 @@ pub const MAX_VERBOSITY: u8 = (DEBUG_VERBOSITY.len() - 1) as u8;
 /// upstream: options.c:256-260 `info_verbosity[1+MAX_VERBOSITY]` - rows past
 /// 2 are NULL.
 const INFO_VERBOSITY: [&[(InfoFlag, u8)]; DEBUG_VERBOSITY.len()] = {
-    use InfoFlag::*;
+    use InfoFlag::{
+        Backup, Copy, Del, Flist, Misc, Mount, Name, Nonreg, Remove, Skip, Stats, Symsafe,
+    };
     [
         &[(Nonreg, 1)],
         &[

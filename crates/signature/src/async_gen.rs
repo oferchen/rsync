@@ -117,9 +117,7 @@ pub struct AsyncSignatureConfig {
 
 impl Default for AsyncSignatureConfig {
     fn default() -> Self {
-        let num_cpus = thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(2);
+        let num_cpus = thread::available_parallelism().map_or(2, std::num::NonZero::get);
 
         Self {
             // Disk I/O bottleneck causes diminishing returns beyond 4 threads.
@@ -416,7 +414,7 @@ mod tests {
 
         let request = SignatureRequest {
             request_id: 1,
-            basis_path: path.clone(),
+            basis_path: path,
             basis_size: 1024,
             protocol: ProtocolVersion::NEWEST,
             checksum_length: NonZeroU8::new(16).unwrap(),

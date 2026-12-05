@@ -14,7 +14,9 @@
 //! artifact is worse than a slower build: it misattributes bug reports.
 
 use std::{
-    env, fs,
+    env,
+    fmt::Write as _,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -221,14 +223,13 @@ impl WorkspaceMetadata {
         ensure_binary_name(&self.client_bin, manifest_path, "client_bin");
         ensure_binary_name(&self.daemon_bin, manifest_path, "daemon_bin");
 
-        if self.client_bin != self.daemon_bin {
-            panic!(
-                "workspace.metadata.oc_rsync.client_bin ('{}') and daemon_bin ('{}') must match so a single binary handles both roles in {}",
-                self.client_bin,
-                self.daemon_bin,
-                manifest_path.display()
-            );
-        }
+        assert!(
+            self.client_bin == self.daemon_bin,
+            "workspace.metadata.oc_rsync.client_bin ('{}') and daemon_bin ('{}') must match so a single binary handles both roles in {}",
+            self.client_bin,
+            self.daemon_bin,
+            manifest_path.display()
+        );
 
         ensure_absolute_path(&self.daemon_config_dir, manifest_path, "daemon_config_dir");
         ensure_absolute_path(&self.daemon_config, manifest_path, "daemon_config");
@@ -259,12 +260,11 @@ impl WorkspaceMetadata {
     }
 
     fn validate_protocol(&self, manifest_path: &Path) {
-        if !(28..=33).contains(&self.protocol) {
-            panic!(
-                "workspace.metadata.oc_rsync.protocol must be between 28 and 33 in {}",
-                manifest_path.display()
-            );
-        }
+        assert!(
+            (28..=33).contains(&self.protocol),
+            "workspace.metadata.oc_rsync.protocol must be between 28 and 33 in {}",
+            manifest_path.display()
+        );
     }
 
     fn validate_legacy_paths(&self, manifest_path: &Path) {
@@ -301,12 +301,11 @@ impl WorkspaceMetadata {
     }
 
     fn validate_source(&self, manifest_path: &Path) {
-        if self.source.is_empty() {
-            panic!(
-                "workspace.metadata.oc_rsync.source must not be empty in {}",
-                manifest_path.display()
-            );
-        }
+        assert!(
+            !self.source.is_empty(),
+            "workspace.metadata.oc_rsync.source must not be empty in {}",
+            manifest_path.display()
+        );
     }
 
     fn render(&self, build_revision: &str, workspace_root: &Path) -> String {
@@ -366,44 +365,42 @@ impl WorkspaceMetadata {
         // Debug formatting yields a valid Rust string literal, escaping the
         // backslashes of a Windows path. A non-UTF-8 root is rendered lossily:
         // consumers only strip it as a prefix for display.
-        output.push_str(&format!(
-            "pub const WORKSPACE_ROOT: &str = {:?};\n",
+        writeln!(
+            output,
+            "pub const WORKSPACE_ROOT: &str = {:?};",
             workspace_root.to_string_lossy()
-        ));
+        )
+        .expect("writing to a String cannot fail");
         output
     }
 }
 
 fn expect_eq(actual: &str, expected: &str, manifest_path: &Path, field: &str) {
-    if actual != expected {
-        panic!(
-            "workspace.metadata.oc_rsync.{field} must be '{expected}' in {} but was '{actual}'",
-            manifest_path.display()
-        );
-    }
+    assert!(
+        actual == expected,
+        "workspace.metadata.oc_rsync.{field} must be '{expected}' in {} but was '{actual}'",
+        manifest_path.display()
+    );
 }
 
 fn ensure_binary_name(value: &str, manifest_path: &Path, field: &str) {
-    if value.trim().is_empty() {
-        panic!(
-            "workspace.metadata.oc_rsync.{field} must not be empty in {}",
-            manifest_path.display()
-        );
-    }
+    assert!(
+        !value.trim().is_empty(),
+        "workspace.metadata.oc_rsync.{field} must not be empty in {}",
+        manifest_path.display()
+    );
 
-    if value.chars().any(char::is_whitespace) {
-        panic!(
-            "workspace.metadata.oc_rsync.{field} must not contain whitespace in {}",
-            manifest_path.display()
-        );
-    }
+    assert!(
+        !value.chars().any(char::is_whitespace),
+        "workspace.metadata.oc_rsync.{field} must not contain whitespace in {}",
+        manifest_path.display()
+    );
 
-    if value.chars().any(std::path::is_separator) {
-        panic!(
-            "workspace.metadata.oc_rsync.{field} must be a binary name without path separators in {}",
-            manifest_path.display()
-        );
-    }
+    assert!(
+        !value.chars().any(std::path::is_separator),
+        "workspace.metadata.oc_rsync.{field} must be a binary name without path separators in {}",
+        manifest_path.display()
+    );
 }
 
 fn ensure_absolute_path(value: &str, manifest_path: &Path, field: &str) {
@@ -411,24 +408,22 @@ fn ensure_absolute_path(value: &str, manifest_path: &Path, field: &str) {
     let is_native_abs = path.is_absolute();
     let is_unix_abs = value.starts_with('/');
 
-    if !(is_native_abs || is_unix_abs) {
-        panic!(
-            "workspace.metadata.oc_rsync.{field} ('{}') must be an absolute path in {}",
-            value,
-            manifest_path.display()
-        );
-    }
+    assert!(
+        is_native_abs || is_unix_abs,
+        "workspace.metadata.oc_rsync.{field} ('{}') must be an absolute path in {}",
+        value,
+        manifest_path.display()
+    );
 }
 
 fn ensure_has_file_name(value: &str, manifest_path: &Path, field: &str) {
     let path = Path::new(value);
-    if path.file_name().is_none() {
-        panic!(
-            "workspace.metadata.oc_rsync.{field} ('{}') must include a file name in {}",
-            value,
-            manifest_path.display()
-        );
-    }
+    assert!(
+        path.file_name().is_some(),
+        "workspace.metadata.oc_rsync.{field} ('{}') must include a file name in {}",
+        value,
+        manifest_path.display()
+    );
 }
 
 fn ensure_under_dir(
@@ -441,23 +436,21 @@ fn ensure_under_dir(
     let child_path = Path::new(child);
     let parent_path = Path::new(parent);
 
-    if !child_path.starts_with(parent_path) {
-        panic!(
-            "workspace.metadata.oc_rsync.{child_field} ('{}') must reside under workspace.metadata.oc_rsync.{parent_field} ('{}') in {}",
-            child,
-            parent,
-            manifest_path.display()
-        );
-    }
+    assert!(
+        child_path.starts_with(parent_path),
+        "workspace.metadata.oc_rsync.{child_field} ('{}') must reside under workspace.metadata.oc_rsync.{parent_field} ('{}') in {}",
+        child,
+        parent,
+        manifest_path.display()
+    );
 
-    if child_path == parent_path {
-        panic!(
-            "workspace.metadata.oc_rsync.{child_field} ('{}') must not be identical to workspace.metadata.oc_rsync.{parent_field} ('{}'); specify a file name in {}",
-            child,
-            parent,
-            manifest_path.display()
-        );
-    }
+    assert!(
+        child_path != parent_path,
+        "workspace.metadata.oc_rsync.{child_field} ('{}') must not be identical to workspace.metadata.oc_rsync.{parent_field} ('{}'); specify a file name in {}",
+        child,
+        parent,
+        manifest_path.display()
+    );
 }
 
 fn sanitize_revision(input: &str) -> String {
@@ -478,37 +471,33 @@ fn sanitize_revision(input: &str) -> String {
 /// Validates that a version string is in x.y.z format.
 fn parse_version(version_str: &str, manifest_path: &Path, field: &str) {
     let trimmed = version_str.trim();
-    if trimmed.is_empty() {
-        panic!(
-            "workspace.metadata.oc_rsync.{field} must not be empty in {}",
-            manifest_path.display()
-        );
-    }
+    assert!(
+        !trimmed.is_empty(),
+        "workspace.metadata.oc_rsync.{field} must not be empty in {}",
+        manifest_path.display()
+    );
 
     let parts: Vec<&str> = trimmed.split('.').collect();
-    if parts.len() != 3 {
-        panic!(
-            "workspace.metadata.oc_rsync.{field} ('{}') must have exactly three components (x.y.z) in {}",
-            version_str,
-            manifest_path.display()
-        );
-    }
+    assert!(
+        parts.len() == 3,
+        "workspace.metadata.oc_rsync.{field} ('{}') must have exactly three components (x.y.z) in {}",
+        version_str,
+        manifest_path.display()
+    );
 
     for (i, component_name) in ["major", "minor", "patch"].iter().enumerate() {
         let s = parts[i];
-        if s.is_empty() {
-            panic!(
-                "workspace.metadata.oc_rsync.{field} ('{}') has empty {component_name} component in {}",
-                version_str,
-                manifest_path.display()
-            );
-        }
-        if s.parse::<u32>().is_err() {
-            panic!(
-                "workspace.metadata.oc_rsync.{field} ('{}') has invalid {component_name} component: must be a non-negative integer in {}",
-                version_str,
-                manifest_path.display()
-            );
-        }
+        assert!(
+            !s.is_empty(),
+            "workspace.metadata.oc_rsync.{field} ('{}') has empty {component_name} component in {}",
+            version_str,
+            manifest_path.display()
+        );
+        assert!(
+            s.parse::<u32>().is_ok(),
+            "workspace.metadata.oc_rsync.{field} ('{}') has invalid {component_name} component: must be a non-negative integer in {}",
+            version_str,
+            manifest_path.display()
+        );
     }
 }

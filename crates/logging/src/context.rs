@@ -91,9 +91,7 @@ impl DiagnosticEvent {
     #[must_use]
     pub const fn code(&self) -> LogCode {
         match self {
-            DiagnosticEvent::Info { code, .. }
-            | DiagnosticEvent::Debug { code, .. }
-            | DiagnosticEvent::Bytes { code, .. } => *code,
+            Self::Info { code, .. } | Self::Debug { code, .. } | Self::Bytes { code, .. } => *code,
         }
     }
 }
@@ -755,6 +753,7 @@ pub fn apply_info_flag(token: &str) -> Result<(), String> {
 
 /// Clamps the current context's info and debug levels to what `level` `-v`
 /// flags would set, so explicitly requested levels cannot exceed the cap.
+///
 /// A `level` above [`MAX_VERBOSITY`](crate::MAX_VERBOSITY) applies no limit;
 /// a negative `level` caps every info and debug level to 0, `NONREG`
 /// included.
@@ -1360,10 +1359,10 @@ mod sink_tests {
             init(config);
             emit_debug(DebugFlag::Send, 1, "first".to_owned());
         }
-        let _guard = enter(Arc::clone(&second));
+        let guard = enter(Arc::clone(&second));
         assert!(!debug_gte(DebugFlag::Send, 1));
         assert!(drain_events().is_empty());
-        drop(_guard);
+        drop(guard);
         let _guard = enter(first);
         assert_eq!(drain_events().len(), 1);
     }

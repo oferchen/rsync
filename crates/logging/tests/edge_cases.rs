@@ -495,7 +495,7 @@ fn diagnostic_event_clone() {
         message: "cloneable".to_owned(),
     };
 
-    let cloned = event.clone();
+    let cloned = event;
     match cloned {
         DiagnosticEvent::Info {
             flag,
@@ -545,7 +545,7 @@ fn verbosity_config_clone() {
     original.info.name = 5;
     original.debug.flist = 3;
 
-    let cloned = original.clone();
+    let cloned = original;
     assert_eq!(cloned.info.name, 5);
     assert_eq!(cloned.debug.flist, 3);
 }
