@@ -16,13 +16,14 @@ use rustix::fs::{FallocateFlags, fallocate};
 /// Preallocates disk blocks for `file`'s eventual `length` bytes without
 /// changing the file's logical size.
 ///
-/// Always uses `FALLOC_FL_KEEP_SIZE` and always returns `0` as the
-/// `preallocated_len`. A zero `length` (or one that overflows the signed
-/// syscall argument) is a no-op returning `0`.
+/// Always uses `FALLOC_FL_KEEP_SIZE` and returns the number of bytes reserved,
+/// which is `length` perturbed by one as upstream does. The caller trims the
+/// file to its received length when this overshoots it. A zero `length` (or
+/// one that overflows the signed syscall argument) is a no-op returning `0`.
 ///
-/// Deviation from upstream: 3.5.1 `do_fallocate()` drops `KEEP_SIZE` when
-/// `--sparse` is also active and, under `KEEP_SIZE`, returns the reserved
-/// `length` rather than `0` (`syscall.c:2728-2769`).
+/// Deviation from upstream: 3.5.2 `do_fallocate()` drops `KEEP_SIZE` when
+/// `--sparse` is also active and then returns the allocated block bytes
+/// (`syscall.c:2807`, `:2826-2831`).
 ///
 /// # Errors
 ///
@@ -48,8 +49,10 @@ pub fn preallocate(file: &File, length: u64) -> io::Result<u64> {
         length - 1
     };
     // upstream: syscall.c:2807 picks KEEP_SIZE only when sparse_files <= 0.
+    // upstream: syscall.c:2832-2841 - under KEEP_SIZE the reserved length is
+    // returned so the receiver can trim an overestimate (receiver.c:668).
     match fallocate(file, FallocateFlags::KEEP_SIZE, 0, length) {
-        Ok(()) => Ok(0),
+        Ok(()) => Ok(length),
         Err(err) => Err(io::Error::from_raw_os_error(err.raw_os_error())),
     }
 }
@@ -126,8 +129,8 @@ mod tests {
         let one_mib: u64 = 1024 * 1024;
         match preallocate(&f, one_mib) {
             Ok(len) => {
-                // KEEP_SIZE reports 0 reserved-for-punching bytes.
-                assert_eq!(len, 0, "KEEP_SIZE preallocation reports 0");
+                // An even length is perturbed down by one, as upstream does.
+                assert_eq!(len, one_mib - 1, "KEEP_SIZE reports the reserved length");
                 let meta = f.metadata().expect("metadata");
                 // Logical size stays 0 (KEEP_SIZE); blocks are reserved.
                 assert_eq!(meta.len(), 0, "KEEP_SIZE must not grow logical size");

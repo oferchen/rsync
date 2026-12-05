@@ -351,6 +351,99 @@ fn spawn_and_shutdown() {
     h.join_handle.join().unwrap();
 }
 
+/// Receives `payload` for a file the file list sized at `target_size` under
+/// `--preallocate`, and returns the committed file's allocated bytes.
+#[cfg(target_os = "linux")]
+fn preallocated_receive_allocation(target_size: u64, payload: &[u8], whole_file: bool) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+
+    let _registry_lock = test_support::cleanup_registry_test_guard();
+    let dir = test_support::create_tempdir();
+
+    // The fixture is meaningless where KEEP_SIZE reserves nothing (tmpfs on
+    // old kernels): fail rather than pass without reserving a block.
+    let probe = fs::File::create(dir.path().join("probe")).unwrap();
+    fast_io::preallocate(&probe, target_size).expect("fallocate KEEP_SIZE on the test filesystem");
+    assert!(
+        probe.metadata().unwrap().blocks() * 512 >= target_size - 4096,
+        "the test filesystem must reserve blocks for a KEEP_SIZE fallocate"
+    );
+
+    let file_path = dir.path().join("shrunk.dat");
+    let config = DiskCommitConfig {
+        preallocate: true,
+        ..DiskCommitConfig::default()
+    };
+    let h = spawn_disk_thread(config).unwrap();
+    let begin = Box::new(BeginMessage {
+        file_path: file_path.clone(),
+        target_size,
+        file_entry_index: 0,
+        checksum_verifier: None,
+        is_device_target: false,
+        is_inplace: false,
+        one_inplace_target: None,
+        append_offset: 0,
+        xattr_list: None,
+        xattr_basis: None,
+        dest_mode_basis: None,
+        file_entry: None,
+        log_name: None,
+    });
+    if whole_file {
+        h.file_tx
+            .send(FileMessage::WholeFile {
+                begin,
+                data: payload.to_vec(),
+                expected_checksum: Default::default(),
+            })
+            .unwrap();
+    } else {
+        h.file_tx.send(FileMessage::Begin(begin)).unwrap();
+        h.file_tx
+            .send(FileMessage::Chunk(payload.to_vec()))
+            .unwrap();
+        h.file_tx
+            .send(FileMessage::Commit {
+                expected_checksum: Default::default(),
+            })
+            .unwrap();
+    }
+    let result = h.result_rx.recv().unwrap().unwrap();
+    h.file_tx.send(FileMessage::Shutdown).unwrap();
+    h.join_handle.join().unwrap();
+
+    assert_eq!(result.bytes_written, payload.len() as u64);
+    assert_eq!(fs::read(&file_path).unwrap(), payload);
+    fs::metadata(&file_path).unwrap().blocks() * 512
+}
+
+/// A file that shrank after the file list was built arrives shorter than the
+/// size `--preallocate` reserved. The receiver must cut the reservation back
+/// to the received length, or the committed file keeps megabytes of blocks
+/// beyond its end that only a later truncate would free.
+/// upstream: receiver.c:668-671 - `preallocated_len > offset` ftruncates.
+#[cfg(target_os = "linux")]
+#[test]
+fn preallocate_overestimate_is_trimmed_on_a_streamed_temp() {
+    let allocated = preallocated_receive_allocation(4 << 20, b"hello world", false);
+    assert!(
+        allocated < 64 << 10,
+        "a 4 MiB reservation must be released, {allocated} bytes still allocated"
+    );
+}
+
+/// The coalesced single-message path trims the same way.
+#[cfg(target_os = "linux")]
+#[test]
+fn preallocate_overestimate_is_trimmed_on_a_whole_file_temp() {
+    let allocated = preallocated_receive_allocation(4 << 20, b"hello world", true);
+    assert!(
+        allocated < 64 << 10,
+        "a 4 MiB reservation must be released, {allocated} bytes still allocated"
+    );
+}
+
 #[test]
 fn write_and_commit_file() {
     let _registry_lock = test_support::cleanup_registry_test_guard();

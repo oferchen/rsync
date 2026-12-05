@@ -274,7 +274,7 @@ pub(in crate::disk_commit) fn process_file(
     // destination to its eventual length before writing. do_fallocate()'s return
     // becomes preallocated_len, overriding the inplace basis for sparse hole
     // decisions; a failure warns and continues (never aborts).
-    let preallocated_len = maybe_preallocate(&file, config, &begin, basis_len);
+    let preallocation = maybe_preallocate(&file, config, &begin, basis_len);
 
     let mut output = match make_writer(
         file,
@@ -292,7 +292,7 @@ pub(in crate::disk_commit) fn process_file(
 
     let mut sparse_state = if config.use_sparse {
         let mut state = SparseWriteState::default();
-        state.set_preallocated_len(preallocated_len);
+        state.set_preallocated_len(preallocation.sparse_len);
         Some(state)
     } else {
         None
@@ -451,6 +451,9 @@ pub(in crate::disk_commit) fn process_file(
                     sparse_final.as_ref(),
                     bytes_written,
                 )?;
+                if temp_output && sparse_final.is_none() {
+                    trim_preallocation(file.as_mut(), preallocation.reserved, write_offset)?;
+                }
                 close_received_file(file, cleanup_guard.path())?;
 
                 // upstream: receiver.c:677-691 - compute the whole-file checksum
@@ -650,11 +653,11 @@ pub(in crate::disk_commit) fn process_whole_file(
     };
     // upstream: receiver.c:491-508 - preallocate the destination before writing
     // when --preallocate is set (see process_file).
-    let preallocated_len = maybe_preallocate(&file, config, &begin, basis_len);
+    let preallocation = maybe_preallocate(&file, config, &begin, basis_len);
     // upstream: receiver.c:receive_data - a coalesced whole-file rewrite starts
     // the in-place destination empty so the sparse writer seeks over interior
     // zero runs instead of punching holes (see truncate_for_whole_file_sparse).
-    let preallocated_len = truncate_for_whole_file_sparse(&file, &begin, preallocated_len);
+    let preallocated_len = truncate_for_whole_file_sparse(&file, &begin, preallocation.sparse_len);
 
     let mut output = make_writer(
         file,
@@ -708,7 +711,14 @@ pub(in crate::disk_commit) fn process_whole_file(
     let _ = buf_return_tx.try_send(data);
 
     output.flush_and_sync(config.do_fsync, &begin.file_path)?;
-    let file = output.finish(config.do_fsync, &begin.file_path)?;
+    let mut file = output.finish(config.do_fsync, &begin.file_path)?;
+    if needs_rename && sparse_final.is_none() {
+        trim_preallocation(
+            file.as_mut(),
+            preallocation.reserved,
+            begin.append_offset + bytes_written,
+        )?;
+    }
     close_received_file(file, cleanup_guard.path())?;
 
     // upstream: receiver.c:677-691 - verify the whole-file checksum before the
@@ -932,6 +942,29 @@ fn size_one_inplace_output(
     }
 }
 
+/// Cuts a temp output back to its received length when `--preallocate`
+/// reserved more than arrived, so no reserved block outlives the transfer
+/// beyond end of file. Runs on the open handle before verification, as in
+/// upstream.
+///
+/// Only a non-sparse temp output needs it: an in-place destination is sized at
+/// commit ([`super::commit::commit_file`]), a `one_inplace` output by
+/// [`size_one_inplace_output`], and a sparse output by its finalize step. A
+/// temp output is never a device, so upstream's `!IS_DEVICE` gate always holds.
+///
+/// upstream: receiver.c:668-671 - `if ((inplace_sizing || preallocated_len >
+/// offset) && fd != -1 && !IS_DEVICE(file->mode)) do_ftruncate(fd, offset)`.
+fn trim_preallocation(
+    file: Option<&mut fs::File>,
+    reserved: u64,
+    received_len: u64,
+) -> io::Result<()> {
+    match file {
+        Some(file) if reserved > received_len => file.set_len(received_len),
+        _ => Ok(()),
+    }
+}
+
 /// Opens the in-place destination, anchored beneath the destination sandbox
 /// when the destination lies inside the destination tree.
 ///
@@ -1083,25 +1116,42 @@ fn seek_to_append_offset(
         })
 }
 
+/// What [`maybe_preallocate`] reserved for one file.
+struct Preallocation {
+    /// The sparse writer's `preallocated_len`: bytes a zero run should punch
+    /// rather than seek over.
+    sparse_len: u64,
+    /// Bytes `fallocate` reserved, `0` when nothing was reserved. A received
+    /// length below it is trimmed with [`trim_preallocation`].
+    reserved: u64,
+}
+
 /// Preallocates the destination file to its eventual length under
-/// `config.preallocate`, returning the `preallocated_len` the sparse writer
-/// must use (bytes reserved that a zero run should punch rather than seek).
+/// `config.preallocate`.
 ///
 /// Mirrors upstream `receiver.c:491-508`: the preallocation branch gates on
 /// `preallocate_files && total_size > 0 && (!inplace_sizing || total_size >
-/// size_r)`, and its `do_fallocate()` return value overrides the inplace basis
-/// length. A `do_fallocate()` failure warns and continues (`receiver.c:496`), so
-/// this never propagates an error - preallocation is a best-effort optimization
-/// and its failure must not abort the receive.
+/// size_r)`. A `do_fallocate()` failure warns and continues (`receiver.c:496`),
+/// so this never propagates an error - preallocation is a best-effort
+/// optimization and its failure must not abort the receive.
+///
+/// Upstream's `do_fallocate()` return also overrides the inplace basis length
+/// as the sparse writer's `preallocated_len`. Here that is `0` after any
+/// reservation: oc always reserves with `KEEP_SIZE`, so the blocks lie past end
+/// of file where a hole punch cannot reach them.
 /// upstream: receiver.c:495 - preallocated_len = do_fallocate(fd, 0, total_size)
 fn maybe_preallocate(
     file: &fs::File,
     config: &DiskCommitConfig,
     begin: &BeginMessage,
     fallback_preallocated_len: u64,
-) -> u64 {
+) -> Preallocation {
+    let fallback = Preallocation {
+        sparse_len: fallback_preallocated_len,
+        reserved: 0,
+    };
     if !config.preallocate {
-        return fallback_preallocated_len;
+        return fallback;
     }
     // upstream: receiver.c:492 - size_r is the existing basis length; only an
     // in-place write reuses it, otherwise the temp file starts empty.
@@ -1111,10 +1161,13 @@ fn maybe_preallocate(
         0
     };
     if begin.target_size == 0 || (writes_in_place(begin) && begin.target_size <= existing_len) {
-        return fallback_preallocated_len;
+        return fallback;
     }
     match fast_io::preallocate(file, begin.target_size) {
-        Ok(preallocated_len) => preallocated_len,
+        Ok(reserved) => Preallocation {
+            sparse_len: 0,
+            reserved,
+        },
         // upstream: receiver.c:496 - rsyserr(FWARNING, ...) then continue.
         Err(err) => {
             logging::debug_log!(
@@ -1123,7 +1176,7 @@ fn maybe_preallocate(
                 "preallocate {}: {err}; continuing without preallocation",
                 begin.file_path.display()
             );
-            fallback_preallocated_len
+            fallback
         }
     }
 }
