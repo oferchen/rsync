@@ -397,7 +397,6 @@ mod tests {
         assert_eq!(session.established(CvsTemplate::default()), negated);
         assert!(
             session
-                .clone()
                 .rules(CvsTemplate::default(), true)
                 .iter()
                 .all(FilterRule::is_negated)

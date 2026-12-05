@@ -51,9 +51,11 @@ static OVERRIDE_GID: AtomicI64 = AtomicI64::new(-1);
 static CACHED_EUID: OnceLock<u32> = OnceLock::new();
 static CACHED_EGID: OnceLock<u32> = OnceLock::new();
 
-/// The process effective uid. A permanent-drop override ([`set_process_identity`])
-/// wins when set (`--copy-as`); otherwise the value is cached at first use and
-/// reused thereafter with no syscall, matching upstream's startup `our_uid`.
+/// The process effective uid.
+///
+/// A permanent-drop override ([`set_process_identity`]) wins when set
+/// (`--copy-as`); otherwise the value is cached at first use and reused
+/// thereafter with no syscall, matching upstream's startup `our_uid`.
 #[must_use]
 pub fn effective_uid() -> u32 {
     let overridden = OVERRIDE_UID.load(Ordering::Acquire);

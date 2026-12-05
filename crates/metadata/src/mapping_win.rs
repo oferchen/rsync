@@ -65,7 +65,7 @@ impl UserMapping {
     /// type cannot be constructed, so this method is provided only to keep
     /// the cross-platform API surface uniform.
     #[must_use]
-    pub fn spec(&self) -> &str {
+    pub fn spec(&self) -> &'static str {
         ""
     }
 
@@ -115,7 +115,7 @@ impl GroupMapping {
     /// type cannot be constructed, so this method is provided only to keep
     /// the cross-platform API surface uniform.
     #[must_use]
-    pub fn spec(&self) -> &str {
+    pub fn spec(&self) -> &'static str {
         ""
     }
 
@@ -163,7 +163,7 @@ impl NameMapping {
     /// Provided so the cross-platform API surface stays uniform; the Unix
     /// variant exposes the original mapping specification string.
     #[must_use]
-    pub fn spec(&self) -> &str {
+    pub fn spec(&self) -> &'static str {
         ""
     }
 }

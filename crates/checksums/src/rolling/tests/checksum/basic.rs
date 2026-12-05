@@ -240,13 +240,13 @@ impl<'a> InterruptingReader<'a> {
     }
 }
 
-impl<'a> Read for InterruptingReader<'a> {
+impl Read for InterruptingReader<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if !self.interrupted {
+        if self.interrupted {
+            self.inner.read(buf)
+        } else {
             self.interrupted = true;
             Err(io::Error::from(io::ErrorKind::Interrupted))
-        } else {
-            self.inner.read(buf)
         }
     }
 }

@@ -329,19 +329,10 @@ mod nfsv4_acl_tests {
         fs::write(&file, b"test").expect("write file");
 
         // Most filesystems won't have NFSv4 ACLs by default
-        let result = get_nfsv4_acl(&file, true);
         // Should succeed with None (no ACL) or Ok(Some(empty)) or error on unsupported FS
-        match result {
-            Ok(acl) => {
-                // Either None or empty ACL is acceptable
-                if let Some(acl) = acl {
-                    // If present, should be queryable
-                    assert!(acl.aces.is_empty() || !acl.aces.is_empty());
-                }
-            }
-            Err(_) => {
-                // Unsupported filesystem is acceptable
-            }
+        if let Ok(Some(acl)) = get_nfsv4_acl(&file, true) {
+            // If present, should be queryable
+            assert!(acl.aces.is_empty() || !acl.aces.is_empty());
         }
     }
 
@@ -397,16 +388,8 @@ mod nfsv4_acl_tests {
         fs::write(&dest, b"dest").expect("write dest");
 
         // Sync ACLs - should succeed even if no ACLs present
-        let result = sync_nfsv4_acls(&source, &dest, true);
         // May succeed or fail based on filesystem support
-        match result {
-            Ok(()) => {
-                // Successfully synced (or no ACLs to sync)
-            }
-            Err(_) => {
-                // Filesystem doesn't support NFSv4 ACLs
-            }
-        }
+        let _ = sync_nfsv4_acls(&source, &dest, true);
     }
 
     #[test]
@@ -416,14 +399,8 @@ mod nfsv4_acl_tests {
         fs::write(&file, b"test").expect("write file");
 
         // Removing ACL from file that doesn't have one should succeed
-        let result = set_nfsv4_acl(&file, None, true);
-        // Should succeed (removing non-existent ACL is a no-op)
-        match result {
-            Ok(()) => {}
-            Err(_) => {
-                // Filesystem doesn't support the operation - acceptable
-            }
-        }
+        // Succeeds as a no-op, or fails where the filesystem lacks support
+        let _ = set_nfsv4_acl(&file, None, true);
     }
 
     #[test]
@@ -434,14 +411,8 @@ mod nfsv4_acl_tests {
         fs::create_dir(&source_dir).expect("create source dir");
         fs::create_dir(&dest_dir).expect("create dest dir");
 
-        let result = sync_nfsv4_acls(&source_dir, &dest_dir, true);
         // Should succeed or fail based on filesystem support
-        match result {
-            Ok(()) => {}
-            Err(_) => {
-                // Filesystem doesn't support NFSv4 ACLs
-            }
-        }
+        let _ = sync_nfsv4_acls(&source_dir, &dest_dir, true);
     }
 
     #[cfg(unix)]
@@ -458,14 +429,11 @@ mod nfsv4_acl_tests {
         // Get ACL without following symlink
         let result = get_nfsv4_acl(&link, false);
         // Symlinks don't typically have ACLs - should return None or error
-        match result {
-            Ok(acl) => {
-                // Should be None (symlinks don't have ACLs)
-                assert!(acl.is_none() || acl.is_some());
-            }
-            Err(_) => {
-                // Error is acceptable (symlinks don't support ACLs)
-            }
+        if let Ok(acl) = result {
+            // Should be None (symlinks don't have ACLs)
+            assert!(acl.is_none() || acl.is_some());
+        } else {
+            // Error is acceptable (symlinks don't support ACLs)
         }
     }
 

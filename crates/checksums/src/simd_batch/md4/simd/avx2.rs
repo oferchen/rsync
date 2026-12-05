@@ -3,7 +3,11 @@
 //! Processes 8 independent MD4 computations simultaneously using 256-bit YMM registers.
 
 #[cfg(target_arch = "x86_64")]
-use std::arch::x86_64::*;
+use std::arch::x86_64::{
+    __m256i, _mm256_add_epi32, _mm256_and_si256, _mm256_andnot_si256, _mm256_blendv_epi8,
+    _mm256_or_si256, _mm256_set1_epi32, _mm256_setr_epi32, _mm256_setzero_si256, _mm256_sllv_epi32,
+    _mm256_srlv_epi32, _mm256_xor_si256,
+};
 
 use super::super::super::lanes::lanes_x8;
 use super::super::super::{Digest, MAX_INPUT_SIZE};

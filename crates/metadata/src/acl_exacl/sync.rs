@@ -95,18 +95,16 @@ pub fn sync_acls(
         None
     };
 
-    if !source_acl.is_empty() {
-        if let Err(e) = setfacl(&[destination], &source_acl, None)
-            && !is_unsupported_error(&e)
-        {
-            return Err(MetadataError::new(
-                "apply ACL",
-                destination,
-                io::Error::other(e.to_string()),
-            ));
-        }
-    } else {
+    if source_acl.is_empty() {
         reset_acl_from_mode(destination)?;
+    } else if let Err(e) = setfacl(&[destination], &source_acl, None)
+        && !is_unsupported_error(&e)
+    {
+        return Err(MetadataError::new(
+            "apply ACL",
+            destination,
+            io::Error::other(e.to_string()),
+        ));
     }
 
     // upstream: acls.c:change_sacl_perms() + rsync.c:806-820 - applying the access ACL

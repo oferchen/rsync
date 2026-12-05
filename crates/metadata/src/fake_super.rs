@@ -250,7 +250,7 @@ pub fn fake_super_ids(
     gid: Option<u32>,
 ) -> (u32, u32) {
     let recorded_id = |override_id: Option<u32>, preserve: bool, id: Option<u32>| {
-        override_id.or(id.filter(|_| preserve)).unwrap_or(0)
+        override_id.or_else(|| id.filter(|_| preserve)).unwrap_or(0)
     };
     (
         recorded_id(options.owner_override(), options.owner(), uid),
@@ -288,10 +288,11 @@ pub fn rename_corrupt_fake_super(error: io::Error, name: String) -> io::Error {
     if !is_corrupt_fake_super(&error) {
         return error;
     }
-    match error
-        .into_inner()
-        .map(|inner| inner.downcast::<CorruptFakeSuperStat>())
-    {
+    match error.into_inner().map(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::downcast::<
+            CorruptFakeSuperStat,
+        >,
+    ) {
         Some(Ok(corrupt)) => io::Error::other(CorruptFakeSuperStat {
             name,
             value: corrupt.value,
@@ -302,9 +303,11 @@ pub fn rename_corrupt_fake_super(error: io::Error, name: String) -> io::Error {
 }
 /// Reports whether `error` is a [`CorruptFakeSuperStat`].
 pub fn is_corrupt_fake_super(error: &io::Error) -> bool {
-    error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<CorruptFakeSuperStat>())
+    error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            CorruptFakeSuperStat,
+        >,
+    )
 }
 /// Stores metadata as fake-super xattr on a file.
 ///
@@ -644,11 +647,12 @@ pub fn effective_source_stat(_source: &Path, metadata: &Metadata) -> FakeSuperSt
     FakeSuperStat::from_metadata(metadata)
 }
 
-/// Reads a `--fake-super` entry the way upstream's `x_lstat()` does: the
-/// `%stat` record's mode (type bits included), device number and ownership
-/// replace the inode's own in `stat`, so the quick-check, the itemize columns
-/// and the attribute apply compare against what the file stands for rather
-/// than its owner-writable placeholder.
+/// Reads a `--fake-super` entry the way upstream's `x_lstat()` does.
+///
+/// The `%stat` record's mode (type bits included), device number and
+/// ownership replace the inode's own in `stat`, so the quick-check, the
+/// itemize columns and the attribute apply compare against what the file
+/// stands for rather than its owner-writable placeholder.
 ///
 /// Real devices and specials keep their stat, and an entry without a record
 /// reads as it is. A symlink whose xattrs the filesystem refuses (`EPERM`)

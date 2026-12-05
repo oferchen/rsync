@@ -120,11 +120,11 @@ pub fn clear_id_caches() {
 /// Returns the current size of the UID cache.
 #[cfg(test)]
 pub fn uid_cache_size() -> usize {
-    UID_CACHE.read().map(|c| c.len()).unwrap_or(0)
+    UID_CACHE.read().map_or(0, |c| c.len())
 }
 
 /// Returns the current size of the GID cache.
 #[cfg(test)]
 pub fn gid_cache_size() -> usize {
-    GID_CACHE.read().map(|c| c.len()).unwrap_or(0)
+    GID_CACHE.read().map_or(0, |c| c.len())
 }

@@ -2,7 +2,6 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::FilterError;
 use crate::wildmatch::wildmatch;
 
 /// A compiled filter pattern matched with upstream rsync's `wildmatch()`.
@@ -107,8 +106,7 @@ pub(crate) fn contains_seq(haystack: &[u8], needle: &[u8]) -> bool {
 /// Patterns are sorted for deterministic evaluation order. Matching is
 /// delegated to [`wildmatch`], so compilation is infallible: upstream rsync
 /// never rejects a filter pattern (exclude.c:add_rule stores it verbatim; a
-/// malformed bracket expression fails to match instead of erroring). The
-/// [`FilterError`] slot is retained for API stability.
+/// malformed bracket expression fails to match instead of erroring).
 ///
 /// Bare interior `**` sequences carry the upstream wildmatch semantic
 /// "match anything including `/`". The input pattern is expanded into TWO
@@ -121,7 +119,7 @@ pub(crate) fn contains_seq(haystack: &[u8], needle: &[u8]) -> bool {
 pub(crate) fn compile_patterns(
     patterns: HashSet<Vec<u8>>,
     wild2_prefix: bool,
-) -> Result<Vec<CompiledPattern>, FilterError> {
+) -> Vec<CompiledPattern> {
     let mut expanded: HashSet<Vec<u8>> = HashSet::with_capacity(patterns.len() * 2);
     for pattern in patterns {
         let rewritten = match normalise_recursive_wildcards(&pattern) {
@@ -144,7 +142,7 @@ pub(crate) fn compile_patterns(
             wild2_prefix,
         });
     }
-    Ok(matchers)
+    matchers
 }
 
 /// Rewrites bare interior `**` sequences into slash-delimited `/**/` so the

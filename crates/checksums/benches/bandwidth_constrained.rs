@@ -93,7 +93,7 @@ fn transfer_delay(nbytes: usize, bps: u64) -> Duration {
     // time = nbytes * 8 / bps  (in seconds)
     // Convert to nanos to avoid floating point:
     //   nanos = nbytes * 8 * 1_000_000_000 / bps
-    let nanos = (nbytes as u128 * 8 * 1_000_000_000) / bps as u128;
+    let nanos = (nbytes as u128 * 8 * 1_000_000_000) / u128::from(bps);
     Duration::from_nanos(nanos as u64)
 }
 

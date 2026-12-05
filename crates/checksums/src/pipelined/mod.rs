@@ -134,7 +134,7 @@ mod tests {
     fn double_buffered_reader_partial_last_block() {
         let data = vec![0x12; 100 * 1024];
         let config = PipelineConfig::default().with_block_size(64 * 1024);
-        let mut reader = DoubleBufferedReader::new(Cursor::new(data.clone()), config);
+        let mut reader = DoubleBufferedReader::new(Cursor::new(data), config);
 
         let block1 = reader.next_block().unwrap().unwrap();
         assert_eq!(block1.len(), 64 * 1024);
@@ -202,7 +202,7 @@ mod tests {
         let config = PipelineConfig::default().with_block_size(32 * 1024);
 
         let mut iter: PipelinedChecksumIterator<Md5, _> =
-            PipelinedChecksumIterator::new(Cursor::new(data.clone()), config);
+            PipelinedChecksumIterator::new(Cursor::new(data), config);
 
         let mut count = 0;
         while let Some(cs) = iter.next_block_checksums().unwrap() {

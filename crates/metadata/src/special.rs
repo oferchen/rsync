@@ -232,7 +232,7 @@ fn create_fake_super_placeholder(
 }
 #[cfg(unix)]
 fn open_placeholder(destination: &Path) -> io::Result<fs::File> {
-    let parent = destination.parent().unwrap_or(Path::new("."));
+    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
     let leaf = Path::new(destination.file_name().unwrap_or_default());
     fast_io::openat_via_sandbox_or_fallback(
         None,

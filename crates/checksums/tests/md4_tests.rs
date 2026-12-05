@@ -355,7 +355,7 @@ mod incremental_hashing {
     fn streaming_byte_by_byte() {
         let data = b"The quick brown fox jumps over the lazy dog";
         let mut hasher = Md4::new();
-        for &byte in data.iter() {
+        for &byte in data {
             hasher.update(&[byte]);
         }
         let streaming = hasher.finalize();
@@ -838,9 +838,9 @@ mod batch_api {
     #[test]
     fn batch_matches_sequential() {
         let inputs: Vec<Vec<u8>> = (0..100)
-            .map(|i| (0..((i % 50) + 1)).map(|j| (j % 256) as u8).collect())
+            .map(|i| (0..=(i % 50)).map(|j| (j % 256) as u8).collect())
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = md4_digest_batch(&input_refs);
         let sequential_results: Vec<[u8; 16]> = inputs.iter().map(|v| Md4::digest(v)).collect();
@@ -882,7 +882,7 @@ mod batch_api {
         let inputs: Vec<Vec<u8>> = (0..500)
             .map(|i| vec![(i % 256) as u8; (i % 100) + 1])
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = md4_digest_batch(&input_refs);
 

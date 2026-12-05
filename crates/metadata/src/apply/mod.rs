@@ -15,7 +15,6 @@ pub use ownership::group_is_settable;
 pub use permissions::apply_fake_super_stat;
 #[cfg(unix)]
 pub use permissions::init_orig_umask;
-#[cfg(any(target_os = "macos", windows))]
 pub use timestamps::set_crtime;
 
 #[cfg(test)]
@@ -63,15 +62,14 @@ pub(crate) enum ParentWalk<'a> {
     Confined(Option<&'a crate::DestinationRoot>),
 }
 
+#[cfg(unix)]
 impl<'a> ParentWalk<'a> {
     /// Whether the walk follows symlinked parents through the ambient namespace.
-    #[cfg(unix)]
     pub(crate) const fn follows(self) -> bool {
         matches!(self, Self::Follow)
     }
 
     /// The operator-named destination root, when known and confining.
-    #[cfg(unix)]
     pub(crate) const fn root(self) -> Option<&'a crate::DestinationRoot> {
         match self {
             Self::Follow => None,
@@ -165,12 +163,11 @@ pub(crate) fn at_confined_parent(
     }
 
     let owned;
-    let parent = match shared {
-        Some(parent) => Some(parent),
-        None => {
-            owned = confined_parent(destination, root)?;
-            owned.as_deref().map(AsFd::as_fd)
-        }
+    let parent = if let Some(parent) = shared {
+        Some(parent)
+    } else {
+        owned = confined_parent(destination, root)?;
+        owned.as_deref().map(AsFd::as_fd)
     };
     match (parent, destination.file_name()) {
         (Some(parent), Some(leaf)) => at(parent, leaf),
@@ -360,7 +357,7 @@ pub fn transfer_root_chmod_self_lock(
     existing: Option<&fast_io::EntryMetadata>,
 ) -> Result<Option<(u32, bool)>, MetadataError> {
     let Some(tweaked) =
-        permissions::chmod_directory_target_mode(destination, metadata, options, existing)?
+        permissions::chmod_directory_target_mode(destination, metadata, options, existing)
     else {
         return Ok(None);
     };
@@ -716,8 +713,9 @@ pub fn atime_needs_set(
 }
 
 /// Applies metadata from `metadata` to the destination symbolic link without
-/// following the link target. Delegates to [`apply_symlink_metadata_with_options`]
-/// with default options.
+/// following the link target.
+///
+/// Delegates to [`apply_symlink_metadata_with_options`] with default options.
 /// upstream: rsync.c:set_file_attrs() - symlink path uses AT_SYMLINK_NOFOLLOW
 pub fn apply_symlink_metadata(
     destination: &Path,
@@ -779,7 +777,7 @@ pub fn apply_symlink_metadata_with_options_and_pre_transfer(
     if options.times() {
         timestamps::set_timestamp_like(metadata, destination, false, None, Some(options))?;
     }
-    permissions::apply_symlink_permissions_like(destination, metadata, options, pre_transfer_meta)?;
+    permissions::apply_symlink_permissions_like(destination, metadata, options, pre_transfer_meta);
     Ok(())
 }
 
@@ -891,7 +889,7 @@ pub fn apply_symlink_metadata_from_entry_with_pre_transfer(
         options,
         cached_meta.as_ref(),
         pre_transfer_meta,
-    )?;
+    );
 
     Ok(())
 }

@@ -954,7 +954,7 @@ impl FilterChain {
             return;
         }
         let mut cursor = root.to_path_buf();
-        for component in relative.iter() {
+        for component in relative {
             cursor.push(component);
             let _ = self.enter_directory(&cursor);
         }
@@ -1065,7 +1065,7 @@ impl FilterChain {
         }
         DirFilterGuard {
             depth,
-            pushed_count: if is_empty { 0 } else { 1 },
+            pushed_count: usize::from(!is_empty),
         }
     }
 }

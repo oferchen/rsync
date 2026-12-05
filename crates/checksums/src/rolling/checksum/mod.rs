@@ -191,7 +191,7 @@ impl RollingChecksum {
     #[inline]
     pub fn update_byte(&mut self, byte: u8) {
         // upstream: checksum.c:307 - schar *buf sign-extends bytes to int
-        let b = ((byte as i8) as i32) as u32;
+        let b = i32::from(byte as i8) as u32;
         self.s1 = (self.s1.wrapping_add(b)) & 0xffff;
         self.s2 = (self.s2.wrapping_add(self.s1)) & 0xffff;
         self.len = self.len.saturating_add(1);
@@ -261,7 +261,7 @@ impl RollingChecksum {
                     self.update(&buffer[..n]);
                     Self::saturating_increment_total(&mut total, n);
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(err),
             }
         }
@@ -334,8 +334,8 @@ impl RollingChecksum {
         let window_len = self.window_len_u32()?;
 
         // upstream: checksum.c:307 - schar interpretation sign-extends bytes to int
-        let out = ((outgoing as i8) as i32) as u32;
-        let inn = ((incoming as i8) as i32) as u32;
+        let out = i32::from(outgoing as i8) as u32;
+        let inn = i32::from(incoming as i8) as u32;
 
         let new_s1 = self.s1.wrapping_sub(out).wrapping_add(inn) & 0xffff;
         let new_s2 = self

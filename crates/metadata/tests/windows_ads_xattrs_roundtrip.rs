@@ -100,7 +100,7 @@ fn ads_supported(file: &Path) -> bool {
     if fs::write(&probe, b"1").is_err() {
         return false;
     }
-    let ok = fs::read(&probe).map(|v| v == b"1").unwrap_or(false);
+    let ok = fs::read(&probe).is_ok_and(|v| v == b"1");
     // Best-effort cleanup; tempdir teardown will discard the carrier
     // file even if the stream lingers.
     let _ = fs::remove_file(&probe);

@@ -248,10 +248,10 @@ fn compute_dest_mode(
         // which keeps existing permissions. No chmod needed.
         let stat_mode = existing.mode();
         let new_mode = (source_mode & !0o7777) | (stat_mode & 0o7777);
-        if (new_mode & 0o7777) != (stat_mode & 0o7777) {
-            Some(new_mode)
-        } else {
+        if (new_mode & 0o7777) == (stat_mode & 0o7777) {
             None
+        } else {
+            Some(new_mode)
         }
     } else {
         None
@@ -405,7 +405,7 @@ pub(super) fn set_permissions_like(
             .permissions();
         destination_permissions.set_readonly(readonly);
         fs::set_permissions(destination, destination_permissions)
-            .map_err(|error| MetadataError::new("preserve permissions", destination, error))?
+            .map_err(|error| MetadataError::new("preserve permissions", destination, error))?;
     }
 
     Ok(())
@@ -577,14 +577,13 @@ fn apply_fake_super_stat_by_path(
 ) -> Result<(), MetadataError> {
     use crate::fake_super::{load_fake_super, remove_fake_super, store_fake_super};
     let looked_up;
-    let current = match current {
-        Some(current) => current,
-        None => {
-            looked_up = fs::symlink_metadata(destination)
-                .map(fast_io::EntryMetadata::from)
-                .map_err(|error| MetadataError::new("re-stat", destination, error))?;
-            &looked_up
-        }
+    let current = if let Some(current) = current {
+        current
+    } else {
+        looked_up = fs::symlink_metadata(destination)
+            .map(fast_io::EntryMetadata::from)
+            .map_err(|error| MetadataError::new("re-stat", destination, error))?;
+        &looked_up
     };
     let plan = StatPlan::new(current, intended);
     if plan.chmod {
@@ -792,7 +791,7 @@ pub(super) fn apply_fake_super_from_entry(
             load_fake_super(destination)
                 .ok()
                 .flatten()
-                .map_or(current.mode(), |stat| stat.mode),
+                .map_or_else(|| current.mode(), |stat| stat.mode),
         ),
         (None, None) => None,
     };
@@ -838,7 +837,7 @@ pub(super) fn apply_permissions_with_chmod(
     // self-accessible; the normal chmod is skipped.
     #[cfg(unix)]
     if options.fake_super_enabled() {
-        let fmode = intended_fake_super_mode(destination, metadata, options, existing)?;
+        let fmode = intended_fake_super_mode(destination, metadata, options, existing);
         return apply_fake_super_mode(destination, metadata, fmode, options);
     }
 
@@ -970,7 +969,7 @@ pub(super) fn apply_permissions_with_chmod_fd(
     // deflection stays path-based, matching set_stat_xattr().
     if options.fake_super_enabled() {
         let _ = fd;
-        let fmode = intended_fake_super_mode(destination, metadata, options, existing)?;
+        let fmode = intended_fake_super_mode(destination, metadata, options, existing);
         return apply_fake_super_mode(destination, metadata, fmode, options);
     }
 
@@ -1234,7 +1233,7 @@ pub(super) fn apply_symlink_permissions_from_entry(
     options: &MetadataOptions,
     cached_meta: Option<&fast_io::EntryMetadata>,
     pre_transfer_meta: Option<&fast_io::EntryMetadata>,
-) -> Result<(), MetadataError> {
+) {
     #[cfg(unix)]
     if crate::CAN_CHMOD_SYMLINK {
         let owned_meta;
@@ -1245,7 +1244,7 @@ pub(super) fn apply_symlink_permissions_from_entry(
                     owned_meta = meta;
                     &owned_meta
                 }
-                Err(_) => return Ok(()),
+                Err(_) => return,
             },
         };
         let current = meta.mode() & 0o7777;
@@ -1261,7 +1260,6 @@ pub(super) fn apply_symlink_permissions_from_entry(
     }
     #[cfg(not(unix))]
     let _ = (destination, entry, options, cached_meta, pre_transfer_meta);
-    Ok(())
 }
 
 /// Chmods a symbolic link's own permission bits from a source [`fs::Metadata`],
@@ -1286,14 +1284,13 @@ pub(super) fn apply_symlink_permissions_like(
     source_metadata: &fs::Metadata,
     options: &MetadataOptions,
     pre_transfer_meta: Option<&fast_io::EntryMetadata>,
-) -> Result<(), MetadataError> {
+) {
     #[cfg(unix)]
     if crate::CAN_CHMOD_SYMLINK {
         use std::os::unix::fs::PermissionsExt;
 
-        let meta = match fast_io::destination_at::symlink_metadata(destination) {
-            Ok(meta) => meta,
-            Err(_) => return Ok(()),
+        let Ok(meta) = fast_io::destination_at::symlink_metadata(destination) else {
+            return;
         };
         let current = meta.mode() & 0o7777;
         let source = source_metadata.permissions().mode();
@@ -1309,7 +1306,6 @@ pub(super) fn apply_symlink_permissions_like(
     }
     #[cfg(not(unix))]
     let _ = (destination, source_metadata, options, pre_transfer_meta);
-    Ok(())
 }
 
 /// Computes the intended full mode (`S_IFMT` + perms) that upstream's
@@ -1328,10 +1324,10 @@ fn intended_fake_super_mode(
     metadata: &fs::Metadata,
     options: &MetadataOptions,
     existing: Option<&fast_io::EntryMetadata>,
-) -> Result<u32, MetadataError> {
+) -> u32 {
     use std::os::unix::fs::PermissionsExt;
 
-    let mode = if options.permissions() || options.chmod().is_some() {
+    if options.permissions() || options.chmod().is_some() {
         chmod_tweaked_dest_mode(
             options.chmod(),
             destination,
@@ -1366,8 +1362,7 @@ fn intended_fake_super_mode(
                     | (existing_fake_super_mode(destination).unwrap_or(source_mode) & 0o7777)
             }
         }
-    };
-    Ok(mode)
+    }
 }
 
 /// The mode an existing fake-super destination has: its `%stat` mode when one
@@ -1405,10 +1400,8 @@ pub(super) fn chmod_directory_target_mode(
     metadata: &fs::Metadata,
     options: &MetadataOptions,
     existing: Option<&fast_io::EntryMetadata>,
-) -> Result<Option<u32>, MetadataError> {
-    let Some(modifiers) = options.chmod() else {
-        return Ok(None);
-    };
+) -> Option<u32> {
+    let modifiers = options.chmod()?;
     use std::os::unix::fs::PermissionsExt;
     let mode = chmod_tweaked_dest_mode(
         Some(modifiers),
@@ -1419,7 +1412,7 @@ pub(super) fn chmod_directory_target_mode(
         options,
         existing,
     );
-    Ok(Some(mode & 0o7777))
+    Some(mode & 0o7777)
 }
 
 /// The single owner of "which permission bits does a directory end up with"
@@ -2223,8 +2216,7 @@ mod tests {
             .preserve_permissions(false)
             .preserve_executability(false)
             .with_destination_is_new(false);
-        let mode =
-            intended_fake_super_mode(&dest, &source_meta, &no_perms, None).expect("intended mode");
+        let mode = intended_fake_super_mode(&dest, &source_meta, &no_perms, None);
         assert_eq!(
             mode & 0o7777,
             0o644,
@@ -2239,8 +2231,7 @@ mod tests {
         // With --perms: the source mode passes through unchanged (the control
         // that keeps the test honest about the `-p` axis).
         let with_perms = no_perms.preserve_permissions(true);
-        let mode_p = intended_fake_super_mode(&dest, &source_meta, &with_perms, None)
-            .expect("intended mode -p");
+        let mode_p = intended_fake_super_mode(&dest, &source_meta, &with_perms, None);
         assert_eq!(
             mode_p & 0o7777,
             0o4755,

@@ -39,7 +39,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let mut compiled = CompiledRule::new(rule).unwrap();
+        let mut compiled = CompiledRule::new(rule);
         let still_active = compiled.clear_sides(true, false);
         assert!(still_active);
         assert!(!compiled.applies_to_sender);
@@ -66,7 +66,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let mut compiled = CompiledRule::new(rule).unwrap();
+        let mut compiled = CompiledRule::new(rule);
         let still_active = compiled.clear_sides(false, true);
         assert!(still_active);
         assert!(compiled.applies_to_sender);
@@ -93,7 +93,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let mut compiled = CompiledRule::new(rule).unwrap();
+        let mut compiled = CompiledRule::new(rule);
         let still_active = compiled.clear_sides(true, true);
         assert!(!still_active);
         assert!(!compiled.applies_to_sender);
@@ -127,7 +127,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let mut rules = vec![CompiledRule::new(rule).unwrap()];
+        let mut rules = vec![CompiledRule::new(rule)];
         apply_clear_rule(&mut rules, false, false);
         assert_eq!(rules.len(), 1);
     }
@@ -152,7 +152,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let mut rules = vec![CompiledRule::new(rule).unwrap()];
+        let mut rules = vec![CompiledRule::new(rule)];
         apply_clear_rule(&mut rules, true, false);
         assert!(rules.is_empty());
     }

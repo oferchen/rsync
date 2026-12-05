@@ -76,8 +76,8 @@ impl fmt::Debug for Md4Backend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             #[cfg(feature = "openssl")]
-            Md4Backend::OpenSsl(_) => f.write_str("OpenSsl"),
-            Md4Backend::Rust(_) => f.write_str("Rust"),
+            Self::OpenSsl(_) => f.write_str("OpenSsl"),
+            Self::Rust(_) => f.write_str("Rust"),
         }
     }
 }
@@ -177,7 +177,7 @@ impl Md4 {
     /// ```
     #[must_use]
     pub fn digest_with_seed(seed: i32, data: &[u8]) -> [u8; 16] {
-        let mut hasher = Md4::new();
+        let mut hasher = Self::new();
         hasher.update(data);
         // upstream: checksum.c:394-397 - SIVAL(buf1, len, checksum_seed) appends
         // the seed as a 32-bit little-endian value when seed != 0.
@@ -194,7 +194,7 @@ impl StrongDigest for Md4 {
     const DIGEST_LEN: usize = 16;
 
     fn with_seed((): Self::Seed) -> Self {
-        Md4::new()
+        Self::new()
     }
 
     fn update(&mut self, data: &[u8]) {

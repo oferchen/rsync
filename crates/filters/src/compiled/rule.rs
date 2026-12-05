@@ -416,7 +416,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.matches(Path::new("file.bak"), false, true));
         assert!(compiled.matches(Path::new("dir/file.bak"), false, true));
         assert!(!compiled.matches(Path::new("file.txt"), false, true));
@@ -442,7 +442,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.matches(Path::new("build"), false, true));
         assert!(!compiled.matches(Path::new("src/build"), false, true));
     }
@@ -467,7 +467,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.matches(Path::new("node_modules"), true, true));
         assert!(!compiled.matches(Path::new("node_modules"), false, true));
     }
@@ -492,7 +492,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.matches(Path::new("build"), true, true));
         assert!(compiled.matches(Path::new("build/output.o"), false, true));
         assert!(compiled.matches(Path::new("build/subdir/file.txt"), false, true));
@@ -518,7 +518,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert_eq!(compiled.action, FilterAction::Protect);
         assert!(compiled.matches(Path::new("important.dat"), false, true));
     }
@@ -543,7 +543,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert_eq!(compiled.action, FilterAction::Risk);
     }
 
@@ -567,7 +567,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert_eq!(compiled.action, FilterAction::Include);
         assert!(compiled.matches(Path::new("readme.txt"), false, true));
     }
@@ -592,7 +592,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.matches(Path::new("build/main.o"), false, true));
         assert!(compiled.matches(Path::new("src/lib/util.o"), false, true));
     }
@@ -622,7 +622,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         // Root-level items match the anchored `*` pattern.
         assert!(compiled.matches(Path::new("file.txt"), false, true));
@@ -659,7 +659,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         assert!(compiled.matches(Path::new("build"), false, true));
         assert!(compiled.matches(Path::new("build/output.o"), false, true));
@@ -686,7 +686,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.matches(Path::new("file.txt"), false, true));
         assert!(!compiled.matches(Path::new("file.log"), false, true));
 
@@ -708,7 +708,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled_negated = CompiledRule::new(rule_negated).unwrap();
+        let compiled_negated = CompiledRule::new(rule_negated);
         assert!(!compiled_negated.matches(Path::new("file.txt"), false, true));
         assert!(compiled_negated.matches(Path::new("file.log"), false, true));
     }
@@ -733,7 +733,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         assert!(!compiled.matches(Path::new("cache"), true, true));
         assert!(compiled.matches(Path::new("build"), true, true));
@@ -762,7 +762,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         assert!(!compiled.matches(Path::new("important"), false, true));
         assert!(compiled.matches(Path::new("other"), false, true));
@@ -794,7 +794,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         assert!(compiled.matches(Path::new("subdir"), true, true));
         assert!(compiled.matches(Path::new("deep/nested"), true, true));
@@ -833,7 +833,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         // The bare ? glob matches single-character names only.
         assert!(compiled.matches(Path::new("a"), false, true));
@@ -867,7 +867,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         // The directory itself is excluded (directory-only match on stem).
         assert!(compiled.matches(Path::new("new/lose"), true, true));
@@ -906,7 +906,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         // The directory itself matches via direct matcher in both contexts.
         assert!(compiled.matches(Path::new("bar"), true, true));
@@ -944,7 +944,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         // The directory entry itself is NOT excluded.
         assert!(!compiled.matches(Path::new("new/keep"), true, true));

@@ -142,11 +142,12 @@ where
         .collect()
 }
 
-/// Hashes each job as a vector of `block_len` block digests. A batch large
-/// enough for the pool is hashed in parallel across files and, for files of at
-/// least two blocks' length, across the blocks of one file; a smaller batch is
-/// hashed serially. A file shorter than two blocks is one block: its
-/// whole-file digest.
+/// Hashes each job as a vector of `block_len` block digests.
+///
+/// A batch large enough for the pool is hashed in parallel across files and,
+/// for files of at least two blocks' length, across the blocks of one file; a
+/// smaller batch is hashed serially. A file shorter than two blocks is one
+/// block: its whole-file digest.
 ///
 /// Only for deciding whether two local files are identical: both sides of a
 /// comparison must use the same `block_len` and hasher, and files of equal

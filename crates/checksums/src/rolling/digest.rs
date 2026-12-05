@@ -346,7 +346,7 @@ mod tests {
         // Mirrors the upstream wire layout: s2 in the high 16 bits, s1 in the low 16 bits.
         let s1: u16 = 0x1234;
         let s2: u16 = 0x5678;
-        let packed: u32 = ((s2 as u32) << 16) | (s1 as u32);
+        let packed: u32 = (u32::from(s2) << 16) | u32::from(s1);
         let digest = RollingDigest::from_value(packed, 42);
         assert_eq!(digest.sum1(), s1);
         assert_eq!(digest.sum2(), s2);

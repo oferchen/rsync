@@ -57,30 +57,23 @@ const fn is_name_separator(byte: u8) -> bool {
 /// over, so `clear,` clears while `clear,x` does not.
 #[must_use]
 pub fn classify_clear_token(rule: &[u8]) -> ClearToken {
-    let remainder = match rule.first() {
-        // The bare `!` spelling consumes one character, plus a comma
-        // immediately after it. upstream: the prefix switch's `default:` arm
-        // does `ch = *s; if (s[1] == ',') s++;`.
-        Some(b'!') => {
-            let after_token = &rule[1..];
-            match after_token.first() {
-                Some(b',') => &after_token[1..],
-                _ => after_token,
-            }
-        }
-        _ => {
-            let Some(after_keyword) = rule.strip_prefix(CLEAR_KEYWORD) else {
-                return ClearToken::NotClearToken;
-            };
-            match after_keyword.first() {
-                None => after_keyword,
-                Some(b',') => &after_keyword[1..],
-                Some(&byte) if is_name_separator(byte) => after_keyword,
-                // Any other character means this is a different word that
-                // merely starts with "clear"; upstream falls through to
-                // "Unknown filter rule".
-                Some(_) => return ClearToken::NotClearToken,
-            }
+    // The bare `!` spelling consumes one character, plus a comma
+    // immediately after it. upstream: the prefix switch's `default:` arm
+    // does `ch = *s; if (s[1] == ',') s++;`.
+    let remainder = if let Some(after_token) = rule.strip_prefix(b"!") {
+        after_token.strip_prefix(b",").unwrap_or(after_token)
+    } else {
+        let Some(after_keyword) = rule.strip_prefix(CLEAR_KEYWORD) else {
+            return ClearToken::NotClearToken;
+        };
+        match after_keyword.first() {
+            None => after_keyword,
+            Some(b',') => &after_keyword[1..],
+            Some(&byte) if is_name_separator(byte) => after_keyword,
+            // Any other character means this is a different word that
+            // merely starts with "clear"; upstream falls through to
+            // "Unknown filter rule".
+            Some(_) => return ClearToken::NotClearToken,
         }
     };
 

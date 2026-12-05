@@ -62,7 +62,7 @@ static SESSION: Mutex<()> = Mutex::new(());
 fn serve_module(module: &Path) -> MutexGuard<'static, ()> {
     let guard = SESSION
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     fast_io::confinement::install_daemon_session(ModuleState {
         root: Some(module.to_path_buf()),
         chrooted: false,

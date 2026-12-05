@@ -38,7 +38,7 @@ mod rolling_edge_cases {
             assert_eq!(checksum.len(), 1);
             // upstream: checksum.c:307 `schar *buf` cast - bytes are signed [-128,127].
             // For single byte b: s1 = schar(b) & 0xFFFF, s2 = same, value = (s2 << 16) | s1.
-            let signed = ((byte as i8) as i32) as u32 & 0xFFFF;
+            let signed = i32::from(byte as i8) as u32 & 0xFFFF;
             let expected = (signed << 16) | signed;
             assert_eq!(checksum.value(), expected, "Failed for byte {byte}");
         }
@@ -809,7 +809,7 @@ mod pipelined_operations {
         let config = PipelineConfig::default().with_block_size(32 * 1024);
 
         let mut iter: PipelinedChecksumIterator<Md5, _> =
-            PipelinedChecksumIterator::new(Cursor::new(data.clone()), config);
+            PipelinedChecksumIterator::new(Cursor::new(data), config);
 
         let mut count = 0;
         while let Some(cs) = iter.next_block_checksums().unwrap() {
