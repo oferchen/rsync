@@ -11,4 +11,3 @@ path = "src/main.rs"
 
 [dependencies]
 dhat = "0.3"
-protocol = { path = "../../crates/protocol" }

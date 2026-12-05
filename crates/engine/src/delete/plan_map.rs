@@ -23,7 +23,7 @@
 //!   worker pool and exactly one reader.
 //!
 //! The bench-driven selection between [`std::sync::Mutex`] +
-//! [`HashMap`](std::collections::HashMap), [`dashmap::DashMap`], and a
+//! [`HashMap`](std::collections::HashMap), `dashmap::DashMap`, and a
 //! sharded [`HashMap`](std::collections::HashMap) is still open. Swap the
 //! inner type without changing the public surface of
 //! this module.

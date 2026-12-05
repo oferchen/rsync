@@ -30,10 +30,6 @@ fast_io = { path = "../fast_io" }
 # workspace pins); the helper PEM-encodes the DER output with `base64` instead,
 # the same shape the `core` connect tests use.
 rcgen = { workspace = true, optional = true }
-# The oc-rsync daemon library, which `oc_daemon` forks onto a pre-bound
-# listener for client tests. Optional so crates that never drive a daemon do
-# not build it.
-daemon = { path = "../daemon", optional = true }
 base64 = { workspace = true, optional = true }
 
 [features]
@@ -47,6 +43,12 @@ daemon = ["dep:daemon"]
 [dev-dependencies]
 
 # Tests probe a pid's existence with `kill(pid, 0)` and build a raw EPERM.
+# The oc-rsync daemon library, which `oc_daemon` forks onto a pre-bound
+# listener for client tests. Optional so crates that never drive a daemon do
+# not build it; Unix-only because `oc_daemon` forks.
+[target.'cfg(unix)'.dependencies]
+daemon = { path = "../daemon", optional = true }
+
 [target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }
 

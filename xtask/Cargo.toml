@@ -9,7 +9,6 @@ publish = false
 
 [dependencies]
 anstyle = "1"
-anyhow = "1"
 camino = "1"
 clap = { workspace = true, features = ["derive"] }
 branding = { path = "../crates/branding" }
@@ -23,8 +22,6 @@ cargo_metadata = "0.23"
 flate2 = { workspace = true }
 tar = "0.4"
 walkdir = "2"
-which = "8"
-toml_edit = "0.25"
 tempfile = { workspace = true }
 regex = "1"
 

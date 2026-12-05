@@ -138,12 +138,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anyhow"
-version = "1.0.105"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
-
-[[package]]
 name = "apple-fs"
 version = "0.6.4"
 dependencies = [
@@ -244,7 +238,6 @@ dependencies = [
 name = "bandwidth"
 version = "0.6.4"
 dependencies = [
- "memchr",
  "proptest",
  "thiserror",
  "tokio",
@@ -1179,7 +1172,6 @@ name = "dhat-profile"
 version = "0.1.0"
 dependencies = [
  "dhat",
- "protocol",
 ]
 
 [[package]]
@@ -4220,7 +4212,6 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
- "toml_writer",
  "winnow",
 ]
 
@@ -4555,15 +4546,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "which"
-version = "8.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bae2f2b2b816647a1cab1acc91f5bd20812d53cb344382635ec2181940c8034f"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4861,7 +4843,6 @@ name = "xtask"
 version = "0.6.4"
 dependencies = [
  "anstyle",
- "anyhow",
  "branding",
  "camino",
  "cargo_metadata",
@@ -4877,9 +4858,7 @@ dependencies = [
  "tempfile",
  "test-support",
  "toml",
- "toml_edit",
  "walkdir",
- "which",
 ]
 
 [[package]]

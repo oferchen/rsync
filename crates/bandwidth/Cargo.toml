@@ -22,7 +22,6 @@ test-support = []
 async = ["dep:tokio"]
 
 [dependencies]
-memchr = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, optional = true, features = ["time"] }
 
