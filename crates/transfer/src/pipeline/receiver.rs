@@ -322,7 +322,10 @@ impl PipelinedReceiver {
     ///
     /// - `receiver.c:465-466` - `rsyserr(FERROR_XFER, errno, "mkstemp %s failed",
     ///   full_fname(fnametmp))`
-    fn commit_failure(&self, dest: &std::path::Path, error: &io::Error) -> String {
+    ///
+    /// `None` when upstream prints nothing for the failure (see
+    /// [`crate::temp_guard::CommitOp::failure_line`]).
+    fn commit_failure(&self, dest: &std::path::Path, error: &io::Error) -> Option<String> {
         let (op, named) = match crate::temp_guard::commit_op_failure(error) {
             Some((op, path)) => (Some(op), path),
             None => (None, dest),
@@ -470,9 +473,7 @@ impl PipelinedReceiver {
             CommitDisposition::SkipFile => {
                 // FERROR_XFER, not FINFO: the peer's rwrite() sets
                 // got_xfer_error, so the run exits 23 (RERR_PARTIAL).
-                let message = self.commit_failure(&path, &error);
-                self.events
-                    .push(PeerEvent::Message(MessageCode::ErrorXfer, message));
+                self.queue_commit_failure(MessageCode::ErrorXfer, &path, &error);
                 meta_errors.push((path, error.to_string()));
                 self.skipped_file_count += 1;
                 None
@@ -492,20 +493,29 @@ impl PipelinedReceiver {
                         ),
                     ));
                 }
-                let message = self.commit_failure(&path, &error);
-                self.events.push(PeerEvent::Message(code, message));
+                self.queue_commit_failure(code, &path, &error);
                 Some(error)
             }
             CommitDisposition::Discard => {
                 // Plain FERROR: the peer prints the line without setting
                 // got_xfer_error, so the file is dropped and the exit code is
                 // left alone (receiver.c:1319-1325).
-                let message = self.commit_failure(&path, &error);
-                self.events
-                    .push(PeerEvent::Message(MessageCode::Error, message));
+                self.queue_commit_failure(MessageCode::Error, &path, &error);
                 None
             }
             CommitDisposition::Propagate => Some(error),
+        }
+    }
+
+    /// Queues the diagnostic for a failed commit, when upstream prints one.
+    fn queue_commit_failure(
+        &mut self,
+        code: MessageCode,
+        dest: &std::path::Path,
+        error: &io::Error,
+    ) {
+        if let Some(message) = self.commit_failure(dest, error) {
+            self.events.push(PeerEvent::Message(code, message));
         }
     }
 
@@ -797,12 +807,15 @@ impl PipelinedReceiver {
 /// upstream: `rsync-3.5.2/backup.c:402-403` - `rsyserr(FERROR, errno,
 /// "keep_backup failed: %s -> \"%s\"", full_fname(fname), buf)`.
 pub(crate) fn keep_backup_failed_line(name: &str, error: &io::Error, reason: &str) -> String {
-    crate::temp_guard::CommitOp::Backup.failure_line(
-        name,
-        crate::temp_guard::commit_op_destination(error),
-        reason,
-        None,
-    )
+    // `Backup` always renders a line; only `BackupDir` is silent.
+    crate::temp_guard::CommitOp::Backup
+        .failure_line(
+            name,
+            crate::temp_guard::commit_op_destination(error),
+            reason,
+            None,
+        )
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1759,31 +1772,39 @@ mod tests {
         let temp = std::path::Path::new("/srv/mod/.payload.a2dBeL");
         let denied = || io::Error::from_raw_os_error(fast_io::errno::EACCES);
 
-        let mkstemp = pr.commit_failure(
-            dest,
-            &crate::temp_guard::attach_commit_op(
-                crate::temp_guard::CommitOp::Mkstemp,
-                temp,
-                denied(),
-            ),
-        );
-        let backup = pr.commit_failure(
-            dest,
-            &crate::temp_guard::attach_commit_op(
-                crate::temp_guard::CommitOp::Backup,
+        let mkstemp = pr
+            .commit_failure(
                 dest,
-                denied(),
-            ),
-        );
-        let rename = pr.commit_failure(
-            dest,
-            &crate::temp_guard::attach_commit_op(
-                crate::temp_guard::CommitOp::Rename,
+                &crate::temp_guard::attach_commit_op(
+                    crate::temp_guard::CommitOp::Mkstemp,
+                    temp,
+                    denied(),
+                ),
+            )
+            .expect("mkstemp renders");
+        let backup = pr
+            .commit_failure(
                 dest,
-                denied(),
-            ),
-        );
-        let untagged = pr.commit_failure(dest, &denied());
+                &crate::temp_guard::attach_commit_op(
+                    crate::temp_guard::CommitOp::Backup,
+                    dest,
+                    denied(),
+                ),
+            )
+            .expect("backup renders");
+        let rename = pr
+            .commit_failure(
+                dest,
+                &crate::temp_guard::attach_commit_op(
+                    crate::temp_guard::CommitOp::Rename,
+                    dest,
+                    denied(),
+                ),
+            )
+            .expect("rename renders");
+        let untagged = pr
+            .commit_failure(dest, &denied())
+            .expect("untagged renders");
 
         assert!(
             mkstemp.contains("mkstemp") && mkstemp.contains(".payload.a2dBeL"),
@@ -1826,15 +1847,17 @@ mod tests {
         let dest = std::path::Path::new("/srv/mod/payload");
         let backup_dir = std::path::Path::new("/proc/self/fd/5/payload");
 
-        let both = pr.commit_failure(
-            dest,
-            &crate::temp_guard::attach_commit_op_between(
-                crate::temp_guard::CommitOp::Backup,
+        let both = pr
+            .commit_failure(
                 dest,
-                Some(backup_dir),
-                io::Error::from_raw_os_error(fast_io::errno::ENOENT),
-            ),
-        );
+                &crate::temp_guard::attach_commit_op_between(
+                    crate::temp_guard::CommitOp::Backup,
+                    dest,
+                    Some(backup_dir),
+                    io::Error::from_raw_os_error(fast_io::errno::ENOENT),
+                ),
+            )
+            .expect("both renders");
         assert!(
             both.contains("-> \"/proc/self/fd/5/payload\""),
             "the backup destination must be named, quoted, after the arrow: {both}"
@@ -1848,14 +1871,16 @@ mod tests {
         // still renders, with the one operand it has. Without this companion the
         // assertion above would also pass for an implementation that printed the
         // arrow unconditionally with an empty second operand.
-        let one_operand = pr.commit_failure(
-            dest,
-            &crate::temp_guard::attach_commit_op(
-                crate::temp_guard::CommitOp::Backup,
+        let one_operand = pr
+            .commit_failure(
                 dest,
-                io::Error::from_raw_os_error(fast_io::errno::ENOENT),
-            ),
-        );
+                &crate::temp_guard::attach_commit_op(
+                    crate::temp_guard::CommitOp::Backup,
+                    dest,
+                    io::Error::from_raw_os_error(fast_io::errno::ENOENT),
+                ),
+            )
+            .expect("one_operand renders");
         assert!(
             one_operand.contains("keep_backup failed") && !one_operand.contains("->"),
             "with no destination there is no arrow to print: {one_operand}"
@@ -1915,8 +1940,9 @@ mod tests {
     fn commit_failure_reports_the_real_errno() {
         let pr = PipelinedReceiver::new(DiskCommitConfig::default()).unwrap();
         let dest = std::path::Path::new("/srv/mod/payload");
-        let rendered =
-            pr.commit_failure(dest, &io::Error::from_raw_os_error(fast_io::errno::EPERM));
+        let rendered = pr
+            .commit_failure(dest, &io::Error::from_raw_os_error(fast_io::errno::EPERM))
+            .expect("an untagged error renders");
         assert!(
             rendered.ends_with("(1)"),
             "EPERM must render as (1), not the EACCES literal: {rendered}"
@@ -2978,8 +3004,10 @@ mod tests {
             CommitDisposition::SkipFile
         );
         assert_eq!(
-            pr.commit_failure(dest, &rewrapped),
-            "rsync: [receiver] copy \"/srv/tmp/.f.AbC123\" -> \"sub/f\": No space left on device (28)"
+            pr.commit_failure(dest, &rewrapped).as_deref(),
+            Some(
+                "rsync: [receiver] copy \"/srv/tmp/.f.AbC123\" -> \"sub/f\": No space left on device (28)"
+            )
         );
     }
 
