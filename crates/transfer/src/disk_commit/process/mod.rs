@@ -23,6 +23,8 @@ mod tests;
 
 pub(crate) use self::commit::make_backup;
 pub(crate) use self::commit::make_backup_copy;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use self::file_ops::truncate_fault;
 pub(super) use self::file_ops::{process_file, process_whole_file};
 
 /// Forces the backup ladder's link and rename tiers onto `EXDEV` for the

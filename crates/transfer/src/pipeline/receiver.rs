@@ -385,6 +385,21 @@ impl PipelinedReceiver {
         format!("rsync: [receiver] {message}")
     }
 
+    /// Queues a non-fatal failure the disk thread reported for a file that
+    /// still went on to commit, as `FERROR_XFER`, and records it so the run
+    /// ends with code 23.
+    fn queue_xfer_failure(
+        &mut self,
+        failure: (PathBuf, String),
+        meta_errors: &mut Vec<(PathBuf, String)>,
+    ) {
+        self.events.push(PeerEvent::Message(
+            MessageCode::ErrorXfer,
+            Self::metadata_failure(&failure.1),
+        ));
+        meta_errors.push(failure);
+    }
+
     /// Returns a reference to the channel sender for `FileMessage` items.
     ///
     /// Pass this to [`crate::transfer_ops::process_file_response_streaming`].
@@ -537,17 +552,18 @@ impl PipelinedReceiver {
 
         loop {
             match self.result_rx.try_recv() {
-                Ok(Ok(result)) => {
+                Ok(Ok(mut result)) => {
+                    // upstream: receiver.c:668-671 - the ftruncate line comes
+                    // before the verify (receiver.c:677) and finish_transfer().
+                    if let Some(err) = result.truncate_error.take() {
+                        self.queue_xfer_failure(err, &mut meta_errors);
+                    }
                     self.queue_backup_notice(&result);
                     self.verify_checksum(&result)?;
                     bytes += result.bytes_written;
                     self.record_touched_blocks(result.touched_blocks_4k);
                     if let Some(err) = result.metadata_error {
-                        self.events.push(PeerEvent::Message(
-                            MessageCode::ErrorXfer,
-                            Self::metadata_failure(&err.1),
-                        ));
-                        meta_errors.push(err);
+                        self.queue_xfer_failure(err, &mut meta_errors);
                     }
                     self.pending_commits = self.pending_commits.saturating_sub(1);
                 }
@@ -591,17 +607,18 @@ impl PipelinedReceiver {
 
         while self.pending_commits > 0 {
             match self.result_rx.recv() {
-                Ok(Ok(result)) => {
+                Ok(Ok(mut result)) => {
+                    // upstream: receiver.c:668-671 - the ftruncate line comes
+                    // before the verify (receiver.c:677) and finish_transfer().
+                    if let Some(err) = result.truncate_error.take() {
+                        self.queue_xfer_failure(err, &mut meta_errors);
+                    }
                     self.queue_backup_notice(&result);
                     self.verify_checksum(&result)?;
                     bytes += result.bytes_written;
                     self.record_touched_blocks(result.touched_blocks_4k);
                     if let Some(err) = result.metadata_error {
-                        self.events.push(PeerEvent::Message(
-                            MessageCode::ErrorXfer,
-                            Self::metadata_failure(&err.1),
-                        ));
-                        meta_errors.push(err);
+                        self.queue_xfer_failure(err, &mut meta_errors);
                     }
                     self.pending_commits -= 1;
                 }
@@ -998,6 +1015,7 @@ mod tests {
             bytes_written: 100,
             touched_blocks_4k: 0,
             file_entry_index: 0,
+            truncate_error: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1050,6 +1068,7 @@ mod tests {
             bytes_written: 200,
             touched_blocks_4k: 0,
             file_entry_index: 0,
+            truncate_error: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1092,6 +1111,7 @@ mod tests {
             bytes_written: 50,
             touched_blocks_4k: 0,
             file_entry_index: 0,
+            truncate_error: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: expected,
@@ -1145,6 +1165,7 @@ mod tests {
             bytes_written: 64,
             touched_blocks_4k: 0,
             file_entry_index: 0,
+            truncate_error: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: expected,
@@ -1211,6 +1232,7 @@ mod tests {
             bytes_written: 100,
             touched_blocks_4k: 0,
             file_entry_index: 0,
+            truncate_error: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1266,6 +1288,7 @@ mod tests {
                 bytes_written: 4,
                 touched_blocks_4k: 0,
                 file_entry_index: index,
+                truncate_error: None,
                 metadata_error: None,
                 computed_checksum: Some(ComputedChecksum {
                     bytes: computed,
@@ -1750,6 +1773,112 @@ mod tests {
             "must name the file it could not apply to: {}",
             warnings[0].1
         );
+    }
+
+    /// Commits an 11-byte file into a 4 MiB `--preallocate` reservation with
+    /// the trim told to fail, whole or streamed, and checks the run carries on.
+    ///
+    /// A failed trim of the overestimate is reported and the file carries on.
+    /// Upstream calls `rsyserr(FERROR_XFER, errno, "ftruncate failed on %s",
+    /// full_fname(fname))` and nothing more: the file still goes through
+    /// verification and `finish_transfer()`, and `FERROR_XFER` sets
+    /// `got_xfer_error`, so the run ends with code 23. No filesystem refuses
+    /// the trim on demand, so the disk thread's next trim is told to.
+    ///
+    /// upstream: receiver.c:668-671; log.c:418 - `got_xfer_error = 1`.
+    #[cfg(target_os = "linux")]
+    fn assert_failed_trim_is_reported_and_the_file_lands(whole_file: bool) {
+        use crate::generator::io_error_flags::{IOERR_GENERAL, to_exit_code};
+
+        let dir = test_support::create_tempdir();
+        let file_path = dir.path().join("payload.dat");
+        let config = DiskCommitConfig {
+            preallocate: true,
+            ..DiskCommitConfig::default()
+        };
+        let mut pr = PipelinedReceiver::new(config).unwrap();
+        crate::disk_commit::truncate_fault::arm(fast_io::errno::EIO);
+
+        let begin = Box::new(BeginMessage {
+            file_path: file_path.clone(),
+            // Reserve far more than arrives, so the trim is attempted.
+            target_size: 4 << 20,
+            file_entry_index: 0,
+            checksum_verifier: None,
+            is_device_target: false,
+            is_inplace: false,
+            one_inplace_target: None,
+            append_offset: 0,
+            xattr_list: None,
+            xattr_basis: None,
+            dest_mode_basis: None,
+            file_entry: None,
+            log_name: None,
+        });
+        let data = b"hello world".to_vec();
+        let messages = if whole_file {
+            vec![FileMessage::WholeFile {
+                begin,
+                data,
+                expected_checksum: Default::default(),
+            }]
+        } else {
+            vec![
+                FileMessage::Begin(begin),
+                FileMessage::Chunk(data),
+                FileMessage::Commit {
+                    expected_checksum: Default::default(),
+                },
+            ]
+        };
+        for message in messages {
+            pr.file_sender().send(message).unwrap();
+        }
+        pr.note_commit_sent(
+            [0u8; ChecksumVerifier::MAX_DIGEST_LEN],
+            0,
+            file_path.clone(),
+            PathBuf::from("payload.dat"),
+            0,
+            false,
+        );
+
+        let (bytes, errors) = pr
+            .drain_all_results()
+            .expect("a failed trim must not stop the file or the run");
+        assert_eq!(
+            pr.drain_warnings(),
+            vec![(
+                MessageCode::ErrorXfer,
+                format!(
+                    "rsync: [receiver] ftruncate failed on \"{}\": Input/output error (5)",
+                    file_path.display()
+                ),
+            )],
+            "exactly upstream's line, on FERROR_XFER"
+        );
+        assert_eq!(bytes, 11);
+        assert_eq!(
+            std::fs::read(&file_path).unwrap(),
+            b"hello world",
+            "the file must still be verified and committed"
+        );
+        assert_eq!(errors.len(), 1, "the failure is a recorded transfer error");
+        // A recorded error sets IOERR_GENERAL (receiver/transfer/pipelined.rs),
+        // which is RERR_PARTIAL.
+        assert_eq!(to_exit_code(IOERR_GENERAL), 23);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_preallocation_trim_on_a_whole_file_is_reported_and_it_lands() {
+        assert_failed_trim_is_reported_and_the_file_lands(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_preallocation_trim_on_a_streamed_file_is_reported_and_it_lands() {
+        assert_failed_trim_is_reported_and_the_file_lands(false);
     }
 
     /// The commit path runs mkstemp, backup, rename and metadata behind one
@@ -2288,6 +2417,7 @@ mod tests {
             bytes_written: 100,
             touched_blocks_4k: 0,
             file_entry_index: 0,
+            truncate_error: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -2353,6 +2483,7 @@ mod tests {
             bytes_written: 100,
             touched_blocks_4k: 0,
             file_entry_index: 0,
+            truncate_error: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -2513,6 +2644,7 @@ mod tests {
             bytes_written: 42,
             touched_blocks_4k: 0,
             file_entry_index: 0,
+            truncate_error: None,
             metadata_error: None,
             computed_checksum: None,
             delayed_path: Some(PathBuf::from("/dest/.~tmp~/file.txt")),

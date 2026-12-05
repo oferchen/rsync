@@ -175,6 +175,7 @@ fn withhold_failed_commit(
     bytes_written: u64,
     touched_blocks_4k: u64,
     computed_checksum: Option<ComputedChecksum>,
+    truncate_error: Option<(std::path::PathBuf, String)>,
 ) -> CommitResult {
     // upstream: receiver.c:1318-1335 - a one_inplace update that fails
     // verification is neither kept nor unlinked: it stays in the partial file
@@ -189,6 +190,7 @@ fn withhold_failed_commit(
         // fails verification still counts what it wrote.
         touched_blocks_4k,
         file_entry_index: begin.file_entry_index,
+        truncate_error,
         metadata_error: None,
         computed_checksum,
         delayed_path: None,
@@ -451,9 +453,17 @@ pub(in crate::disk_commit) fn process_file(
                     sparse_final.as_ref(),
                     bytes_written,
                 )?;
-                if temp_output && sparse_final.is_none() {
-                    trim_preallocation(file.as_mut(), preallocation.reserved, write_offset)?;
-                }
+                let truncate_error = if temp_output && sparse_final.is_none() {
+                    trim_preallocation(
+                        file.as_mut(),
+                        &begin,
+                        config,
+                        preallocation.reserved,
+                        write_offset,
+                    )
+                } else {
+                    None
+                };
                 close_received_file(file, cleanup_guard.path())?;
 
                 // upstream: receiver.c:677-691 - compute the whole-file checksum
@@ -473,6 +483,7 @@ pub(in crate::disk_commit) fn process_file(
                         bytes_written,
                         touched_blocks_4k,
                         computed_checksum,
+                        truncate_error,
                     ));
                 }
 
@@ -536,6 +547,7 @@ pub(in crate::disk_commit) fn process_file(
                     bytes_written,
                     touched_blocks_4k,
                     file_entry_index: begin.file_entry_index,
+                    truncate_error,
                     metadata_error,
                     computed_checksum,
                     delayed_path: outcome.delayed_path,
@@ -712,13 +724,17 @@ pub(in crate::disk_commit) fn process_whole_file(
 
     output.flush_and_sync(config.do_fsync, &begin.file_path)?;
     let mut file = output.finish(config.do_fsync, &begin.file_path)?;
-    if needs_rename && sparse_final.is_none() {
+    let truncate_error = if needs_rename && sparse_final.is_none() {
         trim_preallocation(
             file.as_mut(),
+            &begin,
+            config,
             preallocation.reserved,
             begin.append_offset + bytes_written,
-        )?;
-    }
+        )
+    } else {
+        None
+    };
     close_received_file(file, cleanup_guard.path())?;
 
     // upstream: receiver.c:677-691 - verify the whole-file checksum before the
@@ -734,6 +750,7 @@ pub(in crate::disk_commit) fn process_whole_file(
             bytes_written,
             touched_blocks_4k,
             computed_checksum,
+            truncate_error,
         ));
     }
 
@@ -777,6 +794,7 @@ pub(in crate::disk_commit) fn process_whole_file(
         bytes_written,
         touched_blocks_4k,
         file_entry_index: begin.file_entry_index,
+        truncate_error,
         metadata_error,
         computed_checksum,
         delayed_path: outcome.delayed_path,
@@ -949,19 +967,75 @@ fn size_one_inplace_output(
 ///
 /// Only a non-sparse temp output needs it: an in-place destination is sized at
 /// commit ([`super::commit::commit_file`]), a `one_inplace` output by
-/// [`size_one_inplace_output`], and a sparse output by its finalize step. A
-/// temp output is never a device, so upstream's `!IS_DEVICE` gate always holds.
+/// [`size_one_inplace_output`], and a sparse output by its finalize step.
+///
+/// A failure is not fatal: upstream prints the line as `FERROR_XFER` and the
+/// file goes on to verification and commit, so the run ends with code 23.
+/// Returns that line for the receiver to report.
 ///
 /// upstream: receiver.c:668-671 - `if ((inplace_sizing || preallocated_len >
-/// offset) && fd != -1 && !IS_DEVICE(file->mode)) do_ftruncate(fd, offset)`.
+/// offset) && fd != -1 && !IS_DEVICE(file->mode)) if (do_ftruncate(fd,
+/// offset) < 0) rsyserr(FERROR_XFER, errno, "ftruncate failed on %s",
+/// full_fname(fname))`.
 fn trim_preallocation(
     file: Option<&mut fs::File>,
+    begin: &BeginMessage,
+    config: &DiskCommitConfig,
     reserved: u64,
     received_len: u64,
-) -> io::Result<()> {
-    match file {
-        Some(file) if reserved > received_len => file.set_len(received_len),
-        _ => Ok(()),
+) -> Option<(std::path::PathBuf, String)> {
+    // `fd != -1` is the open handle; a `--write-devices` target is never cut.
+    let file = file.filter(|_| reserved > received_len && !begin.is_device_target)?;
+    let error = truncate_seam(file, received_len).err()?;
+    let name = crate::full_fname::full_fname_path(&begin.file_path, config.full_fname_paths());
+    Some((
+        begin.file_path.clone(),
+        format!(
+            "ftruncate failed on {name}: {}",
+            logging::upstream_errno_text(&error)
+        ),
+    ))
+}
+
+#[cfg(not(test))]
+fn truncate_seam(file: &fs::File, len: u64) -> io::Result<()> {
+    file.set_len(len)
+}
+
+/// Test build: honours a fault armed with [`truncate_fault::arm`] before
+/// delegating to the real truncate.
+#[cfg(test)]
+fn truncate_seam(file: &fs::File, len: u64) -> io::Result<()> {
+    match truncate_fault::take() {
+        Some(error) => Err(error),
+        None => file.set_len(len),
+    }
+}
+
+/// Fault seam for the preallocation trim: no filesystem the test suite can
+/// rely on refuses `ftruncate(2)` on a file it just let us write, so the next
+/// trim is told to fail.
+///
+/// Process-wide because the trim runs on the disk thread; nextest runs each
+/// test in its own process, so an armed fault cannot leak into another test.
+#[cfg(test)]
+pub(crate) mod truncate_fault {
+    use std::io;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static ERRNO: AtomicI32 = AtomicI32::new(0);
+
+    /// Makes the next preallocation trim fail with `errno`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn arm(errno: i32) {
+        ERRNO.store(errno, Ordering::SeqCst);
+    }
+
+    pub(super) fn take() -> Option<io::Error> {
+        match ERRNO.swap(0, Ordering::SeqCst) {
+            0 => None,
+            errno => Some(io::Error::from_raw_os_error(errno)),
+        }
     }
 }
 

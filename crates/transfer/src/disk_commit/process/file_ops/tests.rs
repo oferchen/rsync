@@ -6,7 +6,9 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use super::{BeginMessage, DiskCommitConfig, open_output_file, seek_to_append_offset};
+use super::{
+    BeginMessage, DiskCommitConfig, open_output_file, seek_to_append_offset, trim_preallocation,
+};
 
 const READ_ONLY: u32 = 0o444;
 
@@ -268,4 +270,63 @@ fn a_failed_append_seek_is_tagged_with_the_offset_sought() {
     assert_eq!(named, dest);
     assert_eq!(crate::temp_guard::commit_op_offset(&error), Some(4096));
     assert_eq!(crate::error::rerr_for_io_error(&error), 11);
+}
+
+/// Writes a `len`-byte file and returns it open for writing, so a trim acts on
+/// a real descriptor.
+fn written_file(dir: &Path, len: usize) -> (PathBuf, fs::File) {
+    let path = dir.join("target");
+    fs::write(&path, vec![7u8; len]).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    (path, file)
+}
+
+/// upstream: receiver.c:668 - the trim is gated on `!IS_DEVICE(file->mode)`
+/// as well as an open descriptor, so a `--write-devices` target is never cut
+/// whatever was reserved. The control call shows the same arguments do cut a
+/// regular target.
+#[test]
+fn a_device_target_is_never_trimmed() {
+    let dir = test_support::create_tempdir();
+    let (path, mut file) = written_file(dir.path(), 100);
+    let mut begin = inplace_begin(&path);
+    begin.is_device_target = true;
+    let config = DiskCommitConfig::default();
+
+    assert_eq!(
+        trim_preallocation(Some(&mut file), &begin, &config, 200, 10),
+        None
+    );
+    assert_eq!(
+        fs::metadata(&path).unwrap().len(),
+        100,
+        "a device is never cut"
+    );
+
+    begin.is_device_target = false;
+    assert_eq!(
+        trim_preallocation(Some(&mut file), &begin, &config, 200, 10),
+        None
+    );
+    assert_eq!(
+        fs::metadata(&path).unwrap().len(),
+        10,
+        "control: a regular target is"
+    );
+}
+
+/// upstream: receiver.c:668 - `preallocated_len > offset`: without an
+/// overestimate there is nothing to give back, so the file is left alone.
+#[test]
+fn a_reservation_within_the_received_length_is_not_trimmed() {
+    let dir = test_support::create_tempdir();
+    let (path, mut file) = written_file(dir.path(), 100);
+    let begin = inplace_begin(&path);
+    let config = DiskCommitConfig::default();
+
+    assert_eq!(
+        trim_preallocation(Some(&mut file), &begin, &config, 10, 10),
+        None
+    );
+    assert_eq!(fs::metadata(&path).unwrap().len(), 100);
 }
