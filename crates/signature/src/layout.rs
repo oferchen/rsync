@@ -489,7 +489,9 @@ mod tests {
             SignatureLayoutError::BlockCountOverflow { block_length, .. } => {
                 assert_eq!(block_length, BLOCK_SIZE);
             }
-            other => panic!("unexpected error: {other:?}"),
+            other @ SignatureLayoutError::FileTooLarge { .. } => {
+                panic!("unexpected error: {other:?}")
+            }
         }
     }
 

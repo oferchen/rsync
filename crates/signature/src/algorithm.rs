@@ -124,12 +124,10 @@ impl SignatureAlgorithm {
     #[must_use]
     pub const fn digest_len(self) -> usize {
         match self {
-            SignatureAlgorithm::Md4
-            | SignatureAlgorithm::Md4Seeded { .. }
-            | SignatureAlgorithm::Md5 { .. } => 16,
-            SignatureAlgorithm::Sha1 => Sha1::DIGEST_LEN,
-            SignatureAlgorithm::Xxh64 { .. } | SignatureAlgorithm::Xxh3 { .. } => 8,
-            SignatureAlgorithm::Xxh3_128 { .. } => 16,
+            Self::Md4 | Self::Md4Seeded { .. } | Self::Md5 { .. } => 16,
+            Self::Sha1 => Sha1::DIGEST_LEN,
+            Self::Xxh64 { .. } | Self::Xxh3 { .. } => 8,
+            Self::Xxh3_128 { .. } => 16,
         }
     }
 
@@ -139,26 +137,22 @@ impl SignatureAlgorithm {
     pub fn compute_truncated(self, data: &[u8], len: usize) -> DigestBuf {
         let effective_len = len.min(self.digest_len()).min(DigestBuf::MAX_LEN);
         match self {
-            SignatureAlgorithm::Md4 => {
-                DigestBuf::from_slice(Md4::digest(data).as_ref(), effective_len)
-            }
-            SignatureAlgorithm::Md4Seeded { seed } => {
+            Self::Md4 => DigestBuf::from_slice(Md4::digest(data).as_ref(), effective_len),
+            Self::Md4Seeded { seed } => {
                 DigestBuf::from_slice(Md4::digest_with_seed(seed, data).as_ref(), effective_len)
             }
-            SignatureAlgorithm::Md5 { seed_config } => DigestBuf::from_slice(
+            Self::Md5 { seed_config } => DigestBuf::from_slice(
                 Md5::digest_with_seed(seed_config, data).as_ref(),
                 effective_len,
             ),
-            SignatureAlgorithm::Sha1 => {
-                DigestBuf::from_slice(Sha1::digest(data).as_ref(), effective_len)
-            }
-            SignatureAlgorithm::Xxh64 { seed } => {
+            Self::Sha1 => DigestBuf::from_slice(Sha1::digest(data).as_ref(), effective_len),
+            Self::Xxh64 { seed } => {
                 DigestBuf::from_slice(Xxh64::digest(seed, data).as_ref(), effective_len)
             }
-            SignatureAlgorithm::Xxh3 { seed } => {
+            Self::Xxh3 { seed } => {
                 DigestBuf::from_slice(Xxh3::digest(seed, data).as_ref(), effective_len)
             }
-            SignatureAlgorithm::Xxh3_128 { seed } => {
+            Self::Xxh3_128 { seed } => {
                 DigestBuf::from_slice(Xxh3_128::digest(seed, data).as_ref(), effective_len)
             }
         }
@@ -175,14 +169,14 @@ impl SignatureAlgorithm {
         let effective_len = len.min(self.digest_len()).min(DigestBuf::MAX_LEN);
 
         match self {
-            SignatureAlgorithm::Md4 => {
+            Self::Md4 => {
                 let digests = md4_digest_batch(blocks);
                 digests
                     .into_iter()
                     .map(|d| DigestBuf::from_slice(d.as_ref(), effective_len))
                     .collect()
             }
-            SignatureAlgorithm::Md5 {
+            Self::Md5 {
                 seed_config:
                     Md5Seed {
                         value: None,
@@ -219,13 +213,13 @@ impl SignatureAlgorithm {
         }
         let effective_len = len.min(self.digest_len()).min(DigestBuf::MAX_LEN);
         match self {
-            SignatureAlgorithm::Md4 => {
+            Self::Md4 => {
                 let mut h = Md4::new();
                 h.update(a);
                 h.update(b);
                 DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
             }
-            SignatureAlgorithm::Md4Seeded { seed } => {
+            Self::Md4Seeded { seed } => {
                 let mut h = Md4::new();
                 h.update(a);
                 h.update(b);
@@ -235,31 +229,31 @@ impl SignatureAlgorithm {
                 }
                 DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
             }
-            SignatureAlgorithm::Md5 { seed_config } => {
+            Self::Md5 { seed_config } => {
                 let mut h = Md5::with_seed(seed_config);
                 h.update(a);
                 h.update(b);
                 DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
             }
-            SignatureAlgorithm::Sha1 => {
+            Self::Sha1 => {
                 let mut h = Sha1::new();
                 h.update(a);
                 h.update(b);
                 DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
             }
-            SignatureAlgorithm::Xxh64 { seed } => {
+            Self::Xxh64 { seed } => {
                 let mut h = Xxh64::with_seed(seed);
                 h.update(a);
                 h.update(b);
                 DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
             }
-            SignatureAlgorithm::Xxh3 { seed } => {
+            Self::Xxh3 { seed } => {
                 let mut h = Xxh3::with_seed(seed);
                 h.update(a);
                 h.update(b);
                 DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
             }
-            SignatureAlgorithm::Xxh3_128 { seed } => {
+            Self::Xxh3_128 { seed } => {
                 let mut h = Xxh3_128::with_seed(seed);
                 h.update(a);
                 h.update(b);
@@ -479,7 +473,7 @@ mod tests {
 
         for algo in algorithms {
             let len = algo.digest_len();
-            let refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+            let refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
             let batch = algo.compute_truncated_batch(&refs, len);
             let sequential: Vec<DigestBuf> = inputs
                 .iter()

@@ -160,9 +160,8 @@ mod file_size_variations {
         assert_eq!(layout.block_count(), 1);
         assert_eq!(layout.remainder(), 500);
 
-        let signature =
-            generate_file_signature(Cursor::new(data.clone()), layout, SignatureAlgorithm::Md4)
-                .expect("signature");
+        let signature = generate_file_signature(Cursor::new(data), layout, SignatureAlgorithm::Md4)
+            .expect("signature");
 
         assert_eq!(signature.blocks().len(), 1);
         assert_eq!(signature.total_bytes(), 500);
@@ -182,9 +181,8 @@ mod file_size_variations {
         assert_eq!(layout.block_count(), 1);
         assert_eq!(layout.remainder(), 0);
 
-        let signature =
-            generate_file_signature(Cursor::new(data.clone()), layout, SignatureAlgorithm::Md4)
-                .expect("signature");
+        let signature = generate_file_signature(Cursor::new(data), layout, SignatureAlgorithm::Md4)
+            .expect("signature");
 
         assert_eq!(signature.blocks().len(), 1);
         assert_eq!(signature.total_bytes(), 700);
@@ -203,9 +201,8 @@ mod file_size_variations {
         assert_eq!(layout.block_count(), 3);
         assert_eq!(layout.remainder(), 100);
 
-        let signature =
-            generate_file_signature(Cursor::new(data.clone()), layout, SignatureAlgorithm::Md4)
-                .expect("signature");
+        let signature = generate_file_signature(Cursor::new(data), layout, SignatureAlgorithm::Md4)
+            .expect("signature");
 
         assert_eq!(signature.blocks().len(), 3);
         assert_eq!(signature.total_bytes(), 1500);
@@ -231,9 +228,8 @@ mod file_size_variations {
         assert_eq!(layout.block_count(), 3);
         assert_eq!(layout.remainder(), 0);
 
-        let signature =
-            generate_file_signature(Cursor::new(data.clone()), layout, SignatureAlgorithm::Md4)
-                .expect("signature");
+        let signature = generate_file_signature(Cursor::new(data), layout, SignatureAlgorithm::Md4)
+            .expect("signature");
 
         assert_eq!(signature.blocks().len(), 3);
         assert_eq!(signature.total_bytes(), 2100);
@@ -276,7 +272,7 @@ mod file_size_variations {
 
         assert_eq!(signature.total_bytes(), size as u64);
 
-        let expected_blocks = (size as u64).div_ceil(layout.block_length().get() as u64);
+        let expected_blocks = (size as u64).div_ceil(u64::from(layout.block_length().get()));
         assert_eq!(signature.blocks().len() as u64, expected_blocks);
     }
 }
@@ -759,7 +755,9 @@ mod edge_cases {
             SignatureLayoutError::FileTooLarge { length } => {
                 assert_eq!(length, u64::MAX);
             }
-            other => panic!("unexpected error: {other:?}"),
+            other @ SignatureLayoutError::BlockCountOverflow { .. } => {
+                panic!("unexpected error: {other:?}")
+            }
         }
     }
 
@@ -777,7 +775,9 @@ mod edge_cases {
             SignatureLayoutError::BlockCountOverflow { block_length, .. } => {
                 assert_eq!(block_length, 700);
             }
-            other => panic!("unexpected error: {other:?}"),
+            other @ SignatureLayoutError::FileTooLarge { .. } => {
+                panic!("unexpected error: {other:?}")
+            }
         }
     }
 

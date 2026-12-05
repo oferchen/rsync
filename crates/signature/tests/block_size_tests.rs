@@ -302,7 +302,7 @@ mod block_size_limits {
 
             assert_eq!(layout.block_length().get(), block_size);
 
-            let expected_blocks = (data.len() as u64).div_ceil(block_size as u64);
+            let expected_blocks = (data.len() as u64).div_ceil(u64::from(block_size));
             assert_eq!(layout.block_count(), expected_blocks);
 
             let signature =
@@ -441,12 +441,9 @@ mod signature_accuracy {
         let params = layout_params_with_block(original.len() as u64, 100, 16);
         let layout = calculate_signature_layout(params).expect("layout");
 
-        let sig_original = generate_file_signature(
-            Cursor::new(original.clone()),
-            layout,
-            SignatureAlgorithm::Md4,
-        )
-        .expect("signature");
+        let sig_original =
+            generate_file_signature(Cursor::new(original), layout, SignatureAlgorithm::Md4)
+                .expect("signature");
 
         let sig_modified = generate_file_signature(
             Cursor::new(modified.clone()),
@@ -490,12 +487,9 @@ mod signature_accuracy {
         let params = layout_params_with_block(original.len() as u64, 5_000, 16);
         let layout = calculate_signature_layout(params).expect("layout");
 
-        let sig_original = generate_file_signature(
-            Cursor::new(original.clone()),
-            layout,
-            SignatureAlgorithm::Md4,
-        )
-        .expect("signature");
+        let sig_original =
+            generate_file_signature(Cursor::new(original), layout, SignatureAlgorithm::Md4)
+                .expect("signature");
 
         let sig_modified = generate_file_signature(
             Cursor::new(modified.clone()),
@@ -536,12 +530,9 @@ mod signature_accuracy {
         let params = layout_params_with_block(original.len() as u64, 1_000, 16);
         let layout = calculate_signature_layout(params).expect("layout");
 
-        let sig_original = generate_file_signature(
-            Cursor::new(original.clone()),
-            layout,
-            SignatureAlgorithm::Md4,
-        )
-        .expect("signature");
+        let sig_original =
+            generate_file_signature(Cursor::new(original), layout, SignatureAlgorithm::Md4)
+                .expect("signature");
 
         let sig_modified = generate_file_signature(
             Cursor::new(modified.clone()),
@@ -689,10 +680,10 @@ mod round_trip {
                 );
             }
 
-            let expected_count = file_size.div_ceil(layout.block_length().get() as u64);
+            let expected_count = file_size.div_ceil(u64::from(layout.block_length().get()));
             assert_eq!(layout.block_count(), expected_count);
 
-            let expected_remainder = (file_size % layout.block_length().get() as u64) as u32;
+            let expected_remainder = (file_size % u64::from(layout.block_length().get())) as u32;
             if expected_remainder == 0 && file_size > 0 {
                 assert_eq!(layout.remainder(), 0);
             } else if file_size > 0 {
@@ -933,7 +924,7 @@ mod round_trip {
 
             assert_eq!(layout.block_count(), 1);
             // Remainder is file_size % block_size: for block_size=1 it's 0, otherwise 1
-            let expected_remainder = if block_size == 1 { 0 } else { 1 };
+            let expected_remainder = u32::from(block_size != 1);
             assert_eq!(layout.remainder(), expected_remainder);
             assert_eq!(layout.file_size(), 1);
 

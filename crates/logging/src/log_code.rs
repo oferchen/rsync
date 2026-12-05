@@ -72,21 +72,21 @@ pub enum LogCode {
 
 impl LogCode {
     /// Ordered list of all log codes understood by rsync 3.5.1.
-    pub const ALL: [LogCode; 9] = [
-        LogCode::None,
-        LogCode::ErrorXfer,
-        LogCode::Info,
-        LogCode::Error,
-        LogCode::Warning,
-        LogCode::ErrorSocket,
-        LogCode::Log,
-        LogCode::Client,
-        LogCode::ErrorUtf8,
+    pub const ALL: [Self; 9] = [
+        Self::None,
+        Self::ErrorXfer,
+        Self::Info,
+        Self::Error,
+        Self::Warning,
+        Self::ErrorSocket,
+        Self::Log,
+        Self::Client,
+        Self::ErrorUtf8,
     ];
 
     /// Returns the ordered list of all log codes.
     #[must_use]
-    pub const fn all() -> &'static [LogCode; 9] {
+    pub const fn all() -> &'static [Self; 9] {
         &Self::ALL
     }
 
@@ -117,15 +117,15 @@ impl LogCode {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            LogCode::None => "FNONE",
-            LogCode::ErrorXfer => "FERROR_XFER",
-            LogCode::Info => "FINFO",
-            LogCode::Error => "FERROR",
-            LogCode::Warning => "FWARNING",
-            LogCode::ErrorSocket => "FERROR_SOCKET",
-            LogCode::Log => "FLOG",
-            LogCode::Client => "FCLIENT",
-            LogCode::ErrorUtf8 => "FERROR_UTF8",
+            Self::None => "FNONE",
+            Self::ErrorXfer => "FERROR_XFER",
+            Self::Info => "FINFO",
+            Self::Error => "FERROR",
+            Self::Warning => "FWARNING",
+            Self::ErrorSocket => "FERROR_SOCKET",
+            Self::Log => "FLOG",
+            Self::Client => "FCLIENT",
+            Self::ErrorUtf8 => "FERROR_UTF8",
         }
     }
 }

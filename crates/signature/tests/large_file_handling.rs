@@ -107,7 +107,9 @@ mod signature_layout {
             SignatureLayoutError::FileTooLarge { length } => {
                 assert_eq!(length, too_large);
             }
-            err => panic!("Expected FileTooLarge error, got: {err:?}"),
+            err @ SignatureLayoutError::BlockCountOverflow { .. } => {
+                panic!("Expected FileTooLarge error, got: {err:?}")
+            }
         }
     }
 
@@ -125,7 +127,7 @@ mod signature_layout {
 
         let layout = calculate_signature_layout(params).expect("Layout should succeed");
 
-        let expected_blocks = size / 65536 + if !size.is_multiple_of(65536) { 1 } else { 0 };
+        let expected_blocks = size / 65536 + u64::from(!size.is_multiple_of(65536));
         assert_eq!(layout.block_count(), expected_blocks);
         assert_eq!(layout.block_length().get(), 65536);
     }
@@ -144,7 +146,7 @@ mod signature_layout {
         let result = calculate_signature_layout(params);
         if let Ok(layout) = result {
             assert!(layout.block_count() > 0);
-            assert!(layout.block_count() <= i32::MAX as u64);
+            assert!(i32::try_from(layout.block_count()).is_ok());
         }
     }
 }
@@ -198,10 +200,8 @@ mod block_size_heuristics {
         let protocol = ProtocolVersion::NEWEST;
         let checksum_length = NonZeroU8::new(16).unwrap();
 
-        // Max-block * i32::MAX is the upper bound before block_count overflow.
-        let max_block_size = 128 * 1024u64;
+        // block_count overflows past i32::MAX blocks.
         let max_blocks = i32::MAX as u64;
-        let _max_file_before_overflow = max_blocks * max_block_size;
 
         let large_valid = 100 * ONE_TB; // 100TB - well within limits
         let params = SignatureLayoutParams::new(large_valid, None, protocol, checksum_length);
@@ -259,7 +259,7 @@ mod memory_bounds {
         let layout = calculate_signature_layout(params).expect("Layout should succeed");
 
         let block_count = layout.block_count();
-        let bytes_per_block = 4 + layout.strong_sum_length().get() as u64;
+        let bytes_per_block = 4 + u64::from(layout.strong_sum_length().get());
         let total_signature_bytes = block_count * bytes_per_block;
 
         assert!(
@@ -285,7 +285,7 @@ mod memory_bounds {
             let layout = calculate_signature_layout(params).expect("Layout should succeed");
 
             let block_count = layout.block_count();
-            let bytes_per_block = 4 + layout.strong_sum_length().get() as u64;
+            let bytes_per_block = 4 + u64::from(layout.strong_sum_length().get());
             let total_signature_bytes = block_count * bytes_per_block;
 
             assert!(
@@ -348,7 +348,7 @@ mod file_size_reconstruction {
             let layout = calculate_signature_layout(params).expect("Layout should succeed");
 
             assert!(
-                layout.remainder() > 0 || size % layout.block_length().get() as u64 == 0,
+                layout.remainder() > 0 || size % u64::from(layout.block_length().get()) == 0,
                 "Expected remainder for size {size}"
             );
 

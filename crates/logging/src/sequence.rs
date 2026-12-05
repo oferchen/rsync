@@ -145,10 +145,11 @@ mod tests {
             })
             .collect();
 
-        let issued: Vec<u64> = handles
-            .into_iter()
-            .flat_map(|handle| handle.join().expect("stamping thread panicked"))
-            .collect();
+        // Every thread is spawned before any is joined, so the stamps race.
+        let mut issued = Vec::with_capacity(THREADS * PER_THREAD);
+        for handle in handles {
+            issued.extend(handle.join().expect("stamping thread panicked"));
+        }
 
         let distinct: BTreeSet<u64> = issued.iter().copied().collect();
         assert_eq!(

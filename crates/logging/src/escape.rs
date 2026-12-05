@@ -460,9 +460,11 @@ pub fn write_terminal_line<W: Write>(out: &mut W, line: &str) -> std::io::Result
 }
 
 /// Byte form of [`write_terminal_line`], for a line held as bytes, such as a
-/// pre-rendered report line. `line` carries no trailing newline; one embedded
-/// newline is escaped like any other C0 byte (log.c:288-291), since each
-/// upstream `rprintf()` is one line.
+/// pre-rendered report line.
+///
+/// `line` carries no trailing newline; one embedded newline is escaped like
+/// any other C0 byte (log.c:288-291), since each upstream `rprintf()` is one
+/// line.
 ///
 /// # Errors
 ///
@@ -479,8 +481,10 @@ pub fn write_terminal_line_bytes<W: Write>(out: &mut W, line: &[u8]) -> std::io:
 }
 
 /// Prints `line` on stderr as one escaped terminal line; see
-/// [`write_terminal_line`]. A failed write to stderr is ignored, as
-/// `eprintln!` would panic and upstream's `rwrite()` has no one to report to.
+/// [`write_terminal_line`].
+///
+/// A failed write to stderr is ignored, as `eprintln!` would panic and
+/// upstream's `rwrite()` has no one to report to.
 /// Nothing is printed inside `discard_events_from`, whose lines are no part
 /// of the run.
 pub fn eprint_terminal_line(line: &str) {
@@ -539,9 +543,10 @@ pub fn write_terminal_fmt<W: Write>(
         result: Ok(()),
     };
     if std::fmt::Write::write_fmt(&mut escaping, args).is_err() {
-        return escaping
+        return Err(escaping
             .result
-            .and(Err(std::io::Error::other("formatter error")));
+            .err()
+            .unwrap_or_else(|| std::io::Error::other("formatter error")));
     }
     out.write_all(b"\n")
 }
