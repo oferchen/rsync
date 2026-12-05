@@ -36,10 +36,17 @@ use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
 use std::sync::Mutex;
-use std::thread;
 
 use core::client::ClientConfig;
-use daemon::{DaemonConfig, run_daemon};
+use daemon::{DaemonConfig, DaemonError, run_daemon};
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the shared daemon harness serves several test binaries"
+)]
+#[path = "../crates/daemon/src/tests/daemon_process.rs"]
+mod daemon_process;
+use daemon_process::DaemonHandle;
 use tempfile::tempdir;
 
 /// Serialise daemon-spawning tests in this binary. Port allocation is
@@ -194,7 +201,7 @@ fn run_filter_scenario(
         .pre_bound_listener(held_listener)
         .build();
 
-    let daemon_handle = thread::spawn(move || run_daemon(daemon_config));
+    let daemon_handle = DaemonHandle::spawn(daemon_config);
 
     // Build the client-side push directly through `core::client::run_client`
     // so the test exercises the same in-process orchestration as production
@@ -212,7 +219,7 @@ fn run_filter_scenario(
 
     // The daemon was launched with `--max-sessions 1` so it returns to
     // `run_daemon`'s return point after the single transfer drains.
-    let daemon_result = daemon_handle.join().expect("daemon thread panicked");
+    let daemon_result = daemon_handle.join().expect("daemon process crashed");
 
     if let Err(err) = daemon_result {
         panic!("{test_name}: daemon exited with error: {err:?}");
@@ -363,7 +370,7 @@ fn daemon_exclude_from_directive_loads_pattern_file() {
         .pre_bound_listener(held_listener)
         .build();
 
-    let daemon_handle = thread::spawn(move || run_daemon(daemon_config));
+    let daemon_handle = DaemonHandle::spawn(daemon_config);
 
     let mut src_arg = src.clone().into_os_string();
     src_arg.push("/");
@@ -375,7 +382,7 @@ fn daemon_exclude_from_directive_loads_pattern_file() {
         .build();
 
     let client_result = core::client::run_client(client_config);
-    let daemon_result = daemon_handle.join().expect("daemon thread panicked");
+    let daemon_result = daemon_handle.join().expect("daemon process crashed");
 
     if let Err(err) = daemon_result {
         panic!("daemon exited with error: {err:?}");

@@ -14,7 +14,17 @@
 
 mod integration;
 
-use daemon::{DaemonConfig, run_daemon};
+#[cfg(not(unix))]
+use daemon::DaemonConfigBuilder;
+use daemon::{DaemonConfig, DaemonError, run_daemon};
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the shared daemon harness serves several test binaries"
+)]
+#[path = "../crates/daemon/src/tests/daemon_process.rs"]
+mod daemon_process;
+use daemon_process::DaemonHandle;
 #[allow(unused_imports)]
 use integration::helpers::*;
 use platform::env::EnvGuard;
@@ -23,7 +33,6 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Mutex;
-use std::thread;
 use std::time::Duration;
 
 use tempfile::tempdir;
@@ -148,7 +157,7 @@ fn server_lists_modules_on_request() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
@@ -209,7 +218,7 @@ fn server_lists_modules_on_request() {
     );
 
     drop(reader);
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     assert!(result.is_ok(), "daemon should exit cleanly");
 }
 
@@ -232,7 +241,7 @@ fn server_lists_empty_when_no_modules() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
@@ -262,7 +271,7 @@ fn server_lists_empty_when_no_modules() {
     );
 
     drop(reader);
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     assert!(result.is_ok());
 }
 
@@ -303,7 +312,7 @@ fn server_filters_unlisted_modules() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
@@ -377,7 +386,7 @@ fn server_sends_protocol_greeting_first() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let stream = connect(port);
     let mut reader = BufReader::new(stream);
@@ -414,7 +423,7 @@ fn server_greeting_includes_version() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let stream = connect(port);
     let mut reader = BufReader::new(stream);
@@ -454,7 +463,7 @@ fn server_greeting_includes_digests_for_protocol_31_plus() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let stream = connect(port);
     let mut reader = BufReader::new(stream);
@@ -509,7 +518,7 @@ fn server_accepts_older_protocol_version() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -558,7 +567,7 @@ fn server_returns_error_for_unknown_module() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -591,7 +600,7 @@ fn server_returns_error_for_unknown_module() {
     );
 
     drop(reader);
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     assert!(result.is_ok());
 }
 
@@ -628,7 +637,7 @@ fn server_returns_error_for_access_denied() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -658,7 +667,7 @@ fn server_returns_error_for_access_denied() {
     );
 
     drop(reader);
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     assert!(result.is_ok());
 }
 
@@ -681,7 +690,7 @@ fn server_closes_connection_after_error() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -720,7 +729,7 @@ fn server_closes_connection_after_error() {
     );
 
     drop(reader);
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     assert!(result.is_ok());
 }
 
@@ -743,7 +752,7 @@ fn server_handles_empty_module_request() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -775,7 +784,7 @@ fn server_handles_empty_module_request() {
     );
 
     drop(reader);
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     assert!(result.is_ok());
 }
 
@@ -798,7 +807,7 @@ fn server_handles_early_disconnect() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     // Connect and immediately disconnect after greeting
     {
@@ -810,7 +819,7 @@ fn server_handles_early_disconnect() {
     }
 
     // Daemon should handle gracefully
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     // May be ok or error, but shouldn't panic
     let _ = result;
 }
@@ -855,7 +864,7 @@ fn server_requests_auth_for_protected_module() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -926,7 +935,7 @@ fn server_enforces_max_connections() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     // First connection
     let mut stream1 = connect(port);
@@ -1008,7 +1017,7 @@ fn server_lists_modules_with_comments() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -1048,7 +1057,7 @@ fn server_lists_modules_with_comments() {
     );
 
     drop(reader);
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     assert!(result.is_ok());
 }
 
@@ -1071,7 +1080,7 @@ fn server_handles_invalid_greeting_response() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -1125,7 +1134,7 @@ fn server_sanitizes_module_name_in_error() {
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
 
     let mut stream = connect(port);
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -1153,19 +1162,15 @@ fn server_sanitizes_module_name_in_error() {
     );
 
     drop(reader);
-    let result = handle.join().expect("daemon thread");
+    let result = handle.join().expect("daemon process crashed");
     assert!(result.is_ok());
 }
 
 /// Helper: starts a daemon with an auth-protected module and returns
-/// (port, tempdir, daemon thread handle). The secrets file contains
+/// (port, tempdir, daemon handle). The secrets file contains
 /// `testuser:testpassword`.
 #[cfg(unix)]
-fn start_auth_daemon() -> (
-    u16,
-    tempfile::TempDir,
-    thread::JoinHandle<Result<(), daemon::DaemonError>>,
-) {
+fn start_auth_daemon() -> (u16, tempfile::TempDir, DaemonHandle) {
     let (listener, port) = bound_listener();
     let temp = tempdir().expect("tempdir");
 
@@ -1197,7 +1202,7 @@ fn start_auth_daemon() -> (
         .pre_bound_listener(listener)
         .build();
 
-    let handle = thread::spawn(move || run_daemon(config));
+    let handle = DaemonHandle::spawn(config);
     (port, temp, handle)
 }
 
