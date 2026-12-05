@@ -24,7 +24,9 @@ library; tests for them live in `tests/` and run through
   failing gate never stops the rest; a gate that cannot run here (the surface
   diff without the upstream tree) is reported as SKIPPED, not as passed.
   `-p <crate>` / `-E <filter>` add a nextest run; `--no-windows-gnu` skips the
-  windows-gnu clippy gate. Output goes to `target/gates.log` (`--log PATH`).
+  windows-gnu clippy gate. Clippy also runs on each workspace crate alone with
+  `--no-default-features`, mirroring the CI job of that name;
+  `--ndf-crate <crate>` (repeatable) limits it to the named crates. Output goes to `target/gates.log` (`--log PATH`).
 - `mutate.py SPEC.toml` - proves named tests fail when a fix is reverted. Each
   mutant replaces one unique text anchor, runs nextest and restores the file's
   original bytes. A baseline run must pass first (`--no-baseline` skips it when

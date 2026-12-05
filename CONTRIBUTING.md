@@ -80,8 +80,11 @@ python3 tools/ci/citation_drift_audit.py --ratchet
   drifted citations rises above `tools/ci/citation_drift_baseline.json`.
 
 `python3 tools/dev/gates.py` runs every gate above, plus clippy for
-`x86_64-pc-windows-gnu`, in one pass and prints a per-gate summary. Add
-`-p <crate>` or `-E <filter>` to finish with a nextest run. See
+`x86_64-pc-windows-gnu`, in one pass and prints a per-gate summary. It also
+runs clippy on each workspace crate alone with `--no-default-features`, as the
+`clippy (no default features)` CI job does; `--ndf-crate <crate>` (repeatable)
+limits that to the crates you changed. Add `-p <crate>` or `-E <filter>` to
+finish with a nextest run. See
 [`tools/README.md`](./tools/README.md) for the other developer tools.
 
 ### Cross-platform checks
