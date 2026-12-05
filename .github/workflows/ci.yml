@@ -257,6 +257,13 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: Setup CI environment
       uses: ./.github/actions/ci-setup-linux
+    - name: Fetch upstream rsync source
+      # Tools tests that read the real upstream tree fail under CI when it is
+      # missing; the version must match tools/tests/upstream_tree.py.
+      uses: ./.github/actions/fetch-upstream-rsync
+      with:
+        version: '3.5.2'
+        extract-dir: target/interop/upstream-src
     - name: Run tools/tests
       run: bash tools/ci/run_tools_tests.sh
     - name: Dead-code census gate

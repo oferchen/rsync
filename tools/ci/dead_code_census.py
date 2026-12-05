@@ -18,9 +18,12 @@ earlier version of this instrument:
 
   1. A `use` / `pub use` line is NOT a call site.  Counting re-export lines as
      callers previously hid 236 of 827 zero-caller functions.
-  2. `#[cfg(test)]` is honoured at ITEM granularity: the attribute masks the
-     one item that follows it (a `mod tests { .. }` block, a single fn, or a
-     `use` line), never the whole file, and never less than the item.
+  2. Test code is classified by tools/ci/path_site_sweep.py, the one shared
+     classifier: a cfg attribute that implies `test` masks the one item that
+     follows it (a `mod tests { .. }` block, a single fn, or a `use` line),
+     a file reached only through a test-gated `mod x;` is test code as a
+     whole, and so are `tests/`, `benches/` and `examples/` directories,
+     `tests.rs`, `build.rs` and crates depended on only as dev-dependencies.
   3. Trait impl methods are EXCLUDED from the census: they are reached through
      dynamic or generic dispatch, so textual reference counting cannot see
      their callers.
@@ -42,8 +45,18 @@ import datetime as _dt
 import os
 import re
 import sys
+import tomllib
 from collections import defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from path_site_sweep import (  # noqa: E402
+    SKIP_DIRS,
+    dev_only_crates,
+    production_code,
+    skip_file,
+    test_only_files,
+)
 
 ALLOWLIST = Path(__file__).resolve().parent / "dead_code_allowlist.tsv"
 
@@ -63,7 +76,6 @@ GENERIC_NAMES = frozenset(
     contains extend name value kind path id code size mode flags inner""".split()
 )
 
-CFG_TEST_RE = re.compile(r"#\[cfg\((?:all\()?\s*test\b")
 PUB_FN_RE = re.compile(
     r"^\s*pub(?:\s*\([^)]*\))?\s+"
     r"(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?"
@@ -148,50 +160,10 @@ def mask_source(text: str) -> str:
     return "".join(out)
 
 
-def is_test_path(rel: str) -> bool:
-    """Whole files that are test-side by location or naming convention."""
-    parts = rel.split("/")
-    if parts[0] in ("tests", "fuzz"):
-        return True
-    if "benches" in parts or "tests" in parts[:-1]:
-        return True
-    base = parts[-1]
-    if base == "tests.rs" or base.startswith("test_") or base.endswith("_tests.rs"):
-        return True
-    if rel.startswith("crates/test-support/"):
-        return True
-    return False
-
-
-def cfg_test_mask(lines: list[str]) -> list[bool]:
-    """Per-line mask of item-granular `#[cfg(test)]` regions.
-
-    From an attribute line, the mask extends over the one item that follows:
-    to the close of its brace block, or to the terminating `;` for a braceless
-    item.  Lines before the attribute and after the item stay unmasked.
-    """
-    mask = [False] * len(lines)
-    i = 0
-    n = len(lines)
-    while i < n:
-        if not CFG_TEST_RE.search(lines[i]):
-            i += 1
-            continue
-        depth = 0
-        started = False
-        j = i
-        while j < n:
-            mask[j] = True
-            depth += lines[j].count("{") - lines[j].count("}")
-            if depth > 0:
-                started = True
-            if started and depth <= 0:
-                break
-            if not started and j > i and ";" in lines[j]:
-                break
-            j += 1
-        i = j + 1
-    return mask
+def test_mask(lines: list[str]) -> list[bool]:
+    """Per-line mask of the lines the shared classifier does not call production."""
+    production = {lineno for lineno, _ in production_code(lines)}
+    return [index + 1 not in production for index in range(len(lines))]
 
 
 def use_mask(lines: list[str]) -> list[bool]:
@@ -216,17 +188,61 @@ def use_mask(lines: list[str]) -> list[bool]:
 
 
 class SourceFile:
-    def __init__(self, rel: str, text: str) -> None:
+    def __init__(self, rel: str, text: str, is_test: bool) -> None:
         self.rel = rel
-        self.is_test = is_test_path(rel)
+        self.is_test = is_test
         self.lines = mask_source(text).split("\n")
-        self.test_mask = (
-            [True] * len(self.lines) if self.is_test else cfg_test_mask(self.lines)
-        )
+        self.test_mask = [True] * len(self.lines) if is_test else test_mask(self.lines)
         self.use_mask = use_mask(self.lines)
 
 
+def test_files(root: Path) -> set[str]:
+    """Repository-relative paths of files that are test code as a whole."""
+    gated: set[str] = set()
+    for entry in sorted(root.iterdir()):
+        if entry.is_dir() and not skip_dir(entry.name):
+            gated |= {
+                Path(path).relative_to(root).as_posix()
+                for path in test_only_files(str(entry))
+            }
+    crates = root / "crates"
+    if crates.is_dir():
+        dev_only = {f"crates/{name}/" for name in dev_only_crates(str(crates))}
+    else:
+        dev_only = set()
+    return gated | dev_only | fuzz_packages(root)
+
+
+def fuzz_packages(root: Path) -> set[str]:
+    """Top-level packages built only by cargo-fuzz (`[package.metadata] cargo-fuzz`).
+
+    A fuzz target exercises production code but never ships, so its calls must
+    not count as production callers.
+    """
+    found = set()
+    for entry in sorted(root.iterdir()):
+        manifest = entry / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        with manifest.open("rb") as handle:
+            metadata = tomllib.load(handle).get("package", {}).get("metadata", {})
+        if metadata.get("cargo-fuzz"):
+            found.add(f"{entry.name}/")
+    return found
+
+
+def is_test_file(rel: str, test_side: set[str]) -> bool:
+    """True when `rel` is test code as a whole, by location or by its `mod` gate."""
+    parts = rel.split("/")
+    if SKIP_DIRS.intersection(parts[:-1]):
+        return True
+    return rel in test_side or any(
+        rel.startswith(prefix) for prefix in test_side if prefix.endswith("/")
+    )
+
+
 def collect_sources(root: Path) -> list[SourceFile]:
+    test_side = test_files(root)
     sources = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if not skip_dir(d))
@@ -239,7 +255,8 @@ def collect_sources(root: Path) -> list[SourceFile]:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            sources.append(SourceFile(rel, text))
+            is_test = skip_file(dirpath, fname) or is_test_file(rel, test_side)
+            sources.append(SourceFile(rel, text, is_test))
     return sources
 
 

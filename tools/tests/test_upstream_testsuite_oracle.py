@@ -40,6 +40,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
+from tools.tests import upstream_tree
+
 REPO = Path(__file__).resolve().parents[2]
 HARNESS = REPO / "tools" / "ci" / "run_upstream_testsuite.sh"
 BUILDER = REPO / "tools" / "ci" / "build_old_rsync_oracle.sh"
@@ -164,11 +166,9 @@ class LegacyOracleDiscoveryTests(unittest.TestCase):
     def test_the_real_matrix_test_is_classified_as_peer_readable(self) -> None:
         # The population this gate exists for, read from the real tree rather
         # than from a fixture shaped like it. Skipped, never faked, when the
-        # tarball is not extracted here.
-        tree = REPO / "target" / "interop" / "upstream-src" / "rsync-3.5.1"
-        consumer = tree / "testsuite" / "daemon-symlink-escape-matrix_test.py"
-        if not consumer.is_file():
-            self.skipTest(f"{consumer} is not extracted here")
+        # tarball is not extracted here (a failure under CI).
+        tree = upstream_tree.TREE
+        upstream_tree.require(self, tree / "testsuite" / "daemon-symlink-escape-matrix_test.py")
         self.tree = tree
         result = self._run()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -198,11 +198,10 @@ class LegacyOracleDiscoveryTests(unittest.TestCase):
     def test_the_pinned_upstream_tree_names_its_consumers(self) -> None:
         # A shape check against the real thing when it happens to be extracted:
         # every row must be version/test/yes-or-no/yes-or-no. Skipped rather
-        # than faked when the tree is absent, so it never reports on a
-        # population it did not read.
-        tree = REPO / "target" / "interop" / "upstream-src" / "rsync-3.5.1"
-        if not (tree / "testsuite").is_dir():
-            self.skipTest(f"{tree} is not extracted here")
+        # than faked when the tree is absent (a failure under CI), so it never
+        # reports on a population it did not read.
+        tree = upstream_tree.TREE
+        upstream_tree.require(self, tree / "testsuite")
         self.tree = tree
         result = self._run()
         self.assertEqual(result.returncode, 0, result.stderr)

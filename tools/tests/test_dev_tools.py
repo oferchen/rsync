@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -116,6 +119,33 @@ class MutateTest(unittest.TestCase):
     def test_a_mutant_without_nextest_arguments_is_rejected(self):
         with self.assertRaisesRegex(mutate.SpecError, "no nextest arguments"):
             self.spec('[[mutant]]\nname = "m"\nfile = "lib.rs"\nold = "1"\nnew = "2"\n')
+
+    def test_a_mutated_run_leaves_no_bytecode_for_a_later_import(self):
+        """A same-length Python mutant must not outlive its restore as a .pyc.
+
+        The restored file gets the mutated file's mtime back, which is what a
+        restore inside the same second does: size and mtime then match the
+        mutant's, so only the absence of its .pyc keeps the next import honest.
+        """
+        module = self.root / "tiny.py"
+        module.write_text("VALUE = 1\n")
+        mutants = self.spec('nextest = ["-p", "x"]\n[[mutant]]\nname = "m"\nfile = "tiny.py"\n'
+                            'old = "VALUE = 1"\nnew = "VALUE = 2"\n')
+        probe = "import sys, tiny; sys.exit(100 if tiny.VALUE == 2 else 0)"
+        stamps = []
+
+        def run(args):
+            stamps.append(module.stat().st_mtime_ns)
+            return mutate.run_child([sys.executable, "-c", probe], cwd=self.root)
+
+        results = quiet(mutate.run_mutants, mutants, run)
+        os.utime(module, ns=(stamps[0], stamps[0]))
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
+        later = subprocess.run([sys.executable, "-c", "import tiny; print(tiny.VALUE)"],
+                               cwd=self.root, env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(results, {"m": "KILLED"})
+        self.assertEqual(later.stdout.strip(), "1")
 
 
 if __name__ == "__main__":

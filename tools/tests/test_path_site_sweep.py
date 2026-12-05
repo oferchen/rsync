@@ -14,7 +14,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.ci.path_site_sweep import dev_only_crates, sweep, test_only_files
+from tools.ci.path_site_sweep import (
+    dev_only_crates,
+    is_test_cfg,
+    sweep,
+    test_only_files,
+)
 
 
 class SweepFixture(unittest.TestCase):
@@ -207,6 +212,87 @@ class GatedItemExtentTests(SweepFixture):
             "    fn t() { File::create(p); }\n}\n",
         )
         self.assertEqual(set(), self.site_paths())
+
+
+class CfgPredicateTests(SweepFixture):
+    """A cfg attribute gates test code only when its predicate implies `test`.
+
+    Searching for the word misread `not(test)` and `any(windows, test)` as test
+    gates, although both also hold in a production build.
+    """
+
+    TEST_ONLY = (
+        "#[cfg(test)]",
+        "#[cfg(all(unix, test))]",
+        '#[cfg(all(test, target_os = "linux"))]',
+        "#[cfg(not(not(test)))]",
+        "#[cfg(not(any(unix, not(test))))]",
+        # dead_code_census blanks string literals before classifying.
+        "#[cfg(all(test, target_os =        ))]",
+    )
+    PRODUCTION = (
+        "#[cfg(not(test))]",
+        "#[cfg(all(unix, not(test)))]",
+        '#[cfg(not(any(test, feature = "x")))]',
+        "#[cfg(any(windows, test))]",
+        "#[cfg(not(all(unix, not(test))))]",
+        '#[cfg(feature = "test")]',
+        "#[cfg_attr(not(test), allow(dead_code))]",
+        "#[cfg_attr(test, allow(dead_code))]",
+        "#[cfg(any(feature =    , test))]",
+    )
+
+    def test_predicates_that_imply_test_are_test_gates(self) -> None:
+        for line in self.TEST_ONLY:
+            with self.subTest(line=line):
+                self.assertTrue(is_test_cfg(line))
+
+    def test_predicates_that_hold_in_production_are_not(self) -> None:
+        for line in self.PRODUCTION:
+            with self.subTest(line=line):
+                self.assertFalse(is_test_cfg(line))
+
+    def test_code_under_not_test_is_a_production_site(self) -> None:
+        self.write(
+            "demo/src/lib.rs",
+            "#[cfg(not(test))]\nfn f() {\n    File::create(p);\n}\n",
+        )
+        self.assertEqual(1, len(self.site_paths()))
+
+    def test_a_file_behind_an_any_windows_test_mod_is_swept(self) -> None:
+        self.write("demo/src/lib.rs", "#[cfg(any(windows, test))]\nmod helper;\n")
+        self.write("demo/src/helper.rs", "fn f() { File::create(p); }\n")
+        self.assertEqual(1, len(self.site_paths()))
+
+
+class ModuleResolutionTests(SweepFixture):
+    """`mod NAME;` resolves the way rustc resolves it, or gated files leak."""
+
+    def test_a_non_mod_rs_file_keeps_its_children_in_its_own_directory(self) -> None:
+        self.write("demo/src/lib.rs", "mod outer;\n")
+        self.write("demo/src/outer.rs", "#[cfg(test)]\nmod helper;\n")
+        self.write("demo/src/outer/helper.rs", "fn f() { File::create(p); }\n")
+        self.assertEqual(set(), self.site_paths())
+
+    def test_a_path_attribute_names_the_file(self) -> None:
+        self.write(
+            "demo/src/lib.rs",
+            '#[cfg(test)]\n#[path = "lib_tests.rs"]\nmod tests;\n',
+        )
+        self.write("demo/src/lib_tests.rs", "fn f() { File::create(p); }\n")
+        self.assertEqual(set(), self.site_paths())
+
+    def test_a_crate_build_script_is_not_swept(self) -> None:
+        self.write("demo/Cargo.toml", "")
+        self.write("demo/build.rs", "fn main() { File::create(p); }\n")
+        self.assertEqual(set(), self.site_paths())
+
+    def test_a_module_named_build_rs_is_swept(self) -> None:
+        """Only a `build.rs` beside `Cargo.toml` is a build script."""
+        self.write("demo/Cargo.toml", "")
+        self.write("demo/src/lib.rs", "mod build;\n")
+        self.write("demo/src/build.rs", "fn f() { File::create(p); }\n")
+        self.assertEqual(1, len(self.site_paths()))
 
 
 if __name__ == "__main__":
