@@ -21,17 +21,6 @@ fn digest_to_u64(digest: [u8; 8]) -> u64 {
     u64::from_le_bytes(digest)
 }
 
-/// Convert a digest to hex string for debugging.
-#[allow(dead_code)]
-fn to_hex(digest: &[u8; 8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(16);
-    for byte in digest {
-        write!(&mut out, "{byte:02x}").expect("write! to String cannot fail");
-    }
-    out
-}
-
 // Vectors below come from the official xxHash specification and the reference
 // C implementation: https://github.com/Cyan4973/xxHash, https://pypi.org/project/xxhash/.
 
@@ -667,8 +656,8 @@ mod seed_variations {
             0xFFFFFFFF00000000u64,
             0x00000000FFFFFFFFu64,
             0x123456789ABCDEFu64,
-            u32::MAX as u64,
-            u32::MAX as u64 + 1,
+            u64::from(u32::MAX),
+            u64::from(u32::MAX) + 1,
         ];
 
         for &seed in &seeds {
@@ -688,7 +677,7 @@ mod seed_variations {
             256,
             65535,
             0x12345678,
-            u32::MAX as u64,
+            u64::from(u32::MAX),
             u64::MAX,
         ];
 
@@ -758,7 +747,7 @@ mod streaming_incremental {
         let data = b"streaming test data for xxh64 algorithm verification";
 
         let mut hasher = Xxh64::new(0);
-        for &byte in data.iter() {
+        for &byte in data {
             hasher.update(&[byte]);
         }
         let streaming = hasher.finalize();
@@ -1298,12 +1287,12 @@ mod edge_cases {
     #[test]
     fn repeated_pattern_input() {
         let pattern = b"ABCD";
-        let repeated: Vec<u8> = pattern.iter().cycle().take(10000).cloned().collect();
+        let repeated: Vec<u8> = pattern.iter().cycle().take(10000).copied().collect();
 
         let digest = Xxh64::digest(0, &repeated);
         assert_eq!(digest.len(), 8);
 
-        let repeated2: Vec<u8> = pattern.iter().cycle().take(10001).cloned().collect();
+        let repeated2: Vec<u8> = pattern.iter().cycle().take(10001).copied().collect();
         let digest2 = Xxh64::digest(0, &repeated2);
         assert_ne!(digest, digest2);
     }

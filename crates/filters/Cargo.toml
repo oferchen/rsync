@@ -27,3 +27,6 @@ tracing = ["dep:tracing"]
 proptest = { workspace = true }
 tempfile = { workspace = true }
 test-support = { path = "../test-support" }
+
+[lints]
+workspace = true

@@ -15,7 +15,7 @@ mod xattr;
 
 use std::collections::HashSet;
 
-use crate::{FilterAction, FilterError, FilterRule};
+use crate::{FilterAction, FilterRule};
 
 pub(crate) use clear::apply_clear_rule;
 pub use matcher::{RuleMatcher, XattrMatcher};
@@ -33,12 +33,7 @@ impl CompiledRule {
     /// matchers (for `pattern/**` to cover directory contents). Unanchored
     /// patterns additionally get `**/pattern` variants for matching at any
     /// depth.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FilterError`] if the pattern cannot be compiled into a valid
-    /// glob matcher.
-    pub(crate) fn new(rule: FilterRule) -> Result<Self, FilterError> {
+    pub(crate) fn new(rule: FilterRule) -> Self {
         let FilterRule {
             action,
             pattern,
@@ -134,7 +129,7 @@ impl CompiledRule {
             && !pattern::contains_seq(&core_pattern, b"**")
             && bracket_contains_slash(&core_pattern)
         {
-            return Ok(Self {
+            return Self {
                 action,
                 pattern,
                 directory_only,
@@ -151,7 +146,7 @@ impl CompiledRule {
                 source,
                 abs_path,
                 abs_root: None,
-            });
+            };
         }
 
         // upstream: exclude.c:1051-1055 rule_matches() - an unanchored pattern
@@ -258,12 +253,12 @@ impl CompiledRule {
         // Anchored patterns (`/**/*`) whose stem starts with `**` after the
         // leading-`/` strip are NOT WILD2_PREFIX and must not get the prepend.
         let wild2_prefix = !anchored && core_pattern.starts_with(b"**");
-        let direct_matchers = compile_patterns(direct_patterns, wild2_prefix)?;
-        let descendant_matchers = compile_patterns(descendant_patterns, wild2_prefix)?;
+        let direct_matchers = compile_patterns(direct_patterns, wild2_prefix);
+        let descendant_matchers = compile_patterns(descendant_patterns, wild2_prefix);
         let deletion_descendant_matchers =
-            compile_patterns(deletion_descendant_patterns, wild2_prefix)?;
+            compile_patterns(deletion_descendant_patterns, wild2_prefix);
 
-        Ok(Self {
+        Self {
             action,
             pattern,
             directory_only,
@@ -280,7 +275,7 @@ impl CompiledRule {
             source,
             abs_path,
             abs_root: None,
-        })
+        }
     }
 }
 
@@ -350,7 +345,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert_eq!(compiled.action, FilterAction::Exclude);
         assert!(compiled.applies_to_sender);
         assert!(compiled.applies_to_receiver);
@@ -377,7 +372,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert_eq!(compiled.action, FilterAction::Include);
     }
 
@@ -401,7 +396,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.perishable);
     }
 
@@ -419,7 +414,7 @@ mod tests {
         use crate::FilterRule;
         use std::path::Path;
 
-        let compiled = CompiledRule::new(FilterRule::exclude("back\\slash.txt")).unwrap();
+        let compiled = CompiledRule::new(FilterRule::exclude("back\\slash.txt"));
         assert!(compiled.matches(Path::new("back\\slash.txt"), false, true));
         // The escape must not make it match the escaped-away spelling.
         assert!(!compiled.matches(Path::new("backslash.txt"), false, true));
@@ -434,7 +429,7 @@ mod tests {
     fn wild3_stem_keeps_backslash_as_an_escape() {
         use crate::FilterRule;
 
-        let compiled = CompiledRule::new(FilterRule::exclude("a\\b/***")).unwrap();
+        let compiled = CompiledRule::new(FilterRule::exclude("a\\b/***"));
         assert!(compiled.matches_bytes(b"ab", true, false, None));
         assert!(compiled.matches_bytes(b"ab/x", false, false, None));
         assert!(!compiled.matches_bytes(b"a\\b", true, false, None));
@@ -452,13 +447,13 @@ mod tests {
         use crate::FilterRule;
         use std::path::Path;
 
-        let compiled = CompiledRule::new(FilterRule::exclude("[/U]")).unwrap();
+        let compiled = CompiledRule::new(FilterRule::exclude("[/U]"));
         // The reported case and its deeper siblings must all survive.
         assert!(!compiled.matches(Path::new("U"), false, true));
         assert!(!compiled.matches(Path::new("x/U"), false, true));
         assert!(!compiled.matches(Path::new("a/b/U"), false, true));
         // A single trailing `*` is still non-`**`, so it stays dead too.
-        let star = CompiledRule::new(FilterRule::exclude("[/U]*")).unwrap();
+        let star = CompiledRule::new(FilterRule::exclude("[/U]*"));
         assert!(!star.matches(Path::new("U"), false, true));
         assert!(!star.matches(Path::new("UU"), false, true));
     }
@@ -472,11 +467,11 @@ mod tests {
         use crate::FilterRule;
         use std::path::Path;
 
-        let anchored = CompiledRule::new(FilterRule::exclude("/[/U]")).unwrap();
+        let anchored = CompiledRule::new(FilterRule::exclude("/[/U]"));
         assert!(anchored.matches(Path::new("U"), false, true));
         assert!(!anchored.matches(Path::new("x/U"), false, true));
 
-        let wild2 = CompiledRule::new(FilterRule::exclude("[/U]**")).unwrap();
+        let wild2 = CompiledRule::new(FilterRule::exclude("[/U]**"));
         assert!(wild2.matches(Path::new("U"), false, true));
         assert!(wild2.matches(Path::new("x/U"), false, true));
     }
@@ -507,7 +502,7 @@ mod tests {
         use crate::FilterRule;
         use std::path::Path;
 
-        let compiled = CompiledRule::new(FilterRule::exclude("a\\*b")).unwrap();
+        let compiled = CompiledRule::new(FilterRule::exclude("a\\*b"));
         assert!(compiled.matches(Path::new("a*b"), false, true));
         assert!(!compiled.matches(Path::new("axyzb"), false, true));
     }
@@ -537,7 +532,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.directory_only);
         assert!(
             compiled.descendant_matchers.is_empty(),
@@ -571,7 +566,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.directory_only);
         assert!(
             !compiled.descendant_matchers.is_empty(),
@@ -617,7 +612,7 @@ mod tests {
                 no_prefixes_include: false,
                 source: OwnedRuleSource::Argument,
             };
-            let compiled = CompiledRule::new(rule).unwrap();
+            let compiled = CompiledRule::new(rule);
             assert!(
                 compiled.descendant_matchers.is_empty(),
                 "directory-only wildcard pattern {pattern:?} must not have descendant matchers"
@@ -652,7 +647,7 @@ mod tests {
                 no_prefixes_include: false,
                 source: OwnedRuleSource::Argument,
             };
-            let compiled = CompiledRule::new(rule).unwrap();
+            let compiled = CompiledRule::new(rule);
             assert!(
                 compiled.descendant_matchers.is_empty(),
                 "anchored wildcard pattern {pattern:?} must not have descendant matchers"
@@ -684,7 +679,7 @@ mod tests {
                 no_prefixes_include: false,
                 source: OwnedRuleSource::Argument,
             };
-            let compiled = CompiledRule::new(rule).unwrap();
+            let compiled = CompiledRule::new(rule);
             assert!(
                 !compiled.descendant_matchers.is_empty(),
                 "anchored literal pattern {pattern:?} must have descendant matchers"
@@ -714,7 +709,7 @@ mod tests {
                 no_prefixes_include: false,
                 source: OwnedRuleSource::Argument,
             };
-            let compiled = CompiledRule::new(rule).unwrap();
+            let compiled = CompiledRule::new(rule);
             assert!(
                 !compiled.descendant_matchers.is_empty(),
                 "unanchored pattern {pattern:?} must have descendant matchers"
@@ -750,7 +745,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
 
         // Cross-segment match: `bar/down/to/foo/too` ends in `foo/too` and
         // the `**` chews the intervening path.
@@ -788,7 +783,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         use std::path::Path;
         assert!(compiled.matches(Path::new("bar"), false, true));
         assert!(compiled.matches(Path::new("a/b/bar"), false, true));
@@ -817,7 +812,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         use std::path::Path;
         assert!(compiled.matches(Path::new("bar/x"), false, true));
         assert!(compiled.matches(Path::new("bar/x/y"), false, true));
@@ -832,7 +827,7 @@ mod tests {
         let mut out: Vec<String> = compiled
             .direct_matchers
             .iter()
-            .map(|m| m.glob().to_string())
+            .map(pattern::CompiledPattern::glob)
             .collect();
         out.sort();
         out
@@ -843,7 +838,7 @@ mod tests {
         let mut out: Vec<String> = compiled
             .descendant_matchers
             .iter()
-            .map(|m| m.glob().to_string())
+            .map(pattern::CompiledPattern::glob)
             .collect();
         out.sort();
         out
@@ -856,7 +851,7 @@ mod tests {
         let mut out: Vec<String> = compiled
             .deletion_descendant_matchers
             .iter()
-            .map(|m| m.glob().to_string())
+            .map(pattern::CompiledPattern::glob)
             .collect();
         out.sort();
         out
@@ -881,7 +876,6 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         })
-        .unwrap()
     }
 
     /// UTS-DD-exclude.5 regression: an unanchored pattern that does NOT
@@ -1084,7 +1078,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled = CompiledRule::new(rule).unwrap();
+        let compiled = CompiledRule::new(rule);
         assert!(compiled.negate);
 
         let rule2 = FilterRule {
@@ -1105,7 +1099,7 @@ mod tests {
             no_prefixes_include: false,
             source: OwnedRuleSource::Argument,
         };
-        let compiled2 = CompiledRule::new(rule2).unwrap();
+        let compiled2 = CompiledRule::new(rule2);
         assert!(!compiled2.negate);
     }
 }

@@ -285,8 +285,7 @@ fn has_any_preservation_detects_each_flag() {
             .has_any_preservation()
     );
     assert!(
-        base.clone()
-            .with_chmod(Some(ChmodModifiers::parse("g+x").expect("parse")))
+        base.with_chmod(Some(ChmodModifiers::parse("g+x").expect("parse")))
             .has_any_preservation()
     );
 }
@@ -353,8 +352,7 @@ fn requires_apply_true_for_each_flag_independently() {
     assert!(base.clone().with_owner_override(Some(0)).requires_apply());
     assert!(base.clone().with_group_override(Some(0)).requires_apply());
     assert!(
-        base.clone()
-            .with_chmod(Some(ChmodModifiers::parse("u+x").unwrap()))
+        base.with_chmod(Some(ChmodModifiers::parse("u+x").unwrap()))
             .requires_apply()
     );
 }

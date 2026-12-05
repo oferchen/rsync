@@ -48,7 +48,7 @@ fn exclusion_rules_are_excludes() {
 fn exclusion_rules_perishable_flag_round_trips() {
     let perishable: Vec<FilterRule> = apple_double_exclusion_rules(true).collect();
     let plain: Vec<FilterRule> = apple_double_exclusion_rules(false).collect();
-    assert!(perishable.iter().all(|rule| rule.is_perishable()));
+    assert!(perishable.iter().all(filters::FilterRule::is_perishable));
     assert!(plain.iter().all(|rule| !rule.is_perishable()));
 }
 

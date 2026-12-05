@@ -156,7 +156,7 @@ impl StrongDigest for Xxh64 {
     const DIGEST_LEN: usize = 8;
 
     fn with_seed(seed: Self::Seed) -> Self {
-        Xxh64::new(seed)
+        Self::new(seed)
     }
 
     fn update(&mut self, data: &[u8]) {
@@ -295,7 +295,7 @@ impl StrongDigest for Xxh3 {
     const DIGEST_LEN: usize = 8;
 
     fn with_seed(seed: Self::Seed) -> Self {
-        Xxh3::new(seed)
+        Self::new(seed)
     }
 
     fn update(&mut self, data: &[u8]) {
@@ -438,7 +438,7 @@ impl StrongDigest for Xxh3_128 {
     const DIGEST_LEN: usize = 16;
 
     fn with_seed(seed: Self::Seed) -> Self {
-        Xxh3_128::new(seed)
+        Self::new(seed)
     }
 
     fn update(&mut self, data: &[u8]) {

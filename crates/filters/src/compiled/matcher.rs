@@ -26,7 +26,7 @@ impl RuleMatcher {
     /// the wildmatch port. The signature matches
     /// [`FilterSet::from_rules`](crate::FilterSet::from_rules).
     pub fn new(rule: FilterRule) -> Result<Self, FilterError> {
-        CompiledRule::new(rule).map(Self)
+        Ok(Self(CompiledRule::new(rule)))
     }
 
     /// Whether the rule fires for `path`, a name relative to the transfer
@@ -106,7 +106,7 @@ impl XattrMatcher {
     ///
     /// As [`RuleMatcher::new`].
     pub fn new(rule: FilterRule) -> Result<Option<Self>, FilterError> {
-        CompiledXattrRule::new(rule).map(|compiled| compiled.map(Self))
+        Ok(CompiledXattrRule::new(rule).map(Self))
     }
 
     /// The include or exclude decision the rule makes.

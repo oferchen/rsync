@@ -254,7 +254,7 @@ mod integration_tests {
             "an identical (empty) default ACL must not light `a`",
         );
 
-        let mut changed = dest_default.clone();
+        let mut changed = dest_default;
         changed.names.push(IdAccess::group(2000, 0x04));
         assert!(
             dest_acl_differs(&sub, None, Some(&changed), mode, true, None),

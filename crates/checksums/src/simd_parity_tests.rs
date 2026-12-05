@@ -128,7 +128,7 @@ mod md5_simd_parity {
                     .collect()
             })
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = simd_batch::digest_batch(&input_refs);
 
@@ -151,7 +151,7 @@ mod md5_simd_parity {
                     .collect()
             })
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = simd_batch::digest_batch(&input_refs);
 
@@ -174,7 +174,7 @@ mod md5_simd_parity {
                     .collect()
             })
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = simd_batch::digest_batch(&input_refs);
 
@@ -198,7 +198,7 @@ mod md5_simd_parity {
                         .collect()
                 })
                 .collect();
-            let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+            let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
             let batch_results = simd_batch::digest_batch(&input_refs);
 
@@ -257,7 +257,7 @@ mod md5_simd_parity {
             vec![0x11; 65_536],
             vec![0x22; 1_024],
         ];
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = simd_batch::digest_batch(&input_refs);
 
@@ -361,7 +361,7 @@ mod md5_simd_parity {
                 (0..size).map(|_| rng.random()).collect()
             })
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = simd_batch::digest_batch(&input_refs);
 
@@ -527,7 +527,7 @@ mod md4_simd_parity {
                     .collect()
             })
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = md4::digest_batch(&input_refs);
 
@@ -550,7 +550,7 @@ mod md4_simd_parity {
                     .collect()
             })
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = md4::digest_batch(&input_refs);
 
@@ -573,7 +573,7 @@ mod md4_simd_parity {
                     .collect()
             })
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = md4::digest_batch(&input_refs);
 
@@ -597,7 +597,7 @@ mod md4_simd_parity {
                         .collect()
                 })
                 .collect();
-            let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+            let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
             let batch_results = md4::digest_batch(&input_refs);
 
@@ -656,7 +656,7 @@ mod md4_simd_parity {
             vec![0x11; 65_536],
             vec![0x22; 1_024],
         ];
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = md4::digest_batch(&input_refs);
 
@@ -740,7 +740,7 @@ mod md4_simd_parity {
                 (0..size).map(|_| rng.random()).collect()
             })
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch_results = md4::digest_batch(&input_refs);
 
@@ -1039,9 +1039,9 @@ mod digest_batch_parity {
     #[test]
     fn simd_parity_md5_digest_batch_matches_sequential() {
         let inputs: Vec<Vec<u8>> = (0..50)
-            .map(|i| (0..(i * 37 + 1)).map(|j| ((i + j) % 256) as u8).collect())
+            .map(|i| (0..=(i * 37)).map(|j| ((i + j) % 256) as u8).collect())
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch = md5_digest_batch(&input_refs);
         let sequential: Vec<[u8; 16]> = inputs.iter().map(|v| Md5::digest(v)).collect();
@@ -1061,9 +1061,9 @@ mod digest_batch_parity {
     #[test]
     fn simd_parity_md4_digest_batch_matches_sequential() {
         let inputs: Vec<Vec<u8>> = (0..50)
-            .map(|i| (0..(i * 37 + 1)).map(|j| ((i + j) % 256) as u8).collect())
+            .map(|i| (0..=(i * 37)).map(|j| ((i + j) % 256) as u8).collect())
             .collect();
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch = md4_digest_batch(&input_refs);
         let sequential: Vec<[u8; 16]> = inputs.iter().map(|v| Md4::digest(v)).collect();
@@ -1092,7 +1092,7 @@ mod digest_batch_parity {
             (0..65).map(|i| i as u8).collect(),  // 1 byte over block
             (0..128).map(|i| i as u8).collect(), // 2 exact blocks
         ];
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch = md5_digest_batch(&input_refs);
 
@@ -1120,7 +1120,7 @@ mod digest_batch_parity {
             (0..65).map(|i| i as u8).collect(),
             (0..128).map(|i| i as u8).collect(),
         ];
-        let input_refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+        let input_refs: Vec<&[u8]> = inputs.iter().map(std::vec::Vec::as_slice).collect();
 
         let batch = md4_digest_batch(&input_refs);
 

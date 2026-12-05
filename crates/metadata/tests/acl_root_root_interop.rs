@@ -164,7 +164,7 @@ fn run_transfer(bin: &Path, args: &[&OsStr]) -> io::Result<()> {
 /// Scratch layout shared by both directional tests: one source tree, one
 /// destination tree, owned by the same `TempDir` so cleanup is automatic.
 struct Scratch {
-    _dir: TempDir,
+    dir: TempDir,
     src: PathBuf,
     dst: PathBuf,
 }
@@ -178,11 +178,7 @@ impl Scratch {
         let dst = dir.path().join("dst");
         fs::create_dir(&src)?;
         fs::create_dir(&dst)?;
-        Ok(Self {
-            _dir: dir,
-            src,
-            dst,
-        })
+        Ok(Self { dir, src, dst })
     }
 }
 
@@ -266,7 +262,10 @@ fn dump_acl(path: &Path, default: bool) -> io::Result<String> {
         None
     };
     let entries = getfacl(path, opts).map_err(io::Error::other)?;
-    let mut lines: Vec<String> = entries.iter().map(|e| e.to_string()).collect();
+    let mut lines: Vec<String> = entries
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     lines.sort();
     Ok(lines.join("\n"))
 }
@@ -460,7 +459,7 @@ fn root_to_root_upstream_then_oc_preserves_acls_byte_identically() {
 
     // Now bounce upstream's output through oc-rsync to a third dir so the
     // fix's receiver path is the one being audited.
-    let third = h.scratch._dir.path().join("dst_oc");
+    let third = h.scratch.dir.path().join("dst_oc");
     fs::create_dir(&third).expect("create dst_oc");
     push_with_acls(&h.oc_bin, &h.scratch.dst, &third)
         .expect("oc-rsync push from upstream-staged source should succeed");
@@ -501,8 +500,7 @@ fn id_is_resolvable(database: &str, id: u32) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Build a fixture containing a single regular file whose access ACL
@@ -649,7 +647,7 @@ fn non_root_sender_unmappable_uid_remap_matches_upstream() {
         oc_mismatches.join("\n\n"),
     );
 
-    let dst_up = h.scratch._dir.path().join("dst_up");
+    let dst_up = h.scratch.dir.path().join("dst_up");
     fs::create_dir(&dst_up).expect("create dst_up");
     push_with_acls(&h.upstream_bin, &h.scratch.src, &dst_up)
         .expect("upstream rsync push of unmappable-uid fixture should succeed");
@@ -800,7 +798,7 @@ fn acl_2c_upstream_sender_oc_receiver() {
     // the source for the oc-rsync receiver leg. Upstream-as-sender,
     // upstream-as-receiver is the control: the same wire format both
     // ends, no ACL-1 code path involved.
-    let dst_up = h.scratch._dir.path().join("dst_up");
+    let dst_up = h.scratch.dir.path().join("dst_up");
     fs::create_dir(&dst_up).expect("create dst_up");
     push_with_acls(&h.upstream_bin, &h.scratch.src, &dst_up)
         .expect("upstream rsync push of mixed-id fixture should succeed");
@@ -820,7 +818,7 @@ fn acl_2c_upstream_sender_oc_receiver() {
     // arriving at oc-rsync is produced by upstream's sender. The oc-rsync
     // process invoked here owns the destination side and runs the ACL-1
     // receiver path.
-    let dst_oc = h.scratch._dir.path().join("dst_oc");
+    let dst_oc = h.scratch.dir.path().join("dst_oc");
     fs::create_dir(&dst_oc).expect("create dst_oc");
     push_with_acls(&h.oc_bin, &dst_up, &dst_oc)
         .expect("oc-rsync receive of upstream-staged mixed-id fixture should succeed");
@@ -871,7 +869,7 @@ fn non_root_sender_unmappable_gid_remap_matches_upstream() {
         oc_mismatches.join("\n\n"),
     );
 
-    let dst_up = h.scratch._dir.path().join("dst_up");
+    let dst_up = h.scratch.dir.path().join("dst_up");
     fs::create_dir(&dst_up).expect("create dst_up");
     push_with_acls(&h.upstream_bin, &h.scratch.src, &dst_up)
         .expect("upstream rsync push of unmappable-gid fixture should succeed");

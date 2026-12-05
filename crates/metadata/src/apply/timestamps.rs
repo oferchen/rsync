@@ -105,7 +105,8 @@ pub(super) fn set_timestamp_like(
     // sets ATTRS_SKIP_ATIME). Otherwise the destination's access time is left
     // unchanged. upstream: rsync.c:745 - when atime IS applied its nanosecond
     // field is forced to zero.
-    let apply_atime = options.is_some_and(|o| o.atimes()) && !metadata.file_type().is_dir();
+    let apply_atime = options.is_some_and(super::super::options::MetadataOptions::atimes)
+        && !metadata.file_type().is_dir();
     let accessed = apply_atime
         .then(|| FileTime::from_unix_time(fast_io::accessed_filetime(metadata).unix_seconds(), 0));
 
@@ -185,7 +186,8 @@ pub(super) fn set_timestamp_with_fd(
 
     // upstream: rsync.c:725-726 - atime is written only under `--atimes`/`-U`
     // and never for directories; rsync.c:745 - the applied atime nsec is 0.
-    let apply_atime = options.is_some_and(|o| o.atimes()) && !metadata.file_type().is_dir();
+    let apply_atime = options.is_some_and(super::super::options::MetadataOptions::atimes)
+        && !metadata.file_type().is_dir();
     let accessed = apply_atime
         .then(|| FileTime::from_unix_time(fast_io::accessed_filetime(metadata).unix_seconds(), 0));
 
@@ -233,14 +235,12 @@ pub(super) fn apply_atime_only_from_metadata(
     }
 
     // Preserve the destination's current mtime - only update atime.
-    let dest_mtime = match existing {
-        Some(meta) => meta.modified_filetime(),
-        None => {
-            let meta = fs::metadata(destination).map_err(|error| {
-                MetadataError::new("read current timestamps", destination, error)
-            })?;
-            fast_io::modified_filetime(&meta)
-        }
+    let dest_mtime = if let Some(meta) = existing {
+        meta.modified_filetime()
+    } else {
+        let meta = fs::metadata(destination)
+            .map_err(|error| MetadataError::new("read current timestamps", destination, error))?;
+        fast_io::modified_filetime(&meta)
     };
 
     set_times_via(
@@ -279,14 +279,12 @@ pub(super) fn apply_atime_only_from_metadata_with_fd(
     }
 
     // Preserve the destination's current mtime - only update atime.
-    let dest_mtime = match existing {
-        Some(meta) => meta.modified_filetime(),
-        None => {
-            let meta = fs::metadata(destination).map_err(|error| {
-                MetadataError::new("read current timestamps", destination, error)
-            })?;
-            fast_io::modified_filetime(&meta)
-        }
+    let dest_mtime = if let Some(meta) = existing {
+        meta.modified_filetime()
+    } else {
+        let meta = fs::metadata(destination)
+            .map_err(|error| MetadataError::new("read current timestamps", destination, error))?;
+        fast_io::modified_filetime(&meta)
     };
 
     fast_io::set_fd_times(fd, Some(source_atime), Some(dest_mtime))
@@ -477,14 +475,13 @@ pub(super) fn apply_atime_only_from_entry(
     }
 
     if let Some(atime) = entry_atime_to_set(entry, cached_meta, accurate) {
-        let mtime = match cached_meta {
-            Some(meta) => meta.modified_filetime(),
-            None => {
-                let meta = fs::metadata(destination).map_err(|error| {
-                    MetadataError::new("read current timestamps", destination, error)
-                })?;
-                fast_io::modified_filetime(&meta)
-            }
+        let mtime = if let Some(meta) = cached_meta {
+            meta.modified_filetime()
+        } else {
+            let meta = fs::metadata(destination).map_err(|error| {
+                MetadataError::new("read current timestamps", destination, error)
+            })?;
+            fast_io::modified_filetime(&meta)
         };
         set_entry_times(
             destination,
@@ -636,7 +633,7 @@ pub fn set_crtime(path: &Path, secs: i64) -> Result<(), MetadataError> {
 /// No-op stub for platforms where creation time cannot be set (Linux birthtime
 /// is generally not settable; other non-macOS, non-Windows targets lack an API).
 #[cfg(not(any(target_os = "macos", windows)))]
-fn set_crtime(_path: &Path, _secs: i64) -> Result<(), MetadataError> {
+pub fn set_crtime(_path: &Path, _secs: i64) -> Result<(), MetadataError> {
     Ok(())
 }
 

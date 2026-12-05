@@ -101,7 +101,7 @@ fn receiver_chmod_refuses_symlinked_parent_component() {
     let raw = err
         .source()
         .and_then(|e| e.downcast_ref::<std::io::Error>())
-        .and_then(|e| e.raw_os_error());
+        .and_then(std::io::Error::raw_os_error);
     // Platform-dependent: Linux + openat2 surfaces ELOOP or EXDEV;
     // O_NOFOLLOW | O_DIRECTORY on a symlinked leaf surfaces ELOOP on
     // Linux without openat2 and ENOTDIR on macOS. All three confirm the
@@ -109,9 +109,7 @@ fn receiver_chmod_refuses_symlinked_parent_component() {
     assert!(
         matches!(
             raw,
-            Some(fast_io::errno::ELOOP)
-                | Some(fast_io::errno::EXDEV)
-                | Some(fast_io::errno::ENOTDIR)
+            Some(fast_io::errno::ELOOP | fast_io::errno::EXDEV | fast_io::errno::ENOTDIR)
         ),
         "expected ELOOP/EXDEV/ENOTDIR from secure_chmod_at, got {raw:?}"
     );

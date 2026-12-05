@@ -120,8 +120,7 @@ mod mock_protocol {
             self.entries
                 .iter()
                 .find(|e| e.remote_id == remote_id)
-                .map(|e| e.local_id)
-                .unwrap_or(remote_id)
+                .map_or(remote_id, |e| e.local_id)
         }
     }
 
@@ -148,7 +147,7 @@ mod mock_protocol {
             let mut buf = [0u8; 1];
             reader.read_exact(&mut buf)?;
             let byte = buf[0];
-            result |= ((byte & 0x7F) as u32) << shift;
+            result |= u32::from(byte & 0x7F) << shift;
             if byte & 0x80 == 0 {
                 break;
             }

@@ -27,9 +27,8 @@ use crate::id_lookup::{
 /// entries from the file mode when the ACL was received stripped, and the
 /// mask fill in `recv_rsync_acl()` (`acls.c:1000-1006`).
 pub(super) fn reconstruct_acl(acl: &RsyncAcl, mode: Option<u32>) -> RsyncAcl {
-    let mode = match mode {
-        Some(m) => m,
-        None => return acl.clone(),
+    let Some(mode) = mode else {
+        return acl.clone();
     };
 
     // upstream: acls.c:1162 change_sacl_perms() returns
@@ -183,11 +182,7 @@ pub(super) fn resolve_ida_id(ida: &IdAccess, id_map: Option<&AclIdMapper>) -> u3
         } else {
             mapper.map_gid(wire)
         };
-        let name_str = ida
-            .name
-            .as_deref()
-            .map(String::from_utf8_lossy)
-            .unwrap_or_default();
+        let name_str = ida.name.as_deref().map_or_default(String::from_utf8_lossy);
         if is_user {
             trace_acl_uid_remap(wire, &name_str, mapped);
         } else {
@@ -222,8 +217,7 @@ pub(super) fn resolve_ida_id(ida: &IdAccess, id_map: Option<&AclIdMapper>) -> u3
     };
     let name_str = resolved_name
         .as_deref()
-        .map(String::from_utf8_lossy)
-        .unwrap_or_default();
+        .map_or_default(String::from_utf8_lossy);
     if is_user {
         trace_acl_uid_remap(wire, &name_str, wire);
     } else {

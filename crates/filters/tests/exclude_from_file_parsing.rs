@@ -813,10 +813,12 @@ mod large_file_handling {
         let dir = create_tempdir();
         let path = dir.path().join("excludes.txt");
 
+        use std::fmt::Write as _;
+
         // Generate 1000 patterns
         let mut content = String::new();
         for i in 0..1000 {
-            content.push_str(&format!("- pattern_{i}.txt\n"));
+            writeln!(content, "- pattern_{i}.txt").expect("write to String");
         }
         fs::write(&path, &content).expect("write");
 
@@ -846,10 +848,12 @@ mod large_file_handling {
         let dir = create_tempdir();
         let path = dir.path().join("excludes.txt");
 
+        use std::fmt::Write as _;
+
         let mut content = String::new();
         for i in 0..100 {
-            content.push_str(&format!("# Comment {i}\n"));
-            content.push_str(&format!("- pattern_{i}.txt\n"));
+            writeln!(content, "# Comment {i}").expect("write to String");
+            writeln!(content, "- pattern_{i}.txt").expect("write to String");
             content.push('\n'); // blank line
         }
         fs::write(&path, &content).expect("write");

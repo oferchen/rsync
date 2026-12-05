@@ -206,7 +206,7 @@ fn streaming_byte_by_byte_matches_oneshot_all_algorithms() {
     {
         let oneshot = Md5::digest(data);
         let mut streaming = Md5::new();
-        for &byte in data.iter() {
+        for &byte in data {
             streaming.update(&[byte]);
         }
         assert_eq!(oneshot, streaming.finalize(), "MD5 byte-by-byte mismatch");
@@ -216,7 +216,7 @@ fn streaming_byte_by_byte_matches_oneshot_all_algorithms() {
     {
         let oneshot = Sha256::digest(data);
         let mut streaming = Sha256::new();
-        for &byte in data.iter() {
+        for &byte in data {
             streaming.update(&[byte]);
         }
         assert_eq!(
@@ -231,7 +231,7 @@ fn streaming_byte_by_byte_matches_oneshot_all_algorithms() {
         let seed = 0u64;
         let oneshot = Xxh3::digest(seed, data);
         let mut streaming = Xxh3::new(seed);
-        for &byte in data.iter() {
+        for &byte in data {
             streaming.update(&[byte]);
         }
         let streaming_result = streaming.finalize();

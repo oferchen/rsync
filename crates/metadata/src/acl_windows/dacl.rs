@@ -130,9 +130,8 @@ pub fn get_rsync_acl(path: &Path, mode: u32, is_default: bool) -> RsyncAcl {
         return RsyncAcl::new();
     }
 
-    let mut acl = match read_path_acl(path) {
-        Ok(Some(acl)) => acl,
-        Ok(None) | Err(_) => return RsyncAcl::from_mode(mode),
+    let Ok(Some(mut acl)) = read_path_acl(path) else {
+        return RsyncAcl::from_mode(mode);
     };
     if acl.user_obj == NO_ENTRY {
         acl.user_obj = ((mode >> 6) & 7) as u8;

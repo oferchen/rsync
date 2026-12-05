@@ -71,7 +71,7 @@ fn seed_source(root: &Path) -> fs::Metadata {
 fn errno_of(err: &(dyn Error + 'static)) -> Option<i32> {
     err.source()
         .and_then(|e| e.downcast_ref::<std::io::Error>())
-        .and_then(|e| e.raw_os_error())
+        .and_then(std::io::Error::raw_os_error)
 }
 
 /// Assert an apply error is a refused-parent-open, not any other failure.
@@ -84,9 +84,7 @@ fn assert_refused(err: &metadata::MetadataError, helper: &str) {
     assert!(
         matches!(
             raw,
-            Some(fast_io::errno::ELOOP)
-                | Some(fast_io::errno::EXDEV)
-                | Some(fast_io::errno::ENOTDIR)
+            Some(fast_io::errno::ELOOP | fast_io::errno::EXDEV | fast_io::errno::ENOTDIR)
         ),
         "expected ELOOP/EXDEV/ENOTDIR from {helper}, got {raw:?}"
     );

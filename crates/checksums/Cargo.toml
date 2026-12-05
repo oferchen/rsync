@@ -112,3 +112,6 @@ harness = false
 [[bench]]
 name = "checksum_mode_benchmark"
 harness = false
+
+[lints]
+workspace = true

@@ -106,29 +106,25 @@ pub fn become_copy_as_user(spec: &OsStr, who: &'static str) -> Result<(), CopyAs
     };
 
     let uid = user_to_uid(user)?.ok_or_else(|| CopyAsError::InvalidUser(lossy(user)))?;
-    let (gid, login) = match group {
-        Some(group) => {
-            let gid =
-                group_to_gid(group)?.ok_or_else(|| CopyAsError::InvalidGroup(lossy(group)))?;
-            (gid, None)
-        }
-        None => {
-            // upstream: main.c:279-284 - the user's login gid; errno is whatever
-            // getpwuid() left, 0 for a uid with no entry.
-            let entry = platform::user_db::passwd_entry(uid)
-                .map_err(|err| syscall(who, "getpwuid", &err))?
-                .ok_or(CopyAsError::Syscall {
-                    who,
-                    call: "getpwuid",
-                    errno: 0,
-                })?;
-            // upstream: main.c:298 - initgroups() is given the spec's user
-            // text, not the passwd name, so a numeric spec matches no group
-            // member list and keeps only the login gid.
-            let login =
-                std::ffi::CString::new(user).map_err(|_| CopyAsError::InvalidUser(lossy(user)))?;
-            (entry.gid, Some(login))
-        }
+    let (gid, login) = if let Some(group) = group {
+        let gid = group_to_gid(group)?.ok_or_else(|| CopyAsError::InvalidGroup(lossy(group)))?;
+        (gid, None)
+    } else {
+        // upstream: main.c:279-284 - the user's login gid; errno is whatever
+        // getpwuid() left, 0 for a uid with no entry.
+        let entry = platform::user_db::passwd_entry(uid)
+            .map_err(|err| syscall(who, "getpwuid", &err))?
+            .ok_or(CopyAsError::Syscall {
+                who,
+                call: "getpwuid",
+                errno: 0,
+            })?;
+        // upstream: main.c:298 - initgroups() is given the spec's user
+        // text, not the passwd name, so a numeric spec matches no group
+        // member list and keeps only the login gid.
+        let login =
+            std::ffi::CString::new(user).map_err(|_| CopyAsError::InvalidUser(lossy(user)))?;
+        (entry.gid, Some(login))
     };
 
     platform::user_switch::become_user(uid, gid, login.as_deref())

@@ -614,7 +614,7 @@ fn try_parse_long_form(
             }
             // Any other trailing byte means this is not the keyword (e.g.
             // `excludes`); fall through to the next candidate.
-            Some(_) => continue,
+            Some(_) => {}
         }
     }
 

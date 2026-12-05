@@ -67,7 +67,7 @@ fn reference_rolling_digests(data: &[u8], window: usize) -> Vec<RollingDigest> {
     let mut s1: u32 = 0;
     let mut s2: u32 = 0;
     for &byte in &data[..window] {
-        let sb = ((byte as i8) as i32) as u32;
+        let sb = i32::from(byte as i8) as u32;
         s1 = s1.wrapping_add(sb);
         s2 = s2.wrapping_add(s1);
     }
@@ -79,8 +79,8 @@ fn reference_rolling_digests(data: &[u8], window: usize) -> Vec<RollingDigest> {
 
     let n = window as u32;
     for start in 1..=data.len() - window {
-        let outgoing = ((data[start - 1] as i8) as i32) as u32;
-        let incoming = ((data[start + window - 1] as i8) as i32) as u32;
+        let outgoing = i32::from(data[start - 1] as i8) as u32;
+        let incoming = i32::from(data[start + window - 1] as i8) as u32;
 
         s1 = s1.wrapping_sub(outgoing).wrapping_add(incoming) & 0xffff;
         s2 = s2.wrapping_sub(n.wrapping_mul(outgoing)).wrapping_add(s1) & 0xffff;

@@ -284,14 +284,13 @@ pub fn read_xattrs_for_wire(
         // The namespace test already ran in the listing screen above
         // (xattrs.c:262-270): `system.*` is gone for every role unless a
         // filter governs, so no second gate applies here.
-        let wire_name = match local_to_wire(local, true) {
-            Some(n) => n,
-            None => continue, // Filtered out (namespace not exposable)
+        // Filtered out when the namespace is not exposable.
+        let Some(wire_name) = local_to_wire(local, true) else {
+            continue;
         };
 
-        let value = match read_attribute(path, name, opts.follow_symlinks)? {
-            Some(v) => v,
-            None => continue,
+        let Some(value) = read_attribute(path, name, opts.follow_symlinks)? else {
+            continue;
         };
 
         entries.push(XattrEntry::new(wire_name, value));
