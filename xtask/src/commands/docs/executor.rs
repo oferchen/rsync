@@ -8,7 +8,23 @@ use std::ffi::OsString;
 use std::path::Path;
 
 /// Executes the `docs` command.
+///
+/// With `static_only`, only the document checks run: they need no compiled
+/// crate, so CI can run them on documentation-only changes.
 pub fn execute(workspace: &Path, options: DocsOptions) -> TaskResult<()> {
+    if !options.static_only {
+        build_and_test(workspace, options.open)?;
+    }
+
+    if options.validate || options.static_only {
+        println!("Validating documentation");
+        validation::validate_documents(workspace)?;
+    }
+
+    Ok(())
+}
+
+fn build_and_test(workspace: &Path, open: bool) -> TaskResult<()> {
     println!("Building API documentation");
     let mut doc_args = vec![
         OsString::from("doc"),
@@ -16,7 +32,7 @@ pub fn execute(workspace: &Path, options: DocsOptions) -> TaskResult<()> {
         OsString::from("--no-deps"),
         OsString::from("--locked"),
     ];
-    if options.open {
+    if open {
         doc_args.push(OsString::from("--open"));
     }
 
@@ -49,11 +65,6 @@ pub fn execute(workspace: &Path, options: DocsOptions) -> TaskResult<()> {
             "cargo test --doc",
             "ensure the Rust toolchain is installed",
         )?;
-    }
-
-    if options.validate {
-        println!("Validating documentation branding");
-        validation::validate_documents(workspace)?;
     }
 
     Ok(())
@@ -115,8 +126,41 @@ fn is_library_kind(kind: &TargetKind) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_library_kind;
+    use super::{execute, is_library_kind};
+    use crate::commands::docs::DocsOptions;
+    use crate::error::TaskError;
+    use crate::test_support;
     use cargo_metadata::TargetKind;
+    use std::fs;
+
+    /// The static mode must reach the document checks without running any
+    /// cargo build: in this workspace `cargo doc` would fail first with a
+    /// tool error, so only a skipped build yields the validation failure.
+    #[test]
+    fn static_only_runs_the_document_checks_without_building() {
+        let workspace = tempfile::tempdir().expect("tempdir");
+        fs::create_dir(workspace.path().join("docs")).expect("docs dir");
+        fs::write(
+            workspace.path().join("Cargo.toml"),
+            test_support::manifest_snippet(),
+        )
+        .expect("manifest");
+        fs::write(workspace.path().join("README.md"), "placeholder").expect("readme");
+        fs::write(
+            workspace.path().join("docs/feature_matrix.md"),
+            "placeholder",
+        )
+        .expect("feature matrix");
+
+        let options = DocsOptions {
+            static_only: true,
+            ..DocsOptions::default()
+        };
+        match execute(workspace.path(), options) {
+            Err(TaskError::Validation(message)) => assert!(message.contains("README.md")),
+            other => panic!("expected a document validation failure, got {other:?}"),
+        }
+    }
 
     #[test]
     fn detects_library_kinds() {

@@ -261,6 +261,11 @@ pub struct DocsArgs {
     /// Validate branding references in Markdown documents.
     #[arg(long)]
     pub validate: bool,
+
+    /// Run only the static document checks of `--validate`, skipping
+    /// `cargo doc` and the doctests.
+    #[arg(long, conflicts_with = "open")]
+    pub static_only: bool,
 }
 
 /// Arguments for the `doc-package` command.
@@ -565,6 +570,7 @@ impl CommandExt for DocsArgs {
         Box::new(DocsTask {
             open: self.open,
             validate: self.validate,
+            static_only: self.static_only,
         })
     }
 }
