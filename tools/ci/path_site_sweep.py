@@ -239,24 +239,30 @@ def production_lines(path: str):
     """Yield (lineno, code) for code outside any test-gated block or comment.
 
     Brace depth is tracked from the attribute onward so an entire test module
-    is skipped, not just the attribute line.
+    is skipped, not just the attribute line. A gated item with no body - `mod
+    helper;`, `use x;`, `const X: T = v;` - ends at its `;` instead: waiting
+    for a closing brace would also skip the production code after it, up to
+    whatever brace closes next.
     """
     in_test = False
+    opened = False
     depth = 0
     with open(path, errors="replace") as handle:
         for lineno, line in enumerate(handle, 1):
-            if is_test_cfg(line):
-                in_test = True
-                depth = 0
-                continue
-            if in_test:
-                depth += line.count("{") - line.count("}")
-                if depth <= 0 and "}" in line:
-                    in_test = False
+            match = None if in_test else _CFG_ATTR.search(line)
+            if match and is_test_cfg(line):
+                in_test, opened, depth = True, False, 0
+                line = line[match.end():]
+            elif not in_test:
+                code = code_before_comment(line)
+                if code.strip():
+                    yield lineno, code
                 continue
             code = code_before_comment(line)
-            if code.strip():
-                yield lineno, code
+            depth += code.count("{") - code.count("}")
+            opened = opened or "{" in code
+            if (opened and depth <= 0) or (not opened and code.rstrip().endswith(";")):
+                in_test = False
 
 
 def sweep(root: str):

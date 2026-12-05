@@ -9,6 +9,7 @@ use super::common::{CargoDocTask, ValidateBrandingTask};
 pub struct DocsTask {
     pub open: bool,
     pub validate: bool,
+    pub static_only: bool,
 }
 
 impl Task for DocsTask {
@@ -21,6 +22,10 @@ impl Task for DocsTask {
     }
 
     fn subtasks(&self) -> Vec<Box<dyn Task>> {
+        if self.static_only {
+            return vec![Box::new(ValidateBrandingTask)];
+        }
+
         let mut tasks: Vec<Box<dyn Task>> = vec![Box::new(CargoDocTask)];
 
         if self.validate {

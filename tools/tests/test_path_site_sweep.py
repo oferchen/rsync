@@ -169,5 +169,45 @@ class DevOnlyCrateTests(SweepFixture):
         self.assertEqual({str(self.crates / "app/src/lib.rs")}, self.site_paths())
 
 
+class GatedItemExtentTests(SweepFixture):
+    """A cfg(test) attribute gates one item; production code after it counts.
+
+    The classifier once waited for a closing brace after every gate, so a
+    braceless item such as `mod helper;` hid all production code up to the
+    next `}` - in the real tree that hid two variable reads in the daemon.
+    """
+
+    def test_code_after_a_gated_mod_declaration_is_counted(self) -> None:
+        self.write(
+            "demo/src/lib.rs",
+            "#[cfg(test)]\nmod helper;\n\nfn f() { File::create(p); }\n",
+        )
+        self.assertEqual(1, len(self.site_paths()))
+
+    def test_code_after_a_one_line_gated_item_is_counted(self) -> None:
+        self.write(
+            "demo/src/lib.rs",
+            "#[cfg(test)] use helper::x;\nfn f() { File::create(p); }\n",
+        )
+        self.assertEqual(1, len(self.site_paths()))
+
+    def test_a_gated_module_body_is_still_skipped(self) -> None:
+        """The control: the semicolon rule must not end a block early."""
+        self.write(
+            "demo/src/lib.rs",
+            "#[cfg(test)]\nmod tests {\n    use super::*;\n"
+            "    fn t() { File::create(p); }\n}\n",
+        )
+        self.assertEqual(set(), self.site_paths())
+
+    def test_a_nested_gate_does_not_end_the_outer_module(self) -> None:
+        self.write(
+            "demo/src/lib.rs",
+            "#[cfg(test)]\nmod tests {\n    #[cfg(test)]\n    fn a() {}\n"
+            "    fn t() { File::create(p); }\n}\n",
+        )
+        self.assertEqual(set(), self.site_paths())
+
+
 if __name__ == "__main__":
     unittest.main()

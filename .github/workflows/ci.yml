@@ -200,6 +200,11 @@ jobs:
       run: cargo doc --workspace --all-features --no-deps --locked
     - name: Build rustdoc (workspace, default features, no deps)
       run: cargo doc --workspace --no-deps --locked
+    - name: Documentation validation (xtask docs --validate)
+      # Reuses the default-features rustdoc build above, then runs the
+      # workspace doctests and checks README.md and docs/feature_matrix.md
+      # against the branding metadata in Cargo.toml.
+      run: cargo run --locked -p xtask -- docs --validate
     - name: Build rustdoc (each crate alone, default features, no deps)
       run: |
         set -euo pipefail
@@ -246,7 +251,7 @@ jobs:
   tools-tests:
     name: tools unit tests
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -262,6 +267,12 @@ jobs:
       run: python3 tools/ci/unsafe_owner_sites.py gate
     - name: Debug-profile debuginfo gate
       run: python3 tools/ci/ci_debuginfo.py gate
+    - name: Environment reference gate
+      run: python3 tools/ci/env_reference.py gate
+    - name: Static documentation checks (xtask docs --static-only)
+      # The rustdoc job's `docs --validate` is skipped on documentation-only
+      # changes; these checks build nothing, so they run here on every change.
+      run: cargo run --locked -p xtask -- docs --static-only
   surface-diff:
     name: surface diff (upstream 3.5.2)
     needs: changes
