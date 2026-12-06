@@ -112,10 +112,13 @@ fn probe_chroot_capability() -> io::Result<()> {
 /// `setgroups`/`setuid` after chroot. Each failure returns `@ERROR: setgid
 /// failed`, `@ERROR: setgroups failed`, or `@ERROR: setuid failed` and the
 /// connection is dropped.
-fn drop_privileges(uid: Option<u32>, gids: &[u32], log_sink: &SharedLogSink) -> io::Result<()> {
+fn drop_privileges(
+    uid: Option<u32>,
+    gids: &[u32],
+    log_sink: &SharedLogSink,
+) -> Result<(), platform::privilege::PrivilegeDropError> {
     if let Err(err) = platform::privilege::drop_privileges(uid, gids) {
-        let text = format!("drop_privileges(uid={uid:?}, gids={gids:?}) failed: {err}");
-        let message = rsync_error!(1, text).with_role(Role::Daemon);
+        let message = rsync_info!(drop_failure_line(&err)).with_role(Role::Daemon);
         log_message(log_sink, &message);
         return Err(err);
     }
@@ -133,6 +136,30 @@ fn drop_privileges(uid: Option<u32>, gids: &[u32], log_sink: &SharedLogSink) -> 
     }
 
     Ok(())
+}
+
+/// The log line for a failed privilege-drop call.
+///
+/// upstream: clientserver.c:1103, :1110, :1132 `rsyserr(FLOG, errno, ...)`
+fn drop_failure_line(error: &platform::privilege::PrivilegeDropError) -> String {
+    logging::rsyserr_io(
+        "rsync",
+        "Receiver",
+        format_args!("{} failed", error.call),
+        &error.source,
+    )
+}
+
+/// The reply for a failed privilege-drop call.
+///
+/// upstream: clientserver.c:1104, :1111, :1133
+fn drop_failure_reply(call: platform::privilege::DropCall) -> AtError {
+    use platform::privilege::DropCall;
+    match call {
+        DropCall::Setgid(_) => AtError::SetgidFailed,
+        DropCall::Setgroups => AtError::SetgroupsFailed,
+        DropCall::Setuid(_) => AtError::SetuidFailed,
+    }
 }
 
 /// Splits a module path at the first `/./` marker into the outer chroot
@@ -1020,6 +1047,57 @@ mod privilege_tests {
         };
         let error = chroot_or_fallback(&module, &test_log_sink()).expect_err("missing outer");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// WHY: rsync 3.5.2 tells the client which call of the privilege drop
+    /// failed (clientserver.c:1104 setgid, :1111 setgroups, :1133 setuid). An
+    /// operator debugging a refused module reads that word, so a setgroups or
+    /// setuid failure must not be reported as `setgid failed`.
+    #[test]
+    fn a_failed_drop_call_gets_its_own_upstream_reply() {
+        use platform::privilege::DropCall;
+        for (call, line) in [
+            (DropCall::Setgid(12345), "@ERROR: setgid failed"),
+            (DropCall::Setgroups, "@ERROR: setgroups failed"),
+            (DropCall::Setuid(12345), "@ERROR: setuid failed"),
+        ] {
+            assert_eq!(drop_failure_reply(call).line(), line);
+        }
+    }
+
+    /// WHY: the daemon log is where an operator finds which id and which errno
+    /// a refused module failed on. The first two lines are the ones an rsync
+    /// 3.5.2 daemon wrote for a gid and a group list it could not set
+    /// (clientserver.c:1103, :1110); the third has the same form (:1132).
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_drop_call_is_logged_as_upstream_logs_it() {
+        use platform::privilege::{DropCall, PrivilegeDropError};
+        // EINVAL and EPERM have these numbers on every Unix the daemon runs on.
+        let (einval, eperm) = (22, 1);
+        for (call, errno, line) in [
+            (
+                DropCall::Setgid(12345),
+                einval,
+                "rsync: [Receiver] setgid 12345 failed: Invalid argument (22)",
+            ),
+            (
+                DropCall::Setgroups,
+                eperm,
+                "rsync: [Receiver] setgroups failed: Operation not permitted (1)",
+            ),
+            (
+                DropCall::Setuid(12345),
+                eperm,
+                "rsync: [Receiver] setuid 12345 failed: Operation not permitted (1)",
+            ),
+        ] {
+            let source = io::Error::from_raw_os_error(errno);
+            assert_eq!(
+                drop_failure_line(&PrivilegeDropError { call, source }),
+                line
+            );
+        }
     }
 
     /// WHY: upstream clientserver.c:702-707 / 833-838 - a uid/gid NAME that

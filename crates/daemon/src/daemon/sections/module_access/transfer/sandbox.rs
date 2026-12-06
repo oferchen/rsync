@@ -303,16 +303,7 @@ fn apply_privilege_restrictions_with_upstream_errors(
         && (target.uid.is_some() || !target.gids.is_empty())
         && let Err(err) = drop_privileges(target.uid, &target.gids, log_sink)
     {
-        // Distinguish upstream error messages based on the error text.
-        // upstream: clientserver.c:1104/1107/1129
-        let text = err.to_string();
-        let error = if text.contains("setgroups") {
-            AtError::SetgroupsFailed
-        } else if text.contains("setuid") {
-            AtError::SetuidFailed
-        } else {
-            AtError::SetgidFailed
-        };
+        let error = drop_failure_reply(err.call);
         send_error(
             ctx.reader.get_mut(),
             ctx.limiter,
