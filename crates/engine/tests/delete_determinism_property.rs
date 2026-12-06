@@ -179,8 +179,8 @@ enum DeleteMode {
 impl DeleteMode {
     fn flag(self) -> &'static str {
         match self {
-            DeleteMode::During => "--delete-during",
-            DeleteMode::After => "--delete-after",
+            Self::During => "--delete-during",
+            Self::After => "--delete-after",
         }
     }
 }
@@ -379,8 +379,7 @@ fn group_by_directory(events: &[UnlinkEvent]) -> BTreeMap<PathBuf, Vec<UnlinkEve
         let parent = ev
             .path
             .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(PathBuf::new);
+            .map_or_else(PathBuf::new, Path::to_path_buf);
         grouped.entry(parent).or_default().push(ev.clone());
     }
     grouped

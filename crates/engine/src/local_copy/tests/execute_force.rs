@@ -300,10 +300,7 @@ fn force_dry_run_make_room_for_empty_directory_is_silent() {
     let destination = temp.path().join("dest");
     fs::create_dir_all(&destination).expect("create dest dir");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()
@@ -541,10 +538,7 @@ fn force_replacement_counts_deletion() {
     fs::create_dir_all(destination.join("old-contents")).expect("create dest dir");
     fs::write(destination.join("old-contents/file.txt"), b"old").expect("write old");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()

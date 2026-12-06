@@ -2,7 +2,7 @@
 /// from the destination's, promising the value block after the iflags.
 const ITEM_REPORT_XATTR: u16 = 1 << 8;
 
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Access the batch writer for recording transfer operations.
     ///
     /// Returns a reference to the batch writer if batch mode is enabled,

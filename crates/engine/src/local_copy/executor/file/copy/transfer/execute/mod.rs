@@ -688,7 +688,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         context,
         destination,
         record_path,
-        &delta_signature,
+        delta_signature.as_ref(),
         append_offset,
         partial_enabled,
         strategy,

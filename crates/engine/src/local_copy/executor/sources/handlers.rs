@@ -119,10 +119,10 @@ pub(super) fn handle_directory_contents_copy(
         return Ok(true);
     }
 
-    let mut target_root = destination_path.to_path_buf();
-    if let Some(root) = relative_root {
-        target_root = destination_path.join(root);
-    }
+    let target_root = relative_root.map_or_else(
+        || destination_path.to_path_buf(),
+        |root| destination_path.join(root),
+    );
 
     // Trailing-slash copy: contents become the transfer root directly,
     // so no extra prefix in the relative path.

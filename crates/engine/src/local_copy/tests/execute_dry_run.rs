@@ -44,10 +44,7 @@ fn dry_run_exit_code_is_zero_on_success() {
     let destination = temp.path().join("dest.txt");
     fs::write(&source, b"ok").expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // execute_with_options returns Ok(..) on success -- the absence of Err
@@ -68,7 +65,7 @@ fn dry_run_preserves_source_unmodified() {
 
     let operands = vec![
         source.clone().into_os_string(),
-        destination.clone().into_os_string(),
+        destination.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -1083,7 +1080,7 @@ fn dry_run_with_no_implied_dirs_and_missing_parent_succeeds() {
 
     // --relative with ./ anchor preserves sub/deep/ in the destination.
     // With --no-implied-dirs the intermediate sub/deep/ is NOT auto-created.
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push("/./");
     source_operand.push("sub/deep/file.txt");
 

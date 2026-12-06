@@ -101,7 +101,7 @@ impl LocalCopyOptionsBuilder {
     /// Use [`one_file_system_level`](Self::one_file_system_level) for finer control.
     #[must_use]
     pub fn one_file_system(mut self, enabled: bool) -> Self {
-        self.one_file_system = if enabled { 1 } else { 0 };
+        self.one_file_system = u8::from(enabled);
         self
     }
 

@@ -51,12 +51,13 @@ impl OperandKind {
     /// are remote; only [`Local`](Self::Local) stays on this host.
     #[must_use]
     pub fn is_remote(self) -> bool {
-        matches!(self, OperandKind::Remote | OperandKind::Daemon)
+        matches!(self, Self::Remote | Self::Daemon)
     }
 }
 
-/// Returns `true` when `bytes` begin with a Windows-native path prefix that must
-/// be treated as a local path: a drive letter (`C:`), a UNC share (`\\server`
+/// Returns `true` when `bytes` begin with a Windows-native path prefix.
+///
+/// Such a prefix marks a local path: a drive letter (`C:`), a UNC share (`\\server`
 /// or `//server`), or an extended-length / device prefix (`\\?\`, `\\.\`).
 ///
 /// Pure and platform-neutral: it inspects only the leading ASCII bytes, which

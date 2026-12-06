@@ -168,10 +168,7 @@ fn execute_inplace_does_not_leave_temp_files() {
     fs::write(&source, b"data").expect("write source");
     fs::write(&destination, b"old").expect("write destination");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     plan.execute_with_options(
@@ -183,7 +180,7 @@ fn execute_inplace_does_not_leave_temp_files() {
     // Verify no temp files (patterns: .rsync-tmp-*, .~tmp~, .*.XXXXXX)
     let entries: Vec<_> = fs::read_dir(&dest_dir)
         .expect("list dest dir")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
 
     assert_eq!(entries.len(), 1, "only destination file should exist");
@@ -482,10 +479,7 @@ fn execute_inplace_identical_files_skips_copy() {
     set_file_mtime(&source, timestamp).expect("set source mtime");
     set_file_mtime(&destination, timestamp).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -700,10 +694,7 @@ fn execute_inplace_combined_with_ignore_times() {
     set_file_mtime(&source, timestamp).expect("set source mtime");
     set_file_mtime(&destination, timestamp).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan

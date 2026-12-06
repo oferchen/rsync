@@ -62,13 +62,16 @@ fn direct_write_does_not_create_temp_files() {
     // Verify no temp files remain - the in-flight temp is `.<name>.XXXXXX`.
     let entries: Vec<_> = fs::read_dir(&dest_dir)
         .expect("read dest dir")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert_eq!(
         entries.len(),
         1,
         "only the destination file should exist, found: {:?}",
-        entries.iter().map(|e| e.file_name()).collect::<Vec<_>>()
+        entries
+            .iter()
+            .map(std::fs::DirEntry::file_name)
+            .collect::<Vec<_>>()
     );
     assert_eq!(entries[0].file_name(), "file.txt");
 }
@@ -168,7 +171,7 @@ fn direct_write_handles_multiple_files_in_directory() {
     // beside the destination; none should survive a successful transfer.
     let entries: Vec<_> = fs::read_dir(&dest_dir)
         .expect("read dest dir")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
         .collect();
     assert!(
@@ -352,7 +355,7 @@ fn temp_dir_option_does_not_use_direct_write() {
 
     let staging_files: Vec<_> = fs::read_dir(&staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(
         staging_files.is_empty(),

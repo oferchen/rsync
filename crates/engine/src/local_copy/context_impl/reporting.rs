@@ -1,4 +1,4 @@
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Records one `--list-only` row for a source entry.
     ///
     /// upstream: generator.c:1675-1680 recv_generator() - under `list_only` the

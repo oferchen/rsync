@@ -193,7 +193,7 @@ mod tests {
 
         assert!(config.follows_symlinks());
         assert!(config.is_one_file_system());
-        assert_eq!(config.get_max_depth().map(|n| n.get()), Some(5));
+        assert_eq!(config.get_max_depth().map(std::num::NonZero::get), Some(5));
         assert!(!config.sorts_entries());
         assert!(!config.includes_root());
     }
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn config_is_clone() {
         let config = WalkConfig::new().follow_symlinks(true);
-        let cloned = config.clone();
+        let cloned = config;
         assert!(cloned.follows_symlinks());
     }
 

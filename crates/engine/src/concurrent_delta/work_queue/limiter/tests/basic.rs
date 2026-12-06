@@ -10,7 +10,7 @@ fn isqrt_matches_floor_sqrt() {
         assert!(got.saturating_mul(got) <= n, "isqrt({n}) = {got} too high");
         let next = got + 1;
         assert!(
-            next.checked_mul(next).map(|sq| sq > n).unwrap_or(true),
+            next.checked_mul(next).is_none_or(|sq| sq > n),
             "isqrt({n}) = {got} too low"
         );
     }

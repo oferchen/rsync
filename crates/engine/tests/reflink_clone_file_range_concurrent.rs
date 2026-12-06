@@ -125,10 +125,11 @@ fn clone_file_range_concurrent_clones_are_independent_and_intact() {
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("clone thread must not panic"))
-            .collect()
+        let mut joined = Vec::with_capacity(FILE_COUNT);
+        for handle in handles {
+            joined.push(handle.join().expect("clone thread must not panic"));
+        }
+        joined
     });
 
     for result in &results {

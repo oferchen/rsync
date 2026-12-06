@@ -510,8 +510,7 @@ impl<A: BufferAllocator> BufferPool<A> {
                 let max = self
                     .memory_cap
                     .as_ref()
-                    .map(|cap| cap.limit() / 4)
-                    .unwrap_or(super::throughput::MAX_BUFFER_SIZE);
+                    .map_or(super::throughput::MAX_BUFFER_SIZE, |cap| cap.limit() / 4);
                 tracker.recommended_buffer_size(max)
             }
             None => self.buffer_size,
@@ -543,9 +542,7 @@ impl Default for BufferPool<DefaultAllocator> {
     /// detection fails. This matches the typical rayon thread pool size,
     /// ensuring one pooled buffer per worker thread. No memory cap is set.
     fn default() -> Self {
-        let max_buffers = std::thread::available_parallelism()
-            .map(std::num::NonZero::get)
-            .unwrap_or(4);
+        let max_buffers = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
         Self::new(max_buffers)
     }
 }

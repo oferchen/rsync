@@ -700,7 +700,7 @@ fn keep_dirlinks_delta_transfer_through_symlink_succeeds() {
     fs::write(&source_file, &initial_content).expect("write source file");
 
     // Step 1: initial sync with -K to establish the baseline through the symlink
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
     let operands = vec![source_operand.clone(), dest_root.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -803,9 +803,9 @@ fn keep_dirlinks_refuses_a_destination_symlink_pointing_outside_the_tree() {
     let source_file = source_root.join("subdir/file.bin");
     fs::write(&source_file, b"payload-from-source").expect("write source file");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let result = plan.execute_with_options(
@@ -851,9 +851,9 @@ fn a_refused_keep_dirlinks_commit_does_not_destroy_the_existing_target() {
     fs::write(&victim, b"pre-existing payload").expect("write victim");
     symlink(&outside, dest_root.join("subdir")).expect("create escaping symlink");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let result = plan.execute_with_options(

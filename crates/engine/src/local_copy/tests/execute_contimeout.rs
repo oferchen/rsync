@@ -41,14 +41,14 @@ fn contimeout_zero_seconds() {
 
 #[test]
 fn contimeout_large_value() {
-    let duration = Duration::from_secs(86400); // 24 hours
+    let duration = Duration::from_hours(24); // 24 hours
     let opts = LocalCopyOptions::new().with_contimeout(Some(duration));
     assert_eq!(opts.contimeout(), Some(duration));
 }
 
 #[test]
 fn contimeout_very_large_value() {
-    let duration = Duration::from_secs(604800); // 7 days
+    let duration = Duration::from_hours(168); // 7 days
     let opts = LocalCopyOptions::new().with_contimeout(Some(duration));
     assert_eq!(opts.contimeout(), Some(duration));
 }
@@ -121,7 +121,7 @@ fn builder_contimeout_zero() {
 
 #[test]
 fn builder_contimeout_large_value() {
-    let duration = Duration::from_secs(86400);
+    let duration = Duration::from_hours(24);
     let opts = LocalCopyOptions::builder()
         .contimeout(Some(duration))
         .build()

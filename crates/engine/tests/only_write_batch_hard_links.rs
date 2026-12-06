@@ -129,9 +129,9 @@ fn only_write_batch_replay_rebuilds_hard_link_clusters() {
         .hard_links(true)
         .batch_writer(Some(Arc::clone(&writer)));
 
-    let mut src_os = source.clone().into_os_string();
+    let mut src_os = source.into_os_string();
     src_os.push("/");
-    let operands = vec![src_os, dest_write.clone().into_os_string()];
+    let operands = vec![src_os, dest_write.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     plan.execute_with_options(LocalCopyExecution::DryRun, options)
@@ -158,7 +158,7 @@ fn only_write_batch_replay_rebuilds_hard_link_clusters() {
 
     // The flist itself must name the cluster: one member flagged first and the
     // other two carrying its index.
-    let mut reader = BatchReader::new(read_cfg.clone()).expect("open batch reader");
+    let mut reader = BatchReader::new(read_cfg).expect("open batch reader");
     reader.read_header().expect("read batch header");
     let entries = reader.read_protocol_flist().expect("decode flist");
     let cluster: Vec<&protocol::flist::FileEntry> = entries

@@ -493,7 +493,7 @@ mod tests {
             1500,
             2596,
         );
-        let cloned = work.clone();
+        let cloned = work;
         assert_eq!(cloned.ndx(), FileNdx::new(7));
         assert_eq!(cloned.dest_path(), std::path::Path::new("/dest/clone.txt"));
         assert!(cloned.is_delta());
@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn result_clone() {
         let result = DeltaResult::success(5u32, 500, 200, 300);
-        let cloned = result.clone();
+        let cloned = result;
         assert_eq!(cloned.ndx(), FileNdx::new(5));
         assert_eq!(cloned.bytes_written(), 500);
         assert!(cloned.is_success());
@@ -599,7 +599,7 @@ mod tests {
             120,
         )
         .with_sequence(99);
-        let cloned = work.clone();
+        let cloned = work;
         assert_eq!(cloned.sequence(), 99);
     }
 
@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn result_sequence_preserved_on_clone() {
         let result = DeltaResult::success(0, 0, 0, 0).with_sequence(55);
-        let cloned = result.clone();
+        let cloned = result;
         assert_eq!(cloned.sequence(), 55);
     }
 

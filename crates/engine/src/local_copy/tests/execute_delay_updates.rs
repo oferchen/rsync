@@ -183,7 +183,7 @@ fn delay_updates_works_with_temp_dir() {
 
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(staging_files.is_empty(), "staging dir should be empty");
 }
@@ -232,7 +232,7 @@ fn delay_updates_with_temp_dir_multiple_files() {
 
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(staging_files.is_empty());
 }
@@ -1488,7 +1488,7 @@ fn delay_updates_with_ignore_times_always_transfers() {
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
 
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1546,7 +1546,7 @@ fn delay_updates_handles_many_files() {
     // No staging files remain
     let leftovers: Vec<_> = fs::read_dir(&dest_root)
         .expect("read dest")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
             name.starts_with(".~tmp~") || name.starts_with(".rsync-partial-")
@@ -2273,7 +2273,7 @@ fn delay_updates_restores_root_directory_mtime_after_rename() {
     let past = FileTime::from_unix_time(1_600_000_000, 0);
     set_file_mtime(&source_root, past).expect("set source dir mtime");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
     let operands = vec![source_operand, dest_root.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -2320,9 +2320,9 @@ fn delay_updates_restores_nested_directory_mtime_after_rename() {
     set_file_mtime(&source_root, past).expect("set source root mtime");
     set_file_mtime(&source_sub, past).expect("set source sub mtime");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     LocalCopyPlan::from_operands(&operands)
         .expect("plan")
         .execute_with_options(

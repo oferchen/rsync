@@ -866,10 +866,7 @@ fn execute_hardlink_summary_counts_accurate() {
     fs::write(&standalone, b"alone").expect("write standalone");
 
     let dest_root = temp.path().join("dest");
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().hard_links(true);

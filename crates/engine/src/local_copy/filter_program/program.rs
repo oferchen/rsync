@@ -238,7 +238,7 @@ impl FilterProgram {
         for instruction in &self.instructions {
             match instruction {
                 FilterInstruction::Segment(segment) => {
-                    segment.apply(path, is_dir, &mut outcome, context, abs_root)
+                    segment.apply(path, is_dir, &mut outcome, context, abs_root);
                 }
                 FilterInstruction::DirMerge { index } => {
                     if let Some(layers) = dir_merge_layers.get(*index) {

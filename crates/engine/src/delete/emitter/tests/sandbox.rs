@@ -140,7 +140,7 @@ fn sandbox_off_falls_back_to_path_based_methods() {
         vec![entry("victim", DeleteEntryKind::File)],
     ));
     let mut cursor = DirTraversalCursor::new(dir.clone());
-    cursor.observe_segment(dir.clone(), &[]);
+    cursor.observe_segment(dir, &[]);
 
     let mut emitter = DeleteEmitter::new(RealDeleteFs::default(), plans, cursor);
     assert!(emitter.sandbox().is_none());

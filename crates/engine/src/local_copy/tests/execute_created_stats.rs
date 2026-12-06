@@ -30,10 +30,7 @@ fn created_counts_include_new_nontransferring_entries() {
         .archive()
         .build()
         .expect("valid options");
-    let operands = vec![
-        source.clone().into_os_string(),
-        dest.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let summary = plan
         .execute_with_options(LocalCopyExecution::Apply, options)
@@ -69,10 +66,7 @@ fn updated_entries_are_not_counted_as_created() {
     let dest = temp.path().join("dst");
     build_new_source_tree(&source);
 
-    let operands = vec![
-        source.clone().into_os_string(),
-        dest.clone().into_os_string(),
-    ];
+    let operands = vec![source.clone().into_os_string(), dest.into_os_string()];
 
     // First run materialises everything.
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -130,10 +124,7 @@ fn dry_run_counts_created_entries_like_a_real_run() {
     let dest = temp.path().join("dst");
     build_new_source_tree(&source);
 
-    let operands = vec![
-        source.clone().into_os_string(),
-        dest.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let summary = plan
         .execute_with_options(

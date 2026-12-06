@@ -567,8 +567,11 @@ fn a_device_placeholder_operand_updates_an_existing_device() {
             .stdout
             .lines()
             .filter(|line| line.ends_with(" block3") || line.contains(" block3.5 "))
-            .map(|line| format!("{line}\n"))
-            .collect();
+            .fold(String::new(), |mut kept, line| {
+                kept.push_str(line);
+                kept.push('\n');
+                kept
+            });
         outcomes.push(linked);
         let _ = fs::remove_dir_all(root.join("chk"));
         let link_dest = format!("--link-dest={}", root.join("dst").display());
@@ -856,8 +859,7 @@ fn special_dump(dst: &Path) -> Vec<String> {
             let record = xattr::get(&path, FAKE_SUPER_XATTR)
                 .ok()
                 .flatten()
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default();
+                .map_or_default(|bytes| String::from_utf8_lossy(&bytes).into_owned());
             let name = path
                 .file_name()
                 .expect("name")

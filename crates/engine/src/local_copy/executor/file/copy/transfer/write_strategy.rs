@@ -245,7 +245,7 @@ pub(in crate::local_copy) fn open_destination_writer(
     context: &CopyContext,
     destination: &Path,
     record_path: &Path,
-    delta_signature: &Option<crate::delta::DeltaSignatureIndex>,
+    delta_signature: Option<&crate::delta::DeltaSignatureIndex>,
     append_offset: u64,
     partial_enabled: bool,
     strategy: WriteStrategy,

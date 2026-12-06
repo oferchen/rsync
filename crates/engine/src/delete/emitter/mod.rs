@@ -452,7 +452,6 @@ impl<F: DeleteFs> DeleteEmitter<F> {
             Ok(()) => {
                 Self::increment_stat(&mut self.stats, kind);
                 self.record_cohort_dispatch(path, kind, cohort);
-                Ok(())
             }
             Err(err) => {
                 if is_not_empty(&err) {
@@ -489,9 +488,9 @@ impl<F: DeleteFs> DeleteEmitter<F> {
                         error: err,
                     });
                 }
-                Ok(())
             }
         }
+        Ok(())
     }
 
     /// Appends one [`CohortDeleteRecord`] to the cohort log when a
@@ -506,9 +505,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
         let Some(index) = self.cohort_index.as_ref() else {
             return;
         };
-        let surviving_source_refs = cohort
-            .map(|c| index.surviving_refs_in_cohort(c))
-            .unwrap_or(0);
+        let surviving_source_refs = cohort.map_or(0, |c| index.surviving_refs_in_cohort(c));
         self.cohort_log.push(CohortDeleteRecord {
             path: path.to_path_buf(),
             kind,
@@ -657,7 +654,7 @@ fn is_not_empty(err: &io::Error) -> bool {
     }
     // ENOTEMPTY is 39 on Linux, 66 on BSD/macOS. Keep the check raw so
     // it works on any platform without a libc dep.
-    matches!(err.raw_os_error(), Some(39) | Some(66))
+    matches!(err.raw_os_error(), Some(39 | 66))
 }
 
 /// Strips any leading path separators from `plan_directory` so it can be
@@ -675,7 +672,7 @@ pub(crate) fn plan_directory_to_relative(plan_directory: &Path) -> &Path {
     loop {
         let mut peek = components.clone();
         match peek.next() {
-            Some(Component::Prefix(_)) | Some(Component::RootDir) | Some(Component::CurDir) => {
+            Some(Component::Prefix(_) | Component::RootDir | Component::CurDir) => {
                 components.next();
             }
             _ => break,

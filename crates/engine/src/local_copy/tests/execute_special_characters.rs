@@ -1317,10 +1317,7 @@ fn copy_files_with_various_high_ascii() {
         .expect("write source");
     }
 
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1750,10 +1747,7 @@ fn copy_file_with_tilde() {
         fs::write(source_root.join(filename), b"tilde").expect("write source");
     }
 
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1920,10 +1914,7 @@ fn copy_file_with_multiple_leading_dots() {
         fs::write(source_root.join(filename), b"multi dots").expect("write source");
     }
 
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1946,10 +1937,7 @@ fn copy_file_with_leading_dash() {
         fs::write(source_root.join(filename), b"leading dash").expect("write source");
     }
 
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1973,10 +1961,7 @@ fn copy_file_named_only_dots() {
         fs::write(source_root.join(filename), b"dots only").expect("write source");
     }
 
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan

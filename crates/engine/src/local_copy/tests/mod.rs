@@ -81,28 +81,28 @@ struct LibAclStrategy;
 impl AclStrategy for LibAclStrategy {
     fn get_text(&self, path: &Path) -> Option<String> {
         use exacl::{AclEntryKind, Perm};
+        use std::fmt::Write as _;
 
         let entries = exacl::getfacl(path, None).ok()?;
-        let text: String = entries
-            .iter()
-            .map(|entry| {
-                let tag = match entry.kind {
-                    AclEntryKind::User => "user",
-                    AclEntryKind::Group => "group",
-                    AclEntryKind::Mask => "mask",
-                    AclEntryKind::Other => "other",
-                    _ => "unknown",
-                };
-                let bit = |perm, ch| if entry.perms.contains(perm) { ch } else { '-' };
-                format!(
-                    "{tag}:{}:{}{}{}\n",
-                    entry.name,
-                    bit(Perm::READ, 'r'),
-                    bit(Perm::WRITE, 'w'),
-                    bit(Perm::EXECUTE, 'x'),
-                )
-            })
-            .collect();
+        let text = entries.iter().fold(String::new(), |mut text, entry| {
+            let tag = match entry.kind {
+                AclEntryKind::User => "user",
+                AclEntryKind::Group => "group",
+                AclEntryKind::Mask => "mask",
+                AclEntryKind::Other => "other",
+                AclEntryKind::Unknown => "unknown",
+            };
+            let bit = |perm, ch| if entry.perms.contains(perm) { ch } else { '-' };
+            let _ = writeln!(
+                text,
+                "{tag}:{}:{}{}{}",
+                entry.name,
+                bit(Perm::READ, 'r'),
+                bit(Perm::WRITE, 'w'),
+                bit(Perm::EXECUTE, 'x'),
+            );
+            text
+        });
         if text.is_empty() { None } else { Some(text) }
     }
 
@@ -171,7 +171,7 @@ fn acl_to_text(path: &Path) -> Option<String> {
 
 #[cfg(all(unix, feature = "acl"))]
 fn set_acl_from_text(path: &Path, text: &str) {
-    active_acl_strategy().set_from_text(path, text)
+    active_acl_strategy().set_from_text(path, text);
 }
 
 mod test_helpers {

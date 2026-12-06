@@ -84,7 +84,7 @@ pub fn clone_or_copy_with(
     src: &Path,
     dst: &Path,
 ) -> io::Result<CloneResult> {
-    let size_hint = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    let size_hint = std::fs::metadata(src).map_or(0, |m| m.len());
     let result = platform_copy.copy_file(src, dst, size_hint)?;
     if result.is_zero_copy() {
         Ok(CloneResult::Cloned)

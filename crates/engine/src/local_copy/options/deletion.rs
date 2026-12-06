@@ -62,12 +62,8 @@ impl LocalCopyOptions {
     #[must_use]
     #[doc(alias = "--delete-during")]
     pub const fn delete_during(mut self) -> Self {
-        if self.delete {
-            self.delete_timing = DeleteTiming::During;
-        } else {
-            self.delete = true;
-            self.delete_timing = DeleteTiming::During;
-        }
+        self.delete = true;
+        self.delete_timing = DeleteTiming::During;
         self
     }
 

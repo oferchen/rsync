@@ -127,20 +127,18 @@ pub enum RopeConfigError {
 impl std::fmt::Display for RopeConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RopeConfigError::MinTooLow => f.write_str("rope min ceiling must be at least 1"),
-            RopeConfigError::MinAboveMax { min, max } => {
+            Self::MinTooLow => f.write_str("rope min ceiling must be at least 1"),
+            Self::MinAboveMax { min, max } => {
                 write!(f, "rope min ceiling {min} exceeds max {max}")
             }
-            RopeConfigError::MaxTooHigh { max } => {
+            Self::MaxTooHigh { max } => {
                 write!(
                     f,
                     "rope max ceiling {max} exceeds the semaphore limit {MAX_CAPACITY}"
                 )
             }
-            RopeConfigError::BadSafetyFactor => {
-                f.write_str("rope safety factor must be finite and positive")
-            }
-            RopeConfigError::ZeroMemBudget => f.write_str("rope memory budget must be non-zero"),
+            Self::BadSafetyFactor => f.write_str("rope safety factor must be finite and positive"),
+            Self::ZeroMemBudget => f.write_str("rope memory budget must be non-zero"),
         }
     }
 }

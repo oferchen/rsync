@@ -217,12 +217,7 @@ fn peel_or_probe(
     // `--max-delete` or `-x` is in force, as the delete passes do.
     if context.options().max_deletion_limit().is_some() || context.one_file_system_enabled() {
         let display = relative.map_or_else(
-            || {
-                destination
-                    .file_name()
-                    .map(PathBuf::from)
-                    .unwrap_or_default()
-            },
+            || destination.file_name().map_or_default(PathBuf::from),
             Path::to_path_buf,
         );
         return clear_make_room_contents_capped(context, destination, &display);
@@ -555,7 +550,7 @@ mod device_predicate_tests {
             return;
         };
         assert!(device_destination_blocks_regular_file(
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             false
         ));
     }
@@ -569,7 +564,7 @@ mod device_predicate_tests {
             return;
         };
         assert!(!device_destination_blocks_regular_file(
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             true
         ));
     }
@@ -590,7 +585,7 @@ mod device_predicate_tests {
             false
         ));
         assert!(!device_destination_blocks_regular_file(
-            &fast_io::EntryMetadata::from(meta.clone()),
+            &fast_io::EntryMetadata::from(meta),
             true
         ));
     }

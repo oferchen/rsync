@@ -23,8 +23,8 @@ fn convergence_constant_workload_stabilizes() {
         .max_size(2 * 1024 * 1024)
         .build();
 
-    let mid = (16 * 1024 + 2 * 1024 * 1024) / 2;
-    let k = setpoint as f64 / mid as f64;
+    let mid = i32::midpoint(16 * 1024, 2 * 1024 * 1024);
+    let k = setpoint as f64 / f64::from(mid);
     let cap = setpoint as f64 * 4.0;
 
     let mut now = Instant::now();
@@ -69,8 +69,8 @@ fn convergence_buffer_grows_when_throughput_improves_with_larger_buffers() {
         .build();
 
     let initial = ctrl.buffer_size();
-    let mid = (16 * 1024 + 4 * 1024 * 1024) / 2;
-    let k = setpoint as f64 / mid as f64;
+    let mid = i32::midpoint(16 * 1024, 4 * 1024 * 1024);
+    let k = setpoint as f64 / f64::from(mid);
     let cap = setpoint as f64 * 4.0;
 
     let mut now = Instant::now();
@@ -114,7 +114,7 @@ fn convergence_buffer_shrinks_when_oversized() {
         .max_size(2 * 1024 * 1024)
         .build();
 
-    let k = setpoint as f64 / optimal_buf as f64;
+    let k = setpoint as f64 / f64::from(optimal_buf);
     let cap = setpoint as f64;
 
     let mut now = Instant::now();
@@ -147,7 +147,7 @@ fn convergence_responds_to_sudden_throughput_drop() {
     // With k=0.5 and default K_p=0.6, loop gain = 0.3 - well damped.
     let min = 16 * 1024;
     let max = 4 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k_fast = 0.5;
     let setpoint = (k_fast * mid as f64) as u64;
     let cap_fast = setpoint as f64 * 4.0;
@@ -194,7 +194,7 @@ fn convergence_responds_to_sudden_throughput_increase() {
     // margin; derivative damping K_d/dt * k = 0.2 prevents ringing.
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k_slow = 0.5;
     let setpoint = (k_slow * mid as f64) as u64;
     let cap_slow = setpoint as f64 * 4.0;
@@ -324,7 +324,7 @@ fn convergence_step_change_settles_within_20_samples() {
     // k1=0.5, k2=1.0. Gains scaled so K_p*k2 = 0.3 for stability.
     let min = 16 * 1024;
     let max = 4 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k1 = 0.5;
     let setpoint = (k1 * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -377,8 +377,8 @@ fn convergence_pure_integral_eliminates_offset() {
         .max_size(1024 * 1024)
         .build();
 
-    let mid = (4 * 1024 + 1024 * 1024) / 2;
-    let k = setpoint as f64 / mid as f64;
+    let mid = i32::midpoint(4 * 1024, 1024 * 1024);
+    let k = setpoint as f64 / f64::from(mid);
     let cap = setpoint as f64 * 4.0;
 
     let mut now = Instant::now();
@@ -402,7 +402,7 @@ fn convergence_wan_preset_with_high_jitter() {
     // controller should still converge despite noisy measurements.
     let min = 4 * 1024;
     let max = 512 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.5;
     let setpoint = (k * mid as f64) as u64;
     let ctrl = ControllerConfig::new(setpoint)

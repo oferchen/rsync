@@ -328,7 +328,7 @@ mod tests {
         let segment = vec![flist_file("a")];
         let baseline = compute_extras(dir.path(), &segment).unwrap();
         let cohort_path = compute_extras_with_cohorts(dir.path(), &segment, None).unwrap();
-        let mut baseline_sorted = baseline.clone();
+        let mut baseline_sorted = baseline;
         let mut cohort_sorted = cohort_path.clone();
         baseline_sorted.sort_by(|a, b| a.name.cmp(&b.name));
         cohort_sorted.sort_by(|a, b| a.name.cmp(&b.name));

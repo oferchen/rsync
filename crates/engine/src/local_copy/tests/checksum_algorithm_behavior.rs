@@ -28,10 +28,7 @@ fn checksum_md4_skips_identical_files() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -101,10 +98,7 @@ fn checksum_md5_skips_identical_files() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -178,10 +172,7 @@ fn checksum_md5_seeded_skips_identical_files() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Use seeded MD5 (proper ordering as per protocol 30+)
@@ -216,10 +207,7 @@ fn checksum_sha1_skips_identical_files() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -284,10 +272,7 @@ fn checksum_xxh64_skips_identical_files() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -360,7 +345,7 @@ fn checksum_xxh64_different_seeds_are_independent() {
         set_file_mtime(path, older_time).expect("set dest time");
     }
 
-    let operands1 = vec![source1.into_os_string(), dest1.clone().into_os_string()];
+    let operands1 = vec![source1.into_os_string(), dest1.into_os_string()];
     let plan1 = LocalCopyPlan::from_operands(&operands1).expect("plan1");
     let summary1 = plan1
         .execute_with_options(
@@ -371,7 +356,7 @@ fn checksum_xxh64_different_seeds_are_independent() {
         )
         .expect("copy1 succeeds");
 
-    let operands2 = vec![source2.into_os_string(), dest2.clone().into_os_string()];
+    let operands2 = vec![source2.into_os_string(), dest2.into_os_string()];
     let plan2 = LocalCopyPlan::from_operands(&operands2).expect("plan2");
     let summary2 = plan2
         .execute_with_options(
@@ -403,10 +388,7 @@ fn checksum_xxh3_skips_identical_files() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -471,10 +453,7 @@ fn checksum_xxh3_128_skips_identical_files() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -687,10 +666,7 @@ fn checksum_large_file_identical_content() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -756,10 +732,7 @@ fn checksum_empty_files_are_identical() {
     set_file_mtime(&source, newer_time).expect("set source time");
     set_file_mtime(&destination, older_time).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -801,10 +774,7 @@ fn checksum_all_algorithms_agree_on_empty_files() {
         set_file_mtime(&source, newer_time).expect("set source time");
         set_file_mtime(&destination, older_time).expect("set dest time");
 
-        let operands = vec![
-            source.into_os_string(),
-            destination.clone().into_os_string(),
-        ];
+        let operands = vec![source.into_os_string(), destination.into_os_string()];
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
         let summary = plan
@@ -850,7 +820,7 @@ fn checksum_recursive_directory_mixed_files() {
     // File 3: new file (should copy)
     fs::write(source_root.join("new.txt"), b"brand new").expect("write");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
     let operands = vec![source_operand, dest_root.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -896,10 +866,7 @@ fn checksum_with_ignore_times_skips_identical() {
     set_file_mtime(&source, timestamp).expect("set source time");
     set_file_mtime(&destination, timestamp).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -980,10 +947,7 @@ fn all_algorithms_consistent_for_identical_content() {
         set_file_mtime(&source, newer_time).expect("set source time");
         set_file_mtime(&destination, older_time).expect("set dest time");
 
-        let operands = vec![
-            source.into_os_string(),
-            destination.clone().into_os_string(),
-        ];
+        let operands = vec![source.into_os_string(), destination.into_os_string()];
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
         let summary = plan

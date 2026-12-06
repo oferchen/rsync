@@ -62,7 +62,7 @@ impl LocalCopyOptionsBuilder {
                     ReferenceDirectoryKind::Link => has_link = true,
                 }
             }
-            let kind_count = has_compare as u8 + has_copy as u8 + has_link as u8;
+            let kind_count = u8::from(has_compare) + u8::from(has_copy) + u8::from(has_link);
             if kind_count > 1 {
                 let first = if has_compare {
                     "--compare-dest"

@@ -167,7 +167,10 @@ where
     I: IntoIterator<Item = &'a S>,
     S: AsRef<OsStr> + 'a,
 {
-    entries.into_iter().map(|s| s.as_ref()).collect()
+    entries
+        .into_iter()
+        .map(std::convert::AsRef::as_ref)
+        .collect()
 }
 
 #[cfg(test)]

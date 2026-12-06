@@ -28,7 +28,7 @@ fn file_deleted_before_copy_is_handled_gracefully() {
     fs::create_dir_all(&dest_root).expect("create dest");
 
     // Build the plan while file exists
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
     let operands = vec![source_operand, dest_root.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -113,9 +113,9 @@ fn directory_deleted_during_scan_is_handled() {
     let dest_root = temp.path().join("dest");
 
     // Build plan while directory exists
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Delete the nested directory after plan creation
@@ -265,9 +265,9 @@ fn file_replaced_with_directory_during_transfer() {
     let dest_root = temp.path().join("dest");
     fs::create_dir_all(&dest_root).expect("create dest");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Replace file with directory
@@ -302,7 +302,7 @@ fn file_replaced_with_symlink_during_transfer() {
 
     let operands = vec![
         source_file.clone().into_os_string(),
-        dest_root.clone().into_os_string(),
+        dest_root.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -385,9 +385,9 @@ fn nested_directory_removed_during_recursive_scan() {
 
     let dest_root = temp.path().join("dest");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Remove nested directory
@@ -417,7 +417,7 @@ fn checksum_mode_detects_content_change() {
 
     // Build plan with checksum option
     let operands = vec![
-        source_file.clone().into_os_string(),
+        source_file.into_os_string(),
         dest_root.join("checksum.txt").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -457,7 +457,7 @@ fn checksum_mode_skips_identical_content() {
     fs::write(dest_root.join("same.txt"), content).expect("write dest");
 
     let operands = vec![
-        source_file.clone().into_os_string(),
+        source_file.into_os_string(),
         dest_root.join("same.txt").into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -524,7 +524,7 @@ fn checksum_mismatch_with_same_size_and_mtime() {
 
     // With checksum - should detect mismatch and copy
     let plan2 = LocalCopyPlan::from_operands(&[
-        source_file.clone().into_os_string(),
+        source_file.into_os_string(),
         dest_root.join("sneaky.txt").into_os_string(),
     ])
     .expect("plan2");
@@ -636,7 +636,7 @@ fn non_empty_file_becoming_empty_during_transfer() {
 
     let operands = vec![
         source_file.clone().into_os_string(),
-        dest_root.clone().into_os_string(),
+        dest_root.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -698,7 +698,7 @@ fn file_permission_changed_during_transfer() {
 
         let operands = vec![
             source_file.clone().into_os_string(),
-            dest_root.clone().into_os_string(),
+            dest_root.into_os_string(),
         ];
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -765,7 +765,7 @@ fn large_file_truncated_to_zero_during_transfer() {
 
     let operands = vec![
         source_file.clone().into_os_string(),
-        dest_root.clone().into_os_string(),
+        dest_root.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -797,9 +797,9 @@ fn directory_permissions_changed_during_scan() {
 
         let dest_root = temp.path().join("dest");
 
-        let mut source_operand = source_root.clone().into_os_string();
+        let mut source_operand = source_root.into_os_string();
         source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-        let operands = vec![source_operand, dest_root.clone().into_os_string()];
+        let operands = vec![source_operand, dest_root.into_os_string()];
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
         // Make directory unreadable

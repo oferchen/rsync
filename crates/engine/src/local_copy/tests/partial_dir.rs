@@ -60,10 +60,7 @@ fn partial_dir_creates_directory_if_not_exists() {
     assert!(!partial_dir.exists());
 
     let destination = dest_dir.join("file.txt");
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1088,7 +1085,7 @@ fn partial_dir_full_resume_workflow() {
     // Step 1: Simulate interrupted transfer by writing partial data
     fs::write(&partial, b"partial from interrupted transfer").expect("write partial");
 
-    let manager = PartialFileManager::new(PartialMode::PartialDir(partial_dir.clone()));
+    let manager = PartialFileManager::new(PartialMode::PartialDir(partial_dir));
 
     // Step 2: Find basis for resume
     let basis = manager.find_basis(&dest).expect("find_basis");

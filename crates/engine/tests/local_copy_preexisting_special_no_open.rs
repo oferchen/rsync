@@ -113,7 +113,7 @@ fn local_copy_of_preexisting_special_and_symlink_completes_without_opening_the_n
                 .permissions(true)
                 .times(true);
 
-            let mut src_arg = source.clone().into_os_string();
+            let mut src_arg = source.into_os_string();
             src_arg.push("/");
             let operands = vec![src_arg, dest.clone().into_os_string()];
             let plan = LocalCopyPlan::from_operands(&operands).map_err(|e| e.to_string())?;

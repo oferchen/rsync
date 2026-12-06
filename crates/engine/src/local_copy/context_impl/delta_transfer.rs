@@ -220,7 +220,7 @@ fn seek_inplace_writer(
         })
 }
 
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Copies `source`'s content to `writer` by matching blocks against
     /// `index` and writing literal bytes for the unmatched runs in between.
     ///
@@ -801,9 +801,9 @@ impl<'a> CopyContext<'a> {
         // The window left here was never probed; upstream probes it, shrinking
         // byte by byte (match.c:362-364).
         if let Some(replay) = replay.as_mut() {
-            let (front, back) = window.as_slices();
+            let halves: [&[u8]; 2] = window.as_slices().into();
             let tail_offset = total_bytes.saturating_add(pending_literals.len() as u64);
-            replay.probe_shrinking_tail(index, &[front, back].concat(), tail_offset);
+            replay.probe_shrinking_tail(index, &halves.concat(), tail_offset);
         }
         let short_tail_len = index
             .block_count()
@@ -1091,10 +1091,7 @@ impl<'a> CopyContext<'a> {
         // (receiver.c:688) have no analogue here and are deliberately absent
         // rather than faked.
         matching::trace_deltasum::trace_done_hash_search();
-        let probe = replay
-            .as_ref()
-            .map(UpstreamHashTable::counters)
-            .unwrap_or_default();
+        let probe = replay.as_ref().map_or_default(UpstreamHashTable::counters);
         matching::trace_deltasum::trace_match_counters(
             probe.false_alarms,
             probe.hash_hits,

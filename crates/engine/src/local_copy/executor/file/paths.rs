@@ -40,7 +40,7 @@ pub(crate) fn partial_directory_destination_path(
         .map_err(|error| LocalCopyError::io("create partial directory", base_dir.clone(), error))?;
     let file_name = destination.file_name().map_or_else(
         || OsStr::new("partial").to_os_string(),
-        |name| name.to_os_string(),
+        std::ffi::OsStr::to_os_string,
     );
     Ok(base_dir.join(file_name))
 }
@@ -71,7 +71,7 @@ pub(crate) fn temp_name_with_suffix(
 ) -> PathBuf {
     let base = destination
         .file_name()
-        .map_or_else(|| "".to_owned(), |name| name.to_string_lossy().to_string());
+        .map_or_else(String::new, |name| name.to_string_lossy().to_string());
     let use_leading_dot = temp_dir.is_none();
     // Elide a base's own leading dot only when we add our own (no temp_dir).
     let trimmed_base: &str = if use_leading_dot {

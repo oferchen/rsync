@@ -16,7 +16,7 @@ fn convergence_derivative_kick_suppression() {
     // vs D>0.
     let min = 16 * 1024;
     let max = 4 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.5;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -85,7 +85,7 @@ fn convergence_rapid_sample_intervals() {
     // controller should still converge due to the MIN_DT clamp.
     let min = 16 * 1024;
     let max = 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.5;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -118,7 +118,7 @@ fn convergence_slow_sample_intervals() {
     // prevents integral windup.
     let min = 16 * 1024;
     let max = 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.5;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -157,7 +157,7 @@ fn convergence_stall_then_resume() {
     // normal sampling resumes). The controller should recover.
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.5;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -211,7 +211,7 @@ fn convergence_alternating_fast_and_slow_plant() {
     // stays bounded across cycles).
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.5;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -290,7 +290,7 @@ fn convergence_monotonic_approach_from_min() {
     // where setpoint is achievable well within the buffer range.
     let min = 16 * 1024;
     let max = 4 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
 
     // Set gains low enough that loop gain K_p * k < 1 for stability.
     let k = 0.3;
@@ -370,7 +370,7 @@ fn convergence_setpoint_at_plant_maximum() {
     // plant saturates and then stabilize at max buffer size.
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     // Choose k so that throughput = setpoint at the midpoint.
     // The plant cap equals setpoint, so at mid: k*mid = setpoint.
     // For buffer sizes > mid, throughput saturates at plant_cap.
@@ -410,7 +410,7 @@ fn convergence_asymmetric_gains_bias() {
     // behavior matches PID theory.
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.3;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;

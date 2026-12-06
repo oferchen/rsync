@@ -205,7 +205,7 @@ fn link_dest_checks_multiple_directories_in_order() {
     // Note: link-dest directories are checked in order
     let options = LocalCopyOptions::default()
         .times(true)
-        .extend_link_dests([link_dest1.clone(), link_dest2.clone()]);
+        .extend_link_dests([link_dest1, link_dest2]);
     let summary = plan
         .execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
@@ -261,7 +261,7 @@ fn link_dest_uses_first_matching_directory() {
 
     let options = LocalCopyOptions::default()
         .times(true)
-        .extend_link_dests([link_dest1.clone(), link_dest2]);
+        .extend_link_dests([link_dest1, link_dest2]);
     let summary = plan
         .execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
@@ -326,7 +326,7 @@ fn link_dest_best_match_prefers_exact_over_content_only() {
     let options = LocalCopyOptions::default()
         .times(true)
         .permissions(true)
-        .extend_link_dests([link_dest1.clone(), link_dest2.clone()]);
+        .extend_link_dests([link_dest1, link_dest2]);
     let summary = plan
         .execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
@@ -398,7 +398,7 @@ fn link_dest_content_match_attrs_differ_copies_not_links() {
     let options = LocalCopyOptions::default()
         .times(true)
         .permissions(true)
-        .extend_link_dests([link_dest_dir.clone()]);
+        .extend_link_dests([link_dest_dir]);
     plan.execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
 
@@ -1189,7 +1189,7 @@ fn link_dest_with_inplace_copies_instead_of_linking() {
     let options = LocalCopyOptions::default()
         .times(true)
         .inplace(true)
-        .extend_link_dests([link_dest_dir.clone()]);
+        .extend_link_dests([link_dest_dir]);
     let summary = plan
         .execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
@@ -1392,7 +1392,7 @@ fn link_dest_copies_when_only_xattrs_differ() {
     fs::create_dir_all(&dest_dir).expect("create dest");
     let dest_file = dest_dir.join("file.txt");
     let operands = vec![
-        source_file.clone().into_os_string(),
+        source_file.into_os_string(),
         dest_file.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -1530,7 +1530,7 @@ fn link_dest_refused_hard_link_creates_the_node_instead() {
             // `previous/node`. Without it the name would be `source/node`,
             // the basis lookup would miss, and the link tier would never run -
             // the matrix would pass while testing nothing.
-            let mut source_operand = source_dir.clone().into_os_string();
+            let mut source_operand = source_dir.into_os_string();
             source_operand.push("/");
             let operands = vec![source_operand, dest_dir.clone().into_os_string()];
             let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -1541,7 +1541,7 @@ fn link_dest_refused_hard_link_creates_the_node_instead() {
                 .specials(true)
                 .links(true)
                 .permissions(true)
-                .extend_link_dests([basis_dir.clone()]);
+                .extend_link_dests([basis_dir]);
 
             let summary = with_hard_link_override(
                 move |_, _| Err(io::Error::from_raw_os_error(errno)),
@@ -1620,7 +1620,7 @@ fn link_dest_links_special_when_the_destination_accepts_it() {
 
     // Trailing slash syncs the CONTENTS, so the link-dest-relative name is
     // `node` and resolves to `previous/node` (see the matrix test above).
-    let mut source_operand = source_dir.clone().into_os_string();
+    let mut source_operand = source_dir.into_os_string();
     source_operand.push("/");
     let operands = vec![source_operand, dest_dir.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -1628,7 +1628,7 @@ fn link_dest_links_special_when_the_destination_accepts_it() {
         .recursive(true)
         .specials(true)
         .permissions(true)
-        .extend_link_dests([basis_dir.clone()]);
+        .extend_link_dests([basis_dir]);
     plan.execute_with_options(LocalCopyExecution::Apply, options)
         .expect("copy succeeds");
 
@@ -1876,7 +1876,7 @@ fn alt_dest_arg_that_is_not_a_directory_does_not_fail_a_symlink_transfer() {
 
     let dest_dir = temp.path().join("dest");
     let operands = vec![
-        source_dir.clone().into_os_string(),
+        source_dir.into_os_string(),
         dest_dir.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

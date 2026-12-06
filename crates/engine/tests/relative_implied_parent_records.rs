@@ -168,7 +168,7 @@ fn symlinked_implied_ancestor_is_followed_itemized_and_counted() {
     fs::write(real.join("c.txt"), b"payload").expect("write leaf file");
     std::os::unix::fs::symlink("real", from.join("link")).expect("symlink ancestor");
 
-    let mut operand = from.clone();
+    let mut operand = from;
     operand.push(".");
     operand.push("link");
     operand.push("c.txt");

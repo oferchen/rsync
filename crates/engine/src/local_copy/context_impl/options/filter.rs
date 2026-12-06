@@ -1,4 +1,4 @@
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Returns the receiver's filter program, which the xattr sync logic
     /// consults for the names it may set.
     #[cfg(all(any(unix, windows), feature = "xattr"))]
@@ -21,7 +21,7 @@ impl<'a> CopyContext<'a> {
 
             let layers = self.dir_merge.layers.borrow();
             let ephemeral = self.dir_merge.ephemeral.borrow();
-            let temp_layers = ephemeral.last().map(|entries| entries.as_slice());
+            let temp_layers = ephemeral.last().map(std::vec::Vec::as_slice);
             program
                 .evaluate(
                     relative,
@@ -52,7 +52,7 @@ impl<'a> CopyContext<'a> {
             }
             let layers = self.dir_merge.layers.borrow();
             let ephemeral = self.dir_merge.ephemeral.borrow();
-            let temp_layers = ephemeral.last().map(|entries| entries.as_slice());
+            let temp_layers = ephemeral.last().map(std::vec::Vec::as_slice);
             program.excluded_dir_by_non_dir_rule(relative, layers.as_slice(), temp_layers)
         } else if let Some(filters) = self.options.sender_half().filter_set() {
             filters.excluded_dir_by_non_dir_rule(relative)
@@ -77,7 +77,7 @@ impl<'a> CopyContext<'a> {
             }
             let layers = self.delete_dir_merge.layers.borrow();
             let ephemeral = self.delete_dir_merge.ephemeral.borrow();
-            let temp_layers = ephemeral.last().map(|entries| entries.as_slice());
+            let temp_layers = ephemeral.last().map(std::vec::Vec::as_slice);
             let outcome = program.evaluate(
                 relative,
                 is_dir,
@@ -121,8 +121,7 @@ impl<'a> CopyContext<'a> {
             .dynamic
             .borrow()
             .last()
-            .map(|frame| frame.loaded_segments.clone())
-            .unwrap_or_default();
+            .map_or_default(|frame| frame.loaded_segments.clone());
         DeletionFilterSnapshot {
             program: self.receiver_filter_program.clone(),
             layers: self.delete_dir_merge.layers.borrow().clone(),
@@ -151,7 +150,7 @@ impl<'a> CopyContext<'a> {
         // sender filter_list and the receiver delete_filt list separate.
         let (handles, program) = match context {
             FilterContext::Deletion => (&self.delete_dir_merge, &self.receiver_filter_program),
-            _ => (&self.dir_merge, &self.filter_program),
+            FilterContext::Transfer => (&self.dir_merge, &self.filter_program),
         };
         let stack = handles.dynamic.borrow();
         let frame = stack.last()?;

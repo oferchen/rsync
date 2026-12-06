@@ -38,7 +38,7 @@ fn timeout_error_construction_with_subsecond_duration() {
 
 #[test]
 fn timeout_error_construction_with_large_duration() {
-    let error = LocalCopyError::timeout(Duration::from_secs(86400)); // 24 hours
+    let error = LocalCopyError::timeout(Duration::from_hours(24)); // 24 hours
     assert!(matches!(error.kind(), LocalCopyErrorKind::Timeout { .. }));
 }
 
@@ -63,7 +63,7 @@ fn timeout_exit_code_consistent_across_durations() {
         Duration::from_secs(1),
         Duration::from_secs(30),
         Duration::from_secs(3600),
-        Duration::from_secs(86400),
+        Duration::from_hours(24),
     ];
 
     for duration in durations {
@@ -502,7 +502,7 @@ fn options_with_very_small_timeout() {
 /// A very large timeout (24 hours) is faithfully stored.
 #[test]
 fn options_with_very_large_timeout() {
-    let duration = Duration::from_secs(86400);
+    let duration = Duration::from_hours(24);
     let opts = LocalCopyOptions::new().with_timeout(Some(duration));
     assert_eq!(opts.timeout(), Some(duration));
 }

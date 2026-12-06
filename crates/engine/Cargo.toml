@@ -231,3 +231,6 @@ harness = false
 [[bench]]
 name = "dmb_a_dashmap_delete_bench"
 harness = false
+
+[lints]
+workspace = true

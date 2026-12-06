@@ -51,12 +51,8 @@ pub(crate) fn copy_file(
     let record_path = relative
         .map(Path::to_path_buf)
         .or_else(|| source.file_name().map(PathBuf::from))
-        .unwrap_or_else(|| {
-            destination
-                .file_name()
-                .map(PathBuf::from)
-                .unwrap_or_default()
-        });
+        .or_else(|| destination.file_name().map(PathBuf::from))
+        .unwrap_or_default();
     // upstream: flist.c:1794-1800 - `--copy-devices` streams a device as a
     // regular file, so its readable length (not the zero stat size) drives the
     // size checks, stats, and the copy byte count.
@@ -198,10 +194,10 @@ pub(crate) fn copy_file(
         )
     }) && existence_skip.is_none()
     {
-        let device_type = existing_metadata
-            .as_ref()
-            .map(fast_io::EntryMetadata::file_type)
-            .unwrap_or_else(|| metadata.file_type().into());
+        let device_type = existing_metadata.as_ref().map_or_else(
+            || metadata.file_type().into(),
+            fast_io::EntryMetadata::file_type,
+        );
         if !crate::local_copy::clear_device_obstacle(context, destination, relative, device_type)? {
             // upstream: generator.c:2191 `goto cleanup` - this entry is skipped,
             // the rest of the transfer continues, and the run finishes 23.

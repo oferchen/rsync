@@ -98,7 +98,7 @@ fn fuzzy_selects_near_identical_basis_for_delta() {
     fs::write(source.join("report_2024.csv"), &source_payload).expect("write source file");
     fs::write(dest.join("report_2023.csv"), &basis_payload).expect("write basis file");
 
-    let mut src_os = source.clone().into_os_string();
+    let mut src_os = source.into_os_string();
     src_os.push("/");
     let operands = vec![src_os, dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

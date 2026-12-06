@@ -53,7 +53,7 @@ fn execute_whole_file_ignores_basis_file() {
     fs::write(&destination, &dest_content).expect("write destination");
     set_file_mtime(&destination, FileTime::from_unix_time(1, 0)).expect("set dest mtime");
 
-    let mut source_content = common_prefix.clone();
+    let mut source_content = common_prefix;
     source_content.extend_from_slice(&unique_suffix);
     fs::write(&source, &source_content).expect("write source");
     set_file_mtime(&source, FileTime::from_unix_time(2, 0)).expect("set source mtime");
@@ -276,10 +276,7 @@ fn execute_whole_file_default_behavior() {
     set_file_mtime(&destination, FileTime::from_unix_time(1, 0)).expect("set dest mtime");
     set_file_mtime(&source, FileTime::from_unix_time(2, 0)).expect("set source mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Default options should have whole_file enabled
@@ -447,10 +444,7 @@ fn execute_whole_file_with_checksum_comparison() {
     set_file_mtime(&source, timestamp).expect("set source mtime");
     set_file_mtime(&destination, timestamp).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -518,7 +512,7 @@ fn execute_whole_file_vs_delta_transfer_comparison() {
     set_file_mtime(&dest_whole, FileTime::from_unix_time(1, 0)).expect("set dest whole mtime");
     set_file_mtime(&dest_delta, FileTime::from_unix_time(1, 0)).expect("set dest delta mtime");
 
-    let mut source_content = common.clone();
+    let mut source_content = common;
     source_content.extend_from_slice(&different);
     let source_len = source_content.len() as u64;
     fs::write(&source_whole, &source_content).expect("write source whole");
@@ -654,10 +648,7 @@ fn whole_file_auto_defaults_to_whole_for_local_copy() {
     set_file_mtime(&destination, FileTime::from_unix_time(1, 0)).expect("set dest mtime");
     set_file_mtime(&source, FileTime::from_unix_time(2, 0)).expect("set source mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Default options: whole_file is None (auto-detect)
@@ -806,7 +797,7 @@ fn execute_no_whole_file_explicit_forces_delta_even_for_local() {
     fs::write(&destination, &common).expect("write dest");
     set_file_mtime(&destination, FileTime::from_unix_time(1, 0)).expect("set dest mtime");
 
-    let mut source_content = common.clone();
+    let mut source_content = common;
     source_content.extend_from_slice(&extra);
     let source_len = source_content.len() as u64;
     fs::write(&source, &source_content).expect("write source");

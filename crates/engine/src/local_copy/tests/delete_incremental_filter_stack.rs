@@ -524,7 +524,7 @@ fn incremental_stack_is_linear_in_depth_on_deep_tree() {
         );
     }
 
-    let total_loads = FILTER_FILE_LOAD_COUNT.with(|c| c.get());
+    let total_loads = FILTER_FILE_LOAD_COUNT.with(std::cell::Cell::get);
 
     // Each level's descent enter_directory loads that level's ONE merge file
     // (inheriting the ancestor segments already resident on the stack - no

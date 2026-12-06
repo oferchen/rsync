@@ -166,10 +166,7 @@ fn single_directory_source_subtree_stays_sorted() {
         fs::write(src.join(name), name.as_bytes()).expect("write");
     }
     // Trailing slash: copy the directory's CONTENTS into dst.
-    let operands = vec![
-        format!("{}/", src.display()).into(),
-        dst.clone().into_os_string(),
-    ];
+    let operands = vec![format!("{}/", src.display()).into(), dst.into_os_string()];
 
     let report = apply(
         &operands,
@@ -277,7 +274,7 @@ fn copy_contents_multi_source_interleave_matches_upstream() {
     let operands = vec![
         format!("{}/", temp.path().join("asrc").display()).into(),
         format!("{}/", temp.path().join("zsrc").display()).into(),
-        dst.clone().into_os_string(),
+        dst.into_os_string(),
     ];
 
     let report = apply(
@@ -319,7 +316,7 @@ fn copy_contents_files_precede_dirs_across_merged_root() {
     let operands = vec![
         format!("{}/", asrc.display()).into(),
         format!("{}/", bsrc.display()).into(),
-        dst.clone().into_os_string(),
+        dst.into_os_string(),
     ];
 
     let report = apply(
@@ -410,7 +407,7 @@ fn copy_contents_multi_source_stats_count_matches_upstream() {
     let operands = vec![
         format!("{}/", dir_a.display()).into(),
         format!("{}/", dir_b.display()).into(),
-        dst.clone().into_os_string(),
+        dst.into_os_string(),
     ];
 
     let report = apply(&operands, LocalCopyOptions::default().recursive(true));

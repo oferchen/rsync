@@ -442,7 +442,7 @@ fn omit_dir_times_performance_deep_hierarchy() {
     fs::write(current.join("deep_file.txt"), b"deep content").expect("write file");
 
     let dir_mtime = FileTime::from_unix_time(1_600_000_000, 0);
-    let mut dir_path = current.clone();
+    let mut dir_path = current;
     while dir_path.starts_with(&source_root) {
         set_file_mtime(&dir_path, dir_mtime).expect("set dir mtime");
         if dir_path == source_root {
@@ -630,10 +630,7 @@ fn omit_dir_times_in_report_mode() {
     }
 
     let dest_root = temp.path().join("dest");
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .times(true)
@@ -785,7 +782,7 @@ fn omit_dir_times_incremental_copy_does_not_update_dir_mtime() {
 
     // Second copy (incremental) - file unchanged so file matches, but dir
     // timestamp should still not be set from source
-    let mut source_operand2 = source_root.clone().into_os_string();
+    let mut source_operand2 = source_root.into_os_string();
     source_operand2.push(std::path::MAIN_SEPARATOR.to_string());
     let operands2 = vec![source_operand2, dest_root.clone().into_os_string()];
     let plan2 = LocalCopyPlan::from_operands(&operands2).expect("plan");
@@ -853,7 +850,7 @@ fn omit_dir_times_incremental_with_new_file_preserves_new_file_time() {
     let new_dir_mtime = FileTime::from_unix_time(1_650_000_000, 0);
     set_file_mtime(&source_root, new_dir_mtime).expect("set new dir mtime");
 
-    let mut source_operand2 = source_root.clone().into_os_string();
+    let mut source_operand2 = source_root.into_os_string();
     source_operand2.push(std::path::MAIN_SEPARATOR.to_string());
     let operands2 = vec![source_operand2, dest_root.clone().into_os_string()];
     let plan2 = LocalCopyPlan::from_operands(&operands2).expect("plan");

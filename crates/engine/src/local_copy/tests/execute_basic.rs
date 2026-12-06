@@ -608,10 +608,7 @@ fn execute_with_whole_file_always_copies() {
         ::test_support::file_times::mtime_of(&fs::metadata(&source).expect("source metadata"));
     set_file_mtime(&destination, source_mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -693,10 +690,7 @@ fn execute_summary_tracks_total_source_bytes() {
     let content = b"exactly 26 bytes of data!!";
     fs::write(&source, content).expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1487,10 +1481,7 @@ fn execute_summary_counts_bytes_correctly() {
     fs::write(source_root.join("file2.txt"), b"67890").expect("write file2");
 
     let dest_root = temp.path().join("dest");
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1516,10 +1507,7 @@ fn execute_summary_reports_zero_for_no_changes() {
         ::test_support::file_times::mtime_of(&fs::metadata(&source).expect("source metadata"));
     set_file_mtime(&destination, source_mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan

@@ -127,7 +127,7 @@ fn only_write_batch_replay_reconstructs_regular_files() {
 
     // Trailing slash on source so the contents land directly under dest
     // (mirrors `rsync -av --only-write-batch SRC/ DST`).
-    let mut src_os = source.clone().into_os_string();
+    let mut src_os = source.into_os_string();
     src_os.push("/");
     let operands = vec![src_os, dest_write.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -160,7 +160,7 @@ fn only_write_batch_replay_reconstructs_regular_files() {
         batch_path.to_string_lossy().into_owned(),
         32,
     );
-    let mut reader = BatchReader::new(read_cfg.clone()).expect("open batch reader");
+    let mut reader = BatchReader::new(read_cfg).expect("open batch reader");
     reader.read_header().expect("read batch header");
     let entries = reader
         .read_protocol_flist()
@@ -243,7 +243,7 @@ fn only_write_batch_replay_reconstructs_symlinks() {
 
     let mut src_os = source.into_os_string();
     src_os.push("/");
-    let operands = vec![src_os, dest.clone().into_os_string()];
+    let operands = vec![src_os, dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     plan.execute_with_options(LocalCopyExecution::DryRun, options)
@@ -301,7 +301,7 @@ fn only_write_batch_replay_reconstructs_subdirectory_files() {
 
     let mut src_os = source.into_os_string();
     src_os.push("/");
-    let operands = vec![src_os, dest.clone().into_os_string()];
+    let operands = vec![src_os, dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     plan.execute_with_options(LocalCopyExecution::DryRun, options)

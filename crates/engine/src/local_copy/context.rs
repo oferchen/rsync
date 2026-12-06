@@ -1841,7 +1841,10 @@ mod tests {
                 apply(::metadata::MetadataOptions::new().preserve_times(true)),
             ),
         ] {
-            let context_name = refused.as_ref().map_err(|e| e.context()).expect_err(arm);
+            let context_name = refused
+                .as_ref()
+                .map_err(metadata::MetadataError::context)
+                .expect_err(arm);
             assert_eq!(
                 context_name, expected,
                 "{arm}: the fixture must refuse that step"

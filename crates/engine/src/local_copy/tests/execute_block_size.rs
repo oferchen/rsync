@@ -68,7 +68,7 @@ fn block_size_override_affects_delta_matching_small_block() {
     fs::write(&dest_path, &dest_content).expect("write destination");
     set_file_mtime(&dest_path, FileTime::from_unix_time(1, 0)).expect("set dest mtime");
 
-    let mut source_content = common.clone();
+    let mut source_content = common;
     source_content.extend_from_slice(&new_tail);
     fs::write(&source_path, &source_content).expect("write source");
     set_file_mtime(&source_path, FileTime::from_unix_time(2, 0)).expect("set source mtime");
@@ -124,7 +124,7 @@ fn block_size_override_affects_delta_matching_large_block() {
     fs::write(&dest_path, &dest_content).expect("write destination");
     set_file_mtime(&dest_path, FileTime::from_unix_time(1, 0)).expect("set dest mtime");
 
-    let mut source_content = common_data.clone();
+    let mut source_content = common_data;
     source_content.extend_from_slice(&new_tail);
     fs::write(&source_path, &source_content).expect("write source");
     set_file_mtime(&source_path, FileTime::from_unix_time(2, 0)).expect("set source mtime");
@@ -225,7 +225,7 @@ fn block_size_override_vs_auto_both_produce_correct_output() {
     let mut dest_content = common.clone();
     dest_content.extend_from_slice(&vec![b'F'; 2048]);
 
-    let mut source_content = common.clone();
+    let mut source_content = common;
     source_content.extend_from_slice(&extra);
 
     // Run with auto block size
@@ -307,7 +307,7 @@ fn block_size_override_with_builder_integration() {
     fs::write(&dest_path, &dest_content).expect("write destination");
     set_file_mtime(&dest_path, FileTime::from_unix_time(1, 0)).expect("set dest mtime");
 
-    let mut source_content = common.clone();
+    let mut source_content = common;
     source_content.extend_from_slice(&new_tail);
     fs::write(&source_path, &source_content).expect("write source");
     set_file_mtime(&source_path, FileTime::from_unix_time(2, 0)).expect("set source mtime");
@@ -433,7 +433,7 @@ fn block_size_override_does_not_affect_whole_file_mode() {
     fs::write(&dest_path, &dest_content).expect("write destination");
     set_file_mtime(&dest_path, FileTime::from_unix_time(1, 0)).expect("set dest mtime");
 
-    let mut source_content = common.clone();
+    let mut source_content = common;
     source_content.extend_from_slice(&extra);
     fs::write(&source_path, &source_content).expect("write source");
     set_file_mtime(&source_path, FileTime::from_unix_time(2, 0)).expect("set source mtime");
@@ -484,12 +484,12 @@ fn block_size_override_recursive_directory_copy() {
 
     let mut old_a = common_a.clone();
     old_a.extend_from_slice(&vec![b'X'; 1024]);
-    let mut new_a = common_a.clone();
+    let mut new_a = common_a;
     new_a.extend_from_slice(&vec![b'Y'; 1024]);
 
     let mut old_b = common_b.clone();
     old_b.extend_from_slice(&vec![b'U'; 1024]);
-    let mut new_b = common_b.clone();
+    let mut new_b = common_b;
     new_b.extend_from_slice(&vec![b'V'; 1024]);
 
     // Existing destination files (old versions)
@@ -546,7 +546,7 @@ fn block_size_override_different_sizes_all_produce_correct_output() {
     let mut dest_template = common.clone();
     dest_template.extend_from_slice(&old_tail);
 
-    let mut source_content = common.clone();
+    let mut source_content = common;
     source_content.extend_from_slice(&new_tail);
 
     for block_size_val in [64, 128, 256, 512, 700, 1024, 2048, 4096, 8192] {

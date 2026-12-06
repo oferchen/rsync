@@ -263,7 +263,7 @@ fn execute_copies_many_files_with_long_names() {
         fs::write(source.join(&filename), format!("content {i}").as_bytes()).expect("write");
     }
 
-    let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+    let operands = vec![source.into_os_string(), dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -391,7 +391,7 @@ fn execute_with_relative_and_deep_structure() {
 
     // Build operand with '.' for relative path mode
     let operand = source_root.join(".");
-    let operands = vec![operand.into_os_string(), dest_root.clone().into_os_string()];
+    let operands = vec![operand.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -418,7 +418,7 @@ fn execute_handles_very_deep_structure_gracefully() {
         let name = format!("d{i:0100}");
         let next = current.join(&name);
         match fs::create_dir_all(&next) {
-            Ok(_) => {
+            Ok(()) => {
                 current = next;
                 created_depth += 1;
             }
@@ -429,7 +429,7 @@ fn execute_handles_very_deep_structure_gracefully() {
     if created_depth > 0 {
         fs::write(current.join("deep.txt"), b"deep").ok();
 
-        let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+        let operands = vec![source.into_os_string(), dest.into_os_string()];
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
         // Should copy whatever was successfully created
@@ -726,7 +726,7 @@ fn execute_update_with_long_paths() {
     set_file_times(&source_file, newer_time, newer_time).expect("set source");
     set_file_times(&dest_file, older_time, older_time).expect("set dest");
 
-    let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+    let operands = vec![source.into_os_string(), dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().update(true);

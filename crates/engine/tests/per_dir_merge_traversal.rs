@@ -230,9 +230,9 @@ fn delete_before_does_not_resurrect_sender_excluded_files_into_populated_dest() 
     // Trailing slash on the source: copy its CONTENTS into dest (rsync
     // `src/ dst/`), so the merge rules and populated destination line up at the
     // same relative roots, exactly as the upstream exclude.test leg does.
-    let mut source_contents = source.clone().into_os_string();
+    let mut source_contents = source.into_os_string();
     source_contents.push("/");
-    let operands = vec![source_contents, dest.to_path_buf().into_os_string()];
+    let operands = vec![source_contents, dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::new()
         .recursive(true)

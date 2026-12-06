@@ -280,7 +280,7 @@ fn max_delete_enforces_limit() {
 
     let mut source_operand = source.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest.clone().into_os_string()];
+    let operands = vec![source_operand, dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()
@@ -321,7 +321,7 @@ fn max_delete_zero_prevents_deletion() {
 
     let mut source_operand = source.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest.clone().into_os_string()];
+    let operands = vec![source_operand, dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()

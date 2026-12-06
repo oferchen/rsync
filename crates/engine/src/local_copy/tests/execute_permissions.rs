@@ -726,7 +726,7 @@ fn fresh_directory_without_perms_lands_dest_mode_not_umask_default() {
     assert_ne!(probe_mode, 0o500, "umask makes this fixture vacuous");
 
     let dest = temp.path().join("dst");
-    let mut source_operand = source.clone().into_os_string();
+    let mut source_operand = source.into_os_string();
     source_operand.push("/");
     let operands = vec![source_operand, dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -781,7 +781,7 @@ fn preexisting_readonly_subdir_without_perms_transfers_and_is_restored() {
     fs::set_permissions(dest.join("sub"), fs::Permissions::from_mode(0o555))
         .expect("chmod dest sub");
 
-    let mut source_operand = source.clone().into_os_string();
+    let mut source_operand = source.into_os_string();
     source_operand.push("/");
     let operands = vec![source_operand, dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -830,7 +830,7 @@ fn preexisting_readonly_dest_root_without_perms_transfers_and_is_restored() {
     fs::create_dir_all(&dest).expect("create dest");
     fs::set_permissions(&dest, fs::Permissions::from_mode(0o555)).expect("chmod dest root");
 
-    let mut source_operand = source.clone().into_os_string();
+    let mut source_operand = source.into_os_string();
     source_operand.push("/");
     let operands = vec![source_operand, dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

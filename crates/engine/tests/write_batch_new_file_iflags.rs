@@ -89,7 +89,7 @@ fn write_batch_marks_new_file_item_is_new() {
         .recursive(true)
         .batch_writer(Some(Arc::clone(&writer)));
 
-    let mut src_os = source.clone().into_os_string();
+    let mut src_os = source.into_os_string();
     src_os.push("/");
     let operands = vec![src_os, dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

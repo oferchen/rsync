@@ -27,9 +27,7 @@ pub(crate) fn query_destination_state(
         Ok(metadata) => {
             let file_type = metadata.file_type();
             let symlink_to_dir = if file_type.is_symlink() {
-                follow_symlink_metadata(path)
-                    .map(|target| target.file_type().is_dir())
-                    .unwrap_or(false)
+                follow_symlink_metadata(path).is_ok_and(|target| target.file_type().is_dir())
             } else {
                 false
             };

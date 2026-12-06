@@ -1,9 +1,10 @@
 //! [`EmitterTiming`] - the four upstream `--delete-*` timing modes and
 //! conversions to/from the engine's [`crate::local_copy::DeleteTiming`].
 
-/// Re-exposes the four upstream timing modes so the emitter and its
-/// context can be configured without pulling in the engine's
-/// `LocalCopyOptions` type. The variants match
+/// The four upstream `--delete-*` timing modes, as the emitter sees them.
+///
+/// Re-exposed so the emitter and its context can be configured without
+/// pulling in the engine's `LocalCopyOptions` type. The variants match
 /// [`crate::local_copy::DeleteTiming`] one-for-one; conversion is
 /// provided via [`From`].
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

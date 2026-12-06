@@ -543,7 +543,7 @@ pub(crate) fn copy_fifo(
         apply_file_metadata_if_changed(
             destination,
             metadata,
-            &fast_io::EntryMetadata::from(created_metadata.clone()),
+            &fast_io::EntryMetadata::from(created_metadata),
             metadata_options,
         )
     } else {

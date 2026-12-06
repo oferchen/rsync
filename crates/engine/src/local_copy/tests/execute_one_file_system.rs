@@ -319,16 +319,12 @@ fn one_file_system_respects_flag_during_directory_walking() {
 
     // Verify both mount points were skipped
     let records = report.records();
-    let mount_skips: Vec<_> = records
+    let mount_skips = records
         .iter()
         .filter(|r| r.action() == &LocalCopyAction::SkippedMountPoint)
-        .collect();
+        .count();
 
-    assert_eq!(
-        mount_skips.len(),
-        2,
-        "should have skipped exactly 2 mount points"
-    );
+    assert_eq!(mount_skips, 2, "should have skipped exactly 2 mount points");
 }
 
 #[test]
@@ -1169,10 +1165,7 @@ fn one_file_system_delete_preserves_mount_nested_in_doomed_dir() {
     fs::write(mnt.join("data.txt"), b"mounted data").expect("write mounted data");
     fs::write(purge.join("gone.txt"), b"same-device").expect("write gone");
 
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Report the nested mount (any path component named "mnt") on a foreign

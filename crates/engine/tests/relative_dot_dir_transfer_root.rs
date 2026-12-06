@@ -40,9 +40,9 @@ fn fixture() -> Fixture {
     fs::create_dir_all(&dest).expect("create destination root");
     fs::write(src.join("f"), b"payload").expect("write f");
     fs::write(src.join("sub").join("g"), b"payload").expect("write g");
-    let src_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(978_307_200);
+    let src_mtime = SystemTime::UNIX_EPOCH + Duration::from_hours(271752);
     set_file_mtime(&src, FileTime::from_system_time(src_mtime)).expect("backdate src");
-    let dest_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_115_251_200);
+    let dest_mtime = SystemTime::UNIX_EPOCH + Duration::from_hours(309792);
     set_file_mtime(&dest, FileTime::from_system_time(dest_mtime)).expect("backdate dest");
     Fixture {
         _temp: temp,

@@ -553,7 +553,7 @@ mod tests {
         let override_size = NonZeroU32::new(2048).unwrap();
         let index = build_delta_signature(
             &path,
-            &fast_io::EntryMetadata::from(metadata.clone()),
+            &fast_io::EntryMetadata::from(metadata),
             Some(override_size),
             default_checksum_algorithm(),
             block_sum_length(false),
@@ -640,7 +640,7 @@ mod tests {
             source_path: &source,
             source: &source_meta,
             destination_path: &destination,
-            destination: &fast_io::EntryMetadata::from(dest_meta.clone()),
+            destination: &fast_io::EntryMetadata::from(dest_meta),
             size_only: false,
             ignore_times: false,
             checksum: true,
@@ -661,7 +661,7 @@ mod tests {
             source_path: &source,
             source: &source_meta,
             destination_path: &destination,
-            destination: &fast_io::EntryMetadata::from(dest_meta.clone()),
+            destination: &fast_io::EntryMetadata::from(dest_meta),
             size_only: false,
             ignore_times: false,
             checksum: false,
@@ -801,7 +801,7 @@ mod tests {
             source_path: &source,
             source: &source_meta,
             destination_path: &destination,
-            destination: &fast_io::EntryMetadata::from(dest_meta.clone()),
+            destination: &fast_io::EntryMetadata::from(dest_meta),
             size_only: true,
             ignore_times: true,
             checksum: false,
@@ -842,7 +842,7 @@ mod tests {
         // Even though the symlink is newer, the type mismatch forces an update.
         assert!(!destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::ZERO
         ));
     }
@@ -867,7 +867,7 @@ mod tests {
 
         assert!(!destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::ZERO
         ));
     }
@@ -880,7 +880,7 @@ mod tests {
 
         assert!(destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::ZERO
         ));
     }
@@ -893,7 +893,7 @@ mod tests {
 
         assert!(!destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::ZERO
         ));
     }
@@ -905,7 +905,7 @@ mod tests {
 
         assert!(!destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::ZERO
         ));
     }
@@ -920,7 +920,7 @@ mod tests {
         // (within window; the sub-second part is ignored by time_t comparison).
         assert!(destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::from_secs(1)
         ));
     }
@@ -934,7 +934,7 @@ mod tests {
         // upstream: source - dest = -5 < 1 -> skip (dest is newer)
         assert!(destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::from_secs(1)
         ));
     }
@@ -948,7 +948,7 @@ mod tests {
         // upstream: source - dest = -2 < 2 -> skip (dest is newer)
         assert!(destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::from_secs(2)
         ));
     }
@@ -961,7 +961,7 @@ mod tests {
         // upstream: source - dest = 0 < 2 -> skip (within window, equal)
         assert!(destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::from_secs(2)
         ));
     }
@@ -975,7 +975,7 @@ mod tests {
         // upstream: source - dest = 1 < 2 -> skip (within window)
         assert!(destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::from_secs(2)
         ));
     }
@@ -989,7 +989,7 @@ mod tests {
         // upstream: source - dest = 2, NOT < 2 -> don't skip (source definitively newer)
         assert!(!destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::from_secs(2)
         ));
     }
@@ -1003,7 +1003,7 @@ mod tests {
         // upstream: source - dest = 5, NOT < 2 -> don't skip (source definitively newer)
         assert!(!destination_is_newer(
             &src_meta,
-            &fast_io::EntryMetadata::from(dst_meta.clone()),
+            &fast_io::EntryMetadata::from(dst_meta),
             ModifyWindow::from_secs(2)
         ));
     }

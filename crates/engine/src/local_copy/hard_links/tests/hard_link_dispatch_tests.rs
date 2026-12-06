@@ -52,7 +52,7 @@ fn apply_follower_links_via_direct_syscall() {
     std::fs::write(&leader, b"dispatch content").unwrap();
 
     let mut tracker = HardlinkApplyTracker::new();
-    tracker.record_leader(42, leader.clone());
+    tracker.record_leader(42, leader);
 
     let result = tracker.apply_follower(42, &follower).unwrap();
     assert_eq!(result, HardlinkApplyResult::Linked);
@@ -72,7 +72,7 @@ fn resolve_deferred_links_via_direct_syscall() {
     std::fs::write(&leader, b"deferred content").unwrap();
 
     let mut tracker = HardlinkApplyTracker::new();
-    tracker.record_leader(77, leader.clone());
+    tracker.record_leader(77, leader);
     tracker
         .deferred
         .entry(77)

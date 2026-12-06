@@ -289,9 +289,7 @@ impl Default for GlobalBufferPoolConfig {
     /// An explicit [`buffer_size`](Self::buffer_size) set by a caller takes
     /// precedence over this env var.
     fn default() -> Self {
-        let auto_detected = std::thread::available_parallelism()
-            .map(std::num::NonZero::get)
-            .unwrap_or(4);
+        let auto_detected = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
         let max_buffers = parse_pool_size_override(std::env::var(ENV_BUFFER_POOL_SIZE).ok())
             .unwrap_or(auto_detected);
         let byte_budget = match parse_byte_budget_override(std::env::var(ENV_BYTE_BUDGET).ok()) {
@@ -409,15 +407,13 @@ mod tests {
     fn serialize_singleton() -> MutexGuard<'static, ()> {
         SINGLETON_GUARD
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[test]
     fn config_default_matches_hardware_parallelism() {
         let config = GlobalBufferPoolConfig::default();
-        let expected = std::thread::available_parallelism()
-            .map(std::num::NonZero::get)
-            .unwrap_or(4);
+        let expected = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
         assert_eq!(config.max_buffers, expected);
         assert_eq!(config.buffer_size, super::super::super::COPY_BUFFER_SIZE);
         assert!(config.memory_cap.is_none());

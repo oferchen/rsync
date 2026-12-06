@@ -211,10 +211,7 @@ fn skipping_non_regular_emits_info_nonreg_notice() {
     mkfifo_for_tests(&source_fifo, 0o600).expect("mkfifo");
 
     let destination = temp.path().join("dest.pipe");
-    let operands = vec![
-        source_fifo.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source_fifo.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let _ = plan
@@ -264,10 +261,7 @@ fn nononreg_suppresses_info_nonreg_notice() {
     mkfifo_for_tests(&source_fifo, 0o600).expect("mkfifo");
 
     let destination = temp.path().join("dest.pipe");
-    let operands = vec![
-        source_fifo.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source_fifo.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let _ = plan
@@ -1489,10 +1483,7 @@ fn execute_fifo_produces_fifo_copied_event() {
     mkfifo_for_tests(&source_fifo, 0o600).expect("mkfifo");
 
     let dest_fifo = temp.path().join("dest.pipe");
-    let operands = vec![
-        source_fifo.into_os_string(),
-        dest_fifo.clone().into_os_string(),
-    ];
+    let operands = vec![source_fifo.into_os_string(), dest_fifo.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let report = plan
@@ -1537,10 +1528,7 @@ fn execute_fifo_creation_sets_was_created_for_itemize() {
     mkfifo_for_tests(&source_fifo, 0o600).expect("mkfifo");
 
     let dest_fifo = temp.path().join("dest.pipe");
-    let operands = vec![
-        source_fifo.into_os_string(),
-        dest_fifo.clone().into_os_string(),
-    ];
+    let operands = vec![source_fifo.into_os_string(), dest_fifo.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let report = plan

@@ -67,7 +67,7 @@ impl From<DeleteError> for io::Error {
     /// strong-count - is preserved as the `Display` payload of the
     /// returned error.
     fn from(value: DeleteError) -> Self {
-        io::Error::other(value.to_string())
+        Self::other(value.to_string())
     }
 }
 

@@ -176,7 +176,7 @@ pub fn compute_backup_path(
 
     let mut backup_name = relative_path
         .file_name()
-        .map_or_else(|| OsString::from("backup"), |name| name.to_os_string());
+        .map_or_else(|| OsString::from("backup"), std::ffi::OsStr::to_os_string);
     if !suffix.is_empty() {
         backup_name.push(suffix);
     }
@@ -348,9 +348,11 @@ fn create_backup_dir_confined(path: &Path) -> io::Result<()> {
 pub struct BackupDirCache {
     validated: Mutex<Option<PathBuf>>,
 }
-/// Creates the `--backup-dir` parent tree for a backup path, inheriting each
-/// freshly-created subdirectory's attributes from the corresponding
-/// destination directory and clearing any non-directory obstruction.
+/// Creates the `--backup-dir` parent tree for a backup path.
+///
+/// Each freshly-created subdirectory inherits the attributes of the
+/// corresponding destination directory, and any non-directory obstruction is
+/// cleared.
 ///
 /// Mirrors upstream `copy_valid_path` (backup.c:88-190) plus
 /// `validate_backup_dir` (backup.c:65-82): the backup root is ensured first

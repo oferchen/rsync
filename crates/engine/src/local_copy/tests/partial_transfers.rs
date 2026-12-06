@@ -188,7 +188,7 @@ fn partial_dir_absolute_path_is_global() {
     let partial = global_partial.join("file.txt");
     fs::write(&partial, b"global partial").expect("write partial");
 
-    let manager = PartialFileManager::new(PartialMode::PartialDir(global_partial.clone()));
+    let manager = PartialFileManager::new(PartialMode::PartialDir(global_partial));
 
     let found1 = manager.find_basis(&dest1).expect("find_basis 1");
     let found2 = manager.find_basis(&dest2).expect("find_basis 2");
@@ -336,7 +336,7 @@ fn integration_test_partial_dir_mode_with_local_copy() {
 #[test]
 fn partial_mode_manager_is_cloneable() {
     let mode = PartialMode::Keep;
-    let manager = PartialFileManager::new(mode.clone());
+    let manager = PartialFileManager::new(mode);
     let cloned = manager.clone();
 
     assert_eq!(manager.mode(), cloned.mode());

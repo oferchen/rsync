@@ -1113,7 +1113,7 @@ mod xattr_tests {
 
         let operands = vec![
             OsString::from(format!("{}/", src.display())),
-            dst.clone().into_os_string(),
+            dst.into_os_string(),
         ];
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
         let report = plan

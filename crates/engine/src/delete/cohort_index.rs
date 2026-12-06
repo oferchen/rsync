@@ -130,7 +130,7 @@ impl CohortIndex {
 
         // Second pass: attach every follower to its leader. Followers
         // carry the leader's flist index in `hardlink_idx()`.
-        for entry in entries.iter() {
+        for entry in entries {
             let Some(leader_ndx) = entry.hardlink_idx() else {
                 continue;
             };

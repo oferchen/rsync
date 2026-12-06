@@ -785,7 +785,7 @@ fn copy_dest_identical_file_records_reference_copy_with_blank_attrs() {
     let destination_file = destination_dir.join("file.txt");
     let operands = vec![
         source_file.into_os_string(),
-        destination_file.clone().into_os_string(),
+        destination_file.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -858,9 +858,9 @@ fn copy_dest_directory_and_symlink_record_local_change_not_new() {
     .expect("basis link mtime");
 
     // Trailing-slash source so contents land directly under destination_dir.
-    let mut source_operand = source_dir.clone().into_os_string();
+    let mut source_operand = source_dir.into_os_string();
     source_operand.push("/");
-    let operands = vec![source_operand, destination_dir.clone().into_os_string()];
+    let operands = vec![source_operand, destination_dir.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()

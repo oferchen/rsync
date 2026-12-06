@@ -187,7 +187,10 @@ impl FlistWindow {
         if inner.in_flight != 0 && inner.would_exceed(weight) {
             inner.blocks += 1;
             while inner.in_flight != 0 && inner.would_exceed(weight) {
-                inner = self.drained.wait(inner).unwrap_or_else(|e| e.into_inner());
+                inner = self
+                    .drained
+                    .wait(inner)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         }
         inner.in_flight = inner.in_flight.saturating_add(weight);
@@ -261,7 +264,9 @@ impl FlistWindow {
     /// inconsistent, so a panic in another thread must not permanently wedge the
     /// window; recovering the guard keeps it usable.
     fn lock(&self) -> MutexGuard<'_, WindowInner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -310,13 +315,11 @@ pub enum FlistRopeConfigError {
 impl std::fmt::Display for FlistRopeConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            FlistRopeConfigError::MinTooLow => {
-                f.write_str("flist rope min budget must be at least 1 byte")
-            }
-            FlistRopeConfigError::MinAboveMax { min, max } => {
+            Self::MinTooLow => f.write_str("flist rope min budget must be at least 1 byte"),
+            Self::MinAboveMax { min, max } => {
                 write!(f, "flist rope min budget {min} exceeds max {max}")
             }
-            FlistRopeConfigError::BadSafetyFactor => {
+            Self::BadSafetyFactor => {
                 f.write_str("flist rope safety factor must be finite and positive")
             }
         }
@@ -455,13 +458,13 @@ impl FlistRope {
     /// do nothing and never block.
     #[must_use]
     pub fn disabled() -> Self {
-        FlistRope::Disabled
+        Self::Disabled
     }
 
     /// A bounded rope whose window starts at the config's minimum budget.
     #[must_use]
     pub fn bounded(config: FlistRopeConfig) -> Self {
-        FlistRope::Bounded {
+        Self::Bounded {
             window: Arc::new(FlistWindow::new(config.min_budget)),
             config,
         }
@@ -477,15 +480,15 @@ impl FlistRope {
     #[must_use]
     pub fn from_governor(governor: &GovernorHandle, config: FlistRopeConfig) -> Self {
         match governor.mode() {
-            GovernorMode::Off => FlistRope::Disabled,
-            GovernorMode::Observe => FlistRope::bounded(config),
+            GovernorMode::Off => Self::Disabled,
+            GovernorMode::Observe => Self::bounded(config),
         }
     }
 
     /// Whether this rope actually bounds the producer.
     #[must_use]
     pub fn is_bounded(&self) -> bool {
-        matches!(self, FlistRope::Bounded { .. })
+        matches!(self, Self::Bounded { .. })
     }
 
     /// Admits `weight` bytes of look-ahead before the producer buffers an entry.
@@ -493,7 +496,7 @@ impl FlistRope {
     /// A no-op on a [`disabled`](Self::disabled) rope; otherwise blocks on the
     /// window until the bytes fit (see [`FlistWindow::admit`]).
     pub fn admit(&self, weight: u64) {
-        if let FlistRope::Bounded { window, .. } = self {
+        if let Self::Bounded { window, .. } = self {
             window.admit(weight);
         }
     }
@@ -503,7 +506,7 @@ impl FlistRope {
     /// A no-op on a [`disabled`](Self::disabled) rope; otherwise frees window room
     /// and wakes parked producers (see [`FlistWindow::release`]).
     pub fn release(&self, weight: u64) {
-        if let FlistRope::Bounded { window, .. } = self {
+        if let Self::Bounded { window, .. } = self {
             window.release(weight);
         }
     }
@@ -515,8 +518,8 @@ impl FlistRope {
     /// clamped into `[min_budget, max_budget]` and applied to the window.
     pub fn actuate(&self, drum_rate_bps: f64) -> u64 {
         match self {
-            FlistRope::Disabled => 0,
-            FlistRope::Bounded { window, config } => {
+            Self::Disabled => 0,
+            Self::Bounded { window, config } => {
                 let target = config.target_budget(drum_rate_bps);
                 window.resize(target);
                 target
@@ -532,8 +535,8 @@ impl FlistRope {
     /// disabled).
     pub fn actuate_from(&self, governor: &GovernorHandle) -> u64 {
         match self {
-            FlistRope::Disabled => 0,
-            FlistRope::Bounded { window, .. } => {
+            Self::Disabled => 0,
+            Self::Bounded { window, .. } => {
                 let drum = governor.drum();
                 if drum == Constraint::Unknown {
                     return window.budget();
@@ -550,8 +553,8 @@ impl FlistRope {
     #[must_use]
     pub fn budget(&self) -> u64 {
         match self {
-            FlistRope::Disabled => 0,
-            FlistRope::Bounded { window, .. } => window.budget(),
+            Self::Disabled => 0,
+            Self::Bounded { window, .. } => window.budget(),
         }
     }
 
@@ -559,8 +562,8 @@ impl FlistRope {
     #[must_use]
     pub fn peak_in_flight(&self) -> u64 {
         match self {
-            FlistRope::Disabled => 0,
-            FlistRope::Bounded { window, .. } => window.peak_in_flight(),
+            Self::Disabled => 0,
+            Self::Bounded { window, .. } => window.peak_in_flight(),
         }
     }
 }

@@ -824,7 +824,7 @@ impl DestinationWriteGuard {
         // the commit is a self-rename that leaves the staged file in place.
         // upstream: receiver.c:1337 `cleanup_disable()` - the completed entry
         // is no longer a scratch temp an abort may unlink.
-        *temp_path = staged.clone();
+        temp_path.clone_from(&staged);
         self.keep_on_abort = true;
         Ok(Some(staged))
     }
@@ -857,7 +857,9 @@ impl DestinationWriteGuard {
                     PartialKind::Dir { remove_dir, .. } | PartialKind::OneInplace { remove_dir, .. },
                 ..
             } => remove_dir.as_deref(),
-            _ => None,
+            GuardStrategy::NamedTempFile { .. } => None,
+            #[cfg(target_os = "linux")]
+            GuardStrategy::Anonymous { .. } => None,
         }
     }
 

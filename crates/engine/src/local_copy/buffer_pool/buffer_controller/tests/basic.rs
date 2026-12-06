@@ -213,8 +213,8 @@ fn ziegler_nichols_default_gains_converge_within_50_samples_to_within_10_percent
     // setpoint exactly. Then the controller's optimum sits at the
     // mid-range default initial size, which is within scope for the
     // proportional-only first step.
-    let mid = (16 * 1024 + 4 * 1024 * 1024) / 2;
-    let k = setpoint as f64 / mid as f64;
+    let mid = i32::midpoint(16 * 1024, 4 * 1024 * 1024);
+    let k = setpoint as f64 / f64::from(mid);
     let cap = setpoint as f64 * 4.0;
     let mut now = Instant::now();
     let mut converged = false;

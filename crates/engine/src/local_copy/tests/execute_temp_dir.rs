@@ -76,7 +76,7 @@ fn execute_with_temp_dir_moves_file_to_destination_on_completion() {
 
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(
         staging_files.is_empty(),
@@ -197,7 +197,7 @@ fn execute_with_temp_dir_handles_multiple_files() {
     // Verify staging directory is empty after completion
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(staging_files.is_empty(), "no temp files should remain");
 }
@@ -264,7 +264,7 @@ fn execute_with_temp_dir_handles_nested_directories() {
     // All temp files should be cleaned up
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(staging_files.is_empty());
 }
@@ -391,7 +391,7 @@ fn execute_with_temp_dir_handles_large_file() {
     // Staging directory should be empty
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(staging_files.is_empty());
 }
@@ -597,7 +597,7 @@ fn execute_dry_run_with_temp_dir_does_not_create_files() {
     // Staging directory should also be empty
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(staging_files.is_empty(), "no temp files in dry run");
 }
@@ -638,7 +638,7 @@ fn execute_inplace_mode_ignores_temp_dir() {
     // With inplace, staging directory should remain empty
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(staging_files.is_empty());
 }
@@ -681,7 +681,7 @@ fn execute_with_temp_dir_cleans_up_on_successful_multi_file_transfer() {
 
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(
         staging_files.is_empty(),
@@ -846,7 +846,7 @@ fn execute_without_temp_dir_creates_temps_alongside_destination() {
     // none should survive a successful transfer.
     let stray_temps: Vec<_> = fs::read_dir(parent)
         .expect("read dir")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .filter(|e| e.file_name().to_string_lossy().starts_with(".dest.txt."))
         .collect();
     assert!(
@@ -929,7 +929,7 @@ fn execute_with_temp_dir_and_whole_file_mode() {
     // Staging directory should be clean
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(staging_files.is_empty());
 }
@@ -1017,10 +1017,7 @@ fn execute_with_temp_dir_second_run_skips_identical_files() {
     let content = b"idempotent content";
     fs::write(&source, content).expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
 
     // First copy -- preserve times so the mtime comparison works on the second run
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -1218,7 +1215,7 @@ fn execute_with_temp_dir_nested_source_uses_flat_staging() {
 
     let staging_files: Vec<_> = fs::read_dir(&temp_staging)
         .expect("read staging")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     assert!(
         staging_files.is_empty(),

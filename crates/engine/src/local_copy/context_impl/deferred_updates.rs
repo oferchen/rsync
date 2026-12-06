@@ -1,6 +1,6 @@
 // `--delay-updates` staging: recording deferred updates during the walk and
 // committing them after it. upstream: receiver.c's delayed-update list.
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Records a finalized directory for the final
     /// [`touch_up_dirs`](Self::touch_up_dirs) pass.
     ///

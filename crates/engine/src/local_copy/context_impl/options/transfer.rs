@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     pub(super) fn copy_links_enabled(&self) -> bool {
         self.options.sender_half().copy_links_enabled()
     }

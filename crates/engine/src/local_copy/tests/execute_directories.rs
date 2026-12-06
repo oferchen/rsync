@@ -1120,7 +1120,7 @@ fn execute_directory_nested_already_exists_merges_content() {
 
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     plan.execute().expect("copy succeeds");
@@ -1489,7 +1489,7 @@ fn execute_directory_ignore_existing_skips_existing_dirs() {
 
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().ignore_existing(true);
 
@@ -1781,7 +1781,7 @@ fn execute_dry_run_with_delete_and_force_reports_all_actions() {
 
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .delete(true)
@@ -2869,10 +2869,7 @@ fn execute_directory_collect_events_records_all_directory_operations() {
     fs::write(nested.join("file.txt"), b"content").expect("write file");
 
     let dest_root = temp.path().join("dest");
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().collect_events(true);
 
@@ -2893,11 +2890,11 @@ fn execute_directory_collect_events_records_all_directory_operations() {
         dir_records.len()
     );
 
-    let file_records: Vec<_> = records
+    let file_records = records
         .iter()
         .filter(|r| matches!(r.action(), LocalCopyAction::DataCopied))
-        .collect();
-    assert_eq!(file_records.len(), 1);
+        .count();
+    assert_eq!(file_records, 1);
 }
 
 #[test]

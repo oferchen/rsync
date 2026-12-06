@@ -337,10 +337,7 @@ fn update_handles_epoch_boundary() {
     set_file_times(&source, epoch_time, epoch_time).expect("set source times");
     set_file_times(&destination, later_time, later_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -369,10 +366,7 @@ fn update_handles_far_future_timestamp() {
     set_file_times(&source, current_time, current_time).expect("set source times");
     set_file_times(&destination, future_time, future_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -466,10 +460,7 @@ fn update_combined_with_checksum_still_skips_newer() {
     set_file_times(&source, older_time, older_time).expect("set source times");
     set_file_times(&destination, newer_time, newer_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan

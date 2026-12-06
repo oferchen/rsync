@@ -635,10 +635,7 @@ fn prune_empty_dirs_source_is_completely_empty() {
     let ctx = test_helpers::setup_copy_test();
     // source is already created but empty
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().prune_empty_dirs(true);
 

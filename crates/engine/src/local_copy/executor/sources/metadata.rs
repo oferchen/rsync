@@ -171,7 +171,7 @@ pub(super) fn compute_relative_paths(
     let relative_root = relative_root.filter(|path| !path.as_os_str().is_empty());
     let relative_parent = relative_root
         .as_ref()
-        .and_then(|root| root.parent().map(|parent| parent.to_path_buf()))
+        .and_then(|root| root.parent().map(std::path::Path::to_path_buf))
         .filter(|parent| !parent.as_os_str().is_empty());
 
     (relative_root, relative_parent)

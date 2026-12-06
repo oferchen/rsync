@@ -173,7 +173,7 @@ fn write_batch_records_metadata_only_iflags_for_kept_dirs_and_symlinks() {
         .times(true)
         .batch_writer(Some(Arc::clone(&writer)));
 
-    let mut src_os = source.clone().into_os_string();
+    let mut src_os = source.into_os_string();
     src_os.push("/");
     let operands = vec![src_os, dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

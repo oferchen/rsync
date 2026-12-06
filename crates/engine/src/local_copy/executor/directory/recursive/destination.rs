@@ -97,7 +97,7 @@ pub(super) fn check_destination_state(
     } else if file_type.is_symlink() && context.keep_dirlinks_enabled() {
         fast_io::destination_at::metadata_secure(destination)
             .ok()
-            .filter(|target| target.is_dir())
+            .filter(fast_io::EntryMetadata::is_dir)
     } else {
         None
     };

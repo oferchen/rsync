@@ -132,7 +132,7 @@ impl DirMergeOptions {
                 enforce_kind,
                 allow_comments: allow,
             },
-            other => other,
+            other @ DirMergeParser::Whitespace { .. } => other,
         };
         self
     }

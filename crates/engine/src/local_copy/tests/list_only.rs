@@ -867,14 +867,12 @@ fn list_only_shows_multiple_file_types_in_single_listing() {
 
         assert!(collector.records.iter().any(|r| {
             r.metadata()
-                .map(|m| m.kind() == LocalCopyFileKind::File)
-                .unwrap_or(false)
+                .is_some_and(|m| m.kind() == LocalCopyFileKind::File)
         }));
 
         assert!(collector.records.iter().any(|r| {
             r.metadata()
-                .map(|m| m.kind() == LocalCopyFileKind::Directory)
-                .unwrap_or(false)
+                .is_some_and(|m| m.kind() == LocalCopyFileKind::Directory)
         }));
     }
 
@@ -911,7 +909,7 @@ fn list_only_shows_multiple_file_types_in_single_listing() {
         let kinds: Vec<_> = collector
             .records
             .iter()
-            .filter_map(|r| r.metadata().map(|m| m.kind()))
+            .filter_map(|r| r.metadata().map(super::plan::LocalCopyMetadata::kind))
             .collect();
 
         assert!(kinds.contains(&LocalCopyFileKind::File));

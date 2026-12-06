@@ -25,7 +25,7 @@ impl LocalCopyOptions {
         I: IntoIterator<Item = P>,
         P: Into<PathBuf>,
     {
-        for path in paths.into_iter() {
+        for path in paths {
             let path = path.into();
             if !path.as_os_str().is_empty() {
                 self.link_dests.push(LinkDestEntry::new(path));

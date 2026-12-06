@@ -105,6 +105,6 @@ impl<A: BufferAllocator> BufferPool<A> {
     fn governor_ceiling(&self) -> Option<usize> {
         self.governor
             .as_ref()
-            .and_then(|actuator| actuator.buffer_pool_ceiling())
+            .and_then(crate::throughput::ActuatorHandle::buffer_pool_ceiling)
     }
 }

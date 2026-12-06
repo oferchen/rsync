@@ -58,7 +58,7 @@ fn upstream_read_batch_counts_created_dirs_symlinks_and_specials() {
     fs::create_dir_all(&dest_write).expect("create write-side dest");
     fs::create_dir_all(&dest_read).expect("create read-side dest");
 
-    let mut src_arg = source.clone().into_os_string();
+    let mut src_arg = source.into_os_string();
     src_arg.push("/");
     let mut write_cmd = Command::new(&oc_rsync);
     write_cmd

@@ -293,7 +293,7 @@ fn detect_relative_prefix_components(operand: &OsStr) -> Option<usize> {
         }
         skip += 1;
         // Check second component for RootDir
-        if let Some(Component::RootDir) = components.next() {
+        if matches!(components.next(), Some(Component::RootDir)) {
             skip += 1;
         }
     } else if matches!(first, Component::RootDir) {
@@ -372,11 +372,11 @@ fn detect_marker_components_windows(operand: &OsStr) -> Option<usize> {
     use std::os::windows::ffi::OsStrExt;
 
     fn is_separator(unit: u16) -> bool {
-        unit == b'/' as u16 || unit == b'\\' as u16
+        unit == u16::from(b'/') || unit == u16::from(b'\\')
     }
 
     fn is_single_dot(units: &[u16]) -> bool {
-        units.len() == 1 && units[0] == b'.' as u16
+        units.len() == 1 && units[0] == u16::from(b'.')
     }
 
     let units: Vec<u16> = operand.encode_wide().collect();
@@ -388,7 +388,7 @@ fn detect_marker_components_windows(operand: &OsStr) -> Option<usize> {
     let mut index = 0;
     let mut count = 0;
 
-    if len >= 2 && units[1] == b':' as u16 {
+    if len >= 2 && units[1] == u16::from(b':') {
         count += 1;
         index = 2;
         if index < len && is_separator(units[index]) {
@@ -462,7 +462,7 @@ pub(crate) fn has_trailing_separator(path: &OsStr) -> bool {
             }
         }
 
-        last_nonzero.is_some_and(|ch| ch == b'/' as u16 || ch == b'\\' as u16)
+        last_nonzero.is_some_and(|ch| ch == u16::from(b'/') || ch == u16::from(b'\\'))
     }
 
     #[cfg(not(any(unix, windows)))]

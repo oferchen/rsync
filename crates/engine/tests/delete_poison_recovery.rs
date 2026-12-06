@@ -76,7 +76,7 @@ type PlanStore = Mutex<HashMap<PathBuf, DeletePlan>>;
 /// implementations must remain byte-equivalent.
 #[inline]
 fn lock_or_recover<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Ordering barrier: the poisoner has left its scope, so survivors may assert
