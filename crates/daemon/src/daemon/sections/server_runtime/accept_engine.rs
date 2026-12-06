@@ -585,12 +585,12 @@ fn try_build_kqueue_engine(
     match KqueueAcceptEngine::new(
         clones,
         bound_addresses,
-        state.log_sink.clone(),
+        state.log_sink.cloned(),
         Some(KqueueAcceptEngine::WAIT_TIMEOUT),
     ) {
         Ok(engine) => Ok(Box::new(engine)),
         Err(error) => {
-            if let Some(log) = state.log_sink.as_ref() {
+            if let Some(log) = state.log_sink {
                 let text =
                     format!("kqueue accept engine unavailable, using blocking accept: {error}");
                 let message = rsync_info!(text).with_role(Role::Daemon);
@@ -636,7 +636,7 @@ fn build_accept_engine(
         listeners
     };
 
-    let engine = PollAcceptEngine::new(listeners, bound_addresses, state.log_sink.clone())?;
+    let engine = PollAcceptEngine::new(listeners, bound_addresses, state.log_sink.cloned())?;
     #[cfg(all(unix, feature = "quic"))]
     let engine = engine.with_quic_front(quic_front);
     Ok(Box::new(engine))
@@ -653,7 +653,7 @@ fn run_accept_loop(
     state: &mut AcceptLoopState<'_>,
 ) -> Result<(), DaemonError> {
     loop {
-        if let Some(true) = check_signals_and_maintain(state) {
+        if check_signals_and_maintain(state) == Some(true) {
             break;
         }
 

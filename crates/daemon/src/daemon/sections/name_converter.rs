@@ -536,7 +536,7 @@ mod name_converter_tests {
 
     #[cfg(unix)]
     fn requests_seen(log: &std::path::Path) -> usize {
-        std::fs::read(log).map(|bytes| bytes.len()).unwrap_or(0)
+        std::fs::read(log).map_or(0, |bytes| bytes.len())
     }
 
     #[cfg(unix)]

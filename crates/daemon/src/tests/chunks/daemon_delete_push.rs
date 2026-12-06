@@ -113,7 +113,7 @@ fn daemon_delete_push_removes_extraneous_destination_files() {
 
     // Phase 2: Push with --delete - extraneous file B should be removed
     {
-        let mut source_arg = source_dir.clone().into_os_string();
+        let mut source_arg = source_dir.into_os_string();
         source_arg.push("/");
         let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 

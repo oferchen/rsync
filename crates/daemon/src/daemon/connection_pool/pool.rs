@@ -137,8 +137,7 @@ impl ConnectionPool {
     pub fn connections_from_ip(&self, ip: &IpAddr) -> u32 {
         self.ip_stats
             .get(ip)
-            .map(|stats| stats.active_connections)
-            .unwrap_or(0)
+            .map_or(0, |stats| stats.active_connections)
     }
 
     /// Checks if a new connection from `ip` would exceed `limit` registered
@@ -311,7 +310,7 @@ impl ConnectionPool {
     pub fn aggregate_stats(&self) -> AggregateStats {
         let mut stats = AggregateStats::default();
 
-        for entry in self.connections.iter() {
+        for entry in &self.connections {
             let info = entry.value();
             stats.total_connections += 1;
             if info.active {

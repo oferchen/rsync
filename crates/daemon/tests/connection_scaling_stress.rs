@@ -146,10 +146,10 @@ struct StressResult {
 
 impl StressResult {
     fn print(&self) {
-        let peak_rss = self
-            .peak_rss_bytes
-            .map(|bytes| format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0)))
-            .unwrap_or_else(|| String::from("n/a"));
+        let peak_rss = self.peak_rss_bytes.map_or_else(
+            || String::from("n/a"),
+            |bytes| format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0)),
+        );
         let per_conn_us = if self.succeeded > 0 {
             self.wall.as_micros() as f64 / f64::from(self.succeeded)
         } else {
@@ -601,12 +601,11 @@ fn thread_per_connection_scaling_ladder() {
         let p99 = r
             .latency
             .as_ref()
-            .map(|l| l.p99_us.to_string())
-            .unwrap_or_else(|| "n/a".to_string());
-        let peak = r
-            .peak_rss_bytes
-            .map(|b| format!("{:.1}", b as f64 / (1024.0 * 1024.0)))
-            .unwrap_or_else(|| "n/a".to_string());
+            .map_or_else(|| "n/a".to_string(), |l| l.p99_us.to_string());
+        let peak = r.peak_rss_bytes.map_or_else(
+            || "n/a".to_string(),
+            |b| format!("{:.1}", b as f64 / (1024.0 * 1024.0)),
+        );
         let stack = if r.succeeded > 0 {
             let total = u64::from(r.succeeded) * DEFAULT_THREAD_STACK_BYTES;
             format!("{:.1}", total as f64 / (1024.0 * 1024.0))

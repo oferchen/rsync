@@ -328,7 +328,7 @@ impl DrainingReader {
             *guard = Some(handle);
         }
 
-        let reader = DrainingReader {
+        let reader = Self {
             rx,
             residual: Vec::new(),
             residual_pos: 0,
@@ -713,7 +713,7 @@ mod draining_reader_tests {
         // the bound: the assertion is on the ARM being consulted at all, not on
         // any elapsed wall-clock interval.
         let (client, _peer) = silent_socket_pair();
-        let deadline = TransferDeadline::arm(Some(Duration::ZERO));
+        let deadline = Some(TransferDeadline::arm(Duration::ZERO));
         let (mut reader, handle) = DrainingReader::new(client, deadline);
 
         // ⚠ The read runs on a worker with a bounded wait, NOT inline. Without
@@ -747,7 +747,7 @@ mod draining_reader_tests {
         // ticks occur and the payload still arrives intact.
         let payload: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
         let sock = spawn_socket_feeder(payload.clone(), 1024);
-        let deadline = TransferDeadline::arm(Some(Duration::from_secs(3600)));
+        let deadline = Some(TransferDeadline::arm(Duration::from_secs(3600)));
         let (mut reader, _handle) = DrainingReader::new(sock, deadline);
 
         let mut received = Vec::new();

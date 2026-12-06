@@ -65,7 +65,7 @@ fn apply_module_directive(
         // upstream: daemon-parm.txt `STRING name` (P_LOCAL) - a `name` line
         // overwrites the section's own name, which is what lp_number() looks a
         // module up by and what the listing prints (clientserver.c:1381).
-        "name" => builder.name = value.to_owned(),
+        "name" => value.clone_into(&mut builder.name),
         // upstream: an empty P_PATH stores "", which rsync_module() refuses
         // when the module is selected (clientserver.c:877-881).
         "path" => builder.set_path(PathBuf::from(strip_trailing_slashes(value))),

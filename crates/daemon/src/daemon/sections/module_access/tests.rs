@@ -1378,7 +1378,9 @@ mod module_access_tests {
     fn session_zero_copy_policy(daemon_args: &[&str]) -> fast_io::ZeroCopyPolicy {
         use crate::test_env::{ENV_LOCK, EnvGuard};
 
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _env = EnvGuard::remove(fast_io::ZERO_COPY_ENV);
         let mut args: Vec<OsString> = daemon_args.iter().map(OsString::from).collect();
         args.push(OsString::from("--module"));
@@ -5006,7 +5008,7 @@ mod module_access_tests {
             "upload/".to_owned(),
         ];
         let paths = extract_module_relative_paths(&args, "upload");
-        assert_eq!(paths, vec!["".to_owned()]);
+        assert_eq!(paths, vec![String::new()]);
     }
 
     #[test]

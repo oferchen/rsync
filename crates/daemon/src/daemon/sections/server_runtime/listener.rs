@@ -167,7 +167,7 @@ fn log_progress_summary(
     served: usize,
     start_time: SystemTime,
 ) {
-    let uptime_secs = start_time.elapsed().map(|d| d.as_secs()).unwrap_or(0);
+    let uptime_secs = start_time.elapsed().map_or(0, |d| d.as_secs());
 
     let hours = uptime_secs / 3600;
     let minutes = (uptime_secs % 3600) / 60;

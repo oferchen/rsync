@@ -105,7 +105,7 @@ fn allowed_syscall_succeeds_under_filter() {
             return 77;
         }
         // getpid is in the allowlist - must succeed without trapping.
-        if std::process::id() == 0 { 1 } else { 0 }
+        i32::from(std::process::id() == 0)
     });
 
     let code = match end {
@@ -312,12 +312,7 @@ fn the_delay_updates_staging_sequence_runs_under_the_worker_filter() {
     let (mut reader, writer) = io::pipe().expect("pipe failed");
 
     let staged = staging.join("payload");
-    let child_paths = (
-        staging,
-        staged,
-        destination.clone(),
-        backup_dir.join("payload"),
-    );
+    let child_paths = (staging, staged, destination, backup_dir.join("payload"));
     let end = fork_run(move || {
         let (staging, staged, destination, backup) = child_paths;
         match apply_worker_seccomp_filter() {

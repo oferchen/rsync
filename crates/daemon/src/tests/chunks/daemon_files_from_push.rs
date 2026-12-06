@@ -75,15 +75,13 @@ fn daemon_files_from_push_limits_transferred_files() {
     // Drop the probe connection so the daemon worker finishes quickly
     drop(probe_stream);
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 
     let client_config = core::client::ClientConfig::builder()
         .transfer_args([source_arg, OsString::from(&rsync_url)])
-        .files_from(core::client::FilesFromSource::LocalFile(
-            files_from_path.clone(),
-        ))
+        .files_from(core::client::FilesFromSource::LocalFile(files_from_path))
         .build();
 
     let result = core::client::run_client(client_config);

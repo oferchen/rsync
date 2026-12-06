@@ -160,3 +160,6 @@ metadata = { path = "../metadata", default-features = false }
 [[bench]]
 name = "daemon_benchmark"
 harness = false
+
+[lints]
+workspace = true

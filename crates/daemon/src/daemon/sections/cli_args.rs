@@ -142,8 +142,7 @@ where
     let uninstall_service = matches.get_flag("uninstall-service");
     let remainder: Vec<OsString> = matches
         .remove_many::<OsString>("args")
-        .map(|values| values.collect())
-        .unwrap_or_default();
+        .map_or_default(std::iter::Iterator::collect);
     let show_help = matches.get_flag("help")
         || remainder
             .iter()

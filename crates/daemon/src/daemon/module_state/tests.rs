@@ -156,7 +156,7 @@ fn module_definition_matches_upstream_rsync_fns_allow_list() {
         ..Default::default()
     };
     for ip in [
-        Ipv4Addr::new(127, 0, 0, 1),
+        Ipv4Addr::LOCALHOST,
         Ipv4Addr::new(127, 0, 0, 255),
         Ipv4Addr::new(192, 168, 1, 1),
         Ipv4Addr::new(192, 168, 255, 254),
@@ -440,7 +440,7 @@ fn aborted_transfer_releases_connection_slot() {
         runtime.try_acquire_connection(),
         Err(ModuleConnectionError::Limit { configured: 4 })
     ));
-    guards.pop();
+    drop(guards.pop().expect("every slot is held"));
     runtime
         .try_acquire_connection()
         .expect("a released slot must admit a new connection");
@@ -497,7 +497,7 @@ fn module_peer_hostname_returns_none_when_lookup_disabled() {
         ..Default::default()
     };
     let mut cache = None;
-    let addr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
+    let addr = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let result = module_peer_hostname(&def, &mut cache, addr, false);
     assert!(result.is_none());
 }
@@ -509,7 +509,7 @@ fn module_peer_hostname_returns_none_when_no_hostname_patterns() {
         ..Default::default()
     };
     let mut cache = None;
-    let addr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
+    let addr = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let result = module_peer_hostname(&def, &mut cache, addr, true);
     assert!(result.is_none());
 }
@@ -521,7 +521,7 @@ fn module_peer_hostname_uses_cache() {
         ..Default::default()
     };
     let mut cache = Some(Ok("cached.example.com".to_owned()));
-    let addr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
+    let addr = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let result = module_peer_hostname(&def, &mut cache, addr, true);
     assert_eq!(result, Some("cached.example.com"));
 }
@@ -661,15 +661,12 @@ fn build_module_runtimes_honours_per_module_lock_file() {
     };
     let own_twin = ModuleDefinition {
         name: "twin".to_owned(),
-        lock_file: Some(own.clone()),
+        lock_file: Some(own),
         ..Default::default()
     };
 
-    let runtimes = build_module_runtimes(
-        vec![shared_def, own_def, own_twin],
-        &Some(std::sync::Arc::clone(&global)),
-    )
-    .expect("build runtimes");
+    let runtimes = build_module_runtimes(vec![shared_def, own_def, own_twin], Some(&global))
+        .expect("build runtimes");
 
     // A module without an override shares the daemon-wide limiter.
     assert!(std::sync::Arc::ptr_eq(

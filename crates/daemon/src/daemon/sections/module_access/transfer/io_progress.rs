@@ -4,13 +4,14 @@
 // load-bearing and all three are reproduced here:
 //
 //  1. `if (!io_timeout) return;` - an unset timeout means NO check at all.
-//     [`TransferDeadline::arm`] returns `None` for `None`, so an unconfigured
-//     module has no deadline object to consult and pays no clock cost.
+//     [`TransferDeadline::for_session`] returns `None` for an unset timeout,
+//     so an unconfigured module has no deadline object to consult and pays no
+//     clock cost.
 //  2. `if (am_receiver) return;` - the RECEIVER never times out. Upstream's own
 //     comment (io.c:233-243) explains why: a receiver can spend a long time
 //     hashing without touching the socket, so timing it out would abort healthy
-//     work. The role gate lives at the call site, which is the only place that
-//     knows the negotiated role.
+//     work. [`TransferDeadline::for_session`] applies this gate with clause 1,
+//     taking the negotiated role from the call site.
 //  3. `chk = MAX(last_io_out, last_io_in)` - idleness is measured from the
 //     LATER of the last read and the last WRITE. [`IoProgress`] is therefore a
 //     single cell stamped by BOTH directions; the maximum falls out of "most
@@ -93,18 +94,31 @@ struct TransferDeadline {
 }
 
 impl TransferDeadline {
-    /// Arms the deadline, or returns `None` when upstream would not check.
+    /// The deadline for one transfer session, or `None` where upstream would
+    /// not check.
     ///
-    /// upstream: io.c:244-245 - `if (!io_timeout) return;`. `None` in, `None`
-    /// out: an unconfigured `timeout` leaves the transfer phase unbounded, which
-    /// is upstream's default (`io_timeout = 0`). The clock is owned by the
-    /// deadline rather than passed alongside it, so a session with no timeout
-    /// never allocates or stamps one.
-    fn arm(timeout: Option<Duration>) -> Option<Self> {
-        timeout.map(|timeout| Self {
+    /// upstream: io.c:244-245 `if (!io_timeout) return;` - an unconfigured
+    /// timeout leaves the transfer phase unbounded, upstream's default
+    /// (`io_timeout = 0`). upstream: io.c:257-258 `if (am_receiver) return;` -
+    /// a receiver never times out (clause 2 above).
+    fn for_session(role: ServerRole, io_timeout: Option<NonZeroU64>) -> Option<Self> {
+        match role {
+            ServerRole::Receiver => None,
+            ServerRole::Generator => {
+                io_timeout.map(|secs| Self::arm(Duration::from_secs(secs.get())))
+            }
+        }
+    }
+
+    /// Arms the deadline for a configured timeout.
+    ///
+    /// The clock is owned by the deadline rather than passed alongside it, so a
+    /// session with no timeout never allocates or stamps one.
+    fn arm(timeout: Duration) -> Self {
+        Self {
             progress: Arc::new(IoProgress::new()),
             timeout,
-        })
+        }
     }
 
     /// The clock both directions stamp.
@@ -188,8 +202,11 @@ mod io_progress_tests {
     //! clock is driven by a spin on its own `elapsed()`, and expiry is decided
     //! by the configured bound, so no test depends on a scheduler window.
 
-    use super::{IoProgress, TransferDeadline, io_timeout_message, writer_marking_progress};
+    use super::{
+        IoProgress, ServerRole, TransferDeadline, io_timeout_message, writer_marking_progress,
+    };
     use std::io::Write;
+    use std::num::NonZeroU64;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
     use std::time::Duration;
@@ -213,19 +230,30 @@ mod io_progress_tests {
         // upstream: io.c:244-245 `if (!io_timeout) return;` - with no timeout
         // there is nothing to check, so no deadline object exists at all and
         // the transfer phase stays unbounded.
-        assert!(TransferDeadline::arm(None).is_none());
+        assert!(TransferDeadline::for_session(ServerRole::Generator, None).is_none());
     }
 
     #[test]
-    fn a_configured_timeout_arms_a_deadline() {
-        // Non-vacuity companion for the clause above: the `None` result must
-        // come from the absent timeout, not from `arm` never succeeding.
-        assert!(TransferDeadline::arm(Some(NEVER)).is_some());
+    fn a_receiver_arms_no_deadline() {
+        // upstream: io.c:257-258 `if (am_receiver) return;` - a receiver can
+        // hash for a long time without touching the socket.
+        let timeout = NonZeroU64::new(5);
+        assert!(TransferDeadline::for_session(ServerRole::Receiver, timeout).is_none());
+    }
+
+    #[test]
+    fn a_configured_timeout_arms_the_generator_with_its_bound() {
+        // Non-vacuity companion for the two clauses above: the `None` results
+        // come from the role and the absent timeout, not from a constructor
+        // that never arms.
+        let deadline = TransferDeadline::for_session(ServerRole::Generator, NonZeroU64::new(5))
+            .expect("a configured timeout arms the generator");
+        assert_eq!(deadline.timeout, Duration::from_secs(5));
     }
 
     #[test]
     fn a_deadline_below_the_bound_has_not_expired() {
-        let deadline = TransferDeadline::arm(Some(NEVER)).expect("armed");
+        let deadline = TransferDeadline::arm(NEVER);
         assert!(deadline.expired().is_none());
     }
 
@@ -233,7 +261,7 @@ mod io_progress_tests {
     fn a_deadline_at_or_past_the_bound_has_expired() {
         // upstream: io.c:261 compares with `>=`, so an idle interval equal to
         // the bound already counts as expired.
-        let deadline = TransferDeadline::arm(Some(ALWAYS)).expect("armed");
+        let deadline = TransferDeadline::arm(ALWAYS);
         assert!(deadline.expired().is_some());
     }
 
@@ -242,7 +270,7 @@ mod io_progress_tests {
         // upstream: io.c:260 `chk = MAX(last_io_out, last_io_in)` - the WRITE
         // half. Without this the deadline would measure reads alone and abort
         // a healthy send whose peer is simply quiet.
-        let deadline = TransferDeadline::arm(Some(NEVER)).expect("armed");
+        let deadline = TransferDeadline::arm(NEVER);
         let progress = deadline.progress();
         advance_past_one_millisecond(&progress);
 
@@ -284,7 +312,7 @@ mod io_progress_tests {
     #[test]
     fn the_wrapped_writer_is_byte_transparent() {
         // Stamping must not disturb the wire: the wrapper forwards every byte.
-        let deadline = TransferDeadline::arm(Some(NEVER)).expect("armed");
+        let deadline = TransferDeadline::arm(NEVER);
         let sink = RecordingSink::default();
         let mut writer = writer_marking_progress(Box::new(sink.clone()), Some(&deadline));
         writer.write_all(b"@RSYNCD: OK\n").expect("write");

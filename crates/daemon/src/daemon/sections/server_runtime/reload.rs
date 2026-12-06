@@ -18,7 +18,7 @@
 fn reload_daemon_config(
     config_path: Option<&Path>,
     dparams: &[String],
-    connection_limiter: &Option<Arc<ConnectionLimiter>>,
+    connection_limiter: Option<&Arc<ConnectionLimiter>>,
     modules: &mut Arc<Vec<ModuleRuntime>>,
     motd_lines: &mut Arc<Vec<String>>,
     log_sink: Option<&SharedLogSink>,

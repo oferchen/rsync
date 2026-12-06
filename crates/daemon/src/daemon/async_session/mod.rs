@@ -99,7 +99,7 @@ mod tests {
             let listener = AsyncDaemonListener::bind(config).await.unwrap();
             let addr = listener.local_addr().unwrap();
 
-            assert_eq!(addr.ip(), IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)));
+            assert_eq!(addr.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
             assert_ne!(addr.port(), 0);
         });
     }

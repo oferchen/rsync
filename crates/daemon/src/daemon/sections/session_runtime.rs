@@ -246,7 +246,7 @@ fn detect_session_style(stream: &TcpStream, fallback_available: bool) -> io::Res
         (Err(error), Ok(())) => Err(error),
         (Err(primary), Err(restore)) => Err(io::Error::new(
             primary.kind(),
-            format!("{primary}; also failed to restore blocking mode: {restore}",),
+            format!("{primary}; also failed to restore blocking mode: {restore}"),
         )),
     }
 }

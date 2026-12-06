@@ -49,8 +49,8 @@ fn production_allowlist_covers_a_clean_transfer_slice() {
     fs::write(&basis_path, vec![0xAB; 4096]).expect("write basis");
     let target_path = tmp.path().join("target.txt");
 
-    let basis_path_for_child = basis_path.clone();
-    let target_path_for_child = target_path.clone();
+    let basis_path_for_child = basis_path;
+    let target_path_for_child = target_path;
 
     let end = fork_run(|| {
         // 1. Install the production filter. Identical to what

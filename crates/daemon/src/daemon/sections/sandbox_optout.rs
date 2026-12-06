@@ -100,7 +100,9 @@ mod sandbox_optout_tests {
 
     #[test]
     fn every_layer_engages_when_no_variable_is_set() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for layer in LAYERS {
             let _disable = EnvGuard::remove(layer.disable_var());
             let _enable = EnvGuard::remove(layer.enable_var());
@@ -110,7 +112,9 @@ mod sandbox_optout_tests {
 
     #[test]
     fn a_truthy_disable_variable_opts_the_layer_out() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for layer in LAYERS {
             let _enable = EnvGuard::remove(layer.enable_var());
             for value in ["1", "yes", "true", "on"] {
@@ -126,19 +130,23 @@ mod sandbox_optout_tests {
 
     #[test]
     fn an_empty_or_false_disable_variable_leaves_the_layer_engaged() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for layer in LAYERS {
             let _enable = EnvGuard::remove(layer.enable_var());
             for value in ["", "0", "false", "FALSE"] {
                 let _disable = EnvGuard::set(layer.disable_var(), OsStr::new(value));
-                assert_eq!(layer.operator_optout_var(), None, "{layer:?} value {value}",);
+                assert_eq!(layer.operator_optout_var(), None, "{layer:?} value {value}");
             }
         }
     }
 
     #[test]
     fn a_negated_enable_variable_opts_the_layer_out() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for layer in LAYERS {
             let _disable = EnvGuard::remove(layer.disable_var());
             for value in ["0", "false", "False"] {
@@ -154,7 +162,9 @@ mod sandbox_optout_tests {
 
     #[test]
     fn a_truthy_enable_variable_leaves_the_layer_engaged() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for layer in LAYERS {
             let _disable = EnvGuard::remove(layer.disable_var());
             let _enable = EnvGuard::set(layer.enable_var(), OsStr::new("1"));
@@ -164,7 +174,9 @@ mod sandbox_optout_tests {
 
     #[test]
     fn the_two_layers_read_disjoint_variables() {
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for layer in LAYERS {
             let other = if layer == SandboxLayer::Landlock {
                 SandboxLayer::Seccomp

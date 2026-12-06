@@ -416,7 +416,7 @@ impl ModuleDefinition {
             && self
                 .hosts_deny
                 .iter()
-                .any(|pattern| pattern.requires_hostname())
+                .any(super::super::HostPattern::requires_hostname)
         {
             return false;
         }

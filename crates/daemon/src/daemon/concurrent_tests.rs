@@ -275,8 +275,6 @@ fn concurrent_pruning() {
     let pool = Arc::new(ConnectionPool::new());
 
     // Register entries and mark half as completed/inactive
-    let mut session_ids = vec![];
-    let mut conn_ids = vec![];
     for i in 0..200 {
         let addr = test_addr(i as u8, 10000 + i as u16);
         let session_id = registry.register(addr, None);
@@ -286,9 +284,6 @@ fn concurrent_pruning() {
             registry.set_state(&session_id, SessionState::Completed);
             pool.set_active(&conn_id, false);
         }
-
-        session_ids.push(session_id);
-        conn_ids.push(conn_id);
     }
 
     let barrier = Arc::new(Barrier::new(4));

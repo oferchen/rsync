@@ -70,7 +70,7 @@ struct ModuleRequestContext<'a> {
     conn_state: ConnectionState,
 }
 
-impl<'a> ModuleRequestContext<'a> {
+impl ModuleRequestContext<'_> {
     /// Returns the peer host string that every log escape, daemon log line and
     /// `RSYNC_HOST_NAME` renders, in upstream's shape: the resolved name, else
     /// `UNKNOWN` when a lookup was attempted, else `UNDETERMINED`.

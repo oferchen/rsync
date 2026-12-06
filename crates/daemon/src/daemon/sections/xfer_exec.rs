@@ -670,7 +670,7 @@ mod xfer_exec_tests {
     fn xfer_exec_enabled_returns_true_when_env_unset() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _guard = crate::test_env::EnvGuard::remove("RSYNC_NO_XFER_EXEC");
         assert!(xfer_exec_enabled());
     }
@@ -679,7 +679,7 @@ mod xfer_exec_tests {
     fn xfer_exec_enabled_returns_false_when_env_set() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _guard =
             crate::test_env::EnvGuard::set("RSYNC_NO_XFER_EXEC", std::ffi::OsStr::new("1"));
         assert!(!xfer_exec_enabled());
@@ -689,7 +689,7 @@ mod xfer_exec_tests {
     fn xfer_exec_enabled_returns_false_for_empty_value() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _guard = crate::test_env::EnvGuard::set("RSYNC_NO_XFER_EXEC", std::ffi::OsStr::new(""));
         assert!(!xfer_exec_enabled());
     }
