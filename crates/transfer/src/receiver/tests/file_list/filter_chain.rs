@@ -365,31 +365,23 @@ fn delete_ordinary_subdir_succeeds_with_no_io_error() {
     );
 }
 
-/// UTS-16.b.6 regression: the chdir-symlink-race attack window. An
-/// attacker plants a symlink at `dest/symlinkattack` pointing outside
-/// the destination root before the receiver's `--delete` scan runs.
-/// The sandbox-anchored scan must refuse to descend through the
-/// symlink and surface `IOERR_GENERAL` so the receiver returns
-/// exit code 23 (`RERR_PARTIAL`) instead of completing silently
-/// while leaving the attacker's symlink in place.
+/// A destination subdirectory replaced by a symlink that leaves the
+/// destination is still listed by the `--delete` scan, as rsync 3.5.2 lists
+/// it, but nothing below it is removed: each removal goes through the
+/// confined unlink, which refuses and reports the transfer error that lifts
+/// the exit code to 23.
 ///
-/// Additionally asserts the outside tree is untouched - the
-/// symlink-refusal must close the syscall before any unlink can
-/// land on the attacker-chosen inode.
-///
-/// upstream: clientserver.c:1022 `use_secure_symlinks` gates the
-/// `do_*_at` wrappers in `syscall.c`; `secure_relative_open` returns
-/// `errno=ELOOP` and the caller sets `io_error |= IOERR_GENERAL`.
+/// upstream: flist.c:2373 - `get_dirlist()` opens with a plain `opendir()`;
+/// syscall.c:866-924 - `do_unlink_at()` resolves the parent with
+/// `secure_relative_dirfd()`, which refuses the escape with `ELOOP`.
 #[cfg(unix)]
 #[test]
-fn delete_symlinked_subdir_surfaces_ioerr_general() {
+fn delete_below_an_escaping_dir_symlink_removes_nothing() {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::symlink;
     use std::sync::Arc;
 
     use tempfile::TempDir;
-
-    use crate::generator::io_error_flags::{IOERR_GENERAL, to_exit_code};
 
     let temp_dir = TempDir::new().unwrap();
     let parent = std::fs::canonicalize(temp_dir.path()).unwrap();
@@ -405,11 +397,7 @@ fn delete_symlinked_subdir_surfaces_ioerr_general() {
     let dest = parent.join("dest");
     std::fs::create_dir(&dest).unwrap();
 
-    // Attacker swaps the destination subdir for a symlink to the
-    // sensitive tree above. The receiver's flist names `symlinkattack/`
-    // as a real subdir, so the scan path matches a single-component
-    // leaf under the sandbox root - the sandbox helper takes the
-    // anchored fast path with O_NOFOLLOW and refuses the leaf.
+    // The destination subdir is swapped for a symlink to the tree above.
     let attack_link = dest.join("symlinkattack");
     symlink(&outside, &attack_link).unwrap();
 
@@ -421,12 +409,8 @@ fn delete_symlinked_subdir_surfaces_ioerr_general() {
     )];
     let mut ctx = ReceiverContext::new_for_test(&handshake, config);
 
-    // Sender's flist advertises `symlinkattack/` as a directory with a
-    // child, so the deletion scan tries to enumerate the destination
-    // subdir `dest/symlinkattack` to find extraneous entries. The
-    // attacker-controlled destination is a symlink, so the
-    // sandbox-anchored `read_dir` must refuse the leaf with ELOOP /
-    // ENOTDIR rather than enumerating the outside tree.
+    // The file list names `symlinkattack/` as a directory holding only
+    // `keep.txt`, so `sentinel` in the linked tree is extraneous.
     ctx.file_list
         .push(FileEntry::new_directory(".".into(), 0o755));
     ctx.file_list
@@ -440,25 +424,16 @@ fn delete_symlinked_subdir_surfaces_ioerr_general() {
     let sandbox = Arc::new(::fast_io::DirSandbox::open_root(&dest).expect("open sandbox"));
 
     let mut writer = TestDeletionWriter;
-    let (_stats, io_error_bits, _) = ctx
+    let (stats, _io_error_bits, _victims) = ctx
         .delete_extraneous_files(&dest, Some(&sandbox), &mut writer)
-        .expect("delete pass returns Ok with IOERR_GENERAL surfaced via bits");
+        .expect("a refused removal is reported, not fatal");
 
+    assert_eq!(stats.total(), 0, "nothing below the link may be removed");
     assert!(
-        io_error_bits & IOERR_GENERAL != 0,
-        "sandbox-rejected scan of a symlinked subdir must surface IOERR_GENERAL \
-         (got 0x{io_error_bits:x})"
-    );
-    assert_eq!(
-        to_exit_code(io_error_bits),
-        23,
-        "IOERR_GENERAL must map to exit code 23 (RERR_PARTIAL)"
+        ctx.got_xfer_error.get(),
+        "the refused removal must lift the exit code to 23"
     );
 
-    // Defense-in-depth assertion: the outside tree must be untouched.
-    // The sandbox helper closes the syscall at the O_NOFOLLOW probe
-    // before any unlink dispatch, so the attacker-chosen inode never
-    // sees a write.
     assert!(
         outside.is_dir(),
         "the outside tree must survive the refused scan"
@@ -473,10 +448,7 @@ fn delete_symlinked_subdir_surfaces_ioerr_general() {
         "the outside sentinel contents must be untouched"
     );
 
-    // The symlink itself stays in place - the scan refusal must not
-    // implicitly unlink the attacker's symlink either; that decision
-    // belongs to the explicit per-entry deletion path, which the
-    // refusal short-circuited.
+    // The link is in the file list as a directory, so it is not a victim.
     assert!(
         attack_link
             .symlink_metadata()
