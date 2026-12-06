@@ -6,8 +6,8 @@
 
 use std::cmp::Ordering;
 
-use crate::xattr::XattrList;
 use crate::xattr::wire::checksum_matches;
+use crate::xattr::{XattrList, XattrState};
 
 /// Returns `true` when the sender's extended-attribute list differs from the
 /// receiver's on-disk attributes.
@@ -149,7 +149,7 @@ pub fn mark_xattr_requests(
                 && checksum_matches(s.datum(), rec[ri].datum(), checksum_seed);
             // upstream: xattrs.c:617-618 - `if (!same && find_all && datum[0]
             // == XSTATE_ABBREV) datum[0] = XSTATE_TODO`.
-            if !same {
+            if !same && s.state() == XattrState::Abbrev {
                 s.mark_todo();
                 any = true;
             }
@@ -168,6 +168,23 @@ mod tests {
     use super::*;
     use crate::xattr::wire::compute_xattr_checksum;
     use crate::xattr::{MAX_FULL_DATUM, XattrEntry, XattrList, XattrState};
+
+    /// upstream: xattrs.c:617-618 - only an item still in `XSTATE_ABBREV`
+    /// becomes a request. One an earlier entry already asked for is done, and
+    /// asking again makes the sender exit (`xattrs.c:769-772`).
+    #[test]
+    fn an_item_already_asked_for_is_not_requested_again() {
+        let mut settled = XattrEntry::abbreviated("user.k", vec![0xAB; 16], 100);
+        settled.set_num(1);
+        settled.mark_done();
+        let mut open = XattrEntry::abbreviated("user.z", vec![0xCD; 16], 64);
+        open.set_num(2);
+        let mut sender = XattrList::with_entries(vec![settled, open]);
+
+        assert!(mark_xattr_requests(&mut sender, &XattrList::new(), 0));
+        assert_eq!(sender.entries()[0].state(), XattrState::Done);
+        assert_eq!(sender.entries()[1].state(), XattrState::Todo);
+    }
 
     fn list(entries: Vec<XattrEntry>) -> XattrList {
         XattrList::with_entries(entries)

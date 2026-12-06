@@ -1003,7 +1003,8 @@ impl ReceiverContext {
         modify_window: metadata::ModifyWindow,
     ) -> u32 {
         use crate::generator::ItemFlags;
-        let new_iflags = |base: u32| base | ItemFlags::ITEM_IS_NEW;
+        // upstream: generator.c:616-621 - the `statret < 0` leg of itemize()
+        let new_iflags = |base: u32| self.itemize_existing_flags(entry, dest_path, None, base);
         if entry.is_dir() {
             // upstream: generator.c:1907-1909 - new dir -> ITEM_LOCAL_CHANGE |
             // ITEM_IS_NEW; existing dir -> itemize() attribute diff.
@@ -1040,10 +1041,11 @@ impl ReceiverContext {
             }
         } else if entry.is_device() || entry.is_special() {
             // upstream: generator.c:2132-2136 - a node newly materialised via do_mknod
-            // is ITEM_IS_NEW; an existing node of the same type is metadata-only.
+            // is itemized from ITEM_LOCAL_CHANGE | ITEM_REPORT_CHANGE and is
+            // ITEM_IS_NEW; an existing node of the same type is metadata-only.
             match fs::symlink_metadata(dest_path) {
                 Ok(_) => 0,
-                Err(_) => new_iflags(ItemFlags::ITEM_LOCAL_CHANGE),
+                Err(_) => new_iflags(ItemFlags::ITEM_LOCAL_CHANGE | ItemFlags::ITEM_REPORT_CHANGE),
             }
         } else {
             // upstream: generator.c:2416-2428 - regular file at notify_others:
@@ -1363,11 +1365,14 @@ impl ReceiverContext {
     ///
     /// `preserve_xattrs` is the only gate upstream places *inside* `itemize()`
     /// (`generator.c:583`); the `itemizing` test sits at each of its call sites
-    /// (`generator.c:2248`, `:1939`). Folding both in here keeps the extra
-    /// `listxattr`/`getxattr` pair off the no-itemize scan path, where oc calls
-    /// this function for its `ITEM_IS_NEW` answer alone.
+    /// (`generator.c:2248`, `:1939`). `itemizing` is 1 at protocol >= 29
+    /// whatever output the client asked for (`generator.c:2809-2810`), and the
+    /// difference found here is what makes the generator request the values.
+    /// Only a peer too old for iflags, with no local `-i`, skips the
+    /// `listxattr`/`getxattr` pair.
     fn xattr_itemize_active(&self) -> bool {
-        self.config.flags.xattrs && self.should_emit_itemize()
+        self.config.flags.xattrs
+            && (self.should_emit_itemize() || self.forwards_itemize_to_sender())
     }
 
     /// Whether the destination's extended attributes differ from the sender's,
@@ -1495,6 +1500,12 @@ impl ReceiverContext {
             .unwrap_or_default();
 
         if protocol::xattr::mark_xattr_requests(&mut sender, &basis, self.checksum_seed) {
+            // upstream: xattrs.c:676-677 - the shared item is done once asked for.
+            if let Some(ndx) = entry.xattr_ndx() {
+                self.xattr_exchange
+                    .borrow_mut()
+                    .note_requested(ndx as usize, &sender);
+            }
             Some(sender)
         } else {
             None
@@ -2346,10 +2357,11 @@ mod itemize_order_tests {
     /// upstream: generator.c:624-626 - `iflags &= 0xffff` puts the full low
     /// word on the wire, but the record is only emitted when a significant
     /// flag survives (or `-ii` / `-vv` force unchanged rows), and this
-    /// no-trailing-fields path must never advertise `ITEM_REPORT_XATTR`,
-    /// `ITEM_BASIS_TYPE_FOLLOWS`, or `ITEM_XNAME_FOLLOWS` - the peer's sender
-    /// would block reading a basis byte, xname vstring, or xattr request that
-    /// never arrives.
+    /// no-trailing-fields path must never advertise `ITEM_BASIS_TYPE_FOLLOWS`
+    /// or `ITEM_XNAME_FOLLOWS` - the peer's sender would block reading a basis
+    /// byte or xname vstring that never arrives. `ITEM_REPORT_XATTR` stays,
+    /// because the xattr request follows the row (`generator.c:636-641`), and
+    /// it alone keeps the row.
     #[test]
     fn record_no_transfer_itemize_strips_framing_and_gates_significance() {
         use crate::generator::ItemFlags;
@@ -2359,7 +2371,6 @@ mod itemize_order_tests {
         ctx.record_no_transfer_itemize(
             2,
             ItemFlags::ITEM_REPORT_PERMS
-                | ItemFlags::ITEM_REPORT_XATTR
                 | ItemFlags::ITEM_BASIS_TYPE_FOLLOWS
                 | ItemFlags::ITEM_XNAME_FOLLOWS,
         );
@@ -2368,6 +2379,16 @@ mod itemize_order_tests {
             ctx.no_transfer_itemize.borrow().as_slice(),
             &[(2usize, ItemFlags::ITEM_REPORT_PERMS as u16)],
             "framing bits are stripped and an all-clear record is dropped"
+        );
+
+        let mut xattrs = itemize_server_config();
+        xattrs.flags.xattrs = true;
+        let ctx = ReceiverContext::new_for_test(&hs, xattrs);
+        ctx.record_no_transfer_itemize(2, ItemFlags::ITEM_REPORT_XATTR);
+        assert_eq!(
+            ctx.no_transfer_itemize.borrow().as_slice(),
+            &[(2usize, ItemFlags::ITEM_REPORT_XATTR as u16)],
+            "with -X an xattr-only row goes out, so the sender returns the values"
         );
 
         let mut ii = itemize_server_config();
@@ -3027,6 +3048,35 @@ mod itemize_order_tests {
             flags,
             ItemFlags::ITEM_TRANSFER | ItemFlags::ITEM_IS_NEW,
             "an absent destination with no sender xattrs is ITEM_IS_NEW alone: {flags:#06x}"
+        );
+    }
+
+    /// upstream: generator.c:2135-2136 itemizes a node it creates from
+    /// `ITEM_LOCAL_CHANGE | ITEM_REPORT_CHANGE`, and a dry run sends the same
+    /// word (measured: 3.5.2 writes 0x6002 for a new FIFO under `-n`). The
+    /// sender renders the row from it, so a missing bit changes what a push
+    /// client prints.
+    #[test]
+    fn dry_run_new_special_file_carries_the_change_report() {
+        use crate::generator::ItemFlags;
+
+        let dir = test_support::create_tempdir();
+        let entry = FileEntry::new_fifo("fifo".into(), 0o644);
+        let hs = handshake();
+        let ctx = ReceiverContext::new_for_test(&hs, itemize_client_config());
+
+        let flags = ctx.dry_run_entry_iflags(
+            &entry,
+            &dir.path().join("fifo"),
+            false,
+            false,
+            None,
+            metadata::ModifyWindow::default(),
+        );
+        assert_eq!(
+            flags,
+            ItemFlags::ITEM_LOCAL_CHANGE | ItemFlags::ITEM_REPORT_CHANGE | ItemFlags::ITEM_IS_NEW,
+            "{flags:#06x}"
         );
     }
 

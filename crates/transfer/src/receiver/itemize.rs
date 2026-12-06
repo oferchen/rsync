@@ -712,6 +712,18 @@ impl ReceiverContext {
         dest_dir: &std::path::Path,
         error: &metadata::MetadataError,
     ) -> std::io::Result<()> {
+        self.emit_attrs_failure(writer, dest_dir, error, crate::role_trailer::GENERATOR)
+    }
+
+    /// [`Self::emit_generator_attrs_failure`] under the `who_am_i()` tag of
+    /// the half that ran the step.
+    pub(in crate::receiver) fn emit_attrs_failure<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        dest_dir: &std::path::Path,
+        error: &metadata::MetadataError,
+        role: &str,
+    ) -> std::io::Result<()> {
         // upstream: flist.c:2912-2913 - the transfer root's entry is named
         // ".", so `full_fname()` renders it as `<dest>/.`.
         let fname = if error.path() == dest_dir {
@@ -722,10 +734,7 @@ impl ReceiverContext {
         let text = error
             .set_file_attrs_text(&fname)
             .unwrap_or_else(|| error.to_string());
-        self.emit_error_xfer_line(
-            writer,
-            format!("rsync: [{}] {text}\n", crate::role_trailer::GENERATOR),
-        )
+        self.emit_error_xfer_line(writer, format!("rsync: [{role}] {text}\n"))
     }
 
     /// Renders `path` the way upstream `full_fname()` does from the generator,
@@ -1421,10 +1430,13 @@ impl ReceiverContext {
             return Ok(());
         }
         let count = rows.len();
+        // These rows' echoes are drained without an xattr read, so the xattr
+        // report (and the request that follows it) stays off them.
+        const XATTR: u16 = crate::generator::ItemFlags::ITEM_REPORT_XATTR as u16;
         for (flist_idx, wire_iflags) in rows {
             let ndx = self.flat_to_wire_ndx(flist_idx);
             ndx_codec.write_ndx(writer, ndx)?;
-            writer.write_all(&wire_iflags.to_le_bytes())?;
+            writer.write_all(&(wire_iflags & !XATTR).to_le_bytes())?;
         }
         writer.flush()?;
         self.hardlink_follower_echoes
@@ -1477,6 +1489,15 @@ impl ReceiverContext {
         follower_meta.dev() == leader_meta.dev() && follower_meta.ino() == leader_meta.ino()
     }
 
+    /// Whether an `ITEM_REPORT_XATTR` row is followed by an xattr request,
+    /// which the sender reads and answers with the values in its echo.
+    ///
+    /// upstream: generator.c:636-637 - `preserve_xattrs && do_xfers`
+    pub(in crate::receiver) const fn requests_xattr_values(&self) -> bool {
+        let flags = &self.config.flags;
+        flags.xattrs && flags.do_xfers()
+    }
+
     /// Records a no-transfer itemize record the receiver must send over the
     /// wire, so the peer's sender prints or logs the row.
     ///
@@ -1488,12 +1509,12 @@ impl ReceiverContext {
     /// echoes it into a `--write-batch` stream, while the client-mode receiver
     /// prints its own row separately.
     ///
-    /// The framing bits (`ITEM_BASIS_TYPE_FOLLOWS`, `ITEM_XNAME_FOLLOWS`) and
-    /// `ITEM_REPORT_XATTR` are stripped: a no-change record carries no basis
-    /// byte, no xname vstring, and this path writes no trailing xattr request
-    /// (the transfer-request path strips the same bits, see
-    /// `send_file_request_xattr`), so leaving them set would make the sender
-    /// read trailing fields that never arrive.
+    /// The framing bits (`ITEM_BASIS_TYPE_FOLLOWS`, `ITEM_XNAME_FOLLOWS`) are
+    /// stripped: a no-change record carries no basis byte and no xname
+    /// vstring. `ITEM_REPORT_XATTR` stays: these rows are sent only while
+    /// files are transferred (`do_xfers`), where `send_no_transfer_itemize`
+    /// writes the xattr request the sender reads after the row
+    /// (generator.c:636-641).
     ///
     /// The significance gate mirrors `generator.c:588-589`: emit when any
     /// significant flag survives, under `-vv` (`INFO_GTE(NAME, 2)`), or under
@@ -1507,12 +1528,11 @@ impl ReceiverContext {
         if !self.protocol.supports_iflags() {
             return;
         }
-        const STRIPPED: u32 = crate::generator::ItemFlags::ITEM_REPORT_XATTR
-            | crate::generator::ItemFlags::ITEM_BASIS_TYPE_FOLLOWS
+        const FRAMING: u32 = crate::generator::ItemFlags::ITEM_BASIS_TYPE_FOLLOWS
             | crate::generator::ItemFlags::ITEM_XNAME_FOLLOWS;
         // upstream: generator.c:624 `iflags &= 0xffff` - the full low word goes
         // on the wire; the significance mask below is only the emission gate.
-        let wire = ((iflags & !STRIPPED) & 0xFFFF) as u16;
+        let wire = ((iflags & !FRAMING) & 0xFFFF) as u16;
         if wire & (crate::generator::ItemFlags::SIGNIFICANT_ITEM_FLAGS as u16) == 0
             && !logging::info_gte(logging::InfoFlag::Name, 2)
             && !self.config.flags.info_flags.itemize_unchanged

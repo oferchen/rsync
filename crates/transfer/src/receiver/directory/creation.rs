@@ -626,11 +626,14 @@ impl ReceiverContext {
                     && entry.path().as_os_str() == ".";
                 let iflags = if *is_new || created_root {
                     // upstream: generator.c:1907 - new dir is itemize()'d with
-                    // statret < 0, which ORs ITEM_LOCAL_CHANGE | ITEM_IS_NEW.
-                    crate::generator::ItemFlags::from_raw(
-                        crate::generator::ItemFlags::ITEM_LOCAL_CHANGE
-                            | crate::generator::ItemFlags::ITEM_IS_NEW,
-                    )
+                    // statret < 0, which ORs ITEM_LOCAL_CHANGE | ITEM_IS_NEW
+                    // and, at :617-619, the xattr report its values ride on.
+                    crate::generator::ItemFlags::from_raw(self.itemize_existing_flags(
+                        entry,
+                        dir_path,
+                        None,
+                        crate::generator::ItemFlags::ITEM_LOCAL_CHANGE,
+                    ))
                 } else {
                     // upstream: generator.c:1907-1908 - existing dir is itemize()'d
                     // with statret == 0. itemize() (generator.c:511-572) still
@@ -1160,8 +1163,12 @@ impl ReceiverContext {
         let created_root = (self.dest_root == crate::receiver::dest_root::DestRoot::Created)
             && relative_path.as_os_str() == ".";
         let iflags: u32 = if is_new || created_root {
-            crate::generator::ItemFlags::ITEM_LOCAL_CHANGE
-                | crate::generator::ItemFlags::ITEM_IS_NEW
+            self.itemize_existing_flags(
+                entry,
+                &dir_path,
+                None,
+                crate::generator::ItemFlags::ITEM_LOCAL_CHANGE,
+            )
         } else {
             self.existing_dir_iflags(entry, &dir_path)
         };
