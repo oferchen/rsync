@@ -293,6 +293,6 @@ fn read_acl_text(path: &Path) -> io::Result<String> {
         .map(str::trim_end)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
-    lines.sort();
+    lines.sort_unstable();
     Ok(lines.join("\n"))
 }

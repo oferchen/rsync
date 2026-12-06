@@ -263,8 +263,7 @@ fn build_random_tree(rng: &mut Rng, root: &Path, shape: TreeShape) -> io::Result
                 // from the source or the destination tree.
                 let target_rel = target
                     .strip_prefix(root)
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|_| target.clone());
+                    .map_or_else(|_| target.clone(), PathBuf::from);
                 let _ = std::os::unix::fs::symlink(&target_rel, &link_path);
             }
         }
@@ -334,7 +333,7 @@ fn snapshot_inner(
             let target = fs::read_link(&path)?;
             entries.push((rel, EntryKind::Symlink(target)));
         } else if ft.is_dir() {
-            entries.push((rel.clone(), EntryKind::Dir));
+            entries.push((rel, EntryKind::Dir));
             snapshot_inner(base, &path, entries)?;
         } else if ft.is_file() {
             let bytes = fs::read(&path)?;
@@ -591,8 +590,7 @@ fn seed_for_run() -> u64 {
     }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0xC0FF_EE12_3456_789A)
+        .map_or(0xC0FF_EE12_3456_789A, |d| d.as_nanos() as u64)
 }
 
 /// Runs `count` iterations, cycling through `shapes`. Used by both tiers; the

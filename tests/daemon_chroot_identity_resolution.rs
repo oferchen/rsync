@@ -119,8 +119,7 @@ fn push_into_chrooted_module(identity: &str, drop_uid: &str) -> Option<Outcome> 
         .arg(format!("{drop_uid}:{drop_uid}"))
         .arg(&module)
         .status()
-        .map(|status| status.success())
-        .unwrap_or(false);
+        .is_ok_and(|status| status.success());
     if !chowned {
         return None;
     }

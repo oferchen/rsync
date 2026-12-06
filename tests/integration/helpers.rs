@@ -362,9 +362,11 @@ pub fn assert_dirs_equal(left: &Path, right: &Path) {
         }
     }
 
-    if !errors.is_empty() {
-        panic!("Directory comparison failed:\n{}", errors.join("\n"));
-    }
+    assert!(
+        errors.is_empty(),
+        "Directory comparison failed:\n{}",
+        errors.join("\n")
+    );
 }
 
 fn collect_files_for_listing(

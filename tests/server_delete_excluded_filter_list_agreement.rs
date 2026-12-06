@@ -114,14 +114,12 @@ fn push(protocol: u32, delete_flags: &[&str]) -> Outcome {
         .arg(format!("lh:{}/", dest.display()));
 
     let output = command.output().expect("spawn oc-rsync");
-    let mut dest_entries: Vec<String> = fs::read_dir(&dest)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut dest_entries: Vec<String> = fs::read_dir(&dest).map_or_default(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
+    });
     dest_entries.sort();
 
     Outcome {

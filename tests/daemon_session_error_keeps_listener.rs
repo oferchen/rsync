@@ -150,7 +150,7 @@ fn session_error_does_not_stop_the_accept_loop() {
 
     let provoker = run_provoker(port);
 
-    let mut src_arg = src.clone().into_os_string();
+    let mut src_arg = src.into_os_string();
     src_arg.push("/");
     let url = format!("rsync://127.0.0.1:{port}/{MODULE_NAME}/");
     let client_config = ClientConfig::builder()

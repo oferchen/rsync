@@ -48,6 +48,7 @@
 
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -260,7 +261,7 @@ fn faults(topology: &str, attempt: &Attempt) -> Vec<String> {
         ));
     }
     for fault in &mut faults {
-        fault.push_str(&format!("\n    stderr: {:?}", attempt.stderr));
+        let _ = write!(fault, "\n    stderr: {:?}", attempt.stderr);
     }
     faults
 }

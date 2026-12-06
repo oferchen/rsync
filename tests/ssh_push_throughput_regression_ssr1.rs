@@ -151,8 +151,7 @@ fn ssh_localhost_available(target: &str) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Generate a reproducible random payload of `bytes` bytes at `path`.
@@ -169,7 +168,7 @@ fn write_payload(path: &Path, bytes: usize) -> std::io::Result<()> {
     let mut buf = vec![0u8; 64 * 1024];
     while remaining > 0 {
         let mut seed: u64 = 0x9E37_79B9_7F4A_7C15u64.wrapping_add(chunk_idx);
-        for slot in buf.iter_mut() {
+        for slot in &mut buf {
             seed = seed
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);

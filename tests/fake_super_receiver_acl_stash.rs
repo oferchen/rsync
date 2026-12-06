@@ -7,6 +7,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -47,8 +48,10 @@ fn acl_state(dest: &Path, rel: &str) -> String {
     let stash: String = String::from_utf8_lossy(&stash.stdout)
         .lines()
         .filter(|l| l.starts_with("user."))
-        .map(|l| format!("{l}\n"))
-        .collect();
+        .fold(String::new(), |mut stash, l| {
+            let _ = writeln!(stash, "{l}");
+            stash
+        });
     format!("== {rel}\n{}{stash}", String::from_utf8_lossy(&acl.stdout))
 }
 

@@ -125,7 +125,7 @@ fn request_module(peer: TcpStream) -> String {
 
     let mut reply = String::new();
     let mut line = String::new();
-    while reader.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
+    while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
         reply.push_str(&line);
         if line.starts_with("@ERROR") || line.starts_with("@RSYNCD: OK") || line == "\n" {
             break;

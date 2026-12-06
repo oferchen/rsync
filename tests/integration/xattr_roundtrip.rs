@@ -28,6 +28,7 @@
 #![allow(dead_code)]
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -347,7 +348,7 @@ impl XattrRoundtripResult {
         }
         mismatches
             .iter()
-            .map(|m| m.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -490,8 +491,7 @@ fn xattr_supported(path: &Path) -> bool {
     let ok = xattr::get(path, test_name)
         .ok()
         .flatten()
-        .map(|v| v == test_value)
-        .unwrap_or(false);
+        .is_some_and(|v| v == test_value);
 
     // Clean up the probe attribute regardless.
     let _ = xattr::remove(path, test_name);
@@ -538,7 +538,10 @@ fn read_xattrs_sorted(path: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
 
 /// Hex-encode a byte slice for display in comparison results.
 fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
 }
 
 /// Check whether the current process is running as root (uid 0).
@@ -554,6 +557,5 @@ pub fn is_root() -> bool {
             .output()
             .ok()
             .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim() == "0")
-            .unwrap_or(false)
+            .is_some_and(|s| s.trim() == "0")
 }

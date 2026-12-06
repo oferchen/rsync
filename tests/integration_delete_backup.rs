@@ -218,9 +218,9 @@ fn max_delete_limits_deletions() {
 
     // With max-delete exceeded, rsync typically exits with error
     // At least some files should remain
-    let remaining = dest_dir.join("file1.txt").exists() as u8
-        + dest_dir.join("file2.txt").exists() as u8
-        + dest_dir.join("file3.txt").exists() as u8;
+    let remaining = u8::from(dest_dir.join("file1.txt").exists())
+        + u8::from(dest_dir.join("file2.txt").exists())
+        + u8::from(dest_dir.join("file3.txt").exists());
 
     assert!(
         remaining >= 2,

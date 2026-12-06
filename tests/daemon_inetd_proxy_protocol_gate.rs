@@ -114,7 +114,7 @@ fn run_session(trusted_proxies: &str) -> Option<String> {
         let _ = writer.write_all(b"@RSYNCD: 32.0 md5 md4\nm\n");
         let _ = writer.flush();
         let mut line = String::new();
-        while reader.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
+        while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
             output.push_str(&line);
             if line.starts_with("@ERROR") || line.starts_with("@RSYNCD: OK") {
                 break;

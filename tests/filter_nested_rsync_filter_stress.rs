@@ -142,14 +142,13 @@ fn run_capture(mut command: Command, label: &str) -> std::io::Result<Vec<u8>> {
                 if let Some(mut s) = child.stderr.take() {
                     s.read_to_end(&mut stderr)?;
                 }
-                if !status.success() {
-                    panic!(
-                        "{label} exited with {:?}\nstdout:\n{}\nstderr:\n{}",
-                        status.code(),
-                        String::from_utf8_lossy(&stdout),
-                        String::from_utf8_lossy(&stderr),
-                    );
-                }
+                assert!(
+                    status.success(),
+                    "{label} exited with {:?}\nstdout:\n{}\nstderr:\n{}",
+                    status.code(),
+                    String::from_utf8_lossy(&stdout),
+                    String::from_utf8_lossy(&stderr),
+                );
                 return Ok(stdout);
             }
             None => {

@@ -219,19 +219,19 @@ fn auth_challenge_response_format() {
 
     let example_challenge = "@RSYNCD: AUTHREQD YWJjZGVmZ2hpamtsbW5vcHFy";
     assert!(example_challenge.contains("AUTHREQD"));
-    assert!(example_challenge.split_whitespace().count() == 3);
+    assert_eq!(example_challenge.split_whitespace().count(), 3);
 }
 
 #[test]
 fn max_connections_config_format() {
     // Document the max connections configuration
-    let config_example = r#"
+    let config_example = r"
 lock file = /var/lock/rsyncd.lock
 
 [module]
 path = /srv/data
 max connections = 5
-"#;
+";
 
     assert!(config_example.contains("max connections"));
     assert!(config_example.contains("lock file"));
@@ -254,12 +254,12 @@ fn module_listing_with_comments_format() {
 #[test]
 fn host_restrictions_config_format() {
     // Document the hosts allow/deny configuration format
-    let config_example = r#"
+    let config_example = r"
 [restricted]
 path = /srv/restricted
 hosts allow = 192.168.1.0/24
 hosts deny = *
-"#;
+";
 
     assert!(config_example.contains("hosts allow"));
     assert!(config_example.contains("hosts deny"));
@@ -281,7 +281,7 @@ fn protocol_version_negotiation_sequence() {
 
     assert!(server_greeting.starts_with("@RSYNCD:"));
     assert!(client_response.starts_with("@RSYNCD:"));
-    assert!(list_request == "#list\n");
+    assert_eq!(list_request, "#list\n");
     assert!(!module_request.starts_with('@'));
 }
 
@@ -306,7 +306,7 @@ fn protocol_older_version_compatibility() {
 #[test]
 fn config_file_structure() {
     // Document the expected rsyncd.conf file structure
-    let config = r#"
+    let config = r"
 # Global settings
 lock file = /var/lock/rsyncd.lock
 motd file = /etc/rsyncd.motd
@@ -324,7 +324,7 @@ hosts allow = 192.168.0.0/16
 hosts deny = *
 auth users = user1, user2
 secrets file = /etc/rsyncd.secrets
-"#;
+";
 
     // Verify key directives are present
     assert!(config.contains("[module_name]"));
@@ -337,15 +337,18 @@ secrets file = /etc/rsyncd.secrets
 fn secrets_file_format() {
     // Document the secrets file format
     // Format: username:password (one per line)
-    let secrets_content = r#"user1:password1
+    let secrets_content = r"user1:password1
 user2:password2
 alice:secretpass
-"#;
+";
 
     for line in secrets_content.lines() {
         if !line.is_empty() {
-            let parts: Vec<&str> = line.split(':').collect();
-            assert_eq!(parts.len(), 2, "secrets format should be username:password");
+            assert_eq!(
+                line.split(':').count(),
+                2,
+                "secrets format should be username:password"
+            );
         }
     }
 }
@@ -369,11 +372,11 @@ fn daemon_exit_codes() {
 #[test]
 fn refuse_options_config_format() {
     // Document the refuse options configuration
-    let config = r#"
+    let config = r"
 [secure]
 path = /srv/secure
 refuse options = delete checksum
-"#;
+";
 
     assert!(config.contains("refuse options"));
 }
@@ -398,11 +401,9 @@ fn bandwidth_limit_config_format() {
 #[test]
 fn timeout_config_format() {
     // Document the timeout configuration
-    let _config = r#"
-timeout = 300
-"#;
+    let config = "timeout = 300";
 
-    let timeout_str = "300";
+    let timeout_str = config.strip_prefix("timeout = ").expect("timeout line");
     let timeout: u32 = timeout_str.parse().expect("timeout should be numeric");
     assert!(timeout > 0);
 }

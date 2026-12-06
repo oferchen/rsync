@@ -237,7 +237,7 @@ fn only_write_batch_pull_leaves_the_destination_untouched() {
         "--only-write-batch must not update the destination; found: {:?}",
         file_tree(&dest).keys().collect::<Vec<_>>()
     );
-    let recorded = fs::metadata(&batch).map(|m| m.len()).unwrap_or(0);
+    let recorded = fs::metadata(&batch).map_or(0, |m| m.len());
     assert!(
         recorded > 0,
         "a non-empty batch file must still be produced at {}",
@@ -296,7 +296,7 @@ fn write_batch_pull_still_transfers_and_records() {
         file_tree(&src),
         "--write-batch must still transfer every source file"
     );
-    let recorded = fs::metadata(&batch).map(|m| m.len()).unwrap_or(0);
+    let recorded = fs::metadata(&batch).map_or(0, |m| m.len());
     assert!(
         recorded > 0,
         "--write-batch must record a non-empty batch at {}",

@@ -34,10 +34,10 @@ fn run_against_silent_peer(then: &str, push: bool) -> (Option<i32>, Vec<String>)
     let rsh = write_rsh_shim(temp.path());
     let local = format!("{}/", src.display());
     let remote = format!("peer:{}/", temp.path().join("dst").display());
-    let (from, to) = if push {
-        (local.as_str(), remote.as_str())
+    let [from, to] = if push {
+        [local.as_str(), remote.as_str()]
     } else {
-        (remote.as_str(), local.as_str())
+        [remote.as_str(), local.as_str()]
     };
     let output = Command::new(env!("CARGO_BIN_EXE_oc-rsync"))
         .arg("-a")

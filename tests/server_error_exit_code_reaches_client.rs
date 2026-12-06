@@ -87,8 +87,7 @@ fn is_root() -> bool {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
             .trim()
             .parse::<u32>()
-            .map(|uid| uid == 0)
-            .unwrap_or(false),
+            .is_ok_and(|uid| uid == 0),
         _ => false,
     }
 }

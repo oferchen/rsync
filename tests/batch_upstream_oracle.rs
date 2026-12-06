@@ -15,6 +15,7 @@
 #![cfg(unix)]
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -709,8 +710,7 @@ fn running_as_root() -> bool {
     Command::new("id")
         .arg("-u")
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
-        .unwrap_or(false)
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
 }
 
 /// upstream: receiver.c:1015-1022 - a failed temp-file open drains that
@@ -728,7 +728,10 @@ fn compressed_replay_drains_every_file_whose_temp_open_fails() {
     for (recorder, record_bin) in implementations() {
         let fx = Fixture::new();
         for name in ["a.txt", "sub/b.log", "sub/c.txt", "z.txt"] {
-            let body: String = (0..4000).map(|i| format!("{name} line {i}\n")).collect();
+            let body = (0..4000).fold(String::new(), |mut body, i| {
+                let _ = writeln!(body, "{name} line {i}");
+                body
+            });
             fs::write(fx.root.join("src").join(name), body).unwrap();
         }
         let out = fx.run(&record_bin, &["-rz", "--write-batch=bf", "src/", "dst/"]);

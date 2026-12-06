@@ -68,8 +68,7 @@ fn ssh_localhost_available() -> bool {
             "true",
         ])
         .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+        .is_ok_and(|o| o.status.success())
 }
 
 /// Maximum time to wait for an SSH transfer test before killing the process.
@@ -89,24 +88,16 @@ fn run_oc_rsync_with_timeout(args: &[&str]) -> Option<std::process::Output> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let stdout = child
-                    .stdout
-                    .take()
-                    .map(|mut s| {
-                        let mut buf = Vec::new();
-                        std::io::Read::read_to_end(&mut s, &mut buf).ok();
-                        buf
-                    })
-                    .unwrap_or_default();
-                let stderr = child
-                    .stderr
-                    .take()
-                    .map(|mut s| {
-                        let mut buf = Vec::new();
-                        std::io::Read::read_to_end(&mut s, &mut buf).ok();
-                        buf
-                    })
-                    .unwrap_or_default();
+                let stdout = child.stdout.take().map_or_default(|mut s| {
+                    let mut buf = Vec::new();
+                    std::io::Read::read_to_end(&mut s, &mut buf).ok();
+                    buf
+                });
+                let stderr = child.stderr.take().map_or_default(|mut s| {
+                    let mut buf = Vec::new();
+                    std::io::Read::read_to_end(&mut s, &mut buf).ok();
+                    buf
+                });
                 return Some(std::process::Output {
                     status,
                     stdout,
@@ -131,7 +122,7 @@ fn run_oc_rsync_with_timeout(args: &[&str]) -> Option<std::process::Output> {
 }
 
 #[test]
-#[ignore] // Requires SSH server setup
+#[ignore = "requires an SSH server on localhost that accepts key-based login"]
 fn test_ssh_push_single_file() {
     if !ssh_localhost_available() {
         eprintln!("SSH push test skipped: localhost SSH not available");
@@ -165,7 +156,7 @@ fn test_ssh_push_single_file() {
 }
 
 #[test]
-#[ignore] // Requires SSH server setup
+#[ignore = "requires an SSH server on localhost that accepts key-based login"]
 fn test_ssh_pull_single_file() {
     if !ssh_localhost_available() {
         eprintln!("SSH pull test skipped: localhost SSH not available");
@@ -199,7 +190,7 @@ fn test_ssh_pull_single_file() {
 }
 
 #[test]
-#[ignore] // Requires SSH server setup
+#[ignore = "requires an SSH server on localhost that accepts key-based login"]
 fn test_ssh_push_recursive_directory() {
     if !ssh_localhost_available() {
         eprintln!("SSH recursive push test skipped: localhost SSH not available");
@@ -294,7 +285,7 @@ fn test_transfer_role_detection() {
             assert_eq!(local_sources, vec!["local.txt"]);
             assert_eq!(remote_dest, "host:remote.txt");
         }
-        _ => panic!("Expected Push transfer"),
+        TransferSpec::Pull { .. } => panic!("Expected Push transfer"),
     }
 
     // Test pull detection (remote → local)
@@ -313,7 +304,7 @@ fn test_transfer_role_detection() {
                 RemoteOperands::Single(OsString::from("host:remote.txt"))
             );
         }
-        _ => panic!("Expected Pull transfer"),
+        TransferSpec::Push { .. } => panic!("Expected Pull transfer"),
     }
 
     // Test multiple local sources with remote destination
@@ -328,7 +319,7 @@ fn test_transfer_role_detection() {
         } => {
             assert_eq!(local_sources, vec!["file1.txt", "file2.txt"]);
         }
-        _ => panic!("Expected Push transfer"),
+        TransferSpec::Pull { .. } => panic!("Expected Push transfer"),
     }
 
     // Remote source and remote destination: upstream main.c:1490-1493 refuses
@@ -504,7 +495,7 @@ fn test_multiple_sources_same_host() {
                 ])
             );
         }
-        _ => panic!("Expected Pull transfer"),
+        TransferSpec::Push { .. } => panic!("Expected Pull transfer"),
     }
 }
 
@@ -536,7 +527,7 @@ fn test_multiple_sources_with_user_same_host() {
                 ])
             );
         }
-        _ => panic!("Expected Pull transfer"),
+        TransferSpec::Push { .. } => panic!("Expected Pull transfer"),
     }
 }
 
@@ -676,7 +667,7 @@ fn test_single_remote_source_returns_single_variant() {
                 RemoteOperands::Single(OsString::from("host:/single/file"))
             );
         }
-        _ => panic!("Expected Pull transfer"),
+        TransferSpec::Push { .. } => panic!("Expected Pull transfer"),
     }
 }
 

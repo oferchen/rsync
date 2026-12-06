@@ -350,7 +350,7 @@ impl AclRoundtripResult {
         }
         mismatches
             .iter()
-            .map(|m| m.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -509,8 +509,7 @@ fn command_exists(cmd: &str) -> bool {
             .arg("-c")
             .arg(format!("command -v {cmd} >/dev/null 2>&1"))
             .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+            .is_ok_and(|s| s.success())
     }
     #[cfg(windows)]
     {
@@ -519,8 +518,7 @@ fn command_exists(cmd: &str) -> bool {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+            .is_ok_and(|s| s.success())
     }
     #[cfg(not(any(unix, windows)))]
     {

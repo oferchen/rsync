@@ -80,7 +80,7 @@ fn each_connection_is_served_by_its_own_session_process() {
         .disable_default_paths()
         .arguments([
             OsString::from("--config"),
-            conf.clone().into_os_string(),
+            conf.into_os_string(),
             OsString::from("--port"),
             OsString::from(port.to_string()),
             OsString::from("--once"),

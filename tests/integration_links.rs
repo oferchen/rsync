@@ -903,13 +903,9 @@ fn link_dest_basis_link_is_not_announced_with_an_arrow() {
     let output = cmd.assert_success();
     let stdout = String::from_utf8_lossy(&output.stdout);
 
-    let arrows = stdout
-        .lines()
-        .filter(|line| line.contains(" => "))
-        .collect::<Vec<_>>();
+    let arrows = stdout.lines().filter(|line| line.contains(" => ")).count();
     assert_eq!(
-        arrows.len(),
-        0,
+        arrows, 0,
         "hard_link_one() prints nothing on success (hlink.c:475-492)\n\
          --- full output ---\n{stdout}"
     );

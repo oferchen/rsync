@@ -25,8 +25,10 @@ fn stat_line<'a>(stdout: &'a str, prefix: &str) -> &'a str {
     stdout
         .lines()
         .find_map(|line| line.strip_prefix(prefix))
-        .map(str::trim)
-        .unwrap_or_else(|| panic!("missing {prefix:?} in --stats output:\n{stdout}"))
+        .map_or_else(
+            || panic!("missing {prefix:?} in --stats output:\n{stdout}"),
+            str::trim,
+        )
 }
 
 fn run_stats(

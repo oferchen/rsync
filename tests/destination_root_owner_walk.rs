@@ -558,7 +558,7 @@ fn assert_swap_after_entry_is_contained(receiver: Receiver) {
     let entered = base.join("dest/entered");
     let watch = DirWatch::new(&sub);
     let swapper = {
-        let (sub, entered, outside) = (sub.clone(), entered.clone(), outside.clone());
+        let (sub, entered, outside) = (sub, entered.clone(), outside.clone());
         std::thread::spawn(move || {
             watch.await_entry(&sub, "a_big", RUN_TIMEOUT);
             fs::rename(&sub, &entered).expect("move the entered destination aside");
@@ -578,7 +578,9 @@ fn assert_swap_after_entry_is_contained(receiver: Receiver) {
             stdout,
             stderr,
         },
-        expired => panic!("{receiver:?}: oc-rsync did not finish: {expired:?}"),
+        expired @ test_support::deadline::Deadlined::Expired { .. } => {
+            panic!("{receiver:?}: oc-rsync did not finish: {expired:?}")
+        }
     };
     swapper.join().expect("the swap ran");
     assert!(
