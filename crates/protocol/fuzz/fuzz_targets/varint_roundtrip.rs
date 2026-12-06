@@ -193,29 +193,24 @@ fuzz_target!(|input: VarintInput| {
                     if let Ok(decoded) = protocol::TransferStats::read_from(&mut cursor, proto) {
                         assert_eq!(
                             decoded.total_read, stats.total_read,
-                            "stats total_read mismatch (proto={})",
-                            proto_num
+                            "stats total_read mismatch (proto={proto_num})"
                         );
                         assert_eq!(
                             decoded.total_written, stats.total_written,
-                            "stats total_written mismatch (proto={})",
-                            proto_num
+                            "stats total_written mismatch (proto={proto_num})"
                         );
                         assert_eq!(
                             decoded.total_size, stats.total_size,
-                            "stats total_size mismatch (proto={})",
-                            proto_num
+                            "stats total_size mismatch (proto={proto_num})"
                         );
                         if proto.supports_flist_times() {
                             assert_eq!(
                                 decoded.flist_buildtime, stats.flist_buildtime,
-                                "stats flist_buildtime mismatch (proto={})",
-                                proto_num
+                                "stats flist_buildtime mismatch (proto={proto_num})"
                             );
                             assert_eq!(
                                 decoded.flist_xfertime, stats.flist_xfertime,
-                                "stats flist_xfertime mismatch (proto={})",
-                                proto_num
+                                "stats flist_xfertime mismatch (proto={proto_num})"
                             );
                         }
                     }

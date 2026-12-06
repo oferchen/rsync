@@ -7,9 +7,10 @@ const DEFLATE_MAX_MATCH: u64 = 258;
 /// distance code in a dynamic-Huffman block (RFC 1951 section 3.2.7).
 const DEFLATE_MIN_MATCH_BITS: u64 = 2;
 
-/// Largest output-per-input-byte ratio any raw-deflate stream can reach
-/// (1032). Literals and stored blocks expand less, and block headers only
-/// consume input, so no valid or malformed stream can exceed it.
+/// Largest output-per-input-byte ratio any raw-deflate stream can reach (1032).
+///
+/// Literals and stored blocks expand less, and block headers only consume
+/// input, so no valid or malformed stream can exceed it.
 ///
 /// The decoders impose no cap of their own, just as upstream
 /// token.c:recv_deflated_token() keeps inflating each DEFLATED_DATA block
