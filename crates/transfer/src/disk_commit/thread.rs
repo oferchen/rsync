@@ -19,7 +19,7 @@ use std::thread::{self, JoinHandle};
 
 use logging::debug_log;
 
-use crate::pipeline::messages::{CommitResult, FileMessage};
+use crate::pipeline::messages::{CommitResult, FileDiagnostic, FileMessage};
 use crate::pipeline::spsc;
 
 use super::config::DiskCommitConfig;
@@ -32,6 +32,9 @@ pub struct DiskThreadHandle {
     pub file_tx: spsc::Sender<FileMessage>,
     /// Receive [`CommitResult`] (one per committed file).
     pub result_rx: spsc::Receiver<io::Result<CommitResult>>,
+    /// Receive the per-file diagnostics the disk thread reports while it works
+    /// on a file. A file's diagnostics are sent before its result.
+    pub diagnostic_rx: spsc::Receiver<FileDiagnostic>,
     /// Receive recycled `Vec<u8>` buffers from the disk thread.
     pub buf_return_rx: spsc::Receiver<Vec<u8>>,
     /// Join handle for the disk commit thread.
@@ -53,8 +56,20 @@ pub struct DiskThreadHandle {
 /// abort instead of taking down the process.
 pub fn spawn_disk_thread(config: DiskCommitConfig) -> io::Result<DiskThreadHandle> {
     let capacity = config.effective_channel_capacity();
+    spawn_with_capacity(config, capacity)
+}
+
+/// [`spawn_disk_thread`] with the channel capacity given directly, so a test
+/// can run the queues smaller than the configured minimum allows.
+pub(crate) fn spawn_with_capacity(
+    config: DiskCommitConfig,
+    capacity: usize,
+) -> io::Result<DiskThreadHandle> {
     let (file_tx, file_rx) = spsc::channel::<FileMessage>(capacity);
-    let (result_tx, result_rx) = spsc::channel::<io::Result<CommitResult>>(capacity * 2);
+    let result_capacity = capacity * 2;
+    let (result_tx, result_rx) = spsc::channel::<io::Result<CommitResult>>(result_capacity);
+    let (diagnostic_tx, diagnostic_rx) =
+        spsc::channel::<FileDiagnostic>(diagnostic_capacity(result_capacity));
     let (buf_return_tx, buf_return_rx) = spsc::channel::<Vec<u8>>(capacity * 2);
 
     // The commit thread logs into its session's context, so its renames,
@@ -64,15 +79,59 @@ pub fn spawn_disk_thread(config: DiskCommitConfig) -> io::Result<DiskThreadHandl
         .name("disk-commit".into())
         .spawn(move || {
             let _log = logging::enter(log_context);
-            disk_thread_main(file_rx, result_tx, buf_return_tx, config)
+            let diagnostics = DiagnosticSender {
+                tx: diagnostic_tx,
+                file: 0,
+            };
+            disk_thread_main(file_rx, result_tx, diagnostics, buf_return_tx, config)
         })?;
 
     Ok(DiskThreadHandle {
         file_tx,
         result_rx,
+        diagnostic_rx,
         buf_return_rx,
         join_handle,
     })
+}
+
+/// Capacity of the per-file diagnostics queue for a result queue of
+/// `result_capacity`, chosen so sending a diagnostic never waits.
+///
+/// A file sends at most one diagnostic, before its result, and the receiver
+/// takes it off this queue right after it takes that result. When the disk thread
+/// sends, every earlier file's result is already out, so the diagnostics still
+/// queued belong to results not yet taken (at most `result_capacity`) and to
+/// the one result taken but not yet followed by the drain. That leaves a free
+/// slot for the new one.
+pub(crate) const fn diagnostic_capacity(result_capacity: usize) -> usize {
+    result_capacity + 2
+}
+
+/// The disk thread's end of the diagnostics channel, which stamps each line
+/// with the position of the result it precedes.
+pub(crate) struct DiagnosticSender {
+    tx: spsc::Sender<FileDiagnostic>,
+    file: u64,
+}
+
+impl DiagnosticSender {
+    /// Sends `line` for the file whose result is sent next.
+    ///
+    /// The receiver drops its end only once it stops collecting results, so a
+    /// failed send has no one left to tell.
+    pub(crate) fn send(&self, code: protocol::MessageCode, line: Vec<u8>) {
+        let _ = self.tx.send(FileDiagnostic {
+            file: self.file,
+            code,
+            line,
+        });
+    }
+
+    /// Moves on to the next file, once the current file's result is sent.
+    fn result_sent(&mut self) {
+        self.file += 1;
+    }
 }
 
 /// Attempts to create an io_uring batch writer based on the configured policy.
@@ -206,6 +265,7 @@ fn log_iocp_status(policy: fast_io::IocpPolicy, batch_created: bool) {
 fn disk_thread_main(
     file_rx: spsc::Receiver<FileMessage>,
     result_tx: spsc::Sender<io::Result<CommitResult>>,
+    mut diagnostics: DiagnosticSender,
     buf_return_tx: spsc::Sender<Vec<u8>>,
     config: DiskCommitConfig,
 ) {
@@ -229,6 +289,7 @@ fn disk_thread_main(
             FileMessage::Begin(begin) => {
                 let result = process_file(
                     &file_rx,
+                    &diagnostics,
                     &buf_return_tx,
                     &config,
                     *begin,
@@ -247,6 +308,7 @@ fn disk_thread_main(
                 if result_tx.send(result).is_err() || is_terminal {
                     break;
                 }
+                diagnostics.result_sent();
             }
             FileMessage::WholeFile {
                 begin,
@@ -254,6 +316,7 @@ fn disk_thread_main(
                 expected_checksum,
             } => {
                 let result = process_whole_file(
+                    &diagnostics,
                     &buf_return_tx,
                     &config,
                     *begin,
@@ -266,6 +329,7 @@ fn disk_thread_main(
                 if result_tx.send(result).is_err() {
                     break;
                 }
+                diagnostics.result_sent();
             }
             FileMessage::Chunk(_)
             | FileMessage::MatchedChunk(_)
@@ -279,6 +343,7 @@ fn disk_thread_main(
                 if result_tx.send(Err(err)).is_err() {
                     break;
                 }
+                diagnostics.result_sent();
             }
         }
     }

@@ -99,7 +99,7 @@
 //! - `util1.c:1321` - `getcwd(curr_dir, ...)` seeds the working directory once.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use crate::config::ServedRoot;
@@ -220,7 +220,7 @@ impl<'a> FullFnamePaths<'a> {
     /// `None` makes the caller fall back to the path as given, matching
     /// upstream's `*fn == '/'` branch: an absolute `fn` gets no prefix and is
     /// printed verbatim.
-    fn render(&self, path: &Path) -> Option<String> {
+    fn render(&self, path: &Path) -> Option<Vec<u8>> {
         // upstream's `fn` is relative to `curr_dir`. oc-rsync hands this
         // helper either an absolute path (the daemon and every wire-side
         // caller) or the operand spelling the user typed, which is already
@@ -238,20 +238,16 @@ impl<'a> FullFnamePaths<'a> {
         };
         // A DOTDIR source arg leaves `fn` as ".", never empty
         // (`flist.c:2912-2913`).
-        let tail = if tail.is_empty() {
-            ".".to_owned()
-        } else {
-            tail
-        };
+        let tail = if tail.is_empty() { b".".to_vec() } else { tail };
         // upstream: `p1 = curr_dir + module_dirlen` - a byte offset into
         // `curr_dir`, so `module_dirlen == 0` leaves the whole of it.
         let p1 = match self.module_root {
             Some(root) => {
                 let below = slash_path(curr_dir.strip_prefix(root).ok()?);
                 if below.is_empty() {
-                    String::new()
+                    below
                 } else {
-                    format!("/{below}")
+                    [b"/".as_slice(), &below].concat()
                 }
             }
             None => slash_path(&curr_dir),
@@ -259,12 +255,12 @@ impl<'a> FullFnamePaths<'a> {
         // upstream: `for (p2 = p1; *p2 == '/'; p2++) {}` then
         // `if (*p2) p2 = "/";` - a separator only when something survives the
         // leading slashes.
-        let p2 = if p1.trim_start_matches('/').is_empty() {
-            ""
+        let p2: &[u8] = if p1.iter().all(|&b| b == b'/') {
+            b""
         } else {
-            "/"
+            b"/"
         };
-        Some(format!("{p1}{p2}{tail}"))
+        Some([p1.as_slice(), p2, &tail].concat())
     }
 
     /// `path` rooted at [`cwd_root`](Self::cwd_root) when it is spelled
@@ -346,21 +342,38 @@ fn strip_prefix_root(module_root: &Path) -> Option<&Path> {
 /// A path that is nothing but `.` components renders empty; [`FullFnamePaths::render`]
 /// turns that back into `"."`, which is upstream's DOTDIR name
 /// (`flist.c:2912-2913`).
-fn slash_path(path: &Path) -> String {
-    let mut out = String::new();
+fn slash_path(path: &Path) -> Vec<u8> {
+    let mut out = Vec::new();
     for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::RootDir => out.push('/'),
+            Component::RootDir => out.push(b'/'),
             other => {
-                if !out.is_empty() && !out.ends_with('/') {
-                    out.push('/');
+                if !out.is_empty() && !out.ends_with(b"/") {
+                    out.push(b'/');
                 }
-                out.push_str(&other.as_os_str().to_string_lossy());
+                out.extend_from_slice(&os_bytes(other.as_os_str()));
             }
         }
     }
     out
+}
+
+/// The bytes upstream would print for `name`: the raw bytes on Unix, where a
+/// file name need not be UTF-8, and the lossy UTF-8 form elsewhere.
+fn os_bytes(name: &OsStr) -> Cow<'_, [u8]> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Cow::Borrowed(name.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        match name.to_string_lossy() {
+            Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
+            Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+        }
+    }
 }
 
 /// Renders `fname` the way upstream `full_fname()` does: double quoted,
@@ -372,28 +385,37 @@ fn slash_path(path: &Path) -> String {
 ///
 /// - `util1.c:1555` - `asprintf(&result, "\"%s%s%s\"%s%s%s", ...)`
 pub(crate) fn full_fname(fname: &str, paths: FullFnamePaths<'_>) -> String {
-    match paths.render(Path::new(fname)) {
+    let quoted = match paths.render(Path::new(fname)) {
         Some(rendered) => quote(&rendered, paths.module),
-        None => quote(fname, paths.module),
-    }
+        None => quote(fname.as_bytes(), paths.module),
+    };
+    String::from_utf8_lossy(&quoted).into_owned()
 }
 
 /// [`full_fname`] for a [`Path`], using the platform's lossy display form.
 pub(crate) fn full_fname_path(path: &Path, paths: FullFnamePaths<'_>) -> String {
+    String::from_utf8_lossy(&full_fname_bytes(path, paths)).into_owned()
+}
+
+/// [`full_fname_path`] with the name's own bytes, so a name that is not UTF-8
+/// reaches the output as upstream prints it.
+pub(crate) fn full_fname_bytes(path: &Path, paths: FullFnamePaths<'_>) -> Vec<u8> {
     match paths.render(path) {
         Some(rendered) => quote(&rendered, paths.module),
-        None => quote(&path.display().to_string(), paths.module),
+        None => quote(&os_bytes(path.as_os_str()), paths.module),
     }
 }
 
 /// Formats the quoted name plus the optional ` (in MODULE)` suffix.
-fn quote(fname: &str, module: Option<&str>) -> String {
-    let mut out = String::with_capacity(fname.len() + 2);
-    out.push('"');
-    out.push_str(fname);
-    out.push('"');
+fn quote(fname: &[u8], module: Option<&str>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(fname.len() + 2);
+    out.push(b'"');
+    out.extend_from_slice(fname);
+    out.push(b'"');
     if let Some(module) = module {
-        let _ = write!(out, " (in {module})");
+        out.extend_from_slice(b" (in ");
+        out.extend_from_slice(module.as_bytes());
+        out.push(b')');
     }
     out
 }
@@ -677,5 +699,32 @@ mod tests {
         let without = full_fname_path(Path::new("/tmp/work/f"), no_module("/tmp/work"));
         assert_eq!(with_module, "\"/tmp/work/f\" (in mymod)");
         assert_eq!(without, "\"/tmp/work/f\"");
+    }
+
+    /// upstream builds the name with `asprintf("%s")`, which copies bytes, so a
+    /// name that is not UTF-8 (`caf\351`) is printed as it is - on both the
+    /// prefixed and the absolute branch. The lossy `String` form would put
+    /// U+FFFD in its place.
+    #[cfg(unix)]
+    #[test]
+    fn the_byte_form_keeps_a_name_that_is_not_utf8() {
+        use super::full_fname_bytes;
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let name = Path::new(OsStr::from_bytes(b"/srv/mod/sub/caf\xe9"));
+        assert_eq!(
+            full_fname_bytes(name, paths("/srv/mod", "/srv/mod/sub")),
+            b"\"/sub/caf\xe9\" (in mymod)"
+        );
+        assert_eq!(
+            full_fname_bytes(name, no_module("/elsewhere")),
+            b"\"/srv/mod/sub/caf\xe9\""
+        );
+        assert_eq!(
+            full_fname_path(name, no_module("/elsewhere")),
+            "\"/srv/mod/sub/caf\u{fffd}\"",
+            "the String form stays the lossy view"
+        );
     }
 }

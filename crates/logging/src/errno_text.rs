@@ -56,6 +56,22 @@ pub fn rsyserr_io(
     }
 }
 
+/// [`rsyserr_io`] for a message that need not be UTF-8, such as one naming a
+/// file: the message bytes reach the line unchanged, as upstream's `%s` does.
+#[must_use]
+pub fn rsyserr_io_bytes(program: &str, role: &str, message: &[u8], error: &io::Error) -> Vec<u8> {
+    let tail = upstream_errno_text(error);
+    let mut line = Vec::with_capacity(program.len() + role.len() + message.len() + tail.len() + 7);
+    line.extend_from_slice(program.as_bytes());
+    line.extend_from_slice(b": [");
+    line.extend_from_slice(role.as_bytes());
+    line.extend_from_slice(b"] ");
+    line.extend_from_slice(message);
+    line.extend_from_slice(b": ");
+    line.extend_from_slice(tail.as_bytes());
+    line
+}
+
 /// The `strerror (errno)` tail `rsyserr()` appends for `error`.
 ///
 /// A non-OS error has no errno to print and renders verbatim.
@@ -137,6 +153,21 @@ mod tests {
         assert_eq!(
             rsyserr("rsync", "sender", "link_stat \"/x\" failed", 2),
             "rsync: [sender] link_stat \"/x\" failed: No such file or directory (2)"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rsyserr_io_bytes_keeps_a_non_utf8_message_verbatim() {
+        let error = io::Error::from_raw_os_error(28);
+        assert_eq!(
+            rsyserr_io_bytes("rsync", "receiver", b"do_fallocate \"caf\xe9\"", &error),
+            b"rsync: [receiver] do_fallocate \"caf\xe9\": No space left on device (28)"
+        );
+        assert_eq!(
+            rsyserr_io_bytes("rsync", "receiver", b"x", &error),
+            rsyserr_io("rsync", "receiver", "x", &error).into_bytes(),
+            "a UTF-8 message renders as rsyserr_io does"
         );
     }
 

@@ -771,12 +771,22 @@ impl ReceiverContext {
         writer: &mut W,
         line: &str,
     ) -> std::io::Result<()> {
+        self.emit_warning_bytes(writer, line.as_bytes())
+    }
+
+    /// [`Self::emit_warning_line`] for a line that need not be UTF-8, such as
+    /// one carrying a file name.
+    pub(in crate::receiver) fn emit_warning_bytes<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        line: &[u8],
+    ) -> std::io::Result<()> {
         if self.config.connection.client_mode {
-            logging::emit_line(logging::LogCode::Warning, line.as_bytes());
+            logging::emit_line(logging::LogCode::Warning, line);
             return Ok(());
         }
-        self.log_daemon_message(line.as_bytes());
-        writer.send_msg_warning(line.as_bytes())
+        self.log_daemon_message(line);
+        writer.send_msg_warning(line)
     }
 
     /// Routes an already-formatted `FERROR` diagnostic to the correct sink.
@@ -794,12 +804,22 @@ impl ReceiverContext {
         writer: &mut W,
         line: &str,
     ) -> std::io::Result<()> {
+        self.emit_error_bytes(writer, line.as_bytes())
+    }
+
+    /// [`Self::emit_error_line`] for a line that need not be UTF-8, such as
+    /// one carrying a file name.
+    pub(in crate::receiver) fn emit_error_bytes<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        line: &[u8],
+    ) -> std::io::Result<()> {
         if self.config.connection.client_mode {
-            logging::emit_line(logging::LogCode::Error, line.as_bytes());
+            logging::emit_line(logging::LogCode::Error, line);
             Ok(())
         } else {
-            self.log_daemon_message(line.as_bytes());
-            writer.send_msg_error(line.as_bytes())
+            self.log_daemon_message(line);
+            writer.send_msg_error(line)
         }
     }
 

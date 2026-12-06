@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use protocol::MessageCode;
 use protocol::xattr::XattrList;
 
 use crate::delta_apply::ChecksumVerifier;
@@ -269,10 +270,6 @@ pub struct CommitResult {
     /// reported as a transfer error while the file carries on to
     /// verification and commit (upstream: receiver.c:668-671).
     pub truncate_error: Option<(PathBuf, String)>,
-    /// `do_fallocate` warning for a failed `--preallocate` reservation,
-    /// printed as `FWARNING` without affecting the exit code
-    /// (upstream: receiver.c:496).
-    pub preallocate_warning: Option<String>,
     /// Non-fatal metadata error, if any (path, description).
     pub metadata_error: Option<(PathBuf, String)>,
     /// Computed per-file checksum, if verification was deferred to the disk thread.
@@ -291,4 +288,21 @@ pub struct CommitResult {
     /// thread emits this as `INFO_GTE(BACKUP, 1)` so the `--info=backup`
     /// line surfaces during pipelined wire transfers.
     pub backup_notice: Option<BackupNotice>,
+}
+
+/// A per-file diagnostic line the disk thread reports while it works on a
+/// file, at the point upstream's receiver prints it.
+///
+/// It travels on its own channel, sent before the file's [`CommitResult`] or
+/// commit error, so a later fatal failure of the same file cannot swallow it.
+/// The line is bytes because it may name a file that is not UTF-8.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDiagnostic {
+    /// Position of the file's result on the result channel, counting every
+    /// result the disk thread sent before it.
+    pub file: u64,
+    /// The `rwrite()` code the line is printed with.
+    pub code: MessageCode,
+    /// The full line, without the trailing newline.
+    pub line: Vec<u8>,
 }

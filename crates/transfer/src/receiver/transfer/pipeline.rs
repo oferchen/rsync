@@ -311,19 +311,19 @@ impl ReceiverContext {
     fn emit_pipeline_messages<W>(
         &self,
         writer: &mut W,
-        messages: Vec<(protocol::MessageCode, String)>,
+        messages: Vec<(protocol::MessageCode, Vec<u8>)>,
     ) where
         W: crate::writer::MsgInfoSender + ?Sized,
     {
-        for (code, text) in messages {
-            let line = format!("{text}\n");
+        for (code, mut line) in messages {
+            line.push(b'\n');
             // A diagnostic that cannot be delivered must not abort the
             // transfer; upstream's rwrite() likewise ignores the write result.
             let _ = match code {
                 protocol::MessageCode::ErrorXfer => self.emit_error_xfer_line(writer, &line),
-                protocol::MessageCode::Warning => self.emit_warning_line(writer, &line),
-                protocol::MessageCode::Error => self.emit_error_line(writer, &line),
-                _ => self.emit_info_line(writer, &line),
+                protocol::MessageCode::Warning => self.emit_warning_bytes(writer, &line),
+                protocol::MessageCode::Error => self.emit_error_bytes(writer, &line),
+                _ => self.emit_info_bytes(writer, &line),
             };
         }
     }

@@ -21,6 +21,7 @@ use crate::temp_guard::open_tmpfile_sandboxed;
 use crate::temp_guard::{CommitOp, TempFileGuard, attach_commit_op};
 
 use super::super::config::{DiskCommitConfig, PartialMode};
+use super::super::thread::DiagnosticSender;
 use super::super::writer::{ReusableBufWriter, Writer, close_received_file, write_failed};
 use super::commit::{
     SparseFinalize, commit_file, finalize_sparse, finalize_sparse_file, make_backup_copy,
@@ -176,7 +177,6 @@ fn withhold_failed_commit(
     touched_blocks_4k: u64,
     computed_checksum: Option<ComputedChecksum>,
     truncate_error: Option<(std::path::PathBuf, String)>,
-    preallocate_warning: Option<String>,
 ) -> CommitResult {
     // upstream: receiver.c:1318-1335 - a one_inplace update that fails
     // verification is neither kept nor unlinked: it stays in the partial file
@@ -192,7 +192,6 @@ fn withhold_failed_commit(
         touched_blocks_4k,
         file_entry_index: begin.file_entry_index,
         truncate_error,
-        preallocate_warning,
         metadata_error: None,
         computed_checksum,
         delayed_path: None,
@@ -212,6 +211,7 @@ fn withhold_failed_commit(
 /// the two batched writers can be active at a time.
 pub(in crate::disk_commit) fn process_file(
     file_rx: &spsc::Receiver<FileMessage>,
+    diagnostics: &DiagnosticSender,
     buf_return_tx: &spsc::Sender<Vec<u8>>,
     config: &DiskCommitConfig,
     mut begin: BeginMessage,
@@ -278,7 +278,8 @@ pub(in crate::disk_commit) fn process_file(
     // destination to its eventual length before writing. do_fallocate()'s return
     // becomes preallocated_len, overriding the inplace basis for sparse hole
     // decisions; a failure warns and continues (never aborts).
-    let preallocation = maybe_preallocate(&file, config, &begin, basis_len);
+    let mut preallocation = maybe_preallocate(&file, config, &begin, basis_len);
+    report_diagnostic(diagnostics, preallocation.warning.take());
 
     let mut output = match make_writer(
         file,
@@ -486,7 +487,6 @@ pub(in crate::disk_commit) fn process_file(
                         touched_blocks_4k,
                         computed_checksum,
                         truncate_error,
-                        preallocation.warning,
                     ));
                 }
 
@@ -551,7 +551,6 @@ pub(in crate::disk_commit) fn process_file(
                     touched_blocks_4k,
                     file_entry_index: begin.file_entry_index,
                     truncate_error,
-                    preallocate_warning: preallocation.warning,
                     metadata_error,
                     computed_checksum,
                     delayed_path: outcome.delayed_path,
@@ -628,7 +627,9 @@ pub(in crate::disk_commit) fn process_file(
 /// futex overhead from 3+ sends/recvs to 1 for small files. When
 /// `disk_batch` (io_uring) or `iocp_batch` (IOCP) is `Some` and sparse mode
 /// is disabled, the chunk is submitted via the shared batched writer.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::disk_commit) fn process_whole_file(
+    diagnostics: &DiagnosticSender,
     buf_return_tx: &spsc::Sender<Vec<u8>>,
     config: &DiskCommitConfig,
     mut begin: BeginMessage,
@@ -669,7 +670,8 @@ pub(in crate::disk_commit) fn process_whole_file(
     };
     // upstream: receiver.c:491-508 - preallocate the destination before writing
     // when --preallocate is set (see process_file).
-    let preallocation = maybe_preallocate(&file, config, &begin, basis_len);
+    let mut preallocation = maybe_preallocate(&file, config, &begin, basis_len);
+    report_diagnostic(diagnostics, preallocation.warning.take());
     // upstream: receiver.c:receive_data - a coalesced whole-file rewrite starts
     // the in-place destination empty so the sparse writer seeks over interior
     // zero runs instead of punching holes (see truncate_for_whole_file_sparse).
@@ -761,7 +763,6 @@ pub(in crate::disk_commit) fn process_whole_file(
             touched_blocks_4k,
             computed_checksum,
             truncate_error,
-            preallocation.warning,
         ));
     }
 
@@ -806,7 +807,6 @@ pub(in crate::disk_commit) fn process_whole_file(
         touched_blocks_4k,
         file_entry_index: begin.file_entry_index,
         truncate_error,
-        preallocate_warning: preallocation.warning,
         metadata_error,
         computed_checksum,
         delayed_path: outcome.delayed_path,
@@ -1050,28 +1050,49 @@ fn fallocate_seam(file: &fs::File, len: u64, keep_size: bool) -> io::Result<u64>
 #[cfg(test)]
 pub(crate) mod commit_fault {
     use std::io;
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-    /// An errno armed for the next call through one seam.
-    pub(crate) struct Fault(AtomicI32);
+    /// An errno armed for the next call through one seam, or for every call.
+    pub(crate) struct Fault {
+        errno: AtomicI32,
+        every_call: AtomicBool,
+    }
+
+    impl Fault {
+        const fn new() -> Self {
+            Self {
+                errno: AtomicI32::new(0),
+                every_call: AtomicBool::new(false),
+            }
+        }
+    }
 
     /// The trim of a preallocated overestimate.
-    pub(crate) static TRUNCATE: Fault = Fault(AtomicI32::new(0));
+    pub(crate) static TRUNCATE: Fault = Fault::new();
     /// The reservation itself.
-    pub(crate) static FALLOCATE: Fault = Fault(AtomicI32::new(0));
+    pub(crate) static FALLOCATE: Fault = Fault::new();
 
     impl Fault {
         /// Makes the next call through this seam fail with `errno`.
         #[cfg(target_os = "linux")]
         pub(crate) fn arm(&self, errno: i32) {
-            self.0.store(errno, Ordering::SeqCst);
+            self.errno.store(errno, Ordering::SeqCst);
+        }
+
+        /// Makes every call through this seam fail with `errno`.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn arm_every_call(&self, errno: i32) {
+            self.every_call.store(true, Ordering::SeqCst);
+            self.arm(errno);
         }
 
         pub(super) fn take(&self) -> Option<io::Error> {
-            match self.0.swap(0, Ordering::SeqCst) {
-                0 => None,
-                errno => Some(io::Error::from_raw_os_error(errno)),
-            }
+            let errno = if self.every_call.load(Ordering::SeqCst) {
+                self.errno.load(Ordering::SeqCst)
+            } else {
+                self.errno.swap(0, Ordering::SeqCst)
+            };
+            (errno != 0).then(|| io::Error::from_raw_os_error(errno))
         }
     }
 }
@@ -1240,7 +1261,16 @@ struct Preallocation {
     /// (`receiver.c:492-499`).
     attempted: bool,
     /// The `do_fallocate` warning when `fallocate` failed (`receiver.c:496`).
-    warning: Option<String>,
+    warning: Option<Vec<u8>>,
+}
+
+/// Sends a `FWARNING` line to the receiver at the point it arises, as upstream
+/// prints the `do_fallocate` warning the moment the reservation fails
+/// (`receiver.c:495-496`): no later failure of the same file can drop it.
+fn report_diagnostic(diagnostics: &DiagnosticSender, warning: Option<Vec<u8>>) {
+    if let Some(line) = warning {
+        diagnostics.send(protocol::MessageCode::Warning, line);
+    }
 }
 
 /// Preallocates the destination file to its eventual length under
@@ -1296,15 +1326,15 @@ fn maybe_preallocate(
         // upstream: receiver.c:496 - rsyserr(FWARNING, errno, "do_fallocate
         // %s", full_fname(fname)), then the file carries on.
         Err(err) => {
-            let name =
-                crate::full_fname::full_fname_path(&begin.file_path, config.full_fname_paths());
+            let mut message = b"do_fallocate ".to_vec();
+            message.extend_from_slice(&crate::full_fname::full_fname_bytes(
+                &begin.file_path,
+                config.full_fname_paths(),
+            ));
             Preallocation {
                 attempted: true,
-                warning: Some(logging::rsyserr_io(
-                    "rsync",
-                    "receiver",
-                    format_args!("do_fallocate {name}"),
-                    &err,
+                warning: Some(logging::rsyserr_io_bytes(
+                    "rsync", "receiver", &message, &err,
                 )),
                 ..fallback
             }

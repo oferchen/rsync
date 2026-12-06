@@ -42,6 +42,8 @@ pub use self::config::{
     BackupConfig, DEFAULT_CHANNEL_CAPACITY, DELAY_UPDATES_PARTIAL_DIR, DiskCommitConfig,
     ENV_CHANNEL_CAPACITY, LiveAclCache, PartialMode,
 };
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use self::thread::spawn_with_capacity;
 pub use self::thread::{DiskThreadHandle, spawn_disk_thread};
 
 /// The backup ladder and the fields it borrows, shared with the

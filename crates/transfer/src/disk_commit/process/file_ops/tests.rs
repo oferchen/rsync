@@ -405,7 +405,7 @@ fn a_failed_reservation_warns_with_upstreams_line() {
                 "rsync: [receiver] do_fallocate \"{}\": No space left on device (28)",
                 path.display()
             )
-            .as_str()
+            .as_bytes()
         )
     );
     assert!(reservation.attempted, "the else-if sizing is still skipped");

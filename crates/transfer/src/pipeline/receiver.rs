@@ -22,9 +22,9 @@ use protocol::MessageCode;
 use crate::pipeline::spsc::{self, TryRecvError};
 
 use crate::delta_apply::ChecksumVerifier;
-use crate::disk_commit::{DiskCommitConfig, PartialMode, spawn_disk_thread};
+use crate::disk_commit::{DiskCommitConfig, DiskThreadHandle, PartialMode, spawn_disk_thread};
 use crate::full_fname::full_fname_path;
-use crate::pipeline::messages::{CommitResult, FileMessage};
+use crate::pipeline::messages::{CommitResult, FileDiagnostic, FileMessage};
 use engine::commit_failure::CommitDisposition;
 
 /// A file `--delay-updates` staged in its partial dir, awaiting the phase-2
@@ -87,8 +87,9 @@ struct PendingChecksum {
 #[derive(Debug, PartialEq, Eq)]
 pub enum PeerEvent {
     /// A diagnostic line, carrying the upstream `rwrite()` code so a fatal
-    /// transfer error stays `MSG_ERROR_XFER` and the peer exits 23.
-    Message(MessageCode, String),
+    /// transfer error stays `MSG_ERROR_XFER` and the peer exits 23. Bytes,
+    /// because a line may name a file whose name is not UTF-8.
+    Message(MessageCode, Vec<u8>),
     /// A committed file at its final path, by flat index (`recv_ok == 1`).
     Success(usize),
 }
@@ -104,6 +105,13 @@ pub enum PeerEvent {
 pub struct PipelinedReceiver {
     file_tx: spsc::Sender<FileMessage>,
     result_rx: spsc::Receiver<io::Result<CommitResult>>,
+    /// Per-file diagnostics the disk thread reports while it works on a file,
+    /// each sent before that file's result.
+    diagnostic_rx: spsc::Receiver<FileDiagnostic>,
+    /// A diagnostic taken from `diagnostic_rx` that belongs to a later result.
+    held_diagnostic: Option<FileDiagnostic>,
+    /// Results taken from `result_rx` so far, the position the next one has.
+    results_taken: u64,
     /// Return channel for buffer recycling from the disk thread.
     buf_return_rx: spsc::Receiver<Vec<u8>>,
     disk_thread: Option<JoinHandle<()>>,
@@ -258,14 +266,33 @@ impl PipelinedReceiver {
     /// Propagates the `io::Error` from [`spawn_disk_thread`] when the disk
     /// commit thread cannot be spawned (typically `EAGAIN`/`RLIMIT_NPROC`).
     pub fn new(config: DiskCommitConfig) -> io::Result<Self> {
+        Self::with_disk_thread(config, spawn_disk_thread)
+    }
+
+    /// [`Self::new`] with every disk-thread queue at `capacity`, below the
+    /// minimum a configuration may ask for.
+    #[cfg(all(test, target_os = "linux"))]
+    fn with_channel_capacity(config: DiskCommitConfig, capacity: usize) -> io::Result<Self> {
+        Self::with_disk_thread(config, |config| {
+            crate::disk_commit::spawn_with_capacity(config, capacity)
+        })
+    }
+
+    fn with_disk_thread(
+        config: DiskCommitConfig,
+        spawn: impl FnOnce(DiskCommitConfig) -> io::Result<DiskThreadHandle>,
+    ) -> io::Result<Self> {
         let partial_mode = config.partial_mode.clone();
         let daemon_module = config.daemon_module.clone();
         let served_root = config.served_root.clone();
         let dest_dir = config.dest_dir.clone();
-        let h = spawn_disk_thread(config)?;
+        let h = spawn(config)?;
         Ok(Self {
             file_tx: h.file_tx,
             result_rx: h.result_rx,
+            diagnostic_rx: h.diagnostic_rx,
+            held_diagnostic: None,
+            results_taken: 0,
             buf_return_rx: h.buf_return_rx,
             disk_thread: Some(h.join_handle),
             pending_commits: 0,
@@ -395,31 +422,50 @@ impl PipelinedReceiver {
     ) {
         self.events.push(PeerEvent::Message(
             MessageCode::ErrorXfer,
-            Self::metadata_failure(&failure.1),
+            Self::metadata_failure(&failure.1).into_bytes(),
         ));
         meta_errors.push(failure);
     }
 
-    /// Queues the lines the disk thread produced while receiving a file, in
-    /// upstream's order: the `do_fallocate` warning (`receiver.c:496`), then a
-    /// failed trim of the preallocated overestimate as `FERROR_XFER`
-    /// (`receiver.c:668-671`), which also ends the run with code 23. Both are
-    /// already full `rsyserr` lines.
+    /// Queues a failed trim of the preallocated overestimate as `FERROR_XFER`
+    /// (`receiver.c:668-671`), which also ends the run with code 23. The disk
+    /// thread already built the full `rsyserr` line.
     fn queue_receive_notices(
         &mut self,
         result: &mut CommitResult,
         meta_errors: &mut Vec<(PathBuf, String)>,
     ) {
-        if let Some(line) = result.preallocate_warning.take() {
-            self.events
-                .push(PeerEvent::Message(MessageCode::Warning, line));
-        }
         if let Some(failure) = result.truncate_error.take() {
             self.events.push(PeerEvent::Message(
                 MessageCode::ErrorXfer,
-                failure.1.clone(),
+                failure.1.clone().into_bytes(),
             ));
             meta_errors.push(failure);
+        }
+    }
+
+    /// Queues the per-file diagnostics of the result just taken, ahead of
+    /// anything queued for that result.
+    ///
+    /// The disk thread sends a file's diagnostics before its result, so once
+    /// that result is taken they are all visible here. A diagnostic stamped for
+    /// a later result is held back until that result is taken, so each line
+    /// sits between the previous file's lines and its own. When nothing was
+    /// sent this is one `try_recv` on an empty queue.
+    fn queue_file_diagnostics(&mut self) {
+        let file = self.results_taken;
+        self.results_taken += 1;
+        while let Some(diagnostic) = self
+            .held_diagnostic
+            .take()
+            .or_else(|| self.diagnostic_rx.try_recv().ok())
+        {
+            if diagnostic.file != file {
+                self.held_diagnostic = Some(diagnostic);
+                return;
+            }
+            self.events
+                .push(PeerEvent::Message(diagnostic.code, diagnostic.line));
         }
     }
 
@@ -528,7 +574,8 @@ impl PipelinedReceiver {
                         format!(
                             "rsync: [receiver] lseek returned -1, not {offset}: {}",
                             logging::upstream_errno_text(&error)
-                        ),
+                        )
+                        .into_bytes(),
                     ));
                 }
                 self.queue_commit_failure(code, &path, &error);
@@ -553,7 +600,8 @@ impl PipelinedReceiver {
         error: &io::Error,
     ) {
         if let Some(message) = self.commit_failure(dest, error) {
-            self.events.push(PeerEvent::Message(code, message));
+            self.events
+                .push(PeerEvent::Message(code, message.into_bytes()));
         }
     }
 
@@ -574,7 +622,11 @@ impl PipelinedReceiver {
         let mut meta_errors = Vec::new();
 
         loop {
-            match self.result_rx.try_recv() {
+            let next = self.result_rx.try_recv();
+            if next.is_ok() {
+                self.queue_file_diagnostics();
+            }
+            match next {
                 Ok(Ok(mut result)) => {
                     // upstream: receiver.c:668-671 - the ftruncate line comes
                     // before the verify (receiver.c:677) and finish_transfer().
@@ -627,7 +679,11 @@ impl PipelinedReceiver {
         let mut meta_errors = Vec::new();
 
         while self.pending_commits > 0 {
-            match self.result_rx.recv() {
+            let next = self.result_rx.recv();
+            if next.is_ok() {
+                self.queue_file_diagnostics();
+            }
+            match next {
                 Ok(Ok(mut result)) => {
                     // upstream: receiver.c:668-671 - the ftruncate line comes
                     // before the verify (receiver.c:677) and finish_transfer().
@@ -713,7 +769,7 @@ impl PipelinedReceiver {
                     self.verify_report,
                 )
                 .into_iter()
-                .map(|(code, text)| PeerEvent::Message(code, text)),
+                .map(|(code, text)| PeerEvent::Message(code, text.into_bytes())),
             );
             if self.redo_enabled {
                 // upstream: receiver.c:1375 - `send_msg_int(MSG_REDO,
@@ -763,7 +819,8 @@ impl PipelinedReceiver {
                     "backed up {} to {}",
                     notice.original.display(),
                     notice.backup.display()
-                ),
+                )
+                .into_bytes(),
             ));
         }
     }
@@ -858,6 +915,14 @@ pub(crate) fn keep_backup_failed_line(name: &str, error: &io::Error, reason: &st
 impl PipelinedReceiver {
     /// Drains only the queued diagnostics, leaving confirmations queued.
     pub fn drain_warnings(&mut self) -> Vec<(MessageCode, String)> {
+        self.drain_warning_bytes()
+            .into_iter()
+            .map(|(code, line)| (code, String::from_utf8_lossy(&line).into_owned()))
+            .collect()
+    }
+
+    /// Drains only the queued diagnostics as the bytes the peer receives.
+    pub fn drain_warning_bytes(&mut self) -> Vec<(MessageCode, Vec<u8>)> {
         let mut warnings = Vec::new();
         self.events.retain(|event| match event {
             PeerEvent::Message(code, text) => {
@@ -1035,7 +1100,6 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
-            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1089,7 +1153,6 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
-            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1133,7 +1196,6 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
-            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: expected,
@@ -1188,7 +1250,6 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
-            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: expected,
@@ -1256,7 +1317,6 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
-            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -1313,7 +1373,6 @@ mod tests {
                 touched_blocks_4k: 0,
                 file_entry_index: index,
                 truncate_error: None,
-                preallocate_warning: None,
                 metadata_error: None,
                 computed_checksum: Some(ComputedChecksum {
                     bytes: computed,
@@ -1338,7 +1397,8 @@ mod tests {
                     PeerEvent::Success(1),
                     PeerEvent::Message(_, warning),
                     PeerEvent::Success(3),
-                ] if notice == "backed up one to one~" && warning.contains("two")
+                ] if notice == b"backed up one to one~"
+                    && String::from_utf8_lossy(warning).contains("two")
             ),
             "{events:?}"
         );
@@ -1800,49 +1860,54 @@ mod tests {
         );
     }
 
-    /// Commits an 11-byte file into a 4 MiB `--preallocate` reservation with
-    /// the trim told to fail, whole or streamed, and checks the run carries on.
-    /// `poll` collects through the non-blocking drain the transfer loop uses,
-    /// looping on `pending_commits` so a missing emission fails, not hangs.
-    ///
-    /// A failed trim of the overestimate is reported and the file carries on.
-    /// Upstream calls `rsyserr(FERROR_XFER, errno, "ftruncate failed on %s",
-    /// full_fname(fname))` and nothing more: the file still goes through
-    /// verification and `finish_transfer()`, and `FERROR_XFER` sets
-    /// `got_xfer_error`, so the run ends with code 23. No filesystem refuses
-    /// the trim on demand, so the disk thread's next trim is told to.
-    ///
-    /// upstream: receiver.c:668-671; log.c:418 - `got_xfer_error = 1`.
+    /// What one drain of the commit results returns.
     #[cfg(target_os = "linux")]
-    /// Receives an 11-byte file the file list sized at 4 MiB under
-    /// `--preallocate`, through either commit path, and returns the receiver,
-    /// the destination, the bytes reported and the recorded errors. `arm`
-    /// runs before the file is sent, to arm a fault seam.
+    type DrainOutcome = io::Result<(u64, Vec<(PathBuf, String)>)>;
+
+    /// Receives an 11-byte file named `name` that the file list sized at 4 MiB
+    /// under `--preallocate`, through either commit path, and returns the
+    /// receiver, the destination and the drain's outcome. `arm` runs before
+    /// the file is sent, to arm fault seams. `poll` collects through the
+    /// non-blocking drain the transfer loop uses, looping on `pending_commits`
+    /// so a missing result fails, not hangs.
+    #[cfg(target_os = "linux")]
     fn receive_short_preallocated_file(
+        name: &std::ffi::OsStr,
         whole_file: bool,
         poll: bool,
         arm: impl FnOnce(),
-    ) -> (
-        PipelinedReceiver,
-        tempfile::TempDir,
-        PathBuf,
-        u64,
-        Vec<(PathBuf, String)>,
-    ) {
+    ) -> (PipelinedReceiver, tempfile::TempDir, PathBuf, DrainOutcome) {
         let dir = test_support::create_tempdir();
-        let file_path = dir.path().join("payload.dat");
+        let file_path = dir.path().join(name);
         let config = DiskCommitConfig {
             preallocate: true,
             ..DiskCommitConfig::default()
         };
         let mut pr = PipelinedReceiver::new(config).unwrap();
         arm();
+        send_short_preallocated_file(&mut pr, &file_path, whole_file, 0);
 
+        let outcome = if poll {
+            poll_until_collected(&mut pr)
+        } else {
+            pr.drain_all_results()
+        };
+        (pr, dir, file_path, outcome)
+    }
+
+    /// Sends one 11-byte file at `file_path`, sized at 4 MiB so a reservation
+    /// would overshoot, and records its commit as file `index`.
+    #[cfg(target_os = "linux")]
+    fn send_short_preallocated_file(
+        pr: &mut PipelinedReceiver,
+        file_path: &std::path::Path,
+        whole_file: bool,
+        index: usize,
+    ) {
         let begin = Box::new(BeginMessage {
-            file_path: file_path.clone(),
-            // Reserve far more than arrives, so the trim is attempted.
+            file_path: file_path.to_path_buf(),
             target_size: 4 << 20,
-            file_entry_index: 0,
+            file_entry_index: index,
             checksum_verifier: None,
             is_device_target: false,
             is_inplace: false,
@@ -1876,37 +1941,71 @@ mod tests {
         pr.note_commit_sent(
             [0u8; ChecksumVerifier::MAX_DIGEST_LEN],
             0,
-            file_path.clone(),
-            PathBuf::from("payload.dat"),
-            0,
+            file_path.to_path_buf(),
+            PathBuf::from(file_path.file_name().unwrap()),
+            index,
             false,
         );
-
-        let (bytes, errors) = if poll {
-            let (mut bytes, mut errors) = (0, Vec::new());
-            while pr.pending_commits > 0 {
-                let (drained_bytes, drained) = pr
-                    .drain_ready_results()
-                    .expect("a failed trim must not stop the file or the run");
-                bytes += drained_bytes;
-                errors.extend(drained);
-                std::thread::yield_now();
-            }
-            (bytes, errors)
-        } else {
-            pr.drain_all_results()
-                .expect("a failed trim must not stop the file or the run")
-        };
-        (pr, dir, file_path, bytes, errors)
     }
 
+    /// Collects every pending commit through the non-blocking drain.
+    #[cfg(target_os = "linux")]
+    fn poll_until_collected(pr: &mut PipelinedReceiver) -> DrainOutcome {
+        let (mut bytes, mut errors) = (0, Vec::new());
+        while pr.pending_commits > 0 {
+            let (drained_bytes, drained) = pr.drain_ready_results()?;
+            bytes += drained_bytes;
+            errors.extend(drained);
+            std::thread::yield_now();
+        }
+        Ok((bytes, errors))
+    }
+
+    /// upstream's `do_fallocate` warning for `path` failing with ENOSPC, as
+    /// the bytes the peer receives.
+    ///
+    /// upstream: receiver.c:495-496 - `rsyserr(FWARNING, errno, "do_fallocate
+    /// %s", full_fname(fname))`.
+    #[cfg(target_os = "linux")]
+    fn fallocate_warning(path: &std::path::Path) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt;
+        [
+            b"rsync: [receiver] do_fallocate \"".as_slice(),
+            path.as_os_str().as_bytes(),
+            b"\": No space left on device (28)",
+        ]
+        .concat()
+    }
+
+    /// A file name that is not UTF-8: `caf\351`, Latin-1 for "cafe" with an
+    /// acute accent.
+    #[cfg(target_os = "linux")]
+    fn non_utf8_name() -> &'static std::ffi::OsStr {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(b"caf\xe9.dat")
+    }
+
+    /// A failed trim of the overestimate is reported and the file carries on.
+    /// Upstream calls `rsyserr(FERROR_XFER, errno, "ftruncate failed on %s",
+    /// full_fname(fname))` and nothing more: the file still goes through
+    /// verification and `finish_transfer()`, and `FERROR_XFER` sets
+    /// `got_xfer_error`, so the run ends with code 23. No filesystem refuses
+    /// the trim on demand, so the disk thread's next trim is told to.
+    ///
+    /// upstream: receiver.c:668-671; log.c:418 - `got_xfer_error = 1`.
+    #[cfg(target_os = "linux")]
     fn assert_failed_trim_is_reported_and_the_file_lands(whole_file: bool, poll: bool) {
         use crate::generator::io_error_flags::{IOERR_GENERAL, to_exit_code};
 
-        let (mut pr, _dir, file_path, bytes, errors) =
-            receive_short_preallocated_file(whole_file, poll, || {
+        let (mut pr, _dir, file_path, outcome) = receive_short_preallocated_file(
+            std::ffi::OsStr::new("payload.dat"),
+            whole_file,
+            poll,
+            || {
                 crate::disk_commit::commit_fault::TRUNCATE.arm(fast_io::errno::EIO);
-            });
+            },
+        );
+        let (bytes, errors) = outcome.expect("a failed trim must not stop the file or the run");
         assert_eq!(
             pr.drain_warnings(),
             vec![(
@@ -1951,30 +2050,204 @@ mod tests {
     /// upstream: receiver.c:495-496 - a failed `do_fallocate()` is an
     /// `FWARNING` naming the file; the file is received and committed, and
     /// nothing is recorded against the exit code. Nothing was reserved, so
-    /// there is no trim either.
+    /// there is no trim either. The line names the file byte for byte, so a
+    /// name that is not UTF-8 reaches the peer as 3.5.2 sends it, and it comes
+    /// ahead of the file's own outcome through both drains.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failed_preallocation_warns_and_the_file_lands_without_an_error() {
         for whole_file in [true, false] {
-            let (mut pr, _dir, file_path, bytes, errors) =
-                receive_short_preallocated_file(whole_file, false, || {
-                    crate::disk_commit::commit_fault::FALLOCATE.arm(fast_io::errno::ENOSPC);
-                });
-            assert_eq!(
-                pr.drain_warnings(),
-                vec![(
-                    MessageCode::Warning,
-                    format!(
-                        "rsync: [receiver] do_fallocate \"{}\": No space left on device (28)",
-                        file_path.display()
-                    ),
-                )],
-                "exactly upstream's line, on FWARNING (whole_file={whole_file})"
-            );
-            assert_eq!(bytes, 11);
-            assert_eq!(std::fs::read(&file_path).unwrap(), b"hello world");
-            assert!(errors.is_empty(), "a warning does not change the exit code");
+            for poll in [false, true] {
+                let (mut pr, _dir, file_path, outcome) =
+                    receive_short_preallocated_file(non_utf8_name(), whole_file, poll, || {
+                        crate::disk_commit::commit_fault::FALLOCATE.arm(fast_io::errno::ENOSPC);
+                    });
+                let (bytes, errors) = outcome.expect("a failed reservation must not stop the file");
+                assert_eq!(
+                    pr.drain_peer_events(),
+                    vec![
+                        PeerEvent::Message(MessageCode::Warning, fallocate_warning(&file_path)),
+                        PeerEvent::Success(0),
+                    ],
+                    "upstream's line on FWARNING, then the file's success \
+                     (whole_file={whole_file}, poll={poll})"
+                );
+                assert_eq!(bytes, 11);
+                assert_eq!(std::fs::read(&file_path).unwrap(), b"hello world");
+                assert!(errors.is_empty(), "a warning does not change the exit code");
+            }
         }
+    }
+
+    /// The `do_fallocate` warning is printed when the reservation fails, so a
+    /// fatal failure later in the same file cannot swallow it. Upstream prints
+    /// the warning at receiver.c:495-496, then `close failed on` and exits at
+    /// receiver.c:1296-1300; both drains keep that order.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_preallocation_warns_before_a_fatal_close_of_the_same_file() {
+        for whole_file in [true, false] {
+            for poll in [false, true] {
+                let (mut pr, _dir, file_path, outcome) =
+                    receive_short_preallocated_file(non_utf8_name(), whole_file, poll, || {
+                        crate::disk_commit::commit_fault::FALLOCATE.arm(fast_io::errno::ENOSPC);
+                        crate::disk_commit::close_fault::arm(fast_io::errno::EIO);
+                    });
+                let error = outcome.expect_err("a failed close must abort the transfer");
+                assert_eq!(crate::error::rerr_for_io_error(&error), 11);
+                let lines = pr.drain_warning_bytes();
+                let context = format!("whole_file={whole_file}, poll={poll}: {lines:?}");
+                assert_eq!(lines.len(), 2, "{context}");
+                assert_eq!(
+                    lines[0],
+                    (MessageCode::Warning, fallocate_warning(&file_path)),
+                    "{context}"
+                );
+                assert_eq!(lines[1].0, MessageCode::Error, "{context}");
+                assert!(
+                    lines[1]
+                        .1
+                        .starts_with(b"rsync: [receiver] close failed on "),
+                    "{context}"
+                );
+            }
+        }
+    }
+
+    /// A file that fails still takes a result position, so the next file's
+    /// notice is stamped past it: file 0 cannot create its temp file because
+    /// its directory is missing (`mkstemp %s failed`, FERROR_XFER,
+    /// receiver.c:466), file 1's reservation fails, and file 0's error line
+    /// comes before file 1's warning through both drains.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_file_keeps_the_next_files_notice_after_its_error_line() {
+        for whole_file in [true, false] {
+            for poll in [false, true] {
+                let dir = test_support::create_tempdir();
+                let config = DiskCommitConfig {
+                    preallocate: true,
+                    ..DiskCommitConfig::default()
+                };
+                let mut pr = PipelinedReceiver::new(config).unwrap();
+                crate::disk_commit::commit_fault::FALLOCATE.arm(fast_io::errno::ENOSPC);
+                let failing = dir.path().join("missing").join("f0");
+                let landing = dir.path().join("f1");
+                send_short_preallocated_file(&mut pr, &failing, whole_file, 0);
+                send_short_preallocated_file(&mut pr, &landing, whole_file, 1);
+                let outcome = if poll {
+                    poll_until_collected(&mut pr)
+                } else {
+                    pr.drain_all_results()
+                };
+                let context = format!("whole_file={whole_file}, poll={poll}");
+                outcome.expect("a skipped file does not stop the transfer");
+                let events = pr.drain_peer_events();
+                assert_eq!(events.len(), 3, "{context}: {events:?}");
+                assert!(
+                    matches!(&events[0], PeerEvent::Message(MessageCode::ErrorXfer, line)
+                        if line.starts_with(b"rsync: [receiver] mkstemp ")),
+                    "{context}: {events:?}"
+                );
+                assert_eq!(
+                    events[1..],
+                    [
+                        PeerEvent::Message(MessageCode::Warning, fallocate_warning(&landing)),
+                        PeerEvent::Success(1),
+                    ],
+                    "{context}"
+                );
+                assert_eq!(
+                    std::fs::read(&landing).unwrap(),
+                    b"hello world",
+                    "{context}"
+                );
+            }
+        }
+    }
+
+    /// Pins the tightest interleaving behind `diagnostic_capacity`: the result
+    /// queue is full, the receiver has taken a result but not yet drained its
+    /// notices, and the disk thread sends the next file's notice. At channel
+    /// capacity 1 the result queue holds 2, so 4 notices are queued at that
+    /// moment and the fourth must still find a free slot.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_notice_sent_while_a_taken_result_awaits_its_drain_does_not_wait() {
+        let dir = test_support::create_tempdir();
+        let config = DiskCommitConfig {
+            preallocate: true,
+            ..DiskCommitConfig::default()
+        };
+        let mut pr = PipelinedReceiver::with_channel_capacity(config, 1).unwrap();
+        crate::disk_commit::commit_fault::FALLOCATE.arm_every_call(fast_io::errno::ENOSPC);
+        for index in 0..4 {
+            let path = dir.path().join(format!("f{index}"));
+            send_short_preallocated_file(&mut pr, &path, true, index);
+        }
+        // Results 0 and 1 fill the result queue; the disk thread parks on
+        // result 2 with file 3 waiting in the file queue.
+        while pr.result_rx.producer_parks() == 0 {
+            std::thread::yield_now();
+        }
+        // Take result 0 and hold its drain. The disk thread queues result 2,
+        // sends notice 3, then parks on result 3 - unless notice 3 parked first.
+        let taken = pr.result_rx.try_recv().unwrap().unwrap();
+        while pr.diagnostic_rx.producer_parks() == 0 && pr.result_rx.producer_parks() < 2 {
+            std::thread::yield_now();
+        }
+        let notice_parks = pr.diagnostic_rx.producer_parks();
+
+        pr.queue_file_diagnostics();
+        pr.verify_checksum(&taken).unwrap();
+        pr.pending_commits -= 1;
+        pr.drain_all_results().unwrap();
+        assert_eq!(notice_parks, 0, "the disk thread waited to send a notice");
+    }
+
+    /// A full diagnostics queue would stop the disk thread until the receiver
+    /// next takes a result, so the queue is sized to always have room. With
+    /// every queue at capacity 1 - below the configured minimum - and every
+    /// file's reservation failing, the disk thread never once waits to send a
+    /// warning, and each file's warning precedes its own success.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn diagnostics_never_make_the_disk_thread_wait_at_capacity_one() {
+        const FILES: usize = 40;
+        let dir = test_support::create_tempdir();
+        let config = DiskCommitConfig {
+            preallocate: true,
+            ..DiskCommitConfig::default()
+        };
+        let mut pr = PipelinedReceiver::with_channel_capacity(config, 1).unwrap();
+        crate::disk_commit::commit_fault::FALLOCATE.arm_every_call(fast_io::errno::ENOSPC);
+
+        let paths: Vec<PathBuf> = (0..FILES)
+            .map(|index| dir.path().join(format!("f{index}")))
+            .collect();
+        for (index, path) in paths.iter().enumerate() {
+            send_short_preallocated_file(&mut pr, path, index % 2 == 0, index);
+            pr.drain_ready_results().unwrap();
+            assert_eq!(
+                pr.diagnostic_rx.producer_parks(),
+                0,
+                "the disk thread waited to send a diagnostic (file {index})"
+            );
+        }
+        poll_until_collected(&mut pr).unwrap();
+        assert_eq!(pr.diagnostic_rx.producer_parks(), 0);
+
+        let expected: Vec<PeerEvent> = paths
+            .iter()
+            .enumerate()
+            .flat_map(|(index, path)| {
+                [
+                    PeerEvent::Message(MessageCode::Warning, fallocate_warning(path)),
+                    PeerEvent::Success(index),
+                ]
+            })
+            .collect();
+        assert_eq!(pr.drain_peer_events(), expected);
     }
 
     /// The commit path runs mkstemp, backup, rename and metadata behind one
@@ -2514,7 +2787,6 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
-            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -2581,7 +2853,6 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
-            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: Some(ComputedChecksum {
                 bytes: computed_bytes,
@@ -2743,7 +3014,6 @@ mod tests {
             touched_blocks_4k: 0,
             file_entry_index: 0,
             truncate_error: None,
-            preallocate_warning: None,
             metadata_error: None,
             computed_checksum: None,
             delayed_path: Some(PathBuf::from("/dest/.~tmp~/file.txt")),
