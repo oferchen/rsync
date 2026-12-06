@@ -254,7 +254,7 @@ impl GeneratorContext {
                 .is_none_or(|f| !f.contains(CompatibilityFlags::AVOID_XATTR_OPTIMIZATION));
         if want_xattr_optim
             && (iflags.raw() & ItemFlags::ITEM_XNAME_FOLLOWS != 0)
-            && (iflags.raw() & ItemFlags::ITEM_LOCAL_CHANGE != 0)
+            && (iflags.raw() & super::item_flags::ItemFlags::ITEM_LOCAL_CHANGE != 0)
         {
             return Ok(None);
         }
@@ -729,16 +729,25 @@ impl GeneratorContext {
         if !self.config.connection.client_mode {
             return Ok(());
         }
-        // upstream: log.c:960-975 maybe_log_item - a non-transfer item is named
-        // only when it carries significant iflags (a new/changed dir, symlink,
-        // device, or special); a data-transfer item is always named.
-        if !is_transfer && !iflags.has_significant_flags() {
-            return Ok(());
-        }
         if ndx >= self.file_list.len() {
             return Ok(());
         }
         let entry = &self.file_list[ndx];
+        // upstream: log.c:962-971 maybe_log_item - without `-i`, `itemizing`
+        // is 0, so a non-transfer item is named only for a significant local
+        // change, a non-empty xname, or a directory with significant iflags.
+        // A regular file whose attributes alone changed prints nothing; a
+        // data-transfer item is always named.
+        if !is_transfer {
+            let significant =
+                iflags.raw() & super::item_flags::ItemFlags::SIGNIFICANT_ITEM_FLAGS != 0;
+            let local_change =
+                iflags.raw() & super::item_flags::ItemFlags::ITEM_LOCAL_CHANGE != 0 && significant;
+            let has_xname = xname.is_some_and(|name| !name.is_empty());
+            if !(local_change || has_xname || (entry.is_dir() && significant)) {
+                return Ok(());
+            }
+        }
         let line = super::itemize::format_name_line(entry, xname, iflags);
         if let Some(cb) = itemize_cb.as_mut() {
             // Provide the structured row for custom-`--out-format` clients; a

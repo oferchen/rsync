@@ -133,3 +133,57 @@ fn unchanged_file_still_reports_is_uptodate() {
         );
     }
 }
+
+/// Runs a push through a local remote-shell shim, the same binary on both
+/// ends, and returns the client's stdout lines that name an entry.
+fn push_name_rows(root: &Path, flags: &[&str]) -> Vec<String> {
+    let (src, dst) = fixture(root, 0o600);
+    std::os::unix::fs::symlink("a", src.join("l")).expect("plant src/l");
+    fs::create_dir(src.join("sub")).expect("create src/sub");
+    fs::create_dir(dst.join("sub")).expect("create dst/sub");
+    fs::set_permissions(dst.join("sub"), fs::Permissions::from_mode(0o700)).expect("chmod dst/sub");
+    let shim = root.join("rsh.sh");
+    fs::write(&shim, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write rsh shim");
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("chmod rsh shim");
+    let binary = env!("CARGO_BIN_EXE_oc-rsync");
+    let output = Command::new(binary)
+        .args(flags)
+        .arg("--rsh")
+        .arg(&shim)
+        .arg("--rsync-path")
+        .arg(binary)
+        .arg(format!("{}/", src.display()))
+        .arg(format!("h:{}/", dst.display()))
+        .output()
+        .expect("run oc-rsync");
+    assert!(
+        output.status.success(),
+        "push failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| matches!(*line, "a" | "l -> a" | "sub/" | "./"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// On a push the client is the sender, and without `-i` its
+/// `maybe_log_item()` names a non-transfer item only when it is a directory
+/// with significant flags (or a local change, or carries an xname). A regular
+/// file whose mode alone changed prints nothing; the directory is named, and
+/// so is a symlink the receiver created (a local change there).
+/// Measured on rsync 3.5.2 with `-rltpv`: `l -> a`, then `sub/`.
+///
+/// upstream: log.c:962-971 `maybe_log_item()`, sender.c:508 `itemizing`.
+#[test]
+fn push_names_local_changes_and_directories_but_not_an_attribute_only_file() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    assert_eq!(
+        push_name_rows(temp.path(), &["-rltpv"]),
+        ["l -> a", "sub/"],
+        "plain -v on a push names the new symlink and the changed directory, \
+         not the chmod-only file"
+    );
+}
