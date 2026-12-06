@@ -397,7 +397,7 @@ fn transfer_request_with_exclude_from_bang_clears_parent_cli_rule() {
         OsString::from("--filter"),
         OsString::from("- *.tmp"),
         OsString::from("--exclude-from"),
-        exclude_file.clone().into_os_string(),
+        exclude_file.into_os_string(),
         source_root.into_os_string(),
         dest_root.clone().into_os_string(),
     ]);

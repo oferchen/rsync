@@ -613,7 +613,7 @@ where
         super::super::thread_tunables::install_rayon_thread_count(threads, stderr);
     }
 
-    validate_stdin_sources_conflict(&password_file, &files_from, stderr)?;
+    validate_stdin_sources_conflict(password_file.as_deref(), &files_from, stderr)?;
 
     // Resolve daemon password from the available sources in precedence order:
     // --password-command > --password-file > RSYNC_PASSWORD (handled later in core)
@@ -984,7 +984,7 @@ where
             )
             .with_compat_flags(local_batch_compat_flags)
             .with_checksum_seed(batch_checksum_seed)
-            .with_invoker(invoker.clone()),
+            .with_invoker(invoker),
         )
     } else if let Some(ref path) = only_write_batch {
         Some(
@@ -995,7 +995,7 @@ where
             )
             .with_compat_flags(local_batch_compat_flags)
             .with_checksum_seed(batch_checksum_seed)
-            .with_invoker(invoker.clone()),
+            .with_invoker(invoker),
         )
     } else {
         read_batch.as_ref().map(|path| {
@@ -1413,7 +1413,7 @@ where
         no_motd,
         password_override,
         remote_options,
-        files_from: files_from_resolved.clone(),
+        files_from: files_from_resolved,
         from0,
     };
 

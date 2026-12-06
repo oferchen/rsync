@@ -77,7 +77,7 @@ pub struct ParsedArgs {
     ///
     /// upstream: pipe.c:144-149 local_child() re-runs parse_arguments() over
     /// the `-M` values in the forked receiver only.
-    pub local_sender: Option<Box<ParsedArgs>>,
+    pub local_sender: Option<Box<Self>>,
 
     /// `--rsync-path` - path to rsync on the remote system.
     pub rsync_path: Option<OsString>,

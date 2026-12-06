@@ -183,10 +183,10 @@ pub(super) fn classify_long_options(command: &ClapCommand) -> HashMap<String, bo
         // action consumes a value. Options like `--ssh-identity` use
         // `ArgAction::Append` without an explicit arity, so `get_num_args`
         // returns `None` and must not be read as a valueless flag.
-        let requires_value = argument
-            .get_num_args()
-            .map(|range| range.min_values() > 0)
-            .unwrap_or_else(|| argument.get_action().takes_values());
+        let requires_value = argument.get_num_args().map_or_else(
+            || argument.get_action().takes_values(),
+            |range| range.min_values() > 0,
+        );
 
         for long in longs {
             long_options.insert(long.to_owned(), requires_value);
@@ -269,10 +269,10 @@ pub(super) fn classify_short_options(command: &ClapCommand) -> (HashSet<char>, H
         // Arg sets a `value_parser` but no explicit `num_args`, so its action
         // defaults to `Set`) would otherwise be misclassified as a flag and
         // the packed/`=`-joined forms (`-T/tmp`, `-T=/tmp`) rejected.
-        let requires_value = argument
-            .get_num_args()
-            .map(|range| range.min_values() > 0)
-            .unwrap_or_else(|| argument.get_action().takes_values());
+        let requires_value = argument.get_num_args().map_or_else(
+            || argument.get_action().takes_values(),
+            |range| range.min_values() > 0,
+        );
 
         if requires_value {
             value_options.extend(shorts);
@@ -413,9 +413,9 @@ mod tests {
     fn expand_cluster_all_value_options() {
         // `-ee` packs `e` as the value of the first `-e`, mirroring upstream's
         // packed short-arg form (`-eVALUE`).
-        let _flags: HashSet<char> = HashSet::new();
+        let flags: HashSet<char> = HashSet::new();
         let values = make_flags("e");
-        let result = expand_cluster("-ee", &_flags, &values);
+        let result = expand_cluster("-ee", &flags, &values);
         assert_eq!(result, Some(vec!["-e".to_owned(), "e".to_owned()]));
     }
 

@@ -277,8 +277,8 @@ pub(crate) fn emit_transfer_summary(
     }
 
     if list_only {
-        let mut wrote_listing = false;
-        if !events.is_empty() {
+        let wrote_listing = !events.is_empty();
+        if wrote_listing {
             emit_list_only(
                 events,
                 writer,
@@ -289,7 +289,6 @@ pub(crate) fn emit_transfer_summary(
                 out_format_context.preserve_links(),
                 pending,
             )?;
-            wrote_listing = true;
         }
         pending.finish(writer)?;
 
@@ -530,7 +529,7 @@ pub(crate) fn emit_list_only<W: Write + ?Sized>(
             continue;
         }
 
-        if let Some(metadata) = event.metadata() {
+        let rendered = if let Some(metadata) = event.metadata() {
             let permissions = format_list_permissions(metadata);
             let size = format_list_size(metadata.length(), human_readable);
             let timestamp = format_list_timestamp(metadata.modified());
@@ -566,8 +565,7 @@ pub(crate) fn emit_list_only<W: Write + ?Sized>(
                 stdout,
                 "{permissions} {size} {timestamp}{atime_field}{crtime_field} "
             )?;
-            stdout.write_all(&rendered)?;
-            stdout.write_all(b"\n")?;
+            rendered
         } else {
             let rendered = escape_path(event.relative_path(), escape);
             write!(
@@ -577,9 +575,10 @@ pub(crate) fn emit_list_only<W: Write + ?Sized>(
                 format_list_timestamp(None),
                 width = human_readable.size_width(),
             )?;
-            stdout.write_all(&rendered)?;
-            stdout.write_all(b"\n")?;
-        }
+            rendered
+        };
+        stdout.write_all(&rendered)?;
+        stdout.write_all(b"\n")?;
     }
 
     Ok(())
@@ -593,7 +592,7 @@ pub(crate) fn emit_list_only<W: Write + ?Sized>(
 /// returned unchanged.
 #[cfg(windows)]
 fn normalize_progress_separators(mut name: Vec<u8>) -> Vec<u8> {
-    for byte in name.iter_mut() {
+    for byte in &mut name {
         if *byte == b'\\' {
             *byte = b'/';
         }
@@ -642,7 +641,7 @@ pub(crate) fn emit_progress<W: Write + ?Sized>(
 
     let mut xfr_index = 0usize;
     let mut checked = 0usize;
-    for event in flist_entries.into_iter() {
+    for event in flist_entries {
         pending.begin_event(event.sequence(), stdout)?;
         checked += 1;
         if !event.kind().is_transfer() || is_uptodate_event(event) {
@@ -1070,7 +1069,7 @@ fn verbose_listing_name(event: &ClientEvent, escape: EscapeStyle) -> Vec<u8> {
     // regardless of host OS. Normalize Windows native backslashes at the
     // rendering boundary; storage retains the platform-native form.
     #[cfg(windows)]
-    for byte in rendered.iter_mut() {
+    for byte in &mut rendered {
         if *byte == b'\\' {
             *byte = b'/';
         }
@@ -1134,7 +1133,7 @@ pub(crate) fn emit_verbose<W: Write + ?Sized>(
                 // `verbose_listing_name` - so `deleting %n` matches upstream
                 // and the other verbose rows on every platform.
                 #[cfg(windows)]
-                for byte in name.iter_mut() {
+                for byte in &mut name {
                     if *byte == b'\\' {
                         *byte = b'/';
                     }

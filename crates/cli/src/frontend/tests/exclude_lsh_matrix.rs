@@ -145,7 +145,7 @@ fn exclude_lsh_leg_1_prune_empty_dirs() {
     fs::create_dir_all(&dest).expect("create dest1");
 
     let src_with_slash = {
-        let mut s = fromdir.clone().into_os_string();
+        let mut s = fromdir.into_os_string();
         s.push("/");
         s
     };
@@ -186,7 +186,7 @@ fn exclude_lsh_leg_2_exclude_from_delete_during() {
     fs::create_dir_all(&dest).expect("create dest2");
 
     let src_with_slash = {
-        let mut s = fromdir.clone().into_os_string();
+        let mut s = fromdir.into_os_string();
         s.push("/");
         s
     };
@@ -229,7 +229,7 @@ fn exclude_lsh_leg_3_merge_with_cvs_modifier_delete_excluded() {
     fs::create_dir_all(&dest).expect("create dest3");
 
     let src_with_slash = {
-        let mut s = fromdir.clone().into_os_string();
+        let mut s = fromdir.into_os_string();
         s.push("/");
         s
     };
@@ -281,7 +281,7 @@ fn exclude_lsh_leg_4_dir_merge_filt_with_global_excludes() {
     fs::create_dir_all(&dest).expect("create dest4");
 
     let src_with_slash = {
-        let mut s = fromdir.clone().into_os_string();
+        let mut s = fromdir.into_os_string();
         s.push("/");
         s
     };
@@ -329,7 +329,7 @@ fn exclude_lsh_leg_5_side_specific_rules_delete_before() {
     fs::write(&stripped, filtered).expect("write stripped");
 
     let src_with_slash = {
-        let mut s = fromdir.clone().into_os_string();
+        let mut s = fromdir.into_os_string();
         s.push("/");
         s
     };
@@ -369,7 +369,7 @@ fn exclude_lsh_leg_6_dir_merge_excl_restricted() {
     fs::create_dir_all(&dest).expect("create dest6");
 
     let src_with_slash = {
-        let mut s = fromdir.clone().into_os_string();
+        let mut s = fromdir.into_os_string();
         s.push("/");
         s
     };

@@ -230,7 +230,7 @@ where
         args.push(OsString::from(ProgramName::OcRsync.as_str()));
     }
 
-    let detected = detect_program_name(args.first().map(|arg| arg.as_os_str()));
+    let detected = detect_program_name(args.first().map(std::ffi::OsString::as_os_str));
     let brand = detected.brand();
 
     let daemon_alias_requested = daemon_invoked_via_program_name(&args, brand);

@@ -75,8 +75,7 @@ fn run(binary: &Path, options: &[&str], env_iconv: bool) -> (Outcome, String) {
     let words: Vec<&str> = argv.split_whitespace().collect();
     let host = words.iter().position(|word| *word == "lh");
     let address_family = host
-        .map(|host| &words[..host])
-        .unwrap_or_default()
+        .map_or_default(|host| &words[..host])
         .iter()
         .filter(|word| matches!(**word, "-4" | "-6"))
         .copied()

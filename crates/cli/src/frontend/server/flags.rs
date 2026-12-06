@@ -959,8 +959,7 @@ pub(super) fn parse_server_long_flags(args: &[OsString]) -> ServerLongFlags {
                 if is_two_arg_server_long_flag(s.as_ref()) {
                     let value = args
                         .get(idx + 1)
-                        .map(|v| v.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                        .map_or_default(|v| v.to_string_lossy().into_owned());
                     apply_two_arg_long_flag(s.as_ref(), &value, &mut flags);
                     idx += 2;
                     continue;

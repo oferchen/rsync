@@ -13,6 +13,7 @@
 //! binary resolves (override with `OC_RSYNC_UPSTREAM_BIN_3_5_2`).
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -38,7 +39,7 @@ fn write_fixture(root: &Path, source: &[u8], basis: &[u8]) {
     fs::create_dir_all(root.join("dst")).expect("create dst");
     fs::write(root.join("src/file.bin"), source).expect("write source");
     fs::write(root.join("dst/file.bin"), basis).expect("write basis");
-    let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_577_836_800);
+    let stamp = SystemTime::UNIX_EPOCH + Duration::from_hours(438288);
     fs::File::open(root.join("dst/file.bin"))
         .and_then(|file| file.set_modified(stamp))
         .expect("backdate basis");
@@ -103,7 +104,10 @@ fn total_line(binary: &Path, fixture: &Fixture, mode: Mode) -> String {
 /// A line-numbered text with one line changed: matches on both sides of a
 /// literal run, and a short final block.
 fn edited_text() -> Fixture {
-    let basis: String = (1..=200_000).map(|n| format!("{n}\n")).collect();
+    let mut basis = String::new();
+    for n in 1..=200_000 {
+        writeln!(basis, "{n}").expect("write to String");
+    }
     let source = basis.replacen("\n100000\n", "\nCHANGED\n", 1);
     Fixture {
         name: "edited text",

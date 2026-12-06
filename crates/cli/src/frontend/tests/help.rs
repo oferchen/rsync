@@ -171,7 +171,10 @@ fn oc_extensions_are_grouped_in_dedicated_section() {
     }
 
     // The extensions section must contain oc-only flags and nothing else.
-    let expected: BTreeSet<String> = OC_EXTENSION_FLAGS.iter().map(|s| s.to_string()).collect();
+    let expected: BTreeSet<String> = OC_EXTENSION_FLAGS
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     assert_eq!(
         extension_flags, expected,
         "the oc-rsync extensions section must define exactly the oc-only flags"

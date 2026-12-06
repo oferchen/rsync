@@ -85,7 +85,7 @@ impl InfoFlagSettings {
                     0 => NameOutputLevel::Disabled,
                     1 => NameOutputLevel::UpdatedOnly,
                     _ => NameOutputLevel::UpdatedAndUnchanged,
-                })
+                });
             }
             "backup" => self.backup = Some(level),
             "copy" => self.copy = Some(level),

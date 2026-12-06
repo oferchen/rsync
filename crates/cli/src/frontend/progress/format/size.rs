@@ -74,10 +74,8 @@ pub(crate) fn format_human_bytes(bytes: u64, base: f64) -> String {
         let whole = bytes / powi;
         let precision = if whole < 10 {
             2
-        } else if whole < 100 {
-            1
         } else {
-            0
+            usize::from(whole < 100)
         };
         let value = bytes as f64 / powi as f64;
         let binary_i = if mult == 1024 { "i" } else { "" };

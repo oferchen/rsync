@@ -325,7 +325,7 @@ fn remote_placeholder_value(value: Option<&str>, token: char) -> String {
 /// Formats the modification time from metadata, or returns an epoch placeholder.
 fn format_out_format_mtime(metadata: Option<&ClientEntryMetadata>) -> String {
     metadata
-        .and_then(|meta| meta.modified())
+        .and_then(core::client::ClientEntryMetadata::modified)
         .and_then(|time| {
             crate::frontend::local_time::to_local(time)
                 .format(LIST_TIMESTAMP_FORMAT)
@@ -339,15 +339,15 @@ fn format_out_format_mtime(metadata: Option<&ClientEntryMetadata>) -> String {
 
 /// Formats the permission string from metadata, stripping the leading type character.
 fn format_out_format_permissions(metadata: Option<&ClientEntryMetadata>) -> String {
-    metadata
-        .map(format_list_permissions)
-        .map(|mut perms| {
+    metadata.map(format_list_permissions).map_or_else(
+        || "---------".to_owned(),
+        |mut perms| {
             if !perms.is_empty() {
                 perms.remove(0);
             }
             perms
-        })
-        .unwrap_or_else(|| "---------".to_owned())
+        },
+    )
 }
 
 /// Maps a transfer event to upstream's `%o` operation word.

@@ -111,8 +111,7 @@ pub(crate) fn build_filter_order(matches: &ArgMatches, args: &[OsString]) -> Vec
 fn value_queue(matches: &ArgMatches, id: &str) -> VecDeque<OsString> {
     matches
         .get_many::<OsString>(id)
-        .map(|values| values.cloned().collect())
-        .unwrap_or_default()
+        .map_or_default(|values| values.cloned().collect())
 }
 
 /// Recognizes `--exclude`/`--include` (value in the following token).

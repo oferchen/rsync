@@ -209,7 +209,7 @@ fn dangling_symlink_preserved_with_links_flag() {
     // Also create a regular file so we verify the transfer does useful work
     std::fs::write(src.join("regular.txt"), b"regular content").expect("write regular");
 
-    let mut src_trailing = src.clone().into_os_string();
+    let mut src_trailing = src.into_os_string();
     src_trailing.push("/");
 
     let (code, _stdout, stderr) = run_with_args([
@@ -266,7 +266,7 @@ fn multiple_dangling_symlinks_all_preserved() {
     symlink("missing_b", src.join("link_b")).expect("create link_b");
     symlink("/absolute/missing", src.join("link_abs")).expect("create link_abs");
 
-    let mut src_trailing = src.clone().into_os_string();
+    let mut src_trailing = src.into_os_string();
     src_trailing.push("/");
 
     let (code, _stdout, stderr) = run_with_args([

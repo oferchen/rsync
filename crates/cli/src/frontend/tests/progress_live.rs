@@ -293,10 +293,8 @@ fn live_progress_overall_does_not_print_filename() {
     // (unlike per-file mode which prints filename\n before the progress line)
     let lines: Vec<&str> = output.lines().collect();
     // In overall mode, no line should be just the filename
-    let standalone_filename_lines: Vec<&&str> =
-        lines.iter().filter(|l| l.trim() == "noname.bin").collect();
     assert!(
-        standalone_filename_lines.is_empty(),
+        !lines.iter().any(|l| l.trim() == "noname.bin"),
         "overall mode should not print standalone filename lines: {output:?}"
     );
 }

@@ -64,7 +64,7 @@ fn three_dirs_of_500() -> Tree {
 /// with every file and directory time equal on both sides so that only the
 /// transferred files and the notices print.
 fn build(root: &Path, tree: &Tree) {
-    let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_577_836_800);
+    let stamp = SystemTime::UNIX_EPOCH + Duration::from_hours(438288);
     let set_time = |path: &Path| {
         File::open(path)
             .and_then(|file| file.set_modified(stamp))
@@ -82,7 +82,7 @@ fn build(root: &Path, tree: &Tree) {
     }
     for side in ["src", "dst"] {
         let base = root.join(side);
-        let mut dirs = vec![base.clone()];
+        let mut dirs = vec![base];
         while let Some(dir) = dirs.pop() {
             for entry in fs::read_dir(&dir).expect("read_dir") {
                 let path = entry.expect("entry").path();

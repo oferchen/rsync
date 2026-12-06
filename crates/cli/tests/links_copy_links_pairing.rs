@@ -72,7 +72,7 @@ fn run(binary: &Path, options: &[&str], mode: Mode) -> Outcome {
             .arg(dir.path().join("rsh"))
             .arg(format!("--rsync-path={}", binary.display()));
     }
-    let output = command.args([from, to]).output().expect("run rsync");
+    let output = command.arg(from).arg(to).output().expect("run rsync");
     Outcome {
         code: output.status.code(),
         entry: entry_kind(&dir.path().join("dst/link")),

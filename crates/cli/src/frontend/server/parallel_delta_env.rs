@@ -15,9 +15,7 @@ pub(super) const PARALLEL_DELTA_SCAN_ENV: &str = "OC_RSYNC_PARALLEL_DELTA_SCAN";
 
 /// Returns `true` when [`PARALLEL_DELTA_SCAN_ENV`] enables the parallel scan.
 pub(super) fn parallel_delta_scan_enabled() -> bool {
-    std::env::var(PARALLEL_DELTA_SCAN_ENV)
-        .ok()
-        .is_some_and(|value| enabled_from_value(&value))
+    std::env::var(PARALLEL_DELTA_SCAN_ENV).is_ok_and(|value| enabled_from_value(&value))
 }
 
 /// Parses one raw environment value into the enable decision.

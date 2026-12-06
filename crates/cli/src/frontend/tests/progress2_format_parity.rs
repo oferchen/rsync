@@ -219,7 +219,7 @@ fn setup_multiple_files(files: &[(&str, usize)]) -> (tempfile::TempDir, std::pat
 fn split_progress2_lines(output: &str) -> Vec<&str> {
     output
         .split(['\r', '\n'])
-        .map(|l| l.trim_end())
+        .map(str::trim_end)
         .filter(|l| !l.is_empty())
         .collect()
 }
@@ -361,7 +361,7 @@ fn progress2_multiple_files_sequential_xfr_indices() {
     for line in &lines {
         if let Some(pos) = line.find("xfr#") {
             let after = &line[pos + 4..];
-            let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
             if let Ok(idx) = digits.parse::<u64>() {
                 xfr_indices.push(idx);
             }

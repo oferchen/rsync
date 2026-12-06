@@ -1,5 +1,6 @@
 use super::common::*;
 use super::*;
+use std::fmt::Write as _;
 
 #[test]
 fn files_from_reads_list_from_specified_file() {
@@ -1350,7 +1351,10 @@ fn files_from_handles_large_number_of_entries() {
     let tmp = test_support::create_tempdir();
     let list_path = tmp.path().join("large.list");
 
-    let content: String = (0..10000).map(|i| format!("file{i}.txt\n")).collect();
+    let mut content = String::new();
+    for i in 0..10000 {
+        writeln!(content, "file{i}.txt").expect("write to String");
+    }
     std::fs::write(&list_path, content).expect("write large list");
 
     let entries =
@@ -1366,9 +1370,10 @@ fn files_from_handles_large_file_with_comments() {
     let tmp = test_support::create_tempdir();
     let list_path = tmp.path().join("large_with_comments.list");
 
-    let content: String = (0..5000)
-        .map(|i| format!("# Comment {i}\nfile{i}.txt\n"))
-        .collect();
+    let mut content = String::new();
+    for i in 0..5000 {
+        write!(content, "# Comment {i}\nfile{i}.txt\n").expect("write to String");
+    }
     std::fs::write(&list_path, content).expect("write large list");
 
     let entries =
@@ -1384,7 +1389,7 @@ fn files_from_handles_comprehensive_mixed_content() {
 
     std::fs::write(
         &list_path,
-        r#"# Header comment
+        r"# Header comment
 ; Another comment style
 
 simple.txt
@@ -1406,7 +1411,7 @@ file?.txt
 
 unicode_文件.txt
 more_files.txt
-"#,
+",
     )
     .expect("write comprehensive list");
 

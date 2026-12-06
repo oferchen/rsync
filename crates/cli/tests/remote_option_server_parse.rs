@@ -75,7 +75,8 @@ fn remote(client: &Path, server: &Path, options: &[&str], push: bool) -> Outcome
         .arg("-e")
         .arg(dir.path().join("rsh"))
         .arg(format!("--rsync-path={}", server.display()))
-        .args([from, to])
+        .arg(from)
+        .arg(to)
         .output()
         .expect("run rsync");
     Outcome {

@@ -57,9 +57,9 @@ fn format_with_units(value: i64, base: i64) -> Option<String> {
 fn format_with_separator(value: i64) -> String {
     let separator = ',';
     let mut magnitude = if value < 0 {
-        -(value as i128)
+        -i128::from(value)
     } else {
-        value as i128
+        i128::from(value)
     };
 
     if magnitude == 0 {

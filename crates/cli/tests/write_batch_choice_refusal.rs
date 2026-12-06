@@ -97,7 +97,8 @@ fn remote(binary: &Path, options: &[&str], push: bool) -> Outcome {
         .arg("-e")
         .arg(dir.path().join("rsh"))
         .arg(format!("--rsync-path={}", binary.display()))
-        .args([from, to])
+        .arg(from)
+        .arg(to)
         .output()
         .expect("run rsync");
     outcome(&output)

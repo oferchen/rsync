@@ -126,7 +126,7 @@ fn implicit_list_only_lists_local_source_without_destination() {
     fs::write(source_dir.join("file.txt"), b"contents").expect("write source file");
 
     let (code, stdout, stderr) =
-        run_with_args([OsString::from(RSYNC), source_dir.clone().into_os_string()]);
+        run_with_args([OsString::from(RSYNC), source_dir.into_os_string()]);
 
     assert_eq!(code, 0, "bare local source implies list-only and exits 0");
     assert!(stderr.is_empty());

@@ -177,16 +177,12 @@ pub(crate) fn resolve_file_list_entries(
             // second "./" would create base/./from/./dir/file which makes the
             // engine split at the first marker, incorrectly keeping "from/" in
             // the destination path.
-            if entry_contains_dot_marker(clamped.as_os_str()) {
-                let mut combined = base_path.to_path_buf();
-                combined.push(entry_path);
-                *entry = combined.into_os_string();
-            } else {
-                let mut combined = base_path.to_path_buf();
+            let mut combined = base_path.to_path_buf();
+            if !entry_contains_dot_marker(clamped.as_os_str()) {
                 combined.push(".");
-                combined.push(entry_path);
-                *entry = combined.into_os_string();
             }
+            combined.push(entry_path);
+            *entry = combined.into_os_string();
         } else {
             let mut combined = base_path.to_path_buf();
             combined.push(Path::new(entry));
