@@ -140,12 +140,11 @@ pub fn process_file_response_streaming<R: Read>(
     let data_read_start = header.data_read_start;
 
     // upstream: xattrs.c:765-781 - apply abbreviated values from sender to xattr list
-    let xattr_list = if !header.xattr_values.is_empty() {
-        let mut list = xattr_list.unwrap_or_default();
-        crate::receiver::apply_xattr_abbreviation_values(&mut list, &header.xattr_values);
-        Some(list)
-    } else {
+    let xattr_list = if header.xattr_values.is_empty() {
         xattr_list
+    } else {
+        receiver.record_xattr_values(file_entry, &header.xattr_values);
+        receiver.resolve_xattr_list(file_entry).or(xattr_list)
     };
 
     // Move the checksum verifier to the disk thread so hashing overlaps with

@@ -220,6 +220,278 @@ fn assert_reported(
     );
 }
 
+/// Sets a `user.` xattr; `false` when the filesystem refuses user xattrs.
+fn set_user_xattr(setfattr: &Path, path: &Path, name: &str, value: &str) -> bool {
+    Command::new(setfattr)
+        .args(["-n", name, "-v", value])
+        .arg(path)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn user_xattr(getfattr: &Path, path: &Path, name: &str) -> Option<String> {
+    let out = Command::new(getfattr)
+        .args(["--only-values", "-n", name])
+        .arg(path)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Plants an identical, backdated file `f` and directory `d` on both sides
+/// and gives the source ones a `user.k` xattr, so only the xattr differs.
+/// `false` when the filesystem refuses user xattrs.
+fn plant_up_to_date_pair(fx: &Fixture, setfattr: &Path, value: &str) -> bool {
+    for side in [fx.src("d"), fx.dst("d")] {
+        fs::create_dir(&side).expect("create dir");
+    }
+    for side in [fx.src("f"), fx.dst("f")] {
+        fs::write(&side, b"same\n").expect("write file");
+    }
+    for name in ["f", "d"] {
+        if !set_user_xattr(setfattr, &fx.src(name), "user.k", value) {
+            test_support::capability_missing("user xattrs on the temp filesystem");
+            return false;
+        }
+        backdate(&fx.src(name));
+        backdate(&fx.dst(name));
+    }
+    true
+}
+
+/// An entry that needs no transfer still receives the sender's xattrs. A value
+/// longer than 32 bytes travels as a checksum in the file list, so the
+/// generator must itemize the entry and ask for the value (`generator.c:625`,
+/// `:636-641`) and the receiver must apply the answer (`receiver.c:913-923`).
+/// Dropping either half leaves the destination without the attribute while
+/// the run still exits 0.
+#[test]
+fn abbreviated_xattr_reaches_an_entry_that_is_not_transferred() {
+    let (Some(setfattr), Some(getfattr)) = (
+        test_support::require_tool("setfattr"),
+        test_support::require_tool("getfattr"),
+    ) else {
+        return;
+    };
+    let value = "v".repeat(100);
+    for direction in DIRECTIONS {
+        let fx = Fixture::new();
+        if !plant_up_to_date_pair(&fx, &setfattr, &value) {
+            return;
+        }
+
+        let (status, stderr) = fx.run(&["-rtX"], &["f", "d"], direction);
+
+        assert_eq!(status, Some(0), "{direction:?}: stderr:\n{stderr}");
+        for name in ["f", "d"] {
+            assert_eq!(
+                user_xattr(&getfattr, &fx.dst(name), "user.k").as_deref(),
+                Some(value.as_str()),
+                "{direction:?}: dst/{name} is up to date, so only the itemized xattr \
+                 request can bring its value over"
+            );
+        }
+    }
+}
+
+/// The xattr request and its values travel only while `do_xfers` is set
+/// (`generator.c:636`, `sender.c:587`, `receiver.c:913`). `-n` clears it
+/// (`options.c:2572-2573`), so the row still reports `x` but nothing follows
+/// it; `--only-write-batch` keeps it (`main.c:1949-1950`), so the request and
+/// the values are exchanged and then not applied. If one side reads what the
+/// other does not write, both wait for ever.
+#[test]
+fn xattr_report_follows_do_xfers_when_nothing_is_written() {
+    let (Some(setfattr), Some(getfattr)) = (
+        test_support::require_tool("setfattr"),
+        test_support::require_tool("getfattr"),
+    ) else {
+        return;
+    };
+    let value = "v".repeat(100);
+    for direction in DIRECTIONS {
+        let fx = Fixture::new();
+        if !plant_up_to_date_pair(&fx, &setfattr, &value) {
+            return;
+        }
+        let batch = format!("--only-write-batch={}", fx.root.join("batch").display());
+
+        let (status, stdout, stderr) = fx.run_output(&["-rtXni"], &["f", "d"], direction);
+        assert_eq!(status, Some(0), "{direction:?} -n: stderr:\n{stderr}");
+        for row in [".f........x f", ".d........x d/"] {
+            assert!(
+                stdout.lines().any(|line| line == row),
+                "{direction:?} -n: the row keeps its xattr report without a request \
+                 behind it; missing {row:?} in:\n{stdout}"
+            );
+        }
+
+        let (status, stderr) = fx.run(&["-rtX", &batch], &["f", "d"], direction);
+        assert_eq!(
+            status,
+            Some(0),
+            "{direction:?} batch only: stderr:\n{stderr}"
+        );
+
+        for name in ["f", "d"] {
+            assert_eq!(
+                user_xattr(&getfattr, &fx.dst(name), "user.k"),
+                None,
+                "{direction:?}: neither a dry run nor --only-write-batch touches dst/{name}"
+            );
+        }
+    }
+}
+
+/// One xattr list is sent once and shared by every entry that carries the
+/// same attributes. rsync 3.5.2 asks for each of its long values once
+/// (`xattrs.c:676-677`) and its sender leaves the run with "internal abbrev
+/// error" when one is asked for twice (`xattrs.c:769-772`). oc's own sender
+/// answers a repeated request, so only a real 3.5.2 sender can judge an oc
+/// receiver here: two up-to-date entries and two new files share one list.
+#[test]
+fn a_shared_xattr_list_is_requested_once_from_a_3_5_2_sender() {
+    if !test_support::upstream_compat_enabled() {
+        return;
+    }
+    let Some(upstream) =
+        test_support::require_upstream_rsync(test_support::UpstreamVersion::V3_5_2)
+    else {
+        return;
+    };
+    let (Some(setfattr), Some(getfattr)) = (
+        test_support::require_tool("setfattr"),
+        test_support::require_tool("getfattr"),
+    ) else {
+        return;
+    };
+    let value = "v".repeat(100);
+    let names = ["f", "d", "n1", "n2"];
+    // Both recursion modes: each has its own new-directory path in the receiver.
+    let recursions = [None, Some("--no-inc-recursive")];
+    for (direction, recursion) in DIRECTIONS
+        .into_iter()
+        .flat_map(|direction| recursions.map(|recursion| (direction, recursion)))
+    {
+        let fx = Fixture::new();
+        if !plant_up_to_date_pair(&fx, &setfattr, &value) {
+            return;
+        }
+        for name in ["n1", "n2"] {
+            fs::write(fx.src(name), name).expect("write new file");
+            assert!(set_user_xattr(&setfattr, &fx.src(name), "user.k", &value));
+        }
+        // upstream: generator.c:617-619 - an entry the destination lacks
+        // reports its xattrs too, which is how a new directory's own long
+        // value is asked for.
+        let own_value = "w".repeat(120);
+        fs::create_dir(fx.src("nd")).expect("create new directory");
+        assert!(set_user_xattr(
+            &setfattr,
+            &fx.src("nd"),
+            "user.k",
+            &own_value
+        ));
+
+        let oc = oc_rsync_binary();
+        let (mut command, peer) = match direction {
+            Direction::Pull => (
+                std::process::Command::new(&oc),
+                upstream.binary().to_path_buf(),
+            ),
+            _ => (upstream.command(), oc),
+        };
+        command
+            .arg("-rtX")
+            .args(recursion)
+            .arg("--rsh")
+            .arg(&fx.shim)
+            .arg("--rsync-path")
+            .arg(&peer);
+        for name in names.into_iter().chain(["nd"]) {
+            let source = fx.src(name).display().to_string();
+            command.arg(match direction {
+                Direction::Pull => format!("h:{source}"),
+                _ => source,
+            });
+        }
+        let dest = format!("{}/dst/", fx.root.display());
+        command.arg(match direction {
+            Direction::Pull => dest,
+            _ => format!("h:{dest}"),
+        });
+        let out = command.output().expect("run the transfer");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{direction:?} {recursion:?}: stderr:\n{stderr}"
+        );
+        for name in names {
+            assert_eq!(
+                user_xattr(&getfattr, &fx.dst(name), "user.k").as_deref(),
+                Some(value.as_str()),
+                "{direction:?} {recursion:?}: dst/{name} takes the value its list was asked for once"
+            );
+        }
+        assert_eq!(
+            user_xattr(&getfattr, &fx.dst("nd"), "user.k").as_deref(),
+            Some(own_value.as_str()),
+            "{direction:?} {recursion:?}: a new directory takes its own long value"
+        );
+    }
+}
+
+/// An xattr report on an entry that is not transferred makes the receiver run
+/// `set_file_attrs()` a second time (`receiver.c:921-923`), so a refused
+/// `utimes` is reported once by the generator and once by the receiver.
+#[test]
+fn xattr_report_reruns_set_file_attrs_in_the_receiver() {
+    if running_as_root() {
+        eprintln!("skip: root can change a root-owned entry's attributes");
+        return;
+    }
+    if !sudo(&["true"]) {
+        eprintln!("skip: planting a root-owned destination entry needs `sudo -n`");
+        return;
+    }
+    let Some(setfattr) = test_support::require_tool("setfattr") else {
+        return;
+    };
+    for direction in DIRECTIONS {
+        let fx = Fixture::new();
+        fs::write(fx.src("f"), b"hi\n").expect("write src file");
+        if !set_user_xattr(&setfattr, &fx.src("f"), "user.k", &"v".repeat(100)) {
+            test_support::capability_missing("user xattrs on the temp filesystem");
+            return;
+        }
+        backdate(&fx.src("f"));
+        let dst = fx.dst("f");
+        assert!(
+            plant_root_owned(&fx, "f", Planted::File)
+                && sudo(&["chmod", "666", dst.to_str().expect("utf-8 temp path")]),
+            "sudo could not plant a writable root-owned dst/f"
+        );
+
+        let (status, stderr) = fx.run(&["-tX", "--size-only"], &["f"], direction);
+
+        let line = |role: &str| {
+            format!(
+                "rsync: [{role}] failed to set times on {}: Operation not permitted (1)",
+                fx.full_fname("f")
+            )
+        };
+        let at = |wanted: String| stderr.lines().position(|line| line == wanted);
+        assert!(
+            matches!((at(line("generator")), at(line("receiver"))), (Some(g), Some(r)) if g < r),
+            "{direction:?}: the generator's report precedes the receiver's\nstderr:\n{stderr}"
+        );
+        assert_eq!(status, Some(23), "{direction:?}: stderr:\n{stderr}");
+    }
+}
+
 /// A hard link the receiver cannot create is reported by `hard_link_one()`,
 /// naming the follower through `full_fname()` and the leader by its
 /// transfer-relative name.

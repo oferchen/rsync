@@ -184,11 +184,12 @@ impl ReceiverContext {
                 ),
                 // upstream: generator.c:2135-2136 - the base flags are the same
                 // for a new node; itemize() adds ITEM_IS_NEW for statret < 0.
-                SpecialDisposition::Create => {
-                    ItemFlags::ITEM_LOCAL_CHANGE
-                        | ItemFlags::ITEM_REPORT_CHANGE
-                        | ItemFlags::ITEM_IS_NEW
-                }
+                SpecialDisposition::Create => self.itemize_existing_flags(
+                    entry,
+                    &node_path,
+                    None,
+                    ItemFlags::ITEM_LOCAL_CHANGE | ItemFlags::ITEM_REPORT_CHANGE,
+                ),
             };
             let iflags = ItemFlags::from_raw(iflags);
 

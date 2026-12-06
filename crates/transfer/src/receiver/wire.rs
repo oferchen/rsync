@@ -815,33 +815,6 @@ pub fn write_xattr_request<W: Write + ?Sized>(
     Ok(())
 }
 
-/// Applies received abbreviated xattr values to the xattr cache.
-///
-/// After the receiver reads abbreviated xattr values from the sender via
-/// `read_xattr_abbreviation_data`, this function updates the corresponding
-/// entries in the xattr cache with full values.
-///
-/// # Arguments
-///
-/// * `xattr_list` - The xattr list to update (from the xattr cache)
-/// * `values` - The (1-based num, value) pairs from the sender
-///
-/// # Upstream Reference
-///
-/// - `xattrs.c:779-794` - receiver stores full values in place of checksums
-pub fn apply_xattr_abbreviation_values(xattr_list: &mut XattrList, values: &[(i32, Vec<u8>)]) {
-    for (num, value) in values {
-        // Find the entry by its 1-based num. Upstream scans forward with wrap.
-        if let Some(entry) = xattr_list
-            .entries_mut()
-            .iter_mut()
-            .find(|e| e.num() as i32 == *num)
-        {
-            entry.set_full_value(value.clone());
-        }
-    }
-}
-
 #[cfg(test)]
 mod xattr_abbrev_guard_tests {
     //! Defensive-bounds regression tests for `read_xattr_abbreviation_data`.

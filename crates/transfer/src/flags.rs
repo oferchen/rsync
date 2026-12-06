@@ -517,6 +517,22 @@ impl InfoFlags {
 }
 
 impl ParsedServerFlags {
+    /// Returns upstream's `do_xfers`: whether file data and the per-item
+    /// fields that ride with it (sum heads, xattr requests and values) are
+    /// exchanged.
+    ///
+    /// Only `-n` clears it. `--only-write-batch` forces `dry_run` after
+    /// `do_xfers` was computed, so it stays set there.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `options.c:2572-2573` - `if (dry_run) do_xfers = 0;`
+    /// - `main.c:1949-1950` - `if (write_batch < 0) dry_run = 1;`
+    #[must_use]
+    pub const fn do_xfers(&self) -> bool {
+        !self.dry_run || self.only_write_batch
+    }
+
     /// Returns whether the receiver must suppress all destination-side writes.
     ///
     /// True for both dry-run (`-n`) and list-only mode. Upstream gates every
@@ -774,6 +790,25 @@ mod tests {
         // its default. Genuine itemize/output rides `--log-format=%i`
         // (options.c:2946-2955), decoded elsewhere.
         assert_eq!(flags.info_flags, InfoFlags::default());
+    }
+
+    /// `do_xfers` decides whether sum heads, xattr requests and xattr values
+    /// are on the wire, so both peers must derive it alike: `-n` clears it
+    /// (options.c:2572-2573) and `--only-write-batch`, which only forces
+    /// `dry_run` afterwards (main.c:1949-1950), leaves it set.
+    #[test]
+    fn do_xfers_follows_dry_run_but_not_only_write_batch() {
+        let flags = |dry_run, only_write_batch| ParsedServerFlags {
+            dry_run,
+            only_write_batch,
+            ..ParsedServerFlags::default()
+        };
+        assert!(flags(false, false).do_xfers());
+        assert!(!flags(true, false).do_xfers(), "-n exchanges no file data");
+        assert!(
+            flags(true, true).do_xfers(),
+            "--only-write-batch still exchanges sum heads and xattr values"
+        );
     }
 
     /// The `-e.<caps>` capability suffix must never be decoded as `--info`

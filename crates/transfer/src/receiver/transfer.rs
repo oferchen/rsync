@@ -16,6 +16,7 @@
 
 pub(in crate::receiver) mod candidate_feed;
 mod candidates;
+mod echo_attrs;
 pub(in crate::receiver) mod mode;
 mod phases;
 mod pipeline;

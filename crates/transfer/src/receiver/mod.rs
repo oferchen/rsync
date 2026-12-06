@@ -48,6 +48,7 @@ mod stats;
 mod tests;
 mod transfer;
 mod wire;
+mod xattr_exchange;
 
 use std::num::NonZeroU8;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -73,10 +74,7 @@ pub(in crate::receiver) use self::pipeline_setup::{
     compile_daemon_merge_configs,
 };
 pub use self::stats::{ListOnlyEntry, SenderStats, TransferStats};
-pub use self::wire::{
-    SenderAttrs, SumHead, apply_xattr_abbreviation_values, write_signature_blocks,
-    write_xattr_request,
-};
+pub use self::wire::{SenderAttrs, SumHead, write_signature_blocks, write_xattr_request};
 
 /// Phase 1 checksum length (2 bytes) - reduced signature overhead.
 ///

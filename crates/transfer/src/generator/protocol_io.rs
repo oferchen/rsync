@@ -235,7 +235,8 @@ impl GeneratorContext {
         ndx: usize,
         iflags: &ItemFlags,
     ) -> io::Result<Option<protocol::xattr::XattrList>> {
-        if !self.config.flags.xattrs {
+        // upstream: sender.c:587 - `preserve_xattrs && ... && do_xfers`
+        if !self.config.flags.xattrs || !self.config.flags.do_xfers() {
             return Ok(None);
         }
         if iflags.raw() & ItemFlags::ITEM_REPORT_XATTR == 0 {

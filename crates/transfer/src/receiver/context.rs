@@ -146,6 +146,8 @@ pub struct ReceiverContext {
     /// (prev_name, prev_mode, prev_uid, prev_gid) between `receive_file_list()`
     /// and `receive_extra_file_lists()`.
     pub(in crate::receiver) flist_reader_cache: Option<FileListReader>,
+    /// Requests sent and values received for the shared xattr lists.
+    pub(in crate::receiver) xattr_exchange: RefCell<super::xattr_exchange::XattrExchange>,
     /// The ACL cache the appliers read, shared once the initial list is in
     /// and extended from `flist_reader_cache` after every sub-list.
     pub(in crate::receiver) live_acl_cache: Option<crate::disk_commit::LiveAclCache>,
@@ -808,6 +810,7 @@ impl ReceiverContext {
             dir_flist: DirFlist::default(),
             served_dir_flists: HashSet::new(),
             flist_reader_cache: None,
+            xattr_exchange: RefCell::default(),
             live_acl_cache: None,
             uid_list: IdList::new(),
             gid_list: IdList::new(),
@@ -1328,16 +1331,35 @@ impl ReceiverContext {
         protocol::combine_flist_io_error(peer, local, self.config.deletion.ignore_errors)
     }
 
-    pub(in crate::receiver) fn resolve_xattr_list(
+    /// The sender's xattr list for `entry`, brought up to what earlier
+    /// entries sharing it have already requested and received.
+    pub(crate) fn resolve_xattr_list(
         &self,
         entry: &protocol::flist::FileEntry,
     ) -> Option<protocol::xattr::XattrList> {
         if !self.config.flags.xattrs {
             return None;
         }
-        let ndx = entry.xattr_ndx()?;
+        let ndx = entry.xattr_ndx()? as usize;
         let reader = self.flist_reader_cache.as_ref()?;
-        reader.xattr_cache().get(ndx as usize).cloned()
+        let mut list = reader.xattr_cache().get(ndx).cloned()?;
+        self.xattr_exchange.borrow().settle(ndx, &mut list);
+        Some(list)
+    }
+
+    /// Keeps the xattr values the sender delivered for `entry`, for it and
+    /// for every later entry that shares its list.
+    ///
+    /// upstream: xattrs.c:779-794 recv_xattr_request()
+    pub(crate) fn record_xattr_values(&self, entry: &FileEntry, values: &[(i32, Vec<u8>)]) {
+        if values.is_empty() {
+            return;
+        }
+        if let Some(ndx) = entry.xattr_ndx() {
+            self.xattr_exchange
+                .borrow_mut()
+                .store_values(ndx as usize, values);
+        }
     }
 
     /// Returns the `x`-modifier xattr-name filter to screen received xattrs

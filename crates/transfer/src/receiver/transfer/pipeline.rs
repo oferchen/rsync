@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use logging::{debug_log, info_log};
 use protocol::codec::{MonotonicNdxWriter, NdxCodec, NdxCodecEnum};
@@ -816,6 +816,7 @@ impl ReceiverContext {
                                     writer,
                                     &mut *ndx_write_codec,
                                     &mut pipeline,
+                                    &setup.dest_dir,
                                     file_idx,
                                     file_entry,
                                     file_path,
@@ -963,7 +964,17 @@ impl ReceiverContext {
                         request_config.want_xattr_optim,
                     );
                     match echo {
-                        Ok(Some((ndx, _))) => self.trace_recv_files(ndx),
+                        Ok(Some((ndx, attrs))) => {
+                            self.trace_recv_files(ndx);
+                            self.apply_non_transfer_echo(
+                                writer,
+                                &setup.dest_dir,
+                                &setup.metadata_opts,
+                                &file_entry,
+                                &attrs,
+                                metadata_errors,
+                            );
+                        }
                         // upstream: rsync.c:334-335 + receiver.c:852-876 - the
                         // sender's NDX_DONE is its phase boundary, whatever is
                         // still outstanding.
@@ -1216,12 +1227,35 @@ impl ReceiverContext {
         }
     }
 
+    /// Writes the xattr request that follows an `ITEM_REPORT_XATTR` row: the
+    /// abbreviated values the destination entry does not hold.
+    ///
+    /// upstream: generator.c:641 - `send_xattr_request(NULL, file, ...)`, under
+    /// the `preserve_xattrs && do_xfers` gate four lines above it.
+    fn write_item_xattr_request<W: Write + ?Sized>(
+        &self,
+        writer: &mut W,
+        dest_dir: &Path,
+        entry: &FileEntry,
+    ) -> io::Result<()> {
+        let dest = if entry.path().as_os_str() == "." {
+            dest_dir.to_path_buf()
+        } else {
+            dest_dir.join(entry.path())
+        };
+        match self.build_xattr_request(entry, Some(&dest)) {
+            Some(list) => crate::receiver::write_xattr_request(&mut *writer, &list),
+            None => protocol::write_varint(&mut *writer, 0),
+        }
+    }
+
     /// Writes one metadata-only itemize record (`NDX + iflags`, nothing else)
     /// and queues its pending echo behind the in-flight transfer requests.
     ///
     /// The record produces no sum head, basis byte, or xname - the framing
-    /// bits were stripped at record time (`record_no_transfer_itemize`).
-    /// The sender answers it with a bare `write_ndx_and_attrs()` echo, so a
+    /// bits were stripped at record time (`record_no_transfer_itemize`). An
+    /// `ITEM_REPORT_XATTR` row is followed by its xattr request. The sender
+    /// answers with a `write_ndx_and_attrs()` echo, so a
     /// placeholder pending rides the FIFO queue and the pop side consumes the
     /// echo in order with the transfer replies.
     ///
@@ -1235,6 +1269,7 @@ impl ReceiverContext {
         writer: &mut W,
         ndx_write_codec: &mut impl protocol::codec::NdxCodec,
         pipeline: &mut InFlightRequests,
+        dest_dir: &Path,
         file_idx: usize,
         file_entry: FileEntry,
         file_path: PathBuf,
@@ -1243,6 +1278,13 @@ impl ReceiverContext {
         let wire_ndx = self.itemize_wire_ndx(file_idx);
         ndx_write_codec.write_ndx(&mut *writer, wire_ndx)?;
         writer.write_all(&((base_iflags & 0xFFFF) as u16).to_le_bytes())?;
+        // upstream: generator.c:633-639 - the request for the abbreviated
+        // values the destination entry (fnamecmp == fname) does not hold. A
+        // row never carries ITEM_XNAME_FOLLOWS, so the `want_xattr_optim`
+        // exception cannot apply.
+        if base_iflags & crate::generator::ItemFlags::ITEM_REPORT_XATTR != 0 {
+            self.write_item_xattr_request(&mut *writer, dest_dir, &file_entry)?;
+        }
         pipeline.push(
             crate::pipeline::PendingTransfer::new_full_transfer(wire_ndx, file_path.clone(), 0),
             (file_idx, file_path, file_entry, base_iflags),
@@ -1300,7 +1342,9 @@ impl ReceiverContext {
         let mut transfer_items = 0usize;
         let mut transferred_size = 0u64;
         let write_iflags = self.protocol.supports_iflags();
-        let preserve_xattrs = self.config.flags.xattrs;
+        // upstream: generator.c:636, receiver.c:913 - without do_xfers no xattr
+        // request is written and the echo carries no values.
+        let preserve_xattrs = self.requests_xattr_values();
         let want_xattr_optim = self.protocol.as_u8() >= 31
             && self.compat_flags.is_some_and(|f| {
                 !f.contains(protocol::CompatibilityFlags::AVOID_XATTR_OPTIMIZATION)
@@ -1356,6 +1400,18 @@ impl ReceiverContext {
                     // `<f+++++++++` and left the peer's created-file tally at zero.
                     if write_iflags {
                         writer.write_all(&((item_iflags & 0xFFFF) as u16).to_le_bytes())?;
+                    }
+                    // upstream: generator.c:636-641 - `--only-write-batch`
+                    // keeps do_xfers set, so the request follows the row.
+                    if let Some(batch) = batch.as_deref()
+                        && preserve_xattrs
+                        && item_iflags & crate::generator::ItemFlags::ITEM_REPORT_XATTR != 0
+                    {
+                        self.write_item_xattr_request(
+                            &mut *writer,
+                            &batch.setup.dest_dir,
+                            &self.file_list[file_idx],
+                        )?;
                     }
 
                     // Flush before blocking on the sender's echo. The multiplex
