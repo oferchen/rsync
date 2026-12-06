@@ -386,6 +386,29 @@ pub(crate) fn full_fname_path(path: &Path, paths: FullFnamePaths<'_>) -> String 
     }
 }
 
+/// [`full_fname`] for the transfer root, whose file-list name is `.`: the
+/// rendered directory followed by `/.`.
+///
+/// `Path` drops a trailing `.` component, so the name cannot be passed to
+/// [`full_fname_path`] as `dir/.`.
+///
+/// # Upstream Reference
+///
+/// - `flist.c:2912-2913` - a DOTDIR source arg is sent as `.`
+/// - `util1.c:1555` - `"%s%s%s"` of `curr_dir`, `/` and `fn`
+pub(crate) fn full_fname_dot_entry(dir: &Path, paths: FullFnamePaths<'_>) -> String {
+    let mut rendered = paths
+        .render(dir)
+        .unwrap_or_else(|| dir.display().to_string());
+    if rendered != "." && !rendered.ends_with("/.") {
+        if !rendered.ends_with('/') {
+            rendered.push('/');
+        }
+        rendered.push('.');
+    }
+    quote(&rendered, paths.module)
+}
+
 /// Formats the quoted name plus the optional ` (in MODULE)` suffix.
 fn quote(fname: &str, module: Option<&str>) -> String {
     let mut out = String::with_capacity(fname.len() + 2);
@@ -400,7 +423,7 @@ fn quote(fname: &str, module: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{FullFnamePaths, full_fname, full_fname_path};
+    use super::{FullFnamePaths, full_fname, full_fname_dot_entry, full_fname_path};
     use crate::config::ServedRoot;
     use std::path::{Path, PathBuf};
 
@@ -542,6 +565,41 @@ mod tests {
         assert_eq!(
             full_fname_path(&path, FullFnamePaths::daemon("mymod", &root, &curr)),
             "\"/sub/deep/denied.txt\" (in mymod)"
+        );
+    }
+
+    /// The transfer root is the entry `.`, so its name ends in `/.` wherever
+    /// the destination sits relative to `curr_dir`: below it, equal to it, or
+    /// outside it. A daemon module root renders as a bare `.`.
+    #[test]
+    fn the_transfer_root_renders_as_the_dot_entry() {
+        let below = FullFnamePaths::rooted_at(Path::new("/work"));
+        assert_eq!(
+            full_fname_dot_entry(Path::new("/work/dst"), below),
+            "\"/work/dst/.\""
+        );
+        assert_eq!(
+            full_fname_dot_entry(Path::new("/work"), below),
+            "\"/work/.\""
+        );
+        assert_eq!(
+            full_fname_dot_entry(Path::new("/elsewhere/dst"), below),
+            "\"/elsewhere/dst/.\""
+        );
+        let root = served("/srv/mod", false);
+        assert_eq!(
+            full_fname_dot_entry(
+                Path::new("/srv/mod"),
+                FullFnamePaths::daemon("m", root, Path::new("/srv/mod"))
+            ),
+            "\".\" (in m)"
+        );
+        assert_eq!(
+            full_fname_dot_entry(
+                Path::new("/srv/mod/sub"),
+                FullFnamePaths::daemon("m", root, Path::new("/srv/mod/sub"))
+            ),
+            "\"/sub/.\" (in m)"
         );
     }
 

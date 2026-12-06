@@ -546,6 +546,51 @@ fn directory_attr_refusal_prints_before_its_contents() {
     }
 }
 
+/// The transfer root is the file-list entry `.`, so a refused update on the
+/// destination directory itself is named `<dest>/.` on every leg.
+/// Measured on rsync 3.5.2 with a root-owned 0777 `dst/` and `-rt src/ dst/`:
+/// `failed to set times on "<dst>/."`, exit 23, push, pull and local.
+///
+/// upstream: flist.c:2912-2913 (DOTDIR name), util1.c:1528 (full_fname)
+#[test]
+fn transfer_root_refusal_names_the_dot_entry() {
+    if running_as_root() {
+        eprintln!("skip: root can change a root-owned directory's times");
+        return;
+    }
+    if !sudo(&["true"]) {
+        eprintln!("skip: planting a root-owned destination root needs `sudo -n`");
+        return;
+    }
+    let me = Command::new("id").arg("-u").output().expect("id -u");
+    let me = String::from_utf8_lossy(&me.stdout).trim().to_owned();
+    for direction in [Direction::Push, Direction::Pull, Direction::Local] {
+        let fx = Fixture::new();
+        fs::write(fx.src("f"), b"hi\n").expect("write src/f");
+        backdate(&fx.root.join("src"));
+        let dst = fx.root.join("dst");
+        let dst = dst.to_str().expect("utf-8 temp path");
+        assert!(
+            sudo(&["chown", "0:0", dst]) && sudo(&["chmod", "777", dst]),
+            "sudo could not plant a root-owned dst/"
+        );
+
+        let (status, stderr) = fx.run(&["-rt"], &[""], direction);
+        assert!(sudo(&["chown", &me, dst]), "sudo could not hand dst/ back");
+
+        let expected = format!(
+            "rsync: [generator] failed to set times on \"{dst}/.\": Operation not permitted (1)"
+        );
+        assert_reported(
+            direction,
+            status,
+            &stderr,
+            &expected,
+            "the transfer root is the `.` entry, so full_fname() ends in `/.`",
+        );
+    }
+}
+
 /// The receiver applies attributes to the file it wrote through the same
 /// `set_file_attrs()`, so a failure there has the same wording, tagged
 /// `[receiver]`. `--inplace` writes through a root-owned 0666 file: the data
