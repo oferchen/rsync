@@ -389,7 +389,7 @@ fn serve_connections(
                     FEATURE_UNAVAILABLE_EXIT_CODE,
                     rsync_error!(
                         FEATURE_UNAVAILABLE_EXIT_CODE,
-                        format!("failed to drop daemon privileges: {error}")
+                        format!("failed to drop daemon privileges: {}", error.source)
                     )
                     .with_role(Role::Daemon),
                 )

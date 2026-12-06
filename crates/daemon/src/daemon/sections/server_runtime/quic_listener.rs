@@ -312,7 +312,7 @@ fn drop_quic_front_privileges() -> io::Result<()> {
     }
     let uid = resolve_nobody_uid()?;
     let gid = resolve_nobody_gid()?;
-    platform::privilege::drop_privileges(Some(uid), &[gid])
+    platform::privilege::drop_privileges(Some(uid), &[gid]).map_err(io::Error::from)
 }
 
 /// Accepts QUIC connections forever, handing each to the daemon parent.

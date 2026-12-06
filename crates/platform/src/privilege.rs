@@ -101,20 +101,100 @@ pub fn probe_chroot_capability() -> io::Result<()> {
 ///
 /// upstream: `clientserver.c:rsync_module()` - setgid/setgroups/setuid after
 /// chroot.
+///
+/// # Errors
+///
+/// Returns the first failing call. No later call is made, so a failed group
+/// drop never reaches `setuid`.
 #[cfg(unix)]
-pub fn drop_privileges(uid: Option<u32>, gids: &[u32]) -> io::Result<()> {
+pub fn drop_privileges(uid: Option<u32>, gids: &[u32]) -> Result<(), PrivilegeDropError> {
+    drop_with(&ProcessIdentity, uid, gids)
+}
+
+/// A call of a privilege drop. It displays as upstream names it in the
+/// `<call> failed` log line: `setgid 65534`, `setgroups`, `setuid 65534`.
+///
+/// upstream: clientserver.c:1103, :1110, :1132
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropCall {
+    /// `setgid(2)` to this gid.
+    Setgid(u32),
+    /// `setgroups(2)`
+    Setgroups,
+    /// `setuid(2)` to this uid.
+    Setuid(u32),
+}
+
+impl std::fmt::Display for DropCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Setgid(gid) => write!(f, "setgid {gid}"),
+            Self::Setgroups => f.write_str("setgroups"),
+            Self::Setuid(uid) => write!(f, "setuid {uid}"),
+        }
+    }
+}
+
+/// A failed step of [`drop_privileges`].
+#[derive(Debug, thiserror::Error)]
+#[error("{call} failed: {source}")]
+pub struct PrivilegeDropError {
+    /// The call that failed.
+    pub call: DropCall,
+    /// The error the call returned.
+    #[source]
+    pub source: io::Error,
+}
+
+impl From<PrivilegeDropError> for io::Error {
+    fn from(error: PrivilegeDropError) -> Self {
+        error.source
+    }
+}
+
+/// The identity-changing calls of a privilege drop.
+#[cfg(unix)]
+trait IdentityCalls {
+    fn setgid(&self, gid: u32) -> io::Result<()>;
+    fn setgroups(&self, gids: &[u32]) -> io::Result<()>;
+    fn setuid(&self, uid: u32) -> io::Result<()>;
+}
+
+/// [`IdentityCalls`] on the calling process.
+#[cfg(unix)]
+struct ProcessIdentity;
+
+#[cfg(unix)]
+impl IdentityCalls for ProcessIdentity {
+    fn setgid(&self, gid: u32) -> io::Result<()> {
+        nix::unistd::setgid(nix::unistd::Gid::from_raw(gid)).map_err(nix_to_io)
+    }
+
+    fn setgroups(&self, gids: &[u32]) -> io::Result<()> {
+        set_supplementary_groups(gids)
+    }
+
+    fn setuid(&self, uid: u32) -> io::Result<()> {
+        nix::unistd::setuid(nix::unistd::Uid::from_raw(uid)).map_err(nix_to_io)
+    }
+}
+
+#[cfg(unix)]
+fn drop_with(
+    calls: &impl IdentityCalls,
+    uid: Option<u32>,
+    gids: &[u32],
+) -> Result<(), PrivilegeDropError> {
+    let failed = |call| move |source| PrivilegeDropError { call, source };
     if let Some(&primary) = gids.first() {
-        let nix_gid = nix::unistd::Gid::from_raw(primary);
-        nix::unistd::setgid(nix_gid).map_err(nix_to_io)?;
-
-        set_supplementary_groups(gids)?;
+        calls
+            .setgid(primary)
+            .map_err(failed(DropCall::Setgid(primary)))?;
+        calls.setgroups(gids).map_err(failed(DropCall::Setgroups))?;
     }
-
-    if let Some(uid_val) = uid {
-        let nix_uid = nix::unistd::Uid::from_raw(uid_val);
-        nix::unistd::setuid(nix_uid).map_err(nix_to_io)?;
+    if let Some(uid) = uid {
+        calls.setuid(uid).map_err(failed(DropCall::Setuid(uid)))?;
     }
-
     Ok(())
 }
 
@@ -212,7 +292,7 @@ fn warn_once_if(should_warn: bool, already_warned: &AtomicBool, emit: impl FnOnc
 /// warn-once latch, then returns `Ok(())` so the caller decides whether the
 /// condition is fatal. An empty request stays silent - a true no-op everywhere.
 #[cfg(not(unix))]
-pub fn drop_privileges(uid: Option<u32>, gids: &[u32]) -> io::Result<()> {
+pub fn drop_privileges(uid: Option<u32>, gids: &[u32]) -> Result<(), PrivilegeDropError> {
     static WARNED: AtomicBool = AtomicBool::new(false);
     warn_once_if(privilege_drop_requested(uid, gids), &WARNED, || {
         eprintln!("{PRIVILEGE_DROP_UNSUPPORTED_WARNING}");
@@ -448,6 +528,95 @@ mod tests {
             .and_then(|id| id.parse().ok())
             .expect("effective gid in /proc/self/status");
         assert_eq!(effective_gid(), egid);
+    }
+
+    /// Records the calls made and fails the chosen one with `EPERM`.
+    #[cfg(unix)]
+    struct ScriptedIdentity {
+        fail: Option<DropCall>,
+        made: std::cell::RefCell<Vec<DropCall>>,
+    }
+
+    #[cfg(unix)]
+    impl ScriptedIdentity {
+        fn failing(fail: Option<DropCall>) -> Self {
+            Self {
+                fail,
+                made: std::cell::RefCell::default(),
+            }
+        }
+
+        fn call(&self, call: DropCall) -> io::Result<()> {
+            self.made.borrow_mut().push(call);
+            if self.fail == Some(call) {
+                return Err(io::Error::from_raw_os_error(libc_eperm()));
+            }
+            Ok(())
+        }
+    }
+
+    #[cfg(unix)]
+    fn libc_eperm() -> i32 {
+        nix::errno::Errno::EPERM as i32
+    }
+
+    #[cfg(unix)]
+    impl IdentityCalls for ScriptedIdentity {
+        fn setgid(&self, gid: u32) -> io::Result<()> {
+            self.call(DropCall::Setgid(gid))
+        }
+
+        fn setgroups(&self, _gids: &[u32]) -> io::Result<()> {
+            self.call(DropCall::Setgroups)
+        }
+
+        fn setuid(&self, uid: u32) -> io::Result<()> {
+            self.call(DropCall::Setuid(uid))
+        }
+    }
+
+    /// WHY: the daemon answers `@ERROR: setgid failed`, `setgroups failed` or
+    /// `setuid failed` by the call that failed (clientserver.c:1104, :1111,
+    /// :1133), and a process whose group drop failed must never go on to
+    /// `setuid`: it would keep the old groups under the new uid.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_drop_names_its_call_and_makes_no_later_call() {
+        use DropCall::{Setgid, Setgroups, Setuid};
+        for (fail, made) in [
+            (Setgid(100), vec![Setgid(100)]),
+            (Setgroups, vec![Setgid(100), Setgroups]),
+            (Setuid(1000), vec![Setgid(100), Setgroups, Setuid(1000)]),
+        ] {
+            let calls = ScriptedIdentity::failing(Some(fail));
+            let error = drop_with(&calls, Some(1000), &[100, 101]).expect_err("the drop fails");
+            assert_eq!(error.call, fail);
+            assert_eq!(error.source.raw_os_error(), Some(libc_eperm()));
+            assert_eq!(*calls.made.borrow(), made);
+        }
+    }
+
+    /// WHY: upstream skips the group calls when no gid is configured
+    /// (clientserver.c:1100 `if (gid_list.count)`) and the uid call when no
+    /// uid is; the irreversible `setuid` is always last.
+    #[cfg(unix)]
+    #[test]
+    fn a_drop_makes_only_the_configured_calls_in_upstream_order() {
+        use DropCall::{Setgid, Setgroups, Setuid};
+        for (uid, gids, made) in [
+            (
+                Some(1000),
+                &[100][..],
+                vec![Setgid(100), Setgroups, Setuid(1000)],
+            ),
+            (None, &[100][..], vec![Setgid(100), Setgroups]),
+            (Some(1000), &[][..], vec![Setuid(1000)]),
+            (None, &[][..], vec![]),
+        ] {
+            let calls = ScriptedIdentity::failing(None);
+            drop_with(&calls, uid, gids).expect("the drop succeeds");
+            assert_eq!(*calls.made.borrow(), made);
+        }
     }
 
     #[test]
