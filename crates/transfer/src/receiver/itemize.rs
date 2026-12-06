@@ -712,7 +712,13 @@ impl ReceiverContext {
         dest_dir: &std::path::Path,
         error: &metadata::MetadataError,
     ) -> std::io::Result<()> {
-        let fname = self.full_fname_in_dest(dest_dir, error.path());
+        // upstream: flist.c:2912-2913 - the transfer root's entry is named
+        // ".", so `full_fname()` renders it as `<dest>/.`.
+        let fname = if error.path() == dest_dir {
+            crate::full_fname::full_fname_dot_entry(dest_dir, self.full_fname_paths(dest_dir))
+        } else {
+            self.full_fname_in_dest(dest_dir, error.path())
+        };
         let text = error
             .set_file_attrs_text(&fname)
             .unwrap_or_else(|| error.to_string());
@@ -738,8 +744,17 @@ impl ReceiverContext {
         dest_dir: &std::path::Path,
         path: &std::path::Path,
     ) -> String {
+        crate::full_fname::full_fname_path(path, self.full_fname_paths(dest_dir))
+    }
+
+    /// The `full_fname()` context of this receiver: the daemon module's when
+    /// one is served, otherwise the process working directory.
+    fn full_fname_paths<'a>(
+        &'a self,
+        dest_dir: &'a std::path::Path,
+    ) -> crate::full_fname::FullFnamePaths<'a> {
         let connection = &self.config.connection;
-        let paths = match (
+        match (
             connection.daemon_module.as_deref(),
             connection.served_root.as_ref(),
         ) {
@@ -747,8 +762,7 @@ impl ReceiverContext {
                 crate::full_fname::FullFnamePaths::daemon(module, served, dest_dir)
             }
             _ => crate::full_fname::FullFnamePaths::non_daemon(),
-        };
-        crate::full_fname::full_fname_path(path, paths)
+        }
     }
 
     /// Routes an already-formatted `FWARNING` diagnostic to the correct sink.
