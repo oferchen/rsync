@@ -437,8 +437,8 @@ fn run_one(input: DifferentialInput) {
         name,
         flag_args,
         content.len(),
-        oc_outcome.dest_content.as_ref().map(|c| c.len()),
-        upstream_outcome.dest_content.as_ref().map(|c| c.len()),
+        oc_outcome.dest_content.as_ref().map(Vec::len),
+        upstream_outcome.dest_content.as_ref().map(Vec::len),
     );
 }
 

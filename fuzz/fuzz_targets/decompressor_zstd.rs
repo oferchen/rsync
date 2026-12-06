@@ -43,9 +43,9 @@ fuzz_target!(|data: &[u8]| {
     // helper has no internal expansion cap - a zip-bomb frame could
     // otherwise blow the fuzzer's memory budget before the ratio check
     // fires.
-    if data.len() <= 4096 {
-        if let Ok(out) = decompress_to_vec(data) {
-            assert_zstd_expansion_bounded(data, out.len());
-        }
+    if data.len() <= 4096
+        && let Ok(out) = decompress_to_vec(data)
+    {
+        assert_zstd_expansion_bounded(data, out.len());
     }
 });
