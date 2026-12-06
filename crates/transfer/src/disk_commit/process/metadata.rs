@@ -216,12 +216,10 @@ fn apply_metadata_acls_and_xattrs(
 }
 
 /// Finalizes a checksum verifier into a `ComputedChecksum`.
-pub(super) fn finalize_checksum(verifier: Option<ChecksumVerifier>) -> Option<ComputedChecksum> {
-    verifier.map(|v| {
-        let mut buf = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
-        let len = v.finalize_into(&mut buf);
-        ComputedChecksum { bytes: buf, len }
-    })
+pub(super) fn finalize_checksum(verifier: ChecksumVerifier) -> ComputedChecksum {
+    let mut buf = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
+    let len = verifier.finalize_into(&mut buf);
+    ComputedChecksum { bytes: buf, len }
 }
 
 #[cfg(test)]

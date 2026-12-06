@@ -195,3 +195,6 @@ harness = false
 [[bench]]
 name = "isi_g_sender_inc_recurse_start_time"
 harness = false
+
+[lints]
+workspace = true

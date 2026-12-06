@@ -138,10 +138,10 @@ fn verify_whole_file_checksum(
     verifier: Option<ChecksumVerifier>,
     expected: &ExpectedChecksum,
 ) -> (Option<ComputedChecksum>, bool) {
-    let computed = finalize_checksum(verifier);
+    let computed = verifier.map(finalize_checksum);
     let verify_ok = match computed {
         Some(ref c) if expected.len > 0 => {
-            c.len == expected.len && c.bytes[..c.len] == expected.bytes[..expected.len]
+            c.len == expected.len && c.bytes[..c.len] == expected.bytes[..c.len]
         }
         _ => true,
     };
@@ -266,7 +266,7 @@ pub(in crate::disk_commit) fn process_file(
     // reuse existing bytes, so a zero run there must be punched rather than
     // merely seeked over. upstream: receiver.c:491-508 preallocated_len.
     let basis_len = if config.use_sparse && writes_in_place(&begin) {
-        file.metadata().map(|m| m.len()).unwrap_or(0)
+        file.metadata().map_or(0, |m| m.len())
     } else {
         0
     };
@@ -644,7 +644,7 @@ pub(in crate::disk_commit) fn process_whole_file(
 
     // Pre-existing basis length for sparse hole-punching (see process_file).
     let basis_len = if config.use_sparse && begin.is_inplace {
-        file.metadata().map(|m| m.len()).unwrap_or(0)
+        file.metadata().map_or(0, |m| m.len())
     } else {
         0
     };
@@ -1106,7 +1106,7 @@ fn maybe_preallocate(
     // upstream: receiver.c:492 - size_r is the existing basis length; only an
     // in-place write reuses it, otherwise the temp file starts empty.
     let existing_len = if writes_in_place(begin) {
-        file.metadata().map(|m| m.len()).unwrap_or(0)
+        file.metadata().map_or(0, |m| m.len())
     } else {
         0
     };

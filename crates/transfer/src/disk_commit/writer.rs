@@ -137,13 +137,11 @@ impl<F: Write> Write for ReusableBufWriter<'_, F> {
             return Ok(data.len());
         }
 
-        if self.buf.len() + data.len() <= self.buf.capacity() {
-            self.buf.extend_from_slice(data);
-        } else {
+        if self.buf.len() + data.len() > self.buf.capacity() {
             self.file.write_all(self.buf)?;
             self.buf.clear();
-            self.buf.extend_from_slice(data);
         }
+        self.buf.extend_from_slice(data);
         Ok(data.len())
     }
 

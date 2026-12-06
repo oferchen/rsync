@@ -870,7 +870,7 @@ fn buffer_recycling() {
 
     h.file_tx
         .send(FileMessage::Begin(Box::new(BeginMessage {
-            file_path: file_path.clone(),
+            file_path,
             target_size: 100,
             file_entry_index: 0,
             checksum_verifier: None,
@@ -1151,7 +1151,7 @@ fn delay_updates_clears_a_non_directory_at_the_partial_dir() {
     let h = spawn_disk_thread(delay_updates_config()).unwrap();
     h.file_tx
         .send(FileMessage::Begin(Box::new(BeginMessage {
-            file_path: file_path.clone(),
+            file_path,
             target_size: 13,
             file_entry_index: 0,
             checksum_verifier: None,
@@ -1297,7 +1297,7 @@ fn delay_updates_reuses_an_existing_partial_dir_untouched() {
     let h = spawn_disk_thread(delay_updates_config()).unwrap();
     h.file_tx
         .send(FileMessage::Begin(Box::new(BeginMessage {
-            file_path: file_path.clone(),
+            file_path,
             target_size: 13,
             file_entry_index: 0,
             checksum_verifier: None,
@@ -1757,7 +1757,7 @@ fn partial_mode_relative_partial_dir() {
 
     h.file_tx
         .send(FileMessage::Begin(Box::new(BeginMessage {
-            file_path: file_path.clone(),
+            file_path,
             target_size: 100,
             file_entry_index: 0,
             checksum_verifier: None,
@@ -1849,7 +1849,7 @@ fn cleanup_manager_removes_orphaned_temp_files_on_simulated_signal() {
     let parent = file_path.parent().unwrap();
     let orphans: Vec<_> = fs::read_dir(parent)
         .unwrap()
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .filter(|e| {
             let name = e.file_name();
             let s = name.to_string_lossy();
@@ -1867,7 +1867,7 @@ fn cleanup_manager_removes_orphaned_temp_files_on_simulated_signal() {
     // The orphaned temp file should be removed from disk.
     let remaining: Vec<_> = fs::read_dir(parent)
         .unwrap()
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .filter(|e| {
             let name = e.file_name();
             let s = name.to_string_lossy();
@@ -2036,7 +2036,7 @@ fn cleanup_manager_mixed_committed_and_orphaned_files() {
     let parent = dir.path();
     let orphan_temps: Vec<_> = fs::read_dir(parent)
         .unwrap()
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .filter(|e| {
             let name = e.file_name();
             let s = name.to_string_lossy();
@@ -2054,7 +2054,7 @@ fn cleanup_manager_mixed_committed_and_orphaned_files() {
     // Orphan temp file should be gone.
     let remaining: Vec<_> = fs::read_dir(parent)
         .unwrap()
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .filter(|e| {
             let name = e.file_name();
             let s = name.to_string_lossy();
@@ -2156,7 +2156,7 @@ fn cleanup_manager_inplace_skips_registration() {
 
     h.file_tx
         .send(FileMessage::Begin(Box::new(BeginMessage {
-            file_path: file_path.clone(),
+            file_path,
             target_size: 7,
             file_entry_index: 0,
             checksum_verifier: None,
@@ -2331,7 +2331,7 @@ fn non_inplace_abort_discards_temp_and_leaves_existing_dest() {
     // No orphan temp file must remain in the destination directory.
     let leftover_temps: Vec<_> = fs::read_dir(dir.path())
         .unwrap()
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .filter(|e| {
             e.file_name()
                 .to_string_lossy()
@@ -2813,7 +2813,7 @@ fn partial_mode_partial_dir_does_not_stamp_mtime_zero() {
 
     h.file_tx
         .send(FileMessage::Begin(Box::new(BeginMessage {
-            file_path: file_path.clone(),
+            file_path,
             target_size: 100,
             file_entry_index: 0,
             checksum_verifier: None,
@@ -3252,8 +3252,8 @@ fn delay_updates_manual_sweep_after_commit_moves_to_final() {
     // Before sweep: files in staging, not at final path.
     assert!(!file1_path.exists());
     assert!(!file2_path.exists());
-    let staging1 = r1.delayed_path.clone().unwrap();
-    let staging2 = r2.delayed_path.clone().unwrap();
+    let staging1 = r1.delayed_path.unwrap();
+    let staging2 = r2.delayed_path.unwrap();
     assert!(staging1.exists());
     assert!(staging2.exists());
 
@@ -3430,7 +3430,7 @@ fn pipelined_backup_with_backup_dir_reports_destination_relative_paths() {
         dest_dir: Some(dest_dir.clone()),
         backup: Some(BackupConfig {
             dir_cache: Default::default(),
-            dest_dir: dest_dir.clone(),
+            dest_dir,
             backup_dir: Some(backup_dir.clone()),
             suffix: OsString::from("~"),
         }),
@@ -3512,7 +3512,7 @@ fn inplace_redo_pass_does_not_overwrite_phase1_backup() {
 
     // Redo pass: backup is None (pipeline.rs clears it for redo).
     let config = DiskCommitConfig {
-        dest_dir: Some(dest_dir.clone()),
+        dest_dir: Some(dest_dir),
         backup: None,
         ..DiskCommitConfig::default()
     };
@@ -4025,7 +4025,11 @@ fn failing_file_then_good_file(
     h.join_handle.join().unwrap();
     results
         .iter()
-        .map(|r| r.as_ref().map(|c| c.bytes_written).map_err(|e| e.kind()))
+        .map(|r| {
+            r.as_ref()
+                .map(|c| c.bytes_written)
+                .map_err(std::io::Error::kind)
+        })
         .collect()
 }
 

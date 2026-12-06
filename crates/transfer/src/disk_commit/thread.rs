@@ -64,7 +64,7 @@ pub fn spawn_disk_thread(config: DiskCommitConfig) -> io::Result<DiskThreadHandl
         .name("disk-commit".into())
         .spawn(move || {
             let _log = logging::enter(log_context);
-            disk_thread_main(file_rx, result_tx, buf_return_tx, config)
+            disk_thread_main(file_rx, result_tx, buf_return_tx, config);
         })?;
 
     Ok(DiskThreadHandle {

@@ -447,7 +447,7 @@ fn cross_device_backup_carries_the_pre_image_timestamps() {
 
     // Backdate the pre-image well past any plausible test runtime, so "kept the
     // original clock" and "stamped with now" cannot be confused.
-    let backdated = SystemTime::now() - Duration::from_secs(86_400);
+    let backdated = SystemTime::now() - Duration::from_hours(24);
     {
         let handle = fs::File::options().write(true).open(&file_path).unwrap();
         handle
@@ -705,7 +705,7 @@ fn make_backup_backup_dir_subdir_inherits_source_mode() {
     let backup_dir = dir.path().join("bak");
     let config = BackupConfig {
         dir_cache: Default::default(),
-        dest_dir: dest_dir.clone(),
+        dest_dir,
         backup_dir: Some(backup_dir.clone()),
         // upstream: options.c:2360-2361 - the default suffix is empty when a
         // backup directory is set.
@@ -764,8 +764,8 @@ fn make_backup_backup_dir_clears_nondir_obstruction() {
 
     let config = BackupConfig {
         dir_cache: Default::default(),
-        dest_dir: dest_dir.clone(),
-        backup_dir: Some(backup_dir.clone()),
+        dest_dir,
+        backup_dir: Some(backup_dir),
         suffix: OsString::new(),
     };
     let disk_config = DiskCommitConfig {
@@ -1221,7 +1221,7 @@ fn make_backup_backup_dir_parent_honours_the_supplied_metadata_options() {
 
     let config = BackupConfig {
         dir_cache: Default::default(),
-        dest_dir: dest_dir.clone(),
+        dest_dir,
         backup_dir: Some(backup_dir.clone()),
         suffix: OsString::new(),
     };

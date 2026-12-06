@@ -269,3 +269,47 @@ fn a_failed_append_seek_is_tagged_with_the_offset_sought() {
     assert_eq!(crate::temp_guard::commit_op_offset(&error), Some(4096));
     assert_eq!(crate::error::rerr_for_io_error(&error), 11);
 }
+
+/// An MD5 verifier fed `data`, as the disk thread holds it at commit time.
+fn md5_fed(data: &[u8]) -> crate::delta_apply::ChecksumVerifier {
+    let mut verifier =
+        crate::delta_apply::ChecksumVerifier::for_algorithm(protocol::ChecksumAlgorithm::MD5);
+    verifier.update(data);
+    verifier
+}
+
+/// The sender's whole-file sum for `data`, cut or padded to `len` bytes.
+fn sender_sum(data: &[u8], len: usize) -> super::ExpectedChecksum {
+    let mut digest = [0u8; crate::delta_apply::ChecksumVerifier::MAX_DIGEST_LEN];
+    md5_fed(data).finalize_into(&mut digest);
+    let mut bytes = [0xA5u8; crate::delta_apply::ChecksumVerifier::MAX_DIGEST_LEN];
+    let shared = len.min(16);
+    bytes[..shared].copy_from_slice(&digest[..shared]);
+    super::ExpectedChecksum { bytes, len }
+}
+
+/// upstream: receiver.c:687-691 compares `xfer_sum_len` bytes, so a received
+/// sum is accepted only when it is the computed digest exactly. A sum that
+/// agrees on the shorter length but differs in length must still fail, or a
+/// truncated or overlong sender sum would put an unverified file into place.
+#[test]
+fn whole_file_sum_of_another_length_fails_verification() {
+    let data = b"whole-file checksum length";
+
+    let (_, exact) = super::verify_whole_file_checksum(Some(md5_fed(data)), &sender_sum(data, 16));
+    assert!(exact, "the exact 16-byte MD5 must verify");
+
+    let (_, short) = super::verify_whole_file_checksum(Some(md5_fed(data)), &sender_sum(data, 15));
+    assert!(!short, "a 15-byte prefix of the digest must not verify");
+
+    let (_, long) = super::verify_whole_file_checksum(Some(md5_fed(data)), &sender_sum(data, 20));
+    assert!(!long, "the digest plus 4 extra bytes must not verify");
+
+    let mut flipped = sender_sum(data, 16);
+    flipped.bytes[15] ^= 1;
+    let (_, wrong) = super::verify_whole_file_checksum(Some(md5_fed(data)), &flipped);
+    assert!(
+        !wrong,
+        "a digest differing in its last byte must not verify"
+    );
+}
