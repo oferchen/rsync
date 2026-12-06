@@ -89,7 +89,7 @@ fn daemon_itemize_push_reports_events() {
     let (probe_stream, daemon_handle) = start_daemon(daemon_config, port, held_listener);
     drop(probe_stream);
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 
@@ -150,7 +150,7 @@ fn daemon_itemize_push_reports_events() {
     let data_copied_paths: Vec<&std::path::Path> = events
         .iter()
         .filter(|e| matches!(e.kind(), ClientEventKind::DataCopied))
-        .map(|e| e.relative_path())
+        .map(core::client::ClientEvent::relative_path)
         .collect();
 
     assert!(
@@ -183,7 +183,7 @@ fn daemon_itemize_push_reports_events() {
     let dir_created_paths: Vec<&std::path::Path> = events
         .iter()
         .filter(|e| matches!(e.kind(), ClientEventKind::DirectoryCreated))
-        .map(|e| e.relative_path())
+        .map(core::client::ClientEvent::relative_path)
         .collect();
 
     assert!(

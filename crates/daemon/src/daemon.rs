@@ -722,8 +722,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
 
     let bind_addr = std::net::SocketAddr::new(bind_address, port);
     let worker_threads = std::thread::available_parallelism()
-        .map(NonZeroUsize::get)
-        .unwrap_or(1)
+        .map_or(1, NonZeroUsize::get)
         .min(8);
 
     // Reuse the existing platform signal handlers so SIGTERM/SIGINT (or the

@@ -47,8 +47,9 @@ pub const MAX_ARGUMENTS: usize = 4096;
 /// limit, which no argument the daemon was started with can exceed.
 pub const MAX_ARGUMENT_UNITS: usize = 32_767;
 
-/// Largest body [`ConnectionHandoff::read_from`] accepts. The daemon's whole
-/// command line fits in [`MAX_ARGUMENT_UNITS`] units, so the arguments never
+/// Largest body [`ConnectionHandoff::read_from`] accepts.
+///
+/// The daemon's whole command line fits in [`MAX_ARGUMENT_UNITS`] units, so the arguments never
 /// need more than that many units in total plus their length prefixes.
 pub const MAX_FRAME_LEN: usize =
     MAGIC.len() + 1 + 1 + 2 + MAX_SOCKET_INFO_LEN + 2 + MAX_ARGUMENTS * 2 + MAX_ARGUMENT_UNITS * 2;
@@ -117,7 +118,7 @@ impl std::error::Error for HandoffError {}
 
 impl From<HandoffError> for io::Error {
     fn from(error: HandoffError) -> Self {
-        io::Error::new(io::ErrorKind::InvalidData, error)
+        Self::new(io::ErrorKind::InvalidData, error)
     }
 }
 

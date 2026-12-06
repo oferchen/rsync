@@ -118,7 +118,7 @@ fn daemon_delta_transfer_updates_modified_files() {
         .expect("backdate dest other.txt");
 
     // Modify source files (append data so delta is beneficial)
-    let mut modified_content = base_content.clone();
+    let mut modified_content = base_content;
     modified_content.extend_from_slice(b"APPENDED DELTA PAYLOAD\n");
 
     fs::write(source_dir.join("data.txt"), &modified_content).expect("rewrite data.txt");
@@ -126,7 +126,7 @@ fn daemon_delta_transfer_updates_modified_files() {
 
     // Phase 2: Push with delta mode (--no-whole-file)
     {
-        let mut source_arg = source_dir.clone().into_os_string();
+        let mut source_arg = source_dir.into_os_string();
         source_arg.push("/");
         let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 

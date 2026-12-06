@@ -501,7 +501,7 @@ fn log_format_has(format: &str, escape: char) -> bool {
         if chars.peek() == Some(&'-') {
             chars.next();
         }
-        while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
+        while chars.peek().is_some_and(char::is_ascii_digit) {
             chars.next();
         }
         while chars.peek() == Some(&'\'') {

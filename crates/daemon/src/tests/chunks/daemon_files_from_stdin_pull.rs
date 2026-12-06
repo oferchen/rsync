@@ -101,9 +101,7 @@ fn daemon_files_from_stdin_pull_limits_transferred_files() {
             OsString::from(&rsync_url),
             OsString::from(dest_dir.as_os_str()),
         ])
-        .files_from(core::client::FilesFromSource::LocalFile(
-            files_from_path.clone(),
-        ))
+        .files_from(core::client::FilesFromSource::LocalFile(files_from_path))
         // upstream: options.c:2386-2387 - `--files-from` defaults
         // `relative_paths` to 1; the option parser applies that default.
         .relative_paths(true)

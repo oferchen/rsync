@@ -76,7 +76,7 @@ fn daemon_async_accept_push_pull_byte_identical() {
     fs::create_dir_all(&push_src).expect("create push src");
     let push_payload = b"pushed through the async accept path\n";
     fs::write(push_src.join("pushed.txt"), push_payload).expect("write push src file");
-    let mut push_src_arg = push_src.clone().into_os_string();
+    let mut push_src_arg = push_src.into_os_string();
     push_src_arg.push("/");
 
     let push_config = core::client::ClientConfig::builder()
@@ -173,6 +173,8 @@ fn concurrent_async_sessions_keep_their_own_module_roots_and_the_process_cwd() {
 
     let temp = tempdir().expect("tempdir");
     let mut config = String::new();
+    use std::fmt::Write as _;
+
     for name in ["a", "b"] {
         let module = temp.path().join(format!("module-{name}"));
         fs::create_dir_all(module.join("sub")).expect("create module dir");
@@ -186,10 +188,11 @@ fn concurrent_async_sessions_keep_their_own_module_roots_and_the_process_cwd() {
             )
             .expect("write push source");
         }
-        config.push_str(&format!(
+        let _ = write!(
+            config,
             "[{name}]\npath = {}\nread only = false\nuse chroot = false\n",
             module.display()
-        ));
+        );
     }
     let config_file = temp.path().join("rsyncd.conf");
     fs::write(&config_file, config).expect("write daemon config");

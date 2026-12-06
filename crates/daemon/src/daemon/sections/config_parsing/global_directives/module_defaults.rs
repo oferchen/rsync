@@ -97,8 +97,8 @@ impl GlobalModuleDefaults {
     /// `FN_LOCAL_BOOL`/`FN_LOCAL_INTEGER` ones (loadparm.c:351-356): those keep
     /// creation-time semantics.
     fn resolve(snapshot: &Self, latest: &Self) -> Self {
-        fn copied_or_latest<T: Clone>(copied: &Option<T>, latest: &Option<T>) -> Option<T> {
-            copied.as_ref().or(latest.as_ref()).cloned()
+        fn copied_or_latest<T: Clone>(copied: Option<&T>, latest: Option<&T>) -> Option<T> {
+            copied.or(latest).cloned()
         }
         fn copied_or_latest_list(copied: &[String], latest: &[String]) -> Vec<String> {
             if copied.is_empty() { latest } else { copied }.to_vec()
@@ -108,23 +108,44 @@ impl GlobalModuleDefaults {
             exclude: copied_or_latest_list(&snapshot.exclude, &latest.exclude),
             include: copied_or_latest_list(&snapshot.include, &latest.include),
             filter: copied_or_latest_list(&snapshot.filter, &latest.filter),
-            log_file: copied_or_latest(&snapshot.log_file, &latest.log_file),
-            hosts_allow: copied_or_latest(&snapshot.hosts_allow, &latest.hosts_allow),
-            hosts_deny: copied_or_latest(&snapshot.hosts_deny, &latest.hosts_deny),
-            exclude_from: copied_or_latest(&snapshot.exclude_from, &latest.exclude_from),
-            include_from: copied_or_latest(&snapshot.include_from, &latest.include_from),
-            comment: copied_or_latest(&snapshot.comment, &latest.comment),
-            early_exec: copied_or_latest(&snapshot.early_exec, &latest.early_exec),
-            pre_xfer_exec: copied_or_latest(&snapshot.pre_xfer_exec, &latest.pre_xfer_exec),
-            post_xfer_exec: copied_or_latest(&snapshot.post_xfer_exec, &latest.post_xfer_exec),
-            name_converter: copied_or_latest(&snapshot.name_converter, &latest.name_converter),
-            temp_dir: copied_or_latest(&snapshot.temp_dir, &latest.temp_dir),
-            path: copied_or_latest(&snapshot.path, &latest.path),
-            charset: copied_or_latest(&snapshot.charset, &latest.charset),
-            uid: copied_or_latest(&snapshot.uid, &latest.uid),
-            gid: copied_or_latest(&snapshot.gid, &latest.gid),
-            auth_users: copied_or_latest(&snapshot.auth_users, &latest.auth_users),
-            auth_digest: copied_or_latest(&snapshot.auth_digest, &latest.auth_digest),
+            log_file: copied_or_latest(snapshot.log_file.as_ref(), latest.log_file.as_ref()),
+            hosts_allow: copied_or_latest(
+                snapshot.hosts_allow.as_ref(),
+                latest.hosts_allow.as_ref(),
+            ),
+            hosts_deny: copied_or_latest(snapshot.hosts_deny.as_ref(), latest.hosts_deny.as_ref()),
+            exclude_from: copied_or_latest(
+                snapshot.exclude_from.as_ref(),
+                latest.exclude_from.as_ref(),
+            ),
+            include_from: copied_or_latest(
+                snapshot.include_from.as_ref(),
+                latest.include_from.as_ref(),
+            ),
+            comment: copied_or_latest(snapshot.comment.as_ref(), latest.comment.as_ref()),
+            early_exec: copied_or_latest(snapshot.early_exec.as_ref(), latest.early_exec.as_ref()),
+            pre_xfer_exec: copied_or_latest(
+                snapshot.pre_xfer_exec.as_ref(),
+                latest.pre_xfer_exec.as_ref(),
+            ),
+            post_xfer_exec: copied_or_latest(
+                snapshot.post_xfer_exec.as_ref(),
+                latest.post_xfer_exec.as_ref(),
+            ),
+            name_converter: copied_or_latest(
+                snapshot.name_converter.as_ref(),
+                latest.name_converter.as_ref(),
+            ),
+            temp_dir: copied_or_latest(snapshot.temp_dir.as_ref(), latest.temp_dir.as_ref()),
+            path: copied_or_latest(snapshot.path.as_ref(), latest.path.as_ref()),
+            charset: copied_or_latest(snapshot.charset.as_ref(), latest.charset.as_ref()),
+            uid: copied_or_latest(snapshot.uid.as_ref(), latest.uid.as_ref()),
+            gid: copied_or_latest(snapshot.gid.as_ref(), latest.gid.as_ref()),
+            auth_users: copied_or_latest(snapshot.auth_users.as_ref(), latest.auth_users.as_ref()),
+            auth_digest: copied_or_latest(
+                snapshot.auth_digest.as_ref(),
+                latest.auth_digest.as_ref(),
+            ),
             deferred: snapshot.deferred.clone().or(&latest.deferred),
             // `lock file` has a non-NULL built-in default, so a section keeps
             // the value copied at its creation.

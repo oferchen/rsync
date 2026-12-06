@@ -69,7 +69,7 @@ fn daemon_push_then_pull_roundtrip_preserves_content() {
 
     // Phase 1: Push files to daemon module
     {
-        let mut source_arg = source_dir.clone().into_os_string();
+        let mut source_arg = source_dir.into_os_string();
         source_arg.push("/");
         let rsync_url = format!("rsync://127.0.0.1:{port}/lifecycle/");
 
@@ -254,7 +254,7 @@ fn daemon_push_incremental_update_lifecycle() {
 
     // Phase 2: Incremental push
     {
-        let mut source_arg = source_dir.clone().into_os_string();
+        let mut source_arg = source_dir.into_os_string();
         source_arg.push("/");
         let rsync_url = format!("rsync://127.0.0.1:{port}/incmod/");
 
@@ -465,7 +465,7 @@ fn daemon_push_lifecycle_preserves_permissions() {
     let (probe_stream, daemon_handle) = start_daemon(daemon_config, port, held_listener);
     drop(probe_stream);
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let rsync_url = format!("rsync://127.0.0.1:{port}/permmod/");
 
@@ -560,7 +560,7 @@ fn daemon_push_lifecycle_rejects_read_only_module() {
     let (probe_stream, daemon_handle) = start_daemon(daemon_config, port, held_listener);
     drop(probe_stream);
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let rsync_url = format!("rsync://127.0.0.1:{port}/readonly/");
 

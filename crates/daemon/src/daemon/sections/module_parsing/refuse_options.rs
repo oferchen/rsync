@@ -732,11 +732,12 @@ fn is_option_refused(
 
         // upstream: options.c:993-996 - `a` / `archive` rules expand to the
         // character class containing every short letter implied by `-a`.
-        let mut is_glob = pattern.contains('*') || pattern.contains('?') || pattern.contains('[');
-        if pattern == "a" || pattern == "archive" {
-            pattern = "[ardlptgoD]".to_owned();
-            is_glob = true;
-        }
+        let is_glob = if pattern == "a" || pattern == "archive" {
+            "[ardlptgoD]".clone_into(&mut pattern);
+            true
+        } else {
+            pattern.contains('*') || pattern.contains('?') || pattern.contains('[')
+        };
 
         // upstream: options.c:1068 - vital options (the 1037-1049 list) get `descrip = "a="`
         // and `parse_one_refuse_match` only updates them when the rule is
@@ -789,14 +790,7 @@ fn is_option_refused(
     if long_name == "insecure-links" {
         return true;
     }
-    if long_name == "iconv"
-        && module
-            .charset
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .is_empty()
-    {
+    if long_name == "iconv" && module.charset.as_deref().map_or("", str::trim).is_empty() {
         return true;
     }
 

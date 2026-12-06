@@ -1556,7 +1556,7 @@ mod config_parsing_tests {
         assert!(!mod_a.use_chroot);
         assert_eq!(mod_a.numeric_ids, Some(true));
         assert!(mod_a.fake_super);
-        assert_eq!(mod_a.timeout.map(|t| t.get()), Some(300));
+        assert_eq!(mod_a.timeout.map(std::num::NonZero::get), Some(300));
         assert_eq!(mod_a.max_verbosity, 5);
         assert!(mod_a.ignore_errors);
         assert!(mod_a.transfer_logging);
@@ -4480,7 +4480,8 @@ mod config_parsing_tests {
         assert_eq!(module.syslog_tag.as_deref(), Some(""));
 
         let global = Some(std::sync::Arc::new(ConnectionLimiter::open(global_lock)));
-        let runtimes = build_module_runtimes(vec![module], &global).expect("build runtimes");
+        let runtimes =
+            build_module_runtimes(vec![module], global.as_ref()).expect("build runtimes");
         match runtimes[0].try_acquire_connection() {
             Err(ModuleConnectionError::Io(_)) => {}
             _ => panic!("an empty module lock file must fail to open, not use the global one"),
@@ -4495,7 +4496,7 @@ mod config_parsing_tests {
     fn parameters_read_before_module_selection_expand_from_the_environment() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _value = crate::test_env::EnvGuard::set("OC_CFG_VALUE", std::ffi::OsStr::new("myval"));
         let _name = crate::test_env::EnvGuard::remove("RSYNC_MODULE_NAME");
         let file = write_config(

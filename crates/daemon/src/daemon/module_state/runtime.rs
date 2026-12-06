@@ -30,7 +30,7 @@ pub(in crate::daemon) fn build_module_runtimes_with_lock_file(
     lock_file: Option<PathBuf>,
 ) -> Result<(Vec<ModuleRuntime>, Option<Arc<ConnectionLimiter>>), DaemonError> {
     let global_limiter = lock_file.map(|path| Arc::new(ConnectionLimiter::open(path)));
-    let runtimes = build_module_runtimes(definitions, &global_limiter)?;
+    let runtimes = build_module_runtimes(definitions, global_limiter.as_ref())?;
     Ok((runtimes, global_limiter))
 }
 
@@ -47,7 +47,7 @@ pub(in crate::daemon) fn build_module_runtimes_with_lock_file(
 /// claims its slot in the file named by its own (inherited or overridden) value.
 pub(in crate::daemon) fn build_module_runtimes(
     definitions: Vec<ModuleDefinition>,
-    global_limiter: &Option<Arc<ConnectionLimiter>>,
+    global_limiter: Option<&Arc<ConnectionLimiter>>,
 ) -> Result<Vec<ModuleRuntime>, DaemonError> {
     let mut cache: HashMap<PathBuf, Arc<ConnectionLimiter>> = HashMap::new();
     let mut runtimes = Vec::with_capacity(definitions.len());
@@ -64,7 +64,7 @@ pub(in crate::daemon) fn build_module_runtimes(
                 };
                 Some(limiter)
             }
-            None => global_limiter.clone(),
+            None => global_limiter.cloned(),
         };
         runtimes.push(ModuleRuntime::new(definition, limiter));
     }
@@ -111,7 +111,7 @@ impl ModuleConnectionError {
 
 impl From<io::Error> for ModuleConnectionError {
     fn from(error: io::Error) -> Self {
-        ModuleConnectionError::Io(error)
+        Self::Io(error)
     }
 }
 

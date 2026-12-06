@@ -140,7 +140,7 @@ fn daemon_checksum_push_detects_content_change_despite_matching_mtime() {
 
     // Phase 3: Push with checksum mode - must detect content difference
     {
-        let mut source_arg = source_dir.clone().into_os_string();
+        let mut source_arg = source_dir.into_os_string();
         source_arg.push("/");
         let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 

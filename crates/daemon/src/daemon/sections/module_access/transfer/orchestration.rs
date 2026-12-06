@@ -1029,7 +1029,7 @@ fn process_approved_module(
     let extra_allowed: Vec<&Path> = validated_client_paths
         .landlock_roots
         .iter()
-        .map(|p| p.as_path())
+        .map(std::path::PathBuf::as_path)
         .collect();
     if !engage_landlock_sandbox(ctx, module, &privilege_outcome, &extra_allowed)? {
         let host_owned = ctx.host_display().to_owned();
@@ -1080,12 +1080,7 @@ fn process_approved_module(
     // into one thread, so honouring the gate means a daemon RECEIVING a push has
     // no transfer-phase deadline - the same exposure upstream accepts for its
     // receiver, and the conservative reading while the roles are fused.
-    let transfer_deadline = match role {
-        ServerRole::Receiver => None,
-        ServerRole::Generator => {
-            TransferDeadline::arm(io_timeout.map(|secs| Duration::from_secs(secs.get())))
-        }
-    };
+    let transfer_deadline = TransferDeadline::for_session(role, io_timeout);
     let mut streams =
         match setup_transfer_streams(ctx, arm_drain, zero_copy_policy, transfer_deadline)? {
             Some(s) => s,
@@ -1372,9 +1367,7 @@ fn chroot_adjusted_definition(
     let mut adjusted = definition.clone();
     adjusted.munge_symlinks = Some(definition.effective_munge_symlinks());
     adjusted.pinned_sanitize_paths = Some(definition.sanitize_paths());
-    adjusted.path = inner_module_path
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("/"));
+    adjusted.path = inner_module_path.map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
     adjusted
 }
 

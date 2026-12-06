@@ -404,10 +404,10 @@ impl From<DropResolutionError> for io::Error {
         match err {
             DropResolutionError::GroupEnumeration(inner) => inner,
             DropResolutionError::InvalidUid(name) => {
-                io::Error::new(io::ErrorKind::NotFound, format!("invalid uid {name}"))
+                Self::new(io::ErrorKind::NotFound, format!("invalid uid {name}"))
             }
             DropResolutionError::InvalidGid(name) => {
-                io::Error::new(io::ErrorKind::NotFound, format!("invalid gid {name}"))
+                Self::new(io::ErrorKind::NotFound, format!("invalid gid {name}"))
             }
         }
     }

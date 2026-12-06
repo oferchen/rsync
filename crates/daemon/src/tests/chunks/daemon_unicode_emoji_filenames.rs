@@ -77,7 +77,7 @@ fn daemon_unicode_emoji_filenames_roundtrip() {
     let (probe_stream, daemon_handle) = start_daemon(daemon_config, port, held_listener);
     drop(probe_stream);
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 
@@ -101,7 +101,7 @@ fn daemon_unicode_emoji_filenames_roundtrip() {
     let verify_file_content = |dir: &Path, expected_substring: &str, expected_content: &[u8]| {
         let entries: Vec<_> = fs::read_dir(dir)
             .unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()))
-            .filter_map(|e| e.ok())
+            .filter_map(std::result::Result::ok)
             .collect();
         let matching = entries.iter().find(|entry| {
             entry
@@ -128,12 +128,12 @@ fn daemon_unicode_emoji_filenames_roundtrip() {
     // Verify the emoji-named directory exists and contains the nested file
     let dest_entries: Vec<_> = fs::read_dir(&dest_dir)
         .expect("read dest dir")
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .collect();
     let emoji_subdir_entry = dest_entries
         .iter()
         .find(|e| {
-            e.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
+            e.file_type().is_ok_and(|ft| ft.is_dir())
                 && e.file_name().to_string_lossy().contains("folder")
         })
         .expect("emoji directory must exist in destination");

@@ -188,8 +188,8 @@ fn parse_access_suffix(entry: &str) -> (&str, UserAccessLevel) {
 pub(crate) fn parse_refuse_option_list(value: &str) -> Result<Vec<String>, String> {
     parse_dedup_list(
         value,
-        |s| s.to_ascii_lowercase(),
-        |s| s.to_ascii_lowercase(),
+        str::to_ascii_lowercase,
+        str::to_ascii_lowercase,
         "must specify at least one option",
     )
 }

@@ -31,7 +31,7 @@ fn runtime_options_module_directive_does_not_leak_to_sibling() {
     assert!(!customized.use_chroot());
     assert!(customized.numeric_ids());
     assert!(customized.fake_super());
-    assert_eq!(customized.timeout().map(|t| t.get()), Some(120));
+    assert_eq!(customized.timeout().map(std::num::NonZero::get), Some(120));
 
     // The `defaults` module retains all defaults, unaffected by `customized`
     let defaults = modules.iter().find(|m| m.name == "defaults").unwrap();

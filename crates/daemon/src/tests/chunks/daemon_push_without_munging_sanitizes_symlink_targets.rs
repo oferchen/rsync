@@ -53,7 +53,7 @@ fn daemon_push_without_munging_sanitizes_symlink_targets() {
     let (probe_stream, daemon_handle) = start_daemon(daemon_config, port, held_listener);
     drop(probe_stream);
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let client_config = core::client::ClientConfig::builder()
         .transfer_args([

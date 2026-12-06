@@ -325,10 +325,9 @@ fn build_server_config(
                     // upstream: options.c:925-936 `option_error()` reports the
                     // parser's own `err_buf` text, so the value's own message
                     // is what reaches the client - not the unknown-option one.
-                    ClientArgRejection::InvalidValue(message) => (
-                        format!("module '{}': {message}", ctx.request),
-                        message.clone(),
-                    ),
+                    ClientArgRejection::InvalidValue(message) => {
+                        (format!("module '{}': {message}", ctx.request), message)
+                    }
                 };
                 if let Some(log) = ctx.log_sink {
                     let message = rsync_warning!(log_text).with_role(Role::Daemon);
@@ -385,10 +384,10 @@ fn build_server_config(
             // against the module's filter (main.c:1272 `clean + module_dirlen`).
             let module_root_canonical = served_root.canonical().to_path_buf();
             let resolve_base: std::path::PathBuf = if role == ServerRole::Receiver {
-                cfg.args
-                    .first()
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|| std::path::PathBuf::from(&module.path))
+                cfg.args.first().map_or_else(
+                    || std::path::PathBuf::from(&module.path),
+                    std::path::PathBuf::from,
+                )
             } else {
                 std::path::PathBuf::from(&module.path)
             };

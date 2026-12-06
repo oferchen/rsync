@@ -151,7 +151,7 @@ fn fuzzy2_backdate_file(path: &Path) {
     use std::time::{Duration, SystemTime};
 
     let one_day_ago = SystemTime::now()
-        .checked_sub(Duration::from_secs(86_400))
+        .checked_sub(Duration::from_hours(24))
         .expect("time subtraction");
 
     let ft = filetime::FileTime::from_system_time(one_day_ago);
