@@ -144,7 +144,7 @@ impl FileListReader {
             if minor_is_byte {
                 let mut buf = [0u8; 1];
                 reader.read_exact(&mut buf)?;
-                buf[0] as u32
+                u32::from(buf[0])
             } else {
                 let mut buf = [0u8; 4];
                 reader.read_exact(&mut buf)?;
@@ -209,7 +209,7 @@ impl FileListReader {
         if idx < 0 {
             return Err(crate::protocol_violation::protocol_violation(format!(
                 "hard-link reference out of range: {idx} ({})",
-                self.ndx_start as i64 + used as i64
+                i64::from(self.ndx_start) + used as i64
             )));
         }
         Ok(Some(idx as u32))

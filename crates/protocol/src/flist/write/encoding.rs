@@ -36,7 +36,7 @@ impl FileListWriter {
             // Varint mode: avoid xflags=0 which collides with the end marker.
             // upstream: flist.c:874 write_varint(f, xflags ? xflags : XMIT_EXTENDED_FLAGS)
             let flags_to_write = if xflags == 0 {
-                XMIT_EXTENDED_FLAGS as u32
+                u32::from(XMIT_EXTENDED_FLAGS)
             } else {
                 xflags
             };
@@ -44,22 +44,22 @@ impl FileListWriter {
         } else if self.protocol.supports_extended_flags() {
             let mut xflags_to_write = xflags;
             if xflags_to_write == 0 && !is_dir {
-                xflags_to_write |= XMIT_TOP_DIR as u32;
+                xflags_to_write |= u32::from(XMIT_TOP_DIR);
             }
 
             if (xflags_to_write & 0xFF00) != 0 || xflags_to_write == 0 {
-                xflags_to_write |= XMIT_EXTENDED_FLAGS as u32;
+                xflags_to_write |= u32::from(XMIT_EXTENDED_FLAGS);
                 writer.write_all(&(xflags_to_write as u16).to_le_bytes())?;
             } else {
                 writer.write_all(&[xflags_to_write as u8])?;
             }
         } else {
             // upstream: flist.c:883-886 - dirs use XMIT_LONG_NAME, non-dirs use XMIT_TOP_DIR
-            let flags_to_write = if (xflags & 0xFF) == 0 {
+            let flags_to_write = if xflags.trailing_zeros() >= 8 {
                 if is_dir {
-                    xflags | XMIT_LONG_NAME as u32
+                    xflags | u32::from(XMIT_LONG_NAME)
                 } else {
-                    xflags | XMIT_TOP_DIR as u32
+                    xflags | u32::from(XMIT_TOP_DIR)
                 }
             } else {
                 xflags
@@ -83,11 +83,11 @@ impl FileListWriter {
         suffix_len: usize,
         xflags: u32,
     ) -> io::Result<()> {
-        if xflags & (XMIT_SAME_NAME as u32) != 0 {
+        if xflags & u32::from(XMIT_SAME_NAME) != 0 {
             writer.write_all(&[same_len as u8])?;
         }
 
-        if xflags & (XMIT_LONG_NAME as u32) != 0 {
+        if xflags & u32::from(XMIT_LONG_NAME) != 0 {
             self.codec.write_long_name_len(writer, suffix_len)?;
         } else {
             writer.write_all(&[suffix_len as u8])?;
@@ -172,14 +172,14 @@ impl FileListWriter {
             (0, 0)
         };
 
-        if xflags & ((XMIT_SAME_RDEV_MAJOR as u32) << 8) == 0 {
+        if xflags & (u32::from(XMIT_SAME_RDEV_MAJOR) << 8) == 0 {
             write_varint30_int(writer, major as i32, self.protocol.as_u8())?;
         }
 
         if self.protocol.as_u8() >= 30 {
             write_varint(writer, minor as i32)?;
         } else {
-            let minor_8_bit = (xflags & ((XMIT_RDEV_MINOR_8_PRE30 as u32) << 8)) != 0;
+            let minor_8_bit = (xflags & (u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8)) != 0;
             if minor_8_bit {
                 writer.write_all(&[minor as u8])?;
             } else {
@@ -217,8 +217,8 @@ impl FileListWriter {
             return Ok(());
         }
 
-        let hlinked = (xflags & ((XMIT_HLINKED as u32) << 8)) != 0;
-        let hlink_first = (xflags & ((XMIT_HLINK_FIRST as u32) << 8)) != 0;
+        let hlinked = (xflags & (u32::from(XMIT_HLINKED) << 8)) != 0;
+        let hlink_first = (xflags & (u32::from(XMIT_HLINK_FIRST) << 8)) != 0;
 
         if hlinked
             && !hlink_first
@@ -261,7 +261,7 @@ impl FileListWriter {
 
         let ino = entry.hardlink_ino().unwrap_or(0);
 
-        let same_dev = (xflags & ((XMIT_SAME_DEV_PRE30 as u32) << 8)) != 0;
+        let same_dev = (xflags & (u32::from(XMIT_SAME_DEV_PRE30) << 8)) != 0;
         if !same_dev {
             // upstream: dev + 1 convention (0 reserved as sentinel)
             crate::write_longint(writer, dev + 1)?;
@@ -373,8 +373,8 @@ impl FileListWriter {
     /// (size, mtime, mode, uid, gid, symlink, rdev) is omitted from the wire.
     #[inline]
     pub(super) fn is_hardlink_follower(&self, xflags: u32) -> bool {
-        let hlinked = (xflags & ((XMIT_HLINKED as u32) << 8)) != 0;
-        let hlink_first = (xflags & ((XMIT_HLINK_FIRST as u32) << 8)) != 0;
+        let hlinked = (xflags & (u32::from(XMIT_HLINKED) << 8)) != 0;
+        let hlink_first = (xflags & (u32::from(XMIT_HLINK_FIRST) << 8)) != 0;
         hlinked && !hlink_first
     }
 

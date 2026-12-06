@@ -116,7 +116,7 @@ pub fn write_signature<W: Write>(
 ) -> io::Result<()> {
     write_varint(writer, block_count as i32)?;
     write_varint(writer, block_length as i32)?;
-    write_varint(writer, strong_sum_length as i32)?;
+    write_varint(writer, i32::from(strong_sum_length))?;
 
     for block in blocks {
         writer.write_all(&block.rolling_sum.to_le_bytes())?;
@@ -317,8 +317,11 @@ mod tests {
         let input = [0xe9, 0x2a, 0x01, 0xe9, 0x2a, 0x01, 0x9e, 0x7e];
         let err = read_signature(&mut &input[..]).expect_err("count past --max-alloc");
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::max_alloc::MallocFailure>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::max_alloc::MallocFailure,
+                >
+            ),
             "refusal must be tagged MallocFailure (RERR_MALLOC=22), got {err:?}"
         );
     }

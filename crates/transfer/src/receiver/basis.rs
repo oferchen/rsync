@@ -431,10 +431,7 @@ fn try_fuzzy_match(
     // upstream: generator.c:880/868 iterate dirlist_array[0] (dest dir, index 0)
     // then basis_dir[i-1] (reference dir k -> index k + 1).
     let fnamecmp_type = fuzzy_index(&path, dest_dir, &ref_search_dirs)?;
-    let basename = path
-        .file_name()
-        .map(basename_wire_bytes)
-        .unwrap_or_default();
+    let basename = path.file_name().map_or_default(basename_wire_bytes);
 
     Some(FuzzyBasis {
         file,
@@ -617,7 +614,7 @@ fn generate_basis_signature(
             // computes the whole signature first (possibly in parallel), so the
             // trace is replayed here in block order rather than interleaved
             // with the hashing; the values and their order are identical.
-            let block_length = layout.block_length().get() as u64;
+            let block_length = u64::from(layout.block_length().get());
             for (position, block) in sig.blocks().iter().enumerate() {
                 matching::trace_deltasum::trace_gen_chunk(
                     position as u64,
@@ -692,14 +689,12 @@ fn parallel_checksum_enabled() -> bool {
     }
     static ENV_DEFAULT: OnceLock<bool> = OnceLock::new();
     *ENV_DEFAULT.get_or_init(|| {
-        std::env::var("OC_RSYNC_PARALLEL_CHECKSUM")
-            .map(|v| {
-                !matches!(
-                    v.trim().to_ascii_lowercase().as_str(),
-                    "0" | "false" | "no" | "off"
-                )
-            })
-            .unwrap_or(true)
+        std::env::var("OC_RSYNC_PARALLEL_CHECKSUM").map_or(true, |v| {
+            !matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            )
+        })
     })
 }
 
@@ -1200,7 +1195,7 @@ mod tests {
 
         let ref_dirs = vec![ReferenceDirectory::new(
             crate::config::ReferenceDirectoryKind::Compare,
-            ref_root.clone(),
+            ref_root,
         )];
         let rel = std::path::Path::new("sub").join("basis");
 
@@ -1404,7 +1399,7 @@ mod tests {
         let result = generate_basis_signature(
             basis_file,
             BASIS_LEN as u64,
-            path.clone(),
+            path,
             protocol::FnameCmpType::Fname,
             None,
             cfg,
@@ -1933,7 +1928,7 @@ mod tests {
         let reference_directories = vec![
             crate::config::ReferenceDirectory::new(
                 crate::config::ReferenceDirectoryKind::Compare,
-                ref0.clone(),
+                ref0,
             ),
             crate::config::ReferenceDirectory::new(
                 crate::config::ReferenceDirectoryKind::Compare,

@@ -177,8 +177,8 @@ fn extreme_mtime_values() {
     let test_cases = [
         0i64,
         1,
-        i32::MAX as i64,     // Last 32-bit Unix second (2038-01-19).
-        i32::MAX as i64 + 1, // First post-2038 value, exercises 64-bit path.
+        i64::from(i32::MAX),     // Last 32-bit Unix second (2038-01-19).
+        i64::from(i32::MAX) + 1, // First post-2038 value, exercises 64-bit path.
         1_000_000_000_000i64,
     ];
 

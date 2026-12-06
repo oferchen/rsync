@@ -1334,7 +1334,10 @@ impl ReceiverContext {
         if dest_dir.metadata().is_ok_and(|m| m.is_dir()) {
             return dest_dir;
         }
-        let entry_is_dir = self.file_list.first().is_some_and(|e| e.is_dir());
+        let entry_is_dir = self
+            .file_list
+            .first()
+            .is_some_and(protocol::flist::FileEntry::is_dir);
         if entry_is_dir {
             return dest_dir;
         }
@@ -1358,7 +1361,7 @@ impl ReceiverContext {
             return dest_dir;
         }
         if let Some(entry) = self.file_list.first_mut() {
-            self.single_file_renamed_from = Some(entry.path().to_path_buf());
+            self.single_file_renamed_from = Some(entry.path().clone());
             entry.set_name(PathBuf::from(&target_basename));
         }
         parent.unwrap_or_else(|| PathBuf::from("."))

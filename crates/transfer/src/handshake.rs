@@ -764,9 +764,11 @@ mod tests {
                 "--protocol must be at least 20 on the Server."
             );
             assert!(
-                error
-                    .get_ref()
-                    .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+                error.get_ref().is_some_and(
+                    <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                        protocol::ProtocolViolation,
+                    >
+                ),
                 "{error:?}"
             );
         }
@@ -790,9 +792,11 @@ mod tests {
              (protocol version 25 is not supported by this build)."
         );
         assert!(
-            error
-                .get_ref()
-                .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+            error.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "{error:?}"
         );
     }
@@ -854,9 +858,11 @@ mod tests {
             "kind must stay InvalidData for backward compatibility"
         );
         assert!(
-            error
-                .get_ref()
-                .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+            error.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "out-of-range protocol version must map to RERR_PROTOCOL (2), not RERR_STREAMIO (12)"
         );
     }

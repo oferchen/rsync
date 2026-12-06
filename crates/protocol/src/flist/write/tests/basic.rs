@@ -173,8 +173,8 @@ fn calculate_xflags_mode_comparison() {
     let flags_same = writer.calculate_xflags(&entry_same, 0, 4);
     let flags_diff = writer.calculate_xflags(&entry_diff, 0, 4);
 
-    assert!(flags_same & (XMIT_SAME_MODE as u32) != 0);
-    assert!(flags_diff & (XMIT_SAME_MODE as u32) == 0);
+    assert!(flags_same & u32::from(XMIT_SAME_MODE) != 0);
+    assert_eq!(flags_diff & u32::from(XMIT_SAME_MODE), 0);
 }
 
 #[test]
@@ -191,8 +191,8 @@ fn calculate_xflags_time_comparison() {
     let flags_same = writer.calculate_xflags(&entry_same, 0, 4);
     let flags_diff = writer.calculate_xflags(&entry_diff, 0, 4);
 
-    assert!(flags_same & (XMIT_SAME_TIME as u32) != 0);
-    assert!(flags_diff & (XMIT_SAME_TIME as u32) == 0);
+    assert!(flags_same & u32::from(XMIT_SAME_TIME) != 0);
+    assert_eq!(flags_diff & u32::from(XMIT_SAME_TIME), 0);
 }
 
 #[test]
@@ -204,9 +204,9 @@ fn calculate_xflags_name_compression() {
     let flags_with_prefix = writer.calculate_xflags(&entry, 2, 2);
     let flags_long_name = writer.calculate_xflags(&entry, 0, 300);
 
-    assert!(flags_no_prefix & (XMIT_SAME_NAME as u32) == 0);
-    assert!(flags_with_prefix & (XMIT_SAME_NAME as u32) != 0);
-    assert!(flags_long_name & (XMIT_LONG_NAME as u32) != 0);
+    assert_eq!(flags_no_prefix & u32::from(XMIT_SAME_NAME), 0);
+    assert!(flags_with_prefix & u32::from(XMIT_SAME_NAME) != 0);
+    assert!(flags_long_name & u32::from(XMIT_LONG_NAME) != 0);
 }
 
 #[test]

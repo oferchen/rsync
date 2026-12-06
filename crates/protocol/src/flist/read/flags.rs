@@ -59,7 +59,7 @@ impl FileListReader {
         } else {
             let mut buf = [0u8; 1];
             reader.read_exact(&mut buf)?;
-            buf[0] as i32
+            i32::from(buf[0])
         };
 
         if flags_value == 0 {
@@ -121,8 +121,8 @@ impl FileListReader {
         extended: u8,
         reader: &mut R,
     ) -> io::Result<Option<i32>> {
-        let flags_value = (primary as i32) | ((extended as i32) << 8);
-        let error_marker = (XMIT_EXTENDED_FLAGS as i32) | ((XMIT_IO_ERROR_ENDLIST as i32) << 8);
+        let flags_value = i32::from(primary) | (i32::from(extended) << 8);
+        let error_marker = i32::from(XMIT_EXTENDED_FLAGS) | (i32::from(XMIT_IO_ERROR_ENDLIST) << 8);
 
         if flags_value != error_marker {
             return Ok(None);

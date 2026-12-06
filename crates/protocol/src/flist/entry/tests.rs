@@ -114,7 +114,7 @@ fn new_symlink_entry() {
     assert_eq!(entry.name(), "link");
     assert!(entry.is_symlink());
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some("target".as_ref())
     );
     // Non-vacuity control for `new_symlink_keeps_non_0777_permissions`: 0o777
@@ -167,7 +167,7 @@ fn entry_link_target_setting() {
 
     entry.set_link_target("/some/target".into());
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some("/some/target".as_ref())
     );
 }
@@ -394,7 +394,7 @@ fn symlink_has_extras() {
     let entry = FileEntry::new_symlink("link".into(), 0o777, "target".into());
     assert!(entry.extras.is_some());
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some("target".as_ref())
     );
 }
@@ -635,7 +635,7 @@ fn extras_link_target_empty_path() {
     let mut entry = FileEntry::new_file("f.txt".into(), 0, 0o644);
     entry.set_link_target(PathBuf::new());
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new(""))
     );
 }
@@ -692,7 +692,7 @@ fn extras_multiple_fields_independent() {
     assert_eq!(entry.atime_nsec(), 500);
     assert_eq!(entry.def_acl_ndx(), Some(15));
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new("/target"))
     );
 }
@@ -730,7 +730,7 @@ fn extras_overwrite_link_target() {
     entry.set_link_target("/old".into());
     entry.set_link_target("/new".into());
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new("/new"))
     );
 }
@@ -756,7 +756,7 @@ fn clone_preserves_all_extras() {
 
     let c = entry.clone();
     assert_eq!(
-        c.link_target().map(|p| p.as_path()),
+        c.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new("/tgt"))
     );
     assert_eq!(c.user_name(), Some("u"));
@@ -873,7 +873,7 @@ fn symlink_extras_other_fields_default() {
     let entry = FileEntry::new_symlink("lnk".into(), 0o777, "/dest".into());
     assert!(entry.extras.is_some());
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new("/dest"))
     );
     assert_eq!(entry.user_name(), None);
@@ -997,7 +997,7 @@ fn extras_roundtrip_link_target() {
     entry.set_link_target("/absolute/target".into());
     assert!(entry.extras.is_some());
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new("/absolute/target"))
     );
 }
@@ -1195,7 +1195,7 @@ fn extras_on_symlink_entry() {
     entry.set_user_name("owner".to_string());
     assert_eq!(entry.user_name(), Some("owner"));
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new("/target"))
     );
 }
@@ -1349,7 +1349,7 @@ fn clone_all_extras_then_mutate() {
     cloned.set_xattr_ndx(1200);
 
     assert_eq!(
-        entry.link_target().map(|p| p.as_path()),
+        entry.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new("/a"))
     );
     assert_eq!(entry.user_name(), Some("u1"));
@@ -1368,7 +1368,7 @@ fn clone_all_extras_then_mutate() {
     assert_eq!(entry.xattr_ndx(), Some(12));
 
     assert_eq!(
-        cloned.link_target().map(|p| p.as_path()),
+        cloned.link_target().map(std::path::PathBuf::as_path),
         Some(Path::new("/b"))
     );
     assert_eq!(cloned.user_name(), Some("u2"));

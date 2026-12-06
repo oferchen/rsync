@@ -59,7 +59,7 @@ fn supported_protocol_helpers_remain_consistent() {
     assert_eq!(versions_slice_numbers, SUPPORTED_PROTOCOLS);
 
     let versions_from_iter: Vec<u8> = ProtocolVersion::supported_versions_iter()
-        .map(|version| version.as_u8())
+        .map(crate::version::protocol_version::ProtocolVersion::as_u8)
         .collect();
     assert_eq!(versions_from_iter, SUPPORTED_PROTOCOLS);
 
@@ -69,7 +69,7 @@ fn supported_protocol_helpers_remain_consistent() {
 
     let expected_display = SUPPORTED_PROTOCOLS
         .iter()
-        .map(|value| value.to_string())
+        .map(std::string::ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ");
     assert_eq!(

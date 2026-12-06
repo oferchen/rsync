@@ -50,17 +50,16 @@ pub use protocol::{IOERR_DEL_LIMIT, IOERR_GENERAL, IOERR_VALID_MASK, IOERR_VANIS
 ///   lives here and NOT in `log.c:log_exit()`, which does no io_error mapping.
 #[must_use]
 pub const fn to_exit_code(io_error: i32) -> i32 {
-    let mut exit_code = 0;
-    if io_error & IOERR_DEL_LIMIT != 0 {
-        exit_code = 25; // RERR_DEL_LIMIT
-    }
-    if io_error & IOERR_VANISHED != 0 {
-        exit_code = 24; // RERR_VANISHED
-    }
+    // The last of upstream's three assignments wins, so test in reverse.
     if io_error & IOERR_GENERAL != 0 {
-        exit_code = 23; // RERR_PARTIAL
+        23 // RERR_PARTIAL
+    } else if io_error & IOERR_VANISHED != 0 {
+        24 // RERR_VANISHED
+    } else if io_error & IOERR_DEL_LIMIT != 0 {
+        25 // RERR_DEL_LIMIT
+    } else {
+        0
     }
-    exit_code
 }
 
 #[cfg(test)]

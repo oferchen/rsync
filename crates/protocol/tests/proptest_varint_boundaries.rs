@@ -277,9 +277,9 @@ proptest! {
         let boundaries: &[i64] = &[
             0, 1, 127, 128, 255, 256,
             65535, 65536,
-            u32::MAX as i64,
-            i32::MIN as i64,
-            i32::MAX as i64,
+            i64::from(u32::MAX),
+            i64::from(i32::MIN),
+            i64::from(i32::MAX),
             i64::MAX,
             i64::MIN,
             -1,
@@ -303,7 +303,7 @@ proptest! {
     #[test]
     fn longint_inline_matches_le_bytes(value in 0i32..=0x7FFF_FFFF_i32) {
         let mut longint_encoded = Vec::new();
-        write_longint(&mut longint_encoded, value as i64)?;
+        write_longint(&mut longint_encoded, i64::from(value))?;
 
         // Inline longint should be the raw LE bytes of the i32
         let expected = value.to_le_bytes();

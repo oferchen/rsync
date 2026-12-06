@@ -345,8 +345,7 @@ mod tests {
             // never saw segment 0's marker.
             let second = if split { &mut codec_b } else { &mut codec_a };
             ctx.ensure_flat_idx(total - 1, &mut reader, second)
-                .map(|_| ctx.file_list().len() == total)
-                .unwrap_or(false)
+                .is_ok_and(|_| ctx.file_list().len() == total)
         }
 
         // Shared inbound codec across both pulls: the full list materializes.

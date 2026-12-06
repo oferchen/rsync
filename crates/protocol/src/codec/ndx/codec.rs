@@ -72,8 +72,8 @@ fn ndx_from_unsigned(unum: u32) -> io::Result<i32> {
 /// leave the next arm added here unguarded.
 #[inline]
 fn decode_ndx_extended_full(tag: u8, b0: u8, b1: u8, b2: u8) -> io::Result<i32> {
-    let high = (tag & !0x80) as u32;
-    ndx_from_unsigned((high << 24) | (b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16))
+    let high = u32::from(tag & !0x80);
+    ndx_from_unsigned((high << 24) | u32::from(b0) | (u32::from(b1) << 8) | (u32::from(b2) << 16))
 }
 
 /// Reconstructs a modern NDX value from the `0xFE` 2-byte diff form.
@@ -81,7 +81,7 @@ fn decode_ndx_extended_full(tag: u8, b0: u8, b1: u8, b2: u8) -> io::Result<i32> 
 /// Upstream `io.c:2621`.
 #[inline]
 fn decode_ndx_extended_diff(hi: u8, lo: u8, prev_val: i32) -> io::Result<i32> {
-    let diff = ((hi as u32) << 8) | (lo as u32);
+    let diff = (u32::from(hi) << 8) | u32::from(lo);
     ndx_from_unsigned(diff.wrapping_add(prev_val as u32))
 }
 
@@ -90,7 +90,7 @@ fn decode_ndx_extended_diff(hi: u8, lo: u8, prev_val: i32) -> io::Result<i32> {
 /// Upstream `io.c:2623`.
 #[inline]
 fn decode_ndx_short(diff_byte: u8, prev_val: i32) -> io::Result<i32> {
-    ndx_from_unsigned((diff_byte as u32).wrapping_add(prev_val as u32))
+    ndx_from_unsigned(u32::from(diff_byte).wrapping_add(prev_val as u32))
 }
 
 /// Strategy trait for NDX encoding/decoding.
@@ -355,7 +355,6 @@ impl NdxCodec for ModernNdxCodec {
         // Upstream io.c:2575-2590
         if diff > 0 && diff < 0xFE {
             buf[cnt] = diff as u8;
-            cnt += 1;
         } else if !(0..=0x7FFF).contains(&diff) {
             // Full 4-byte encoding with high bit set
             // Upstream io.c:2580-2585
@@ -368,7 +367,6 @@ impl NdxCodec for ModernNdxCodec {
             buf[cnt] = (ndx_positive >> 8) as u8;
             cnt += 1;
             buf[cnt] = (ndx_positive >> 16) as u8;
-            cnt += 1;
         } else {
             // 2-byte diff encoding
             // Upstream io.c:2586-2590
@@ -377,8 +375,8 @@ impl NdxCodec for ModernNdxCodec {
             buf[cnt] = (diff >> 8) as u8;
             cnt += 1;
             buf[cnt] = diff as u8;
-            cnt += 1;
         }
+        cnt += 1;
 
         writer.write_all(&buf[..cnt])
     }

@@ -903,8 +903,7 @@ mod tests {
         assert_eq!(
             err.raw_os_error(),
             Some(fast_io::errno::ELOOP),
-            "the escape must be refused with ELOOP, got {}",
-            err
+            "the escape must be refused with ELOOP, got {err}"
         );
         // The load-bearing assertion: nothing was written through the swapped
         // parent into the out-of-module directory.

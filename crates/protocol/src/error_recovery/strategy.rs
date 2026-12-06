@@ -25,7 +25,12 @@ use super::{ErrorSeverity, PartialTransferState, RecoveryAction, TransferError};
 /// ```
 #[must_use]
 pub fn classify_error(error: io::Error) -> ErrorSeverity {
-    use io::ErrorKind::*;
+    use io::ErrorKind::{
+        AddrInUse, AddrNotAvailable, AlreadyExists, BrokenPipe, ConnectionAborted,
+        ConnectionRefused, ConnectionReset, Interrupted, InvalidData, InvalidInput, NotConnected,
+        NotFound, PermissionDenied, ReadOnlyFilesystem, StorageFull, TimedOut, UnexpectedEof,
+        WouldBlock,
+    };
 
     match error.kind() {
         Interrupted | WouldBlock => ErrorSeverity::Transient,
@@ -78,9 +83,9 @@ pub fn should_retry(error: &TransferError, attempt: u32, max_retries: u32) -> bo
         TransferError::Timeout
         | TransferError::ConnectionLost
         | TransferError::Interrupted
-        | TransferError::Io(io::ErrorKind::Interrupted)
-        | TransferError::Io(io::ErrorKind::WouldBlock)
-        | TransferError::Io(io::ErrorKind::TimedOut) => true,
+        | TransferError::Io(
+            io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut,
+        ) => true,
 
         TransferError::DiskFull
         | TransferError::ProtocolMismatch

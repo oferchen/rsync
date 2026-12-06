@@ -208,8 +208,7 @@ fn push_over_destination(plant: Plant) -> Option<Outcome> {
         inside_target: fs::read_to_string(&inside_target),
         backup_leaf: fs::read_to_string(&backup_leaf),
         backup_leaf_is_symlink: fs::symlink_metadata(&backup_leaf)
-            .map(|meta| meta.file_type().is_symlink())
-            .unwrap_or(false),
+            .is_ok_and(|meta| meta.file_type().is_symlink()),
         destination: fs::read_to_string(&destination),
         client_exit: output.status.code(),
         client_stderr: String::from_utf8_lossy(&output.stderr).into_owned(),

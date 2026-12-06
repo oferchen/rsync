@@ -58,7 +58,6 @@ pub fn read_goodbye<R: Read>(reader: &mut R, protocol_version: u8) -> io::Result
                 ),
             ));
         }
-        Ok(())
     } else {
         let mut buf = [0u8; 1];
         reader.read_exact(&mut buf)?;
@@ -71,6 +70,6 @@ pub fn read_goodbye<R: Read>(reader: &mut R, protocol_version: u8) -> io::Result
                 ),
             ));
         }
-        Ok(())
     }
+    Ok(())
 }

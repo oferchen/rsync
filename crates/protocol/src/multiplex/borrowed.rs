@@ -160,7 +160,7 @@ impl<'a> Iterator for BorrowedMessageFrames<'a> {
     }
 }
 
-impl<'a> FusedIterator for BorrowedMessageFrames<'a> {}
+impl FusedIterator for BorrowedMessageFrames<'_> {}
 
 impl<'a> TryFrom<&'a [u8]> for BorrowedMessageFrame<'a> {
     type Error = io::Error;

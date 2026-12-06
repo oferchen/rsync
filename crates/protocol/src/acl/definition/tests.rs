@@ -151,8 +151,8 @@ fn definition_into_iterator_ref() {
 fn definition_into_iterator_owned() {
     let acl = RsyncAcl::from_mode(0o750);
     let def = AclDefinition::from_rsync_acl(&acl);
-    let entries: Vec<_> = def.into_iter().collect();
-    assert_eq!(entries.len(), 3);
+
+    assert_eq!(def.into_iter().count(), 3);
 }
 
 /// Helper: builds wire bytes for a flags-only ACL (no entries).

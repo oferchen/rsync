@@ -25,7 +25,7 @@ fn wire_delta_to_script_converts_literals() {
 
     match &script.tokens()[0] {
         DeltaToken::Literal(data) => assert_eq!(data, &vec![1, 2, 3, 4]),
-        _ => panic!("expected literal token"),
+        DeltaToken::Copy { .. } => panic!("expected literal token"),
     }
 }
 
@@ -54,7 +54,7 @@ fn wire_delta_to_script_converts_copy_operations() {
             assert_eq!(*index, 0);
             assert_eq!(*len, 1024);
         }
-        _ => panic!("expected copy token"),
+        DeltaToken::Literal(_) => panic!("expected copy token"),
     }
 }
 

@@ -192,9 +192,9 @@ enum Sender {
 impl Sender {
     fn label(self) -> &'static str {
         match self {
-            Sender::Baseline => "baseline_no_inc_recurse",
-            Sender::IncRecurse => "oc_rsync_sender_inc_recurse",
-            Sender::Upstream => "upstream_rsync_3_4_1",
+            Self::Baseline => "baseline_no_inc_recurse",
+            Self::IncRecurse => "oc_rsync_sender_inc_recurse",
+            Self::Upstream => "upstream_rsync_3_4_1",
         }
     }
 
@@ -203,15 +203,15 @@ impl Sender {
     /// (now unconditional) default and `Upstream` is a separate binary.
     fn extra_args(self) -> &'static [&'static str] {
         match self {
-            Sender::Baseline => &["--no-inc-recursive"],
-            Sender::IncRecurse | Sender::Upstream => &[],
+            Self::Baseline => &["--no-inc-recursive"],
+            Self::IncRecurse | Self::Upstream => &[],
         }
     }
 
     fn env_var(self) -> &'static str {
         match self {
-            Sender::Baseline | Sender::IncRecurse => "OC_RSYNC_BIN",
-            Sender::Upstream => "OC_RSYNC_BIN_UPSTREAM",
+            Self::Baseline | Self::IncRecurse => "OC_RSYNC_BIN",
+            Self::Upstream => "OC_RSYNC_BIN_UPSTREAM",
         }
     }
 
@@ -220,10 +220,10 @@ impl Sender {
     /// would never resolve.
     fn default_path(self) -> &'static str {
         match self {
-            Sender::Baseline | Sender::IncRecurse => {
+            Self::Baseline | Self::IncRecurse => {
                 concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/oc-rsync")
             }
-            Sender::Upstream => concat!(
+            Self::Upstream => concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../target/interop/upstream-install/3.4.1/bin/rsync"
             ),
@@ -235,8 +235,7 @@ impl Sender {
     /// file; callers print a skip message and continue with the next cell.
     fn resolve_path(self) -> Option<PathBuf> {
         let candidate = std::env::var_os(self.env_var())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(self.default_path()));
+            .map_or_else(|| PathBuf::from(self.default_path()), PathBuf::from);
         if candidate.is_file() {
             Some(candidate)
         } else {
@@ -269,7 +268,7 @@ fn configured_first_data_bytes() -> u64 {
 fn skip_requested() -> bool {
     matches!(
         std::env::var("OC_RSYNC_BENCH_SKIP").ok().as_deref(),
-        Some("1") | Some("true") | Some("TRUE")
+        Some("1" | "true" | "TRUE")
     )
 }
 

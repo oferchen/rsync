@@ -109,7 +109,7 @@ impl MessageCode {
     /// `io_flush()` flush type ("flush iobuf.msg only", `io.c:2366`) that sits
     /// beside `FULL_FLUSH` and `NORMAL_FLUSH` and happens to equal 2. The alias
     /// only lets callers parse or name that value; it never appears as a tag.
-    pub const FLUSH: MessageCode = MessageCode::Info;
+    pub const FLUSH: Self = Self::Info;
 
     /// Returns the numeric representation expected on the wire.
     #[must_use]
@@ -152,31 +152,31 @@ impl MessageCode {
     /// iterate deterministically when constructing golden multiplexed streams
     /// or exhaustively testing round-trips (upstream: `rsync.h:294-311`
     /// `enum msgcode`).
-    pub const ALL: [MessageCode; 19] = [
-        MessageCode::Data,
-        MessageCode::ErrorXfer,
-        MessageCode::Info,
-        MessageCode::Error,
-        MessageCode::Warning,
-        MessageCode::ErrorSocket,
-        MessageCode::Log,
-        MessageCode::Client,
-        MessageCode::ErrorUtf8,
-        MessageCode::Redo,
-        MessageCode::Stats,
-        MessageCode::BlockStats,
-        MessageCode::IoError,
-        MessageCode::IoTimeout,
-        MessageCode::NoOp,
-        MessageCode::ErrorExit,
-        MessageCode::Success,
-        MessageCode::Deleted,
-        MessageCode::NoSend,
+    pub const ALL: [Self; 19] = [
+        Self::Data,
+        Self::ErrorXfer,
+        Self::Info,
+        Self::Error,
+        Self::Warning,
+        Self::ErrorSocket,
+        Self::Log,
+        Self::Client,
+        Self::ErrorUtf8,
+        Self::Redo,
+        Self::Stats,
+        Self::BlockStats,
+        Self::IoError,
+        Self::IoTimeout,
+        Self::NoOp,
+        Self::ErrorExit,
+        Self::Success,
+        Self::Deleted,
+        Self::NoSend,
     ];
 
     /// Returns the ordered list of all known message codes.
     #[must_use]
-    pub const fn all() -> &'static [MessageCode; 19] {
+    pub const fn all() -> &'static [Self; 19] {
         &Self::ALL
     }
 
@@ -223,7 +223,7 @@ impl MessageCode {
     #[inline]
     #[must_use]
     pub const fn is_keepalive(self) -> bool {
-        matches!(self, MessageCode::NoOp)
+        matches!(self, Self::NoOp)
     }
 
     /// Reports whether this message represents an error condition.
@@ -239,11 +239,7 @@ impl MessageCode {
     pub const fn is_error(self) -> bool {
         matches!(
             self,
-            MessageCode::Error
-                | MessageCode::ErrorXfer
-                | MessageCode::ErrorSocket
-                | MessageCode::ErrorUtf8
-                | MessageCode::ErrorExit
+            Self::Error | Self::ErrorXfer | Self::ErrorSocket | Self::ErrorUtf8 | Self::ErrorExit
         )
     }
 
@@ -259,14 +255,14 @@ impl MessageCode {
     #[inline]
     pub const fn log_code(self) -> Option<LogCode> {
         match self {
-            MessageCode::ErrorXfer => Some(LogCode::ErrorXfer),
-            MessageCode::Info => Some(LogCode::Info),
-            MessageCode::Error => Some(LogCode::Error),
-            MessageCode::Warning => Some(LogCode::Warning),
-            MessageCode::ErrorSocket => Some(LogCode::ErrorSocket),
-            MessageCode::Log => Some(LogCode::Log),
-            MessageCode::Client => Some(LogCode::Client),
-            MessageCode::ErrorUtf8 => Some(LogCode::ErrorUtf8),
+            Self::ErrorXfer => Some(LogCode::ErrorXfer),
+            Self::Info => Some(LogCode::Info),
+            Self::Error => Some(LogCode::Error),
+            Self::Warning => Some(LogCode::Warning),
+            Self::ErrorSocket => Some(LogCode::ErrorSocket),
+            Self::Log => Some(LogCode::Log),
+            Self::Client => Some(LogCode::Client),
+            Self::ErrorUtf8 => Some(LogCode::ErrorUtf8),
             _ => None,
         }
     }
@@ -292,25 +288,25 @@ impl MessageCode {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            MessageCode::Data => "MSG_DATA",
-            MessageCode::ErrorXfer => "MSG_ERROR_XFER",
-            MessageCode::Info => "MSG_INFO",
-            MessageCode::Error => "MSG_ERROR",
-            MessageCode::Warning => "MSG_WARNING",
-            MessageCode::ErrorSocket => "MSG_ERROR_SOCKET",
-            MessageCode::Log => "MSG_LOG",
-            MessageCode::Client => "MSG_CLIENT",
-            MessageCode::ErrorUtf8 => "MSG_ERROR_UTF8",
-            MessageCode::Redo => "MSG_REDO",
-            MessageCode::Stats => "MSG_STATS",
-            MessageCode::BlockStats => "MSG_BLOCK_STATS",
-            MessageCode::IoError => "MSG_IO_ERROR",
-            MessageCode::IoTimeout => "MSG_IO_TIMEOUT",
-            MessageCode::NoOp => "MSG_NOOP",
-            MessageCode::ErrorExit => "MSG_ERROR_EXIT",
-            MessageCode::Success => "MSG_SUCCESS",
-            MessageCode::Deleted => "MSG_DELETED",
-            MessageCode::NoSend => "MSG_NO_SEND",
+            Self::Data => "MSG_DATA",
+            Self::ErrorXfer => "MSG_ERROR_XFER",
+            Self::Info => "MSG_INFO",
+            Self::Error => "MSG_ERROR",
+            Self::Warning => "MSG_WARNING",
+            Self::ErrorSocket => "MSG_ERROR_SOCKET",
+            Self::Log => "MSG_LOG",
+            Self::Client => "MSG_CLIENT",
+            Self::ErrorUtf8 => "MSG_ERROR_UTF8",
+            Self::Redo => "MSG_REDO",
+            Self::Stats => "MSG_STATS",
+            Self::BlockStats => "MSG_BLOCK_STATS",
+            Self::IoError => "MSG_IO_ERROR",
+            Self::IoTimeout => "MSG_IO_TIMEOUT",
+            Self::NoOp => "MSG_NOOP",
+            Self::ErrorExit => "MSG_ERROR_EXIT",
+            Self::Success => "MSG_SUCCESS",
+            Self::Deleted => "MSG_DELETED",
+            Self::NoSend => "MSG_NO_SEND",
         }
     }
 }

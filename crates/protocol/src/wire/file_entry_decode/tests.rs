@@ -15,24 +15,24 @@ use std::io::{self, Cursor};
 #[test]
 fn decode_flags_single_byte() {
     let mut buf = Vec::new();
-    encode_flags(&mut buf, XMIT_SAME_MODE as u32, 32, false, false).unwrap();
+    encode_flags(&mut buf, u32::from(XMIT_SAME_MODE), 32, false, false).unwrap();
 
     let mut cursor = Cursor::new(&buf);
     let (flags, is_end) = decode_flags(&mut cursor, 32, false).unwrap();
-    assert_eq!(flags, XMIT_SAME_MODE as u32);
+    assert_eq!(flags, u32::from(XMIT_SAME_MODE));
     assert!(!is_end);
 }
 
 #[test]
 fn decode_flags_two_bytes_protocol_28() {
     let mut buf = Vec::new();
-    let xflags = (XMIT_HLINKED as u32) << 8;
+    let xflags = u32::from(XMIT_HLINKED) << 8;
     encode_flags(&mut buf, xflags, 28, false, false).unwrap();
 
     let mut cursor = Cursor::new(&buf);
     let (flags, is_end) = decode_flags(&mut cursor, 28, false).unwrap();
     assert!(!is_end);
-    assert!(flags & ((XMIT_HLINKED as u32) << 8) != 0);
+    assert!(flags & (u32::from(XMIT_HLINKED) << 8) != 0);
 }
 
 #[test]
@@ -124,10 +124,10 @@ fn roundtrip_name_no_compression() {
 #[test]
 fn roundtrip_name_with_compression() {
     let mut buf = Vec::new();
-    encode_name(&mut buf, b"dir/file2.txt", 8, XMIT_SAME_NAME as u32, 32).unwrap();
+    encode_name(&mut buf, b"dir/file2.txt", 8, u32::from(XMIT_SAME_NAME), 32).unwrap();
 
     let mut cursor = Cursor::new(&buf);
-    let name = decode_name(&mut cursor, XMIT_SAME_NAME as u32, b"dir/file1.txt", 32).unwrap();
+    let name = decode_name(&mut cursor, u32::from(XMIT_SAME_NAME), b"dir/file1.txt", 32).unwrap();
     assert_eq!(name, b"dir/file2.txt");
 }
 
@@ -135,10 +135,10 @@ fn roundtrip_name_with_compression() {
 fn roundtrip_name_long_name_modern() {
     let mut buf = Vec::new();
     let long_name = vec![b'a'; 300];
-    encode_name(&mut buf, &long_name, 0, XMIT_LONG_NAME as u32, 32).unwrap();
+    encode_name(&mut buf, &long_name, 0, u32::from(XMIT_LONG_NAME), 32).unwrap();
 
     let mut cursor = Cursor::new(&buf);
-    let name = decode_name(&mut cursor, XMIT_LONG_NAME as u32, b"", 32).unwrap();
+    let name = decode_name(&mut cursor, u32::from(XMIT_LONG_NAME), b"", 32).unwrap();
     assert_eq!(name, long_name);
 }
 
@@ -146,10 +146,10 @@ fn roundtrip_name_long_name_modern() {
 fn roundtrip_name_long_name_legacy() {
     let mut buf = Vec::new();
     let long_name = vec![b'a'; 300];
-    encode_name(&mut buf, &long_name, 0, XMIT_LONG_NAME as u32, 29).unwrap();
+    encode_name(&mut buf, &long_name, 0, u32::from(XMIT_LONG_NAME), 29).unwrap();
 
     let mut cursor = Cursor::new(&buf);
-    let name = decode_name(&mut cursor, XMIT_LONG_NAME as u32, b"", 29).unwrap();
+    let name = decode_name(&mut cursor, u32::from(XMIT_LONG_NAME), b"", 29).unwrap();
     assert_eq!(name, long_name);
 }
 
@@ -207,7 +207,7 @@ fn roundtrip_mtime_legacy() {
 #[test]
 fn roundtrip_mtime_same_as_previous() {
     let mut cursor = Cursor::new(Vec::new());
-    let mtime = decode_mtime(&mut cursor, XMIT_SAME_TIME as u32, 1600000000, 32).unwrap();
+    let mtime = decode_mtime(&mut cursor, u32::from(XMIT_SAME_TIME), 1600000000, 32).unwrap();
     assert_eq!(mtime, Some(1600000000));
 }
 
@@ -217,7 +217,7 @@ fn roundtrip_mtime_nsec() {
     encode_mtime_nsec(&mut buf, 123456789).unwrap();
 
     let mut cursor = Cursor::new(&buf);
-    let flags = (XMIT_MOD_NSEC as u32) << 8;
+    let flags = u32::from(XMIT_MOD_NSEC) << 8;
     let nsec = decode_mtime_nsec(&mut cursor, flags).unwrap();
     assert_eq!(nsec, Some(123456789));
 }
@@ -235,7 +235,7 @@ fn roundtrip_atime() {
 #[test]
 fn roundtrip_atime_same_as_previous() {
     let mut cursor = Cursor::new(Vec::new());
-    let flags = (XMIT_SAME_ATIME as u32) << 8;
+    let flags = u32::from(XMIT_SAME_ATIME) << 8;
     let atime = decode_atime(&mut cursor, flags, 1600000000).unwrap();
     assert_eq!(atime, Some(1600000000));
 }
@@ -253,7 +253,7 @@ fn roundtrip_crtime() {
 #[test]
 fn roundtrip_crtime_eq_mtime() {
     let mut cursor = Cursor::new(Vec::new());
-    let flags = (XMIT_CRTIME_EQ_MTIME as u32) << 16;
+    let flags = u32::from(XMIT_CRTIME_EQ_MTIME) << 16;
     let crtime = decode_crtime(&mut cursor, flags, 1700000000).unwrap();
     assert_eq!(crtime, Some(1700000000));
 }
@@ -271,7 +271,7 @@ fn roundtrip_mode_regular_file() {
 #[test]
 fn roundtrip_mode_same_as_previous() {
     let mut cursor = Cursor::new(Vec::new());
-    let mode = decode_mode(&mut cursor, XMIT_SAME_MODE as u32, 0o100755).unwrap();
+    let mode = decode_mode(&mut cursor, u32::from(XMIT_SAME_MODE), 0o100755).unwrap();
     assert_eq!(mode, Some(0o100755));
 }
 
@@ -298,7 +298,7 @@ fn roundtrip_uid_legacy() {
 #[test]
 fn roundtrip_uid_same_as_previous() {
     let mut cursor = Cursor::new(Vec::new());
-    let result = decode_uid(&mut cursor, XMIT_SAME_UID as u32, 500, 32).unwrap();
+    let result = decode_uid(&mut cursor, u32::from(XMIT_SAME_UID), 500, 32).unwrap();
     assert_eq!(result, Some((500, None)));
 }
 
@@ -309,7 +309,7 @@ fn roundtrip_uid_with_name() {
     encode_owner_name(&mut buf, "testuser").unwrap();
 
     let mut cursor = Cursor::new(&buf);
-    let flags = (XMIT_USER_NAME_FOLLOWS as u32) << 8;
+    let flags = u32::from(XMIT_USER_NAME_FOLLOWS) << 8;
     let result = decode_uid(&mut cursor, flags, 0, 32).unwrap();
     assert_eq!(result, Some((1000, Some("testuser".to_string()))));
 }
@@ -331,7 +331,7 @@ fn roundtrip_gid_with_name() {
     encode_owner_name(&mut buf, "testgroup").unwrap();
 
     let mut cursor = Cursor::new(&buf);
-    let flags = (XMIT_GROUP_NAME_FOLLOWS as u32) << 8;
+    let flags = u32::from(XMIT_GROUP_NAME_FOLLOWS) << 8;
     let result = decode_gid(&mut cursor, flags, 0, 32).unwrap();
     assert_eq!(result, Some((500, Some("testgroup".to_string()))));
 }
@@ -350,7 +350,7 @@ fn roundtrip_rdev_protocol_30() {
 #[test]
 fn roundtrip_rdev_same_major() {
     let mut buf = Vec::new();
-    let xflags = (XMIT_SAME_RDEV_MAJOR as u32) << 8;
+    let xflags = u32::from(XMIT_SAME_RDEV_MAJOR) << 8;
     encode_rdev(&mut buf, 8, 1, xflags, 30).unwrap();
 
     let mut cursor = Cursor::new(&buf);
@@ -362,7 +362,7 @@ fn roundtrip_rdev_same_major() {
 #[test]
 fn roundtrip_rdev_protocol_29_minor_8bit() {
     let mut buf = Vec::new();
-    let xflags = (XMIT_RDEV_MINOR_8_PRE30 as u32) << 8;
+    let xflags = u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8;
     encode_rdev(&mut buf, 8, 5, xflags, 29).unwrap();
 
     let mut cursor = Cursor::new(&buf);
@@ -505,7 +505,7 @@ fn roundtrip_hardlink_idx_follower() {
     encode_hardlink_idx(&mut buf, 5).unwrap();
 
     let mut cursor = Cursor::new(&buf);
-    let flags = (XMIT_HLINKED as u32) << 8;
+    let flags = u32::from(XMIT_HLINKED) << 8;
     let idx = decode_hardlink_idx(&mut cursor, flags).unwrap();
     assert_eq!(idx, Some(5));
 }
@@ -513,7 +513,7 @@ fn roundtrip_hardlink_idx_follower() {
 #[test]
 fn roundtrip_hardlink_idx_leader() {
     let mut cursor = Cursor::new(Vec::new());
-    let flags = ((XMIT_HLINKED as u32) << 8) | ((XMIT_HLINK_FIRST as u32) << 8);
+    let flags = (u32::from(XMIT_HLINKED) << 8) | (u32::from(XMIT_HLINK_FIRST) << 8);
     let idx = decode_hardlink_idx(&mut cursor, flags).unwrap();
     assert_eq!(idx, None);
 }
@@ -535,7 +535,7 @@ fn roundtrip_hardlink_dev_ino_same_dev() {
     encode_hardlink_dev_ino(&mut buf, 100, 12345, true).unwrap();
 
     let mut cursor = Cursor::new(&buf);
-    let flags = (XMIT_SAME_DEV_PRE30 as u32) << 8;
+    let flags = u32::from(XMIT_SAME_DEV_PRE30) << 8;
     let (dev, ino) = decode_hardlink_dev_ino(&mut cursor, flags, 100).unwrap();
     assert_eq!(dev, 100);
     assert_eq!(ino, 12345);
@@ -629,7 +629,7 @@ fn decode_name_exceeds_maxpathlen() {
     // same_len(200) + suffix_len(3900) = 4100 >= MAXPATHLEN(4096)
     write_varint(&mut buf, 3900).unwrap();
 
-    let flags = (XMIT_SAME_NAME as u32) | (XMIT_LONG_NAME as u32);
+    let flags = u32::from(XMIT_SAME_NAME) | u32::from(XMIT_LONG_NAME);
     let prev_name = vec![b'a'; 200];
     let mut cursor = Cursor::new(buf);
     let result = decode_name(&mut cursor, flags, &prev_name, 32);
@@ -658,7 +658,7 @@ fn decode_name_at_maxpathlen_boundary() {
     write_varint(&mut buf, 4095).unwrap();
     buf.extend_from_slice(&suffix);
 
-    let flags = XMIT_LONG_NAME as u32;
+    let flags = u32::from(XMIT_LONG_NAME);
     let mut cursor = Cursor::new(buf);
     let result = decode_name(&mut cursor, flags, b"", 32);
     assert!(result.is_ok());
@@ -673,7 +673,7 @@ fn decode_name_exactly_at_maxpathlen_rejected() {
     let mut buf = Vec::new();
     write_varint(&mut buf, 4096).unwrap();
 
-    let flags = XMIT_LONG_NAME as u32;
+    let flags = u32::from(XMIT_LONG_NAME);
     let mut cursor = Cursor::new(buf);
     let result = decode_name(&mut cursor, flags, b"", 32);
     assert!(result.is_err());

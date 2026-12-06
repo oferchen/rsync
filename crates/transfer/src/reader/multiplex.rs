@@ -1995,7 +1995,7 @@ mod resume_tests {
         let mut wire = frame(&first);
         wire.extend_from_slice(&frame(&second));
 
-        let mut expected = first.clone();
+        let mut expected = first;
         expected.extend_from_slice(&second);
 
         for stall_at in 0..wire.len() {

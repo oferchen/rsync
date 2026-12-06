@@ -97,7 +97,7 @@ impl<R: Read> ServerReader<R> {
         match &mut self.inner {
             ServerReaderInner::Multiplex(mux) => mux.accept_block_stats(),
             ServerReaderInner::Plain(_) | ServerReaderInner::Taken => {
-                self.pending_block_stats_accept = true
+                self.pending_block_stats_accept = true;
             }
         }
     }
@@ -409,7 +409,7 @@ impl<R: Read> super::BufferedInputHint for ServerReader<R> {
     }
 
     fn take_success_indices(&mut self) -> Vec<i32> {
-        ServerReader::take_success_indices(self)
+        Self::take_success_indices(self)
     }
 }
 

@@ -496,18 +496,18 @@ mod tests {
         trace_conversion_warning(IconvRole::Server, "test.txt", "UTF-8", "ISO-8859-1");
 
         let events = drain_events();
-        let iconv_msgs: Vec<_> = events
-            .into_iter()
-            .filter_map(|e| match e {
-                DiagnosticEvent::Debug {
-                    flag: DebugFlag::Iconv,
-                    ..
-                } => Some(()),
-                _ => None,
-            })
-            .collect();
+
         assert!(
-            iconv_msgs.is_empty(),
+            events
+                .into_iter()
+                .find_map(|e| match e {
+                    DiagnosticEvent::Debug {
+                        flag: DebugFlag::Iconv,
+                        ..
+                    } => Some(()),
+                    _ => None,
+                })
+                .is_none(),
             "conversion warning must be suppressed at level 0"
         );
     }

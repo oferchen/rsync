@@ -366,7 +366,9 @@ fn parse_log_code_error_reports_invalid_names() {
         ParseLogCodeError::InvalidName(name) => {
             assert_eq!(name, "NOTREAL");
         }
-        other => panic!("unexpected parse error variant: {other:?}"),
+        other @ ParseLogCodeError::InvalidValue(_) => {
+            panic!("unexpected parse error variant: {other:?}")
+        }
     }
 
     // The borrowed accessors continue to work even after pattern matching.

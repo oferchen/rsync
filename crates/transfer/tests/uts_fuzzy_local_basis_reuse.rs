@@ -70,7 +70,7 @@ fn stat_bytes(stats: &str, label: &str) -> u64 {
     let digits: String = line
         .chars()
         .skip_while(|c| *c != ':')
-        .filter(|c| c.is_ascii_digit())
+        .filter(char::is_ascii_digit)
         .collect();
     digits
         .parse()

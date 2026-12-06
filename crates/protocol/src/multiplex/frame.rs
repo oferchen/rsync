@@ -192,7 +192,7 @@ impl MessageFrame {
     /// declared payload, and [`io::ErrorKind::InvalidData`] when the header tag is invalid.
     pub fn decode_from_slice(bytes: &[u8]) -> io::Result<(Self, &[u8])> {
         let (header, payload, remainder) = super::helpers::decode_frame_parts(bytes)?;
-        let frame = MessageFrame::new(header.code(), payload.to_vec())?;
+        let frame = Self::new(header.code(), payload.to_vec())?;
         Ok((frame, remainder))
     }
 }
@@ -227,7 +227,7 @@ impl std::convert::TryFrom<&[u8]> for MessageFrame {
     type Error = io::Error;
 
     fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
-        let (frame, remainder) = MessageFrame::decode_from_slice(bytes)?;
+        let (frame, remainder) = Self::decode_from_slice(bytes)?;
         if remainder.is_empty() {
             Ok(frame)
         } else {

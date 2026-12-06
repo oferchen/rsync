@@ -37,7 +37,7 @@ proptest! {
         let buffered = detector.buffered_prefix();
         prop_assert_eq!(buffered.len(), detector.buffered_len());
 
-        if let Some(NegotiationPrologue::LegacyAscii) = detector.decision() {
+        if detector.decision() == Some(NegotiationPrologue::LegacyAscii) {
             if let Some(remaining) = detector.legacy_prefix_remaining() {
                 prop_assert!(remaining > 0);
                 prop_assert!(!detector.legacy_prefix_complete());

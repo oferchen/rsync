@@ -377,8 +377,8 @@ mod dest_mode_basis_tests {
     use super::dest_mode_basis;
     use crate::map_file::MapFile;
 
-    fn mode_of(meta: Option<fast_io::EntryMetadata>) -> Option<u32> {
-        meta.map(|m| m.mode() & 0o7777)
+    fn mode_of(meta: fast_io::EntryMetadata) -> u32 {
+        meta.mode() & 0o7777
     }
 
     // WHY: upstream feeds dest_mode() the basis it opened (receiver.c:1158),
@@ -396,7 +396,7 @@ mod dest_mode_basis_tests {
         std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o640)).unwrap();
 
         let map = MapFile::open(&basis).unwrap();
-        assert_eq!(mode_of(dest_mode_basis(Some(&map), &dest)), Some(0o600));
+        assert_eq!(dest_mode_basis(Some(&map), &dest).map(mode_of), Some(0o600));
     }
 
     // WHY: with no basis map upstream's fnamecmp is the destination name, so
@@ -406,10 +406,10 @@ mod dest_mode_basis_tests {
     fn without_a_map_the_destination_is_the_basis() {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("dest");
-        assert_eq!(mode_of(dest_mode_basis(None, &dest)), None);
+        assert_eq!(dest_mode_basis(None, &dest).map(mode_of), None);
         std::fs::write(&dest, b"dest").unwrap();
         std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o640)).unwrap();
-        assert_eq!(mode_of(dest_mode_basis(None, &dest)), Some(0o640));
+        assert_eq!(dest_mode_basis(None, &dest).map(mode_of), Some(0o640));
     }
 
     // WHY: upstream closes a non-regular fd1 before dest_mode()
@@ -422,6 +422,6 @@ mod dest_mode_basis_tests {
         std::fs::write(&pointee, b"pointee").unwrap();
         let dest = dir.path().join("dest");
         std::os::unix::fs::symlink(&pointee, &dest).unwrap();
-        assert_eq!(mode_of(dest_mode_basis(None, &dest)), None);
+        assert_eq!(dest_mode_basis(None, &dest).map(mode_of), None);
     }
 }

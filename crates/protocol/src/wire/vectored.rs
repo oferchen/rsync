@@ -155,7 +155,7 @@ mod tests {
             .map(|i| format!("buffer-{i:03}").into_bytes())
             .collect();
 
-        let buffer_refs: Vec<&[u8]> = data.iter().map(|v| v.as_slice()).collect();
+        let buffer_refs: Vec<&[u8]> = data.iter().map(std::vec::Vec::as_slice).collect();
 
         let written = write_vectored_all(&mut writer, &buffer_refs).expect("large write succeeds");
 
@@ -330,7 +330,7 @@ mod tests {
             .map(|i| format!("{}", i % 10).into_bytes())
             .collect();
 
-        let buffer_refs: Vec<&[u8]> = data.iter().map(|v| v.as_slice()).collect();
+        let buffer_refs: Vec<&[u8]> = data.iter().map(std::vec::Vec::as_slice).collect();
 
         let written =
             write_vectored_all(&mut writer, &buffer_refs).expect("large IOV write succeeds");

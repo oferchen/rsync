@@ -26,7 +26,7 @@ use super::super::file_entry::XMIT_SAME_MODE;
 /// assert_eq!(mode.unwrap(), 0o100644);
 /// ```
 pub fn decode_mode<R: Read>(reader: &mut R, flags: u32, prev_mode: u32) -> io::Result<Option<u32>> {
-    if flags & (XMIT_SAME_MODE as u32) != 0 {
+    if flags & u32::from(XMIT_SAME_MODE) != 0 {
         Ok(Some(prev_mode))
     } else {
         let mode = read_int(reader)? as u32;

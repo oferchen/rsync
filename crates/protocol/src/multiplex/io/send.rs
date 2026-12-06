@@ -159,9 +159,9 @@ fn write_all_vectored_slices<W: Write + ?Sized>(
     while written_total < total_bytes {
         let remaining = total_bytes - written_total;
 
+        // Calculate which slices still need to be written
+        let mut accumulated = 0;
         let written = if use_vectored {
-            // Calculate which slices still need to be written
-            let mut accumulated = 0;
             let mut start_idx = 0;
             let mut offset_in_first = 0;
 
@@ -209,7 +209,6 @@ fn write_all_vectored_slices<W: Write + ?Sized>(
             }
         } else {
             // Fallback to sequential writes
-            let mut accumulated = 0;
             let mut current_idx = 0;
             let mut offset = 0;
 

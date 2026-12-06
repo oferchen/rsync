@@ -793,7 +793,9 @@ fn golden_zstd_continuous_stream_across_files() {
     for i in 0u8..3 {
         let data = [b'A' + i; 32];
         encoder.send_literal(&mut shared_buf, &data).unwrap();
-        encoder.send_block_match(&mut shared_buf, i as u32).unwrap();
+        encoder
+            .send_block_match(&mut shared_buf, u32::from(i))
+            .unwrap();
         encoder.finish(&mut shared_buf).unwrap();
     }
 
@@ -813,7 +815,7 @@ fn golden_zstd_continuous_stream_across_files() {
         }
 
         assert_eq!(literals, expected);
-        assert_eq!(blocks, vec![i as u32]);
+        assert_eq!(blocks, vec![u32::from(i)]);
         decoder.reset();
     }
 }

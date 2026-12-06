@@ -32,13 +32,13 @@ impl RuleType {
     /// `exclude.c:1286-1363` - prefix character to rule type mapping
     pub const fn prefix_char(self) -> char {
         match self {
-            RuleType::Include => '+',
-            RuleType::Exclude => '-',
-            RuleType::Clear => '!',
-            RuleType::Merge => '.',
-            RuleType::DirMerge => ':',
-            RuleType::Protect => 'P',
-            RuleType::Risk => 'R',
+            Self::Include => '+',
+            Self::Exclude => '-',
+            Self::Clear => '!',
+            Self::Merge => '.',
+            Self::DirMerge => ':',
+            Self::Protect => 'P',
+            Self::Risk => 'R',
         }
     }
 
@@ -49,13 +49,13 @@ impl RuleType {
     /// `exclude.c:1286-1363` - prefix character to rule type mapping
     pub const fn from_prefix_char(c: char) -> Option<Self> {
         match c {
-            '+' => Some(RuleType::Include),
-            '-' => Some(RuleType::Exclude),
-            '!' => Some(RuleType::Clear),
-            '.' => Some(RuleType::Merge),
-            ':' => Some(RuleType::DirMerge),
-            'P' => Some(RuleType::Protect),
-            'R' => Some(RuleType::Risk),
+            '+' => Some(Self::Include),
+            '-' => Some(Self::Exclude),
+            '!' => Some(Self::Clear),
+            '.' => Some(Self::Merge),
+            ':' => Some(Self::DirMerge),
+            'P' => Some(Self::Protect),
+            'R' => Some(Self::Risk),
             _ => None,
         }
     }

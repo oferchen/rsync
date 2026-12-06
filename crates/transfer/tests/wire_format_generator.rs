@@ -186,7 +186,7 @@ impl WireFormatGenerator {
 
         // For modern protocol (31+), use varint encoding for flags
         if self.config.protocol.0 >= 31 {
-            self.write_varint(primary_flags as i32)?;
+            self.write_varint(i32::from(primary_flags))?;
         } else {
             self.buffer.write_all(&[primary_flags])?;
         }
@@ -261,9 +261,8 @@ impl WireFormatGenerator {
             if v == 0 {
                 self.buffer.write_all(&[byte])?;
                 break;
-            } else {
-                self.buffer.write_all(&[byte | 0x80])?;
             }
+            self.buffer.write_all(&[byte | 0x80])?;
         }
         Ok(())
     }
@@ -318,7 +317,7 @@ pub fn generate_nested_directories(depth: usize, files_per_dir: usize) -> Vec<u8
         if d > 0 {
             path.push('/');
         }
-        path.push_str(&format!("dir{d}"));
+        let _ = std::fmt::Write::write_fmt(&mut path, format_args!("dir{d}"));
 
         let dir_entry = TestFileEntry::dir(&path);
         writer.write_entry(&dir_entry).expect("write dir");

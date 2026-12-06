@@ -94,7 +94,7 @@ impl NegotiationError {
 
 impl From<NegotiationError> for io::Error {
     fn from(err: NegotiationError) -> Self {
-        io::Error::new(io::ErrorKind::InvalidData, err)
+        Self::new(io::ErrorKind::InvalidData, err)
     }
 }
 

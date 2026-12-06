@@ -604,8 +604,6 @@ mod protocol_30_incremental_recursion {
     /// Protocol 30 VARINT_FLIST_FLAGS enables capability negotiation.
     #[test]
     fn version_30_varint_flist_flags_enables_negotiation() {
-        let _flags = CompatibilityFlags::VARINT_FLIST_FLAGS;
-
         // With VARINT_FLIST_FLAGS, negotiation should occur
         let protocol = ProtocolVersion::V30;
         let client_response = b"\x03md5\x04zlib";
@@ -1046,8 +1044,8 @@ mod protocol_30_wire_format {
             1000000000,
             1700000000, // Recent timestamp
             2000000000, // Future timestamp
-            i32::MAX as i64,
-            i32::MAX as i64 + 1,
+            i64::from(i32::MAX),
+            i64::from(i32::MAX) + 1,
         ];
 
         for &mtime in &test_times {
@@ -1546,8 +1544,7 @@ mod protocol_30_compatibility_flags_comprehensive {
         assert!(all.contains(CompatibilityFlags::VARINT_FLIST_FLAGS));
         assert!(all.contains(CompatibilityFlags::SAFE_FILE_LIST));
 
-        let known: Vec<_> = all.iter_known().collect();
-        assert_eq!(known.len(), 9, "Should have 9 known flags");
+        assert_eq!(all.iter_known().count(), 9, "Should have 9 known flags");
     }
 
     /// Protocol 30 flags bitwise operations.

@@ -196,7 +196,7 @@ fn legacy_full_prefix_match() {
     assert!(!detector.requires_more_data());
     assert_eq!(detector.buffered_len(), LEGACY_DAEMON_PREFIX_LEN);
     assert_eq!(detector.buffered_prefix(), b"@RSYNCD:");
-    assert!(result == NegotiationPrologue::LegacyAscii);
+    assert_eq!(result, NegotiationPrologue::LegacyAscii);
 }
 
 #[test]
@@ -384,7 +384,7 @@ fn observe_empty_after_complete_legacy() {
     detector.observe(b"@RSYNCD:");
 
     let result = detector.observe(&[]);
-    assert!(result == NegotiationPrologue::LegacyAscii);
+    assert_eq!(result, NegotiationPrologue::LegacyAscii);
 }
 
 #[test]

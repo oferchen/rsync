@@ -21,8 +21,8 @@ use super::super::file_entry::{XMIT_HLINK_FIRST, XMIT_HLINKED, XMIT_SAME_DEV_PRE
 ///
 /// `varint(idx)`
 pub fn decode_hardlink_idx<R: Read>(reader: &mut R, flags: u32) -> io::Result<Option<u32>> {
-    if flags & ((XMIT_HLINKED as u32) << 8) != 0 {
-        if flags & ((XMIT_HLINK_FIRST as u32) << 8) != 0 {
+    if flags & (u32::from(XMIT_HLINKED) << 8) != 0 {
+        if flags & (u32::from(XMIT_HLINK_FIRST) << 8) != 0 {
             Ok(None)
         } else {
             // Cast i32 bits to u32 to preserve the full index space;
@@ -58,7 +58,7 @@ pub fn decode_hardlink_dev_ino<R: Read>(
     flags: u32,
     prev_dev: i64,
 ) -> io::Result<(i64, i64)> {
-    let dev = if flags & ((XMIT_SAME_DEV_PRE30 as u32) << 8) != 0 {
+    let dev = if flags & (u32::from(XMIT_SAME_DEV_PRE30) << 8) != 0 {
         prev_dev
     } else {
         // Read dev + 1 and subtract 1 (upstream: flist.c:970-971 sends dev + 1)

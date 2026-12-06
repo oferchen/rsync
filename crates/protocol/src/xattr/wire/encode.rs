@@ -54,7 +54,7 @@ pub fn send_xattr<W: Write>(
     cached_index: Option<u32>,
     checksum_seed: i32,
 ) -> io::Result<()> {
-    let ndx = cached_index.map(|i| i as i32).unwrap_or(-1);
+    let ndx = cached_index.map_or(-1, |i| i as i32);
     write_varint(writer, ndx + 1)?;
 
     if cached_index.is_none() {

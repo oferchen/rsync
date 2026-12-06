@@ -76,7 +76,7 @@ fn decode_owner_id<R: Read>(
     same_flag: u8,
     name_follows_flag: u8,
 ) -> io::Result<Option<(u32, Option<String>)>> {
-    if flags & (same_flag as u32) != 0 {
+    if flags & u32::from(same_flag) != 0 {
         Ok(Some((prev_id, None)))
     } else {
         let id = if protocol_version >= 30 {
@@ -85,7 +85,7 @@ fn decode_owner_id<R: Read>(
             read_int(reader)? as u32
         };
 
-        let name = if protocol_version >= 30 && (flags & ((name_follows_flag as u32) << 8)) != 0 {
+        let name = if protocol_version >= 30 && (flags & (u32::from(name_follows_flag) << 8)) != 0 {
             Some(decode_owner_name(reader)?)
         } else {
             None

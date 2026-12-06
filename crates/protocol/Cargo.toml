@@ -88,3 +88,6 @@ harness = false
 [[bench]]
 name = "flist_rss_regression"
 harness = false
+
+[lints]
+workspace = true

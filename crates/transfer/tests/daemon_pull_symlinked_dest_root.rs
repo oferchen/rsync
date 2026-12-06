@@ -248,7 +248,7 @@ fn assert_pull_follows_symlinked_dest(link_at: LinkAt, dest_suffix: &str) {
     };
 
     let src_url = OsString::from(format!("rsync://127.0.0.1:{port}/pullmod/"));
-    let mut dest_arg = linked_dest.clone().into_os_string();
+    let mut dest_arg = linked_dest.into_os_string();
     dest_arg.push(dest_suffix);
 
     let args: &[&OsStr] = &[

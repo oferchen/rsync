@@ -220,7 +220,7 @@ fn daemon_push_reports_total_transferred_file_size() {
         }
     };
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let dst_url = std::ffi::OsString::from(format!("rsync://127.0.0.1:{port}/pushmod/"));
 
@@ -278,7 +278,7 @@ fn daemon_pull_reports_total_transferred_file_size() {
     };
 
     let src_url = std::ffi::OsString::from(format!("rsync://127.0.0.1:{port}/pullmod/"));
-    let mut dest_arg = dest_dir.clone().into_os_string();
+    let mut dest_arg = dest_dir.into_os_string();
     dest_arg.push("/");
 
     let args: &[&std::ffi::OsStr] = &[

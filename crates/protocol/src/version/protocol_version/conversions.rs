@@ -47,7 +47,7 @@ impl_from_protocol_version_for_unsigned!(u16, u32, u64, u128, usize);
 impl From<ProtocolVersion> for i8 {
     #[inline]
     fn from(version: ProtocolVersion) -> Self {
-        i8::try_from(version.as_u8()).expect("protocol versions fit within i8")
+        Self::try_from(version.as_u8()).expect("protocol versions fit within i8")
     }
 }
 
@@ -91,7 +91,7 @@ impl_from_protocol_version_for_nonzero_unsigned!(
 impl From<ProtocolVersion> for NonZeroI8 {
     #[inline]
     fn from(version: ProtocolVersion) -> Self {
-        NonZeroI8::new(i8::try_from(version.as_u8()).expect("protocol versions fit within i8"))
+        Self::new(i8::try_from(version.as_u8()).expect("protocol versions fit within i8"))
             .expect("protocol versions are always non-zero")
     }
 }
@@ -134,7 +134,7 @@ impl TryFrom<NonZeroU8> for ProtocolVersion {
     type Error = NegotiationError;
 
     fn try_from(value: NonZeroU8) -> Result<Self, Self::Error> {
-        <ProtocolVersion as TryFrom<u8>>::try_from(value.get())
+        <Self as TryFrom<u8>>::try_from(value.get())
     }
 }
 
@@ -188,7 +188,7 @@ impl FromStr for ProtocolVersion {
         }
 
         let byte = value as u8;
-        ProtocolVersion::from_supported(byte).ok_or_else(|| {
+        Self::from_supported(byte).ok_or_else(|| {
             ParseProtocolVersionError::new(ParseProtocolVersionErrorKind::UnsupportedRange(byte))
         })
     }

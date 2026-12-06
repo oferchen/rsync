@@ -1650,8 +1650,11 @@ fn assert_rejects_negative_token(mut decoder: CompressedTokenDecoder) {
     // upstream token.c:528 invalid_compressed_token() exits RERR_PROTOCOL (2),
     // not RERR_STREAMIO(12); the error must carry the ProtocolViolation marker.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::ProtocolViolation,
+            >
+        ),
         "negative token must be tagged RERR_PROTOCOL",
     );
     assert_eq!(err.to_string(), "invalid token number in compressed stream");
@@ -1711,8 +1714,11 @@ fn assert_rejects_zero_run_count(wire: &[u8]) {
     // upstream token.c:551-552 invalid_compressed_token() exits RERR_PROTOCOL (2),
     // not RERR_STREAMIO(12); the error must carry the ProtocolViolation marker.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::ProtocolViolation,
+            >
+        ),
         "zero run count must be tagged RERR_PROTOCOL",
     );
     assert_eq!(err.to_string(), "invalid token number in compressed stream");
@@ -1794,8 +1800,11 @@ fn lz4_decoder_rejects_token_rel_overflow() {
 fn assert_invalid_compressed_token(err: &io::Error) {
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::ProtocolViolation,
+            >
+        ),
         "must be tagged RERR_PROTOCOL, got: {err}",
     );
     assert_eq!(err.to_string(), "invalid token number in compressed stream");

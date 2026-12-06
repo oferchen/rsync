@@ -68,7 +68,6 @@ impl NdxState {
 
         if diff > 0 && diff < 0xFE {
             buf[cnt] = diff as u8;
-            cnt += 1;
         } else if !(0..=0x7FFF).contains(&diff) {
             buf[cnt] = 0xFE;
             cnt += 1;
@@ -79,15 +78,14 @@ impl NdxState {
             buf[cnt] = (ndx_positive >> 8) as u8;
             cnt += 1;
             buf[cnt] = (ndx_positive >> 16) as u8;
-            cnt += 1;
         } else {
             buf[cnt] = 0xFE;
             cnt += 1;
             buf[cnt] = (diff >> 8) as u8;
             cnt += 1;
             buf[cnt] = diff as u8;
-            cnt += 1;
         }
+        cnt += 1;
 
         writer.write_all(&buf[..cnt])
     }
@@ -118,16 +116,16 @@ impl NdxState {
         let num = if b[0] == 0xFE {
             reader.read_exact(&mut b[..1])?;
             if b[0] & 0x80 != 0 {
-                let high = (b[0] & !0x80) as i32;
+                let high = i32::from(b[0] & !0x80);
                 reader.read_exact(&mut b[..3])?;
-                (high << 24) | (b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16)
+                (high << 24) | i32::from(b[0]) | (i32::from(b[1]) << 8) | (i32::from(b[2]) << 16)
             } else {
                 reader.read_exact(&mut b[1..2])?;
-                let diff = ((b[0] as i32) << 8) | (b[1] as i32);
+                let diff = (i32::from(b[0]) << 8) | i32::from(b[1]);
                 prev_val + diff
             }
         } else {
-            let diff = b[0] as i32;
+            let diff = i32::from(b[0]);
             prev_val + diff
         };
 

@@ -640,7 +640,7 @@ fn test_modern_two_byte_max_diff_32767() {
 
     codec.write_ndx(&mut buf, 32767).unwrap();
     assert_eq!(buf[0], 0xFE);
-    assert!(buf[1] & 0x80 == 0);
+    assert_eq!(buf[1] & 0x80, 0);
 }
 
 #[test]
@@ -694,8 +694,8 @@ fn test_ndx_state_default_equals_new() {
     let mut default_buf = Vec::new();
     let mut new_buf = Vec::new();
 
-    let mut d = default_state.clone();
-    let mut n = new_state.clone();
+    let mut d = default_state;
+    let mut n = new_state;
 
     d.write_ndx(&mut default_buf, 0).unwrap();
     n.write_ndx(&mut new_buf, 0).unwrap();

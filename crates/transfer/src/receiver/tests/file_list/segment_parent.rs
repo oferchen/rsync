@@ -162,13 +162,13 @@ fn sub_list_slot_takes_the_post_downgrade_content_flag() {
 /// Names the flat entries of `ctx` in the order the generator walk reaches
 /// them.
 fn walk_order(ctx: &ReceiverContext) -> Vec<String> {
-    let names: Vec<String> = ctx
-        .file_list
-        .iter()
-        .map(|e| e.path().display().to_string())
-        .collect();
-    ctx.in_generator_walk_order(names.into_iter().enumerate())
-        .collect()
+    ctx.in_generator_walk_order(
+        ctx.file_list
+            .iter()
+            .map(|e| e.path().display().to_string())
+            .enumerate(),
+    )
+    .collect()
 }
 
 /// A directory is reached at the head of its own sub-list, not where it sits

@@ -483,7 +483,7 @@ mod tests {
         for name in &names {
             list.push(FileEntry::new_file((*name).into(), 0, 0o644));
         }
-        let collected: Vec<&str> = list.iter().map(|e| e.name()).collect();
+        let collected: Vec<&str> = list.iter().map(FileEntry::name).collect();
         assert_eq!(collected, names);
     }
 
@@ -491,7 +491,7 @@ mod tests {
     fn iter_mut_allows_modification() {
         let mut list = DualFileList::new();
         list.push(FileEntry::new_file("f.txt".into(), 100, 0o644));
-        for entry in list.iter_mut() {
+        for entry in &mut list {
             entry.set_size(200);
         }
         assert_eq!(list[0].size(), 200);
@@ -595,7 +595,7 @@ mod tests {
         let mut bases = vec!["ba", "bb", "bc"];
         let stats = list.dedup_with_parallel(&mut bases, true, true);
         assert_eq!(stats.duplicates_removed, 0);
-        let names: Vec<&str> = list.iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = list.iter().map(FileEntry::name).collect();
         assert_eq!(names, ["a.txt", "b.txt", "c.txt"]);
         assert_eq!(bases, ["ba", "bb", "bc"]);
     }
@@ -612,7 +612,7 @@ mod tests {
         let mut bases = vec!["first", "second", "zbase"];
         let stats = list.dedup_with_parallel(&mut bases, true, false);
         assert_eq!(stats.duplicates_removed, 0);
-        let names: Vec<&str> = list.iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = list.iter().map(FileEntry::name).collect();
         assert_eq!(names, ["dup", "dup", "z"]);
         assert_eq!(bases, ["first", "second", "zbase"]);
     }
@@ -632,7 +632,7 @@ mod tests {
         let mut bases = vec!["first", "second", "zbase"];
         let stats = list.dedup_with_parallel(&mut bases, true, true);
         assert_eq!(stats.duplicates_removed, 0);
-        let names: Vec<&str> = list.iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = list.iter().map(FileEntry::name).collect();
         assert_eq!(names, ["dup", "dup", "z"]);
         // Bases stay aligned 1:1 with the (unremoved) entries.
         assert_eq!(bases, ["first", "second", "zbase"]);
@@ -658,7 +658,7 @@ mod tests {
         list.push(FileEntry::new_file("foo/a".into(), 0, 0o644));
         let mut bases = vec!["b0", "b1", "b2", "b3"];
         list.dedup_with_parallel(&mut bases, true, true);
-        let names: Vec<&str> = list.iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = list.iter().map(FileEntry::name).collect();
         assert_eq!(names, ["foo", "foo", "foo/a"]);
         assert!(
             !list[0].duplicate(),
@@ -740,7 +740,7 @@ mod tests {
         let active: Vec<&str> = receiver_list
             .iter()
             .filter(|e| e.is_active())
-            .map(|e| e.name())
+            .map(FileEntry::name)
             .collect();
         assert_eq!(active, ["a", "dup"]);
     }

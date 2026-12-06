@@ -379,7 +379,7 @@ impl GeneratorContext {
         let inc_recurse = handshake
             .compat_flags
             .is_some_and(|f| f.contains(CompatibilityFlags::INC_RECURSE));
-        let initial_ndx_start = if inc_recurse { 1 } else { 0 };
+        let initial_ndx_start = i32::from(inc_recurse);
 
         // upstream: compat.c:665-667 - legacy (protocol < 30) peers verify the
         // append prefix, so promote plain `--append` to `--append-verify`.
@@ -1464,10 +1464,8 @@ impl GeneratorContext {
     pub(crate) fn missing_args_mode(&self) -> u8 {
         if self.config.file_selection.delete_missing_args {
             2
-        } else if self.config.file_selection.ignore_missing_args {
-            1
         } else {
-            0
+            u8::from(self.config.file_selection.ignore_missing_args)
         }
     }
 
@@ -1636,7 +1634,7 @@ fn get_device_size(file: &mut std::fs::File) -> std::io::Result<u64> {
 }
 
 /// Derives the interned base for a `(full_path, name)` pair such that
-/// [`join_source_path`]`(base, name)` reproduces `full_path`.
+/// <code>[join_source_path](base, name)</code> reproduces `full_path`.
 ///
 /// The base is `full_path` with the `name`'s components stripped from its tail -
 /// the constant source-argument directory shared by every entry of a source.
@@ -1833,8 +1831,11 @@ mod device_guard_tests {
         let err = source_device_guard(&metadata, false)
             .expect_err("a device without --copy-devices must abort");
         assert!(
-            err.get_ref()
-                .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "the device guard must raise a ProtocolViolation (RERR_PROTOCOL), got: {err}"
         );
     }

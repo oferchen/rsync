@@ -18,6 +18,7 @@
 #![cfg(all(unix, feature = "quic"))]
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
@@ -101,8 +102,8 @@ impl LeafSpec {
     fn params(&self) -> CertificateParams {
         let mut params = CertificateParams::default();
         params.distinguished_name = common_name("oc-rsync matrix leaf");
-        params.subject_alt_names = self.sans.clone();
-        params.extended_key_usages = self.ekus.clone();
+        params.subject_alt_names.clone_from(&self.sans);
+        params.extended_key_usages.clone_from(&self.ekus);
         if self.ca {
             params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         }
@@ -111,7 +112,7 @@ impl LeafSpec {
                 .duration_since(UNIX_EPOCH)
                 .expect("clock is after the epoch");
             let now = rcgen::date_time_ymd(1970, 1, 1) + since_epoch;
-            let day = Duration::from_secs(86_400);
+            let day = Duration::from_hours(24);
             (params.not_before, params.not_after) = match window {
                 Window::Expired => (now - 2 * day, now - day),
                 Window::NotYetValid => (now + day, now + 2 * day),
@@ -304,16 +305,16 @@ impl Scratch {
         if let Some(server) = &setup.server {
             if !setup.server_key_only {
                 let cert = self.write("server-chain.pem", &server.chain_pem);
-                globals.push_str(&format!("quic cert file = {}\n", cert.display()));
+                let _ = writeln!(globals, "quic cert file = {}", cert.display());
             }
             if !setup.server_cert_only {
                 let key = self.write("server-key.pem", &server.key_pem);
-                globals.push_str(&format!("quic key file = {}\n", key.display()));
+                let _ = writeln!(globals, "quic key file = {}", key.display());
             }
         }
         if let Some(ca) = &setup.client_ca_for_daemon {
             let path = self.write("client-ca.pem", ca);
-            globals.push_str(&format!("quic client ca file = {}\n", path.display()));
+            let _ = writeln!(globals, "quic client ca file = {}", path.display());
         }
         let body = format!(
             "{globals}\n[m]\npath = {}\nread only = false\n",
@@ -548,7 +549,7 @@ fn server_ip_san_dialled_by_ip_is_accepted() {
         server: Some(leaf),
         ..Setup::default()
     };
-    let ca_pem = ca.cert_pem.clone();
+    let ca_pem = ca.cert_pem;
     both_directions(
         setup,
         move |scratch| ClientArgs {
@@ -567,7 +568,7 @@ fn server_leaf_with_intermediate_chain_is_accepted() {
     let intermediate = intermediate_ca(&root);
     let mut leaf = LeafSpec::server().signed_by(&intermediate);
     leaf.chain_pem.push_str(&intermediate.cert_pem);
-    server_case(leaf, root.cert_pem.clone(), 0, "");
+    server_case(leaf, root.cert_pem, 0, "");
 }
 
 #[test]
@@ -578,7 +579,7 @@ fn server_leaf_marked_ca_is_refused() {
         ..LeafSpec::server()
     }
     .signed_by(&ca);
-    server_case(leaf, ca.cert_pem.clone(), REFUSED, "CaUsedAsEndEntity");
+    server_case(leaf, ca.cert_pem, REFUSED, "CaUsedAsEndEntity");
 }
 
 #[test]
@@ -589,7 +590,7 @@ fn server_san_mismatch_is_refused() {
         ..LeafSpec::server()
     }
     .signed_by(&ca);
-    server_case(leaf, ca.cert_pem.clone(), REFUSED, NAME_MISMATCH);
+    server_case(leaf, ca.cert_pem, REFUSED, NAME_MISMATCH);
 }
 
 #[test]
@@ -600,7 +601,7 @@ fn server_ip_san_dialled_by_name_is_refused() {
         ..LeafSpec::server()
     }
     .signed_by(&ca);
-    server_case(leaf, ca.cert_pem.clone(), REFUSED, NAME_MISMATCH);
+    server_case(leaf, ca.cert_pem, REFUSED, NAME_MISMATCH);
 }
 
 #[test]
@@ -613,7 +614,7 @@ fn server_leaf_without_server_auth_eku_is_refused() {
     .signed_by(&ca);
     server_case(
         leaf,
-        ca.cert_pem.clone(),
+        ca.cert_pem,
         REFUSED,
         "does not allow extended key usage for server authentication",
     );
@@ -627,7 +628,7 @@ fn server_leaf_without_eku_extension() {
         ..LeafSpec::server()
     }
     .signed_by(&ca);
-    server_case(leaf, ca.cert_pem.clone(), 0, "");
+    server_case(leaf, ca.cert_pem, 0, "");
 }
 
 #[test]
@@ -638,7 +639,7 @@ fn server_expired_leaf_is_refused() {
         ..LeafSpec::server()
     }
     .signed_by(&ca);
-    server_case(leaf, ca.cert_pem.clone(), REFUSED, "certificate expired");
+    server_case(leaf, ca.cert_pem, REFUSED, "certificate expired");
 }
 
 #[test]
@@ -649,12 +650,7 @@ fn server_not_yet_valid_leaf_is_refused() {
         ..LeafSpec::server()
     }
     .signed_by(&ca);
-    server_case(
-        leaf,
-        ca.cert_pem.clone(),
-        REFUSED,
-        "certificate not valid yet",
-    );
+    server_case(leaf, ca.cert_pem, REFUSED, "certificate not valid yet");
 }
 
 #[test]
@@ -662,7 +658,7 @@ fn server_self_signed_leaf_with_unrelated_ca_is_refused() {
     let unrelated = root_ca("unrelated ca");
     server_case(
         LeafSpec::server().self_signed(),
-        unrelated.cert_pem.clone(),
+        unrelated.cert_pem,
         REFUSED,
         "UnknownIssuer",
     );
@@ -681,7 +677,7 @@ fn server_leaf_from_a_different_ca_is_refused() {
     let other = root_ca("other ca");
     server_case(
         LeafSpec::server().signed_by(&signer),
-        other.cert_pem.clone(),
+        other.cert_pem,
         REFUSED,
         "UnknownIssuer",
     );
@@ -694,7 +690,7 @@ fn key_type_case(key: KeyPair) {
         ..LeafSpec::server()
     }
     .signed_by(&ca);
-    server_case(leaf, ca.cert_pem.clone(), 0, "");
+    server_case(leaf, ca.cert_pem, 0, "");
 }
 
 #[test]
@@ -720,7 +716,7 @@ fn server_key_rsa2048() {
         eprintln!("skipping: openssl is not installed, so no RSA key can be generated");
         return;
     };
-    server_case(leaf, ca.cert_pem.clone(), 0, "");
+    server_case(leaf, ca.cert_pem, 0, "");
 }
 
 // -- daemon identity rows ---------------------------------------------------
@@ -841,7 +837,7 @@ fn mtls_case(client_ca: &Ca, client: Option<Identity>, code: i32, fragment: &str
         client_ca_for_daemon: Some(client_ca.cert_pem.clone()),
         ..Setup::default()
     };
-    let server_ca_pem = server_ca.cert_pem.clone();
+    let server_ca_pem = server_ca.cert_pem;
     both_directions(
         setup,
         move |scratch| ClientArgs {
@@ -917,7 +913,7 @@ fn client_quic_cert_without_quic_key_is_refused() {
         server: Some(LeafSpec::server().signed_by(&server_ca)),
         ..Setup::default()
     };
-    let server_ca_pem = server_ca.cert_pem.clone();
+    let server_ca_pem = server_ca.cert_pem;
     let client = LeafSpec::client().signed_by(&root_ca("client ca"));
     both_directions(
         setup,
@@ -938,7 +934,7 @@ fn client_certificate_offered_to_a_daemon_without_client_ca() {
         server: Some(LeafSpec::server().signed_by(&server_ca)),
         ..Setup::default()
     };
-    let server_ca_pem = server_ca.cert_pem.clone();
+    let server_ca_pem = server_ca.cert_pem;
     let client = LeafSpec::client().signed_by(&root_ca("client ca"));
     both_directions(
         setup,

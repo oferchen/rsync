@@ -340,7 +340,7 @@ impl ReceiverContext {
             // daemon filter has had its say.
             .filter(|(_, e)| !self.skips_implied_dir(e))
             .map(|(idx, entry)| {
-                let relative_path = entry.path().to_path_buf();
+                let relative_path = entry.path().clone();
                 let dir_path = if relative_path.as_os_str() == "." {
                     dest_dir.to_path_buf()
                 } else {
@@ -909,19 +909,11 @@ impl ReceiverContext {
             // Collect all ancestor directories that need creation.
             // For path "a/b/c/file.txt", we need "a/", "a/b/", "a/b/c/".
             // For directory entry "a/b/c/", we need "a/", "a/b/".
-            let target = if entry.is_dir() {
-                // For directories, create parents (not the dir itself - that's handled
-                // by create_directories / create_directory_incremental).
-                match relative_path.parent() {
-                    Some(p) if !p.as_os_str().is_empty() => p,
-                    _ => continue,
-                }
-            } else {
-                // For files/symlinks/etc., create all parent directories.
-                match relative_path.parent() {
-                    Some(p) if !p.as_os_str().is_empty() => p,
-                    _ => continue,
-                }
+            // Every entry needs only its parents here: a directory itself is
+            // created by create_directories / create_directory_incremental.
+            let target = match relative_path.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p,
+                _ => continue,
             };
 
             // Walk up the path to find the deepest ancestor that needs creation.
@@ -2191,7 +2183,7 @@ mod touch_up_dirs_tests {
         // The genuinely new child subdir (index 1) still reports the creation
         // glyph - the fix must not suppress legitimate directory itemization.
         assert_eq!(
-            rows.get(&1).map(Vec::as_slice).unwrap_or_default(),
+            rows.get(&1).map_or_default(Vec::as_slice),
             ["cd+++++++++ sub/\n"],
             "a newly created child subdir must still itemize as created"
         );

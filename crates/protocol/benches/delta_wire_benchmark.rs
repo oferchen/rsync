@@ -71,7 +71,7 @@ fn bench_int_encoding(c: &mut Criterion) {
             let mut cursor = Cursor::new(&encoded);
             let mut sum = 0i64;
             for _ in 0..10000 {
-                sum += read_int(&mut cursor).unwrap() as i64;
+                sum += i64::from(read_int(&mut cursor).unwrap());
             }
             black_box(sum)
         });
@@ -190,7 +190,7 @@ fn bench_delta_op_codec(c: &mut Criterion) {
 
     // Test individual op encoding
     let literal_data = generate_data(4096);
-    let literal_op = DeltaOp::Literal(literal_data.clone());
+    let literal_op = DeltaOp::Literal(literal_data);
     let copy_op = DeltaOp::Copy {
         block_index: 42,
         length: 8192,

@@ -190,8 +190,11 @@ fn handle_goodbye_proto32_rejects_garbage_in_place_of_ndx_done() {
     // upstream main.c:948 exit_cleanup(RERR_PROTOCOL) (exit 2): the error must
     // carry the ProtocolViolation marker so the mapper yields 2 not streamio(12).
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "goodbye garbage must be tagged RERR_PROTOCOL",
     );
     // upstream main.c:947-949: the bare "Invalid packet at end of run" line.
@@ -223,8 +226,11 @@ fn read_expected_ndx_done_proto29_rejects_garbage() {
     );
     // upstream: RERR_PROTOCOL (exit 2) - the guard must tag the marker.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "read_expected_ndx_done garbage must be tagged RERR_PROTOCOL",
     );
     let msg = err.to_string();

@@ -1698,8 +1698,8 @@ mod tests {
         let final2 = sub.join("f2.txt");
 
         let delayed = vec![
-            staged_update(staged1.clone(), final1.clone()),
-            staged_update(staged2.clone(), final2.clone()),
+            staged_update(staged1, final1.clone()),
+            staged_update(staged2, final2.clone()),
         ];
 
         handle_delayed_updates(&delayed, None, BackupEnv::default(), None);
@@ -2176,7 +2176,7 @@ mod tests {
         };
 
         handle_delayed_updates(
-            &[staged_update(staged.clone(), final_path.clone())],
+            &[staged_update(staged, final_path.clone())],
             Some(backup_config),
             BackupEnv::default(),
             None,
@@ -2218,7 +2218,7 @@ mod tests {
         };
 
         handle_delayed_updates(
-            &[staged_update(staged.clone(), final_path.clone())],
+            &[staged_update(staged, final_path.clone())],
             Some(backup_config),
             BackupEnv::default(),
             None,
@@ -2272,7 +2272,7 @@ mod tests {
         };
 
         handle_delayed_updates(
-            &[staged_update(staged.clone(), final_path.clone())],
+            &[staged_update(staged, final_path.clone())],
             Some(backup_config),
             BackupEnv::default(),
             None,
@@ -2345,7 +2345,7 @@ mod tests {
         let io_error = {
             let _exdev = ForceExdev::new();
             handle_delayed_updates(
-                &[staged_update(staged.clone(), final_path.clone())],
+                &[staged_update(staged, final_path.clone())],
                 Some(backup_config),
                 BackupEnv::default(),
                 None,
@@ -2414,7 +2414,7 @@ mod tests {
         };
 
         let io_error = handle_delayed_updates(
-            &[staged_update(staged.clone(), final_path.clone())],
+            &[staged_update(staged, final_path.clone())],
             Some(backup_config),
             BackupEnv::default(),
             None,
@@ -2471,7 +2471,7 @@ mod tests {
         };
 
         handle_delayed_updates(
-            &[staged_update(staged.clone(), final_path.clone())],
+            &[staged_update(staged, final_path.clone())],
             Some(backup_config),
             BackupEnv::default(),
             None,
@@ -2528,8 +2528,8 @@ mod tests {
 
         handle_delayed_updates(
             &[
-                staged_update(staged_a.clone(), final_a.clone()),
-                staged_update(staged_b.clone(), final_b.clone()),
+                staged_update(staged_a, final_a.clone()),
+                staged_update(staged_b, final_b.clone()),
             ],
             Some(backup_config),
             BackupEnv::default(),
@@ -2588,8 +2588,8 @@ mod tests {
 
         // Now verify that a subsequent resume (calling the sweep) works.
         let delayed = vec![
-            staged_update(staged_a.clone(), final_a.clone()),
-            staged_update(staged_b.clone(), final_b.clone()),
+            staged_update(staged_a, final_a.clone()),
+            staged_update(staged_b, final_b.clone()),
         ];
         handle_delayed_updates(&delayed, None, BackupEnv::default(), None);
 
@@ -2660,7 +2660,7 @@ mod tests {
         };
 
         let io_error = handle_delayed_updates(
-            &[staged_update(staged_path, final_path.clone())],
+            &[staged_update(staged_path, final_path)],
             Some(backup_config),
             env,
             None,

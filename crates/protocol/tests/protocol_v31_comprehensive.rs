@@ -859,10 +859,13 @@ mod consistency {
         let v31 = ProtocolVersion::V31;
 
         // Encoding methods should be mutually exclusive
-        assert!(v31.uses_varint_encoding() != v31.uses_fixed_encoding());
+        assert_ne!(v31.uses_varint_encoding(), v31.uses_fixed_encoding());
 
         // Negotiation methods should be mutually exclusive
-        assert!(v31.uses_binary_negotiation() != v31.uses_legacy_ascii_negotiation());
+        assert_ne!(
+            v31.uses_binary_negotiation(),
+            v31.uses_legacy_ascii_negotiation()
+        );
 
         // Binary negotiation implies varint encoding
         if v31.uses_binary_negotiation() {

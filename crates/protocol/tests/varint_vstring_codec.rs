@@ -14,6 +14,7 @@ use protocol::{
     read_varlong, read_varlong30, write_int, write_longint, write_varint, write_varint30_int,
     write_varlong, write_varlong30,
 };
+use std::fmt::Write as _;
 use std::io::{self, Cursor};
 
 /// Tests varint encoding at the 1-byte boundary (0-127).
@@ -662,7 +663,10 @@ fn varint_known_wire_format() {
     for (value, expected_hex) in known_encodings {
         let mut encoded = Vec::new();
         encode_varint_to_vec(value, &mut encoded);
-        let actual_hex: String = encoded.iter().map(|b| format!("{b:02x}")).collect();
+        let actual_hex = encoded.iter().fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        });
         assert_eq!(
             actual_hex, expected_hex,
             "value {value} should encode as {expected_hex}, got {actual_hex}"

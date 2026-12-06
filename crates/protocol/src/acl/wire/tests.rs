@@ -339,8 +339,11 @@ fn recv_ida_entries_exceeds_max_count_is_protocol_violation() {
             .starts_with("wire value ACL count out of range: ")
     );
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized ACL count must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }

@@ -59,7 +59,7 @@ fn fuzzy_level2_finds_basis_in_reference_directory() {
 
     let ref_dirs = vec![ReferenceDirectory::new(
         ReferenceDirectoryKind::Compare,
-        ref_base.clone(),
+        ref_base,
     )];
 
     let config = BasisFileConfig {
@@ -124,7 +124,7 @@ fn fuzzy_level1_does_not_search_reference_directories() {
 
     let ref_dirs = vec![ReferenceDirectory::new(
         ReferenceDirectoryKind::Compare,
-        ref_base.clone(),
+        ref_base,
     )];
 
     let config = BasisFileConfig {
@@ -185,8 +185,8 @@ fn fuzzy_level2_selects_best_match_across_reference_dirs() {
     let relative_path = Path::new("subdir/report_2024.csv");
 
     let ref_dirs = vec![
-        ReferenceDirectory::new(ReferenceDirectoryKind::Compare, ref1_base.clone()),
-        ReferenceDirectory::new(ReferenceDirectoryKind::Link, ref2_base.clone()),
+        ReferenceDirectory::new(ReferenceDirectoryKind::Compare, ref1_base),
+        ReferenceDirectory::new(ReferenceDirectoryKind::Link, ref2_base),
     ];
 
     let config = BasisFileConfig {
@@ -247,7 +247,7 @@ fn fuzzy_level2_generates_valid_signature_from_basis() {
 
     let ref_dirs = vec![ReferenceDirectory::new(
         ReferenceDirectoryKind::Copy,
-        ref_base.clone(),
+        ref_base,
     )];
 
     let config = BasisFileConfig {
@@ -311,7 +311,7 @@ fn fuzzy_level0_skips_search() {
 
     let ref_dirs = vec![ReferenceDirectory::new(
         ReferenceDirectoryKind::Compare,
-        ref_base.clone(),
+        ref_base,
     )];
 
     let config = BasisFileConfig {
@@ -365,7 +365,7 @@ fn whole_file_bypasses_fuzzy_search() {
 
     let ref_dirs = vec![ReferenceDirectory::new(
         ReferenceDirectoryKind::Compare,
-        ref_base.clone(),
+        ref_base,
     )];
 
     let config = BasisFileConfig {

@@ -69,7 +69,7 @@ struct Case {
 /// Asserts `result` matches `expected` and reports `name` on failure.
 fn assert_outcome<T: std::fmt::Debug>(name: &str, expected: Outcome, result: io::Result<T>) {
     match (expected, &result) {
-        (Outcome::Ok, Ok(_)) | (Outcome::NoPanic, Ok(_)) | (Outcome::NoPanic, Err(_)) => {}
+        (Outcome::Ok | Outcome::NoPanic, Ok(_)) | (Outcome::NoPanic, Err(_)) => {}
         (Outcome::Err(kind), Err(err)) => {
             assert_eq!(
                 err.kind(),
@@ -510,7 +510,7 @@ fn decode_name_long_name_truncated_returns_eof() {
     // Suffix length=5 (single-byte varint), but only 2 bytes follow.
     let payload = [5_u8, b'a', b'b'];
     let mut cursor = Cursor::new(&payload[..]);
-    let err = decode_name(&mut cursor, XMIT_LONG_NAME as u32, b"", 32)
+    let err = decode_name(&mut cursor, u32::from(XMIT_LONG_NAME), b"", 32)
         .expect_err("truncated long name must surface EOF");
     assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
 }

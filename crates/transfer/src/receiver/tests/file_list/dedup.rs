@@ -63,7 +63,7 @@ fn receiver_tombstones_duplicate_file_name() {
         .file_list()
         .iter()
         .filter(|e| e.is_active())
-        .map(|e| e.name())
+        .map(protocol::flist::FileEntry::name)
         .collect();
     assert_eq!(active, vec!["b.txt", "dup.txt"]);
     assert_eq!(
@@ -95,7 +95,11 @@ fn receiver_keeps_distinct_names() {
     let mut cursor = Cursor::new(&data[..]);
     ctx.receive_file_list(&mut cursor).unwrap();
 
-    let names: Vec<_> = ctx.file_list().iter().map(|e| e.name()).collect();
+    let names: Vec<_> = ctx
+        .file_list()
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
     assert_eq!(names, vec!["a.txt", "dx.txt", "d", "d/x.txt"]);
 }
 

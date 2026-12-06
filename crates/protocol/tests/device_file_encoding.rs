@@ -122,7 +122,7 @@ fn wire_level_roundtrip_rdev_protocol_30() {
 fn wire_level_roundtrip_rdev_same_major() {
     let major = 8u32;
     let minor = 16u32;
-    let xflags = (XMIT_SAME_RDEV_MAJOR as u32) << 8;
+    let xflags = u32::from(XMIT_SAME_RDEV_MAJOR) << 8;
 
     let mut buf = Vec::new();
     encode_rdev(&mut buf, major, minor, xflags, 30).unwrap();
@@ -139,7 +139,7 @@ fn wire_level_roundtrip_rdev_same_major() {
 fn wire_level_roundtrip_rdev_protocol_29_minor_8bit() {
     let major = 8u32;
     let minor = 5u32;
-    let xflags = (XMIT_RDEV_MINOR_8_PRE30 as u32) << 8;
+    let xflags = u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8;
 
     let mut buf = Vec::new();
     encode_rdev(&mut buf, major, minor, xflags, 29).unwrap();
@@ -176,7 +176,7 @@ fn wire_level_roundtrip_rdev_all_protocols() {
     for proto in [28u8, 29, 30, 31, 32] {
         // Calculate flags as the implementation would
         let xflags = if (28..30).contains(&proto) && minor <= 0xFF {
-            (XMIT_RDEV_MINOR_8_PRE30 as u32) << 8
+            u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8
         } else {
             0u32
         };
@@ -201,7 +201,7 @@ fn wire_level_roundtrip_rdev_all_protocols() {
 fn wire_level_roundtrip_rdev_zero_zero() {
     for proto in [29u8, 30, 32] {
         let xflags = if (28..30).contains(&proto) {
-            (XMIT_RDEV_MINOR_8_PRE30 as u32) << 8
+            u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8
         } else {
             0u32
         };
@@ -221,7 +221,7 @@ fn wire_level_roundtrip_rdev_zero_zero() {
 fn wire_level_roundtrip_rdev_max_8bit_minor() {
     for proto in [29u8, 30, 32] {
         let xflags = if (28..30).contains(&proto) {
-            (XMIT_RDEV_MINOR_8_PRE30 as u32) << 8
+            u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8
         } else {
             0u32
         };
@@ -792,7 +792,7 @@ fn flist_roundtrip_device_all_protocol_versions() {
 fn wire_format_protocol_30_rdev_more_compact() {
     // Small minor value that fits in 1 byte varint
     let mut buf29 = Vec::new();
-    let xflags29 = (XMIT_RDEV_MINOR_8_PRE30 as u32) << 8;
+    let xflags29 = u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8;
     encode_rdev(&mut buf29, 8, 5, xflags29, 29).unwrap();
 
     let mut buf30 = Vec::new();
@@ -991,7 +991,7 @@ fn flist_roundtrip_device_max_varint_values() {
 /// Tests wire-level encoding of rdev with same major flag and zero minor.
 #[test]
 fn wire_level_same_major_zero_minor() {
-    let xflags = (XMIT_SAME_RDEV_MAJOR as u32) << 8;
+    let xflags = u32::from(XMIT_SAME_RDEV_MAJOR) << 8;
 
     let mut buf = Vec::new();
     encode_rdev(&mut buf, 8, 0, xflags, 30).unwrap();
@@ -1048,7 +1048,7 @@ fn wire_level_encode_decode_consistency() {
     for proto in [28u8, 29, 30, 31, 32] {
         for &(major, minor) in test_cases {
             let xflags = if (28..30).contains(&proto) && minor <= 0xFF {
-                (XMIT_RDEV_MINOR_8_PRE30 as u32) << 8
+                u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8
             } else {
                 0u32
             };

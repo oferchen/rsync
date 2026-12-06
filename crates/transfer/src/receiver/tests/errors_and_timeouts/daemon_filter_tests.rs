@@ -299,8 +299,11 @@ fn assert_options_rejected(err: std::io::Error) {
         "upstream's exact refusal text (clientserver.c:1276)"
     );
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::SyntaxViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::SyntaxViolation,
+            >
+        ),
         "the refusal must carry the RERR_SYNTAX marker, or the exit-code mapper's \
          catch-all reports RERR_FILEIO (11) instead of upstream's 1"
     );
@@ -437,8 +440,11 @@ fn daemon_excluded_basis_dir_is_refused_by_requested_name() {
     // marker that selects it - without the tag the refusal would fall through
     // the mapper's catch-all to RERR_FILEIO (11) instead of upstream's 1.
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::SyntaxViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::SyntaxViolation,
+            >
+        ),
         "the refusal must carry the RERR_SYNTAX marker"
     );
 }

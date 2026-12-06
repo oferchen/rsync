@@ -102,7 +102,7 @@ pub async fn read_longint_async<R: AsyncRead + Unpin + ?Sized>(reader: &mut R) -
         reader.read_exact(&mut buf64).await?;
         Ok(i64::from_le_bytes(buf64))
     } else {
-        Ok(first as i64)
+        Ok(i64::from(first))
     }
 }
 

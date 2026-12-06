@@ -105,9 +105,11 @@ const fn sent_bytes(counted: u64, diverted: bool) -> u64 {
 /// [`GeneratorContext::open_source_unbuffered`] to a fatal return instead of
 /// [`GeneratorContext::record_open_failure`].
 fn is_protocol_violation(error: &io::Error) -> bool {
-    error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>())
+    error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::ProtocolViolation,
+        >,
+    )
 }
 
 /// Whether `error` is a tagged [`SenderFstatError`] - a failed `fstat(2)` on the
@@ -122,9 +124,11 @@ fn is_protocol_violation(error: &io::Error) -> bool {
 /// upstream: `sender.c` `do_fstat` - `if (do_fstat(fd, &st) != 0) { ...
 /// exit_cleanup(RERR_FILEIO); }`.
 fn is_sender_fstat_error(error: &io::Error) -> bool {
-    error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<SenderFstatError>())
+    error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            SenderFstatError,
+        >,
+    )
 }
 
 /// Minimum source size before the opt-in parallel delta scan is considered.
@@ -483,7 +487,7 @@ impl GeneratorContext {
             1
         };
 
-        let deadline = TransferDeadline::from_system_time(self.config.stop_at);
+        let deadline = self.config.stop_at.map(TransferDeadline::from_system_time);
 
         let mut files_transferred = 0;
         // upstream: sender.c:644 - stats.total_transferred_size += F_LENGTH(file),
@@ -1036,8 +1040,8 @@ impl GeneratorContext {
                 delta_ctx.receive_sums(input, &sum_head, lull_mod, || {
                     output.maybe_send_keepalive().map(|_| ())
                 })?;
-                let bytes_per_block = 4 + sum_head.s2length as u64;
-                self.timing.total_bytes_read += sum_head.count as u64 * bytes_per_block;
+                let bytes_per_block = 4 + u64::from(sum_head.s2length);
+                self.timing.total_bytes_read += u64::from(sum_head.count) * bytes_per_block;
             }
 
             let block_length = sum_head.blength;
@@ -1735,7 +1739,7 @@ impl GeneratorContext {
         let flat_ndx = self.successful_send_ndx(wire_ndx)?;
         let source_path = self.reconstruct_source_path(flat_ndx);
         let entry = &self.file_list[flat_ndx];
-        let display_name = entry.path().to_path_buf();
+        let display_name = entry.path().clone();
         let recorded = RecordedSourceIdentity {
             size: entry.size(),
             mtime: entry.mtime(),
@@ -2709,8 +2713,11 @@ mod phase2_guard_tests {
             "{text}"
         );
         assert!(
-            err.get_ref()
-                .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "must map to RERR_PROTOCOL (2), not a stream error"
         );
     }
@@ -2830,8 +2837,11 @@ mod phase2_guard_tests {
         // stay identical to the receiver's goodbye NDX_DONE guard.
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "phase-2 abort must be tagged RERR_PROTOCOL"
         );
         assert!(
@@ -2982,8 +2992,11 @@ mod non_regular_request_guard_tests {
             "{case}: upstream's rejection line with who_am_i() naming the sender"
         );
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "{case}: the abort must map to RERR_PROTOCOL"
         );
     }
@@ -4172,8 +4185,11 @@ mod sum_head_block_length_tests {
             "upstream's rejection line with who_am_i() naming the sender"
         );
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "the abort must map to RERR_PROTOCOL"
         );
     }

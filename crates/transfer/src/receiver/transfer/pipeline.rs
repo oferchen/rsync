@@ -350,7 +350,7 @@ impl ReceiverContext {
                 }
                 PeerEvent::Success(flat_idx) => {
                     self.note_hardlink_verified(flat_idx);
-                    self.send_source_removals(writer, vec![flat_idx])?
+                    self.send_source_removals(writer, vec![flat_idx])?;
                 }
             }
         }
@@ -469,7 +469,7 @@ impl ReceiverContext {
             return Ok((0, 0, 0, 0, 0, Vec::new(), Vec::new()));
         }
 
-        let deadline = TransferDeadline::from_system_time(self.config.stop_at);
+        let deadline = self.config.stop_at.map(TransferDeadline::from_system_time);
 
         // upstream: receiver.c:recv_files - on entering the redo pass after an
         // append transfer, `if (append_mode) sparse_files = -sparse_files;`
@@ -1129,8 +1129,11 @@ impl ReceiverContext {
             }
 
             // Drain all remaining disk results
-            let (_disk_bytes, disk_meta_errors) =
-                self.drain_or_report(writer, &mut pipelined_receiver, |pr| pr.drain_all_results())?;
+            let (_disk_bytes, disk_meta_errors) = self.drain_or_report(
+                writer,
+                &mut pipelined_receiver,
+                crate::pipeline::receiver::PipelinedReceiver::drain_all_results,
+            )?;
             metadata_errors.extend(disk_meta_errors);
 
             // upstream: receiver.c:1079-1085 - flush MSG_SUCCESS for the final
@@ -1452,7 +1455,7 @@ impl ReceiverContext {
             return;
         }
         let name = match self.wire_to_flat_ndx(wire_ndx) {
-            Some(flat_idx) => self.file_list[flat_idx].path().to_path_buf(),
+            Some(flat_idx) => self.file_list[flat_idx].path().clone(),
             None => match self.gap_ndx_dir_name(wire_ndx) {
                 Some(name) => name,
                 None => return,

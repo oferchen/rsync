@@ -64,8 +64,11 @@ fn serialize_rule_errors_with_too_modern_for_dir_merge_at_protocol_28() {
 
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "too-modern filter must be tagged RERR_PROTOCOL (exclude.c:1627, exit 2)",
     );
     assert!(

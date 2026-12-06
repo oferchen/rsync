@@ -108,8 +108,8 @@ mod file_size_representation {
         let sizes_above_i32_max = [
             I32_MAX + 1,
             I32_MAX + 1000,
-            u32::MAX as u64,
-            u32::MAX as u64 + 1,
+            u64::from(u32::MAX),
+            u64::from(u32::MAX) + 1,
             FOUR_GB,
         ];
 
@@ -280,7 +280,7 @@ mod delta_wire_format_large_files {
                 assert_eq!(*block_index, large_block_index);
                 assert_eq!(*length, 65536);
             }
-            _ => panic!("Expected Copy operation"),
+            DeltaOp::Literal(_) => panic!("Expected Copy operation"),
         }
     }
 

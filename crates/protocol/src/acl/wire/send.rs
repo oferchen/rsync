@@ -106,7 +106,7 @@ pub fn send_rsync_acl<W: Write>(
     };
 
     // upstream: acls.c:843 writes ndx + 1 (0 means literal data follows).
-    let ndx = cached_index.map(|i| i as i32).unwrap_or(-1);
+    let ndx = cached_index.map_or(-1, |i| i as i32);
     write_varint(writer, ndx + 1)?;
 
     if cached_index.is_some() {

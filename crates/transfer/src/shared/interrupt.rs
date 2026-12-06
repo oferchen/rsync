@@ -41,9 +41,11 @@ pub fn check_shutdown() -> io::Result<()> {
 /// Whether `error` is the one [`check_shutdown`] returned.
 #[must_use]
 pub fn is_signal_shutdown(error: &io::Error) -> bool {
-    error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<SignalShutdown>())
+    error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            SignalShutdown,
+        >,
+    )
 }
 
 #[cfg(test)]
@@ -55,14 +57,18 @@ mod tests {
 
     #[test]
     fn check_is_ok_while_no_signal_pending() {
-        let _serial = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         fast_io::signal::reset_shutdown_for_testing();
         assert!(check_shutdown().is_ok());
     }
 
     #[test]
     fn check_reports_interrupted_once_a_signal_is_pending() {
-        let _serial = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         fast_io::signal::reset_shutdown_for_testing();
         fast_io::signal::mark_shutdown();
         let err = check_shutdown().expect_err("a pending shutdown must stop the loop");

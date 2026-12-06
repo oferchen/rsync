@@ -966,7 +966,7 @@ fn chunk_boundary_stress_test_many_operations() {
         (CHUNK_SIZE + 100, 0x05u8),
     ];
 
-    for (size, expected_byte) in sizes.iter() {
+    for (size, expected_byte) in &sizes {
         assert!(
             reconstructed_literals[offset..offset + size]
                 .iter()

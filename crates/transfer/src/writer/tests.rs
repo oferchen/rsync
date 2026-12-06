@@ -155,7 +155,7 @@ fn taken_state_activate_multiplex_in_place_returns_error() {
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             assert!(err.to_string().contains("Taken"));
         }
-        Ok(_) => panic!("expected error"),
+        Ok(()) => panic!("expected error"),
     }
 }
 
@@ -168,7 +168,7 @@ fn taken_state_send_message_returns_error() {
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             assert!(err.to_string().contains("Taken"));
         }
-        Ok(_) => panic!("expected error"),
+        Ok(()) => panic!("expected error"),
     }
 }
 
@@ -181,7 +181,7 @@ fn taken_state_write_raw_returns_error() {
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             assert!(err.to_string().contains("Taken"));
         }
-        Ok(_) => panic!("expected error"),
+        Ok(()) => panic!("expected error"),
     }
 }
 
@@ -207,7 +207,7 @@ fn taken_state_flush_returns_error() {
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             assert!(err.to_string().contains("Taken"));
         }
-        Ok(_) => panic!("expected error"),
+        Ok(()) => panic!("expected error"),
     }
 }
 

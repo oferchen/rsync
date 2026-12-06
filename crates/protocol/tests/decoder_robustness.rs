@@ -250,7 +250,7 @@ mod compressed_token_decode {
         for _ in 0..CALL_LIMIT {
             match decoder.recv_token(&mut cursor) {
                 Ok(CompressedToken::End) | Err(_) => return,
-                Ok(CompressedToken::Literal(_)) | Ok(CompressedToken::BlockMatch(_)) => {
+                Ok(CompressedToken::Literal(_) | CompressedToken::BlockMatch(_)) => {
                     let pos = cursor.position();
                     if pos == last_pos {
                         stall += 1;

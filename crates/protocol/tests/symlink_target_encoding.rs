@@ -660,7 +660,7 @@ fn flist_rejects_65535_byte_target() {
     let mut cursor = Cursor::new(&buf);
     let mut reader = FileListReader::new(ProtocolVersion::NEWEST).with_preserve_links(true);
     let result = reader.read_entry(&mut cursor);
-    assert!(result.is_err(), "should reject 65535-byte symlink target",);
+    assert!(result.is_err(), "should reject 65535-byte symlink target");
 }
 
 /// Tests multiple symlinks with different target types in the same file list.

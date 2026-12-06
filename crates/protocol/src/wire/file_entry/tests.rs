@@ -4,14 +4,14 @@ use std::io::{Cursor, Read};
 #[test]
 fn encode_flags_single_byte() {
     let mut buf = Vec::new();
-    encode_flags(&mut buf, XMIT_SAME_MODE as u32, 32, false, false).unwrap();
+    encode_flags(&mut buf, u32::from(XMIT_SAME_MODE), 32, false, false).unwrap();
     assert_eq!(buf, vec![XMIT_SAME_MODE]);
 }
 
 #[test]
 fn encode_flags_two_bytes_protocol_28() {
     let mut buf = Vec::new();
-    let xflags = (XMIT_HLINKED as u32) << 8; // Extended flags set
+    let xflags = u32::from(XMIT_HLINKED) << 8; // Extended flags set
     encode_flags(&mut buf, xflags, 28, false, false).unwrap();
     // Should write XMIT_EXTENDED_FLAGS in low byte
     assert_eq!(buf.len(), 2);
@@ -34,7 +34,7 @@ fn encode_flags_zero_becomes_extended_in_varint_mode() {
     encode_flags(&mut buf, 0, 32, true, false).unwrap();
     let mut cursor = Cursor::new(&buf);
     let decoded = crate::varint::read_varint(&mut cursor).unwrap();
-    assert_eq!(decoded, XMIT_EXTENDED_FLAGS as i32);
+    assert_eq!(decoded, i32::from(XMIT_EXTENDED_FLAGS));
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn encode_name_no_compression() {
 #[test]
 fn encode_name_with_compression() {
     let mut buf = Vec::new();
-    encode_name(&mut buf, b"dir/file2.txt", 8, XMIT_SAME_NAME as u32, 32).unwrap();
+    encode_name(&mut buf, b"dir/file2.txt", 8, u32::from(XMIT_SAME_NAME), 32).unwrap();
     // same_len byte + suffix_len byte + "2.txt"
     assert_eq!(buf.len(), 1 + 1 + 5);
     assert_eq!(buf[0], 8); // same_len
@@ -115,7 +115,7 @@ fn encode_name_with_compression() {
 fn encode_name_long_name_modern() {
     let mut buf = Vec::new();
     let long_name = vec![b'a'; 300];
-    encode_name(&mut buf, &long_name, 0, XMIT_LONG_NAME as u32, 32).unwrap();
+    encode_name(&mut buf, &long_name, 0, u32::from(XMIT_LONG_NAME), 32).unwrap();
     // varint(300) + 300 bytes
     let mut cursor = Cursor::new(&buf);
     let len = crate::varint::read_varint(&mut cursor).unwrap();
@@ -126,7 +126,7 @@ fn encode_name_long_name_modern() {
 fn encode_name_long_name_legacy() {
     let mut buf = Vec::new();
     let long_name = vec![b'a'; 300];
-    encode_name(&mut buf, &long_name, 0, XMIT_LONG_NAME as u32, 29).unwrap();
+    encode_name(&mut buf, &long_name, 0, u32::from(XMIT_LONG_NAME), 29).unwrap();
     // 4-byte length + 300 bytes
     assert_eq!(buf.len(), 4 + 300);
     let len = i32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
@@ -238,7 +238,7 @@ fn encode_rdev_protocol_30() {
 #[test]
 fn encode_rdev_same_major() {
     let mut buf = Vec::new();
-    let xflags = (XMIT_SAME_RDEV_MAJOR as u32) << 8;
+    let xflags = u32::from(XMIT_SAME_RDEV_MAJOR) << 8;
     encode_rdev(&mut buf, 8, 1, xflags, 30).unwrap();
     // Only minor written
     let mut cursor = Cursor::new(&buf);
@@ -249,7 +249,7 @@ fn encode_rdev_same_major() {
 #[test]
 fn encode_rdev_protocol_29_minor_8bit() {
     let mut buf = Vec::new();
-    let xflags = (XMIT_RDEV_MINOR_8_PRE30 as u32) << 8;
+    let xflags = u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8;
     encode_rdev(&mut buf, 8, 5, xflags, 29).unwrap();
     // varint30(major) + u8(minor)
     // Find where minor is (after major)
@@ -451,11 +451,11 @@ fn calculate_basic_flags_all_different() {
         0, 8, // no prefix compression
         true, true, false,
     );
-    assert!(flags & XMIT_SAME_MODE == 0);
-    assert!(flags & XMIT_SAME_TIME == 0);
-    assert!(flags & XMIT_SAME_UID == 0);
-    assert!(flags & XMIT_SAME_GID == 0);
-    assert!(flags & XMIT_SAME_NAME == 0);
+    assert_eq!(flags & XMIT_SAME_MODE, 0);
+    assert_eq!(flags & XMIT_SAME_TIME, 0);
+    assert_eq!(flags & XMIT_SAME_UID, 0);
+    assert_eq!(flags & XMIT_SAME_GID, 0);
+    assert_eq!(flags & XMIT_SAME_NAME, 0);
 }
 
 #[test]
@@ -488,7 +488,7 @@ fn calculate_device_flags_minor_8bit_proto29() {
 #[test]
 fn calculate_device_flags_minor_large_proto29() {
     let flags = calculate_device_flags(8, 0, 300, 29);
-    assert!(flags & XMIT_RDEV_MINOR_8_PRE30 == 0);
+    assert_eq!(flags & XMIT_RDEV_MINOR_8_PRE30, 0);
 }
 
 #[test]
@@ -502,7 +502,7 @@ fn calculate_hardlink_flags_proto30_first() {
 fn calculate_hardlink_flags_proto30_follower() {
     let flags = calculate_hardlink_flags(Some(5), None, 0, 30, false);
     assert!(flags & XMIT_HLINKED != 0);
-    assert!(flags & XMIT_HLINK_FIRST == 0);
+    assert_eq!(flags & XMIT_HLINK_FIRST, 0);
 }
 
 #[test]
@@ -514,31 +514,31 @@ fn calculate_hardlink_flags_proto29_same_dev() {
 #[test]
 fn calculate_hardlink_flags_directory_ignored() {
     let flags = calculate_hardlink_flags(Some(5), None, 0, 30, true);
-    assert!(flags == 0);
+    assert_eq!(flags, 0);
 }
 
 #[test]
 fn calculate_time_flags_same_atime() {
     let flags = calculate_time_flags(1000, 1000, 0, 0, 0, 31, true, false, false);
-    assert!(flags & (XMIT_SAME_ATIME as u16) != 0);
+    assert!(flags & u16::from(XMIT_SAME_ATIME) != 0);
 }
 
 #[test]
 fn calculate_time_flags_crtime_eq_mtime() {
     let flags = calculate_time_flags(0, 0, 5000, 5000, 0, 31, false, true, false);
-    assert!(flags & ((XMIT_CRTIME_EQ_MTIME as u16) << 8) != 0);
+    assert!(flags & (u16::from(XMIT_CRTIME_EQ_MTIME) << 8) != 0);
 }
 
 #[test]
 fn calculate_time_flags_mtime_nsec() {
     let flags = calculate_time_flags(0, 0, 0, 1000, 123456, 31, false, false, false);
-    assert!(flags & (XMIT_MOD_NSEC as u16) != 0);
+    assert!(flags & u16::from(XMIT_MOD_NSEC) != 0);
 }
 
 #[test]
 fn calculate_time_flags_no_nsec_proto30() {
     let flags = calculate_time_flags(0, 0, 0, 1000, 123456, 30, false, false, false);
-    assert!(flags & (XMIT_MOD_NSEC as u16) == 0);
+    assert_eq!(flags & u16::from(XMIT_MOD_NSEC), 0);
 }
 
 #[test]
@@ -591,7 +591,7 @@ fn roundtrip_flags_and_name() {
     let mut buf = Vec::new();
 
     // Write flags + name for "dir/file2.txt" with prefix compression
-    let xflags = XMIT_SAME_NAME as u32 | XMIT_SAME_MODE as u32;
+    let xflags = u32::from(XMIT_SAME_NAME) | u32::from(XMIT_SAME_MODE);
     encode_flags(&mut buf, xflags, 32, false, false).unwrap();
     encode_name(&mut buf, b"dir/file2.txt", 8, xflags, 32).unwrap();
 

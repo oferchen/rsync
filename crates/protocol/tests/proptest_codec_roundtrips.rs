@@ -464,7 +464,7 @@ proptest! {
     #[test]
     fn protocol_codec_mtime_roundtrips(
         // Legacy protocol truncates to 32-bit, so limit the range
-        mtime in 0i64..=i32::MAX as i64,
+        mtime in 0i64..=i64::from(i32::MAX),
         protocol_version in prop::sample::select(vec![28u8, 29, 30, 31, 32])
     ) {
         let codec = create_protocol_codec(protocol_version);
@@ -750,7 +750,7 @@ proptest! {
     #[test]
     fn mixed_protocol_codec_operations_roundtrip(
         file_size in 0i64..=0xFFFF_FFFFi64,
-        mtime in 0i64..=i32::MAX as i64,
+        mtime in 0i64..=i64::from(i32::MAX),
         name_len in 0usize..=0xFFFFusize,
         protocol_version in prop::sample::select(vec![28u8, 29, 30, 31, 32])
     ) {

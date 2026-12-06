@@ -278,8 +278,7 @@ fn push_over_destination(plant: Plant, extra: &[&str], sandbox: Sandbox) -> Opti
         backup: fs::read_to_string(backup_dir.join("payload")),
         destination: fs::read_to_string(&destination),
         backup_dir_is_symlink: fs::symlink_metadata(&backup_dir)
-            .map(|meta| meta.file_type().is_symlink())
-            .unwrap_or(false),
+            .is_ok_and(|meta| meta.file_type().is_symlink()),
         client_exit: output.status.code(),
         client_stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         daemon_log: fs::read_to_string(root.join("rsyncd.log")).unwrap_or_default(),

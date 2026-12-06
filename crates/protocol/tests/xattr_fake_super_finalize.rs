@@ -90,7 +90,7 @@ fn sender_round_trips_request_into_response() {
     e1.set_num(1);
     sender_list.push(e1);
 
-    let mut e2 = XattrEntry::new(b"user.b".to_vec(), middle.clone());
+    let mut e2 = XattrEntry::new(b"user.b".to_vec(), middle);
     e2.set_num(2);
     sender_list.push(e2);
 

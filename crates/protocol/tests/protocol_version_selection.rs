@@ -846,8 +846,8 @@ fn version_equality() {
     assert_eq!(ProtocolVersion::V28, ProtocolVersion::OLDEST);
 
     // Partial equality with u8
-    assert!(ProtocolVersion::V30 == 30_u8);
-    assert!(30_u8 == ProtocolVersion::V30);
+    assert_eq!(ProtocolVersion::V30, 30_u8);
+    assert_eq!(30_u8, ProtocolVersion::V30);
 }
 
 /// Test all pairwise combinations of supported versions.

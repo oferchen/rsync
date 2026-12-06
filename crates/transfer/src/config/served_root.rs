@@ -92,8 +92,8 @@ impl PartialEq for ServedRoot {
     fn eq(&self, other: &Self) -> bool {
         #[cfg(unix)]
         let same_fd = {
-            use std::os::fd::AsRawFd;
-            self.fd.as_ref().map(|fd| fd.as_raw_fd()) == other.fd.as_ref().map(|fd| fd.as_raw_fd())
+            self.fd.as_ref().map(std::os::fd::AsRawFd::as_raw_fd)
+                == other.fd.as_ref().map(std::os::fd::AsRawFd::as_raw_fd)
         };
         #[cfg(not(unix))]
         let same_fd = true;

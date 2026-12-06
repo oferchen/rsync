@@ -218,7 +218,7 @@ impl DaemonLogRow {
         checksum: String,
     ) -> Self {
         Self {
-            name: entry.path().to_path_buf(),
+            name: entry.path().clone(),
             dir: std::path::PathBuf::new(),
             size: entry.size(),
             itemize,

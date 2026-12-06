@@ -10,7 +10,7 @@
 //! - `flist.c:send_file_entry()` - protocol 30+ sends the follower's leader as a
 //!   file-list index (`first_hlink_ndx`)
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::trace::trace_hashtable_for_dev;
 use super::types::{DevIno, HardlinkEntry, HardlinkLookup};
@@ -44,7 +44,7 @@ pub struct HardlinkTable {
     /// `--debug=HLINK` level 3.
     ///
     /// upstream: hlink.c:74-81 - one HLINK,3 emission per new device.
-    announced_devices: FxHashMap<u64, ()>,
+    announced_devices: FxHashSet<u64>,
 }
 
 impl HardlinkTable {
@@ -59,7 +59,7 @@ impl HardlinkTable {
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             entries: FxHashMap::with_capacity_and_hasher(capacity, Default::default()),
-            announced_devices: FxHashMap::default(),
+            announced_devices: FxHashSet::default(),
         }
     }
 
@@ -68,7 +68,7 @@ impl HardlinkTable {
     ///
     /// upstream: hlink.c:74-81 - one HLINK,3 emission per new device.
     pub fn announce_device(&mut self, role: ProcessRole, dev: u64) {
-        if self.announced_devices.insert(dev, ()).is_none() {
+        if self.announced_devices.insert(dev) {
             trace_hashtable_for_dev(role, dev);
         }
     }

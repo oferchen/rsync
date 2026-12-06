@@ -430,8 +430,8 @@ pub(super) fn stream_whole_file_transfer<R: Read, W: Write>(
     // checksum plus `read errors mapping` (sender.c:791-798).
     let mut read_error: Option<io::Error> = None;
 
+    buf.resize(read_size, 0);
     if let Some(encoder) = encoder {
-        buf.resize(read_size, 0);
         while remaining > 0 {
             let to_read = buf.len().min(remaining as usize);
             if let Some(e) = read_window(&mut source, &mut buf[..to_read]) {
@@ -447,7 +447,6 @@ pub(super) fn stream_whole_file_transfer<R: Read, W: Write>(
         // and its bytes are two separate writes, so a length that fits the
         // output buffer stays in the current frame even when the bytes start
         // the next one.
-        buf.resize(read_size, 0);
         while remaining > 0 {
             let to_read = buf.len().min(remaining as usize);
             if let Some(e) = read_window(&mut source, &mut buf[..to_read]) {
@@ -527,8 +526,8 @@ pub(super) fn stream_append_transfer<R: Read, W: Write>(
     let mut remaining = file_size.saturating_sub(flength);
     let read_size = (remaining as usize).clamp(1, MAX_READ_SIZE);
 
+    buf.resize(read_size, 0);
     if let Some(encoder) = encoder {
-        buf.resize(read_size, 0);
         while remaining > 0 {
             let to_read = buf.len().min(remaining as usize);
             if let Some(e) = read_window(&mut source, &mut buf[..to_read]) {
@@ -544,7 +543,6 @@ pub(super) fn stream_append_transfer<R: Read, W: Write>(
         // and its bytes are two separate writes, so a length that fits the
         // output buffer stays in the current frame even when the bytes start
         // the next one.
-        buf.resize(read_size, 0);
         while remaining > 0 {
             let to_read = buf.len().min(remaining as usize);
             if let Some(e) = read_window(&mut source, &mut buf[..to_read]) {

@@ -20,6 +20,7 @@
 //!   from `do_cmd()` once the final remote argv has been assembled.
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 
 use logging::debug_log;
 
@@ -64,7 +65,7 @@ pub fn print_child_argv<S: AsRef<OsStr>>(prefix: &str, argv: &[S]) -> String {
         out.push(' ');
     }
     out.push(' ');
-    out.push_str(&format!("({} args)", argv.len()));
+    let _ = write!(out, "({} args)", argv.len());
     out
 }
 
@@ -131,7 +132,7 @@ pub fn trace_cmd_argv<S: AsRef<OsStr>>(argv: &[S]) {
         let mut line = String::new();
         for (i, arg) in argv.iter().enumerate() {
             let rendered = arg.as_ref().to_string_lossy();
-            line.push_str(&format!("cmd[{i}]={rendered} "));
+            let _ = write!(line, "cmd[{i}]={rendered} ");
         }
         debug_log!(Cmd, 2, "{line}");
     }

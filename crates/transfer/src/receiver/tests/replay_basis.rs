@@ -111,8 +111,11 @@ fn basis_dir_row_past_the_reference_list_is_a_protocol_violation() {
     config.reference_directories = vec![reference("ref0")];
     let err = resolve(config, &row(Some(FnameCmpType::BasisDir(1)), None)).unwrap_err();
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "{err}"
     );
     assert_eq!(err.to_string(), "invalid basis_dir index: 1.");

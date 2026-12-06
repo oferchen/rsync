@@ -203,10 +203,8 @@ impl BufferedMap {
             // returns false - falling through to the buffered seek+read - when
             // the feature is off, the kernel is too old, or the filesystem
             // rejects the flag.
-            let mut filled = false;
-            if fast_io::dontcache_supported() {
-                filled = fast_io::dontcache_read_exact(&self.file, read_start, dst)?;
-            }
+            let filled = fast_io::dontcache_supported()
+                && fast_io::dontcache_read_exact(&self.file, read_start, dst)?;
             if !filled {
                 self.file.seek(SeekFrom::Start(read_start))?;
                 self.file.read_exact(dst)?;

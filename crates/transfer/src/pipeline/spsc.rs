@@ -426,9 +426,9 @@ mod tests {
 
     #[test]
     fn receiver_drop_disconnects() {
-        let (tx, _rx) = channel::<i32>(4);
+        let (tx, rx) = channel::<i32>(4);
         tx.send(1).unwrap();
-        drop(_rx);
+        drop(rx);
         assert!(tx.send(2).is_err());
     }
 
@@ -671,7 +671,7 @@ mod tests {
     /// so every pipeline must finish and reconstruct its stream in order.
     #[test]
     fn oversubscription_no_livelock() {
-        let pipelines = 4 * std::thread::available_parallelism().map_or(4, |n| n.get());
+        let pipelines = 4 * std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
         let n: usize = 2_000;
 
         let mut handles = Vec::with_capacity(pipelines);

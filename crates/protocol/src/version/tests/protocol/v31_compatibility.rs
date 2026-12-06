@@ -596,7 +596,6 @@ fn v31_typical_client_server_both_v31() {
 fn v31_client_to_v32_server() {
     // Client supports up to v31, server supports up to v32
     let client_versions = [28, 29, 30, 31];
-    let _server_supports_v32 = [28, 29, 30, 31, 32];
 
     // Negotiation should settle on v31 (highest mutual)
     let negotiated = select_highest_mutual(client_versions).unwrap();

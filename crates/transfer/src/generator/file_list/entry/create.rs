@@ -618,7 +618,7 @@ mod fake_super_round_trip_tests {
             .create_entry(
                 &path,
                 PathBuf::from("placeholder"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .unwrap();
@@ -644,7 +644,7 @@ mod fake_super_round_trip_tests {
             .create_entry(
                 &path,
                 PathBuf::from("sda"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .unwrap();
@@ -705,7 +705,7 @@ mod fake_super_round_trip_tests {
             .create_entry(
                 dev,
                 PathBuf::from("zero"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .unwrap();
@@ -748,7 +748,7 @@ mod fake_super_round_trip_tests {
             .create_entry(
                 dev,
                 PathBuf::from("zero"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .unwrap();
@@ -854,7 +854,7 @@ mod daemon_outgoing_chmod_tests {
             .create_entry(
                 &path,
                 PathBuf::from("source.txt"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .expect("create_entry");
@@ -881,7 +881,7 @@ mod daemon_outgoing_chmod_tests {
             .create_entry(
                 &path,
                 PathBuf::from("source.txt"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .expect("create_entry");
@@ -959,7 +959,7 @@ mod client_chmod_tests {
             .create_entry(
                 &file,
                 PathBuf::from("f644"),
-                &fast_io::EntryMetadata::from(fmeta.clone()),
+                &fast_io::EntryMetadata::from(fmeta),
                 2,
             )
             .expect("create_entry file");
@@ -974,7 +974,7 @@ mod client_chmod_tests {
             .create_entry(
                 &dir,
                 PathBuf::from("sub"),
-                &fast_io::EntryMetadata::from(dmeta.clone()),
+                &fast_io::EntryMetadata::from(dmeta),
                 2,
             )
             .expect("create_entry dir");
@@ -1006,7 +1006,7 @@ mod client_chmod_tests {
             .create_entry(
                 &file,
                 PathBuf::from("f"),
-                &fast_io::EntryMetadata::from(fmeta.clone()),
+                &fast_io::EntryMetadata::from(fmeta),
                 2,
             )
             .expect("create_entry file");
@@ -1021,7 +1021,7 @@ mod client_chmod_tests {
             .create_entry(
                 &dir,
                 PathBuf::from("d"),
-                &fast_io::EntryMetadata::from(dmeta.clone()),
+                &fast_io::EntryMetadata::from(dmeta),
                 2,
             )
             .expect("create_entry dir");
@@ -1056,7 +1056,7 @@ mod client_chmod_tests {
             .create_entry(
                 &link,
                 PathBuf::from("link"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .expect("create_entry");
@@ -1082,7 +1082,7 @@ mod client_chmod_tests {
             .create_entry(
                 &path,
                 PathBuf::from("f"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .expect("create_entry");
@@ -1148,7 +1148,7 @@ mod munge_symlinks_tests {
             .create_entry(
                 &link,
                 PathBuf::from("escape"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .unwrap();
@@ -1176,7 +1176,7 @@ mod munge_symlinks_tests {
             .create_entry(
                 &link,
                 PathBuf::from("escape"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .unwrap();
@@ -1416,7 +1416,7 @@ mod windows_reparse_tests {
             .create_entry(
                 &path,
                 PathBuf::from("plain.txt"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .expect("create_entry");
@@ -1457,7 +1457,7 @@ mod windows_reparse_tests {
             .create_entry(
                 &junction,
                 PathBuf::from("link"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .expect("create_entry");
@@ -1505,7 +1505,7 @@ mod windows_reparse_tests {
             .create_entry(
                 &link,
                 PathBuf::from("link"),
-                &fast_io::EntryMetadata::from(meta.clone()),
+                &fast_io::EntryMetadata::from(meta),
                 2,
             )
             .expect("create_entry");
@@ -1584,7 +1584,11 @@ mod windows_reparse_tests {
         let mut ctx = windows_generator();
         ctx.build_file_list(&[tmp.path().join("kept.txt"), socket_path])
             .expect("build file list");
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert_eq!(names, ["kept.txt"], "only the regular file is sent");
         let general = crate::generator::io_error_flags::IOERR_GENERAL;
         assert_eq!(ctx.io_error() & general, general);
@@ -1763,14 +1767,11 @@ mod windows_ads_xattr_tests {
                 2,
             )
             .expect("create_entry");
-        entry
-            .xattr_list()
-            .map(|list| {
-                list.iter()
-                    .map(|x| String::from_utf8_lossy(x.name()).into_owned())
-                    .collect()
-            })
-            .unwrap_or_default()
+        entry.xattr_list().map_or_default(|list| {
+            list.iter()
+                .map(|x| String::from_utf8_lossy(x.name()).into_owned())
+                .collect()
+        })
     }
 
     #[test]

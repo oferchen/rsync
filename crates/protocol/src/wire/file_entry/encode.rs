@@ -59,7 +59,7 @@ pub fn encode_flags<W: Write>(
     if use_varint_flags {
         // Varint mode: avoid xflags=0 which looks like end marker
         let flags_to_write = if xflags == 0 {
-            XMIT_EXTENDED_FLAGS as u32
+            u32::from(XMIT_EXTENDED_FLAGS)
         } else {
             xflags
         };
@@ -68,11 +68,11 @@ pub fn encode_flags<W: Write>(
         // Protocol 28+ without varint flags: two-byte encoding if extended flags needed
         let mut flags_to_write = xflags;
         if flags_to_write == 0 && !is_dir {
-            flags_to_write |= XMIT_TOP_DIR as u32;
+            flags_to_write |= u32::from(XMIT_TOP_DIR);
         }
 
         if (flags_to_write & 0xFF00) != 0 || flags_to_write == 0 {
-            flags_to_write |= XMIT_EXTENDED_FLAGS as u32;
+            flags_to_write |= u32::from(XMIT_EXTENDED_FLAGS);
             writer.write_all(&(flags_to_write as u16).to_le_bytes())?;
         } else {
             writer.write_all(&[flags_to_write as u8])?;
@@ -80,7 +80,7 @@ pub fn encode_flags<W: Write>(
     } else {
         // Protocol < 28: single byte
         let flags_to_write = if xflags == 0 && !is_dir {
-            XMIT_LONG_NAME as u32
+            u32::from(XMIT_LONG_NAME)
         } else {
             xflags
         };
@@ -187,11 +187,11 @@ pub fn encode_name<W: Write>(
 ) -> io::Result<()> {
     let suffix_len = name.len().saturating_sub(same_len);
 
-    if xflags & (XMIT_SAME_NAME as u32) != 0 {
+    if xflags & u32::from(XMIT_SAME_NAME) != 0 {
         writer.write_all(&[same_len as u8])?;
     }
 
-    if xflags & (XMIT_LONG_NAME as u32) != 0 {
+    if xflags & u32::from(XMIT_LONG_NAME) != 0 {
         if protocol_version >= 30 {
             write_varint(writer, suffix_len as i32)?;
         } else {
@@ -380,7 +380,7 @@ pub fn encode_rdev<W: Write>(
     xflags: u32,
     protocol_version: u8,
 ) -> io::Result<()> {
-    if xflags & ((XMIT_SAME_RDEV_MAJOR as u32) << 8) == 0 {
+    if xflags & (u32::from(XMIT_SAME_RDEV_MAJOR) << 8) == 0 {
         write_varint30_int(writer, major as i32, protocol_version)?;
     }
 
@@ -388,7 +388,7 @@ pub fn encode_rdev<W: Write>(
         write_varint(writer, minor as i32)?;
     } else {
         // Protocol 28-29: check XMIT_RDEV_MINOR_8_PRE30 flag
-        let minor_8_bit = (xflags & ((XMIT_RDEV_MINOR_8_PRE30 as u32) << 8)) != 0;
+        let minor_8_bit = (xflags & (u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8)) != 0;
         if minor_8_bit {
             writer.write_all(&[minor as u8])?;
         } else {

@@ -1086,11 +1086,11 @@ fn script_to_wire_delta_converts_literals() {
     assert_eq!(wire_ops.len(), 2);
     match &wire_ops[0] {
         WireOp::Literal(data) => assert_eq!(*data, &[1, 2, 3]),
-        _ => panic!("expected literal op"),
+        WireOp::Copy { .. } => panic!("expected literal op"),
     }
     match &wire_ops[1] {
         WireOp::Literal(data) => assert_eq!(*data, &[4, 5, 6]),
-        _ => panic!("expected literal op"),
+        WireOp::Copy { .. } => panic!("expected literal op"),
     }
 }
 
@@ -1105,7 +1105,7 @@ fn script_to_wire_delta_converts_literal_slices() {
     assert_eq!(wire_ops.len(), 1);
     match &wire_ops[0] {
         WireOp::Literal(data) => assert_eq!(*data, &[7, 8, 9]),
-        _ => panic!("expected literal op"),
+        WireOp::Copy { .. } => panic!("expected literal op"),
     }
 }
 
@@ -1132,11 +1132,11 @@ fn script_to_wire_delta_converts_copy_operations() {
             assert_eq!(*block_index, 0);
             assert_eq!(*length, 1024);
         }
-        _ => panic!("expected copy op"),
+        WireOp::Literal(_) => panic!("expected copy op"),
     }
     match &wire_ops[1] {
         WireOp::Literal(data) => assert_eq!(*data, &[99]),
-        _ => panic!("expected literal op"),
+        WireOp::Copy { .. } => panic!("expected literal op"),
     }
     match &wire_ops[2] {
         WireOp::Copy {
@@ -1146,7 +1146,7 @@ fn script_to_wire_delta_converts_copy_operations() {
             assert_eq!(*block_index, 1);
             assert_eq!(*length, 512);
         }
-        _ => panic!("expected copy op"),
+        WireOp::Literal(_) => panic!("expected copy op"),
     }
 }
 
@@ -1741,11 +1741,11 @@ fn refuse_sum_allocation_mirrors_receive_sums_allocations() {
         refused.to_string().ends_with("(file=sender.c, line=364)"),
         "{refused}"
     );
-    assert!(
-        refused
-            .get_ref()
-            .is_some_and(|inner| inner.is::<protocol::MallocFailure>())
-    );
+    assert!(refused.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::MallocFailure,
+        >
+    ));
     let wide = refuse_sum_allocation(&SumHead::new(32_768, 1024, 16, 0), 32)
         .expect_err("strong sums at the ceiling");
     assert!(
@@ -1841,7 +1841,7 @@ fn read_signature_blocks_gives_only_the_last_block_the_remainder() {
     let sum_head = SumHead::new(3, 1024, 16, 512);
     let blocks = read_signature_blocks(&mut cursor, &sum_head).unwrap();
 
-    let lens: Vec<usize> = blocks.iter().map(|b| b.len()).collect();
+    let lens: Vec<usize> = blocks.iter().map(engine::SignatureBlock::len).collect();
     assert_eq!(lens, [1024, 1024, 512]);
 }
 
@@ -2168,8 +2168,11 @@ fn flist_for_ndx_refuses_one_past_the_list_with_upstreams_text() {
         "File-list index 2 not in -1 - 1 (read_ndx_and_attrs) [sender]"
     );
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "must map to RERR_PROTOCOL (2)"
     );
 }
@@ -2703,7 +2706,11 @@ fn walk_includes_fifo_when_preserve_specials_is_true() {
 
     // "." root dir + regular file + FIFO should be included
     assert_eq!(count, 3);
-    let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = ctx
+        .file_list()
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
     assert!(names.contains(&"regular.txt"));
     assert!(names.contains(&"test.fifo"));
 }
@@ -3663,7 +3670,11 @@ mod files_from {
         assert!(count >= 3, "expected at least 3 entries, got {count}");
 
         // Verify that file entries have correct relative names (not empty).
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(
             names.contains(&"hello.txt"),
             "expected hello.txt in {names:?}"
@@ -3711,7 +3722,11 @@ mod files_from {
         )
         .unwrap();
 
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(
             names.contains(&"link/file.txt"),
             "expected the requested entry in {names:?}"
@@ -3759,7 +3774,11 @@ mod files_from {
 
         build_file_list_for_contents(&mut ctx, src);
 
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         for expected in ["safe_link", "unsafe_abs", "unsafe_rel"] {
             assert!(
                 names.contains(&expected),
@@ -3799,7 +3818,11 @@ mod files_from {
         ctx.build_file_list_with_base(&src, &files_from_entries(&src, file_paths))
             .unwrap();
 
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(
             names.contains(&"hello.txt"),
             "convertible name must survive: {names:?}"
@@ -3888,7 +3911,11 @@ mod files_from {
         ctx.build_file_list_with_base(&src, std::slice::from_ref(&entry))
             .unwrap();
 
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(
             !names.contains(&"."),
             "non-relative mode must not emit a root `.` entry: {names:?}"
@@ -3941,7 +3968,7 @@ mod files_from {
         // both an implied parent and an explicit argument, so it appears
         // twice - exactly as upstream sends it.
         let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for entry in ctx.file_list().iter() {
+        for entry in ctx.file_list() {
             *counts.entry(entry.name().to_string()).or_insert(0) += 1;
         }
 
@@ -4011,7 +4038,11 @@ mod files_from {
         )
         .unwrap();
 
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(
             names.contains(&"dir/file"),
             "the requested file must stay in the list: {names:?}"
@@ -4070,14 +4101,18 @@ mod files_from {
 
         let dotdir_entry = super::filters::FilesFromEntry {
             base: from_dir.clone(),
-            path: from_dir.clone(),
+            path: from_dir,
             recurse: true,
             implied_dot: false,
         };
         ctx.build_file_list_with_base(&src, std::slice::from_ref(&dotdir_entry))
             .unwrap();
 
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(
             names.contains(&"alpha.txt"),
             "DOTDIR entry must rescan children: expected alpha.txt in {names:?}"
@@ -4485,7 +4520,11 @@ mod files_from {
         // a platform-appropriate join so Windows backslashes do not trip
         // the assertion. The on-wire form is normalised to `/` by
         // `name_bytes()`, but `name()` returns the raw `PathBuf`.
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         let expected_child = std::path::PathBuf::from("payload")
             .join("file.txt")
             .to_string_lossy()
@@ -4525,7 +4564,11 @@ mod files_from {
         ctx.build_file_list(&[std::path::PathBuf::from(with_slash)])
             .unwrap();
 
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(names.contains(&"."), "expected '.' entry in {names:?}");
         assert!(
             names.contains(&"file.txt"),
@@ -4561,7 +4604,11 @@ mod files_from {
         // emits the root dot only when a leading "./" anchor sets
         // implied_dot_dir).
         assert_eq!(count, 1, "exists.txt only");
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(names.contains(&"exists.txt"));
         assert!(!names.contains(&"missing.txt"));
         assert!(
@@ -4630,7 +4677,11 @@ mod files_from {
         // for a non-anchored files-from list (upstream flist.c:2908 emits the
         // root dot only when a leading "./" anchor sets implied_dot_dir).
         assert_eq!(count, 1, "exists.txt only");
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(names.contains(&"exists.txt"));
         assert!(!names.contains(&"missing.txt"));
         assert!(
@@ -4669,7 +4720,11 @@ mod files_from {
         // for a plain files-from list without a leading "./" anchor
         // (upstream flist.c:2891 emits the root dot only for relative + ./ anchor).
         assert_eq!(count, 2, "exists.txt + sentinel for missing.txt");
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(names.contains(&"exists.txt"));
         assert!(
             !names.contains(&"."),
@@ -4769,7 +4824,7 @@ mod files_from {
         config.file_selection.ignore_missing_args = true;
         let mut ctx = GeneratorContext::new_for_test(&handshake, config);
 
-        let count = ctx.build_file_list(&[existing.clone(), missing]).unwrap();
+        let count = ctx.build_file_list(&[existing, missing]).unwrap();
 
         assert_eq!(count, 1, "only exists.txt should be in the list");
         assert_eq!(ctx.io_error(), 0, "no error for silently skipped source");
@@ -4788,7 +4843,7 @@ mod files_from {
         config.file_selection.delete_missing_args = true;
         let mut ctx = GeneratorContext::new_for_test(&handshake, config);
 
-        let count = ctx.build_file_list(&[existing.clone(), missing]).unwrap();
+        let count = ctx.build_file_list(&[existing, missing]).unwrap();
 
         // exists.txt + mode-0 sentinel for missing
         assert_eq!(count, 2, "exists.txt + sentinel");
@@ -4979,7 +5034,11 @@ fn generator_skips_files_matching_per_directory_merge_rules() {
     let count = build_file_list_for_contents(&mut ctx, base);
 
     // Should have "." + "keep.txt" + ".rsync-filter" but not "skip.log"
-    let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = ctx
+        .file_list()
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
     assert!(
         !names.iter().any(|n| n.contains("skip.log")),
         "skip.log should be excluded by .rsync-filter, got: {names:?}"
@@ -5018,7 +5077,11 @@ fn generator_nested_directories_cascading_merge_rules() {
     // walk-base split (flist.c:2850-2861) prefixes every name with the
     // source basename.
     let _count = build_file_list_for_contents(&mut ctx, base);
-    let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = ctx
+        .file_list()
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
 
     // root.bak excluded by root .rsync-filter
     assert!(
@@ -5798,7 +5861,7 @@ fn batched_flush_wire_byte_parity() {
                 (i as u64 + 1) * 1000,
                 0o644,
             );
-            e.set_mtime(1700000000_i64 + i as i64, 0);
+            e.set_mtime(1700000000_i64 + i64::from(i), 0);
             e
         })
         .collect();
@@ -6260,7 +6323,7 @@ fn remove_source_files_failure_yields_ferror_xfer_text() {
         .find(|&i| ctx.file_list[i].is_file())
         .expect("the single-file source produces one file entry");
     let wire = ctx.flat_to_wire_ndx(flat);
-    let flist_name = ctx.file_list[flat].path().to_path_buf();
+    let flist_name = ctx.file_list[flat].path().clone();
 
     // Deny write on the parent so the unlink fails with EACCES - a real
     // permission refusal, not a vanished source (which is upstream's benign
@@ -6432,8 +6495,11 @@ fn refuse_success_after(wire: i32, prepare: impl FnOnce(&mut GeneratorContext)) 
         panic!("a MSG_SUCCESS naming no live entry must be refused");
     };
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "must map to RERR_PROTOCOL (2)"
     );
     assert!(
@@ -6459,8 +6525,11 @@ fn an_item_naming_the_gap_of_a_list_without_a_directory_exits_silently() {
         .expect_err("the initial list has no directory to itemize");
     assert_eq!(err.to_string(), "protocol incompatibility");
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "must map to RERR_PROTOCOL (2)"
     );
 }
@@ -6568,7 +6637,7 @@ fn remove_source_files_mid_commit_teardown_retains_unconfirmed_sources() {
     ctx.config.flags.remove_source_files = true;
     // Build the file list from the three real sources so each entry records the
     // on-disk size+mtime that the successful_send changed-file guard re-checks.
-    ctx.build_file_list(&[a.clone(), b.clone(), c.clone()])
+    ctx.build_file_list(&[a, b, c])
         .expect("building the file list for three real files must succeed");
 
     let file_flats: Vec<usize> = (0..ctx.file_list.len())
@@ -6657,7 +6726,7 @@ fn handshake_confirmed_source_is_still_removed_by_the_second_drain() {
     config.args = vec![OsString::from(&early), OsString::from(&late)];
     config.flags.remove_source_files = true;
     let mut ctx = GeneratorContext::new_for_test(&handshake, config);
-    ctx.build_file_list(&[early.clone(), late.clone()])
+    ctx.build_file_list(&[early, late])
         .expect("building the file list for two real files must succeed");
 
     let flats: Vec<usize> = (0..ctx.file_list.len())
@@ -8195,8 +8264,11 @@ fn with_one_mib_max_alloc<T>(body: impl FnOnce() -> T) -> T {
 fn assert_sender_max_alloc_refusal(err: &io::Error) {
     assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::MallocFailure>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::MallocFailure,
+            >
+        ),
         "refusal must carry the RERR_MALLOC tag: {err}"
     );
     assert_eq!(err.to_string(), SENDER_MAX_ALLOC_REFUSAL);
@@ -8352,7 +8424,11 @@ mod files_from_owner_walk {
         )
         .unwrap();
 
-        let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
         assert!(
             names.contains(&"plain"),
             "the in-root entry is listed: {names:?}"

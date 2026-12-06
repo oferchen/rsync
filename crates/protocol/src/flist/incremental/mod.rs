@@ -318,7 +318,7 @@ impl IncrementalFileList {
             };
         }
 
-        let total_orphan_count: usize = self.pending.values().map(|v| v.len()).sum();
+        let total_orphan_count: usize = self.pending.values().map(std::vec::Vec::len).sum();
         debug_log!(
             Flist,
             2,
@@ -400,7 +400,7 @@ impl IncrementalFileList {
 
     /// Collects all ancestor paths that are missing from the created_dirs set.
     ///
-    /// For path "a/b/c", returns ["a", "a/b"] if neither exists in `created_dirs`.
+    /// For path `"a/b/c"`, returns `["a", "a/b"]` if neither exists in `created_dirs`.
     /// Returns them in top-down order (shallowest first).
     fn collect_missing_ancestors(path: &str, created_dirs: &HashSet<String>) -> Vec<String> {
         let mut ancestors = Vec::new();

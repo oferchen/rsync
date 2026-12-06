@@ -1131,7 +1131,7 @@ mod version_constants {
     /// SUPPORTED_PROTOCOLS array does not contain 27.
     #[test]
     fn supported_protocols_excludes_27() {
-        for &version in SUPPORTED_PROTOCOLS.iter() {
+        for &version in &SUPPORTED_PROTOCOLS {
             assert_ne!(version, 27, "SUPPORTED_PROTOCOLS must not contain 27");
         }
     }

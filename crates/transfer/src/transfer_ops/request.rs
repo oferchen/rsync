@@ -242,9 +242,7 @@ pub fn send_file_request_xattr<W: Write + ?Sized>(
         (None, Some(basis)) => {
             PendingTransfer::new_whole_file_against(ndx, file_path, basis, target_size)
         }
-        (Some(_), None) | (None, None) => {
-            PendingTransfer::new_full_transfer(ndx, file_path, target_size)
-        }
+        (Some(_) | None, None) => PendingTransfer::new_full_transfer(ndx, file_path, target_size),
     };
 
     Ok(pending)

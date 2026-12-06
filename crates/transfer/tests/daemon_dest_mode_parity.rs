@@ -143,7 +143,7 @@ fn push_and_read_mode(extra_args: &[&str], prepare: impl FnOnce(&Path, &[u8])) -
 
     let mut args: Vec<OsString> = extra_args.iter().map(OsString::from).collect();
     args.push(OsString::from("--ignore-times"));
-    args.push(source.clone().into_os_string());
+    args.push(source.into_os_string());
     args.push(OsString::from(format!("rsync://127.0.0.1:{port}/data/")));
 
     let status = Command::new(&oc_bin)

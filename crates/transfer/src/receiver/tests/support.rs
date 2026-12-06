@@ -114,9 +114,9 @@ pub(super) fn wire_delta_to_script(ops: Vec<DeltaOp>) -> DeltaScript<'static> {
                 block_index,
                 length,
             } => {
-                total_bytes += length as u64;
+                total_bytes += u64::from(length);
                 tokens.push(DeltaToken::Copy {
-                    index: block_index as u64,
+                    index: u64::from(block_index),
                     len: length as usize,
                 });
             }

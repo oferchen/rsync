@@ -320,8 +320,8 @@ mod tests {
     #[test]
     fn into_iter_owned_empty() {
         let list = XattrList::new();
-        let collected: Vec<XattrEntry> = list.into_iter().collect();
-        assert!(collected.is_empty());
+
+        assert!(list.into_iter().next().is_none());
     }
 
     #[test]

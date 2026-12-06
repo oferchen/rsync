@@ -514,6 +514,17 @@ cast_ptr_alignment = "allow"
 # Unix arm reads `self` to pick the confined walk)
 unused_self = "allow"
 
+# Allow decimal_bitwise_operands - wire test fixtures pack a decimal count into
+# a tag: protocol compressed-token tests write `TOKEN_REL | 42` for relative
+# token 42 and multiplex tests `(tag << 24) | 10` for a 10-byte frame; hex
+# would hide the value the test asserts
+decimal_bitwise_operands = "allow"
+
+# Allow into_iter_without_iter - protocol CompatibilityFlags is a Copy
+# bitfield whose `&mut` IntoIterator impl yields flag values; an `iter_mut`
+# to match would hand out no mutable access and misname what it does
+into_iter_without_iter = "allow"
+
 # ---- Style-only lints whose fixes change codegen on hot I/O paths ----
 # Each of these only enforces a spelling. Measured on fast_io (release asm,
 # per function, master vs fixed): the rewrite changes register allocation and

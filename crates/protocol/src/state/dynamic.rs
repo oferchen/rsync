@@ -23,10 +23,10 @@ pub enum Phase {
 impl fmt::Display for Phase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Phase::Negotiation => write!(f, "negotiation"),
-            Phase::FileList => write!(f, "file_list"),
-            Phase::Transfer => write!(f, "transfer"),
-            Phase::Finalize => write!(f, "finalize"),
+            Self::Negotiation => write!(f, "negotiation"),
+            Self::FileList => write!(f, "file_list"),
+            Self::Transfer => write!(f, "transfer"),
+            Self::Finalize => write!(f, "finalize"),
         }
     }
 }

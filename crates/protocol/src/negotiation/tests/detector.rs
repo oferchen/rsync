@@ -148,7 +148,7 @@ fn legacy_prefix_remaining_counts_down_through_canonical_prefix() {
         assert_eq!(detector.buffered_len(), idx + 1);
         assert_eq!(
             detector.buffered_prefix(),
-            &LEGACY_DAEMON_PREFIX.as_bytes()[..idx + 1]
+            &LEGACY_DAEMON_PREFIX.as_bytes()[..=idx]
         );
     }
 
@@ -352,7 +352,7 @@ fn assert_detector_matches_across_partitions(data: &[u8]) {
                 NegotiationPrologue::LegacyAscii => {
                     assert!(detector.is_legacy());
                 }
-                decision => {
+                decision @ NegotiationPrologue::Binary => {
                     assert_eq!(detector.decision(), Some(decision));
                 }
             }

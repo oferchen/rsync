@@ -67,8 +67,7 @@ impl SymlinkTestFixture {
 /// Checks if a path is a symbolic link.
 fn is_symlink(path: &Path) -> bool {
     path.symlink_metadata()
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
+        .is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// Reads the target of a symbolic link.

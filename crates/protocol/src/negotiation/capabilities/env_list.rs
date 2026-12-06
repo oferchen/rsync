@@ -286,9 +286,8 @@ fn validate_default(
             // Rebuild upstream's full block: the prefilled default IS its
             // `tmpbuf`, so it is the peer-list line; our env-parsed saw list is
             // the own-list line. Re-parse (cold error path) to recover it.
-            let candidates = parse_env(key, is_server, resolve)
-                .map(|env| env.candidates)
-                .unwrap_or_default();
+            let candidates =
+                parse_env(key, is_server, resolve).map_or_default(|env| env.candidates);
             Err(super::failure::negotiation_failure(
                 kind,
                 is_server,

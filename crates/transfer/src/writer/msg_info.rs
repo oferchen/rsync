@@ -298,13 +298,13 @@ impl<W: Write> MsgInfoSender for ServerWriter<W> {
     }
 
     fn keepalive_lull(&self) -> Option<std::time::Duration> {
-        ServerWriter::allowed_lull(self)
+        Self::allowed_lull(self)
     }
 
     fn set_batch_route(&mut self, route: BatchRoute) {
         // Duplicating the inherent method's name here keeps the call at the
         // sender unambiguous; the inherent method owns the variant match.
-        ServerWriter::set_batch_route(self, route);
+        Self::set_batch_route(self, route);
     }
 
     fn is_output_multiplexed(&self) -> bool {

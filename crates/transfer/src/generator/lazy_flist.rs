@@ -24,9 +24,7 @@ pub(crate) const LAZY_FLIST_ENV: &str = "OC_RSYNC_LAZY_FLIST";
 /// grammar does not recognize as enabling) is OFF, which keeps the eager producer
 /// and a byte-identical wire.
 pub(crate) fn lazy_flist_enabled() -> bool {
-    std::env::var(LAZY_FLIST_ENV)
-        .ok()
-        .is_some_and(|value| enabled_from_value(&value))
+    std::env::var(LAZY_FLIST_ENV).is_ok_and(|value| enabled_from_value(&value))
 }
 
 /// Parses one raw environment value into the enable decision.

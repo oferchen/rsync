@@ -79,7 +79,7 @@ fn read_entry_detects_error_marker_with_safe_file_list() {
     let flags = CompatibilityFlags::SAFE_FILE_LIST | CompatibilityFlags::VARINT_FLIST_FLAGS;
     let mut reader = FileListReader::with_compat_flags(protocol, flags);
 
-    let error_marker = (XMIT_EXTENDED_FLAGS as i32) | ((XMIT_IO_ERROR_ENDLIST as i32) << 8);
+    let error_marker = i32::from(XMIT_EXTENDED_FLAGS) | (i32::from(XMIT_IO_ERROR_ENDLIST) << 8);
     let error_code = 42;
 
     let mut data = Vec::new();
@@ -136,7 +136,7 @@ fn read_entry_rejects_error_marker_without_safe_file_list() {
     let flags = CompatibilityFlags::VARINT_FLIST_FLAGS;
     let mut reader = FileListReader::with_compat_flags(protocol, flags);
 
-    let error_marker = (XMIT_EXTENDED_FLAGS as i32) | ((XMIT_IO_ERROR_ENDLIST as i32) << 8);
+    let error_marker = i32::from(XMIT_EXTENDED_FLAGS) | (i32::from(XMIT_IO_ERROR_ENDLIST) << 8);
 
     let mut data = Vec::new();
     encode_varint_to_vec(error_marker, &mut data);
@@ -158,7 +158,7 @@ fn read_entry_with_protocol_31_accepts_error_marker() {
     let flags = CompatibilityFlags::VARINT_FLIST_FLAGS;
     let mut reader = FileListReader::with_compat_flags(protocol, flags);
 
-    let error_marker = (XMIT_EXTENDED_FLAGS as i32) | ((XMIT_IO_ERROR_ENDLIST as i32) << 8);
+    let error_marker = i32::from(XMIT_EXTENDED_FLAGS) | (i32::from(XMIT_IO_ERROR_ENDLIST) << 8);
     let error_code = 99;
 
     let mut data = Vec::new();
@@ -655,7 +655,7 @@ fn read_name_rejects_invalid_prefix_length() {
 
     let mut data = Vec::new();
     let xmit_flags = XMIT_SAME_NAME;
-    encode_varint_to_vec(xmit_flags as i32, &mut data);
+    encode_varint_to_vec(i32::from(xmit_flags), &mut data);
     data.push(5u8); // same_len = 5, but prev_name is empty
     data.push(4u8);
     data.extend_from_slice(b"test");
@@ -794,7 +794,7 @@ fn truncated_same_name_prefix_byte() {
     use crate::varint::encode_varint_to_vec;
 
     let mut data = Vec::new();
-    encode_varint_to_vec(XMIT_SAME_NAME as i32, &mut data);
+    encode_varint_to_vec(i32::from(XMIT_SAME_NAME), &mut data);
 
     let mut cursor = Cursor::new(&data[..]);
     let mut reader =
@@ -1096,7 +1096,7 @@ fn truncated_hardlink_index() {
     use crate::flist::flags::XMIT_HLINKED;
     use crate::varint::encode_varint_to_vec;
 
-    let flags_value = (0x01) | ((XMIT_HLINKED as i32) << 8);
+    let flags_value = (0x01) | (i32::from(XMIT_HLINKED) << 8);
     let mut data = Vec::new();
     encode_varint_to_vec(flags_value, &mut data);
     data.push(4u8);
@@ -1116,7 +1116,7 @@ fn truncated_user_name_length() {
     use crate::flist::flags::XMIT_USER_NAME_FOLLOWS;
     use crate::varint::encode_varint_to_vec;
 
-    let flags_value = (0x01) | ((XMIT_USER_NAME_FOLLOWS as i32) << 8);
+    let flags_value = (0x01) | (i32::from(XMIT_USER_NAME_FOLLOWS) << 8);
     let mut data = Vec::new();
     encode_varint_to_vec(flags_value, &mut data);
     data.push(4u8);
@@ -1147,7 +1147,7 @@ fn truncated_user_name_data() {
     // read a garbage type - now caught by the entry mode-type validation. Here
     // the mode is a valid regular file, so the decode reaches the truncated
     // user-name blob and surfaces UnexpectedEof, the behaviour under test.
-    let flags_value = 0x01 | ((XMIT_USER_NAME_FOLLOWS as i32) << 8);
+    let flags_value = 0x01 | (i32::from(XMIT_USER_NAME_FOLLOWS) << 8);
     let mut data = Vec::new();
     encode_varint_to_vec(flags_value, &mut data);
     data.push(4u8);
@@ -1194,7 +1194,7 @@ fn truncated_nsec_field() {
     use crate::varint::encode_varint_to_vec;
 
     let protocol = ProtocolVersion::try_from(31u8).unwrap();
-    let flags_value = (0x01) | ((XMIT_MOD_NSEC as i32) << 8);
+    let flags_value = (0x01) | (i32::from(XMIT_MOD_NSEC) << 8);
     let mut data = Vec::new();
     encode_varint_to_vec(flags_value, &mut data);
     data.push(4u8);
@@ -1215,7 +1215,7 @@ fn truncated_long_name_varint() {
     use crate::flist::flags::XMIT_LONG_NAME;
     use crate::varint::encode_varint_to_vec;
 
-    let flags_value = XMIT_LONG_NAME as i32 | 0x01;
+    let flags_value = i32::from(XMIT_LONG_NAME) | 0x01;
     let mut data = Vec::new();
     encode_varint_to_vec(flags_value, &mut data);
     data.push(0x80); // Incomplete varint
@@ -1366,7 +1366,7 @@ fn read_entry_rejects_name_exceeding_maxpathlen() {
     // Craft a wire entry with XMIT_LONG_NAME and suffix_len = 4096 (>= MAXPATHLEN).
     let mut data = Vec::new();
     let xmit_flags = 0x01u16 | u16::from(XMIT_LONG_NAME);
-    encode_varint_to_vec(xmit_flags as i32, &mut data);
+    encode_varint_to_vec(i32::from(xmit_flags), &mut data);
     // XMIT_LONG_NAME: suffix_len is read via codec (varint for proto 30+)
     encode_varint_to_vec(4096, &mut data);
     // We don't need actual bytes since the length check should reject first.
@@ -1663,8 +1663,11 @@ fn read_entry_rejects_invalid_mode_type() {
     // upstream flist.c:1210 exit_cleanup(RERR_PROTOCOL) (exit 2), not
     // RERR_STREAMIO(12); the error must carry the ProtocolViolation marker.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::ProtocolViolation,
+            >
+        ),
         "invalid file mode must be tagged RERR_PROTOCOL",
     );
 }
@@ -1765,8 +1768,11 @@ fn abbreviated_hardlink_follower_out_of_range_is_protocol_violation() {
         .unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::ProtocolViolation,
+            >
+        ),
         "out-of-range hard-link reference must be tagged RERR_PROTOCOL (exit 2)",
     );
     assert!(
@@ -1862,8 +1868,11 @@ fn negative_hardlink_reference_is_protocol_violation() {
             .read_entry_with_flist(&mut Cursor::new(&wire[..]), &[])
             .expect_err("a negative hard-link reference must be refused");
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::ProtocolViolation,
+                >
+            ),
             "a negative reference must be tagged RERR_PROTOCOL (exit 2), got: {err}",
         );
         assert_eq!(
@@ -2403,11 +2412,9 @@ mod xattr_integration {
     /// non-Linux strips it because the OS exposes a single flat
     /// namespace.
     fn expected_local_for_user_wire(base: &[u8]) -> Vec<u8> {
-        let mut wire = b"user.".to_vec();
-        wire.extend_from_slice(base);
         #[cfg(target_os = "linux")]
         {
-            wire
+            [b"user.".as_slice(), base].concat()
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -3175,8 +3182,11 @@ fn read_entry_rejects_non_directory_transfer_root() {
         // upstream flist.c:1362 exit_cleanup(RERR_PROTOCOL) (exit 2), not
         // RERR_STREAMIO(12).
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::ProtocolViolation,
+                >
+            ),
             "a forged transfer root must be tagged RERR_PROTOCOL (mode 0{mode:o})",
         );
         assert!(

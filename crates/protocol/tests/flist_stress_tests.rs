@@ -11,6 +11,7 @@
 //! - Protocol version compatibility with large lists
 //! - Compression efficiency measurements
 
+use std::fmt::Write as _;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -264,7 +265,7 @@ fn stress_10k_sort_and_clean_with_duplicates() {
     let active: Vec<&str> = cleaned
         .iter()
         .filter(|e| e.is_active())
-        .map(|e| e.name())
+        .map(protocol::flist::FileEntry::name)
         .collect();
     for i in 0..active.len().saturating_sub(1) {
         assert_ne!(
@@ -517,7 +518,7 @@ fn stress_long_paths_10k() {
                 .collect::<Vec<_>>()
                 .join("/");
             path_str.push('/');
-            path_str.push_str(&format!("file_{i:06}.txt"));
+            let _ = write!(path_str, "file_{i:06}.txt");
             FileEntry::new_file(PathBuf::from(path_str), i as u64, 0o644)
         })
         .collect();
@@ -630,7 +631,7 @@ fn stress_comparison_stability_10k() {
     // Sort multiple times and verify identical results
     let mut sorted1 = entries.clone();
     let mut sorted2 = entries.clone();
-    let mut sorted3 = entries.clone();
+    let mut sorted3 = entries;
 
     sort_file_list(&mut sorted1, false, false);
     sort_file_list(&mut sorted2, false, false);

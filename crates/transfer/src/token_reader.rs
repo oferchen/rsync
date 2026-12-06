@@ -274,7 +274,7 @@ mod tests {
         let mut cursor = Cursor::new(max.to_vec());
         match reader.read_token(&mut cursor).unwrap() {
             DeltaToken::Literal(LiteralData::Pending(len)) => {
-                assert_eq!(len, protocol::wire::delta::CHUNK_SIZE)
+                assert_eq!(len, protocol::wire::delta::CHUNK_SIZE);
             }
             other => panic!("expected Pending(CHUNK_SIZE), got {other:?}"),
         }
@@ -391,7 +391,7 @@ mod tests {
                 }
                 DeltaToken::BlockRef(idx) => blocks.push(idx),
                 DeltaToken::End => break,
-                other => panic!("unexpected token: {other:?}"),
+                other @ DeltaToken::Literal(_) => panic!("unexpected token: {other:?}"),
             }
         }
 

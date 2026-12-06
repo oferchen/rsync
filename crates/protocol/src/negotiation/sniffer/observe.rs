@@ -210,12 +210,11 @@ impl NegotiationPrologueSniffer {
 
     pub(super) fn update_prefix_retention(&mut self) {
         self.prefix_bytes_retained = match self.detector.decision() {
-            Some(NegotiationPrologue::LegacyAscii) | Some(NegotiationPrologue::NeedMoreData) => {
-                self.detector
-                    .buffered_len()
-                    .min(self.buffered.len())
-                    .min(LEGACY_DAEMON_PREFIX_LEN)
-            }
+            Some(NegotiationPrologue::LegacyAscii | NegotiationPrologue::NeedMoreData) => self
+                .detector
+                .buffered_len()
+                .min(self.buffered.len())
+                .min(LEGACY_DAEMON_PREFIX_LEN),
             Some(NegotiationPrologue::Binary) => self.buffered.len().min(1),
             None => 0,
         };

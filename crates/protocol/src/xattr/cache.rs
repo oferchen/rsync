@@ -482,11 +482,9 @@ mod tests {
     /// for a `user.*` wire name. On Linux the prefix is preserved
     /// verbatim, on non-Linux the prefix is stripped.
     fn expected_local_for_user_wire(base: &[u8]) -> Vec<u8> {
-        let mut wire = b"user.".to_vec();
-        wire.extend_from_slice(base);
         #[cfg(target_os = "linux")]
         {
-            wire
+            [b"user.".as_slice(), base].concat()
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -776,8 +774,11 @@ mod tests {
         // RERR_PROTOCOL.
         assert_eq!(err.to_string(), "xattr list exceeds per-file limit");
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::ProtocolViolation,
+                >
+            ),
             "the per-file refusal must be tagged RERR_PROTOCOL",
         );
     }
@@ -848,7 +849,11 @@ mod tests {
 
         let list = cache.get(0).unwrap();
         // Entry nums are preserved from wire order even after sorting
-        let nums: Vec<u32> = list.entries().iter().map(|e| e.num()).collect();
+        let nums: Vec<u32> = list
+            .entries()
+            .iter()
+            .map(super::super::entry::XattrEntry::num)
+            .collect();
         assert!(nums.contains(&1));
         assert!(nums.contains(&2));
         assert!(nums.contains(&3));
@@ -949,7 +954,10 @@ mod tests {
         let list = cache.get(0).unwrap();
         assert_eq!(list.len(), 3);
         // After sorting, order depends on local names
-        let has_abbreviated = list.entries().iter().any(|e| e.is_abbreviated());
+        let has_abbreviated = list
+            .entries()
+            .iter()
+            .any(super::super::entry::XattrEntry::is_abbreviated);
         let has_full = list.entries().iter().any(|e| !e.is_abbreviated());
         assert!(has_abbreviated);
         assert!(has_full);
@@ -1297,8 +1305,11 @@ mod tests {
         // upstream: xattrs.c:841 exit_cleanup(RERR_PROTOCOL) - exit 2, not the
         // RERR_STREAMIO (12) an untagged InvalidData maps to.
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::ProtocolViolation,
+                >
+            ),
             "the per-value refusal must be tagged RERR_PROTOCOL",
         );
     }
@@ -1335,8 +1346,11 @@ mod tests {
                 format!("wire value xattr count out of range: {count} not in [0,65536]"),
             );
             assert!(
-                err.get_ref()
-                    .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+                err.get_ref().is_some_and(
+                    <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                        crate::ProtocolViolation,
+                    >
+                ),
                 "the count refusal must be tagged RERR_PROTOCOL",
             );
         }
@@ -1352,8 +1366,11 @@ mod tests {
             .receive_xattr(&mut Cursor::new(buf), AmRoot::Unprivileged, 1)
             .expect_err("a negative name_len must be refused");
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::ProtocolViolation,
+                >
+            ),
             "a negative wire length must be tagged RERR_PROTOCOL, got: {err}",
         );
     }
