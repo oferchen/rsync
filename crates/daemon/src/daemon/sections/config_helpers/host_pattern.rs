@@ -3,7 +3,7 @@
 /// Supports shell globs, CIDR notation for IP addresses, and hostname patterns.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum HostPattern {
-    /// Matches any host ("*" or "all").
+    /// Matches any host (`*`).
     Any,
     /// Matches an IPv4 network with CIDR prefix.
     Ipv4 { network: Ipv4Addr, prefix: u8 },
@@ -56,15 +56,16 @@ impl AddressFamily {
 impl HostPattern {
     /// Parses a host pattern from a string token.
     ///
-    /// Accepts `*`, `all`, IPv4/IPv6 addresses with optional CIDR prefix,
-    /// and hostname globs.
+    /// Accepts `*`, IPv4/IPv6 addresses with optional CIDR prefix, and
+    /// hostname globs. There is no `all` keyword: upstream reads that word as
+    /// a host name (access.c:61 `iwildmatch(tok, host)`).
     pub(crate) fn parse(token: &str) -> Result<Self, String> {
         let token = token.trim();
         if token.is_empty() {
             return Err("host pattern must be non-empty".to_owned());
         }
 
-        if token == "*" || token.eq_ignore_ascii_case("all") {
+        if token == "*" {
             return Ok(Self::Any);
         }
 
