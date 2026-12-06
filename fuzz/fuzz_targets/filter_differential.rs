@@ -90,12 +90,12 @@ enum RuleKind {
 impl RuleKind {
     fn prefix(self) -> char {
         match self {
-            RuleKind::Include => '+',
-            RuleKind::Exclude => '-',
-            RuleKind::Protect => 'P',
-            RuleKind::Risk => 'R',
-            RuleKind::Hide => 'H',
-            RuleKind::Show => 'S',
+            Self::Include => '+',
+            Self::Exclude => '-',
+            Self::Protect => 'P',
+            Self::Risk => 'R',
+            Self::Hide => 'H',
+            Self::Show => 'S',
         }
     }
 }
@@ -142,32 +142,32 @@ impl ModifierFlags {
             RuleKind::Protect | RuleKind::Risk | RuleKind::Hide | RuleKind::Show,
         );
         match self {
-            ModifierFlags::None => "",
-            ModifierFlags::Negate => "!",
-            ModifierFlags::Perishable => "p",
-            ModifierFlags::SenderOnly => {
+            Self::None => "",
+            Self::Negate => "!",
+            Self::Perishable => "p",
+            Self::SenderOnly => {
                 if prefix_pins_side {
                     ""
                 } else {
                     "s"
                 }
             }
-            ModifierFlags::ReceiverOnly => {
+            Self::ReceiverOnly => {
                 if prefix_pins_side {
                     ""
                 } else {
                     "r"
                 }
             }
-            ModifierFlags::NegatePerishable => "!p",
-            ModifierFlags::PerishableSender => {
+            Self::NegatePerishable => "!p",
+            Self::PerishableSender => {
                 if prefix_pins_side {
                     "p"
                 } else {
                     "ps"
                 }
             }
-            ModifierFlags::NegatePerishableSender => {
+            Self::NegatePerishableSender => {
                 if prefix_pins_side {
                     "!p"
                 } else {

@@ -76,7 +76,7 @@ fuzz_target!(|data: &[u8]| {
         write_acl_definition(&mut second, &redecoded)
             .expect("re-encoding a re-decoded ACL cannot fail");
 
-        assert_eq!(first, second, "ACL definition encoding is not a fixpoint",);
+        assert_eq!(first, second, "ACL definition encoding is not a fixpoint");
     }
 
     // The remaining decoders are tolerant parsers with no reachable inverse

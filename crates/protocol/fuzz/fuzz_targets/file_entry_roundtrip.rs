@@ -66,7 +66,7 @@ fuzz_target!(|input: FileEntryInput| {
     // Roundtrip: flags encode/decode
     {
         let mut buf = Vec::new();
-        let xflags = input.xflags as u32;
+        let xflags = u32::from(input.xflags);
         if protocol::wire::file_entry::encode_flags(
             &mut buf,
             xflags,
@@ -114,7 +114,8 @@ fuzz_target!(|input: FileEntryInput| {
                 } else {
                     // Proto < 30 truncates to i32
                     assert_eq!(
-                        decoded, input.mtime as i32 as i64,
+                        decoded,
+                        i64::from(input.mtime as i32),
                         "mtime roundtrip mismatch (proto < 30)"
                     );
                 }
@@ -179,7 +180,7 @@ fuzz_target!(|input: FileEntryInput| {
 
         let mut xflags = 0u32;
         if same_len > 0 {
-            xflags |= protocol::wire::file_entry::XMIT_SAME_NAME as u32;
+            xflags |= u32::from(protocol::wire::file_entry::XMIT_SAME_NAME);
         }
 
         let mut buf = Vec::new();

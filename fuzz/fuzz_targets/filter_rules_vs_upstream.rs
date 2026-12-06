@@ -92,13 +92,13 @@ enum RuleKind {
 impl RuleKind {
     fn prefix(self) -> &'static str {
         match self {
-            RuleKind::Include => "+",
-            RuleKind::Exclude => "-",
-            RuleKind::Protect => "P",
-            RuleKind::Risk => "R",
-            RuleKind::Hide => "H",
-            RuleKind::Show => "S",
-            RuleKind::Clear => "!",
+            Self::Include => "+",
+            Self::Exclude => "-",
+            Self::Protect => "P",
+            Self::Risk => "R",
+            Self::Hide => "H",
+            Self::Show => "S",
+            Self::Clear => "!",
         }
     }
 }
