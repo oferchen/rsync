@@ -707,7 +707,7 @@ impl<'a> RemoteInvocationBuilder<'a> {
         // the built-in default suffix list is never sent (upstream's
         // skip_compress global is NULL unless --skip-compress was given).
         if !am_sender && let Some(spec) = self.config.skip_compress_spec() {
-            args.push(self.option_arg("--skip-compress", OsStr::new(spec)));
+            args.push(self.option_arg("--skip-compress", spec));
         }
         // upstream: options.c:3167-3172 - --ignore-existing and --existing
         // (sent as --existing for ignore_non_existing) both sit inside the

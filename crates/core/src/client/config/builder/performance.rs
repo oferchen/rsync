@@ -1,7 +1,8 @@
 use super::{
     BandwidthLimit, ClientConfigBuilder, CompressRequest, CompressionAlgorithm, CompressionLevel,
-    CompressionSetting, SkipCompressList,
+    CompressionSetting,
 };
+use std::ffi::OsString;
 use std::num::{NonZeroU8, NonZeroU32, NonZeroUsize};
 
 impl ClientConfigBuilder {
@@ -89,21 +90,15 @@ impl ClientConfigBuilder {
         self
     }
 
-    /// Overrides the suffix list used to disable compression for specific extensions.
-    #[must_use]
-    #[doc(alias = "--skip-compress")]
-    pub fn skip_compress(mut self, list: SkipCompressList) -> Self {
-        self.skip_compress = list;
-        self
-    }
-
-    /// Records the raw `--skip-compress` spec to forward to the remote sender.
+    /// Records the `--skip-compress` value to forward to the remote sender.
     ///
-    /// `Some` marks the suffix list as explicitly set so the builder emits
-    /// `--skip-compress=<spec>` verbatim, matching upstream options.c:3100-3101.
+    /// The value is never parsed here: rsync 3.5.2 accepts any string
+    /// (token.c:144 `add_nocompress_suffixes()` has no error path) and compiles
+    /// the per-file suffix comparison out (token.c:246 `#if 0`), so the option
+    /// only reaches the peer's argv (options.c:3100-3101).
     #[must_use]
     #[doc(alias = "--skip-compress")]
-    pub fn skip_compress_spec(mut self, spec: Option<String>) -> Self {
+    pub fn skip_compress_spec(mut self, spec: Option<OsString>) -> Self {
         self.skip_compress_spec = spec;
         self
     }

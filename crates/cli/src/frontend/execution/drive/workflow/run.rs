@@ -765,7 +765,6 @@ where
         modify_window_setting,
         compress,
         compression_level_override,
-        skip_compress_list,
         skip_compress_spec,
         compression_setting,
         compression_algorithm,
@@ -1396,7 +1395,6 @@ where
         preserve_acls,
         #[cfg(all(any(unix, windows), feature = "xattr"))]
         xattrs: xattrs.unwrap_or(0),
-        skip_compress_list,
         skip_compress_spec,
         cvs_exclude,
         itemize_changes,

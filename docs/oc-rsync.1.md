@@ -755,7 +755,9 @@ NEON) are used where available, with automatic scalar fallbacks.
 :   Use new-style compression (typically zstd).
 
 **--skip-compress**=*LIST*
-:   Skip compressing files with suffixes in *LIST*.
+:   Accepted with any value and forwarded to the remote sender on a pull. As in
+    rsync 3.5.2, no compression algorithm changes its level per file, so *LIST*
+    does not change which files are compressed.
 
 **--checksum-choice**=*ALGO*
 :   Select the strong checksum algorithm. Valid values: **auto**, **none**,
@@ -1267,8 +1269,7 @@ by 20-40%.
 
 Pick one layer. For most workloads prefer rsync's own compression: **oc-rsync**
 negotiates zstd when both peers support it (falling back to zlib), which is
-usually faster and tighter than SSH's zlib stream, and individual file suffixes
-can be skipped via **--skip-compress**. If SSH compression must stay on for
+usually faster and tighter than SSH's zlib stream. If SSH compression must stay on for
 reasons outside your control, drop **-z** from the rsync invocation instead.
 
 **oc-rsync** emits a one-line warning when it detects **-C** or

@@ -113,7 +113,6 @@ use super::{
 use ::metadata::{ChmodModifiers, GroupMapping, UserMapping};
 use compress::algorithm::CompressionAlgorithm;
 use compress::zlib::CompressionLevel;
-use engine::SkipCompressList;
 
 /// Builder used to assemble a [`ClientConfig`].
 ///
@@ -208,8 +207,7 @@ pub struct ClientConfigBuilder {
     compression_level: Option<CompressionLevel>,
     compression_setting: CompressionSetting,
     compression_threads: Option<std::num::NonZeroU8>,
-    skip_compress: SkipCompressList,
-    skip_compress_spec: Option<String>,
+    skip_compress_spec: Option<OsString>,
     cvs_exclude: bool,
     open_noatime: bool,
     whole_file: Option<bool>,
@@ -545,7 +543,6 @@ impl ClientConfigBuilder {
             compression_level: self.compression_level,
             compression_setting: self.compression_setting,
             compression_threads: self.compression_threads,
-            skip_compress: self.skip_compress,
             skip_compress_spec: self.skip_compress_spec,
             cvs_exclude: self.cvs_exclude,
             open_noatime: self.open_noatime,

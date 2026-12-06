@@ -2031,12 +2031,31 @@ fn cvs_exclude_absent_by_default() {
 #[test]
 fn skip_compress_forwarded_on_pull_when_set() {
     let config = ClientConfig::builder()
-        .skip_compress_spec(Some("gz/zip/mp4".to_owned()))
+        .skip_compress_spec(Some("gz/zip/mp4".into()))
         .build();
     let args = build_receiver_args(&config);
     assert!(
         args.iter().any(|a| a == "--skip-compress=gz/zip/mp4"),
         "explicit --skip-compress must be forwarded on a pull: {args:?}"
+    );
+}
+
+/// upstream: options.c:3100-3101 hands the option's own bytes to `safe_arg()`;
+/// a value that is not UTF-8 reaches the remote sender unchanged.
+#[cfg(unix)]
+#[test]
+fn skip_compress_forwards_non_utf8_bytes_on_pull() {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    let config = ClientConfig::builder()
+        .skip_compress_spec(Some(OsString::from_vec(b"g\xffz".to_vec())))
+        .build();
+    let args = RemoteInvocationBuilder::new(&config, RemoteRole::Receiver)
+        .build(std::ffi::OsStr::new("/path"));
+    assert!(
+        args.iter()
+            .any(|a| a.as_bytes() == b"--skip-compress=g\xffz"),
+        "{args:?}"
     );
 }
 
@@ -2055,7 +2074,7 @@ fn skip_compress_not_forwarded_on_push() {
     // upstream: the `--skip-compress` arg lives in the `else` (!am_sender)
     // branch, so a PUSH (local sender) never forwards it.
     let config = ClientConfig::builder()
-        .skip_compress_spec(Some("gz/zip".to_owned()))
+        .skip_compress_spec(Some("gz/zip".into()))
         .build();
     let args = build_sender_args(&config);
     assert!(

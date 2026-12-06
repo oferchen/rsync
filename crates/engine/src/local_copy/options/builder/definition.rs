@@ -17,7 +17,6 @@ use crate::batch::BatchWriter;
 use crate::local_copy::executor::SparseDetectStrategy;
 use crate::local_copy::filter_program::FilterProgram;
 use crate::local_copy::options::types::{DeleteTiming, LinkDestEntry, ReferenceDirectory};
-use crate::local_copy::skip_compress::SkipCompressList;
 use crate::signature::SignatureAlgorithm;
 
 /// Builder for constructing [`LocalCopyOptions`](crate::local_copy::LocalCopyOptions) with validation.
@@ -62,7 +61,6 @@ pub struct LocalCopyOptionsBuilder {
     pub(super) compression_level_override: Option<CompressionLevel>,
     pub(super) compression_level: CompressionLevel,
     pub(super) compression_threads: Option<std::num::NonZeroU8>,
-    pub(super) skip_compress: SkipCompressList,
 
     pub(super) open_noatime: bool,
     pub(super) whole_file: Option<bool>,
@@ -198,7 +196,6 @@ impl LocalCopyOptionsBuilder {
             compression_level_override: None,
             compression_level: CompressionLevel::Default,
             compression_threads: None,
-            skip_compress: SkipCompressList::default(),
             open_noatime: false,
             whole_file: None,
             copy_links: false,

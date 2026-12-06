@@ -9,8 +9,8 @@ use ::metadata::{ChmodModifiers, GroupMapping, UserMapping};
 use compress::algorithm::CompressionAlgorithm;
 use core::client::{
     AddressMode, BandwidthLimit, BatchConfig, ClientConfig, ClientConfigBuilder, CompressRequest,
-    CompressionSetting, DeleteMode, FilesFromSource, IconvSetting, SkipCompressList,
-    StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
+    CompressionSetting, DeleteMode, FilesFromSource, IconvSetting, StrongChecksumChoice,
+    TcpFastOpenMode, TransferTimeout,
 };
 use rsync_io::ssh;
 
@@ -214,10 +214,9 @@ pub(crate) struct ConfigInputs {
     /// Extended-attribute preservation level (0 = off, 1 = `-X`, 2 = `-XX`).
     #[cfg(all(any(unix, windows), feature = "xattr"))]
     pub(crate) xattrs: u8,
-    pub(crate) skip_compress_list: Option<SkipCompressList>,
-    /// Raw `--skip-compress` spec forwarded to the remote sender; `Some` only
-    /// when explicitly set.
-    pub(crate) skip_compress_spec: Option<String>,
+    /// `--skip-compress` value forwarded to the remote sender; `Some` only
+    /// when the option is given.
+    pub(crate) skip_compress_spec: Option<OsString>,
     /// `-C` / `--cvs-exclude` request, forwarded to the peer as the `C` letter.
     pub(crate) cvs_exclude: bool,
     pub(crate) itemize_changes: bool,
@@ -471,10 +470,6 @@ pub(crate) fn build_base_config(mut inputs: ConfigInputs) -> ClientConfigBuilder
     #[cfg(all(any(unix, windows), feature = "xattr"))]
     {
         builder = builder.xattrs(inputs.xattrs);
-    }
-
-    if let Some(list) = inputs.skip_compress_list.take() {
-        builder = builder.skip_compress(list);
     }
 
     if let Some(spec) = inputs.skip_compress_spec.take() {

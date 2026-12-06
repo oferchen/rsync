@@ -6,7 +6,6 @@ use compress::algorithm::CompressionAlgorithm;
 use compress::zlib::CompressionLevel;
 
 use super::LocalCopyOptionsBuilder;
-use crate::local_copy::skip_compress::SkipCompressList;
 
 impl LocalCopyOptionsBuilder {
     /// Sets the minimum file size for transfers.
@@ -86,13 +85,6 @@ impl LocalCopyOptionsBuilder {
     #[must_use]
     pub fn compression_level_override(mut self, level: Option<CompressionLevel>) -> Self {
         self.compression_level_override = level;
-        self
-    }
-
-    /// Sets the skip-compress list for file suffixes.
-    #[must_use]
-    pub fn skip_compress(mut self, list: SkipCompressList) -> Self {
-        self.skip_compress = list;
         self
     }
 }

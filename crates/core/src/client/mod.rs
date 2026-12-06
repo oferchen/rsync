@@ -107,7 +107,7 @@ pub use self::config::{
     CompressionSetting, ConfigConflict, DeleteMode, FilesFromPlan, FilesFromSource, FilterRuleKind,
     FilterRuleSpec, HumanReadableMode, HumanReadableModeParseError, IconvParseError, IconvSetting,
     ParseTcpFastOpenModeError, ReferenceDirectory, ReferenceDirectoryKind, StrongChecksumAlgorithm,
-    StrongChecksumChoice, TcpFastOpenMode, TransferTimeout, parse_skip_compress_list,
+    StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
 };
 pub use self::error::{
     CLIENT_SERVER_PROTOCOL_EXIT_CODE, ClientError, FEATURE_UNAVAILABLE_EXIT_CODE,
@@ -127,7 +127,6 @@ pub use self::summary::{
     ClientEntryKind, ClientEntryMetadata, ClientEvent, ClientEventKind, ClientSummary,
     ListOnlyEntryFields, RemoteItemizeFields, listing_order,
 };
-pub use engine::SkipCompressList;
 pub use engine::batch::{BatchConfig, BatchMode};
 pub use engine::local_copy::{DirMergeEnforcedKind, DirMergeOptions, check_alt_basis_dir_at};
 

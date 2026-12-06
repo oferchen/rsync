@@ -1234,8 +1234,8 @@ fn skip_compress_is_known_and_not_positional() {
     );
 }
 
-// upstream: options.c:3100-3101 - the forwarded skip-compress list is captured
-// so the server sender can build a SkipCompressList.
+// upstream: options.c:3100-3101 - a pull forwards the skip-compress list to
+// the server sender, which accepts it.
 #[test]
 fn long_flags_capture_skip_compress() {
     let args = vec![

@@ -1,15 +1,13 @@
 //! Setters and accessors for compression-related options (`--compress`,
-//! `--compress-choice`, `--compress-level`, skip-compress suffix list) on
+//! `--compress-choice`, `--compress-level`) on
 //! [`LocalCopyOptions`].
 
 use std::num::NonZeroU8;
-use std::path::Path;
 
 use compress::algorithm::CompressionAlgorithm;
 use compress::zlib::CompressionLevel;
 
 use super::types::LocalCopyOptions;
-use crate::local_copy::skip_compress::SkipCompressList;
 
 impl LocalCopyOptions {
     /// Requests that payload compression be enabled or disabled.
@@ -54,13 +52,6 @@ impl LocalCopyOptions {
     #[doc(alias = "--compress-level")]
     pub const fn with_compression_level(mut self, level: CompressionLevel) -> Self {
         self.compression_level_override = Some(level);
-        self
-    }
-
-    /// Overrides the suffix list used to disable compression for specific files.
-    #[must_use]
-    pub fn with_skip_compress(mut self, list: SkipCompressList) -> Self {
-        self.skip_compress = list;
         self
     }
 
@@ -123,16 +114,6 @@ impl LocalCopyOptions {
         } else {
             None
         }
-    }
-
-    /// Returns the skip-compress list associated with the options.
-    pub const fn skip_compress(&self) -> &SkipCompressList {
-        &self.skip_compress
-    }
-
-    /// Reports whether compression should be bypassed for `path`.
-    pub fn should_skip_compress(&self, path: &Path) -> bool {
-        self.skip_compress.matches_path(path)
     }
 }
 
@@ -261,20 +242,6 @@ mod tests {
             opts.with_compression_threads(None).compression_threads(),
             None
         );
-    }
-
-    #[test]
-    fn with_skip_compress_sets_list() {
-        let list = SkipCompressList::parse("gz/zip").unwrap();
-        let opts = LocalCopyOptions::new().with_skip_compress(list);
-        assert!(opts.should_skip_compress(Path::new("file.gz")));
-    }
-
-    #[test]
-    fn should_skip_compress_returns_false_for_non_matching() {
-        let list = SkipCompressList::parse("gz").unwrap();
-        let opts = LocalCopyOptions::new().with_skip_compress(list);
-        assert!(!opts.should_skip_compress(Path::new("file.txt")));
     }
 
     #[test]

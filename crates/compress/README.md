@@ -20,7 +20,6 @@ and decoders for zlib, zstd, and LZ4 with zero internal output allocations.
 - `zstd` - zstandard codec with optional multi-threaded mode
 - `lz4` - LZ4 frame codec
 - `strategy` - algorithm selection, negotiation, and adaptive level control
-- `skip_compress` - suffix-based skip list (files that compress poorly)
 - `algorithm` - `CompressionAlgorithm` enum and default level constants
 
 ## Dependencies

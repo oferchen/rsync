@@ -1,8 +1,8 @@
 use super::{
     ClientConfig, CompressRequest, CompressionAlgorithm, CompressionLevel, CompressionSetting,
-    SkipCompressList,
 };
 use crate::client::config::compress_request::level_value;
+use std::ffi::OsStr;
 use std::num::{NonZeroU8, NonZeroU32, NonZeroUsize};
 
 impl ClientConfig {
@@ -79,19 +79,13 @@ impl ClientConfig {
         self.compression_setting
     }
 
-    /// Returns the suffix list that disables compression for matching files.
-    pub const fn skip_compress(&self) -> &SkipCompressList {
-        &self.skip_compress
-    }
-
-    /// Returns the raw `--skip-compress` spec to forward to the remote sender.
+    /// Returns the `--skip-compress` value to forward to the remote sender.
     ///
-    /// `Some` only when the suffix list was explicitly set; the built-in default
-    /// list is never forwarded, matching upstream's NULL `skip_compress` global
-    /// (options.c:156, forwarded at options.c:3035-3036).
+    /// `Some` only when the option was given, matching upstream's NULL
+    /// `skip_compress` global (options.c:157, forwarded at options.c:3100-3101).
     #[must_use]
     #[doc(alias = "--skip-compress")]
-    pub fn skip_compress_spec(&self) -> Option<&str> {
+    pub fn skip_compress_spec(&self) -> Option<&OsStr> {
         self.skip_compress_spec.as_deref()
     }
 
@@ -338,12 +332,6 @@ mod tests {
     fn compression_algorithm_default_is_valid() {
         let config = default_config();
         let _algo = config.compression_algorithm();
-    }
-
-    #[test]
-    fn skip_compress_default_exists() {
-        let config = default_config();
-        let _skip = config.skip_compress();
     }
 
     #[test]

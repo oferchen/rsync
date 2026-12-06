@@ -152,12 +152,6 @@ impl<'a> CopyContext<'a> {
         self.options.compress_enabled()
     }
 
-    /// Returns whether compression should be used for this file, considering
-    /// the skip-compress suffix list.
-    pub(super) fn should_compress(&self, relative: &Path) -> bool {
-        self.compress_enabled() && !self.options.should_skip_compress(relative)
-    }
-
     pub(super) const fn block_size_override(&self) -> Option<NonZeroU32> {
         self.options.block_size_override()
     }
