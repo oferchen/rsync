@@ -9,7 +9,7 @@ pub(crate) enum HostPattern {
     Ipv4 { network: Ipv4Addr, prefix: u8 },
     /// Matches an IPv6 network with CIDR prefix.
     Ipv6 { network: Ipv6Addr, prefix: u8 },
-    /// Matches by hostname pattern (exact, suffix, or wildcard).
+    /// Matches the peer's name against a glob token.
     Hostname(HostnamePattern),
     /// Matches when the client's resolved hostname is a member of a netgroup
     /// (`@name` token). Holds the netgroup name (the text after `@`).
@@ -57,7 +57,7 @@ impl HostPattern {
     /// Parses a host pattern from a string token.
     ///
     /// Accepts `*`, `all`, IPv4/IPv6 addresses with optional CIDR prefix,
-    /// and hostname patterns (exact, suffix with leading `.`, or wildcard).
+    /// and hostname globs.
     pub(crate) fn parse(token: &str) -> Result<Self, String> {
         let token = token.trim();
         if token.is_empty() {
@@ -353,25 +353,17 @@ fn token_is_forward_resolvable(token: &str) -> bool {
         .any(|b| matches!(b, b':' | b'/' | b'*' | b'?' | b'['))
 }
 
-/// A pattern for matching hostnames.
+/// A `hosts allow`/`hosts deny` token that names hosts rather than addresses.
 ///
-/// Supports exact matching, suffix matching (leading dot), and wildcard matching.
+/// upstream: access.c:61 `iwildmatch(tok, host)` - the token is one glob,
+/// matched against the whole peer name. There is no other pattern form: a
+/// leading dot does not mean "any host under this domain", and a root dot at
+/// the end of the token or of the name is an ordinary character.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HostnamePattern {
-    kind: HostnamePatternKind,
-    /// The original (lowercased) token text, retained for forward-DNS
-    /// resolution. Upstream `access.c:match_hostname` forward-resolves the raw
-    /// token; retaining it here lets [`HostnamePattern::forward_resolve_matches`]
-    /// resolve exactly what upstream would, independent of the reverse-match
-    /// pattern kind.
-    original: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum HostnamePatternKind {
-    Exact(String),
-    Suffix(String),
-    Wildcard(String),
+    /// The token, lowercased as access.c:332 `strlower(list2)` lowercases the
+    /// whole host list, and otherwise as written.
+    token: String,
 }
 
 impl HostnamePattern {
@@ -385,36 +377,8 @@ impl HostnamePattern {
         // so an IDN token is folded to its A-label form before it is matched
         // or forward-resolved. A token that cannot be folded stays as typed
         // and so matches nothing rather than too much.
-        let trimmed = core::idn::host_to_ascii(trimmed);
-        let trimmed = trimmed.as_ref();
-
-        // upstream: access.c:332 `strlower(list2)` lowercases the whole host
-        // list before tokenizing; the token is used verbatim (dots retained)
-        // for the forward `gethostbyname` lookup at access.c:68.
-        let original = trimmed.to_ascii_lowercase();
-
-        let normalized = trimmed.trim_end_matches('.');
-        let lower = normalized.to_ascii_lowercase();
-
-        if lower.bytes().any(is_wildmatch_metachar) {
-            return Ok(Self {
-                kind: HostnamePatternKind::Wildcard(lower),
-                original,
-            });
-        }
-
-        if lower.starts_with('.') {
-            let suffix = lower.trim_start_matches('.').to_owned();
-            return Ok(Self {
-                kind: HostnamePatternKind::Suffix(suffix),
-                original,
-            });
-        }
-
-        Ok(Self {
-            kind: HostnamePatternKind::Exact(lower),
-            original,
-        })
+        let token = core::idn::host_to_ascii(trimmed).to_ascii_lowercase();
+        Ok(Self { token })
     }
 
     /// Forward-resolves this hostname token and matches `addr` against the
@@ -426,11 +390,11 @@ impl HostnamePattern {
     /// [`token_is_forward_resolvable`]; resolution goes through the shared
     /// [`module_state::forward_resolve`] seam so failures fail closed.
     fn forward_resolve_matches(&self, peer: &PeerAddress, deny: bool) -> bool {
-        if !token_is_forward_resolvable(&self.original) {
+        if !token_is_forward_resolvable(&self.token) {
             return false;
         }
 
-        match module_state::forward_resolve(&self.original) {
+        match module_state::forward_resolve(&self.token) {
             // upstream: access.c:84-130 - a successful lookup matches only when
             // one of the returned records IS the peer; a peer string that
             // `getaddrinfo` cannot parse leaves `a` NULL and matches none.
@@ -445,57 +409,15 @@ impl HostnamePattern {
         }
     }
 
+    /// Whether the peer name `hostname` matches this token.
+    ///
+    /// upstream: access.c:61 `iwildmatch(tok, host)` - the full shell-glob
+    /// matcher, case-insensitive on both sides, so the resolver's case and the
+    /// uppercase `UNKNOWN`/`UNDETERMINED` placeholders (clientname.c:93-95)
+    /// match a lowercased token.
     fn matches(&self, hostname: &str) -> bool {
-        // Every pattern kind is lowercased at parse time (mirroring upstream's
-        // `strlower(list2)`, access.c:268), so the comparison must fold the HOST
-        // too - upstream's matcher is `iwildmatch`, the case-INSENSITIVE form
-        // (access.c:57). The resolved name keeps the resolver's case, and
-        // `UNKNOWN`/`UNDETERMINED`, which upstream documents as usable in a
-        // `hosts allow` line (clientname.c:93-95), are uppercase.
-        let folded = hostname.to_ascii_lowercase();
-        let hostname = folded.as_str();
-        match &self.kind {
-            HostnamePatternKind::Exact(expected) => hostname == expected,
-            HostnamePatternKind::Suffix(suffix) => {
-                if suffix.is_empty() {
-                    return true;
-                }
-
-                if hostname == suffix {
-                    return true;
-                }
-
-                if hostname.len() <= suffix.len() {
-                    return false;
-                }
-
-                hostname.ends_with(suffix)
-                    && hostname
-                        .as_bytes()
-                        .get(hostname.len() - suffix.len() - 1)
-                        .is_some_and(|byte| *byte == b'.')
-            }
-            // upstream: access.c:61 `iwildmatch(tok, host)` - the token is
-            // matched with the full shell-glob matcher, not a `*`/`?`-only
-            // one, so bracket expressions work in a host token.
-            HostnamePatternKind::Wildcard(pattern) => {
-                filters::iwildmatch(pattern.as_bytes(), hostname.as_bytes())
-            }
-        }
+        filters::iwildmatch(self.token.as_bytes(), hostname.as_bytes())
     }
-}
-
-/// Returns whether `byte` makes a `hosts allow`/`hosts deny` token a glob
-/// rather than a literal name.
-///
-/// upstream: access.c:68 `tok[strcspn(tok, ":/*?[")]` - `[` is a wildcard
-/// metacharacter, on equal footing with `*` and `?`, and disqualifies the token
-/// from forward DNS for exactly that reason. `\` joins them because
-/// `iwildmatch()` reads it as an escape. `:` and `/` are absent here: they
-/// never reach a hostname pattern, having been consumed as address or CIDR
-/// syntax by [`HostPattern::parse`].
-const fn is_wildmatch_metachar(byte: u8) -> bool {
-    matches!(byte, b'*' | b'?' | b'[' | b'\\')
 }
 
 /// Warns the operator that `proxy protocol = true` with no trusted-proxy list

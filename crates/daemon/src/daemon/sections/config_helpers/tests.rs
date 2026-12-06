@@ -669,13 +669,33 @@ mod config_helpers_tests {
         assert!(!pattern.matches("example.org"));
     }
 
+    /// WHY: access.c:61 matches a token with `iwildmatch(tok, host)` and
+    /// nothing else, so a leading dot is a literal character. Reading
+    /// `.example.com` as "any host under example.com" would admit hosts through
+    /// `hosts allow` that rsync 3.5.2 refuses.
     #[test]
-    fn hostname_pattern_suffix_match() {
+    fn a_leading_dot_token_is_a_literal_name() {
         let pattern = HostnamePattern::parse(".example.com").unwrap();
-        assert!(pattern.matches("www.example.com"));
-        assert!(pattern.matches("foo.bar.example.com"));
-        assert!(pattern.matches("example.com"));
-        assert!(!pattern.matches("notexample.com"));
+        assert!(!pattern.matches("www.example.com"));
+        assert!(!pattern.matches("example.com"));
+        assert!(pattern.matches(".example.com"));
+    }
+
+    /// WHY: measured against rsync 3.5.2 with a peer the resolver names
+    /// `dotted.example.`: `hosts allow = dotted.example.` admits it and
+    /// `hosts allow = dotted.example` refuses it. The root dot is part of both
+    /// the token and the name.
+    #[test]
+    fn a_root_dot_is_part_of_the_token_and_of_the_name() {
+        let matches =
+            |token: &str, host: &str| HostnamePattern::parse(token).unwrap().matches(host);
+
+        assert!(matches("dotted.example.", "dotted.example."));
+        assert!(!matches("dotted.example", "dotted.example."));
+        assert!(!matches("dotted.example.", "dotted.example"));
+        assert!(matches("DOTTED.Example.", "Dotted.EXAMPLE."));
+        assert!(matches("*.example.", "dotted.example."));
+        assert!(!matches("*.example", "dotted.example."));
     }
 
     #[test]

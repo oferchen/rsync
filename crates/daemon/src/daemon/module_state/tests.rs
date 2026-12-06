@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::*;
 // Host pattern types are defined in the parent daemon module (via include!() of config_helpers.rs).
-use crate::daemon::{HostPattern, HostnamePattern, HostnamePatternKind};
+use crate::daemon::HostPattern;
 
 #[test]
 fn module_definition_default() {
@@ -123,10 +123,7 @@ fn module_definition_allow_short_circuit_skips_dns_fail_closed_guard() {
             network: Ipv4Addr::new(192, 168, 0, 0),
             prefix: 16,
         }],
-        hosts_deny: vec![HostPattern::Hostname(HostnamePattern {
-            kind: HostnamePatternKind::Suffix("bad.example".to_owned()),
-            original: ".bad.example".to_owned(),
-        })],
+        hosts_deny: vec![hostname_glob("*.bad.example")],
         ..Default::default()
     };
     let allowed = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50));
@@ -187,10 +184,7 @@ fn module_definition_matches_upstream_rsync_fns_allow_list() {
 #[test]
 fn module_definition_requires_hostname_lookup_when_hostname_pattern() {
     let def = ModuleDefinition {
-        hosts_allow: vec![HostPattern::Hostname(HostnamePattern {
-            kind: HostnamePatternKind::Suffix("example.com".to_owned()),
-            original: ".example.com".to_owned(),
-        })],
+        hosts_allow: vec![hostname_glob("*.example.com")],
         ..Default::default()
     };
     assert!(def.requires_hostname_lookup());
@@ -452,31 +446,54 @@ fn aborted_transfer_releases_connection_slot() {
         .expect("a released slot must admit a new connection");
 }
 
+// WHY: rsync 3.5.2 uses the name getnameinfo() returns unchanged
+// (clientname.c:147-153) and forward-confirms that same string
+// (clientname.c:434). Measured with a hosts-file line `127.0.0.1
+// dotted.example.`: the daemon logs `connect from dotted.example.`. Dropping
+// the root dot would log, export and match a name the resolver never gave.
 #[test]
-fn normalize_hostname_removes_trailing_dot() {
-    let result = hostname::normalize_hostname_owned("example.com.".to_owned());
-    assert_eq!(result, "example.com");
+fn a_reverse_name_keeps_its_root_dot() {
+    clear_test_hostname_overrides();
+    let peer = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 9));
+    set_test_hostname_override(peer, Some("dotted.example."));
+
+    set_test_forward_override("dotted.example", &[peer]);
+    assert_eq!(
+        resolve_peer_hostname(peer)
+            .unwrap_err()
+            .log_line()
+            .as_deref(),
+        Some("forward name lookup for dotted.example. failed: Name or service not known"),
+        "the forward confirmation must ask for the rooted name, not a trimmed one"
+    );
+
+    set_test_forward_override("dotted.example.", &[peer]);
+    assert_eq!(
+        resolve_peer_hostname(peer).as_deref(),
+        Ok("dotted.example.")
+    );
 }
 
+// WHY: a `hosts allow`/`hosts deny` hostname token goes to getaddrinfo() as
+// written (access.c:77). `gw.example.` is a rooted name and `gw.example` is
+// subject to the resolver's search list, so they are different questions.
 #[test]
-fn normalize_hostname_lowercases() {
-    let result = hostname::normalize_hostname_owned("EXAMPLE.COM".to_owned());
-    assert_eq!(result, "example.com");
-}
+fn a_token_forward_lookup_keeps_its_root_dot() {
+    clear_test_hostname_overrides();
+    let gateway = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
+    set_test_forward_override("gw.example.", &[gateway]);
 
-#[test]
-fn normalize_hostname_combined() {
-    let result = hostname::normalize_hostname_owned("Example.COM.".to_owned());
-    assert_eq!(result, "example.com");
+    assert_eq!(
+        hostname::forward_resolve("GW.Example."),
+        Some(vec![std::net::SocketAddr::new(gateway, 0)])
+    );
+    assert_eq!(hostname::forward_resolve("gw.example"), None);
 }
 
 #[test]
 fn module_peer_hostname_returns_none_when_lookup_disabled() {
     let def = ModuleDefinition {
-        hosts_allow: vec![HostPattern::Hostname(HostnamePattern {
-            kind: HostnamePatternKind::Suffix("example.com".to_owned()),
-            original: ".example.com".to_owned(),
-        })],
+        hosts_allow: vec![hostname_glob("*.example.com")],
         ..Default::default()
     };
     let mut cache = None;
@@ -500,10 +517,7 @@ fn module_peer_hostname_returns_none_when_no_hostname_patterns() {
 #[test]
 fn module_peer_hostname_uses_cache() {
     let def = ModuleDefinition {
-        hosts_allow: vec![HostPattern::Hostname(HostnamePattern {
-            kind: HostnamePatternKind::Suffix("example.com".to_owned()),
-            original: ".example.com".to_owned(),
-        })],
+        hosts_allow: vec![hostname_glob("*.example.com")],
         ..Default::default()
     };
     let mut cache = Some(Ok("cached.example.com".to_owned()));
@@ -697,10 +711,7 @@ fn per_module_reverse_lookup_gates_resolution_when_global_disabled() {
     set_test_hostname_override(addr, Some("host.example.com"));
     set_test_forward_override("host.example.com", &[addr]);
 
-    let hosts_allow = vec![HostPattern::Hostname(HostnamePattern {
-        kind: HostnamePatternKind::Suffix("example.com".to_owned()),
-        original: ".example.com".to_owned(),
-    })];
+    let hosts_allow = vec![hostname_glob("*.example.com")];
     let global_reverse_lookup = false;
 
     let enabled = ModuleDefinition {
@@ -903,4 +914,10 @@ fn a_record_with_no_scope_or_the_peers_scope_names_the_peer() {
             "a record on scope {record_scope} must refuse fe80::1%2"
         );
     }
+}
+
+fn hostname_glob(token: &str) -> HostPattern {
+    let pattern = HostPattern::parse(token).expect("valid host token");
+    assert!(matches!(pattern, HostPattern::Hostname(_)), "{token}");
+    pattern
 }
