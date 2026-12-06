@@ -31,13 +31,13 @@ pub fn decode_rdev<R: Read>(
     prev_rdev_major: u32,
     protocol_version: u8,
 ) -> io::Result<(u32, u32)> {
-    let major = if flags & ((XMIT_SAME_RDEV_MAJOR as u32) << 8) != 0 {
+    let major = if flags & (u32::from(XMIT_SAME_RDEV_MAJOR) << 8) != 0 {
         prev_rdev_major
     } else if protocol_version >= 28 {
         read_varint30_int(reader, protocol_version)? as u32
     } else {
         // Protocol < 28: use XMIT_SAME_RDEV_PRE28 flag
-        if flags & (XMIT_SAME_RDEV_PRE28 as u32) != 0 {
+        if flags & u32::from(XMIT_SAME_RDEV_PRE28) != 0 {
             prev_rdev_major
         } else {
             read_varint30_int(reader, protocol_version)? as u32
@@ -48,11 +48,11 @@ pub fn decode_rdev<R: Read>(
         read_varint(reader)? as u32
     } else if protocol_version >= 28 {
         // Protocol 28-29: check XMIT_RDEV_MINOR_8_PRE30 flag
-        let minor_8_bit = (flags & ((XMIT_RDEV_MINOR_8_PRE30 as u32) << 8)) != 0;
+        let minor_8_bit = (flags & (u32::from(XMIT_RDEV_MINOR_8_PRE30) << 8)) != 0;
         if minor_8_bit {
             let mut buf = [0u8; 1];
             reader.read_exact(&mut buf)?;
-            buf[0] as u32
+            u32::from(buf[0])
         } else {
             read_int(reader)? as u32
         }

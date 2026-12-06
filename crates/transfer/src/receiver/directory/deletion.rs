@@ -340,7 +340,7 @@ fn order_deletions_upstream(entries: Vec<DeletedEntry>) -> Vec<DeletedEntry> {
     let mut children_of: HashMap<PathBuf, Vec<usize>> = HashMap::new();
     let mut roots: BTreeMap<DirKey, Vec<usize>> = BTreeMap::new();
     for (i, e) in nodes.iter().enumerate() {
-        let parent = e.rel.parent().map(Path::to_path_buf).unwrap_or_default();
+        let parent = e.rel.parent().map_or_default(Path::to_path_buf);
         if deleted.contains(&parent) {
             children_of.entry(parent).or_default().push(i);
         } else {
@@ -1018,7 +1018,7 @@ impl ReceiverContext {
         writer: &mut W,
     ) -> io::Result<(DeleteStats, i32, Vec<&'v DeletedEntry>)> {
         #[cfg(unix)]
-        let sandbox_ref = sandbox.map(|arc| arc.as_ref());
+        let sandbox_ref = sandbox.map(std::convert::AsRef::as_ref);
         let mut stats = DeleteStats::new();
         let mut io_err_bits = 0;
         let mut removed = Vec::new();
@@ -1702,8 +1702,10 @@ impl ReceiverContext {
                         let file_type = entry.file_type().ok();
                         (
                             entry.file_name(),
-                            file_type.as_ref().is_some_and(|ft| ft.is_dir()),
-                            file_type.as_ref().is_some_and(|ft| ft.is_symlink()),
+                            file_type.as_ref().is_some_and(std::fs::FileType::is_dir),
+                            file_type
+                                .as_ref()
+                                .is_some_and(std::fs::FileType::is_symlink),
                         )
                     })
                     .collect();
@@ -1908,8 +1910,7 @@ impl ReceiverContext {
                             },
                         });
                     } else {
-                        let mut emptied = emptied;
-                        if relist_doomed && is_dir && !is_symlink {
+                        let emptied = if relist_doomed && is_dir && !is_symlink {
                             subtree.clear();
                             let parent = entry_rel
                                 .parent()
@@ -1924,7 +1925,7 @@ impl ReceiverContext {
                                 Some(chain) => DeletionFilter::PerDir(chain),
                                 None => DeletionFilter::Flat(&apply_flat_chain),
                             };
-                            emptied = record_doomed_dir_descendants(
+                            record_doomed_dir_descendants(
                                 #[cfg(unix)]
                                 sandbox_ref,
                                 &dest_dir_owned,
@@ -1934,8 +1935,10 @@ impl ReceiverContext {
                                 &mut filter,
                                 &mut notices,
                                 &mut subtree,
-                            );
-                        }
+                            )
+                        } else {
+                            emptied
+                        };
                         let removal = if !emptied {
                             // The directory a protected descendant keeps
                             // stays; only its recorded victims go.
@@ -2179,8 +2182,8 @@ impl ReceiverContext {
             // the flat global chain (complete when no per-dir merges exist) -
             // not of pruning the scan set.
             if entry.is_dir() && entry.content_dir() {
-                dir_children.entry(relative.to_path_buf()).or_default();
-                content_dirs.insert(relative.to_path_buf());
+                dir_children.entry(relative.clone()).or_default();
+                content_dirs.insert(relative.clone());
             }
         }
 

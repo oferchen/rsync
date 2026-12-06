@@ -849,7 +849,7 @@ mod capability_flags_per_version {
 
     #[test]
     fn test_version_capability_matrix() {
-        for caps in VERSION_CAPABILITIES.iter() {
+        for caps in &VERSION_CAPABILITIES {
             let protocol = ProtocolVersion::from_supported(caps.version)
                 .unwrap_or_else(|| panic!("Protocol {} should be supported", caps.version));
 

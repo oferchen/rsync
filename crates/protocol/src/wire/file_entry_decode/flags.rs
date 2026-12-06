@@ -57,7 +57,7 @@ pub fn decode_flags<R: Read>(
         // - XMIT_EXTENDED_FLAGS was written for flags=0 to avoid ambiguity
         if flags == 0 {
             Ok((0, true))
-        } else if flags == XMIT_EXTENDED_FLAGS as u32 {
+        } else if flags == u32::from(XMIT_EXTENDED_FLAGS) {
             Ok((0, false))
         } else {
             Ok((flags, false))
@@ -76,7 +76,7 @@ pub fn decode_flags<R: Read>(
             reader.read_exact(&mut second_byte)?;
             let flags1 = second_byte[0];
 
-            let flags = (flags0 as u32) | ((flags1 as u32) << 8);
+            let flags = u32::from(flags0) | (u32::from(flags1) << 8);
 
             // Detect the safe-file-list IO-error end-of-list sentinel.
             // Wire: [XMIT_EXTENDED_FLAGS, XMIT_IO_ERROR_ENDLIST] + varint(err).
@@ -87,13 +87,13 @@ pub fn decode_flags<R: Read>(
             // XMIT_IO_ERROR_ENDLIST shares its bit with XMIT_HLINK_FIRST; a bitmask
             // test would fire on any hardlink-leader or atime-inherit entry that also
             // has bit 0x1000 set. Exact equality is the only safe check.
-            if flags == (XMIT_EXTENDED_FLAGS as u32) | ((XMIT_IO_ERROR_ENDLIST as u32) << 8) {
+            if flags == u32::from(XMIT_EXTENDED_FLAGS) | (u32::from(XMIT_IO_ERROR_ENDLIST) << 8) {
                 return Ok((flags, true));
             }
 
             Ok((flags, false))
         } else {
-            Ok((flags0 as u32, false))
+            Ok((u32::from(flags0), false))
         }
     } else {
         let mut byte = [0u8; 1];
@@ -103,7 +103,7 @@ pub fn decode_flags<R: Read>(
         if flags == 0 {
             Ok((0, true))
         } else {
-            Ok((flags as u32, false))
+            Ok((u32::from(flags), false))
         }
     }
 }
@@ -141,7 +141,7 @@ pub fn decode_end_marker<R: Read>(
     if use_varint_flags {
         let error = read_varint(reader)?;
         Ok(if error == 0 { None } else { Some(error) })
-    } else if use_safe_file_list && (flags & ((XMIT_IO_ERROR_ENDLIST as u32) << 8)) != 0 {
+    } else if use_safe_file_list && (flags & (u32::from(XMIT_IO_ERROR_ENDLIST) << 8)) != 0 {
         let error = read_varint(reader)?;
         Ok(Some(error))
     } else {

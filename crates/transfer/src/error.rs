@@ -39,7 +39,7 @@ pub enum DeltaTransferError {
 #[derive(Debug, Error)]
 pub enum DeltaFatalError {
     /// Disk full - abort to prevent partial writes and data corruption.
-    #[error("Disk full at {}{}", path.display(), bytes_needed.map(|b| format!(" ({b} bytes needed)")).unwrap_or_default())]
+    #[error("Disk full at {}{}", path.display(), bytes_needed.map_or_default(|b| format!(" ({b} bytes needed)")))]
     DiskFull {
         /// Path where disk full was detected.
         path: PathBuf,
@@ -125,7 +125,9 @@ pub fn categorize_io_error(
     path: &std::path::Path,
     operation: &str,
 ) -> DeltaTransferError {
-    use io::ErrorKind::*;
+    use io::ErrorKind::{
+        Interrupted, NotFound, PermissionDenied, ReadOnlyFilesystem, StorageFull, WouldBlock,
+    };
 
     match err.kind() {
         WouldBlock | Interrupted => DeltaTransferError::Recoverable(DeltaRecoverableError::Io {
@@ -286,10 +288,11 @@ pub fn flush_retry<W: Write>(writer: &mut W) -> io::Result<()> {
 pub fn rerr_for_io_error(error: &io::Error) -> i32 {
     // upstream: errcode.h RERR_PROTOCOL=2 - a tagged protocol violation
     // outranks the generic InvalidData => RERR_STREAMIO mapping below.
-    if error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>())
-    {
+    if error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::ProtocolViolation,
+        >,
+    ) {
         return 2;
     }
 
@@ -318,10 +321,11 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
     // upstream: errcode.h RERR_MALLOC=22 - my_alloc() refusing a request at
     // --max-alloc (util2.c:75-80) is tagged at its call site; without the tag
     // the OutOfMemory kind would fall through to RERR_FILEIO.
-    if error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<protocol::MallocFailure>())
-    {
+    if error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            protocol::MallocFailure,
+        >,
+    ) {
         return 22;
     }
 

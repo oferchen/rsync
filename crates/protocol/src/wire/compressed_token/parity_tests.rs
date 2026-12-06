@@ -37,42 +37,42 @@ enum Algo {
 impl Algo {
     fn encoder(self) -> CompressedTokenEncoder {
         match self {
-            Algo::Zlib => CompressedTokenEncoder::new(CompressionLevel::Default, 31),
-            Algo::Zlibx => {
+            Self::Zlib => CompressedTokenEncoder::new(CompressionLevel::Default, 31),
+            Self::Zlibx => {
                 let mut enc = CompressedTokenEncoder::new(CompressionLevel::Default, 31);
                 enc.set_zlibx(true);
                 enc
             }
             #[cfg(feature = "zstd")]
-            Algo::Zstd => CompressedTokenEncoder::new_zstd(3, None).unwrap(),
+            Self::Zstd => CompressedTokenEncoder::new_zstd(3, None).unwrap(),
             #[cfg(feature = "lz4")]
-            Algo::Lz4 => CompressedTokenEncoder::new_lz4(),
+            Self::Lz4 => CompressedTokenEncoder::new_lz4(),
         }
     }
 
     fn decoder(self) -> CompressedTokenDecoder {
         match self {
-            Algo::Zlib => CompressedTokenDecoder::new(),
-            Algo::Zlibx => {
+            Self::Zlib => CompressedTokenDecoder::new(),
+            Self::Zlibx => {
                 let mut dec = CompressedTokenDecoder::new();
                 dec.set_zlibx(true);
                 dec
             }
             #[cfg(feature = "zstd")]
-            Algo::Zstd => CompressedTokenDecoder::new_zstd().unwrap(),
+            Self::Zstd => CompressedTokenDecoder::new_zstd().unwrap(),
             #[cfg(feature = "lz4")]
-            Algo::Lz4 => CompressedTokenDecoder::new_lz4(),
+            Self::Lz4 => CompressedTokenDecoder::new_lz4(),
         }
     }
 
-    fn all() -> Vec<Algo> {
+    fn all() -> Vec<Self> {
         vec![
-            Algo::Zlib,
-            Algo::Zlibx,
+            Self::Zlib,
+            Self::Zlibx,
             #[cfg(feature = "zstd")]
-            Algo::Zstd,
+            Self::Zstd,
             #[cfg(feature = "lz4")]
-            Algo::Lz4,
+            Self::Lz4,
         ]
     }
 }

@@ -1181,8 +1181,11 @@ mod tests {
             "the who_am_i() tag must name the receiver"
         );
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "the refusal must map to RERR_PROTOCOL"
         );
     }

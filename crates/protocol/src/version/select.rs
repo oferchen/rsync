@@ -51,7 +51,7 @@ where
         match ProtocolVersion::from_peer_advertisement(advertised) {
             Ok(proto) => {
                 let value = proto.as_u8();
-                if value as u32 >= u64::BITS {
+                if u32::from(value) >= u64::BITS {
                     continue;
                 }
 

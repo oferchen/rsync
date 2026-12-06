@@ -27,19 +27,15 @@ pub struct TransferDeadline {
 }
 
 impl TransferDeadline {
-    /// Creates a deadline from an optional wall-clock `SystemTime`.
+    /// Creates a deadline from a wall-clock `SystemTime`.
     ///
-    /// Returns `None` if no deadline is configured. If the deadline is already
-    /// in the past, returns a deadline that triggers immediately.
-    pub fn from_system_time(stop_at: Option<SystemTime>) -> Option<Self> {
-        stop_at.map(|deadline| {
-            let now = SystemTime::now();
-            let instant = match deadline.duration_since(now) {
-                Ok(remaining) => Instant::now() + remaining,
-                Err(_) => Instant::now(), // Already past
-            };
-            Self { instant }
-        })
+    /// A deadline already in the past triggers immediately.
+    pub fn from_system_time(deadline: SystemTime) -> Self {
+        let instant = match deadline.duration_since(SystemTime::now()) {
+            Ok(remaining) => Instant::now() + remaining,
+            Err(_) => Instant::now(), // Already past
+        };
+        Self { instant }
     }
 
     /// Returns `true` if the deadline has been reached.
@@ -62,24 +58,15 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn from_system_time_none_returns_none() {
-        assert!(TransferDeadline::from_system_time(None).is_none());
-    }
-
-    #[test]
     fn from_system_time_future_returns_some() {
         let future = SystemTime::now() + Duration::from_secs(3600);
-        let deadline = TransferDeadline::from_system_time(Some(future));
-        assert!(deadline.is_some());
-        assert!(!deadline.unwrap().is_reached());
+        assert!(!TransferDeadline::from_system_time(future).is_reached());
     }
 
     #[test]
     fn from_system_time_past_returns_reached() {
         let past = SystemTime::now() - Duration::from_secs(1);
-        let deadline = TransferDeadline::from_system_time(Some(past));
-        assert!(deadline.is_some());
-        assert!(deadline.unwrap().is_reached());
+        assert!(TransferDeadline::from_system_time(past).is_reached());
     }
 
     #[test]
@@ -92,7 +79,7 @@ mod tests {
     #[test]
     fn deadline_debug_format() {
         let future = SystemTime::now() + Duration::from_secs(60);
-        let deadline = TransferDeadline::from_system_time(Some(future)).unwrap();
+        let deadline = TransferDeadline::from_system_time(future);
         let debug = format!("{deadline:?}");
         assert!(debug.contains("TransferDeadline"));
     }
@@ -100,7 +87,7 @@ mod tests {
     #[test]
     fn deadline_clone() {
         let future = SystemTime::now() + Duration::from_secs(60);
-        let deadline = TransferDeadline::from_system_time(Some(future)).unwrap();
+        let deadline = TransferDeadline::from_system_time(future);
         let cloned = deadline;
         assert!(!cloned.is_reached());
     }

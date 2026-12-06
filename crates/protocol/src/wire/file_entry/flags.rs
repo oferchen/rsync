@@ -178,17 +178,17 @@ pub fn calculate_time_flags(
 
     // Same atime (non-directories only)
     if preserve_atimes && !is_dir && atime == prev_atime {
-        flags |= XMIT_SAME_ATIME as u16; // bit 6 of extended byte
+        flags |= u16::from(XMIT_SAME_ATIME); // bit 6 of extended byte
     }
 
     // Crtime equals mtime (bits 16+, varint mode)
     if preserve_crtimes && crtime == mtime {
-        flags |= (XMIT_CRTIME_EQ_MTIME as u16) << 8; // bit 1 of extended16 byte
+        flags |= u16::from(XMIT_CRTIME_EQ_MTIME) << 8; // bit 1 of extended16 byte
     }
 
     // Mtime nanoseconds (protocol 31+)
     if protocol_version >= 31 && mtime_nsec != 0 {
-        flags |= XMIT_MOD_NSEC as u16; // bit 5 of extended byte
+        flags |= u16::from(XMIT_MOD_NSEC); // bit 5 of extended byte
     }
 
     flags

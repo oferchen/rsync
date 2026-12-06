@@ -224,8 +224,9 @@ pub fn read_token<R: Read>(reader: &mut R) -> io::Result<Option<i32>> {
     }
 }
 
-/// Rejects an uncompressed literal-token length larger than [`CHUNK_SIZE`], the
-/// per-token cap upstream's own sender enforces when chunking literal data
+/// Rejects an uncompressed literal-token length larger than [`CHUNK_SIZE`].
+///
+/// [`CHUNK_SIZE`] is the per-token cap upstream's own sender enforces when chunking literal data
 /// (`token.c:simple_send_token()` lines 321-326). The receiver aborts with a
 /// `RERR_PROTOCOL`-mapped error rather than reserving an oversized buffer.
 ///

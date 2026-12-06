@@ -275,7 +275,7 @@ fn golden_v28_symlink_roundtrip() {
     assert_eq!(read_entry.name(), "mylink");
     assert!(read_entry.is_symlink());
     assert_eq!(
-        read_entry.link_target().map(|p| p.to_path_buf()),
+        read_entry.link_target().cloned(),
         Some("/usr/bin/foo".into())
     );
 }
@@ -651,10 +651,7 @@ fn golden_v28_multi_entry_roundtrip() {
     let r4 = reader.read_entry(&mut cursor).unwrap().unwrap();
     assert_eq!(r4.name(), "latest");
     assert!(r4.is_symlink());
-    assert_eq!(
-        r4.link_target().map(|p| p.to_path_buf()),
-        Some("src/main.rs".into())
-    );
+    assert_eq!(r4.link_target().cloned(), Some("src/main.rs".into()));
 
     // End of list
     let end = reader.read_entry(&mut cursor).unwrap();
@@ -1303,10 +1300,7 @@ fn golden_v28_mixed_all_preserves_roundtrip() {
     let r6 = reader.read_entry(&mut cursor).unwrap().unwrap();
     assert_eq!(r6.name(), "link");
     assert!(r6.is_symlink());
-    assert_eq!(
-        r6.link_target().map(|p| p.to_path_buf()),
-        Some("config.yml".into())
-    );
+    assert_eq!(r6.link_target().cloned(), Some("config.yml".into()));
 
     let end = reader.read_entry(&mut cursor).unwrap();
     assert!(end.is_none());

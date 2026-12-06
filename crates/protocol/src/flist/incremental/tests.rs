@@ -181,8 +181,7 @@ fn test_into_iter() {
     incremental.push(make_file("a.txt"));
     incremental.push(make_file("b.txt"));
 
-    let entries: Vec<_> = incremental.into_iter().collect();
-    assert_eq!(entries.len(), 2);
+    assert_eq!(incremental.into_iter().count(), 2);
 }
 
 #[test]
@@ -273,7 +272,11 @@ fn test_finalize_multiple_orphans_same_missing_parent() {
     assert_eq!(result.stats.orphans_resolved, 3);
     assert_eq!(result.stats.placeholder_dirs_created, 1);
 
-    let names: Vec<&str> = result.resolved_entries.iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = result
+        .resolved_entries
+        .iter()
+        .map(FileEntry::name)
+        .collect();
     assert!(names.contains(&"missing/file1.txt"));
     assert!(names.contains(&"missing/file2.txt"));
     assert!(names.contains(&"missing/file3.txt"));
@@ -338,7 +341,11 @@ fn test_finalize_preserves_unprocessed_ready_entries() {
     assert_eq!(result.stats.unprocessed_ready, 2);
     assert_eq!(result.resolved_count(), 3);
 
-    let names: Vec<&str> = result.resolved_entries.iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = result
+        .resolved_entries
+        .iter()
+        .map(FileEntry::name)
+        .collect();
     assert!(names.contains(&"ready1.txt"));
     assert!(names.contains(&"ready2.txt"));
     assert!(names.contains(&"orphan_dir/orphan.txt"));
@@ -457,7 +464,7 @@ fn test_collect_missing_ancestors() {
 fn test_orphan_entry_accessors() {
     let entry = make_file("test/file.txt");
     let orphan = OrphanEntry {
-        entry: entry.clone(),
+        entry,
         missing_parent: "test".to_string(),
     };
 
@@ -738,7 +745,11 @@ fn test_process_ready_entries_with_filter() {
 
     let actions = process_ready_entries(
         &mut incremental,
-        |name, _is_dir| name.ends_with(".o"),
+        |name, _is_dir| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("o"))
+        },
         no_failures,
     );
     assert_eq!(actions.len(), 3);
@@ -901,8 +912,14 @@ fn test_process_ready_entry_sequence_mixed_types() {
 
 #[test]
 fn test_process_ready_entry_selective_filter() {
-    let filter =
-        |name: &str, _is_dir: bool| -> bool { name.ends_with(".o") || name.ends_with(".tmp") };
+    let filter = |name: &str, _is_dir: bool| -> bool {
+        std::path::Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("o"))
+            || std::path::Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+    };
 
     let cases = vec![
         (make_file("main.o"), true),

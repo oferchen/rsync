@@ -31,10 +31,10 @@ fn zero_flags_varint_uses_xmit_extended_flags() {
 
     assert_ne!(flags_value, 0, "flags should not be zero (end marker)");
     assert!(
-        (flags_value as u32) & (XMIT_EXTENDED_FLAGS as u32) != 0
-            || (flags_value as u32) & (XMIT_SAME_NAME as u32) != 0
-            || (flags_value as u32) & (XMIT_SAME_MODE as u32) != 0
-            || (flags_value as u32) & (XMIT_SAME_TIME as u32) != 0,
+        (flags_value as u32) & u32::from(XMIT_EXTENDED_FLAGS) != 0
+            || (flags_value as u32) & u32::from(XMIT_SAME_NAME) != 0
+            || (flags_value as u32) & u32::from(XMIT_SAME_MODE) != 0
+            || (flags_value as u32) & u32::from(XMIT_SAME_TIME) != 0,
         "non-zero flags should be written: got {flags_value:#x}"
     );
 }

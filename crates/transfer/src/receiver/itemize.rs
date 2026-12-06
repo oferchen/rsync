@@ -439,7 +439,7 @@ impl ReceiverContext {
                 Ok(meta) => crate::generator::ItemFlags::from_raw(self.itemize_existing_flags(
                     entry,
                     dest_dir,
-                    Some(&fast_io::EntryMetadata::from(meta.clone())),
+                    Some(&fast_io::EntryMetadata::from(meta)),
                     0,
                 ))
                 .has_significant_flags(),
@@ -505,7 +505,7 @@ impl ReceiverContext {
                         crate::generator::ItemFlags::from_raw(self.itemize_existing_flags(
                             entry,
                             &dir_path,
-                            Some(&fast_io::EntryMetadata::from(meta.clone())),
+                            Some(&fast_io::EntryMetadata::from(meta)),
                             0,
                         ))
                         .has_significant_flags()
@@ -973,7 +973,7 @@ impl ReceiverContext {
         Some(crate::progress::OwnedItemizeRow {
             line,
             itemize,
-            name: entry.path().to_path_buf(),
+            name: entry.path().clone(),
             // upstream log.c: `%f` only joins F_PATHNAME when am_sender. On a pull
             // the local client is the receiver, so `%f` is the relative name (==
             // `%n` minus a directory's trailing slash) - no source prefix.
@@ -2056,9 +2056,11 @@ fn take_names_through(
     rows: &mut std::collections::BTreeMap<usize, Vec<String>>,
     upto: usize,
 ) -> Vec<String> {
-    let keys: Vec<usize> = rows.range(..=upto).map(|(k, _)| *k).collect();
-    keys.into_iter()
-        .filter_map(|k| rows.remove(&k))
+    let rest = upto
+        .checked_add(1)
+        .map_or_else(Default::default, |above| rows.split_off(&above));
+    std::mem::replace(rows, rest)
+        .into_values()
         .flatten()
         .collect()
 }

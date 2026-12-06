@@ -75,7 +75,7 @@ fn large_file_size_strategy() -> impl Strategy<Value = u64> {
 /// Upstream rsync encodes mtime as a signed 32-bit delta from the previous
 /// entry's mtime. We stay within i32 range to be safe across all protocols.
 fn mtime_strategy() -> impl Strategy<Value = i64> {
-    0i64..=i32::MAX as i64
+    0i64..=i64::from(i32::MAX)
 }
 
 /// Generates a UID/GID value.

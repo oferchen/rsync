@@ -236,8 +236,11 @@ mod tests {
         entry
     }
     fn is_protocol_violation(err: &io::Error) -> bool {
-        err.get_ref()
-            .is_some_and(|e| e.is::<protocol::ProtocolViolation>())
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >,
+        )
     }
     /// A sub-list follower whose gnum points before the segment start, with no
     /// leader recorded by an earlier segment, references an entry the sender

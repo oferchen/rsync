@@ -26,13 +26,13 @@ impl XattrState {
     /// Returns true if this entry needs its full value requested.
     #[must_use]
     pub const fn needs_request(&self) -> bool {
-        matches!(self, XattrState::Abbrev)
+        matches!(self, Self::Abbrev)
     }
 
     /// Returns true if this entry needs its full value sent.
     #[must_use]
     pub const fn needs_send(&self) -> bool {
-        matches!(self, XattrState::Todo)
+        matches!(self, Self::Todo)
     }
 }
 
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn entry_datum_len_matches_value_length() {
         let value = vec![0u8; 50];
-        let entry = XattrEntry::new("user.test", value.clone());
+        let entry = XattrEntry::new("user.test", value);
         assert_eq!(entry.datum_len(), 50);
         assert_eq!(entry.datum().len(), entry.datum_len());
     }
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn abbreviated_entry_datum_len_differs_from_checksum_len() {
         let checksum = vec![0u8; 16]; // MD5 checksum length
-        let entry = XattrEntry::abbreviated("user.test", checksum.clone(), 1000);
+        let entry = XattrEntry::abbreviated("user.test", checksum, 1000);
 
         assert_eq!(entry.datum_len(), 1000);
         assert_eq!(entry.datum().len(), 16);

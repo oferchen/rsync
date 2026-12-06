@@ -903,13 +903,13 @@ fn golden_lz4_reset_produces_independent_streams() {
         let mut output = Vec::new();
         let data = [b'A' + i; 32];
         encoder.send_literal(&mut output, &data).unwrap();
-        encoder.send_block_match(&mut output, i as u32).unwrap();
+        encoder.send_block_match(&mut output, u32::from(i)).unwrap();
         encoder.finish(&mut output).unwrap();
 
         // Each stream must be independently decodable
         let (literals, blocks) = lz4_decode_all(&output);
         assert_eq!(literals, data);
-        assert_eq!(blocks, vec![i as u32]);
+        assert_eq!(blocks, vec![u32::from(i)]);
 
         // Verify wire structure
         let (sequence, _) = parse_wire_structure(&output);

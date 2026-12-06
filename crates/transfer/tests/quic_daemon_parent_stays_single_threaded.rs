@@ -80,11 +80,11 @@ fn daemon_parent_has_one_thread_while_serving_quic() {
     )
     .expect("config");
 
-    let (_daemon, stderr) = OcDaemon::builder(&config)
+    let (daemon, stderr) = OcDaemon::builder(&config)
         .quic()
         .spawn_capturing_stderr()
         .expect("start the oc-rsync daemon");
-    let port = _daemon.quic_port();
+    let port = daemon.quic_port();
     let mut log = LogLines::spawn(stderr);
     let front_line = log
         .wait_for("QUIC listener serving on")

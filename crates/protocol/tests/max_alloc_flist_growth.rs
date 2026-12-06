@@ -107,10 +107,11 @@ fn flist_growth_past_max_alloc_is_refused_with_the_upstream_text() {
     assert_eq!(err.to_string(), upstream_text("Receiver"));
     assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
     // The MallocFailure tag is what maps the refusal to exit 22 (RERR_MALLOC).
-    assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<MallocFailure>())
-    );
+    assert!(err.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            MallocFailure,
+        >
+    ));
 }
 
 #[test]

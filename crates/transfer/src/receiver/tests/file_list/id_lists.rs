@@ -517,7 +517,7 @@ fn groupmap_applies_to_every_inc_recurse_segment() {
     let gids: Vec<_> = ctx
         .file_list()
         .iter()
-        .map(|e| (e.path().to_path_buf(), e.gid()))
+        .map(|e| (e.path().clone(), e.gid()))
         .collect();
     assert_eq!(gids.len(), 4, "both segments must be decoded: {gids:?}");
     for (path, gid) in gids {

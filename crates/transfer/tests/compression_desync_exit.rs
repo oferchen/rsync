@@ -202,8 +202,10 @@ fn report(out: &CliOutput, role: &str) -> (String, String) {
     let message = lines[at]
         .split_once(" error: ")
         .and_then(|(_, rest)| rest.split_once(" at "))
-        .map(|(message, _)| message)
-        .unwrap_or_else(|| panic!("malformed trailer: {}", lines[at]));
+        .map_or_else(
+            || panic!("malformed trailer: {}", lines[at]),
+            |(message, _)| message,
+        );
     let cause = lines[at - 1];
     let cause = cause.strip_prefix("oc-").unwrap_or(cause);
     (cause.to_owned(), message.to_owned())

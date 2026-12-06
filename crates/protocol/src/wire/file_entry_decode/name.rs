@@ -83,7 +83,7 @@ pub fn decode_name<R: Read>(
     prev_name: &[u8],
     protocol_version: u8,
 ) -> io::Result<Vec<u8>> {
-    let same_len = if flags & (XMIT_SAME_NAME as u32) != 0 {
+    let same_len = if flags & u32::from(XMIT_SAME_NAME) != 0 {
         let mut buf = [0u8; 1];
         reader.read_exact(&mut buf)?;
         buf[0] as usize
@@ -91,7 +91,7 @@ pub fn decode_name<R: Read>(
         0
     };
 
-    let suffix_len = if flags & (XMIT_LONG_NAME as u32) != 0 {
+    let suffix_len = if flags & u32::from(XMIT_LONG_NAME) != 0 {
         if protocol_version >= 30 {
             read_varint(reader)? as usize
         } else {

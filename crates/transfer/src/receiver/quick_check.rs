@@ -757,17 +757,16 @@ pub(super) fn try_reference_dest(
             // source's attributes.
             if best.level == MatchLevel::Exact {
                 return ReferenceOutcome::LeftInReference;
-            } else {
-                copy_reference_file(
-                    entry,
-                    &best.ref_path,
-                    &dest_path,
-                    metadata_opts,
-                    metadata_errors,
-                    acl_cache,
-                    acl_id_map,
-                )
             }
+            copy_reference_file(
+                entry,
+                &best.ref_path,
+                &dest_path,
+                metadata_opts,
+                metadata_errors,
+                acl_cache,
+                acl_id_map,
+            )
         }
         ReferenceDirectoryKind::Link => {
             // upstream: generator.c:1151-1183 - LINK_DEST hard-links only at
@@ -869,10 +868,7 @@ fn nonregular_identity_matches(
         // upstream: generator.c:693-702 - a symlink basis must itself be a
         // symlink whose target string equals the source link's target.
         NonRegularBasis::Symlink { target } => {
-            ft.is_symlink()
-                && fs::read_link(ref_path)
-                    .map(|t| t == target)
-                    .unwrap_or(false)
+            ft.is_symlink() && fs::read_link(ref_path).is_ok_and(|t| t == target)
         }
         // upstream: generator.c:707-710 - fifo vs socket is distinguished by the
         // S_IFMT bits, so a socket source never matches a fifo basis (or vice
@@ -958,7 +954,7 @@ pub(super) fn try_reference_dest_non(
         if !metadata_unchanged(
             entry,
             metadata_opts,
-            &fast_io::EntryMetadata::from(ref_meta.clone()),
+            &fast_io::EntryMetadata::from(ref_meta),
             modify_window,
         ) {
             return None;
@@ -1276,8 +1272,8 @@ mod info_copy_emission_tests {
         perms.set_mode(0o500);
         fs::set_permissions(&dest_dir, perms).expect("chmod dest");
 
-        let entry = FileEntry::new_file(relative.clone(), payload.len() as u64, 0o644);
-        let reference = ReferenceDirectory::new(ReferenceDirectoryKind::Copy, ref_dir.clone());
+        let entry = FileEntry::new_file(relative, payload.len() as u64, 0o644);
+        let reference = ReferenceDirectory::new(ReferenceDirectoryKind::Copy, ref_dir);
         let metadata_opts = MetadataOptions::default();
         let mut metadata_errors = Vec::new();
 
@@ -1334,7 +1330,7 @@ mod info_copy_emission_tests {
         perms.set_mode(0o500);
         fs::set_permissions(&dest_dir, perms).expect("chmod dest");
 
-        let entry = FileEntry::new_file(relative.clone(), payload.len() as u64, 0o644);
+        let entry = FileEntry::new_file(relative, payload.len() as u64, 0o644);
         let reference = ReferenceDirectory::new(ReferenceDirectoryKind::Copy, ref_dir);
         let metadata_opts = MetadataOptions::default();
         let mut metadata_errors = Vec::new();
@@ -1864,7 +1860,7 @@ mod update_type_guard_tests {
         symlink(&target, &dest).expect("create dest symlink");
 
         // Source is also a symlink -> same type, guard matches.
-        let sym_entry = FileEntry::new_symlink("item".into(), 0o777, target.clone());
+        let sym_entry = FileEntry::new_symlink("item".into(), 0o777, target);
         assert!(
             dest_type_matches_source(&dest, &sym_entry),
             "symlink dest vs symlink source must match (lstat, not followed)"
@@ -2236,7 +2232,7 @@ mod alt_dest_match_level_tests {
 
         let refs = [ReferenceDirectory::new(
             ReferenceDirectoryKind::Link,
-            ref_dir.clone(),
+            ref_dir,
         )];
 
         let handled = run(&entry, &dest_dir, &refs, false, true);
@@ -2274,7 +2270,7 @@ mod alt_dest_match_level_tests {
 
         let refs = [ReferenceDirectory::new(
             ReferenceDirectoryKind::Link,
-            ref_dir.clone(),
+            ref_dir,
         )];
 
         let handled = run(&entry, &dest_dir, &refs, false, false);
@@ -2318,7 +2314,7 @@ mod alt_dest_match_level_tests {
 
         let refs = [ReferenceDirectory::new(
             ReferenceDirectoryKind::Link,
-            ref_dir.clone(),
+            ref_dir,
         )];
         let opts = MetadataOptions::default().preserve_atimes(true);
         let handled = try_reference_dest(
@@ -2363,7 +2359,7 @@ mod alt_dest_match_level_tests {
 
         let refs = [ReferenceDirectory::new(
             ReferenceDirectoryKind::Compare,
-            ref_dir.clone(),
+            ref_dir,
         )];
 
         let handled = run(&entry, &dest_dir, &refs, false, false);
@@ -2393,7 +2389,7 @@ mod alt_dest_match_level_tests {
 
         let refs = [ReferenceDirectory::new(
             ReferenceDirectoryKind::Compare,
-            ref_dir.clone(),
+            ref_dir,
         )];
 
         let handled = run(&entry, &dest_dir, &refs, false, false);
@@ -2432,8 +2428,8 @@ mod alt_dest_match_level_tests {
         let entry = source_entry("payload.bin", 4, 0o644, MTIME);
 
         let refs = [
-            ReferenceDirectory::new(ReferenceDirectoryKind::Link, early.clone()),
-            ReferenceDirectory::new(ReferenceDirectoryKind::Link, late.clone()),
+            ReferenceDirectory::new(ReferenceDirectoryKind::Link, early),
+            ReferenceDirectory::new(ReferenceDirectoryKind::Link, late),
         ];
 
         let handled = run(&entry, &dest_dir, &refs, false, false);

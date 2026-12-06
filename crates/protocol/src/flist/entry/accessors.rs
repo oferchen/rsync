@@ -258,7 +258,7 @@ impl FileEntry {
     /// Returns the file type.
     #[must_use]
     pub fn file_type(&self) -> FileType {
-        FileType::from_mode(self.mode as u32).unwrap_or(FileType::Regular)
+        FileType::from_mode(u32::from(self.mode)).unwrap_or(FileType::Regular)
     }
 
     /// Returns the modification time as seconds since Unix epoch.

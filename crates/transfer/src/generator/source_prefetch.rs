@@ -287,7 +287,7 @@ mod tests {
             peek_whole_file_requests(&wire, &codec, SHAPE, 0, 2),
             vec![3, 4]
         );
-        let mut fresh = codec.clone();
+        let mut fresh = codec;
         assert_eq!(fresh.read_ndx(&mut wire.as_slice()).unwrap(), 3);
     }
 

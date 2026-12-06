@@ -187,7 +187,7 @@ mod collision {
         let mut table = HardlinkTable::new();
 
         for i in 0..100u32 {
-            let dev_ino = DevIno::new(1, i as u64);
+            let dev_ino = DevIno::new(1, u64::from(i));
             let result = table.find_or_insert(dev_ino, i);
             assert_eq!(
                 result,
@@ -346,7 +346,7 @@ mod large_scale {
         const NUM_GROUPS: u32 = 10_000;
 
         for i in 0..NUM_GROUPS {
-            let dev_ino = DevIno::new(i as u64 / 1000, i as u64);
+            let dev_ino = DevIno::new(u64::from(i) / 1000, u64::from(i));
             let result = table.find_or_insert(dev_ino, i);
             assert_eq!(result, HardlinkLookup::First(i));
         }
@@ -354,7 +354,7 @@ mod large_scale {
         assert_eq!(table.len(), NUM_GROUPS as usize);
 
         for i in 0..NUM_GROUPS {
-            let dev_ino = DevIno::new(i as u64 / 1000, i as u64);
+            let dev_ino = DevIno::new(u64::from(i) / 1000, u64::from(i));
             let entry = table.get(&dev_ino).unwrap();
             assert_eq!(entry.first_ndx, i);
             assert_eq!(entry.link_count, 1);
@@ -371,7 +371,7 @@ mod large_scale {
         let mut file_ndx = 0u32;
 
         for group in 0..NUM_GROUPS {
-            let dev_ino = DevIno::new(group as u64 / 100, group as u64);
+            let dev_ino = DevIno::new(u64::from(group) / 100, u64::from(group));
             let link_count = (group % 10) + 1; // 1-10 links per group
 
             for link in 0..link_count {
@@ -390,7 +390,7 @@ mod large_scale {
         assert_eq!(table.len(), NUM_GROUPS as usize);
 
         for group in 0..NUM_GROUPS {
-            let dev_ino = DevIno::new(group as u64 / 100, group as u64);
+            let dev_ino = DevIno::new(u64::from(group) / 100, u64::from(group));
             let expected_links = (group % 10) + 1;
             let entry = table.get(&dev_ino).unwrap();
             assert_eq!(

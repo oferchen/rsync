@@ -238,7 +238,7 @@ impl From<BufferedPrefixTooSmall> for io::Error {
     /// assert_eq!(source.unwrap().required(), 100);
     /// ```
     fn from(err: BufferedPrefixTooSmall) -> Self {
-        io::Error::new(io::ErrorKind::InvalidInput, err)
+        Self::new(io::ErrorKind::InvalidInput, err)
     }
 }
 

@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime};
 use logging::debug_log;
 
 /// Default age threshold for considering a temp file stale: 24 hours.
-const DEFAULT_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const DEFAULT_MAX_AGE: Duration = Duration::from_hours(24);
 
 /// Length of the random alphanumeric suffix (excluding the leading dot separator).
 const SUFFIX_LEN: usize = 6;

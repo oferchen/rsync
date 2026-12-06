@@ -96,7 +96,7 @@ fn fixture(root: &Path, partial: PartialDir) -> std::path::PathBuf {
     };
     fs::create_dir_all(&partial_dir).expect("mkdir partial dir");
     fs::write(partial_dir.join("f"), &basis).expect("write partial file");
-    if let PartialDir::UntrustedSymlink = partial {
+    if matches!(partial, PartialDir::UntrustedSymlink) {
         lchown(dst.join("pd"), Some(UNTRUSTED_UID), Some(UNTRUSTED_UID)).expect("lchown pd");
     }
     partial_dir.join("f")

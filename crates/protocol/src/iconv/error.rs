@@ -53,6 +53,6 @@ impl ConversionError {
 
 impl From<EncodingError> for ConversionError {
     fn from(err: EncodingError) -> Self {
-        ConversionError::new(err.to_string())
+        Self::new(err.to_string())
     }
 }

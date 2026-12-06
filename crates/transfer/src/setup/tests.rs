@@ -2169,8 +2169,11 @@ fn crtimes_without_varint_flist_flags_aborts_protocol() {
     // core exit-code mapper yields exit 2, not RERR_STREAMIO(12).
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "crtimes abort must be tagged RERR_PROTOCOL"
     );
 }

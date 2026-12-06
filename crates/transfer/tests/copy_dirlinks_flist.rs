@@ -119,7 +119,10 @@ fn copy_dirlinks_transmits_symlink_to_dir_as_directory() {
             .iter()
             .any(|e| e.name().contains("dlink") && e.name().ends_with("f.txt")),
         "the contents of the followed symlink-to-directory must be enumerated: {:?}",
-        file_list.iter().map(|e| e.name()).collect::<Vec<_>>()
+        file_list
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect::<Vec<_>>()
     );
 
     // A symlink to a plain file is NOT a dirlink and stays a symlink.

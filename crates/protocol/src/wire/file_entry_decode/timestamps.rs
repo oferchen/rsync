@@ -44,12 +44,12 @@ pub fn decode_mtime<R: Read>(
     prev_mtime: i64,
     protocol_version: u8,
 ) -> io::Result<Option<i64>> {
-    if flags & (XMIT_SAME_TIME as u32) != 0 {
+    if flags & u32::from(XMIT_SAME_TIME) != 0 {
         Ok(Some(prev_mtime))
     } else if protocol_version >= 30 {
         Ok(Some(read_varlong(reader, 4)?))
     } else {
-        Ok(Some(read_int(reader)? as i64))
+        Ok(Some(i64::from(read_int(reader)?)))
     }
 }
 
@@ -63,9 +63,9 @@ pub fn decode_mtime<R: Read>(
 ///
 /// `varint(nsec)` - only present when `XMIT_MOD_NSEC` flag is set.
 pub fn decode_mtime_nsec<R: Read>(reader: &mut R, flags: u32) -> io::Result<Option<u32>> {
-    if flags & ((XMIT_MOD_NSEC as u32) << 8) != 0 {
+    if flags & (u32::from(XMIT_MOD_NSEC) << 8) != 0 {
         Ok(Some(read_varint(reader)? as u32))
-    } else if flags & (XMIT_SAME_TIME as u32) != 0 {
+    } else if flags & u32::from(XMIT_SAME_TIME) != 0 {
         // mtime is inherited from the previous entry; callers must also
         // inherit the previous entry's nsec. Signal this with None.
         Ok(None)
@@ -90,7 +90,7 @@ pub fn decode_atime<R: Read>(
     flags: u32,
     prev_atime: i64,
 ) -> io::Result<Option<i64>> {
-    if flags & ((XMIT_SAME_ATIME as u32) << 8) != 0 {
+    if flags & (u32::from(XMIT_SAME_ATIME) << 8) != 0 {
         Ok(Some(prev_atime))
     } else {
         Ok(Some(read_varlong(reader, 4)?))
@@ -105,7 +105,7 @@ pub fn decode_atime<R: Read>(
 ///
 /// `varlong(crtime, 4)` - only present when `XMIT_CRTIME_EQ_MTIME` is NOT set.
 pub fn decode_crtime<R: Read>(reader: &mut R, flags: u32, mtime: i64) -> io::Result<Option<i64>> {
-    if flags & ((XMIT_CRTIME_EQ_MTIME as u32) << 16) != 0 {
+    if flags & (u32::from(XMIT_CRTIME_EQ_MTIME) << 16) != 0 {
         Ok(Some(mtime))
     } else {
         Ok(Some(read_varlong(reader, 4)?))

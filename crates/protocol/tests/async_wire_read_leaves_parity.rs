@@ -160,8 +160,8 @@ async fn read_leaf_parity_longint() {
     let cases: [i64; 8] = [
         0,
         1,
-        i32::MAX as i64,
-        i32::MIN as i64,
+        i64::from(i32::MAX),
+        i64::from(i32::MIN),
         -2,
         0x1_0000_0000,
         i64::MAX,
@@ -309,7 +309,7 @@ async fn read_leaf_parity_delete_stats() {
 async fn read_leaf_parity_stat() {
     use protocol::codec::ProtocolCodec;
 
-    let values: [i64; 7] = [0, 1, 1000, i32::MAX as i64, 0x1_0000_0000, -1, i64::MAX];
+    let values: [i64; 7] = [0, 1, 1000, i64::from(i32::MAX), 0x1_0000_0000, -1, i64::MAX];
 
     for protocol in [29u8, 32] {
         for value in values {

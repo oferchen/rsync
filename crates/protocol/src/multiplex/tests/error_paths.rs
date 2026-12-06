@@ -184,7 +184,7 @@ fn recv_msg_into_reports_payload_truncation_with_details() {
 #[test]
 fn recv_msg_rejects_tags_below_mplex_base() {
     for tag in 0..MPLEX_BASE {
-        let raw_header = ((tag as u32) << 24).to_le_bytes();
+        let raw_header = (u32::from(tag) << 24).to_le_bytes();
         let err = recv_msg(&mut Cursor::new(raw_header)).unwrap_err();
         assert_eq!(
             err.kind(),
@@ -201,7 +201,7 @@ fn recv_msg_rejects_tags_below_mplex_base() {
 #[test]
 fn recv_msg_into_rejects_tags_below_mplex_base() {
     for tag in 0..MPLEX_BASE {
-        let raw_header = ((tag as u32) << 24).to_le_bytes();
+        let raw_header = (u32::from(tag) << 24).to_le_bytes();
         let mut buffer = Vec::new();
         let err = recv_msg_into(&mut Cursor::new(raw_header), &mut buffer).unwrap_err();
         assert_eq!(

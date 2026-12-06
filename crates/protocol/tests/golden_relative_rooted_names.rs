@@ -12,6 +12,7 @@
 //! The entry keeps the stripped name, which is the path the file lands at, and
 //! carries the slash as [`FileEntry::is_rooted`].
 
+use std::fmt::Write as _;
 use std::io::{self, Cursor};
 
 use protocol::flist::{FileEntry, FileListReader, FileListWriter};
@@ -35,7 +36,10 @@ fn hex(s: &str) -> Vec<u8> {
 }
 
 fn hex_of(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
 }
 
 fn protocol() -> (ProtocolVersion, CompatibilityFlags) {

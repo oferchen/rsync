@@ -5,6 +5,7 @@ use super::{
     ArgvRefusal, FILTER_OPTIONS, LongOption, is_two_arg_server_long_flag, normalize_server_argv,
 };
 use std::ffi::OsString;
+use std::fmt::Write as _;
 
 fn argv(tokens: &[&str]) -> Vec<OsString> {
     tokens.iter().map(OsString::from).collect()
@@ -566,10 +567,12 @@ fn table_is_derived_from_upstream_options_c() {
         .map(|&(name, kind)| (name.to_owned(), kind))
         .collect();
     if derived != table {
-        let rows: String = derived
+        let rows = derived
             .iter()
-            .map(|(name, kind)| format!("    (\"{name}\", LongOption::{kind:?}),\n"))
-            .collect();
+            .fold(String::new(), |mut rows, (name, kind)| {
+                let _ = writeln!(rows, "    (\"{name}\", LongOption::{kind:?}),");
+                rows
+            });
         panic!("LONG_OPTIONS differs from options.c:610-876; derived rows:\n{rows}");
     }
 }

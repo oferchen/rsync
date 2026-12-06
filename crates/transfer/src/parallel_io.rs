@@ -514,7 +514,7 @@ mod tests {
                 // to delay_hint. This stresses rayon's scheduler without
                 // relying on thread::sleep (which is too coarse).
                 let mut acc = 0u64;
-                for _ in 0..(entry.delay_hint as u64 * 10) {
+                for _ in 0..(u64::from(entry.delay_hint) * 10) {
                     acc = acc.wrapping_add(entry.size);
                 }
                 // Prevent the optimizer from eliding the loop

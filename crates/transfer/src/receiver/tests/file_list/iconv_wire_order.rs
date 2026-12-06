@@ -90,7 +90,11 @@ fn iconv_active_preserves_wire_order_for_ndx_lookup() {
     let count = ctx.receive_file_list(&mut cursor).unwrap();
 
     assert_eq!(count, 3);
-    let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = ctx
+        .file_list()
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
     assert_eq!(
         names,
         vec!["alpha", "zebra.txt", "alpha/inner.txt"],
@@ -118,7 +122,11 @@ fn no_iconv_path_still_sorts_entries() {
     let count = ctx.receive_file_list(&mut cursor).unwrap();
 
     assert_eq!(count, 3);
-    let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = ctx
+        .file_list()
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
     // protocol-29+ comparator: files before directories at the same level,
     // then directory contents follow the directory entry.
     assert_eq!(
@@ -157,7 +165,11 @@ fn identity_iconv_suppresses_reorder() {
     let count = ctx.receive_file_list(&mut cursor).unwrap();
 
     assert_eq!(count, 3);
-    let names: Vec<&str> = ctx.file_list().iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = ctx
+        .file_list()
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
     assert_eq!(
         names,
         vec!["alpha", "zebra.txt", "alpha/inner.txt"],

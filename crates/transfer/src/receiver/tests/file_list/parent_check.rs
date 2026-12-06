@@ -335,17 +335,17 @@ fn exclude(pattern: &str) -> FilterRuleWireFormat {
 #[test]
 fn daemon_filter_skips_exactly_what_upstream_skips() {
     let refused_entry = received(32, &orphan_list(), |c| {
-        c.daemon_filter_rules = vec![exclude("xyz")]
+        c.daemon_filter_rules = vec![exclude("xyz")];
     });
     assert!(check(&refused_entry).0.is_ok());
 
     let below_refused_dir = received(32, &[dir("."), dir("a"), file("a/b/c")], |c| {
-        c.daemon_filter_rules = vec![exclude("a/")]
+        c.daemon_filter_rules = vec![exclude("a/")];
     });
     assert!(check(&below_refused_dir).0.is_ok());
 
     let rule_on_the_missing_parent = received(32, &orphan_list(), |c| {
-        c.daemon_filter_rules = vec![exclude("dM/")]
+        c.daemon_filter_rules = vec![exclude("dM/")];
     });
     assert_eq!(
         abort_line(check(&rule_on_the_missing_parent).0),

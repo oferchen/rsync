@@ -75,5 +75,5 @@ fn stats_accessible_cross_crate() {
 
 #[test]
 fn default_allocator_is_accessible() {
-    let _alloc: DefaultAllocator = DefaultAllocator;
+    let _: DefaultAllocator = DefaultAllocator;
 }

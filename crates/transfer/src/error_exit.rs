@@ -125,17 +125,19 @@ pub(crate) fn after_exit_wait(error: io::Error, failure: ExitWaitFailure) -> io:
 /// exit that followed it, if one did.
 #[must_use]
 pub fn split_exit_wait(error: io::Error) -> (io::Error, Option<ExitWaitFailure>) {
-    if !error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<AfterExitWait>())
-    {
+    if !error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            AfterExitWait,
+        >,
+    ) {
         return (error, None);
     }
     let kind = error.kind();
-    match error
-        .into_inner()
-        .map(|inner| inner.downcast::<AfterExitWait>())
-    {
+    match error.into_inner().map(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::downcast::<
+            AfterExitWait,
+        >,
+    ) {
         Some(Ok(wait)) => (wait.error, Some(wait.failure)),
         Some(Err(inner)) => (io::Error::new(kind, inner), None),
         None => (io::Error::from(kind), None),

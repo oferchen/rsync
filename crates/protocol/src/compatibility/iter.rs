@@ -137,14 +137,18 @@ mod tests {
     #[test]
     fn forward_iteration_collects_all() {
         let flags = CompatibilityFlags::INC_RECURSE;
-        let items: Vec<_> = KnownCompatibilityFlagsIter::new(flags).collect();
-        assert!(!items.is_empty());
+
+        assert!(KnownCompatibilityFlagsIter::new(flags).next().is_some());
     }
 
     #[test]
     fn reverse_iteration_collects_all() {
         let flags = CompatibilityFlags::INC_RECURSE;
-        let items: Vec<_> = KnownCompatibilityFlagsIter::new(flags).rev().collect();
-        assert!(!items.is_empty());
+
+        assert!(
+            KnownCompatibilityFlagsIter::new(flags)
+                .next_back()
+                .is_some()
+        );
     }
 }

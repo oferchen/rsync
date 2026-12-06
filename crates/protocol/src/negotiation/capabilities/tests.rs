@@ -1693,7 +1693,7 @@ fn phase2_10_vstring_1byte_algorithm_names() {
 
         // Verify 1-byte format
         assert_eq!(buffer[0], name.len() as u8);
-        assert!(buffer[0] & 0x80 == 0);
+        assert_eq!(buffer[0] & 0x80, 0);
 
         let mut reader = &buffer[..];
         let received = read_vstring(&mut reader).unwrap();
@@ -1717,7 +1717,7 @@ fn phase2_10_vstring_1byte_algorithm_lists() {
 
         // Verify 1-byte format
         assert_eq!(buffer[0], list.len() as u8);
-        assert!(buffer[0] & 0x80 == 0);
+        assert_eq!(buffer[0] & 0x80, 0);
 
         let mut reader = &buffer[..];
         let received = read_vstring(&mut reader).unwrap();
@@ -3779,10 +3779,11 @@ mod env_list_overrides {
                 err.to_string(),
                 format!("Your --checksum-choice value ({choice}) was refused by the server.")
             );
-            assert!(
-                err.get_ref()
-                    .is_some_and(|inner| inner.is::<ChoiceRefused>())
-            );
+            assert!(err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    ChoiceRefused,
+                >
+            ));
         }
     }
 

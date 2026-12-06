@@ -160,6 +160,12 @@ impl CompatibilityFlags {
         KnownCompatibilityFlagsIter::new(self)
     }
 
+    /// Returns an iterator over the known flags; same as [`Self::iter_known`].
+    #[must_use]
+    pub const fn iter(&self) -> KnownCompatibilityFlagsIter {
+        self.iter_known()
+    }
+
     /// Encodes the bitfield using rsync's variable-length integer format and writes it to `writer`.
     ///
     /// # Errors

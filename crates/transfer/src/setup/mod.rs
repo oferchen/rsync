@@ -92,10 +92,10 @@ pub fn setup_protocol(
 /// * `stdin` - Input stream (f_in in upstream)
 /// * `config` - Protocol setup configuration
 /// * `negotiator` - Trait object providing the three negotiation implementations
-pub fn setup_protocol_with<'a>(
+pub fn setup_protocol_with(
     stdout: &mut dyn Write,
     stdin: &mut dyn Read,
-    config: &ProtocolSetupConfig<'a>,
+    config: &ProtocolSetupConfig<'_>,
     negotiator: &dyn ProtocolNegotiator,
 ) -> io::Result<SetupResult> {
     let mut stdin = safe_read::SafeRead::new(stdin);
@@ -164,8 +164,12 @@ pub fn setup_protocol_with<'a>(
 
             // Determine whether capability negotiation should happen.
             // upstream compat.c:749-751 - do_negotiated_strings requires CF_VARINT_FLIST_FLAGS.
-            let do_negotiation =
-                should_negotiate(config.is_server, &client_info, our_flags, compat_flags);
+            let do_negotiation = should_negotiate(
+                config.is_server,
+                client_info.as_ref(),
+                our_flags,
+                compat_flags,
+            );
 
             // upstream: compat.c:828 parse_compress_choice(1) - when an
             // explicit compress_choice is set (--compress-choice=ALGO,
@@ -410,12 +414,12 @@ fn build_default_flags(allow_inc_recurse: bool) -> CompatibilityFlags {
 ///   `CF_VARINT_FLIST_FLAGS`
 fn should_negotiate(
     is_server: bool,
-    client_info: &Option<std::borrow::Cow<'_, str>>,
+    client_info: Option<&std::borrow::Cow<'_, str>>,
     our_flags: CompatibilityFlags,
     peer_flags: CompatibilityFlags,
 ) -> bool {
     if is_server {
-        client_info.as_deref().map_or(
+        client_info.map_or(
             our_flags.contains(CompatibilityFlags::VARINT_FLIST_FLAGS),
             |info| info.contains('v'),
         )

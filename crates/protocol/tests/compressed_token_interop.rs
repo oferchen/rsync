@@ -599,9 +599,7 @@ fn roundtrip_mostly_zeros() {
 /// Round-trip: repetitive data pattern (good compression).
 #[test]
 fn roundtrip_repetitive_pattern() {
-    let pattern: Vec<u8> = b"The quick brown fox jumps over the lazy dog. "
-        .repeat(100)
-        .to_vec();
+    let pattern: Vec<u8> = b"The quick brown fox jumps over the lazy dog. ".repeat(100);
     let encoded = encode_stream(&[TestToken::Literal(pattern.clone())]);
     let (literals, _blocks) = decode_all(&encoded);
     assert_eq!(literals, pattern);

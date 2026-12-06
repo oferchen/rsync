@@ -72,7 +72,7 @@ mod ida_entries_tests {
     #[test]
     fn computed_mask_bits_excludes_no_entry() {
         let mut entries = IdaEntries::new();
-        entries.push(IdAccess::user(1000, 0x07 | NO_ENTRY as u32));
+        entries.push(IdAccess::user(1000, 0x07 | u32::from(NO_ENTRY)));
         let mask = entries.computed_mask_bits();
         assert_eq!(mask & NO_ENTRY, 0);
     }
@@ -372,7 +372,7 @@ mod acl_cache_tests {
         let mut acl = RsyncAcl::new();
         acl.user_obj = 0x07;
         acl.group_obj = 0x05;
-        let _ = cache.store_access(acl.clone());
+        let _ = cache.store_access(acl);
 
         let retrieved = cache.get_access(0).expect("Should find ACL");
         assert_eq!(retrieved.user_obj, 0x07);

@@ -124,8 +124,8 @@ fn borrowed_greeting_digest_tokens_iterate_in_order() {
     assert_eq!(collected, ["md5", "md4"]);
 
     let no_digest = parse_legacy_daemon_greeting_details("@RSYNCD: 29\n").expect("no digest list");
-    let empty: Vec<_> = no_digest.digest_tokens().collect();
-    assert!(empty.is_empty());
+
+    assert!(no_digest.digest_tokens().next().is_none());
 }
 
 #[test]
@@ -178,8 +178,8 @@ fn owned_greeting_digest_tokens_iterate_in_order() {
     assert_eq!(collected, ["md4", "md5", "md6"]);
 
     let no_digest = LegacyDaemonGreetingOwned::from_parts(28, None, None).expect("no digest list");
-    let empty: Vec<_> = no_digest.digest_tokens().collect();
-    assert!(empty.is_empty());
+
+    assert!(no_digest.digest_tokens().next().is_none());
 }
 
 #[test]

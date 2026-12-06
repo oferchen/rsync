@@ -297,7 +297,7 @@ fn daemon_push_emits_ndx_del_stats_and_reports_count() {
         }
     };
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let dst_url = std::ffi::OsString::from(format!("rsync://127.0.0.1:{port}/pushmod/"));
 

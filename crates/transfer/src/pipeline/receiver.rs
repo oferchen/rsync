@@ -468,7 +468,7 @@ impl PipelinedReceiver {
         meta_errors: &mut Vec<(PathBuf, String)>,
     ) -> Option<io::Error> {
         let pending = self.expected_checksums.pop_front();
-        let path = pending.map(|p| p.file_path).unwrap_or_default();
+        let path = pending.map_or_default(|p| p.file_path);
         match CommitDisposition::of(&error) {
             CommitDisposition::SkipFile => {
                 // FERROR_XFER, not FINFO: the peer's rwrite() sets
@@ -1588,7 +1588,7 @@ mod tests {
         pr.note_commit_sent(
             [0u8; ChecksumVerifier::MAX_DIGEST_LEN],
             0,
-            file_path.clone(),
+            file_path,
             PathBuf::from("payload.dat"),
             0,
             false,
@@ -1714,7 +1714,7 @@ mod tests {
         pr.note_commit_sent(
             [0u8; ChecksumVerifier::MAX_DIGEST_LEN],
             0,
-            file_path.clone(),
+            file_path,
             PathBuf::from("payload.dat"),
             0,
             false,

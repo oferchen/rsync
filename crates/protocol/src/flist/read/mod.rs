@@ -692,7 +692,7 @@ impl FileListReader {
                 let Some(leader) = segment_entries.get(leader_local_idx) else {
                     return Err(crate::protocol_violation::protocol_violation(format!(
                         "hard-link reference out of range: {idx} ({})",
-                        self.ndx_start as i64 + segment_entries.len() as i64
+                        i64::from(self.ndx_start) + segment_entries.len() as i64
                     )));
                 };
 
@@ -749,7 +749,7 @@ impl FileListReader {
                     leader.link_target().cloned(),
                     leader.rdev_major().zip(leader.rdev_minor()),
                     None,
-                    leader.checksum().map(|s| s.to_vec()),
+                    leader.checksum().map(<[u8]>::to_vec),
                 )
             } else {
                 let size = self.read_size(reader)?;

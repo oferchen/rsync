@@ -60,15 +60,15 @@ impl FileListWriter {
         entry: &FileEntry,
         xflags: u32,
     ) -> io::Result<()> {
-        if xflags & (XMIT_SAME_TIME as u32) == 0 {
+        if xflags & u32::from(XMIT_SAME_TIME) == 0 {
             self.codec.write_mtime(writer, entry.mtime())?;
         }
 
-        if (xflags & ((XMIT_MOD_NSEC as u32) << 8)) != 0 {
+        if (xflags & (u32::from(XMIT_MOD_NSEC) << 8)) != 0 {
             write_varint(writer, entry.mtime_nsec() as i32)?;
         }
 
-        if self.preserve.crtimes && (xflags & ((XMIT_CRTIME_EQ_MTIME as u32) << 16)) == 0 {
+        if self.preserve.crtimes && (xflags & (u32::from(XMIT_CRTIME_EQ_MTIME) << 16)) == 0 {
             crate::write_varlong(writer, entry.crtime(), 4)?;
         }
 
@@ -83,7 +83,7 @@ impl FileListWriter {
         entry: &FileEntry,
         xflags: u32,
     ) -> io::Result<()> {
-        if xflags & (XMIT_SAME_MODE as u32) == 0 {
+        if xflags & u32::from(XMIT_SAME_MODE) == 0 {
             let wire_mode = super::super::wire_mode::to_wire_mode(entry.mode());
             writer.write_all(&wire_mode.to_le_bytes())?;
         }
@@ -110,7 +110,7 @@ impl FileListWriter {
     ) -> io::Result<()> {
         if self.preserve.atimes
             && !entry.is_dir()
-            && (xflags & ((XMIT_SAME_ATIME as u32) << 8)) == 0
+            && (xflags & (u32::from(XMIT_SAME_ATIME) << 8)) == 0
         {
             crate::write_varlong(writer, entry.atime(), 4)?;
             self.state.update_atime(entry.atime());
@@ -127,7 +127,7 @@ impl FileListWriter {
         xflags: u32,
     ) -> io::Result<()> {
         let entry_uid = entry.uid().unwrap_or(0);
-        if !self.preserve.uid || (xflags & (XMIT_SAME_UID as u32)) != 0 {
+        if !self.preserve.uid || (xflags & u32::from(XMIT_SAME_UID)) != 0 {
             return Ok(());
         }
 
@@ -135,7 +135,7 @@ impl FileListWriter {
             writer.write_all(&(entry_uid as i32).to_le_bytes())?;
         } else {
             write_varint(writer, entry_uid as i32)?;
-            if (xflags & ((XMIT_USER_NAME_FOLLOWS as u32) << 8)) != 0 {
+            if (xflags & (u32::from(XMIT_USER_NAME_FOLLOWS) << 8)) != 0 {
                 self.write_owner_name(writer, self.user_name_of(entry))?;
             }
         }
@@ -155,7 +155,7 @@ impl FileListWriter {
         xflags: u32,
     ) -> io::Result<()> {
         let entry_gid = entry.gid().unwrap_or(0);
-        if !self.preserve.gid || (xflags & (XMIT_SAME_GID as u32)) != 0 {
+        if !self.preserve.gid || (xflags & u32::from(XMIT_SAME_GID)) != 0 {
             return Ok(());
         }
 
@@ -163,7 +163,7 @@ impl FileListWriter {
             writer.write_all(&(entry_gid as i32).to_le_bytes())?;
         } else {
             write_varint(writer, entry_gid as i32)?;
-            if (xflags & ((XMIT_GROUP_NAME_FOLLOWS as u32) << 8)) != 0 {
+            if (xflags & (u32::from(XMIT_GROUP_NAME_FOLLOWS) << 8)) != 0 {
                 self.write_owner_name(writer, self.group_name_of(entry))?;
             }
         }

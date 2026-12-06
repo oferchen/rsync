@@ -106,7 +106,7 @@ impl<W: Write> ServerWriter<W> {
                 io::ErrorKind::InvalidInput,
                 "ServerWriter in invalid Taken state",
             )),
-            other => {
+            other @ Self::Multiplex(_) => {
                 *self = other;
                 Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,

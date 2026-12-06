@@ -432,12 +432,12 @@ impl<'a> From<LegacyDaemonGreeting<'a>> for LegacyDaemonGreetingOwned {
 mod tests {
     use super::*;
 
-    fn make_borrowed<'a>(
+    fn make_borrowed(
         protocol: ProtocolVersion,
         advertised: u32,
         subprotocol: Option<u32>,
-        digest_list: AdvertisedDigests<'a>,
-    ) -> LegacyDaemonGreeting<'a> {
+        digest_list: AdvertisedDigests<'_>,
+    ) -> LegacyDaemonGreeting<'_> {
         LegacyDaemonGreeting::new(protocol, advertised, subprotocol, digest_list)
     }
 

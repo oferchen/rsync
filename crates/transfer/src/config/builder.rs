@@ -159,7 +159,7 @@ impl ServerConfigBuilder {
 
     /// Sets the raw compact flag string.
     pub fn flag_string(&mut self, flag_string: &str) -> &mut Self {
-        self.flag_string = flag_string.to_owned();
+        flag_string.clone_into(&mut self.flag_string);
         self
     }
 

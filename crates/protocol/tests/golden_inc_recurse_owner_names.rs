@@ -11,6 +11,7 @@
 //! Decoding drops the repeated names, so the test re-attaches a name to every
 //! entry, as a sender's lookup does, before re-encoding with one writer.
 
+use std::fmt::Write as _;
 use std::io::Cursor;
 
 use protocol::acl::{IdAccess, IdaEntries, NO_ENTRY, RsyncAcl};
@@ -129,7 +130,10 @@ fn inc_recurse_owner_names_match_upstream_3_5_1() {
 }
 
 fn hex_of(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
 }
 
 /// 3.5.1's `-aA` file list for the same tree, with `a/f`, `b/f` and `c/f`

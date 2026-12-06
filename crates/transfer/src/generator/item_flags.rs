@@ -169,7 +169,7 @@ impl ItemFlags {
         if protocol_version >= 29 {
             let mut buf = [0u8; 2];
             reader.read_exact(&mut buf)?;
-            Ok(Self::from_raw(u16::from_le_bytes(buf) as u32))
+            Ok(Self::from_raw(u32::from(u16::from_le_bytes(buf))))
         } else {
             Ok(Self::from_raw(
                 Self::ITEM_TRANSFER | Self::ITEM_MISSING_DATA,

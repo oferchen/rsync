@@ -660,7 +660,7 @@ impl ReceiverContext {
                     // upstream: receiver.c:1243 "open %s failed" (inplace) vs
                     // receiver.c:466 "mkstemp %s failed" (temp file).
                     let what = if inplace { "open" } else { "mkstemp" };
-                    metadata_errors.push((file_path.clone(), format!("{what} failed: {open_err}")));
+                    metadata_errors.push((file_path, format!("{what} failed: {open_err}")));
                     self.flist_io_error |= crate::generator::io_error_flags::IOERR_GENERAL;
                     continue;
                 }
@@ -924,7 +924,7 @@ impl ReceiverContext {
                 && let Some(gnum) = file_entry.hardlink_idx()
                 && let Some(tracker) = self.hardlink_tracker.as_mut()
             {
-                let _ = tracker.record_leader(gnum, file_path.clone());
+                let _ = tracker.record_leader(gnum, file_path);
             }
 
             bytes_received += literal_bytes;

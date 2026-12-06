@@ -176,7 +176,7 @@ mod envelope_arbitrary_input {
         /// Raw values with tag < MPLEX_BASE (7) must return InvalidTag error.
         #[test]
         fn message_header_low_tag_is_error(tag in 0u8..7u8, low24 in 0u32..0x00FF_FFFFu32) {
-            let raw = ((tag as u32) << 24) | low24;
+            let raw = (u32::from(tag) << 24) | low24;
             let result = MessageHeader::from_raw(raw);
             prop_assert!(result.is_err());
         }
@@ -243,7 +243,7 @@ mod file_entry_decode_arbitrary_input {
             protocol_version in protocol_version_strategy(),
         ) {
             // Clear XMIT_LONG_NAME bit to prevent varint-sized allocation
-            let flags = raw_flags & !(XMIT_LONG_NAME as u32);
+            let flags = raw_flags & !u32::from(XMIT_LONG_NAME);
             let mut cursor = Cursor::new(&data[..]);
             let _ = decode_name(&mut cursor, flags, &prev_name, protocol_version);
         }
@@ -363,7 +363,7 @@ mod file_entry_decode_arbitrary_input {
             let mut input = Vec::new();
             if protocol_version < 30 {
                 // read_int: 4-byte LE i32
-                input.extend_from_slice(&(small_len as i32).to_le_bytes());
+                input.extend_from_slice(&i32::from(small_len).to_le_bytes());
             } else {
                 // read_varint: single byte with value < 0x80 encodes directly
                 input.push(small_len & 0x3F); // keep it small (0..63)
@@ -476,7 +476,7 @@ mod file_entry_roundtrip {
             // set, the single-byte write confuses the decoder. Clear the bit to
             // match the encoder's own behavior.
             if flags & 0xFF00 == 0 {
-                flags &= !(XMIT_EXTENDED_FLAGS as u32);
+                flags &= !u32::from(XMIT_EXTENDED_FLAGS);
                 if flags == 0 { flags = 1; }
             }
 
@@ -489,7 +489,7 @@ mod file_entry_roundtrip {
 
             prop_assert_eq!(decoded_is_end, is_end);
             // For single-byte flags without extended, the low byte should match
-            if flags <= 0xFF && flags & (XMIT_EXTENDED_FLAGS as u32) == 0 {
+            if flags <= 0xFF && flags & u32::from(XMIT_EXTENDED_FLAGS) == 0 {
                 prop_assert_eq!(decoded_flags, flags & 0xFF);
             }
         }
@@ -523,7 +523,7 @@ mod file_entry_roundtrip {
         /// decode_mode with XMIT_SAME_MODE returns previous mode.
         #[test]
         fn mode_same_flag_returns_previous(prev_mode in any::<u32>()) {
-            let flags = XMIT_SAME_MODE as u32;
+            let flags = u32::from(XMIT_SAME_MODE);
             let mut cursor = Cursor::new(&[][..]);
             let decoded = decode_mode(&mut cursor, flags, prev_mode).unwrap();
             prop_assert_eq!(decoded, Some(prev_mode));

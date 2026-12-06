@@ -397,12 +397,8 @@ mod tests {
         ];
         sort_file_list(&mut list, false, false);
         prune_empty_dirs_pass(&mut list, &FilterChain::empty());
-        let kept: Vec<String> = list
-            .iter()
-            .filter(|e| !e.name().is_empty())
-            .map(|e| e.name().to_string())
-            .collect();
-        assert_eq!(kept.len(), 2);
+
+        assert_eq!(list.iter().filter(|e| !e.name().is_empty()).count(), 2);
     }
 
     /// A standalone empty directory (no children at all) is pruned in place.

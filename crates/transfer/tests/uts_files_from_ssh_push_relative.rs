@@ -192,13 +192,19 @@ fn ssh_push_files_from_emits_relative_wire_names() {
         saw_dir_subdir,
         "expected wire-side entry 'dir/subdir' (relative to destination root); \
          file list was: {:?}",
-        file_list.iter().map(|e| e.name()).collect::<Vec<_>>()
+        file_list
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect::<Vec<_>>()
     );
     assert!(
         saw_foobar,
         "expected wire-side entry 'dir/subdir/foobar.baz' (relative to \
          destination root); file list was: {:?}",
-        file_list.iter().map(|e| e.name()).collect::<Vec<_>>()
+        file_list
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -236,7 +242,7 @@ fn ssh_push_without_files_from_path_walks_source_recursively() {
     let handshake = test_handshake();
     let pipeline = test_pipeline();
     let ctx = GeneratorContext::new(&handshake, config, pipeline);
-    let paths = vec![source_root.clone()];
+    let paths = vec![source_root];
 
     let mut reader = std::io::Cursor::new(Vec::<u8>::new());
     let entries = ctx

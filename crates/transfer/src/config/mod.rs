@@ -1283,7 +1283,7 @@ mod tests {
         // upstream: options.c:2971 omits the flag string when no short option
         // is set, and the server's popt parse has no slot that requires one.
         let config =
-            ServerConfig::from_flag_string_and_args(ServerRole::Receiver, "".to_owned(), vec![])
+            ServerConfig::from_flag_string_and_args(ServerRole::Receiver, String::new(), vec![])
                 .expect("an empty flag string is a valid server argv");
         assert_eq!(config.flags, ParsedServerFlags::default());
         assert!(config.args.is_empty());
@@ -1294,7 +1294,7 @@ mod tests {
         // Daemon mode uses empty flag strings with module paths
         let result = ServerConfig::from_flag_string_and_args(
             ServerRole::Generator,
-            "".to_owned(),
+            String::new(),
             vec![OsString::from("module/path")],
         );
         assert!(result.is_ok());

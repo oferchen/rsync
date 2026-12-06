@@ -5,6 +5,7 @@ use super::encode::{encode_bytes, encode_varint_to_vec, write_varint};
 use super::table::{INT_BYTE_EXTRA, invalid_data};
 use super::*;
 use proptest::prelude::*;
+use std::fmt::Write as _;
 use std::io;
 use std::io::Cursor;
 
@@ -28,7 +29,10 @@ fn encode_matches_known_examples() {
     for (value, expected_hex) in cases {
         let mut encoded = Vec::new();
         encode_varint_to_vec(value, &mut encoded);
-        let actual: String = encoded.iter().map(|byte| format!("{byte:02x}")).collect();
+        let actual = encoded.iter().fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
         assert_eq!(actual, expected_hex);
     }
 }
@@ -396,8 +400,8 @@ fn varlong_typical_timestamps() {
         1_000_000_000i64,
         1_700_000_000i64,
         2_000_000_000i64,
-        i32::MAX as i64,
-        (i32::MAX as i64) + 1,
+        i64::from(i32::MAX),
+        i64::from(i32::MAX) + 1,
     ];
 
     for ts in timestamps {
@@ -704,7 +708,7 @@ fn varlong_i64_zero_roundtrip() {
 
 #[test]
 fn varlong_u32_max_plus_one_roundtrip() {
-    let value = u32::MAX as i64 + 1;
+    let value = i64::from(u32::MAX) + 1;
     for min_bytes in [1u8, 2, 3, 4] {
         let mut encoded = Vec::new();
         write_varlong(&mut encoded, value, min_bytes).expect("write succeeds");
@@ -746,9 +750,9 @@ fn varlong_64bit_boundary_values() {
         128,
         255,
         256,
-        u16::MAX as i64,
-        u32::MAX as i64,
-        u32::MAX as i64 + 1,
+        i64::from(u16::MAX),
+        i64::from(u32::MAX),
+        i64::from(u32::MAX) + 1,
         i64::MAX,
     ];
 
@@ -1128,9 +1132,11 @@ fn decode_raw_1byte_sequences() {
         let data = [byte];
         let (value, consumed) = decode_bytes(&data).expect("decode succeeds");
         assert_eq!(
-            value, byte as i32,
+            value,
+            i32::from(byte),
             "raw byte 0x{:02X} should decode to {}",
-            byte, byte
+            byte,
+            byte
         );
         assert_eq!(consumed, 1);
     }
@@ -2020,8 +2026,11 @@ fn read_varint_bounded_rejects_below_and_above() {
             .expect_err("out-of-range value must be rejected");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::protocol_violation::ProtocolViolation,
+                >
+            ),
             "out-of-range wire value must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
         );
     }
@@ -2045,8 +2054,11 @@ fn read_varint_size_rejects_negative() {
         read_varint_size(&mut cursor, 1024, "xattr").expect_err("negative size must be rejected");
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "negative wire size must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -2058,8 +2070,11 @@ fn read_varint_size_rejects_above_max() {
         .expect_err("size exceeding max must be rejected");
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "over-max wire size must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }

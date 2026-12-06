@@ -98,8 +98,7 @@ fn double_star_patterns_emit_no_prefix_companion() {
         let starts_with_double_star_slash = pat.starts_with("**/");
         let has_interior_double_star = pat
             .strip_prefix("**/")
-            .map(|rest| rest.contains("**"))
-            .unwrap_or(false);
+            .is_some_and(|rest| rest.contains("**"));
         assert!(
             !(starts_with_double_star_slash && has_interior_double_star),
             "no rule must combine a leading `**/` prefix with an interior `**`: got {:?}",

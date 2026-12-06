@@ -395,7 +395,7 @@ fn sparse_state_alternating_bytes() {
     let mut cursor = Cursor::new(vec![0u8; 1000]);
 
     // Alternating zero and non-zero bytes
-    let data: Vec<u8> = (0..500).map(|i| if i % 2 == 0 { 0 } else { 1 }).collect();
+    let data: Vec<u8> = (0..500).map(|i| u8::from(i % 2 != 0)).collect();
     let result = state.write(&mut cursor, &data).expect("alternating");
     assert_eq!(result, 500);
 }

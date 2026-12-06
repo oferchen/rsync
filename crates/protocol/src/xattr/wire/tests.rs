@@ -320,7 +320,10 @@ fn xattr_set_iter() {
 
     let mut cursor = Cursor::new(buf);
     let set = read_xattr_definitions(&mut cursor).unwrap();
-    let names: Vec<&[u8]> = set.iter().map(|d| d.name()).collect();
+    let names: Vec<&[u8]> = set
+        .iter()
+        .map(super::types::XattrDefinition::name)
+        .collect();
     assert_eq!(names, vec![b"user.a".as_slice(), b"user.b".as_slice()]);
 }
 
@@ -331,8 +334,8 @@ fn xattr_set_into_iterator() {
 
     let mut cursor = Cursor::new(buf);
     let set = read_xattr_definitions(&mut cursor).unwrap();
-    let collected: Vec<XattrDefinition> = set.into_iter().collect();
-    assert_eq!(collected.len(), 1);
+
+    assert_eq!(set.into_iter().count(), 1);
 }
 
 #[test]
@@ -342,7 +345,10 @@ fn xattr_set_ref_into_iterator() {
 
     let mut cursor = Cursor::new(buf);
     let set = read_xattr_definitions(&mut cursor).unwrap();
-    let names: Vec<&[u8]> = (&set).into_iter().map(|d| d.name()).collect();
+    let names: Vec<&[u8]> = (&set)
+        .into_iter()
+        .map(super::types::XattrDefinition::name)
+        .collect();
     assert_eq!(names, vec![b"user.x".as_slice()]);
 }
 
@@ -394,7 +400,7 @@ fn round_trip_small_xattrs() {
             assert_eq!(received.entries()[0].datum(), b"small value");
             assert!(!received.entries()[0].is_abbreviated());
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -421,7 +427,7 @@ fn round_trip_large_xattr_abbreviated() {
                 0
             ));
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -437,7 +443,7 @@ fn cache_hit_sends_index_only() {
 
     match result {
         RecvXattrResult::CacheHit(idx) => assert_eq!(idx, 42),
-        _ => panic!("Expected cache hit"),
+        RecvXattrResult::Literal(_) => panic!("Expected cache hit"),
     }
 }
 
@@ -496,7 +502,7 @@ fn round_trip_empty_xattr_list() {
             assert_eq!(received.len(), 0);
             assert!(received.is_empty());
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -518,7 +524,7 @@ fn round_trip_empty_xattr_value() {
             assert!(received.entries()[0].datum().is_empty());
             assert!(!received.entries()[0].is_abbreviated());
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -543,7 +549,7 @@ fn round_trip_xattr_at_abbreviation_boundary() {
             assert!(!received.entries()[0].is_abbreviated());
             assert_eq!(received.entries()[0].datum(), &value_at_boundary);
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -553,7 +559,7 @@ fn round_trip_xattr_one_byte_over_boundary() {
     let mut list = XattrList::new();
     list.push(XattrEntry::new(
         b"user.over_boundary".to_vec(),
-        value_over_boundary.clone(),
+        value_over_boundary,
     ));
 
     let mut buf = Vec::new();
@@ -568,7 +574,7 @@ fn round_trip_xattr_one_byte_over_boundary() {
             assert!(received.entries()[0].is_abbreviated());
             assert_eq!(received.entries()[0].datum_len(), MAX_FULL_DATUM + 1);
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -597,7 +603,7 @@ fn round_trip_many_xattrs() {
                 assert_eq!(received.entries()[i].datum(), expected_value.as_bytes());
             }
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -644,7 +650,7 @@ fn round_trip_mixed_small_and_large_xattrs() {
             assert!(!received.entries()[2].is_abbreviated());
             assert!(received.entries()[3].is_abbreviated());
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -668,7 +674,7 @@ fn round_trip_binary_xattr_value() {
             assert_eq!(received.len(), 1);
             assert_eq!(received.entries()[0].datum(), &binary_value);
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -690,7 +696,7 @@ fn round_trip_utf8_xattr_value() {
             assert!(!received.entries()[0].is_abbreviated());
             assert_eq!(received.entries()[0].datum(), &utf8_value);
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -721,7 +727,7 @@ fn round_trip_large_utf8_xattr_value_abbreviated() {
                 0
             ));
         }
-        _ => panic!("Expected literal data"),
+        RecvXattrResult::CacheHit(_) => panic!("Expected literal data"),
     }
 }
 
@@ -971,7 +977,7 @@ fn cache_index_zero() {
 
     match result {
         RecvXattrResult::CacheHit(idx) => assert_eq!(idx, 0),
-        _ => panic!("Expected cache hit"),
+        RecvXattrResult::Literal(_) => panic!("Expected cache hit"),
     }
 }
 
@@ -988,7 +994,7 @@ fn large_cache_index() {
 
     match result {
         RecvXattrResult::CacheHit(idx) => assert_eq!(idx, large_index),
-        _ => panic!("Expected cache hit"),
+        RecvXattrResult::Literal(_) => panic!("Expected cache hit"),
     }
 }
 
@@ -1078,8 +1084,11 @@ fn read_definitions_exceeds_max_count() {
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
     // distinguish a hostile wire value from a genuinely broken stream.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr wire value must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1109,8 +1118,11 @@ fn read_definitions_exceeds_max_name_len() {
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
     // distinguish a hostile wire value from a genuinely broken stream.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr wire value must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1139,8 +1151,11 @@ fn read_definitions_exceeds_max_value_len() {
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
     // distinguish a hostile wire value from a genuinely broken stream.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr wire value must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1167,8 +1182,11 @@ fn recv_xattr_exceeds_max_count() {
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
     // distinguish a hostile wire value from a genuinely broken stream.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr wire value must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1199,8 +1217,11 @@ fn recv_xattr_exceeds_max_name_len() {
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
     // distinguish a hostile wire value from a genuinely broken stream.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr wire value must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1228,8 +1249,11 @@ fn recv_xattr_exceeds_max_value_len() {
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
     // distinguish a hostile wire value from a genuinely broken stream.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr wire value must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1261,8 +1285,11 @@ fn recv_xattr_values_exceeds_max_value_len() {
     // RERR_STREAMIO (12) a bare InvalidData maps to - a drop-in tool must
     // distinguish a hostile wire value from a genuinely broken stream.
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr wire value must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1349,8 +1376,11 @@ fn read_definitions_datum_over_max_alloc_rejected() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("exceeds maximum"));
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr datum must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1421,8 +1451,11 @@ fn recv_xattr_values_rejects_above_raised_max_alloc() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("exceeds maximum"));
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized xattr datum must stay tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -1485,8 +1518,11 @@ fn read_definitions_negative_datum_rejected_even_when_max_alloc_raised() {
     let err = result.expect_err("negative datum_len must be rejected");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "negative datum must map to RERR_PROTOCOL (2)"
     );
 }
@@ -1564,8 +1600,11 @@ fn read_definitions_name_len_boundary_matches_upstream() {
     )))
     .unwrap_err();
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "name_len == MAX_WIRE_XATTR_NAMELEN + 1 must be refused as RERR_PROTOCOL"
     );
 }
@@ -1589,8 +1628,11 @@ fn recv_xattr_name_len_boundary_matches_upstream() {
 
     let err = recv_xattr(&mut Cursor::new(frame(MAX_WIRE_XATTR_NAME_LEN + 1))).unwrap_err();
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "name_len == MAX_WIRE_XATTR_NAMELEN + 1 must be refused as RERR_PROTOCOL"
     );
 }
@@ -1621,8 +1663,11 @@ fn xattr_request_num_below_one_is_protocol_violation() {
         let err = recv_xattr_request(&mut Cursor::new(req), &mut list)
             .expect_err("num below 1 must be refused");
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    crate::protocol_violation::ProtocolViolation,
+                >
+            ),
             "num {num} must be tagged ProtocolViolation (RERR_PROTOCOL=2), got {err:?}"
         );
         assert!(
@@ -1643,8 +1688,11 @@ fn xattr_request_accumulation_overflow_is_protocol_violation() {
     let err = recv_xattr_request(&mut Cursor::new(req), &mut list)
         .expect_err("overflowing rel_pos accumulation must be refused");
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "overflow must be tagged ProtocolViolation (RERR_PROTOCOL=2), got {err:?}"
     );
 }

@@ -552,7 +552,7 @@ impl RsyncAcl {
     ///
     /// Mirrors `rsync_acl_equal()` in `acls.c` lines 195-202.
     #[must_use]
-    pub fn equal(&self, other: &RsyncAcl) -> bool {
+    pub fn equal(&self, other: &Self) -> bool {
         // upstream: acls.c:197-201 - all four permission objects plus the named
         // entries must match (ida_entries_equal compares count and each
         // (access, id) pair in order).
@@ -585,7 +585,7 @@ impl RsyncAcl {
     ///
     /// Mirrors `rsync_acl_equal_enough()` in `acls.c` lines 209-228.
     #[must_use]
-    pub fn equal_enough(&self, other: &RsyncAcl, mode: u32) -> bool {
+    pub fn equal_enough(&self, other: &Self, mode: u32) -> bool {
         // upstream: acls.c:212-213 - one has a mask and the other doesn't.
         // NO_ENTRY (0x80) is the sole bit distinguishing a real perm (0-7)
         // from an absent entry, so the XOR isolates a mask/no-mask mismatch.
@@ -758,7 +758,7 @@ impl AclCache {
     /// Both caches only ever append, like upstream's `access_acl_list` and
     /// `default_acl_list` (`acls.c:94-95`), so the entries this copy holds are
     /// `source`'s first ones and only the tail is new.
-    pub fn extend_from(&mut self, source: &AclCache) {
+    pub fn extend_from(&mut self, source: &Self) {
         let access = source.access_acls.get(self.access_acls.len()..);
         self.access_acls
             .extend_from_slice(access.unwrap_or_default());

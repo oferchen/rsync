@@ -207,7 +207,9 @@ impl BlockMatchWithoutBasis {
     /// Whether `error` is this refusal.
     #[must_use]
     pub fn is(error: &io::Error) -> bool {
-        error.get_ref().is_some_and(|inner| inner.is::<Self>())
+        error.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<Self>,
+        )
     }
 }
 

@@ -416,16 +416,16 @@ fn display_shows_numeric_value() {
 
 #[test]
 fn partial_eq_with_u8() {
-    assert!(ProtocolVersion::V30 == 30_u8);
-    assert!(30_u8 == ProtocolVersion::V30);
+    assert_eq!(ProtocolVersion::V30, 30_u8);
+    assert_eq!(30_u8, ProtocolVersion::V30);
     assert!(ProtocolVersion::V30 != 31_u8);
 }
 
 #[test]
 fn partial_eq_with_non_zero_u8() {
     let nz = NonZeroU8::new(30).unwrap();
-    assert!(ProtocolVersion::V30 == nz);
-    assert!(nz == ProtocolVersion::V30);
+    assert_eq!(ProtocolVersion::V30, nz);
+    assert_eq!(nz, ProtocolVersion::V30);
 }
 
 #[test]

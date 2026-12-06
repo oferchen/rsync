@@ -180,7 +180,7 @@ fn write_fixture(path: &Path) -> io::Result<Vec<u8>> {
 fn parse_stats_bytes(stdout: &str, prefix: &str) -> Option<u64> {
     for line in stdout.lines() {
         if let Some(rest) = line.strip_prefix(prefix) {
-            let digits: String = rest.chars().filter(|c| c.is_ascii_digit()).collect();
+            let digits: String = rest.chars().filter(char::is_ascii_digit).collect();
             if digits.is_empty() {
                 return None;
             }
@@ -520,51 +520,50 @@ fn daemon_gzip_z_vs_zz_negotiation() {
 #[test]
 fn concurrent_fixtures_get_distinct_ports_and_do_not_cross_talk() {
     const FIXTURES: usize = 6;
-    let fixtures: Vec<_> = (0..FIXTURES)
-        .map(|_| GzipDaemonFixture::start().expect("start fixture"))
-        .collect();
-    let handles: Vec<_> = fixtures
-        .into_iter()
-        .enumerate()
-        .map(|(idx, fixture)| {
-            thread::spawn(move || {
-                // A payload unique to this fixture so a cross-talk landing is
-                // detectable by content, not just presence.
-                let src_dir = tempdir().expect("src tempdir");
-                let src_path = src_dir.path().join("payload.bin");
-                let marker = format!("fixture-{idx}-unique-payload ");
-                let mut content = marker.repeat(4096).into_bytes();
-                content.extend_from_slice(&build_incompressible(64 * 1024));
-                fs::write(&src_path, &content).expect("write source");
+    let mut fixtures = Vec::with_capacity(FIXTURES);
+    for _ in 0..FIXTURES {
+        fixtures.push(GzipDaemonFixture::start().expect("start fixture"));
+    }
+    // Every client starts before the first join, so the uploads overlap.
+    let mut handles = Vec::with_capacity(FIXTURES);
+    for (idx, fixture) in fixtures.into_iter().enumerate() {
+        handles.push(thread::spawn(move || {
+            // A payload unique to this fixture so a cross-talk landing is
+            // detectable by content, not just presence.
+            let src_dir = tempdir().expect("src tempdir");
+            let src_path = src_dir.path().join("payload.bin");
+            let marker = format!("fixture-{idx}-unique-payload ");
+            let mut content = marker.repeat(4096).into_bytes();
+            content.extend_from_slice(&build_incompressible(64 * 1024));
+            fs::write(&src_path, &content).expect("write source");
 
-                let url = format!("{}/", fixture.url());
-                let url_os = std::ffi::OsString::from(url);
-                let src_arg = src_path.as_os_str().to_owned();
-                let output = run_client(&[
-                    "-a".as_ref(),
-                    "-zz".as_ref(),
-                    "--timeout=30".as_ref(),
-                    src_arg.as_ref(),
-                    url_os.as_ref(),
-                ])
-                .expect("spawn client");
-                assert!(
-                    output.status.success(),
-                    "fixture {idx} upload must exit 0; status={:?}\nstderr:\n{}",
-                    output.status.code(),
-                    String::from_utf8_lossy(&output.stderr),
-                );
+            let url = format!("{}/", fixture.url());
+            let url_os = std::ffi::OsString::from(url);
+            let src_arg = src_path.as_os_str().to_owned();
+            let output = run_client(&[
+                "-a".as_ref(),
+                "-zz".as_ref(),
+                "--timeout=30".as_ref(),
+                src_arg.as_ref(),
+                url_os.as_ref(),
+            ])
+            .expect("spawn client");
+            assert!(
+                output.status.success(),
+                "fixture {idx} upload must exit 0; status={:?}\nstderr:\n{}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr),
+            );
 
-                let landed = fixture.module_root().join("payload.bin");
-                let received = read_all(&landed);
-                assert_eq!(
-                    received, content,
-                    "fixture {idx} destination must hold its own payload (no cross-talk)"
-                );
-                fixture.port
-            })
-        })
-        .collect();
+            let landed = fixture.module_root().join("payload.bin");
+            let received = read_all(&landed);
+            assert_eq!(
+                received, content,
+                "fixture {idx} destination must hold its own payload (no cross-talk)"
+            );
+            fixture.port
+        }));
+    }
 
     let mut ports: Vec<u16> = handles
         .into_iter()

@@ -388,21 +388,17 @@ impl ReceiverContext {
                 let _ = self.emit_generator_attrs_failure(writer, dest_dir, &error);
             }
 
+            let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, entry);
+            self.record_no_transfer_itemize(flist_idx, iflags.raw());
             if up_to_date {
                 // upstream: rsync.c:823-828 set_file_attrs() - "%s is uptodate" at
                 // INFO_GTE(NAME, 2)
-                let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, entry);
-                self.record_no_transfer_itemize(flist_idx, iflags.raw());
                 info_log!(Name, 2, "{} is uptodate", relative_path.display());
-            } else {
-                let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, entry);
-                self.record_no_transfer_itemize(flist_idx, iflags.raw());
-                if !dest_existed {
-                    // upstream: receiver.c:925-938 - a newly created device
-                    // (created_devices) or FIFO/socket (created_specials),
-                    // classified by mode.
-                    self.record_created(entry.mode());
-                }
+            } else if !dest_existed {
+                // upstream: receiver.c:925-938 - a newly created device
+                // (created_devices) or FIFO/socket (created_specials),
+                // classified by mode.
+                self.record_created(entry.mode());
             }
             // upstream: generator.c:2101-2102 (identical) and :2144-2145 (made)
             self.send_generator_success(writer, flist_idx, Settled::InPlace)?;

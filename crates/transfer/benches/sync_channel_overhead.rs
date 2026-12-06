@@ -301,7 +301,7 @@ fn bench_channels(c: &mut Criterion) {
             let shape = format!("{producers}S+{consumers}R");
 
             group.bench_with_input(BenchmarkId::new("std_mpsc", &shape), &shape, |b, _| {
-                b.iter(|| black_box(run_std_mpsc(&items, producers, consumers)))
+                b.iter(|| black_box(run_std_mpsc(&items, producers, consumers)));
             });
 
             group.bench_with_input(

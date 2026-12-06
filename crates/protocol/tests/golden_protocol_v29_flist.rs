@@ -541,7 +541,7 @@ fn golden_v29_symlink_round_trip() {
     assert_eq!(read_entry.name(), "mylink");
     assert!(read_entry.is_symlink(), "entry should be a symlink");
     assert_eq!(
-        read_entry.link_target().map(|p| p.to_path_buf()),
+        read_entry.link_target().cloned(),
         Some(PathBuf::from("/usr/bin/target")),
         "symlink target must round-trip"
     );
@@ -712,7 +712,7 @@ fn golden_v29_mixed_file_list_round_trip() {
     assert!(r_link.is_symlink());
     assert_eq!(r_link.name(), "project/latest");
     assert_eq!(
-        r_link.link_target().map(|p| p.to_path_buf()),
+        r_link.link_target().cloned(),
         Some(PathBuf::from("main.rs"))
     );
 

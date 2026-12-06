@@ -580,7 +580,7 @@ impl ParsedServerFlags {
             return Err(ParseFlagError::MissingLeadingDash);
         }
 
-        let mut flags = ParsedServerFlags::default();
+        let mut flags = Self::default();
 
         // Split the bundle into the two namespaces upstream's popt keeps apart,
         // rather than scanning one flat string.
@@ -606,7 +606,7 @@ impl ParsedServerFlags {
             Some(pos) => {
                 // upstream: popt sets `shell_cmd` when `-e` carries an argument.
                 flags.rsh = true;
-                &bytes[1..1 + pos]
+                &bytes[1..=pos]
             }
             // No `-e` at all: either a protocol 28/29 peer, for which
             // `maybe_add_e_option` emits nothing (options.c:3209), or a
@@ -614,7 +614,7 @@ impl ParsedServerFlags {
             // case - popt would reject `.` as an unknown option and abort, so
             // stop there rather than feed a payload to the letter scan.
             None => match bytes[1..].iter().position(|&byte| byte == b'.') {
-                Some(dot) => &bytes[1..1 + dot],
+                Some(dot) => &bytes[1..=dot],
                 None => &bytes[1..],
             },
         };

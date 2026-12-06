@@ -364,6 +364,6 @@ fn rejects_advertisements_beyond_upstream_cap() {
         select_highest_mutual([u32::from(ProtocolVersion::NEWEST.as_u8()) + 100]).unwrap_err();
     assert_eq!(
         err,
-        NegotiationError::UnsupportedVersion(ProtocolVersion::NEWEST.as_u8() as u32 + 100)
+        NegotiationError::UnsupportedVersion(u32::from(ProtocolVersion::NEWEST.as_u8()) + 100)
     );
 }

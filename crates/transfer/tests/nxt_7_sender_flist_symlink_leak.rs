@@ -116,7 +116,10 @@ fn sender_flist_does_not_leak_symlink_target_outside_root() {
         .expect("build_file_list");
 
     let file_list = ctx.file_list();
-    let names: Vec<&str> = file_list.iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = file_list
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
 
     // Core invariant: nothing under the symlink target was enumerated.
     assert!(
@@ -151,7 +154,7 @@ fn sender_flist_does_not_leak_symlink_target_outside_root() {
         "cd must be recorded as a symlink, not a followed directory"
     );
     assert_eq!(
-        cd.link_target().map(|t| t.as_path()),
+        cd.link_target().map(std::path::PathBuf::as_path),
         Some(outside.as_path()),
         "the symlink entry must carry its literal target, proving the \
          sender stored the link instead of walking into it"

@@ -734,7 +734,7 @@ mod tests {
         sort_file_list(&mut entries, false, false);
 
         let mut names = Vec::with_capacity(entries.len());
-        names.extend(entries.iter().map(|e| e.name()));
+        names.extend(entries.iter().map(FileEntry::name));
         assert_eq!(
             names,
             vec![".", "another.txt", "test.txt", "subdir", "subdir/file.txt"]
@@ -748,7 +748,7 @@ mod tests {
         sort_file_list(&mut entries, false, false);
 
         let mut names = Vec::with_capacity(entries.len());
-        names.extend(entries.iter().map(|e| e.name()));
+        names.extend(entries.iter().map(FileEntry::name));
         // z.txt is a file at root, so it comes before the 'a' directory
         assert_eq!(names, vec!["z.txt", "a", "a/nested.txt"]);
     }
@@ -1007,7 +1007,7 @@ mod tests {
 
         sort_file_list(&mut entries, false, false);
 
-        let names: Vec<&str> = entries.iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = entries.iter().map(FileEntry::name).collect();
         assert_eq!(
             names,
             vec![
@@ -1095,8 +1095,8 @@ mod tests {
         sort_file_list(&mut qsort_entries, true, false);
 
         // With no duplicate keys, both algorithms must produce the same result
-        let stable_names: Vec<&str> = stable_entries.iter().map(|e| e.name()).collect();
-        let qsort_names: Vec<&str> = qsort_entries.iter().map(|e| e.name()).collect();
+        let stable_names: Vec<&str> = stable_entries.iter().map(FileEntry::name).collect();
+        let qsort_names: Vec<&str> = qsort_entries.iter().map(FileEntry::name).collect();
         assert_eq!(stable_names, qsort_names);
     }
 
@@ -1115,7 +1115,7 @@ mod tests {
         let names: Vec<&str> = cleaned
             .iter()
             .filter(|e| e.is_active())
-            .map(|e| e.name())
+            .map(FileEntry::name)
             .collect();
         assert_eq!(names, vec!["a.txt", "z.txt", "a"]);
     }
@@ -1129,7 +1129,7 @@ mod tests {
     fn pre29_no_files_before_dirs() {
         let mut entries = vec![make_file("zebra.txt"), make_dir("aardvark")];
         sort_file_list(&mut entries, false, true);
-        let names: Vec<&str> = entries.iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = entries.iter().map(FileEntry::name).collect();
         // At proto < 29: pure alphabetical, 'a' < 'z', so dir "aardvark" first
         assert_eq!(names, vec!["aardvark", "zebra.txt"]);
     }
@@ -1217,7 +1217,7 @@ mod tests {
 
         sort_file_list(&mut entries, false, true);
 
-        let names: Vec<&str> = entries.iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = entries.iter().map(FileEntry::name).collect();
         // Proto < 29: "." first, then pure byte order
         assert_eq!(
             names,
@@ -1243,7 +1243,7 @@ mod tests {
 
         sort_file_list(&mut entries, false, true);
 
-        let names: Vec<&str> = entries.iter().map(|e| e.name()).collect();
+        let names: Vec<&str> = entries.iter().map(FileEntry::name).collect();
         // Pure lexicographic: "." first, then byte order.
         // File "a" and dir "a" have same name - stable sort keeps file first.
         assert_eq!(

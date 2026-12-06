@@ -510,17 +510,19 @@ impl ReceiverContext {
                     ) {
                         break 'decide Decision::SkippedHardLink;
                     }
+                    // upstream: generator.c:2159-2173 - the max/min-size skip is
+                    // tested per file after the `--ignore-existing` "exists" notice
+                    // (1798) and before the `--update` "is newer" notice (2138), so
+                    // the size notices interleave with the other skip notices in
+                    // strict flist order rather than as a separate batch. An absent
+                    // file hits the same skip (generator.c:1741-1755, after the
+                    // not-creating check at 1368).
+                    if has_size_bounds
+                        && self.emit_size_bound_skip(writer, entry, min_size, max_size)
+                    {
+                        break 'decide Decision::Skipped;
+                    }
                     if let Some(ref meta) = dest_meta {
-                        // upstream: generator.c:2159-2173 - the max/min-size skip is
-                        // tested per file after the `--ignore-existing` "exists" notice
-                        // (1798) and before the `--update` "is newer" notice (2138), so
-                        // the size notices interleave with the other skip notices in
-                        // strict flist order rather than as a separate batch.
-                        if has_size_bounds
-                            && self.emit_size_bound_skip(writer, entry, min_size, max_size)
-                        {
-                            break 'decide Decision::Skipped;
-                        }
                         if update_only
                             && dest_type_matches_source(&file_path, entry)
                             && dest_mtime_newer(meta, entry, modify_window)
@@ -587,42 +589,31 @@ impl ReceiverContext {
                         if append && meta.is_file() && append_skips(meta.len(), entry.size()) {
                             break 'decide Decision::SkippedHardLink;
                         }
-                    } else {
-                        // upstream: generator.c:1741-1755 - a not-yet-existing file
-                        // still hits the max/min-size skip (after the not-creating
-                        // check at 1368), so the size notice for an absent file appears
-                        // in flist order alongside the other per-file notices.
-                        if has_size_bounds
-                            && self.emit_size_bound_skip(writer, entry, min_size, max_size)
-                        {
-                            break 'decide Decision::Skipped;
-                        }
-                        if has_reference_dirs {
-                            match try_reference_dest(
-                                entry,
-                                dest_dir,
-                                &self.config.reference_directories,
-                                ignore_times,
-                                size_only,
-                                always_checksum,
-                                modify_window,
-                                metadata_opts,
-                                metadata_errors,
-                                acl_cache,
-                                acl_id_map,
-                                BasisTrust::for_connection(&self.config.connection),
-                            ) {
-                                // upstream: generator.c:2197-2201 - try_dests_reg() == -2
-                                ReferenceOutcome::Created => {
-                                    self.send_generator_success(writer, idx, Settled::InPlace)?;
-                                    break 'decide Decision::UpToDate;
-                                }
-                                ReferenceOutcome::LeftInReference => {
-                                    self.send_generator_success(writer, idx, Settled::InPlace)?;
-                                    break 'decide Decision::LeftInReference;
-                                }
-                                ReferenceOutcome::Unmatched => {}
+                    } else if has_reference_dirs {
+                        match try_reference_dest(
+                            entry,
+                            dest_dir,
+                            &self.config.reference_directories,
+                            ignore_times,
+                            size_only,
+                            always_checksum,
+                            modify_window,
+                            metadata_opts,
+                            metadata_errors,
+                            acl_cache,
+                            acl_id_map,
+                            BasisTrust::for_connection(&self.config.connection),
+                        ) {
+                            // upstream: generator.c:2197-2201 - try_dests_reg() == -2
+                            ReferenceOutcome::Created => {
+                                self.send_generator_success(writer, idx, Settled::InPlace)?;
+                                break 'decide Decision::UpToDate;
                             }
+                            ReferenceOutcome::LeftInReference => {
+                                self.send_generator_success(writer, idx, Settled::InPlace)?;
+                                break 'decide Decision::LeftInReference;
+                            }
+                            ReferenceOutcome::Unmatched => {}
                         }
                     }
                     // upstream: generator.c:2189-2194 -
@@ -2447,12 +2438,8 @@ mod itemize_order_tests {
         without_u.flags.times = true;
         without_u.flags.atimes = false;
         let ctx = ReceiverContext::new_for_test(&hs, without_u);
-        let flags = ctx.itemize_existing_flags(
-            &entry,
-            &path,
-            Some(&fast_io::EntryMetadata::from(meta.clone())),
-            0,
-        );
+        let flags =
+            ctx.itemize_existing_flags(&entry, &path, Some(&fast_io::EntryMetadata::from(meta)), 0);
         assert!(
             flags & ItemFlags::ITEM_REPORT_ATIME == 0,
             "atime row must be gated on --atimes: {flags:#06x}"
@@ -2538,7 +2525,7 @@ mod itemize_order_tests {
         let kept = ctx.itemize_existing_flags(
             &entry,
             &path,
-            Some(&fast_io::EntryMetadata::from(meta.clone())),
+            Some(&fast_io::EntryMetadata::from(meta)),
             ItemFlags::ITEM_TRANSFER,
         );
         assert!(
@@ -2631,7 +2618,7 @@ mod itemize_order_tests {
         let off = ctx.itemize_existing_flags(
             &entry,
             &path,
-            Some(&fast_io::EntryMetadata::from(meta.clone())),
+            Some(&fast_io::EntryMetadata::from(meta)),
             ItemFlags::ITEM_TRANSFER,
         );
         assert!(
@@ -2717,7 +2704,7 @@ mod itemize_order_tests {
         let off = ctx.itemize_existing_flags(
             &executable,
             &path,
-            Some(&fast_io::EntryMetadata::from(meta.clone())),
+            Some(&fast_io::EntryMetadata::from(meta)),
             0,
         );
         assert!(
@@ -2785,7 +2772,7 @@ mod itemize_order_tests {
             let flags = ctx.itemize_existing_flags(
                 &unsettable,
                 &path,
-                Some(&fast_io::EntryMetadata::from(meta.clone())),
+                Some(&fast_io::EntryMetadata::from(meta)),
                 0,
             );
             assert!(
@@ -2858,12 +2845,8 @@ mod itemize_order_tests {
         omit_links.flags.times = true;
         omit_links.flags.omit_link_times = true;
         let ctx = ReceiverContext::new_for_test(&hs, omit_links);
-        let unaffected = ctx.itemize_existing_flags(
-            &entry,
-            &path,
-            Some(&fast_io::EntryMetadata::from(meta.clone())),
-            0,
-        );
+        let unaffected =
+            ctx.itemize_existing_flags(&entry, &path, Some(&fast_io::EntryMetadata::from(meta)), 0);
         assert!(
             unaffected & ItemFlags::ITEM_REPORT_TIME != 0,
             "-J is symlink-only and must leave the directory comparison alone: {unaffected:#06x}"
@@ -2927,12 +2910,8 @@ mod itemize_order_tests {
         entry.set_mtime(1_600_000_000, 900);
         config.file_selection.modify_window = metadata::ModifyWindow::from_secs(-1);
         let ctx = ReceiverContext::new_for_test(&hs, config);
-        let nsec = ctx.itemize_existing_flags(
-            &entry,
-            &path,
-            Some(&fast_io::EntryMetadata::from(meta.clone())),
-            0,
-        );
+        let nsec =
+            ctx.itemize_existing_flags(&entry, &path, Some(&fast_io::EntryMetadata::from(meta)), 0);
         assert!(
             nsec & ItemFlags::ITEM_REPORT_TIME != 0,
             "a negative window makes the nsec difference significant: {nsec:#06x}"
@@ -2972,7 +2951,7 @@ mod itemize_order_tests {
         with_n.flags.crtimes = true;
 
         entry.set_crtime(created_secs + 86_400);
-        let ctx = ReceiverContext::new_for_test(&hs, with_n.clone());
+        let ctx = ReceiverContext::new_for_test(&hs, with_n);
         let differs = ctx.itemize_existing_flags(
             &entry,
             &path,
@@ -3000,12 +2979,8 @@ mod itemize_order_tests {
         let mut without_n = itemize_client_config();
         without_n.flags.crtimes = false;
         let ctx = ReceiverContext::new_for_test(&hs, without_n);
-        let off = ctx.itemize_existing_flags(
-            &entry,
-            &path,
-            Some(&fast_io::EntryMetadata::from(meta.clone())),
-            0,
-        );
+        let off =
+            ctx.itemize_existing_flags(&entry, &path, Some(&fast_io::EntryMetadata::from(meta)), 0);
         assert!(
             off & ItemFlags::ITEM_REPORT_CRTIME == 0,
             "the `n` column is gated on --crtimes: {off:#06x}"

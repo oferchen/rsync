@@ -78,11 +78,11 @@ fn pull_with_retry_policy(oc_bin: &Path, retry: &str) -> Option<Vec<String>> {
     )
     .expect("write config");
 
-    let (_daemon, stderr) = OcDaemon::builder(&config)
+    let (daemon, stderr) = OcDaemon::builder(&config)
         .quic()
         .spawn_capturing_stderr()
         .expect("start the oc-rsync daemon");
-    let port = _daemon.quic_port();
+    let port = daemon.quic_port();
     let mut log = LogLines::spawn(stderr);
     // The client dials 127.0.0.1, which the pre-bound loopback socket serves.
     log.wait_for(&format!("QUIC listener serving on 127.0.0.1:{port}"))

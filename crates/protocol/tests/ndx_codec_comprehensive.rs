@@ -525,8 +525,8 @@ mod ndx_state {
         let mut new_buf = Vec::new();
         let mut default_buf = Vec::new();
 
-        let mut n = new_state.clone();
-        let mut d = default_state.clone();
+        let mut n = new_state;
+        let mut d = default_state;
 
         // Both should produce same output for same input
         n.write_ndx(&mut new_buf, 0).unwrap();
@@ -653,7 +653,7 @@ mod delta_encoding_boundaries {
         codec2.write_ndx(&mut buf, 32766).unwrap();
         assert_eq!(buf[0], 0xFE);
         // High bit not set means 2-byte diff
-        assert!(buf[1] & 0x80 == 0);
+        assert_eq!(buf[1] & 0x80, 0);
     }
 
     /// Extended 4-byte encoding for diff > 32767 or negative diff.

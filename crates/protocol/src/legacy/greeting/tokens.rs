@@ -43,7 +43,7 @@ impl<'a> Iterator for DigestListTokens<'a> {
     }
 }
 
-impl<'a> FusedIterator for DigestListTokens<'a> {}
+impl FusedIterator for DigestListTokens<'_> {}
 
 #[cfg(test)]
 mod tests {

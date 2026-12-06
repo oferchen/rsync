@@ -181,11 +181,10 @@ fn binary_supports_quic(oc_bin: &Path) -> bool {
         .arg("--help")
         .stdin(Stdio::null())
         .output()
-        .map(|out| {
+        .is_ok_and(|out| {
             let text = String::from_utf8_lossy(&out.stdout);
             text.contains("quic://")
         })
-        .unwrap_or(false)
 }
 
 /// The single transfer-and-capture driver, parameterized only by transport.
@@ -211,7 +210,7 @@ fn run_pull(
         OsString::from("--archive"),
         OsString::from("--itemize-changes"),
     ];
-    if let Transport::Quic = transport {
+    if matches!(transport, Transport::Quic) {
         // Force IPv4 so `quic://localhost` resolves to the 127.0.0.1 the daemon
         // reaches, and trust the daemon's self-signed leaf as its own root.
         args.push(OsString::from("-4"));

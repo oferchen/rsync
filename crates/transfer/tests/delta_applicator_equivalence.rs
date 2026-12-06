@@ -227,7 +227,7 @@ fn reference_apply<R: Read>(
                 let (sig, map) = (signature.unwrap(), basis_map.as_mut().unwrap());
                 let layout = sig.layout();
                 let block_count = layout.block_count() as usize;
-                let block_len = layout.block_length().get() as u64;
+                let block_len = u64::from(layout.block_length().get());
                 let offset = block_idx as u64 * block_len;
                 let bytes_to_copy = if block_idx == block_count.saturating_sub(1) {
                     let remainder = layout.remainder();

@@ -1296,7 +1296,7 @@ mod tests {
 
         fs::write(&temp_path, b"relative partial").unwrap();
 
-        let mut guard = TempFileGuard::new(temp_path.clone());
+        let mut guard = TempFileGuard::new(temp_path);
         let relative_dir = Path::new(".rsync-partial");
         let result = guard.rename_to_partial_dir(&dest_path, relative_dir, false);
 
@@ -1319,7 +1319,7 @@ mod tests {
 
         fs::write(&temp_path, b"nested partial").unwrap();
 
-        let mut guard = TempFileGuard::new(temp_path.clone());
+        let mut guard = TempFileGuard::new(temp_path);
         let result = guard.rename_to_partial_dir(&dest_path, &partial_dir, false);
 
         assert!(result.is_ok());

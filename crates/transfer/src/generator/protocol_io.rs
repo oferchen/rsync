@@ -639,7 +639,6 @@ impl GeneratorContext {
                 );
                 cb.on_itemize_row(&row);
             }
-            Ok(())
         } else {
             // upstream: sender.c:508 - `itemizing = am_server ?
             // logfile_format_has_i : stdout_format_has_i`. On a server-sender
@@ -653,8 +652,8 @@ impl GeneratorContext {
             // transferred file under `-ii`/`-vv` over a remote shell (the
             // upstream `exclude-lsh` pull leg emitted both `>f` and `<f`).
             let _ = writer;
-            Ok(())
         }
+        Ok(())
     }
 
     /// Emits the client-visible per-file line for entry `ndx`: the `-i` itemize

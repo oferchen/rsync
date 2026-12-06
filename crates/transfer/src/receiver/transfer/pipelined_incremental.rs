@@ -781,7 +781,7 @@ impl ReceiverContext {
 
             // upstream: generator.c:2866-2873 - the directory this sub-list
             // expands is itemized ahead of the sub-list's own entries.
-            if let ReceiverMode::Transfer = mode
+            if mode == ReceiverMode::Transfer
                 && let Some((idx, iflags)) = self.release_segment_head_row(segment_idx)
             {
                 self.no_transfer_itemize
@@ -824,7 +824,7 @@ impl ReceiverContext {
                     // sender interleaves ahead of them.
                     let (seg_transferred, seg_size) = self.run_non_transfer_segment(
                         non_transfer,
-                        range.clone(),
+                        range,
                         segment_idx..segment_idx + 1,
                         reader,
                         writer,
@@ -876,7 +876,7 @@ impl ReceiverContext {
                     all_redo_indices.extend(seg_redo);
                     all_delayed_updates.extend(seg_delayed);
                     self.itemize_segment_hardlink_followers(
-                        range.clone(),
+                        range,
                         &setup,
                         reader,
                         writer,

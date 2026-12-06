@@ -718,12 +718,12 @@ fn file_size_extreme_values_roundtrip() {
     let test_values = [
         0i64,
         1,
-        i8::MAX as i64,
-        u8::MAX as i64,
-        i16::MAX as i64,
-        u16::MAX as i64,
-        i32::MAX as i64,
-        u32::MAX as i64,
+        i64::from(i8::MAX),
+        i64::from(u8::MAX),
+        i64::from(i16::MAX),
+        i64::from(u16::MAX),
+        i64::from(i32::MAX),
+        i64::from(u32::MAX),
         0x1_0000_0000i64,
         0xFFFF_FFFF_FFFFi64,
     ];
@@ -978,9 +978,9 @@ fn mtime_boundary_values() {
         0i64,
         1,
         1700000000,
-        i32::MAX as i64,
-        i32::MAX as i64 + 1,
-        u32::MAX as i64,
+        i64::from(i32::MAX),
+        i64::from(i32::MAX) + 1,
+        i64::from(u32::MAX),
     ];
 
     for version in [28, 29, 30, 31, 32] {
@@ -998,7 +998,7 @@ fn mtime_boundary_values() {
 
 #[test]
 fn mtime_large_values_modern_only() {
-    let large_mtimes = [u32::MAX as i64 + 1, 0x1_0000_0000i64];
+    let large_mtimes = [i64::from(u32::MAX) + 1, 0x1_0000_0000i64];
 
     for version in [30, 31, 32] {
         let codec = create_protocol_codec(version);

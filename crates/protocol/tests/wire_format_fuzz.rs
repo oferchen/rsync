@@ -439,7 +439,7 @@ mod message_frame_fuzz {
     fn message_header_invalid_tag_returns_error() {
         // Tags below MPLEX_BASE (7) should be invalid
         for tag in 0u8..7 {
-            let raw = (tag as u32) << 24;
+            let raw = u32::from(tag) << 24;
             let result = MessageHeader::from_raw(raw);
             assert!(result.is_err(), "Tag {tag} should be invalid");
         }

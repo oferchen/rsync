@@ -143,7 +143,7 @@ fn end_to_end_remote_without_acl_support_at_protocol_32() {
     // whether to expect ACL bytes on the wire. With parsed.acls == false the
     // wire path will not attempt to read or write ACL frames - matching the
     // peer's (non-)behaviour.
-    let mut effective = parsed.clone();
+    let mut effective = parsed;
     let cleared = effective.clear_unsupported_features();
     // Already-false flags must remain false and must not be reported as cleared.
     assert!(!effective.acls);

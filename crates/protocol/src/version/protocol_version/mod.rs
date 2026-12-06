@@ -125,58 +125,56 @@ impl ProtocolVersion {
     }
 
     /// The newest supported protocol version, matching upstream rsync 3.5.1.
-    pub const NEWEST: ProtocolVersion = ProtocolVersion::new_const(NEWEST_SUPPORTED_PROTOCOL);
+    pub const NEWEST: Self = Self::new_const(NEWEST_SUPPORTED_PROTOCOL);
 
     /// The oldest supported protocol version.
     ///
     /// Deviation from upstream: rsync.h `MIN_PROTOCOL_VERSION` is 20.
-    pub const OLDEST: ProtocolVersion = ProtocolVersion::new_const(OLDEST_SUPPORTED_PROTOCOL);
+    pub const OLDEST: Self = Self::new_const(OLDEST_SUPPORTED_PROTOCOL);
 
     /// Protocol version at which rsync switched from the legacy ASCII
     /// negotiation to the binary handshake.
-    pub const BINARY_NEGOTIATION_INTRODUCED: ProtocolVersion =
-        ProtocolVersion::new_const(FIRST_BINARY_NEGOTIATION_PROTOCOL);
+    pub const BINARY_NEGOTIATION_INTRODUCED: Self =
+        Self::new_const(FIRST_BINARY_NEGOTIATION_PROTOCOL);
 
     /// Protocol version 33, the newest revision advertised by upstream rsync
     /// 3.5.1, which added `MSG_BLOCK_STATS`.
-    pub const V33: ProtocolVersion = ProtocolVersion::NEWEST;
+    pub const V33: Self = Self::NEWEST;
 
     /// Protocol version 32, the newest revision advertised by upstream rsync
     /// 3.4.4 and 3.5.0.
-    pub const V32: ProtocolVersion = ProtocolVersion::new_const(32);
+    pub const V32: Self = Self::new_const(32);
 
     /// Protocol version 31, used by upstream rsync 3.1.x releases.
-    pub const V31: ProtocolVersion = ProtocolVersion::new_const(31);
+    pub const V31: Self = Self::new_const(31);
 
     /// Protocol version 30, the first release that adopted the binary
     /// negotiation handshake.
-    pub const V30: ProtocolVersion = ProtocolVersion::new_const(30);
+    pub const V30: Self = Self::new_const(30);
 
     /// Protocol version 29, the newest legacy `@RSYNCD:` ASCII negotiation
     /// revision.
-    pub const V29: ProtocolVersion = ProtocolVersion::new_const(29);
+    pub const V29: Self = Self::new_const(29);
 
     /// Protocol version 28, the oldest revision still supported for
     /// interoperability.
-    pub const V28: ProtocolVersion = ProtocolVersion::OLDEST;
+    pub const V28: Self = Self::OLDEST;
 
     /// Array of protocol versions supported by the Rust implementation,
     /// ordered from newest to oldest.
-    pub const SUPPORTED_VERSIONS: [ProtocolVersion; SUPPORTED_PROTOCOL_COUNT] =
-        SUPPORTED_PROTOCOL_VERSIONS;
+    pub const SUPPORTED_VERSIONS: [Self; SUPPORTED_PROTOCOL_COUNT] = SUPPORTED_PROTOCOL_VERSIONS;
 
     /// Returns a reference to the list of supported protocol versions in
     /// newest-to-oldest order.
     #[must_use]
-    pub const fn supported_versions() -> &'static [ProtocolVersion] {
+    pub const fn supported_versions() -> &'static [Self] {
         &Self::SUPPORTED_VERSIONS
     }
 
     /// Returns the cached list of supported protocol versions as a fixed-size
     /// array reference.
     #[must_use]
-    pub const fn supported_versions_array() -> &'static [ProtocolVersion; SUPPORTED_PROTOCOL_COUNT]
-    {
+    pub const fn supported_versions_array() -> &'static [Self; SUPPORTED_PROTOCOL_COUNT] {
         &Self::SUPPORTED_VERSIONS
     }
 
@@ -246,14 +244,14 @@ impl ProtocolVersion {
     /// Returns the oldest and newest supported protocol versions as strongly
     /// typed values.
     #[must_use]
-    pub const fn supported_version_bounds() -> (ProtocolVersion, ProtocolVersion) {
+    pub const fn supported_version_bounds() -> (Self, Self) {
         (Self::OLDEST, Self::NEWEST)
     }
 
     /// Returns the inclusive range of supported protocol versions using
     /// strongly typed values.
     #[must_use]
-    pub const fn supported_version_range() -> RangeInclusive<ProtocolVersion> {
+    pub const fn supported_version_range() -> RangeInclusive<Self> {
         Self::OLDEST..=Self::NEWEST
     }
 

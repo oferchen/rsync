@@ -58,7 +58,7 @@ where
 {
     inputs
         .into_iter()
-        .map(|value| value.into_advertised_version())
+        .map(super::super::advertisement::ProtocolVersionAdvertisement::into_advertised_version)
         .collect()
 }
 

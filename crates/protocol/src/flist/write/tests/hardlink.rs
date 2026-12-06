@@ -248,11 +248,11 @@ fn is_hardlink_follower_helper() {
     assert!(!writer.is_hardlink_follower(xflags_none));
 
     // HLINKED + HLINK_FIRST: leader, not a follower.
-    let xflags_leader = ((XMIT_HLINKED as u32) << 8) | ((XMIT_HLINK_FIRST as u32) << 8);
+    let xflags_leader = (u32::from(XMIT_HLINKED) << 8) | (u32::from(XMIT_HLINK_FIRST) << 8);
     assert!(!writer.is_hardlink_follower(xflags_leader));
 
     // HLINKED only: follower.
-    let xflags_follower = (XMIT_HLINKED as u32) << 8;
+    let xflags_follower = u32::from(XMIT_HLINKED) << 8;
     assert!(writer.is_hardlink_follower(xflags_follower));
 }
 
@@ -261,7 +261,7 @@ fn abbreviated_vs_unabbreviated_hardlink_follower() {
     let mut writer = FileListWriter::new(test_protocol()).with_preserve_hard_links(true);
     writer.set_first_ndx(100);
 
-    let xflags_follower = (XMIT_HLINKED as u32) << 8;
+    let xflags_follower = u32::from(XMIT_HLINKED) << 8;
 
     // Follower with idx >= first_ndx is abbreviated (metadata skipped)
     let mut entry_same_seg = FileEntry::new_file("f1".into(), 100, 0o644);
@@ -279,7 +279,7 @@ fn abbreviated_vs_unabbreviated_hardlink_follower() {
     assert!(writer.is_abbreviated_follower(&entry_boundary, xflags_follower));
 
     // Leader is never abbreviated
-    let xflags_leader = ((XMIT_HLINKED as u32) << 8) | ((XMIT_HLINK_FIRST as u32) << 8);
+    let xflags_leader = (u32::from(XMIT_HLINKED) << 8) | (u32::from(XMIT_HLINK_FIRST) << 8);
     assert!(!writer.is_abbreviated_follower(&entry_same_seg, xflags_leader));
 }
 

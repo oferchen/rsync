@@ -55,7 +55,7 @@ fn old_dirs_transfers_only_top_level() {
     fs::create_dir_all(&dst).expect("mkdir dst");
 
     let src_arg = {
-        let mut s = src.clone().into_os_string();
+        let mut s = src.into_os_string();
         s.push("/");
         s
     };
@@ -115,7 +115,7 @@ fn no_mkpath_still_copies_full_tree() {
     fs::create_dir_all(&dst).expect("mkdir dst");
 
     let src_arg = {
-        let mut s = src.clone().into_os_string();
+        let mut s = src.into_os_string();
         s.push("/");
         s
     };

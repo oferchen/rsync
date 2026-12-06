@@ -205,17 +205,19 @@ impl std::error::Error for DestRootFailure {}
 pub(in crate::receiver) fn dest_root_failure(
     error: io::Error,
 ) -> Result<DestRootFailure, io::Error> {
-    if !error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<DestRootFailure>())
-    {
+    if !error.get_ref().is_some_and(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+            DestRootFailure,
+        >,
+    ) {
         return Err(error);
     }
     let kind = error.kind();
-    match error
-        .into_inner()
-        .map(|inner| inner.downcast::<DestRootFailure>())
-    {
+    match error.into_inner().map(
+        <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::downcast::<
+            DestRootFailure,
+        >,
+    ) {
         Some(Ok(failure)) => Ok(*failure),
         Some(Err(other)) => Err(io::Error::new(kind, other)),
         None => Err(io::Error::from(kind)),
@@ -239,7 +241,7 @@ pub(in crate::receiver) fn dest_arg_has_trailing_slash(arg: &OsStr) -> bool {
     #[cfg(windows)]
     {
         let bytes = arg.as_encoded_bytes();
-        matches!(bytes.last(), Some(b'/') | Some(b'\\'))
+        matches!(bytes.last(), Some(b'/' | b'\\'))
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -745,9 +747,11 @@ fn count_or_make(target: &Path, pass: Pass) -> io::Result<usize> {
     let mut made = 0;
     let mut dir = target;
     loop {
-        let attempt = match pass {
-            Pass::Make => std::fs::create_dir(dir),
-            _ => match dir.metadata() {
+        // DryRun and the Unix-only Count both stat; only Make creates.
+        let attempt = if pass == Pass::Make {
+            std::fs::create_dir(dir)
+        } else {
+            match dir.metadata() {
                 Ok(meta) if meta.is_dir() => break,
                 // upstream: util1.c:234-239 - a dry run sets ENOTDIR for any
                 // non-directory; this is the real ENOTDIR, from asking the
@@ -776,7 +780,7 @@ fn count_or_make(target: &Path, pass: Pass) -> io::Result<usize> {
                     break;
                 }
                 Err(err) => Err(err),
-            },
+            }
         };
         match attempt {
             Ok(()) => {

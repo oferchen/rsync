@@ -37,7 +37,7 @@ impl TryFrom<LogCode> for MessageCode {
     type Error = LogCodeConversionError;
 
     fn try_from(value: LogCode) -> Result<Self, LogCodeConversionError> {
-        MessageCode::from_log_code(value).ok_or(LogCodeConversionError::NoMessageEquivalent(value))
+        Self::from_log_code(value).ok_or(LogCodeConversionError::NoMessageEquivalent(value))
     }
 }
 

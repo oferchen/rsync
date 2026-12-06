@@ -349,8 +349,7 @@ mod tests {
         state.push(make_transfer(1));
         state.push(make_transfer(2));
 
-        let drained: Vec<_> = state.drain().collect();
-        assert_eq!(drained.len(), 3);
+        assert_eq!(state.drain().count(), 3);
         assert!(state.is_empty());
     }
 
@@ -454,8 +453,8 @@ mod tests {
         assert!(!state.can_send());
 
         // Simulate error - need to drain all pending transfers
-        let drained: Vec<_> = state.drain().collect();
-        assert_eq!(drained.len(), 4);
+
+        assert_eq!(state.drain().count(), 4);
 
         // State should be back to empty
         assert!(state.is_empty());

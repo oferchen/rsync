@@ -337,8 +337,11 @@ mod nsec_tests {
             };
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
             assert!(
-                err.get_ref()
-                    .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+                err.get_ref().is_some_and(
+                    <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                        crate::protocol_violation::ProtocolViolation,
+                    >
+                ),
                 "out-of-range modtime_nsec must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
             );
         }

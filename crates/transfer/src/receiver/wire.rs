@@ -917,8 +917,11 @@ mod xattr_abbrev_guard_tests {
         let err = super::SumHead::read(&mut reader).expect_err("negative count must abort");
         assert_eq!(err.kind(), ErrorKind::InvalidData);
         assert!(
-            err.get_ref()
-                .is_some_and(|e| e.is::<protocol::ProtocolViolation>()),
+            err.get_ref().is_some_and(
+                <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                    protocol::ProtocolViolation,
+                >
+            ),
             "malformed sum_head must be tagged RERR_PROTOCOL"
         );
         assert!(

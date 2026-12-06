@@ -129,7 +129,7 @@ fn bench_varint_decode_batch(c: &mut Criterion) {
             let mut cursor = Cursor::new(black_box(&encoded));
             let mut sum = 0i64;
             for _ in 0..1000 {
-                sum += read_varint(&mut cursor).unwrap() as i64;
+                sum += i64::from(read_varint(&mut cursor).unwrap());
             }
             black_box(sum)
         });
@@ -145,9 +145,9 @@ fn bench_varlong_roundtrip(c: &mut Criterion) {
     // File sizes and timestamps - typical varlong payloads
     let values: Vec<i64> = (0..1000)
         .map(|i| match i % 3 {
-            0 => i as i64 * 1024,                // small file sizes
-            1 => (i as i64 + 1) * 1_048_576,     // MB-range file sizes
-            _ => 1_700_000_000 + i as i64 * 100, // timestamps
+            0 => i64::from(i) * 1024,                // small file sizes
+            1 => (i64::from(i) + 1) * 1_048_576,     // MB-range file sizes
+            _ => 1_700_000_000 + i64::from(i) * 100, // timestamps
         })
         .collect();
 

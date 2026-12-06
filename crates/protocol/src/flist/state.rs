@@ -447,7 +447,7 @@ mod tests {
             ..FileListStats::default()
         };
 
-        let cloned = stats.clone();
+        let cloned = stats;
         assert_eq!(cloned.num_files, 10);
         assert_eq!(cloned.total_size, 1024);
     }

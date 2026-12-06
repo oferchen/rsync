@@ -650,7 +650,10 @@ fn golden_v28_sorted_flist_roundtrip() {
     sort_file_list(&mut entries, false, true);
 
     // Verify sort order is plain lexicographic
-    let names: Vec<&str> = entries.iter().map(|e| e.name()).collect();
+    let names: Vec<&str> = entries
+        .iter()
+        .map(protocol::flist::FileEntry::name)
+        .collect();
     assert_eq!(
         names,
         vec![

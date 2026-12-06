@@ -46,9 +46,8 @@ impl ChecksumVerifier {
         seed: i32,
         _compat_flags: Option<&CompatibilityFlags>,
     ) -> Self {
-        negotiated
-            .map(|n| Self::for_algorithm_seeded(n.checksum, seed, protocol))
-            .unwrap_or_else(|| {
+        negotiated.map_or_else(
+            || {
                 if protocol.uses_varint_encoding() {
                     Self::Md5(Md5::new())
                 } else {
@@ -56,7 +55,9 @@ impl ChecksumVerifier {
                     // which prepends the 4-byte seed before file data.
                     Self::for_algorithm_seeded(ChecksumAlgorithm::MD4, seed, protocol)
                 }
-            })
+            },
+            |n| Self::for_algorithm_seeded(n.checksum, seed, protocol),
+        )
     }
 
     /// Creates a verifier for a specific algorithm, gating the seed prepend on

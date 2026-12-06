@@ -524,7 +524,7 @@ fn a_peer_error_exit_is_answered_as_upstreams_receiver_answers_it() {
         (
             31,
             vec![error_exit_frame(Some(23)), empty.clone()],
-            vec![empty.clone(), empty.clone()],
+            vec![empty.clone(), empty],
             23,
         ),
     ] {

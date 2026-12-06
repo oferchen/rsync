@@ -6,7 +6,7 @@ use super::ProtocolVersion;
 
 /// Iterator over the numeric rsync protocol versions supported by this implementation.
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SupportedProtocolNumbersIter {
     slice: &'static [u8],
     front: usize,
@@ -71,7 +71,7 @@ impl FusedIterator for SupportedProtocolNumbersIter {}
 
 /// Iterator over the strongly typed rsync protocol versions supported by this implementation.
 #[must_use = "iterators are lazy and do nothing unless consumed"]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SupportedVersionsIter {
     slice: &'static [ProtocolVersion],
     front: usize,

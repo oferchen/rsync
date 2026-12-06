@@ -451,7 +451,7 @@ impl TokenDecodeCore {
         }
 
         if flag & TOKEN_REL != 0 {
-            let rel = (flag & 0x3F) as i32;
+            let rel = i32::from(flag & 0x3F);
             // upstream: token.c:538-539 invalid_compressed_token() -> RERR_PROTOCOL when
             // the relative token index exceeds MAX_TOKEN_INDEX.
             self.rx_token = self

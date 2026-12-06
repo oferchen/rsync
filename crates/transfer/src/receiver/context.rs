@@ -773,7 +773,7 @@ impl ReceiverContext {
         let inc_recurse = handshake
             .compat_flags
             .is_some_and(|f| f.contains(CompatibilityFlags::INC_RECURSE));
-        let initial_ndx_start = if inc_recurse { 1 } else { 0 };
+        let initial_ndx_start = i32::from(inc_recurse);
 
         // upstream: compat.c:654-656 - legacy (protocol < 30) peers verify the
         // append prefix, so promote plain `--append` to `--append-verify`.
@@ -1134,8 +1134,7 @@ impl ReceiverContext {
         // of the segment we located.
         let seg_end = segments
             .get(seg_idx + 1)
-            .map(|&(start, _)| start)
-            .unwrap_or(self.file_list.len());
+            .map_or(self.file_list.len(), |&(start, _)| start);
         if flat_idx >= seg_end {
             return None;
         }

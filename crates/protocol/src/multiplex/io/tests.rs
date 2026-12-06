@@ -690,7 +690,7 @@ fn send_msgs_vectored_handles_interrupted_write() {
     let interrupt_count = Arc::new(AtomicUsize::new(3));
     let mut writer = InterruptingWriter {
         buffer: Vec::new(),
-        interrupt_count: interrupt_count.clone(),
+        interrupt_count,
     };
 
     let messages = [

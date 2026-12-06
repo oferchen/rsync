@@ -333,11 +333,11 @@ fn write_iflags_into(
         } else {
             '?'
         };
-        for slot in c[2..].iter_mut() {
+        for slot in &mut c[2..] {
             *slot = ch;
         }
     } else if matches!(c[0], '.' | 'h' | 'c') && c[2..].iter().all(|&ch| ch == '.') {
-        for slot in c[2..].iter_mut() {
+        for slot in &mut c[2..] {
             *slot = ' ';
         }
     }

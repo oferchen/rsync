@@ -5,9 +5,9 @@ use super::super::BufferedPrefixTooSmall;
 
 /// Copies `source` across `targets` in order, failing without writing when
 /// their combined length is too small.
-pub(super) fn copy_into_vectored<'a>(
+pub(super) fn copy_into_vectored(
     source: &[u8],
-    targets: &mut [IoSliceMut<'a>],
+    targets: &mut [IoSliceMut<'_>],
 ) -> Result<(), BufferedPrefixTooSmall> {
     let required = source.len();
     let available: usize = targets.iter().map(|buf| buf.len()).sum();

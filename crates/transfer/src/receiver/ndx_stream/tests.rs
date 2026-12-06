@@ -746,8 +746,11 @@ fn assert_not_live(err: &io::Error, ndx: i32, first: i32, last: i32) {
         format!("File-list index {ndx} not in {first} - {last} (read_ndx_and_attrs) [receiver]")
     );
     assert!(
-        err.get_ref()
-            .is_some_and(|inner| inner.is::<protocol::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                protocol::ProtocolViolation,
+            >
+        ),
         "must map to RERR_PROTOCOL (2)"
     );
 }

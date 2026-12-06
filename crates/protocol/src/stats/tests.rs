@@ -388,8 +388,11 @@ fn delete_stats_rejects_oversized_wire_value() {
     // RERR_PROTOCOL (2) on an out-of-range value; the tag must survive so the
     // core exit-code mapper reproduces exit 2, not RERR_STREAMIO (12).
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "oversized delete-stat must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -413,8 +416,11 @@ fn delete_stats_rejects_negative_wire_value() {
         "negative value should be rejected, got: {err}"
     );
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "negative delete-stat must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }
@@ -469,8 +475,11 @@ fn delete_stats_rejects_value_above_lowered_cap() {
         "error should mention MAX_WIRE_DEL_STAT, got: {err}"
     );
     assert!(
-        err.get_ref()
-            .is_some_and(|e| e.is::<crate::protocol_violation::ProtocolViolation>()),
+        err.get_ref().is_some_and(
+            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
+                crate::protocol_violation::ProtocolViolation,
+            >
+        ),
         "over-cap delete-stat must be tagged ProtocolViolation (RERR_PROTOCOL=2)"
     );
 }

@@ -149,7 +149,7 @@ fn finish_flushes_remaining_and_writes_end() {
     assert_eq!(writer.stats().batches_flushed, 1);
 
     // Verify end marker was written (single zero byte for basic protocol)
-    assert!(*output.last().unwrap() == 0);
+    assert_eq!(*output.last().unwrap(), 0);
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn round_trip_batched_entries() {
         .map(|i| {
             let mut entry =
                 FileEntry::new_file(format!("file{i}.txt").into(), 100 * i as u64, 0o644);
-            entry.set_mtime(1700000000 + i as i64, 0);
+            entry.set_mtime(1700000000 + i64::from(i), 0);
             entry
         })
         .collect();

@@ -292,7 +292,7 @@ impl ReceiverContext {
                 }
                 pre_replace_symlink_meta =
                     super::dest_lstat(sandbox, dest_dir, &link_path, false).ok();
-                pre_replace_meta = pre_replace_symlink_meta.clone();
+                pre_replace_meta.clone_from(&pre_replace_symlink_meta);
                 // upstream: generator.c:2043 atomic_create(..., DEL_FOR_SYMLINK)
                 // - one decision for the obstacle: rmdir a directory, back up
                 // or unlink anything else. The refusal is reported inside.
@@ -637,7 +637,7 @@ impl ReceiverContext {
                 pre_replace_symlink_meta = fs::symlink_metadata(&link_path)
                     .ok()
                     .map(fast_io::EntryMetadata::from);
-                pre_replace_meta = pre_replace_symlink_meta.clone();
+                pre_replace_meta.clone_from(&pre_replace_symlink_meta);
                 // upstream: generator.c:2043 atomic_create(..., DEL_FOR_SYMLINK).
                 if self
                     .make_way_for_replacement(
@@ -1359,7 +1359,7 @@ impl ReceiverContext {
                     let can_fallback_copy = entry.is_file()
                         && matches!(
                             e.raw_os_error(),
-                            Some(fast_io::errno::EMLINK) | Some(fast_io::errno::EXDEV)
+                            Some(fast_io::errno::EMLINK | fast_io::errno::EXDEV)
                         );
                     #[cfg(not(unix))]
                     let can_fallback_copy = false;

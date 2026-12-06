@@ -33,7 +33,7 @@ pub(super) fn decode_bytes(bytes: &[u8]) -> io::Result<(i32, usize)> {
 
     let mut buf = [0u8; 5];
     if extra > 0 {
-        buf[..extra].copy_from_slice(&bytes[1..1 + extra]);
+        buf[..extra].copy_from_slice(&bytes[1..=extra]);
         let bit = 1u8 << (8 - extra as u32);
         buf[extra] = first & (bit - 1);
     } else {
@@ -228,7 +228,7 @@ pub fn read_longint<R: Read + ?Sized>(reader: &mut R) -> io::Result<i64> {
         reader.read_exact(&mut buf64)?;
         Ok(i64::from_le_bytes(buf64))
     } else {
-        Ok(first as i64)
+        Ok(i64::from(first))
     }
 }
 

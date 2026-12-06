@@ -149,8 +149,7 @@ impl IdList {
     pub fn match_id(&self, remote_id: u32) -> u32 {
         self.entries
             .get(&remote_id)
-            .map(|e| e.local_id)
-            .unwrap_or(remote_id)
+            .map_or(remote_id, |e| e.local_id)
     }
 
     /// Returns an owned `remote id -> local id` snapshot of the resolved list.
