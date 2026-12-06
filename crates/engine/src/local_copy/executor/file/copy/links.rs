@@ -432,7 +432,7 @@ pub(super) fn process_links(
                         #[cfg(unix)]
                         let can_recover = matches!(
                             link_error.raw_os_error(),
-                            Some(fast_io::errno::EMLINK) | Some(fast_io::errno::EXDEV)
+                            Some(fast_io::errno::EMLINK | fast_io::errno::EXDEV)
                         );
                         #[cfg(not(unix))]
                         let can_recover = false;
@@ -471,7 +471,7 @@ pub(super) fn process_links(
                     #[cfg(unix)]
                     let can_recover = matches!(
                         error.raw_os_error(),
-                        Some(fast_io::errno::EMLINK) | Some(fast_io::errno::EXDEV)
+                        Some(fast_io::errno::EMLINK | fast_io::errno::EXDEV)
                     );
                     #[cfg(not(unix))]
                     let can_recover = false;
@@ -527,8 +527,7 @@ pub(super) fn process_links(
         // destination root so the path is relative.
         let link_target_display = existing_target
             .strip_prefix(context.destination_root())
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_else(|_| existing_target.clone());
+            .map_or_else(|_| existing_target.clone(), std::path::Path::to_path_buf);
         let metadata_snapshot =
             LocalCopyMetadata::from_metadata(metadata, Some(link_target_display))
                 .virtualize_fake_super(source, context.sender_options().fake_super_enabled());

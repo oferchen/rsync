@@ -11,7 +11,7 @@ pub(crate) fn take_limiter_bytes_charged() -> u64 {
     LIMITER_BYTES_CHARGED.with(|charged| charged.replace(0))
 }
 
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Returns an interrupt-signal error once a shutdown signal has been
     /// received.
     ///
@@ -182,20 +182,15 @@ impl<'a> CopyContext<'a> {
         let (inherited_active, inherited_segments): (
             Vec<NestedDirMerge>,
             Vec<LoadedDynamicSegment>,
-        ) = stacks
-            .dynamic
-            .borrow()
-            .last()
-            .map(|frame| {
-                let segments = frame
-                    .loaded_segments
-                    .iter()
-                    .filter(|loaded| loaded.inherit)
-                    .cloned()
-                    .collect();
-                (frame.active_rules.clone(), segments)
-            })
-            .unwrap_or_default();
+        ) = stacks.dynamic.borrow().last().map_or_default(|frame| {
+            let segments = frame
+                .loaded_segments
+                .iter()
+                .filter(|loaded| loaded.inherit)
+                .cloned()
+                .collect();
+            (frame.active_rules.clone(), segments)
+        });
         let mut new_frame = DynamicDirMergeFrame {
             active_rules: inherited_active,
             loaded_segments: inherited_segments,

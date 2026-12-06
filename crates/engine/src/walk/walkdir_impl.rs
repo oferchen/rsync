@@ -287,7 +287,9 @@ mod tests {
 
         let file_names: Vec<_> = names
             .iter()
-            .filter(|n| n.ends_with(".txt") && !n.contains("nested"))
+            .filter(|n| {
+                Path::new(n).extension().is_some_and(|ext| ext == "txt") && !n.contains("nested")
+            })
             .collect();
         assert_eq!(file_names, vec!["a.txt", "b.txt", "c.txt"]);
     }
@@ -302,8 +304,7 @@ mod tests {
 
         let has_nested = entries.iter().any(|e| {
             e.file_name()
-                .map(|n| n.to_string_lossy().contains("nested"))
-                .unwrap_or(false)
+                .is_some_and(|n| n.to_string_lossy().contains("nested"))
         });
         assert!(!has_nested);
     }
@@ -389,8 +390,7 @@ mod tests {
         let walker = WalkdirWalker::new(dir.path(), config);
 
         assert!(walker.config().is_one_file_system());
-        let entries: Vec<_> = walker.flatten().collect();
-        assert!(!entries.is_empty());
+        assert_ne!(walker.flatten().count(), 0);
     }
 
     /// Regression: a subdirectory deleted between `readdir()` and the

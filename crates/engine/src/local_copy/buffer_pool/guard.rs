@@ -67,7 +67,7 @@ impl<A: BufferAllocator> BufferGuard<A> {
     /// Returns the length of the buffer in bytes.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.buffer.as_ref().map(Vec::len).unwrap_or(0)
+        self.buffer.as_ref().map_or(0, Vec::len)
     }
 
     /// Returns true if the buffer is empty.
@@ -125,7 +125,7 @@ impl<A: BufferAllocator> BorrowedBufferGuard<'_, A> {
     /// Returns the length of the buffer in bytes.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.buffer.as_ref().map(Vec::len).unwrap_or(0)
+        self.buffer.as_ref().map_or(0, Vec::len)
     }
 
     /// Returns true if the buffer is empty.

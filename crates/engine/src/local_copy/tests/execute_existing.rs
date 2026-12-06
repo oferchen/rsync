@@ -995,7 +995,7 @@ fn existing_combined_with_ignore_existing_with_records() {
 
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let report = plan
@@ -1124,7 +1124,7 @@ fn existing_replaces_file_obstacle_with_directory() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     plan.execute_with_options(
@@ -1151,7 +1151,7 @@ fn existing_skips_new_fifo() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     plan.execute_with_options(

@@ -20,10 +20,7 @@ fn itemize_new_file_shows_all_plus_signs() {
     let destination = temp.path().join("dest.txt");
     fs::write(&source, b"new file").expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().collect_events(true);
@@ -49,10 +46,7 @@ fn itemize_new_file_format_matches_upstream() {
     let destination = temp.path().join("dest.txt");
     fs::write(&source, b"content").expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().collect_events(true);
@@ -77,10 +71,7 @@ fn itemize_modified_file_shows_change_indicators() {
     fs::write(&destination, b"old").expect("write dest");
     fs::write(&source, b"new content").expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // upstream: generator.c:2422-2423 - the position-2 `c` glyph fires only under
@@ -123,10 +114,7 @@ fn itemize_unchanged_file_shows_metadata_reused() {
     set_file_mtime(&source, timestamp).expect("set source mtime");
     set_file_mtime(&destination, timestamp).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().times(true).collect_events(true);
@@ -173,10 +161,7 @@ fn itemize_permission_change_shows_p_indicator() {
     set_file_mtime(&source, timestamp).expect("set source mtime");
     set_file_mtime(&destination, timestamp).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()
@@ -217,10 +202,7 @@ fn itemize_time_change_shows_t_indicator_when_preserved() {
     set_file_mtime(&source, new_time).expect("set source mtime");
     set_file_mtime(&destination, old_time).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().times(true).collect_events(true);
@@ -247,10 +229,7 @@ fn itemize_time_change_shows_capital_t_when_not_preserved() {
 
     fs::write(&source, b"content").expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Don't preserve times
@@ -292,10 +271,7 @@ fn itemize_multiple_changes_shows_all_indicators() {
     let new_time = FileTime::from_unix_time(1_700_001_000, 0);
     set_file_mtime(&source, new_time).expect("set source mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // upstream: generator.c:2422-2423 - position-2 `c` is reserved for `--checksum`
@@ -340,10 +316,7 @@ fn itemize_new_directory_shows_creation() {
     let source_file = source.join("file.txt");
     fs::write(&source_file, b"content").expect("write file");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()
@@ -383,10 +356,7 @@ fn itemize_symlink_shows_correct_type() {
     fs::write(&target, b"target content").expect("write target");
     symlink(&target, &source).expect("create symlink");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().links(true).collect_events(true);
@@ -418,10 +388,7 @@ fn itemize_hard_link_shows_correct_action() {
     fs::write(&file1, b"linked content").expect("write file1");
     fs::hard_link(&file1, &file2).expect("create hard link");
 
-    let operands = vec![
-        source_dir.into_os_string(),
-        dest_dir.clone().into_os_string(),
-    ];
+    let operands = vec![source_dir.into_os_string(), dest_dir.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()
@@ -691,10 +658,7 @@ fn itemize_size_change_detected_correctly() {
     set_file_mtime(&source, timestamp).expect("set source mtime");
     set_file_mtime(&destination, timestamp).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // The position-2 `c` glyph (ITEM_REPORT_CHANGE) only fires under
@@ -729,10 +693,7 @@ fn itemize_no_change_when_skip_existing() {
     fs::write(&destination, b"existing").expect("write dest");
     fs::write(&source, b"new content").expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default()
@@ -773,10 +734,7 @@ fn itemize_chmod_modifier_shows_permission_change() {
     set_file_mtime(&source, timestamp).expect("set source mtime");
     set_file_mtime(&destination, timestamp).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // Use chmod modifier to force permission change
@@ -807,10 +765,7 @@ fn itemize_format_matches_upstream_for_new_file() {
     let destination = temp.path().join("dest.txt");
     fs::write(&source, b"brand new").expect("write source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().collect_events(true);
@@ -858,10 +813,7 @@ fn itemize_format_matches_upstream_for_changed_file() {
     let new_time = FileTime::from_unix_time(1_700_001_000, 0);
     set_file_mtime(&source, new_time).expect("set source mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // upstream: generator.c:2422-2423 - position-2 `c` is reserved for `--checksum`

@@ -48,13 +48,13 @@ impl Constraint {
     /// Used to size per-stage aggregate arrays and to iterate stages in a
     /// stable order. Kept in lockstep with the enum by [`Constraint::index`],
     /// which the aggregate array indexes with.
-    pub const ALL: [Constraint; 6] = [
-        Constraint::Read,
-        Constraint::Compute,
-        Constraint::Compress,
-        Constraint::WireWrite,
-        Constraint::Consumer,
-        Constraint::Unknown,
+    pub const ALL: [Self; 6] = [
+        Self::Read,
+        Self::Compute,
+        Self::Compress,
+        Self::WireWrite,
+        Self::Consumer,
+        Self::Unknown,
     ];
 
     /// Every schedulable pipeline stage, in data-flow order, excluding
@@ -65,12 +65,12 @@ impl Constraint {
     /// list rather than [`Constraint::ALL`]. The order matches the physical
     /// pipeline (`Read → Compute → Compress → WireWrite → Consumer`) so
     /// [`Constraint::successor`] can walk it.
-    pub const REAL: [Constraint; 5] = [
-        Constraint::Read,
-        Constraint::Compute,
-        Constraint::Compress,
-        Constraint::WireWrite,
-        Constraint::Consumer,
+    pub const REAL: [Self; 5] = [
+        Self::Read,
+        Self::Compute,
+        Self::Compress,
+        Self::WireWrite,
+        Self::Consumer,
     ];
 
     /// Number of distinct constraint stages.
@@ -89,13 +89,13 @@ impl Constraint {
     /// A stage that is piling work at its own input while its successor's input
     /// stays empty is the classic Theory-of-Constraints bottleneck signature.
     #[must_use]
-    pub const fn successor(self) -> Option<Constraint> {
+    pub const fn successor(self) -> Option<Self> {
         match self {
-            Constraint::Read => Some(Constraint::Compute),
-            Constraint::Compute => Some(Constraint::Compress),
-            Constraint::Compress => Some(Constraint::WireWrite),
-            Constraint::WireWrite => Some(Constraint::Consumer),
-            Constraint::Consumer | Constraint::Unknown => None,
+            Self::Read => Some(Self::Compute),
+            Self::Compute => Some(Self::Compress),
+            Self::Compress => Some(Self::WireWrite),
+            Self::WireWrite => Some(Self::Consumer),
+            Self::Consumer | Self::Unknown => None,
         }
     }
 
@@ -104,14 +104,14 @@ impl Constraint {
     /// Returns [`Constraint::Unknown`] for any value outside `[0, COUNT)`, so a
     /// round-trip through an atomic `u8` slot can never yield an invalid stage.
     #[must_use]
-    pub const fn from_index(index: usize) -> Constraint {
+    pub const fn from_index(index: usize) -> Self {
         match index {
-            0 => Constraint::Read,
-            1 => Constraint::Compute,
-            2 => Constraint::Compress,
-            3 => Constraint::WireWrite,
-            4 => Constraint::Consumer,
-            _ => Constraint::Unknown,
+            0 => Self::Read,
+            1 => Self::Compute,
+            2 => Self::Compress,
+            3 => Self::WireWrite,
+            4 => Self::Consumer,
+            _ => Self::Unknown,
         }
     }
 
@@ -122,12 +122,12 @@ impl Constraint {
     #[must_use]
     pub const fn index(self) -> usize {
         match self {
-            Constraint::Read => 0,
-            Constraint::Compute => 1,
-            Constraint::Compress => 2,
-            Constraint::WireWrite => 3,
-            Constraint::Consumer => 4,
-            Constraint::Unknown => 5,
+            Self::Read => 0,
+            Self::Compute => 1,
+            Self::Compress => 2,
+            Self::WireWrite => 3,
+            Self::Consumer => 4,
+            Self::Unknown => 5,
         }
     }
 }
@@ -138,7 +138,7 @@ impl Constraint {
 /// stage's exponentially-weighted moving average. All fields are plain values
 /// so a sample can be pushed onto the lock-free telemetry bus without
 /// allocating or blocking the data path.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StageSample {
     /// The stage that produced this observation.
     pub stage: Constraint,

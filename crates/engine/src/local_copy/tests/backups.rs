@@ -28,7 +28,7 @@ fn backup_hard_links_same_filesystem_backup() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
@@ -210,10 +210,7 @@ fn backup_dir_places_backups_in_specified_directory() {
 
     let backup_dir = ctx.dest.join("my_backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().with_backup_directory(Some(backup_dir.clone()));
 
@@ -259,10 +256,7 @@ fn backup_dir_preserves_directory_structure() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().with_backup_directory(Some(backup_dir.clone()));
 
@@ -306,10 +300,7 @@ fn backup_dir_works_with_custom_suffix() {
 
     let backup_dir = ctx.dest.join("archive");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .with_backup_directory(Some(backup_dir.clone()))
@@ -501,10 +492,7 @@ fn backup_dir_creates_missing_directories() {
     let backup_dir = ctx.dest.join("backup_location");
     // Don't create backup_dir - it should be created automatically
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().with_backup_directory(Some(backup_dir.clone()));
 
@@ -529,10 +517,7 @@ fn backup_not_created_in_dry_run_mode() {
     let existing = dest_root.join("file.txt");
     write_stale_dest(&existing, b"original content");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -563,10 +548,7 @@ fn backup_created_when_deleting_with_delete_option() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .delete(true)
@@ -614,10 +596,7 @@ fn backup_preserves_symlinks_in_directory() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .links(true)
@@ -681,7 +660,7 @@ fn cross_device_file_backup_preserves_mode_and_mtime() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -789,12 +768,11 @@ fn cross_device_copy_tier_backup_acl_cell(
     planted.group_obj = 6;
     planted.other_obj = 4;
     planted.mask_obj = 6;
-    planted.names = [IdAccess {
+    planted.names = std::iter::once(IdAccess {
         id: ACL_UID,
         access: NAME_IS_USER | 4,
         name: None,
-    }]
-    .into_iter()
+    })
     .collect();
     let ndx = cache.store_access(planted);
     apply_acls_from_cache(
@@ -821,7 +799,7 @@ fn cross_device_copy_tier_backup_acl_cell(
     let backup_dir = ctx.dest.join("backups");
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -914,7 +892,7 @@ fn cross_device_symlink_backup_preserves_target_and_mtime() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -997,7 +975,7 @@ fn cross_device_symlink_backup_does_not_apply_an_acl_through_the_link() {
     let backup_dir = ctx.dest.join("backups");
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -1044,10 +1022,7 @@ fn backup_with_special_characters_in_filename() {
     let existing = dest_root.join("file with spaces & special!.txt");
     write_stale_dest(&existing, b"old content");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -1076,10 +1051,7 @@ fn backup_suffix_with_date_format() {
     let existing = dest_root.join("file.txt");
     write_stale_dest(&existing, b"original");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().with_backup_suffix(Some(".2024-01-15"));
 
@@ -1110,7 +1082,7 @@ fn backup_directory_outside_destination_tree() {
     let existing = dest_root.join("file.txt");
     write_stale_dest(&existing, b"old version");
 
-    let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+    let operands = vec![source.into_os_string(), dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().with_backup_directory(Some(external_backup.clone()));
 
@@ -1153,10 +1125,7 @@ fn backup_only_when_content_differs() {
     set_file_mtime(&same_file, mtime).expect("set source mtime");
     set_file_mtime(&existing_same, mtime).expect("set dest mtime");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -1195,10 +1164,7 @@ fn backup_with_empty_suffix() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     // Empty suffix means backup file has same name as original
     let options = LocalCopyOptions::default()
@@ -1269,10 +1235,7 @@ fn backup_with_delete_after() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .delete_after(true)
@@ -1320,10 +1283,7 @@ fn backup_with_nested_delete() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .delete(true)
@@ -1362,10 +1322,7 @@ fn backup_enabled_implicitly_by_backup_dir() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     // Only set backup_dir, not backup(true) - should still enable backups
     let options = LocalCopyOptions::default().with_backup_directory(Some(backup_dir.clone()));
@@ -1394,10 +1351,7 @@ fn backup_enabled_implicitly_by_suffix() {
     let existing = dest_root.join("file.txt");
     write_stale_dest(&existing, b"old");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     // Only set suffix, not backup(true) - should still enable backups
     let options = LocalCopyOptions::default().with_backup_suffix(Some(".backup"));
@@ -1425,10 +1379,7 @@ fn no_backup_when_file_is_new() {
     fs::create_dir_all(&dest_root).expect("create dest root");
     // Note: no existing file in destination
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -1511,10 +1462,7 @@ fn backup_with_delete_before() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .delete_before(true)
@@ -1562,10 +1510,7 @@ fn backup_with_delete_delay() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .delete_delay(true)
@@ -1608,7 +1553,7 @@ fn backup_with_trailing_slash_source() {
 
     write_stale_dest(dest.join("file.txt"), b"old data");
 
-    let mut source_operand = source.clone().into_os_string();
+    let mut source_operand = source.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
 
     let operands = vec![source_operand, dest.clone().into_os_string()];
@@ -1640,7 +1585,7 @@ fn backup_with_trailing_slash_and_backup_dir() {
     fs::write(source.join("report.txt"), b"updated report").expect("write source");
     write_stale_dest(dest.join("report.txt"), b"original report");
 
-    let mut source_operand = source.clone().into_os_string();
+    let mut source_operand = source.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
 
     let operands = vec![source_operand, dest.clone().into_os_string()];
@@ -1672,10 +1617,7 @@ fn backup_with_inplace_mode() {
     let existing = dest_root.join("file.txt");
     write_stale_dest(&existing, b"inplace old");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true).inplace(true);
 
@@ -1718,10 +1660,7 @@ fn backup_with_inplace_preserves_dest_inode_and_truncates() {
     write_stale_dest(&existing, b"much-longer-original-content");
     let inode_before = fs::metadata(&existing).expect("stat dest").ino();
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .backup(true)
@@ -1804,10 +1743,7 @@ fn inplace_backup_matches_blocks_that_moved_to_a_lower_offset() {
     write_stale_dest(&existing, &basis_content);
     let inode_before = fs::metadata(&existing).expect("stat dest").ino();
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .backup(true)
@@ -1868,10 +1804,7 @@ fn backup_dir_with_inplace_no_whole_file_copies_matched_blocks() {
     let existing = dest_root.join("payload.bin");
     fs::write(&existing, basis_content.as_bytes()).expect("write basis");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     // upstream: options.c:2502-2503 - when --backup-dir is set without an
     // explicit --suffix, the suffix defaults to "" so the backup is placed
@@ -1940,10 +1873,7 @@ fn backup_with_force_leaves_the_backed_up_child_and_refuses() {
     fs::create_dir_all(&dest_dir).expect("create dest dir");
     fs::write(dest_dir.join("inner.txt"), b"inner").expect("write inner");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     // --force allows overwriting a directory with a file
     let options = LocalCopyOptions::default()
@@ -1977,10 +1907,7 @@ fn backup_suffix_with_dot_prefix() {
     fs::create_dir_all(&dest_root).expect("create dest root");
     write_stale_dest(dest_root.join("config.yaml"), b"old config");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().with_backup_suffix(Some(".orig"));
 
@@ -2006,10 +1933,7 @@ fn backup_suffix_with_long_extension() {
     fs::create_dir_all(&dest_root).expect("create dest root");
     write_stale_dest(dest_root.join("data.bin"), b"old binary");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options =
         LocalCopyOptions::default().with_backup_suffix(Some("_backup_2024-01-15T12:30:00"));
@@ -2037,7 +1961,7 @@ fn backup_with_delete_and_trailing_slash() {
 
     let backup_dir = temp.path().join("backups");
 
-    let mut source_operand = source.clone().into_os_string();
+    let mut source_operand = source.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
 
     let operands = vec![source_operand, dest.clone().into_os_string()];
@@ -2092,10 +2016,7 @@ fn backup_large_file_preserves_content() {
     let old_content: Vec<u8> = (0..100_000).map(|i| ((i + 128) % 256) as u8).collect();
     write_stale_dest(dest_root.join("large.bin"), &old_content);
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -2198,10 +2119,7 @@ fn backup_disabled_after_enabling_does_not_create_backups() {
     fs::create_dir_all(&dest_root).expect("create dest root");
     write_stale_dest(dest_root.join("file.txt"), b"old");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true).backup(false);
 
@@ -2288,10 +2206,7 @@ fn backup_empty_file() {
     fs::create_dir_all(&dest_root).expect("create dest root");
     fs::write(dest_root.join("empty.txt"), b"").expect("write empty dest");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -2319,10 +2234,7 @@ fn backup_to_empty_file() {
     fs::create_dir_all(&dest_root).expect("create dest root");
     write_stale_dest(dest_root.join("zeroed.txt"), b"had content");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -2384,10 +2296,7 @@ fn backup_hidden_files() {
     fs::create_dir_all(&dest_root).expect("create dest root");
     write_stale_dest(dest_root.join(".hidden"), b"old hidden");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -2422,10 +2331,7 @@ fn backup_delete_multiple_extraneous_in_subdirs() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .delete(true)
@@ -2478,10 +2384,7 @@ fn backup_delete_recurses_into_extraneous_directory() {
 
     let backup_dir = ctx.dest.join("backups");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .delete(true)
@@ -2536,10 +2439,7 @@ fn backup_delete_suffix_keeps_directory_holding_inplace_backup() {
         ],
     );
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete(true).backup(true);
 
@@ -2576,10 +2476,7 @@ fn backup_delete_with_suffix_only() {
     fs::write(dest_root.join("keep.txt"), b"old keep").expect("write old keep");
     fs::write(dest_root.join("extra.txt"), b"extra").expect("write extra");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete(true).backup(true);
 
@@ -2622,10 +2519,7 @@ fn backup_not_created_for_new_directory() {
     let dest_root = ctx.dest.join("source");
     fs::create_dir_all(&dest_root).expect("create dest root");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true);
 
@@ -2678,10 +2572,7 @@ fn backup_with_checksum_mode() {
     fs::create_dir_all(&dest_root).expect("create dest root");
     write_stale_dest(dest_root.join("file.txt"), b"old checksum content");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true).checksum(true);
 
@@ -2916,7 +2807,7 @@ fn safe_links_blocks_backup_of_unsafe_destination_symlink() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -3004,10 +2895,7 @@ fn backup_with_no_whole_file_does_not_produce_vanished_error() {
     let existing = dest_root.join("delta.bin");
     write_stale_dest(&existing, &old_content);
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().backup(true).whole_file(false);
 
@@ -3058,10 +2946,7 @@ fn backup_dir_replaces_preexisting_directory_at_target() {
     fs::create_dir_all(&preexisting_dir).expect("create preexisting backup dir");
     assert!(preexisting_dir.is_dir(), "preexisting dir must be a dir");
 
-    let operands = vec![
-        ctx.source.into_os_string(),
-        ctx.dest.clone().into_os_string(),
-    ];
+    let operands = vec![ctx.source.into_os_string(), ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     // upstream: options.c:2502-2503 - when --backup-dir is set without an
     // explicit --suffix, the suffix defaults to "" so the backup is placed
@@ -3117,7 +3002,7 @@ fn backup_delete_skips_already_suffixed_extraneous_file() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete(true).backup(true);
@@ -3236,7 +3121,7 @@ fn backup_dir_clears_nondir_obstruction() {
     let obstruction = backups.join("source");
     fs::write(&obstruction, b"stale file").expect("write obstruction");
 
-    let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+    let operands = vec![source.into_os_string(), dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().with_backup_directory(Some(PathBuf::from("backups")));
 
@@ -3276,7 +3161,7 @@ fn backup_without_backup_dir_omits_directory_mtime() {
 
     let dest_root = temp.path().join("dest");
     let operands = vec![
-        source_root.clone().into_os_string(),
+        source_root.into_os_string(),
         dest_root.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -3321,7 +3206,7 @@ fn backup_dir_preserves_directory_mtime() {
     let dest_root = temp.path().join("dest");
     let backup_dir = temp.path().join("bak");
     let operands = vec![
-        source_root.clone().into_os_string(),
+        source_root.into_os_string(),
         dest_root.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

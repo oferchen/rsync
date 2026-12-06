@@ -59,7 +59,7 @@ pub(crate) struct PlannedEntry<'a> {
     pub(crate) attrs: SourceAttrs,
 }
 
-impl<'a> PlannedEntry<'a> {
+impl PlannedEntry<'_> {
     /// Returns the effective metadata, preferring the override when present.
     pub(crate) fn metadata(&self) -> &fs::Metadata {
         self.metadata_override
@@ -621,7 +621,7 @@ pub(crate) fn reorder_hardlink_group_holders(
 ) {
     use std::os::unix::fs::MetadataExt;
 
-    use rustc_hash::FxHashMap;
+    use rustc_hash::{FxHashMap, FxHashSet};
 
     if !hard_links_enabled || has_reference_directories {
         return;
@@ -663,7 +663,7 @@ pub(crate) fn reorder_hardlink_group_holders(
     // (upstream's `statret != 0` deferral guard). The last such member is the
     // data-holder; the earlier ones are deferred to immediately after it.
     let mut holder_followers: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
-    let mut deferred: FxHashMap<usize, ()> = FxHashMap::default();
+    let mut deferred: FxHashSet<usize> = FxHashSet::default();
     for indices in groups.values() {
         let fresh: Vec<usize> = indices
             .iter()
@@ -677,7 +677,7 @@ pub(crate) fn reorder_hardlink_group_holders(
         }
         let (holder, followers) = fresh.split_last().expect("fresh has >= 2 members");
         for &follower in followers {
-            deferred.insert(follower, ());
+            deferred.insert(follower);
         }
         holder_followers.insert(*holder, followers.to_vec());
     }
@@ -692,7 +692,7 @@ pub(crate) fn reorder_hardlink_group_holders(
     let mut slots: Vec<Option<PlannedEntry<'_>>> = planned.drain(..).map(Some).collect();
     let mut reordered = Vec::with_capacity(slots.len());
     for idx in 0..slots.len() {
-        if deferred.contains_key(&idx) {
+        if deferred.contains(&idx) {
             continue;
         }
         if let Some(entry) = slots[idx].take() {
@@ -863,7 +863,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn planned_copy_file<'a>(entry: &'a DirectoryEntry) -> PlannedEntry<'a> {
+    fn planned_copy_file(entry: &DirectoryEntry) -> PlannedEntry<'_> {
         PlannedEntry {
             entry,
             relative: PathBuf::from(&entry.file_name),

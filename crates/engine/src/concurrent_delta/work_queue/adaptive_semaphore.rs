@@ -69,10 +69,10 @@ pub enum ResizeError {
 impl std::fmt::Display for ResizeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ResizeError::BelowMin { requested, min } => {
+            Self::BelowMin { requested, min } => {
                 write!(f, "capacity {requested} is below the minimum of {min}")
             }
-            ResizeError::AboveMax { requested, max } => {
+            Self::AboveMax { requested, max } => {
                 write!(f, "capacity {requested} is above the maximum of {max}")
             }
         }
@@ -162,7 +162,7 @@ impl AdaptiveSemaphore {
                 inner = self
                     .available
                     .wait(inner)
-                    .unwrap_or_else(|e| e.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         }
         inner.in_flight += 1;
@@ -191,7 +191,10 @@ impl AdaptiveSemaphore {
     fn wait_for_blocked(&self, count: u64) {
         let mut inner = self.lock();
         while inner.block_count < count {
-            inner = self.blocked.wait(inner).unwrap_or_else(|e| e.into_inner());
+            inner = self
+                .blocked
+                .wait(inner)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 
@@ -286,7 +289,9 @@ impl AdaptiveSemaphore {
     /// disable the semaphore. Recovering via [`into_inner`](std::sync::PoisonError::into_inner)
     /// keeps it usable.
     fn lock(&self) -> MutexGuard<'_, SemInner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

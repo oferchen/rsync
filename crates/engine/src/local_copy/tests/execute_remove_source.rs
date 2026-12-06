@@ -635,7 +635,7 @@ fn remove_source_files_summary_tracks_count() {
     let mut source_operand = ctx.source.clone().into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
 
-    let operands = vec![source_operand, ctx.dest.clone().into_os_string()];
+    let operands = vec![source_operand, ctx.dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan

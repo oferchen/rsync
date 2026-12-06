@@ -468,10 +468,7 @@ fn skip_file_when_timestamps_match() {
     set_file_mtime(&source, mtime).expect("set source mtime");
     set_file_mtime(&destination, mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -555,10 +552,7 @@ fn subsecond_difference_does_not_trigger_copy() {
     set_file_mtime(&source, source_mtime).expect("set source mtime");
     set_file_mtime(&destination, dest_mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -591,10 +585,7 @@ fn modify_window_tolerates_small_differences() {
     set_file_mtime(&source, source_mtime).expect("set source mtime");
     set_file_mtime(&destination, dest_mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -825,10 +816,7 @@ fn times_with_checksum_and_matching_timestamps() {
     set_file_mtime(&source, mtime).expect("set source mtime");
     set_file_mtime(&destination, mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan

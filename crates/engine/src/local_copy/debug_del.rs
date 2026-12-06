@@ -45,9 +45,9 @@ pub enum DeletePhase {
 impl fmt::Display for DeletePhase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DeletePhase::Before => write!(f, "delete-before"),
-            DeletePhase::During => write!(f, "delete-during"),
-            DeletePhase::After => write!(f, "delete-after"),
+            Self::Before => write!(f, "delete-before"),
+            Self::During => write!(f, "delete-during"),
+            Self::After => write!(f, "delete-after"),
         }
     }
 }

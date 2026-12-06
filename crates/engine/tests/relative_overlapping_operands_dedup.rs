@@ -111,7 +111,7 @@ fn ancestor_then_descendant_dir_dedups() {
     let paths = materialised_paths(report.records());
     assert_no_duplicates(&paths);
 
-    let mut sorted = paths.clone();
+    let mut sorted = paths;
     sorted.sort();
     assert_eq!(
         sorted,
@@ -177,7 +177,7 @@ fn shared_ancestor_non_overlapping_pair_is_untouched() {
     op1.push("a");
     op1.push("x");
     op1.push("f1");
-    let mut op2 = from.clone();
+    let mut op2 = from;
     op2.push(".");
     op2.push("a");
     op2.push("y");
@@ -202,7 +202,7 @@ fn shared_ancestor_non_overlapping_pair_is_untouched() {
 
     let paths = materialised_paths(report.records());
     assert_no_duplicates(&paths);
-    let mut sorted = paths.clone();
+    let mut sorted = paths;
     sorted.sort();
     assert_eq!(
         sorted,
@@ -240,14 +240,14 @@ fn distinct_source_sharing_relative_suffix_is_transferred() {
     fs::write(extra.join("down/3/deep/extra.added.value"), b"wowza\n").expect("write extra");
 
     // Operand 1: the recursively-walked directory `down/3/deep` from `from`.
-    let mut op_dir = from.clone();
+    let mut op_dir = from;
     op_dir.push(".");
     for comp in ["down", "3", "deep"] {
         op_dir.push(comp);
     }
     // Operand 2: a single file from `extra`, relative-rooted at the SAME
     // `down/3/deep/...` suffix but living under a different source directory.
-    let mut op_file = extra.clone();
+    let mut op_file = extra;
     op_file.push(".");
     for comp in ["down", "3", "deep", "extra.added.value"] {
         op_file.push(comp);

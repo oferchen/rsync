@@ -30,7 +30,7 @@ fn delete_delay_removes_extraneous_files_after_transfer() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete_delay(true);
@@ -67,7 +67,7 @@ fn delete_delay_defers_directory_deletions_until_end() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete_delay(true);
@@ -102,7 +102,7 @@ fn delete_delay_differs_from_delete_during_timing() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
 
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -125,7 +125,7 @@ fn delete_delay_differs_from_delete_during_timing() {
 
     let operands2 = vec![
         ctx2.source.clone().into_os_string(),
-        ctx2.dest.clone().into_os_string(),
+        ctx2.dest.into_os_string(),
     ];
 
     let plan2 = LocalCopyPlan::from_operands(&operands2).expect("plan2");
@@ -192,7 +192,7 @@ fn delete_delay_works_with_recursive_traversal() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -238,7 +238,7 @@ fn delete_delay_handles_nested_empty_directories() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete_delay(true);
@@ -271,7 +271,7 @@ fn delete_delay_with_max_deletions_limit() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -329,7 +329,7 @@ fn delete_delay_processes_deletions_even_after_successful_transfer() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete_delay(true);
@@ -371,7 +371,7 @@ fn delete_delay_batches_multiple_directory_deletions() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete_delay(true);
@@ -407,7 +407,7 @@ fn delete_delay_respects_exclude_filters() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let filters = FilterSet::from_rules([FilterRule::exclude("*.tmp")]).expect("compile filters");
@@ -451,7 +451,7 @@ fn delete_delay_with_delete_excluded_removes_filtered_files() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let filters = FilterSet::from_rules([FilterRule::exclude("*.tmp").with_sides(true, false)])
@@ -487,7 +487,7 @@ fn delete_delay_with_no_files_to_delete() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete_delay(true);
@@ -521,7 +521,7 @@ fn delete_delay_with_only_deletions_no_transfers() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete_delay(true);
@@ -551,7 +551,7 @@ fn delete_delay_with_dry_run_reports_but_does_not_delete() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete_delay(true);
@@ -594,7 +594,7 @@ fn delete_delay_preserves_symlinks_when_appropriate() {
 
         let operands = vec![
             ctx.source.clone().into_os_string(),
-            ctx.dest.clone().into_os_string(),
+            ctx.dest.into_os_string(),
         ];
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
         let options = LocalCopyOptions::default().delete_delay(true);

@@ -91,7 +91,7 @@ fn write_batch_under_inc_recurse_omits_post_flist_id_terminators() {
         .recursive(true)
         .batch_writer(Some(Arc::clone(&writer)));
 
-    let operands = vec![source.into_os_string(), dest.clone().into_os_string()];
+    let operands = vec![source.into_os_string(), dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     plan.execute_with_options(LocalCopyExecution::DryRun, options)

@@ -127,7 +127,7 @@ fn multi_source_delete_during_sweeps_each_directory_before_its_transfers() {
     let operands = vec![
         contents_operand(&src_a),
         contents_operand(&src_b),
-        dest.clone().into_os_string(),
+        dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -251,7 +251,7 @@ fn named_directory_operand_survives_sibling_delete_sweep() {
     let (src_a, src_b, dest) = multi_source_delete_fixture(&temp);
     let operands = vec![
         contents_operand(&src_a),
-        src_b.clone().into_os_string(),
+        src_b.into_os_string(),
         dest.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -285,7 +285,7 @@ fn named_directory_operand_first_survives_later_source_sweep() {
     let temp = tempdir().expect("tempdir");
     let (src_a, src_b, dest) = multi_source_delete_fixture(&temp);
     let operands = vec![
-        src_b.clone().into_os_string(),
+        src_b.into_os_string(),
         contents_operand(&src_a),
         dest.clone().into_os_string(),
     ];
@@ -402,8 +402,8 @@ fn named_operands_without_contents_copy_leave_destination_root_alone() {
     let temp = tempdir().expect("tempdir");
     let (src_a, src_b, dest) = multi_source_delete_fixture(&temp);
     let operands = vec![
-        src_a.clone().into_os_string(),
-        src_b.clone().into_os_string(),
+        src_a.into_os_string(),
+        src_b.into_os_string(),
         dest.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

@@ -267,7 +267,7 @@ fn execute_with_compression_limits_post_compress_bandwidth() {
         !sleeps.is_empty(),
         "bandwidth limiter did not record sleeps"
     );
-    let total_sleep_secs: f64 = sleeps.iter().map(|duration| duration.as_secs_f64()).sum();
+    let total_sleep_secs: f64 = sleeps.iter().map(std::time::Duration::as_secs_f64).sum();
 
     let summary_sleep = summary.bandwidth_sleep();
     assert!(summary_sleep > Duration::ZERO);
@@ -330,7 +330,7 @@ fn delta_bandwidth_paces_wire_tokens_not_source_size() {
         *byte = (i as u32).wrapping_mul(2_654_435_761).to_le_bytes()[i % 4];
     }
     let mut basis_payload = source_payload.clone();
-    for byte in basis_payload[TOTAL - DIVERGENT_TAIL..].iter_mut() {
+    for byte in &mut basis_payload[TOTAL - DIVERGENT_TAIL..] {
         *byte ^= 0xFF;
     }
 
@@ -380,7 +380,7 @@ fn delta_bandwidth_paces_wire_tokens_not_source_size() {
 
     let sleeps = recorder.take();
     assert!(!sleeps.is_empty(), "bandwidth limiter recorded no sleeps");
-    let total_sleep_secs: f64 = sleeps.iter().map(|duration| duration.as_secs_f64()).sum();
+    let total_sleep_secs: f64 = sleeps.iter().map(std::time::Duration::as_secs_f64).sum();
 
     let expected_literal_secs = literal as f64 / limit.get() as f64;
     let expected_fullsize_secs = TOTAL as f64 / limit.get() as f64;

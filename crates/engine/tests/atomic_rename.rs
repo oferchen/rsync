@@ -458,7 +458,7 @@ fn concurrent_guards_get_unique_temp_files() {
 
     let barrier = Arc::new(Barrier::new(2));
     let barrier1 = barrier.clone();
-    let barrier2 = barrier.clone();
+    let barrier2 = barrier;
 
     let handle1 = thread::spawn(move || {
         barrier1.wait();
@@ -550,7 +550,7 @@ fn guard_handles_temp_file_collision_gracefully() {
         drop(file);
 
         let staging = guard.staging_path().to_path_buf();
-        stagings.push(staging.clone());
+        stagings.push(staging);
         guards.push(guard);
     }
 
@@ -646,10 +646,10 @@ fn guard_from_different_threads_get_unique_temps() {
         })
         .collect();
 
-    let results: Vec<_> = handles
-        .into_iter()
-        .map(|h| h.join().expect("join"))
-        .collect();
+    let mut results = Vec::with_capacity(handles.len());
+    for handle in handles {
+        results.push(handle.join().expect("join"));
+    }
 
     // All destinations should exist
     for (dest, _) in &results {

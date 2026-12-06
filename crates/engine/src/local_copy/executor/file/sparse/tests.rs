@@ -1911,11 +1911,11 @@ fn sparse_detector_small_zero_runs_treated_as_data() {
 
     // The scanner treats two separate data blocks with a small zero run between them
     // The total length should equal input
-    let total_length: u64 = regions.iter().map(|r| r.length()).sum();
+    let total_length: u64 = regions.iter().map(super::SparseRegion::length).sum();
     assert_eq!(total_length, 110);
 
     // All regions should be data (small zero runs don't create holes)
-    assert!(regions.iter().all(|r| r.is_data()));
+    assert!(regions.iter().all(super::SparseRegion::is_data));
 }
 
 #[test]
@@ -2088,7 +2088,7 @@ fn sparse_reader_mixed_file() {
     assert!(!regions.is_empty());
 
     // Verify total size matches
-    let total_length: u64 = regions.iter().map(|r| r.length()).sum();
+    let total_length: u64 = regions.iter().map(super::SparseRegion::length).sum();
     let expected_size = 200 + super::SPARSE_WRITE_SIZE * 2;
     assert_eq!(total_length, expected_size as u64);
 }

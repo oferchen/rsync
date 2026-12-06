@@ -47,8 +47,7 @@ use super::types::{DestinationState, SourceMetadataResult, SourceProcessingConte
 fn whole_unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|since_epoch| since_epoch.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |since_epoch| since_epoch.as_secs())
 }
 
 /// Returns the operands in the order the local-copy executor should process
@@ -728,7 +727,10 @@ pub(crate) fn copy_sources(
             if destination_root_created {
                 let count_root = !context.sender_options().relative_paths_enabled()
                     && (multiple_sources
-                        || plan.sources().first().is_some_and(|s| s.copy_contents()));
+                        || plan
+                            .sources()
+                            .first()
+                            .is_some_and(crate::local_copy::operands::SourceSpec::copy_contents));
                 context
                     .summary_mut()
                     .mark_destination_root_created(count_root);
@@ -1232,7 +1234,7 @@ fn process_single_source(
         metadata: metadata.clone(),
         file_type,
         relative_root: relative_root.clone(),
-        relative_parent: relative_parent.clone(),
+        relative_parent,
         destination_path,
         destination_base,
         destination_behaves_like_directory,

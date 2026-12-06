@@ -164,7 +164,7 @@ impl AimdLimiter {
 
         let target = self.target.load(Ordering::Acquire);
         let new_target =
-            (target as u64).saturating_mul(self.beta_num as u64) / self.beta_den as u64;
+            (target as u64).saturating_mul(u64::from(self.beta_num)) / u64::from(self.beta_den);
         let new_target = (new_target as usize).max(self.min_limit);
         self.target.store(new_target, Ordering::Release);
         self.consecutive_successes.store(0, Ordering::Release);
@@ -237,7 +237,7 @@ impl AimdLimiter {
         let mut y = x.div_ceil(2);
         while y < x {
             x = y;
-            y = (x + n / x) / 2;
+            y = u64::midpoint(x, n / x);
         }
         x
     }

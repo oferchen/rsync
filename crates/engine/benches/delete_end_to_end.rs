@@ -132,7 +132,7 @@ fn run_pipeline(pool: &rayon::ThreadPool, specs: &[DirSpec], root: &Path) {
         .map(|s| FileEntry::new_directory(s.dest.clone(), 0o755))
         .collect();
     cursor.observe_segment(root.to_path_buf(), &children);
-    for spec in specs.iter() {
+    for spec in specs {
         cursor.observe_segment(spec.dest.clone(), &[]);
     }
 

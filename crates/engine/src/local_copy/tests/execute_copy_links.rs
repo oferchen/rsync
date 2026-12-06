@@ -123,7 +123,7 @@ fn copy_links_skips_dangling_symlink_in_directory_tree() {
 
     let dest = temp.path().join("dest");
 
-    let operands = vec![source_dir.into_os_string(), dest.clone().into_os_string()];
+    let operands = vec![source_dir.into_os_string(), dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().copy_links(true).recursive(true);
@@ -199,7 +199,7 @@ fn copy_links_detects_directory_loop_via_symlink() {
 
     let dest = temp.path().join("dest");
 
-    let operands = vec![parent.into_os_string(), dest.clone().into_os_string()];
+    let operands = vec![parent.into_os_string(), dest.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let options = LocalCopyOptions::default().copy_links(true).recursive(true);

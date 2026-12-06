@@ -176,11 +176,7 @@ pub(super) fn sort_paths_by_f_name_cmp(paths: &mut [PathBuf]) {
 /// Returns the leaf component of a [`FileEntry`]'s path as an
 /// [`OsString`]. Empty when the path itself is empty.
 fn child_basename(entry: &FileEntry) -> OsString {
-    entry
-        .path()
-        .file_name()
-        .map(OsString::from)
-        .unwrap_or_default()
+    entry.path().file_name().map_or_default(OsString::from)
 }
 
 #[cfg(test)]

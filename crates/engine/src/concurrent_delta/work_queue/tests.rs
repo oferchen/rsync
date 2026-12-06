@@ -56,7 +56,7 @@ fn scope_processes_all_items() {
 
     let results = Mutex::new(Vec::new());
     rayon::scope(|s| {
-        for w in rx.into_iter() {
+        for w in rx {
             let results = &results;
             s.spawn(move |_| {
                 results.lock().unwrap().push(w.ndx().get());
@@ -124,7 +124,7 @@ fn bounded_respects_in_flight_limit() {
 
     let collected = Mutex::new(Vec::new());
     rayon::scope(|s| {
-        for w in rx.into_iter() {
+        for w in rx {
             let active_ref = Arc::clone(&active_ref);
             let max_active_ref = Arc::clone(&max_active_ref);
             let collected = &collected;
@@ -205,7 +205,7 @@ fn large_batch_completes_without_oom() {
 
     let counter = AtomicUsize::new(0);
     rayon::scope(|s| {
-        for _ in rx.into_iter() {
+        for _ in rx {
             let counter = &counter;
             s.spawn(move |_| {
                 counter.fetch_add(1, Ordering::Relaxed);
@@ -313,8 +313,7 @@ fn drain_parallel_into_empty_queue() {
         rx.drain_parallel_into(|w| w.ndx().get(), result_tx);
     });
 
-    let results: Vec<u32> = result_rx.iter().collect();
-    assert!(results.is_empty());
+    assert!(result_rx.iter().next().is_none());
 }
 
 #[test]
@@ -467,11 +466,11 @@ fn drain_parallel_error_propagation() {
     producer.join().unwrap();
 
     assert_eq!(results.len(), total as usize);
-    let errors: Vec<_> = results.iter().filter(|r| r.is_err()).collect();
-    let successes: Vec<_> = results.iter().filter(|r| r.is_ok()).collect();
+    let errors = results.iter().filter(|r| r.is_err()).count();
+    let successes = results.iter().filter(|r| r.is_ok()).count();
     // ndx 0, 5, 10, 15 fail => 4 errors, 16 successes
-    assert_eq!(errors.len(), 4);
-    assert_eq!(successes.len(), 16);
+    assert_eq!(errors, 4);
+    assert_eq!(successes, 16);
 }
 
 #[test]
@@ -590,7 +589,7 @@ fn multi_producer_receiver_completes_only_when_all_senders_dropped() {
     let received_clone = Arc::clone(&received);
 
     let consumer = thread::spawn(move || {
-        for w in rx.into_iter() {
+        for w in rx {
             received_clone.lock().unwrap().push(w.ndx().get());
         }
     });
@@ -635,15 +634,23 @@ fn multi_producer_drain_parallel_collects_from_all_producers() {
 
     let p1 = thread::spawn(move || {
         for i in (0..100u32).step_by(2) {
-            tx.send(DeltaWork::whole_file(i, PathBuf::from("/dst"), i as u64))
-                .unwrap();
+            tx.send(DeltaWork::whole_file(
+                i,
+                PathBuf::from("/dst"),
+                u64::from(i),
+            ))
+            .unwrap();
         }
     });
 
     let p2 = thread::spawn(move || {
         for i in (1..100u32).step_by(2) {
-            tx2.send(DeltaWork::whole_file(i, PathBuf::from("/dst"), i as u64))
-                .unwrap();
+            tx2.send(DeltaWork::whole_file(
+                i,
+                PathBuf::from("/dst"),
+                u64::from(i),
+            ))
+            .unwrap();
         }
     });
 

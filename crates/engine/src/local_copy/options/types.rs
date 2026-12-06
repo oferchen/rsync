@@ -301,7 +301,7 @@ pub struct LocalCopyOptions {
     pub(super) filters: Option<FilterSet>,
     pub(super) filter_program: Option<FilterProgram>,
     /// The local sender's option set when it differs from this, the receiver's.
-    pub(super) sender: Option<std::sync::Arc<LocalCopyOptions>>,
+    pub(super) sender: Option<std::sync::Arc<Self>>,
     /// The session's CVS ignore list, shared with the caller's own `C` rules.
     pub(super) cvs_session: filters::CvsSession,
     /// Optional filename charset converter resolved from the user's

@@ -378,7 +378,7 @@ fn for_file_size_difference_detected() {
 
     let change_set = LocalCopyChangeSet::for_file(
         &large_meta,
-        Some(&fast_io::EntryMetadata::from(small_meta.clone())),
+        Some(&fast_io::EntryMetadata::from(small_meta)),
         &options,
         true,
         false,
@@ -518,7 +518,7 @@ fn for_file_within_window_mtime_drift_reports_no_time_change() {
     // Same drift with a zero window still lights the `t` glyph.
     let exact = LocalCopyChangeSet::for_file(
         &metadata,
-        Some(&fast_io::EntryMetadata::from(existing.clone())),
+        Some(&fast_io::EntryMetadata::from(existing)),
         &options,
         true,
         false,
@@ -549,7 +549,7 @@ fn change_set_detects_size_and_time_changes() {
     let options = MetadataOptions::new();
     let change_set = LocalCopyChangeSet::for_file(
         &metadata,
-        Some(&fast_io::EntryMetadata::from(existing.clone())),
+        Some(&fast_io::EntryMetadata::from(existing)),
         &options,
         true,
         true,
@@ -596,7 +596,7 @@ fn change_set_detects_permission_changes_for_existing_destination() {
     let options = MetadataOptions::new();
     let change_set = LocalCopyChangeSet::for_file(
         &metadata,
-        Some(&fast_io::EntryMetadata::from(existing.clone())),
+        Some(&fast_io::EntryMetadata::from(existing)),
         &options,
         true,
         false,
@@ -699,7 +699,7 @@ fn for_existing_directory_flags_time_change_when_mtimes_differ() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_existing_directory(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         false,
         false,
@@ -740,7 +740,7 @@ fn for_existing_directory_ignores_sub_second_mtime_drift() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_existing_directory(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         false,
         false,
@@ -774,7 +774,7 @@ fn for_existing_directory_no_change_when_mtimes_match() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_existing_directory(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         false,
         false,
@@ -807,7 +807,7 @@ fn for_existing_directory_omit_dir_times_suppresses_time_flag() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_existing_directory(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         true,
         false,
@@ -850,7 +850,7 @@ fn for_recreated_symlink_sets_checksum_and_time_when_mtimes_differ() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_recreated_symlink(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         false,
         ModifyWindow::ZERO,
@@ -896,7 +896,7 @@ fn for_recreated_symlink_ignores_sub_second_mtime_drift() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_recreated_symlink(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         false,
         ModifyWindow::ZERO,
@@ -938,7 +938,7 @@ fn for_recreated_symlink_omit_link_times_still_reports_time() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_recreated_symlink(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         true,
         ModifyWindow::ZERO,
@@ -972,7 +972,7 @@ fn for_recreated_device_sets_checksum_and_time_when_content_differs() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_recreated_device(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         ModifyWindow::ZERO,
         true,
@@ -1006,7 +1006,7 @@ fn for_recreated_device_reports_transfer_time_when_times_not_preserved() {
     let options = MetadataOptions::new().preserve_times(false);
     let change_set = LocalCopyChangeSet::for_recreated_device(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         ModifyWindow::ZERO,
         true,
@@ -1043,7 +1043,7 @@ fn for_recreated_device_no_change_when_content_and_time_match() {
     let options = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_recreated_device(
         &src_meta,
-        &fast_io::EntryMetadata::from(dst_meta.clone()),
+        &fast_io::EntryMetadata::from(dst_meta),
         &options,
         ModifyWindow::ZERO,
         false,
@@ -1114,7 +1114,7 @@ fn for_file_atimes_differing_access_time_sets_u_glyph() {
     let no_u = MetadataOptions::new().preserve_times(true);
     let change_set = LocalCopyChangeSet::for_file(
         &src_meta,
-        Some(&fast_io::EntryMetadata::from(dst_meta.clone())),
+        Some(&fast_io::EntryMetadata::from(dst_meta)),
         &no_u,
         true,
         false,
@@ -1168,7 +1168,7 @@ fn for_file_chmod_does_not_report_perms_for_a_symlink() {
 
     let link_change_set = LocalCopyChangeSet::for_file(
         &src_link_meta,
-        Some(&fast_io::EntryMetadata::from(dst_link_meta.clone())),
+        Some(&fast_io::EntryMetadata::from(dst_link_meta)),
         &options,
         true,
         false,

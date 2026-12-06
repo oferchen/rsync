@@ -127,9 +127,9 @@ impl MapVariant {
     /// Stable identifier used in criterion benchmark ids.
     fn label(self) -> &'static str {
         match self {
-            MapVariant::MutexHashMap => "mutex_hashmap",
-            MapVariant::DashMap => "dashmap",
-            MapVariant::ShardedMutex => "sharded_mutex_hashmap",
+            Self::MutexHashMap => "mutex_hashmap",
+            Self::DashMap => "dashmap",
+            Self::ShardedMutex => "sharded_mutex_hashmap",
         }
     }
 }

@@ -94,7 +94,7 @@ fn no_implied_dirs_works_with_relative_paths() {
     fs::create_dir_all(&dest_root).expect("create dest root");
 
     // Use relative mode to preserve structure
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push("/./");
     source_operand.push("dir1/dir2/file.txt");
 
@@ -133,7 +133,7 @@ fn no_implied_dirs_with_relative_creates_explicit_dirs_only() {
     fs::create_dir_all(&dest_root).expect("create dest root");
 
     // Use relative mode with explicit directory in source list
-    let mut source_dir_operand = source_root.clone().into_os_string();
+    let mut source_dir_operand = source_root.into_os_string();
     source_dir_operand.push("/./");
     source_dir_operand.push("dir1");
 
@@ -212,7 +212,7 @@ fn no_implied_dirs_with_relative_and_deep_file() {
     fs::create_dir_all(&dest_root).expect("create dest root");
 
     // Use relative mode with a deep file
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push("/./");
     source_operand.push("a/b/c/file.txt");
 
@@ -508,10 +508,7 @@ fn no_implied_dirs_collection_reports_correct_events() {
     let dest_root = temp.path().join("dest");
     fs::create_dir_all(&dest_root).expect("create dest");
 
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
+    let operands = vec![source_root.into_os_string(), dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
         .implied_dirs(false)

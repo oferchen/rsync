@@ -333,18 +333,14 @@ fn ignore_times_allows_delta_transfer() {
     let destination = temp.path().join("dest.bin");
 
     // Create files with shared prefix but different suffix
-    let mut prefix = vec![b'A'; 1000];
-    let suffix_old = vec![b'B'; 500];
-    let suffix_new = vec![b'C'; 500];
+    let prefix = [b'A'; 1000];
+    let suffix_old = [b'B'; 500];
+    let suffix_new = [b'C'; 500];
 
-    let mut dest_content = Vec::new();
-    dest_content.append(&mut prefix.clone());
-    dest_content.append(&mut suffix_old.clone());
+    let dest_content = [&prefix[..], &suffix_old].concat();
     fs::write(&destination, &dest_content).expect("write dest");
 
-    let mut source_content = Vec::new();
-    source_content.append(&mut prefix);
-    source_content.append(&mut suffix_new.clone());
+    let source_content = [&prefix[..], &suffix_new].concat();
     fs::write(&source, &source_content).expect("write source");
 
     let timestamp = FileTime::from_unix_time(1_700_000_000, 0);
@@ -733,7 +729,7 @@ fn ignore_times_recursive_transfers_all_files() {
         set_file_mtime(dest_root.join(&filename), timestamp).expect("set dest time");
     }
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
     let operands = vec![source_operand, dest_root.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -790,7 +786,7 @@ fn ignore_times_with_nested_directories() {
     set_file_mtime(dest_root.join("dir1/dir2/level2.txt"), timestamp)
         .expect("set level2 dest time");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
     let operands = vec![source_operand, dest_root.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

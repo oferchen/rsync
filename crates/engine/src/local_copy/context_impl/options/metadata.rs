@@ -1,4 +1,4 @@
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Builds a [`MetadataOptions`] snapshot from the current copy options.
     pub(super) fn metadata_options(&self) -> MetadataOptions {
         MetadataOptions::new()

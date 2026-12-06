@@ -1,7 +1,7 @@
 // `--backup` / `--backup-dir` staging of an existing destination entry,
 // and the forced removal that makes room for a replacement.
 // upstream: backup.c `make_backup()`, `get_backup_name()`.
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Reports whether `--safe-links` forbids backing up `destination`,
     /// emitting upstream's `SYMSAFE,1` notice when it does.
     ///
@@ -537,12 +537,10 @@ impl<'a> CopyContext<'a> {
         relative: Option<&Path>,
     ) -> Result<(), LocalCopyError> {
         let mut subtree_path = destination.to_path_buf();
-        let mut subtree_relative = relative.map(Path::to_path_buf).unwrap_or_else(|| {
-            destination
-                .file_name()
-                .map(PathBuf::from)
-                .unwrap_or_default()
-        });
+        let mut subtree_relative = relative.map_or_else(
+            || destination.file_name().map_or_default(PathBuf::from),
+            Path::to_path_buf,
+        );
         record_directory_subtree(self, &mut subtree_path, &mut subtree_relative)?;
         Ok(())
     }

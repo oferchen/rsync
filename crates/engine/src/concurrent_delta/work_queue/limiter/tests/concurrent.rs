@@ -121,7 +121,7 @@ fn dropped_ticket_does_not_affect_convergence() {
         // _t dropped here
     }
     assert_eq!(limiter.in_flight(), 0, "drop must release slot");
-    assert_eq!(limiter.target(), 2, "drop must not change target",);
+    assert_eq!(limiter.target(), 2, "drop must not change target");
 
     // Convergence should still work normally after dropped ticket.
     for _ in 0..2 {

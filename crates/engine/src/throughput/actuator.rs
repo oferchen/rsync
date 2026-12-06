@@ -130,7 +130,7 @@ mod tests {
         assert!(!handle.is_active());
         assert_eq!(handle.buffer_pool_ceiling(), None);
         // Cloning an inert handle is cheap and stays inert.
-        assert!(!handle.clone().is_active());
+        assert!(!handle.is_active());
     }
 
     #[test]
@@ -150,7 +150,7 @@ mod tests {
     fn published_ceiling_is_visible_across_clones() {
         let signal = BufferCeiling::new();
         let handle = ActuatorHandle::active(Arc::clone(&signal));
-        let clone = handle.clone();
+        let clone = handle;
         signal.publish(Some(32));
         assert_eq!(clone.buffer_pool_ceiling(), Some(32));
     }

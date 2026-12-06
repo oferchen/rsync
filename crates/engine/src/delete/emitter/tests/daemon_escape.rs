@@ -175,7 +175,7 @@ fn the_module_session_makes_the_refused_sandbox_open_fail_closed() {
         victim.exists(),
         "the delete must not reach outside the module root once confinement is live",
     );
-    assert_eq!(emitter.stats().files, 0, "nothing was unlinked",);
+    assert_eq!(emitter.stats().files, 0, "nothing was unlinked");
     assert_ne!(
         emitter.io_error(),
         0,

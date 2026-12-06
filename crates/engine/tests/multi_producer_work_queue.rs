@@ -58,7 +58,7 @@ fn multi_producer_fan_in_all_items_received() {
             thread::spawn(move || {
                 for seq in 0..ITEMS_PER_PRODUCER {
                     let ndx = encode_ndx(producer_id, seq);
-                    let work = DeltaWork::whole_file(ndx, PathBuf::from("/dst"), seq as u64);
+                    let work = DeltaWork::whole_file(ndx, PathBuf::from("/dst"), u64::from(seq));
                     sender.send(work).unwrap();
                 }
             })
@@ -129,7 +129,7 @@ fn multi_producer_fan_in_per_producer_ordering() {
                     let ndx = encode_ndx(producer_id, seq);
                     // Use sequence field to carry the per-producer order stamp.
                     let work = DeltaWork::whole_file(ndx, PathBuf::from("/dst"), 0)
-                        .with_sequence(seq as u64);
+                        .with_sequence(u64::from(seq));
                     sender.send(work).unwrap();
                 }
             })
@@ -247,15 +247,15 @@ fn multi_producer_fan_in_mixed_work_types() {
                             ndx,
                             PathBuf::from(format!("/dst/{producer_id}/{seq}")),
                             PathBuf::from(format!("/basis/{producer_id}/{seq}")),
-                            (seq as u64 + 1) * 1024,
-                            (seq as u64) * 100,
-                            (seq as u64) * 200,
+                            (u64::from(seq) + 1) * 1024,
+                            u64::from(seq) * 100,
+                            u64::from(seq) * 200,
                         )
                     } else {
                         DeltaWork::whole_file(
                             ndx,
                             PathBuf::from(format!("/dst/{producer_id}/{seq}")),
-                            (seq as u64 + 1) * 512,
+                            (u64::from(seq) + 1) * 512,
                         )
                     };
                     sender.send(work).unwrap();
@@ -291,9 +291,9 @@ fn multi_producer_fan_in_mixed_work_types() {
     for &(ndx, is_delta, target_size) in &results {
         let seq = decode_sequence(ndx);
         if is_delta {
-            assert_eq!(target_size, (seq as u64 + 1) * 1024);
+            assert_eq!(target_size, (u64::from(seq) + 1) * 1024);
         } else {
-            assert_eq!(target_size, (seq as u64 + 1) * 512);
+            assert_eq!(target_size, (u64::from(seq) + 1) * 512);
         }
     }
 }
@@ -315,7 +315,7 @@ fn multi_producer_fan_in_high_contention_completeness() {
                 let base = pid * items_each;
                 for i in 0..items_each {
                     let work =
-                        DeltaWork::whole_file(base + i, PathBuf::from("/dst"), (base + i) as u64);
+                        DeltaWork::whole_file(base + i, PathBuf::from("/dst"), u64::from(base + i));
                     sender.send(work).unwrap();
                 }
             })
@@ -344,7 +344,7 @@ fn multi_producer_fan_in_high_contention_completeness() {
     );
 
     for &(ndx, size) in &sorted {
-        assert_eq!(size, ndx as u64, "target_size mismatch for ndx {ndx}");
+        assert_eq!(size, u64::from(ndx), "target_size mismatch for ndx {ndx}");
     }
 }
 
@@ -383,9 +383,9 @@ fn multi_producer_fan_in_backpressure_observable() {
     // too far ahead. The maximum lead is bounded by:
     //   capacity (buffered in channel) + num_producers (each may have one
     //   in-flight send that completed just before our observation).
-    let max_lead = capacity as u64 + num_producers as u64 + 1;
+    let max_lead = capacity as u64 + u64::from(num_producers) + 1;
     let mut drained: u64 = 0;
-    for _work in rx.into_iter() {
+    for _work in rx {
         drained += 1;
         let sent = total_sent.load(Ordering::Acquire);
         assert!(
@@ -398,7 +398,7 @@ fn multi_producer_fan_in_backpressure_observable() {
         p.join().unwrap();
     }
 
-    let expected_total = (num_producers * items_each) as u64;
+    let expected_total = u64::from(num_producers * items_each);
     assert_eq!(drained, expected_total);
 }
 
@@ -419,7 +419,7 @@ fn multi_producer_fan_in_staggered_start() {
             thread::spawn(move || {
                 // Stagger: producer N waits N milliseconds before starting.
                 if pid > 0 {
-                    thread::sleep(Duration::from_millis(pid as u64 * 5));
+                    thread::sleep(Duration::from_millis(u64::from(pid) * 5));
                 }
                 for seq in 0..items_each {
                     let ndx = encode_ndx(pid, seq);

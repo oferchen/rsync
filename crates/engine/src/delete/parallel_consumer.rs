@@ -565,7 +565,7 @@ fn dispatch_one<F: DeleteFs>(fs: &F, op: &DeleteOperation) -> io::Result<Dispatc
         DeleteEntryKind::Symlink => fs.unlink_symlink(&op.path)?,
         DeleteEntryKind::Device => fs.unlink_device(&op.path)?,
         DeleteEntryKind::Special => fs.unlink_special(&op.path)?,
-    };
+    }
     Ok((op.kind, false, Vec::new()))
 }
 
@@ -934,7 +934,7 @@ mod tests {
         impl DeleteFs for OrderingFs {
             fn unlink_file(&self, path: &std::path::Path) -> io::Result<()> {
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                let cohort: u8 = if name.starts_with('0') { 0 } else { 1 };
+                let cohort: u8 = u8::from(!name.starts_with('0'));
                 self.timeline.lock().unwrap().push((cohort, "start"));
                 // Sleep gives rayon room to interleave cohorts if
                 // cross-cohort serialisation is broken; with strict

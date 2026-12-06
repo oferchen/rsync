@@ -38,7 +38,7 @@ use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 /// see the module documentation for guidance.
 #[inline]
 pub fn lock_or_recover<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Acquire an [`RwLock`] read guard, recovering the inner value if the lock
@@ -48,7 +48,7 @@ pub fn lock_or_recover<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// see the module documentation for guidance.
 #[inline]
 pub fn read_or_recover<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-    rw.read().unwrap_or_else(|e| e.into_inner())
+    rw.read().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Acquire an [`RwLock`] write guard, recovering the inner value if the lock
@@ -58,7 +58,8 @@ pub fn read_or_recover<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
 /// see the module documentation for guidance.
 #[inline]
 pub fn write_or_recover<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-    rw.write().unwrap_or_else(|e| e.into_inner())
+    rw.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

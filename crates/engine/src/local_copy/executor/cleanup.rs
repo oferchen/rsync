@@ -295,7 +295,7 @@ where
             let path = destination.join(&name_path);
             let entry_relative = match relative {
                 Some(base) => base.join(&name_path),
-                None => name_path.clone(),
+                None => name_path,
             };
             remove_top_entry_capped(
                 context,
@@ -575,7 +575,7 @@ fn delete_extraneous_entries_capped<S: AsRef<OsStr>>(
         let path = destination.join(&name_path);
         let entry_relative = match relative {
             Some(base) => base.join(&name_path),
-            None => name_path.clone(),
+            None => name_path,
         };
         remove_top_entry_capped(
             context,
@@ -1358,7 +1358,7 @@ fn delete_leaf(
 /// check keeps this platform-independent without a libc dependency.
 pub(super) fn is_dir_not_empty(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::DirectoryNotEmpty
-        || matches!(error.raw_os_error(), Some(39) | Some(66))
+        || matches!(error.raw_os_error(), Some(39 | 66))
 }
 
 /// Builds the per-directory [`DeletePlan`] used by
@@ -1596,7 +1596,7 @@ fn apply_delete_side_effects(
     let mut kept = Vec::new();
     let mut rows = Vec::new();
     let mut listings = Listings::default();
-    let top = listings.push(plan, relative.map(Path::to_path_buf).unwrap_or_default());
+    let top = listings.push(plan, relative.map_or_default(Path::to_path_buf));
     let chunk = listings.plan(top);
     for (index, entry) in chunk.extras.iter().enumerate() {
         let at = EntryRef {

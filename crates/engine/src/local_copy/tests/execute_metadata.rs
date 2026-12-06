@@ -360,7 +360,7 @@ fn execute_preserves_mode_0000_with_permissions() {
     fs::set_permissions(&source, PermissionsExt::from_mode(0o000)).expect("set mode 0000");
 
     let operands = vec![
-        source.clone().into_os_string(),
+        source.into_os_string(),
         destination.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -901,7 +901,7 @@ fn execute_directory_with_special_bits() {
     fs::write(&source_file, b"in special dir").expect("write file");
 
     let operands = vec![
-        source_dir.clone().into_os_string(),
+        source_dir.into_os_string(),
         dest_dir.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

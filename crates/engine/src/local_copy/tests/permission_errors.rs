@@ -65,7 +65,7 @@ fn permission_read_denied_single_file() {
 
     let operands = vec![
         unreadable.clone().into_os_string(),
-        dest_root.clone().into_os_string(),
+        dest_root.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -102,7 +102,7 @@ fn permission_read_denied_returns_io_error_with_multiple_files() {
     let dest_root = temp.path().join("dest");
     fs::create_dir_all(&dest_root).expect("create dest");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
     let operands = vec![source_operand, dest_root.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -157,9 +157,9 @@ fn permission_read_denied_on_directory_blocks_contents() {
 
     let dest_root = temp.path().join("dest");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let result = plan.execute();
@@ -238,7 +238,7 @@ fn permission_write_denied_creating_directory_in_readonly_parent() {
     let dest_root = create_readonly_dir(temp.path(), "dest");
 
     let operands = vec![
-        source_root.clone().into_os_string(),
+        source_root.into_os_string(),
         dest_root.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -285,7 +285,7 @@ fn permission_write_denied_overwriting_readonly_file() {
 
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let result = plan.execute();
@@ -330,9 +330,9 @@ fn permission_traverse_denied_directory() {
 
     let dest_root = temp.path().join("dest");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let result = plan.execute();
@@ -365,9 +365,9 @@ fn permission_traverse_denied_deep_hierarchy() {
 
     let dest_root = temp.path().join("dest");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let result = plan.execute();
@@ -395,9 +395,9 @@ fn permission_denied_returns_partial_transfer_exit_code() {
     let dest_root = temp.path().join("dest");
     fs::create_dir_all(&dest_root).expect("create dest");
 
-    let mut source_operand = source_root.clone().into_os_string();
+    let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let result = plan.execute();
@@ -537,7 +537,7 @@ fn permission_setuid_setgid_file_copy() {
     fs::create_dir_all(&dest_root).expect("create dest");
 
     let operands = vec![
-        source_file.clone().into_os_string(),
+        source_file.into_os_string(),
         dest_root.clone().into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
@@ -579,7 +579,7 @@ fn permission_immutable_file_handling() {
 
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let result = plan.execute();
@@ -608,7 +608,7 @@ fn permission_denied_run_error_is_the_partial_summary() {
 
     let operands = vec![
         unreadable.clone().into_os_string(),
-        dest_root.clone().into_os_string(),
+        dest_root.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 

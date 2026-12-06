@@ -213,7 +213,7 @@ mod tests {
             &mut reader,
             &source_path,
             &dest_path,
-            Some(&fast_io::EntryMetadata::from(dest_meta.clone())),
+            Some(&fast_io::EntryMetadata::from(dest_meta)),
             14,
         )
         .expect("determine");
@@ -237,7 +237,7 @@ mod tests {
             &mut reader,
             &source_path,
             &dest_path,
-            Some(&fast_io::EntryMetadata::from(dest_meta.clone())),
+            Some(&fast_io::EntryMetadata::from(dest_meta)),
             5, // source is 5 bytes
         )
         .expect("determine");
@@ -264,7 +264,7 @@ mod tests {
             &mut reader,
             &source_path,
             &dest_path,
-            Some(&fast_io::EntryMetadata::from(dest_meta.clone())),
+            Some(&fast_io::EntryMetadata::from(dest_meta)),
             0,
         )
         .expect("determine");
@@ -288,7 +288,7 @@ mod tests {
             &mut reader,
             &source_path,
             &dest_path,
-            Some(&fast_io::EntryMetadata::from(dest_meta.clone())),
+            Some(&fast_io::EntryMetadata::from(dest_meta)),
             9, // source is 9 bytes
         )
         .expect("determine");
@@ -312,7 +312,7 @@ mod tests {
             &mut reader,
             &source_path,
             &dest_path,
-            Some(&fast_io::EntryMetadata::from(dest_meta.clone())),
+            Some(&fast_io::EntryMetadata::from(dest_meta)),
             19, // full source size
         )
         .expect("determine");
@@ -347,7 +347,7 @@ mod tests {
             &mut reader,
             &source_path,
             &dest_path,
-            Some(&fast_io::EntryMetadata::from(dest_meta.clone())),
+            Some(&fast_io::EntryMetadata::from(dest_meta)),
             30, // full source size
         )
         .expect("determine");
@@ -380,7 +380,7 @@ mod tests {
             &mut reader,
             &source_path,
             &dest_path,
-            Some(&fast_io::EntryMetadata::from(dest_meta.clone())),
+            Some(&fast_io::EntryMetadata::from(dest_meta)),
             29, // full source size
         )
         .expect("determine");

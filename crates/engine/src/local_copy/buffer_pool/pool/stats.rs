@@ -54,26 +54,31 @@ impl<A: BufferAllocator> BufferPool<A> {
     pub fn memory_usage(&self) -> usize {
         self.memory_cap
             .as_ref()
-            .map(|cap| cap.outstanding())
-            .unwrap_or(0)
+            .map_or(0, super::super::memory_cap::MemoryCap::outstanding)
     }
 
     /// Returns the configured memory cap in bytes, or `None` if uncapped.
     pub fn memory_cap(&self) -> Option<usize> {
-        self.memory_cap.as_ref().map(|cap| cap.limit())
+        self.memory_cap
+            .as_ref()
+            .map(super::super::memory_cap::MemoryCap::limit)
     }
 
     /// Returns the configured byte budget for pool retention, or `None`
     /// if no byte budget is set.
     pub fn byte_budget(&self) -> Option<usize> {
-        self.byte_budget.as_ref().map(|b| b.limit())
+        self.byte_budget
+            .as_ref()
+            .map(super::super::byte_budget::ByteBudget::limit)
     }
 
     /// Returns the current bytes retained in the central pool, or `0`
     /// if no byte budget is configured.
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
-        self.byte_budget.as_ref().map(|b| b.retained()).unwrap_or(0)
+        self.byte_budget
+            .as_ref()
+            .map_or(0, super::super::byte_budget::ByteBudget::retained)
     }
 
     /// Returns the cumulative count of admission rejections due to the
@@ -86,8 +91,7 @@ impl<A: BufferAllocator> BufferPool<A> {
     pub fn total_byte_overflows(&self) -> u64 {
         self.byte_budget
             .as_ref()
-            .map(|b| b.overflows())
-            .unwrap_or(0)
+            .map_or(0, super::super::byte_budget::ByteBudget::overflows)
     }
 
     /// Returns `true` if adaptive resizing is enabled.

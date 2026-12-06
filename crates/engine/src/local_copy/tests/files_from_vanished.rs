@@ -89,7 +89,7 @@ fn sole_missing_source_exits_with_partial_code() {
 
     let operands = vec![
         source_file.clone().into_os_string(),
-        dest_root.clone().into_os_string(),
+        dest_root.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -167,7 +167,7 @@ fn ignore_missing_args_all_vanished_exits_zero() {
     let operands = vec![
         a_src.clone().into_os_string(),
         b_src.clone().into_os_string(),
-        dest_root.clone().into_os_string(),
+        dest_root.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 

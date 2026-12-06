@@ -1,4 +1,4 @@
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Reports whether this run models the wire `sent`/`received` totals.
     pub(crate) const fn wire_tally_active(&self) -> bool {
         self.wire_tally.is_some()

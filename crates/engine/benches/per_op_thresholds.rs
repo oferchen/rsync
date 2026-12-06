@@ -97,7 +97,7 @@ const COPY_SIZES: &[usize] = &[4 * 1024, 64 * 1024, 1024 * 1024];
 /// owns it, so the directory is cleaned up when the holder is dropped.
 struct WorkDir {
     path: PathBuf,
-    _temp: Option<TempDir>,
+    temp_dir: Option<TempDir>,
 }
 
 impl WorkDir {
@@ -105,7 +105,7 @@ impl WorkDir {
         let temp = TempDir::new()?;
         Ok(Self {
             path: temp.path().to_path_buf(),
-            _temp: Some(temp),
+            temp_dir: Some(temp),
         })
     }
 
@@ -135,7 +135,7 @@ impl WorkDir {
         }
         Some(Self {
             path: scratch,
-            _temp: None,
+            temp_dir: None,
         })
     }
 
@@ -146,7 +146,7 @@ impl WorkDir {
 
 impl Drop for WorkDir {
     fn drop(&mut self) {
-        if self._temp.is_none() {
+        if self.temp_dir.is_none() {
             // NFS scratch dir we created by hand - clean up explicitly.
             let _ = fs::remove_dir_all(&self.path);
         }
@@ -187,14 +187,14 @@ fn create_stat_files(dir: &Path, count: usize) -> io::Result<Vec<PathBuf>> {
 fn stat_sequential(paths: &[PathBuf]) -> u64 {
     paths
         .iter()
-        .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .map(|p| fs::metadata(p).map_or(0, |m| m.len()))
         .sum()
 }
 
 fn stat_parallel(paths: &[PathBuf]) -> u64 {
     paths
         .par_iter()
-        .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .map(|p| fs::metadata(p).map_or(0, |m| m.len()))
         .sum()
 }
 
@@ -215,10 +215,10 @@ fn run_stat_group(c: &mut Criterion, label: &str, work_dir: &Path) {
         };
         group.throughput(Throughput::Elements(count as u64));
         group.bench_with_input(BenchmarkId::new("sequential", count), &paths, |b, paths| {
-            b.iter(|| black_box(stat_sequential(paths)))
+            b.iter(|| black_box(stat_sequential(paths)));
         });
         group.bench_with_input(BenchmarkId::new("parallel", count), &paths, |b, paths| {
-            b.iter(|| black_box(stat_parallel(paths)))
+            b.iter(|| black_box(stat_parallel(paths)));
         });
     }
     group.finish();
@@ -270,12 +270,12 @@ fn run_copy_group(c: &mut Criterion, label: &str, work_dir: &Path) {
         group.throughput(Throughput::Bytes(size as u64));
         group.bench_with_input(
             BenchmarkId::new("stdio_copy", size),
-            &(src.clone(), dst_stdio.clone()),
+            &(src.clone(), dst_stdio),
             |b, (src, dst)| b.iter(|| black_box(copy_via_stdio(src, dst).unwrap())),
         );
         group.bench_with_input(
             BenchmarkId::new("fast_io", size),
-            &(src.clone(), dst_fast.clone(), size as u64),
+            &(src, dst_fast, size as u64),
             |b, (src, dst, size)| b.iter(|| black_box(copy_via_fast_io(src, dst, *size).unwrap())),
         );
     }

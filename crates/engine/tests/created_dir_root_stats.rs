@@ -93,10 +93,7 @@ fn single_file_non_relative_does_not_count_destination_root() {
 #[test]
 fn no_trailing_slash_dir_does_not_count_destination_root() {
     let (src, dest, _temp) = source_tree();
-    let operands = vec![
-        src.clone().into_os_string(),
-        format!("{}/", dest.display()).into(),
-    ];
+    let operands = vec![src.into_os_string(), format!("{}/", dest.display()).into()];
     assert_eq!(
         created_dirs(&operands, &dest),
         3,

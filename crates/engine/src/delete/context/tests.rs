@@ -333,15 +333,13 @@ fn into_emitter_reports_plan_map_still_shared_with_strong_count() {
     let err = ctx
         .into_emitter(RecordingDeleteFs::new())
         .expect_err("plan map is still shared");
-    match err {
-        DeleteError::PlanMapStillShared { strong_count } => {
-            assert!(
-                strong_count >= 2,
-                "expected strong_count >= 2, got {strong_count}"
-            );
-        }
-        other => panic!("expected PlanMapStillShared, got {other:?}"),
-    }
+    let DeleteError::PlanMapStillShared { strong_count } = err else {
+        panic!("expected PlanMapStillShared, got {err:?}");
+    };
+    assert!(
+        strong_count >= 2,
+        "expected strong_count >= 2, got {strong_count}"
+    );
     drop(plans);
 }
 

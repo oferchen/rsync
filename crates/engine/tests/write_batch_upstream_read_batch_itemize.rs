@@ -59,7 +59,7 @@ fn upstream_read_batch_itemizes_new_file_as_created() {
 
     // `oc-rsync --write-batch=B -a <src> <dst>` - the exact reproduction the
     // ledger describes.
-    let mut src_arg = source.clone().into_os_string();
+    let mut src_arg = source.into_os_string();
     src_arg.push("/");
     let mut write_cmd = Command::new(&oc_rsync);
     write_cmd

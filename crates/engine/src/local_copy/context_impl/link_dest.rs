@@ -1,6 +1,6 @@
 // `--link-dest` / `--copy-dest` / `--compare-dest` candidate resolution.
 // upstream: generator.c `try_dests_reg()` / `try_dests_non()`.
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Searches `--link-dest` directories for the BEST file matching the source.
     ///
     /// upstream: generator.c:1110-1139 `try_dests_reg()` scans every basis dir and

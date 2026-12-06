@@ -465,7 +465,7 @@ fn execute_group_override_to_non_member_group_without_privileges_is_skipped_not_
     let mut member_gids: Vec<u32> = rustix::process::getgroups()
         .expect("getgroups")
         .into_iter()
-        .map(|gid| gid.as_raw())
+        .map(rustix::fs::Gid::as_raw)
         .collect();
     member_gids.push(rustix::process::getegid().as_raw());
     let foreign_gid = (1u32..=1_000_000)

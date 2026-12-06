@@ -1867,7 +1867,7 @@ fn execute_preallocate_disables_sparse_writes() {
     let total_size = 1 + 256 * 1024 + 1;
     assert_eq!(sparse_content.len(), total_size);
     assert_eq!(sparse_content[0], 0x11);
-    assert!(sparse_content[1..1 + 256 * 1024].iter().all(|&b| b == 0));
+    assert!(sparse_content[1..=(256 * 1024)].iter().all(|&b| b == 0));
     assert_eq!(sparse_content[total_size - 1], 0x22);
 
     // Preallocated file should use at least as many blocks as sparse-only

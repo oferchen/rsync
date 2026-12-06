@@ -161,8 +161,8 @@ fn concurrent_held_buffers_force_new_allocations() {
     let pool = Arc::new(BufferPool::new(2));
 
     // Hold 2 buffers on the main thread, exhausting the pool.
-    let _held1 = BufferPool::acquire_from(Arc::clone(&pool));
-    let _held2 = BufferPool::acquire_from(Arc::clone(&pool));
+    let held1 = BufferPool::acquire_from(Arc::clone(&pool));
+    let held2 = BufferPool::acquire_from(Arc::clone(&pool));
     assert_eq!(pool.available(), 0);
 
     // Spawn threads that acquire and release buffers - they all get
@@ -188,8 +188,8 @@ fn concurrent_held_buffers_force_new_allocations() {
 
     // Release held buffers. Pool is already at capacity so excess
     // buffers are dropped.
-    drop(_held1);
-    drop(_held2);
+    drop(held1);
+    drop(held2);
     assert!(pool.available() <= 2);
 }
 
@@ -404,8 +404,8 @@ fn custom_allocator_adaptive_acquire() {
 #[test]
 fn allocator_accessor_returns_reference() {
     let pool = BufferPool::with_allocator(2, 256, TrackingAllocator::new());
-    let _alloc: &TrackingAllocator = pool.allocator();
-    assert_eq!(_alloc.alloc_count(), 0);
+    let alloc: &TrackingAllocator = pool.allocator();
+    assert_eq!(alloc.alloc_count(), 0);
 }
 
 /// Regression: the local-copy transfer loop acquires one copy buffer per file

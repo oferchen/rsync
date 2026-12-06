@@ -69,7 +69,7 @@ impl CapacitySource {
     /// [`Dynamic`](Self::Dynamic) this blocks on the semaphore until a permit is
     /// available, applying backpressure ahead of the (over-provisioned) channel.
     pub(super) fn acquire(&self) {
-        if let CapacitySource::Dynamic { semaphore, .. } = self {
+        if let Self::Dynamic { semaphore, .. } = self {
             semaphore.acquire();
         }
     }

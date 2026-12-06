@@ -851,10 +851,7 @@ fn execute_socket_produces_fifo_copied_event() {
     mksocket_for_tests(&source_socket).expect("mksocket");
 
     let dest_socket = temp.path().join("dest.sock");
-    let operands = vec![
-        source_socket.into_os_string(),
-        dest_socket.clone().into_os_string(),
-    ];
+    let operands = vec![source_socket.into_os_string(), dest_socket.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let report = plan

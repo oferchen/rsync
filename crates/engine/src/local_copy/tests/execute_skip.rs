@@ -143,10 +143,7 @@ fn execute_skip_timestamp_same_size_different_mtime_transfers() {
     set_file_mtime(&source, source_mtime).expect("set source mtime");
     set_file_mtime(&destination, dest_mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -371,10 +368,7 @@ fn execute_with_checksum_handles_empty_files() {
     fs::write(&source, b"").expect("write empty source");
     fs::write(&destination, b"").expect("write empty dest");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -465,10 +459,7 @@ fn execute_skip_checksum_skips_matching_content_despite_different_timestamps() {
     set_file_mtime(&source, old_mtime).expect("set source mtime");
     set_file_mtime(&destination, new_mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -494,10 +485,7 @@ fn execute_skip_checksum_large_identical_files() {
     fs::write(&source, &large_data).expect("write source");
     fs::write(&destination, &large_data).expect("write dest");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -720,10 +708,7 @@ fn execute_with_size_only_handles_both_empty() {
     fs::write(&source, b"").expect("write empty source");
     fs::write(&destination, b"").expect("write empty dest");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1102,10 +1087,7 @@ fn execute_skip_ignore_times_forces_rewrite_of_identical_file() {
     set_file_mtime(&source, shared_mtime).expect("set source mtime");
     set_file_mtime(&destination, shared_mtime).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1794,10 +1776,7 @@ fn execute_skips_within_modify_window() {
     set_file_mtime(&source, base_time).expect("set source mtime");
     set_file_mtime(&destination, slightly_different).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -1829,10 +1808,7 @@ fn execute_skip_transfers_outside_modify_window() {
     set_file_mtime(&source, base_time).expect("set source mtime");
     set_file_mtime(&destination, far_different).expect("set dest mtime");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -2102,10 +2078,7 @@ fn execute_skip_checksum_overrides_size_only_for_matching_sizes() {
     fs::write(&source, b"same!!!").expect("write source");
     fs::write(&destination, b"same!!!").expect("write dest");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -2251,10 +2224,7 @@ fn execute_skip_update_respects_modify_window() {
     set_file_times(&source, source_time, source_time).expect("set source times");
     set_file_times(&destination, dest_time, dest_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -2290,7 +2260,7 @@ fn execute_skip_all_files_zero_bytes_copied() {
 
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -2327,7 +2297,7 @@ fn execute_skip_partial_skip_correct_bytes_copied() {
 
     let mut source_operand = source_root.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let operands = vec![source_operand, dest_root.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -2410,10 +2380,7 @@ fn execute_skip_checksum_binary_with_nulls() {
     fs::write(&source, &content).expect("write source");
     fs::write(&destination, &content).expect("write dest");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan

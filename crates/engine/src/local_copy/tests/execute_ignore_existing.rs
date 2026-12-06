@@ -126,10 +126,7 @@ fn ignore_existing_skips_identical_files() {
     set_file_times(&source, same_time, same_time).expect("set source times");
     set_file_times(&destination, same_time, same_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -502,10 +499,7 @@ fn ignore_existing_with_ignore_times() {
     set_file_times(&source, same_time, same_time).expect("set source times");
     set_file_times(&destination, same_time, same_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -532,10 +526,7 @@ fn ignore_existing_empty_files() {
     fs::write(&source, b"").expect("write empty source");
     fs::write(&destination, b"").expect("write empty dest");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -632,7 +623,7 @@ fn ignore_existing_with_permissions_difference() {
 
     let operands = vec![
         source.into_os_string(),
-        destination.clone().into_os_string(),
+        std::ffi::OsString::from(&destination),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
@@ -711,7 +702,7 @@ fn ignore_existing_leaves_existing_symlink_untouched() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     plan.execute_with_options(
@@ -741,7 +732,7 @@ fn ignore_existing_keeps_regular_file_where_symlink_arrives() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     plan.execute_with_options(
@@ -772,7 +763,7 @@ fn ignore_existing_keeps_file_where_directory_arrives() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let _ = plan.execute_with_options(
@@ -795,7 +786,7 @@ fn ignore_existing_merges_directory_into_directory() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     plan.execute_with_options(
@@ -823,7 +814,7 @@ fn ignore_existing_keeps_regular_file_where_fifo_arrives() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     plan.execute_with_options(

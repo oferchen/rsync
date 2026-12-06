@@ -77,8 +77,8 @@ impl WinCopyResult {
     #[must_use]
     pub fn bytes_copied(&self) -> u64 {
         match self {
-            WinCopyResult::WindowsCopy(bytes) => *bytes,
-            WinCopyResult::StandardCopy(bytes) => *bytes,
+            Self::WindowsCopy(bytes) => *bytes,
+            Self::StandardCopy(bytes) => *bytes,
         }
     }
 }
@@ -137,7 +137,7 @@ pub fn copy_file_optimized_with(
     src: &Path,
     dst: &Path,
 ) -> io::Result<WinCopyResult> {
-    let size_hint = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    let size_hint = std::fs::metadata(src).map_or(0, |m| m.len());
     let result = platform_copy.copy_file(src, dst, size_hint)?;
     // Zero-copy reflink methods (clonefile/FICLONE/ReFS) return
     // bytes_copied=0 because no data physically traversed userspace.

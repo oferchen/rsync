@@ -15,8 +15,9 @@ use super::filter_program::{
     MISSING_OPERANDS_EXIT_CODE, SIGNAL_EXIT_CODE, TIMEOUT_EXIT_CODE, VANISHED_EXIT_CODE,
 };
 
-/// Formats an [`io::Error`] the way upstream rsync's `rsyserr()` does:
-/// `"<strerror> (<errno>)"` (upstream `log.c:585` `": %s (%d)"`), rather than
+/// Formats an [`io::Error`] the way upstream rsync's `rsyserr()` does.
+///
+/// The text is `"<strerror> (<errno>)"` (upstream `log.c:585` `": %s (%d)"`), rather than
 /// Rust's `std::io::Error` `Display`, which renders `" (os error <errno>)"`.
 /// Errors without an OS errno fall back to the `Display` string verbatim.
 ///

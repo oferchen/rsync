@@ -292,7 +292,7 @@ fn mixed_transient_and_deterministic_errors() {
     // A transient error triggers overload.
     let t = limiter.try_acquire().unwrap();
     t.record_error(io::ErrorKind::TimedOut);
-    assert_eq!(limiter.target(), 4, "transient TimedOut must halve target",);
+    assert_eq!(limiter.target(), 4, "transient TimedOut must halve target");
 }
 
 #[test]

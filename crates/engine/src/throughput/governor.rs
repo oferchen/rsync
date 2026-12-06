@@ -54,8 +54,8 @@ impl GovernorMode {
     #[must_use]
     pub fn from_env_value(value: Option<&str>) -> Self {
         match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-            Some("on" | "observe" | "1" | "true") => GovernorMode::Observe,
-            _ => GovernorMode::Off,
+            Some("on" | "observe" | "1" | "true") => Self::Observe,
+            _ => Self::Off,
         }
     }
 }
@@ -167,23 +167,32 @@ impl Snapshot {
     }
 
     fn complete_window(&self) {
-        *self.windows.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        *self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
         self.window_done.notify_all();
     }
 
     fn windows(&self) -> u64 {
-        *self.windows.lock().unwrap_or_else(|e| e.into_inner())
+        *self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn wait_for_window_after(&self, seen: u64, timeout: Duration) -> Option<u64> {
         let deadline = Instant::now() + timeout;
-        let mut windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let mut windows = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         while *windows <= seen {
             let remaining = deadline.checked_duration_since(Instant::now())?;
             windows = self
                 .window_done
                 .wait_timeout(windows, remaining)
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
         Some(*windows)

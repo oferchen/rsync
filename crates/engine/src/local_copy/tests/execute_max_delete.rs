@@ -31,7 +31,7 @@ fn max_delete_stops_after_n_deletions() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -81,7 +81,7 @@ fn max_delete_reports_correct_skipped_count() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -118,7 +118,7 @@ fn max_delete_error_message_format() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -155,7 +155,7 @@ fn max_delete_zero_prevents_all_deletions() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -199,7 +199,7 @@ fn max_delete_one_allows_single_deletion() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -242,7 +242,7 @@ fn max_delete_exact_limit_succeeds() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -274,7 +274,7 @@ fn max_delete_under_limit_succeeds() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -304,7 +304,7 @@ fn max_delete_large_value() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -339,7 +339,7 @@ fn max_delete_none_allows_unlimited_deletions() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default().delete(true).max_deletions(None);
@@ -373,7 +373,7 @@ fn max_delete_with_delete_during() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -409,7 +409,7 @@ fn max_delete_with_delete_before() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -449,7 +449,7 @@ fn max_delete_with_delete_after() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -485,7 +485,7 @@ fn max_delete_with_delete_delay() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -520,7 +520,7 @@ fn max_delete_with_dry_run_reports_limit_exceeded() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -557,7 +557,7 @@ fn max_delete_dry_run_success_when_under_limit() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -590,7 +590,7 @@ fn max_delete_counts_directory_deletions() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -626,7 +626,7 @@ fn max_delete_mixed_files_and_directories() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -660,7 +660,7 @@ fn max_delete_no_effect_when_no_deletions_needed() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -689,7 +689,7 @@ fn max_delete_without_delete_flag_has_no_effect() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     // Set max_deletions but NOT delete flag
@@ -741,7 +741,7 @@ fn max_delete_survivor_set_matches_upstream_traversal() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -858,7 +858,7 @@ fn max_delete_counts_leaves_inside_nonempty_directory() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -929,7 +929,7 @@ fn max_delete_counts_nested_nonempty_directories_toward_skipped() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()
@@ -992,7 +992,7 @@ fn max_delete_counts_leaves_inside_nonempty_directory_delete_delay() {
 
     let operands = vec![
         ctx.source.clone().into_os_string(),
-        ctx.dest.clone().into_os_string(),
+        ctx.dest.into_os_string(),
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
     let options = LocalCopyOptions::default()

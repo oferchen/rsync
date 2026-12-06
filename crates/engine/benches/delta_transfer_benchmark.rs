@@ -53,7 +53,7 @@ fn create_test_pair(size: usize, change_percent: u8) -> (Vec<u8>, Vec<u8>) {
     let basis = generate_basis(size);
     let mut modified = basis.clone();
 
-    let change_count = (size as f64 * (change_percent as f64 / 100.0)) as usize;
+    let change_count = (size as f64 * (f64::from(change_percent) / 100.0)) as usize;
     let seed = change_percent as usize * 7919;
     for i in 0..change_count {
         let pos = (seed + i * 31337) % size;

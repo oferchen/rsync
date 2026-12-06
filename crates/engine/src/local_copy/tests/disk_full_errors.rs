@@ -15,7 +15,7 @@
 fn local_copy_error_from_disk_full_io_error() {
     let disk_full = io::Error::new(io::ErrorKind::StorageFull, "No space left on device");
     let path = PathBuf::from("/tmp/test/file.txt");
-    let error = LocalCopyError::io("write destination file", path.clone(), disk_full);
+    let error = LocalCopyError::io("write destination file", path, disk_full);
 
     assert!(matches!(error.kind(), LocalCopyErrorKind::Io { .. }));
 
@@ -338,7 +338,7 @@ fn directory_write_error_propagates_correctly() {
     assert!(result.is_err());
 
     if let Err(io_error) = result {
-        let error = LocalCopyError::io("write file", dir.clone(), io_error);
+        let error = LocalCopyError::io("write file", dir, io_error);
         let message = error.to_string();
 
         assert!(message.contains("write file"));

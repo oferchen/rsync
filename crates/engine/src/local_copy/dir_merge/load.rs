@@ -42,7 +42,7 @@ impl MergeFileOrigin {
     /// `line` is the 1-based physical line number, or `None` for a
     /// whitespace-split file - upstream sets `rule_src_line = -1` there
     /// (exclude.c:1754) because a word has no line to name.
-    fn rule_source<'a>(self, name: &'a str, line: Option<usize>) -> RuleSource<'a> {
+    fn rule_source(self, name: &str, line: Option<usize>) -> RuleSource<'_> {
         match self {
             Self::Argument => match line {
                 Some(line) => RuleSource::File { name, line },
@@ -375,7 +375,7 @@ impl DirMergeEntries {
     /// matching upstream's behaviour when a merged filter file contains `!`
     /// or `clear`: the directive wipes accumulated rules from this scope as
     /// well as parent scopes.
-    fn extend(&mut self, mut other: DirMergeEntries) {
+    fn extend(&mut self, mut other: Self) {
         if other.clear_inherited {
             self.rules.clear();
             self.nested_dir_merges.clear();

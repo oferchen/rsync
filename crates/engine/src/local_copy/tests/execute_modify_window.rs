@@ -138,10 +138,7 @@ fn modify_window_sixty_seconds_for_large_tolerance() {
     set_file_times(&source, base_time, base_time).expect("set source times");
     set_file_times(&destination, later_time, later_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // With a 60-second window, 45s difference should be within tolerance
@@ -265,10 +262,7 @@ fn modify_window_applies_symmetrically_source_older() {
     set_file_times(&source, older_time, older_time).expect("set source times");
     set_file_times(&destination, newer_time, newer_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // With 1-second window, 0.5s difference (either direction) should be tolerated
@@ -298,10 +292,7 @@ fn modify_window_applies_symmetrically_source_newer() {
     set_file_times(&source, newer_time, newer_time).expect("set source times");
     set_file_times(&destination, older_time, older_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // With 1-second window, 0.5s difference (either direction) should be tolerated
@@ -331,10 +322,7 @@ fn modify_window_symmetry_boundary_at_exact_limit() {
     set_file_times(&source, older_time, older_time).expect("set source times");
     set_file_times(&destination, newer_time, newer_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // With 2-second window, exactly 2s difference should be within tolerance
@@ -666,10 +654,7 @@ fn modify_window_subsecond_same_second_skips() {
     set_file_times(&source, base_time, base_time).expect("set source times");
     set_file_times(&destination, subsec_diff, subsec_diff).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -766,10 +751,7 @@ fn modify_window_with_size_only_ignores_timestamps() {
     set_file_times(&source, much_newer, much_newer).expect("set source times");
     set_file_times(&destination, older_time, older_time).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     // With --size-only, modify-window and timestamps are ignored
@@ -844,10 +826,7 @@ fn modify_window_dry_run_absorbs_within_window_mtime_drift() {
     set_file_times(&source, base_time, base_time).expect("set source times");
     set_file_times(&destination, one_second_newer, one_second_newer).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -882,10 +861,7 @@ fn modify_window_dry_run_zero_window_itemizes_one_second_drift() {
     set_file_times(&source, base_time, base_time).expect("set source times");
     set_file_times(&destination, one_second_newer, one_second_newer).expect("set dest times");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan

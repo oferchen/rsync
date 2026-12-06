@@ -407,7 +407,7 @@ fn iconv_round_trip_trailing_slash_copies_contents() {
 
     // Forward: trailing slash -> contents land directly in intermediate.
     let fwd_converter = FilenameConverter::new("UTF-8", "ISO-8859-1").expect("forward converter");
-    let mut src_os = source.clone().into_os_string();
+    let mut src_os = source.into_os_string();
     src_os.push("/");
     let fwd_operands = vec![src_os, intermediate.clone().into_os_string()];
     let fwd_plan = LocalCopyPlan::from_operands(&fwd_operands).expect("forward plan");

@@ -62,7 +62,7 @@ fn relative_preserves_intermediate_directory_mtimes() {
     // executor cannot accidentally pass by inheriting current time.
     let now = SystemTime::now();
     let mtime_down = now - Duration::from_secs(7200);
-    let mtime_down_3 = now - Duration::from_secs(5400);
+    let mtime_down_3 = now - Duration::from_mins(90);
     let mtime_deep = now - Duration::from_secs(3600);
 
     set_file_mtime(from.join("down"), FileTime::from_system_time(mtime_down))
@@ -81,7 +81,7 @@ fn relative_preserves_intermediate_directory_mtimes() {
     // Operand carries the `/./` marker that anchors the relative chain at
     // `down/3/deep`. Mirrors upstream `rsync -avR ./down/3/deep $todir` from
     // testsuite/relative.test.
-    let mut operand = from.clone();
+    let mut operand = from;
     operand.push(".");
     operand.push("down");
     operand.push("3");

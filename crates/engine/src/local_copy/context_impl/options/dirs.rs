@@ -1,4 +1,4 @@
-impl<'a> CopyContext<'a> {
+impl CopyContext<'_> {
     /// Sets the safety depth offset.  Call with `1` before entering a
     /// whole-directory copy (no trailing slash), `0` for a contents copy.
     pub(super) fn set_safety_depth_offset(&mut self, offset: usize) {

@@ -280,7 +280,7 @@ fn delete_excluded_with_cvs_dir_merge_removes_merge_expanded_matches() {
     fs::write(dest.join("home-cvs-exclude"), b"stale home cvs entry").expect("write home cvs");
     fs::write(dest.join("kept.txt"), b"old kept content longer").expect("write old kept.txt");
 
-    let mut source_operand = source.clone().into_os_string();
+    let mut source_operand = source.into_os_string();
     source_operand.push(std::path::MAIN_SEPARATOR.to_string());
     let operands = vec![source_operand, dest.clone().into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");

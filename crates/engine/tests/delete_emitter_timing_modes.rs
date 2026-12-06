@@ -96,7 +96,7 @@ fn during_mode_emits_one_directory_per_work_unit() {
     // Publish via context.
     let ctx = DeleteContext::new(dir.clone(), EmitterTiming::During);
     ctx.observe_directory(dir.clone(), &[]);
-    let mut plan = DeletePlan::from_extras(dir.clone(), extras);
+    let mut plan = DeletePlan::from_extras(dir, extras);
     plan.sort_by_name();
     ctx.plans.insert(plan);
 
@@ -135,7 +135,7 @@ fn before_mode_drains_all_plans_in_one_pre_pass() {
         &[dir_child(root_str, "a"), dir_child(root_str, "b")],
     );
     // Pre-pass: publish plans for every directory before draining.
-    for dir in [tmp.path().to_path_buf(), a.clone(), b.clone()] {
+    for dir in [tmp.path().to_path_buf(), a, b] {
         let extras = compute_extras(&dir, &[]).expect("extras");
         let mut plan = DeletePlan::from_extras(dir, extras);
         plan.sort_by_name();
@@ -181,7 +181,7 @@ fn after_mode_accumulates_plans_then_drains_at_end() {
     );
 
     // Simulate "during transfer" plan publication: one segment at a time.
-    for dir in [tmp.path().to_path_buf(), d1.clone()] {
+    for dir in [tmp.path().to_path_buf(), d1] {
         let extras = compute_extras(&dir, &[]).expect("extras");
         let mut plan = DeletePlan::from_extras(dir, extras);
         plan.sort_by_name();
@@ -189,7 +189,7 @@ fn after_mode_accumulates_plans_then_drains_at_end() {
     }
     // Transfer continues; another segment lands.
     let extras = compute_extras(&d2, &[]).expect("extras");
-    let mut plan = DeletePlan::from_extras(d2.clone(), extras);
+    let mut plan = DeletePlan::from_extras(d2, extras);
     plan.sort_by_name();
     ctx.plans.insert(plan);
 
@@ -220,7 +220,7 @@ fn delay_mode_drains_post_transfer_like_after() {
     let ctx = DeleteContext::new(dir.clone(), EmitterTiming::Delay);
     ctx.observe_directory(dir.clone(), &[]);
     let extras = compute_extras(&dir, &[]).expect("extras");
-    let mut plan = DeletePlan::from_extras(dir.clone(), extras);
+    let mut plan = DeletePlan::from_extras(dir, extras);
     plan.sort_by_name();
     ctx.plans.insert(plan);
 
@@ -296,7 +296,7 @@ fn during_mode_emits_before_each_dir_transfer() {
     let ctx = DeleteContext::new(dir.clone(), EmitterTiming::During);
     ctx.observe_directory(dir.clone(), &[]);
     let extras = compute_extras(&dir, &[]).expect("extras");
-    let mut plan = DeletePlan::from_extras(dir.clone(), extras);
+    let mut plan = DeletePlan::from_extras(dir, extras);
     plan.sort_by_name();
     ctx.plans.insert(plan);
 
@@ -319,7 +319,7 @@ fn before_mode_emits_before_transfer_pipeline() {
     let ctx = DeleteContext::new(dir.clone(), EmitterTiming::Before);
     ctx.observe_directory(dir.clone(), &[]);
     let extras = compute_extras(&dir, &[]).expect("extras");
-    let mut plan = DeletePlan::from_extras(dir.clone(), extras);
+    let mut plan = DeletePlan::from_extras(dir, extras);
     plan.sort_by_name();
     ctx.plans.insert(plan);
 
@@ -346,7 +346,7 @@ fn after_mode_emits_after_transfer_pipeline() {
     let ctx = DeleteContext::new(dir.clone(), EmitterTiming::After);
     ctx.observe_directory(dir.clone(), &[]);
     let extras = compute_extras(&dir, &[]).expect("extras");
-    let mut plan = DeletePlan::from_extras(dir.clone(), extras);
+    let mut plan = DeletePlan::from_extras(dir, extras);
     plan.sort_by_name();
     ctx.plans.insert(plan);
 
@@ -370,7 +370,7 @@ fn delay_mode_emits_after_all_renames_commit() {
     let ctx = DeleteContext::new(dir.clone(), EmitterTiming::Delay);
     ctx.observe_directory(dir.clone(), &[]);
     let extras = compute_extras(&dir, &[]).expect("extras");
-    let mut plan = DeletePlan::from_extras(dir.clone(), extras);
+    let mut plan = DeletePlan::from_extras(dir, extras);
     plan.sort_by_name();
     ctx.plans.insert(plan);
 
@@ -423,8 +423,7 @@ fn all_modes_emit_in_upstream_per_directory_order() {
                 e.path
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .map(String::from)
-                    .unwrap_or_default()
+                    .map_or_default(String::from)
             })
             .collect();
         // Re-create the directory contents for the next iteration.

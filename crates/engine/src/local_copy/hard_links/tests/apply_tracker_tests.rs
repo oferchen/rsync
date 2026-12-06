@@ -42,7 +42,7 @@ fn follower_linked_when_leader_exists() {
     std::fs::write(&leader_path, "shared content").unwrap();
 
     let mut tracker = HardlinkApplyTracker::new();
-    tracker.record_leader(10, leader_path.clone());
+    tracker.record_leader(10, leader_path);
 
     let result = tracker.apply_follower(10, &follower_path).unwrap();
     assert_eq!(result, HardlinkApplyResult::Linked);
@@ -177,8 +177,8 @@ fn multiple_independent_groups() {
     std::fs::write(&leader2, "group2").unwrap();
 
     let mut tracker = HardlinkApplyTracker::new();
-    tracker.record_leader(100, leader1.clone());
-    tracker.record_leader(200, leader2.clone());
+    tracker.record_leader(100, leader1);
+    tracker.record_leader(200, leader2);
 
     tracker.apply_follower(100, &follower1).unwrap();
     tracker.apply_follower(200, &follower2).unwrap();
@@ -197,7 +197,7 @@ fn follower_replaces_existing_file() {
     std::fs::write(&follower, "old content").unwrap();
 
     let mut tracker = HardlinkApplyTracker::new();
-    tracker.record_leader(50, leader.clone());
+    tracker.record_leader(50, leader);
 
     let result = tracker.apply_follower(50, &follower).unwrap();
     assert_eq!(result, HardlinkApplyResult::Linked);
@@ -216,7 +216,7 @@ fn follower_creates_parent_directories() {
     std::fs::write(&leader, "content").unwrap();
 
     let mut tracker = HardlinkApplyTracker::new();
-    tracker.record_leader(60, leader.clone());
+    tracker.record_leader(60, leader);
 
     let result = tracker.apply_follower(60, &follower).unwrap();
     assert_eq!(result, HardlinkApplyResult::Linked);
@@ -242,7 +242,7 @@ fn resolve_deferred_creates_links() {
 
     // Manually re-defer them for the resolve path
     let mut tracker2 = HardlinkApplyTracker::new();
-    tracker2.record_leader(70, leader.clone());
+    tracker2.record_leader(70, leader);
     for path in &deferred_list {
         // Simulate re-deferral by directly adding
         tracker2.deferred.entry(70).or_default().push(path.clone());
@@ -278,7 +278,7 @@ fn many_followers_in_one_group() {
     std::fs::write(&leader, "shared").unwrap();
 
     let mut tracker = HardlinkApplyTracker::new();
-    tracker.record_leader(80, leader.clone());
+    tracker.record_leader(80, leader);
 
     for i in 0..50 {
         let follower = temp.path().join(format!("follower_{i}.txt"));

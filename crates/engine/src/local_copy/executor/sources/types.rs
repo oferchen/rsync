@@ -37,7 +37,7 @@ pub(super) struct SourceProcessingContext<'a> {
     pub(super) root_device: Option<u64>,
 }
 
-impl<'a> SourceProcessingContext<'a> {
+impl SourceProcessingContext<'_> {
     /// Computes the relative path for recording this source entry.
     pub(super) fn compute_record_relative(&self) -> Option<PathBuf> {
         if self.file_type.is_dir() && self.source.copy_contents() {

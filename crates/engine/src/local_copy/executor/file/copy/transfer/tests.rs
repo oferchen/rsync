@@ -616,7 +616,7 @@ fn delta_copy_outcome_with(
     let basis_metadata = fs::metadata(&basis).expect("stat basis");
     let index = super::super::super::comparison::build_delta_signature(
         &basis,
-        &fast_io::EntryMetadata::from(basis_metadata.clone()),
+        &fast_io::EntryMetadata::from(basis_metadata),
         None,
         crate::signature::SignatureAlgorithm::Xxh3_128 { seed: 0 },
         super::super::super::comparison::block_sum_length(false),

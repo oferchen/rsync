@@ -164,9 +164,8 @@ mod tests {
         let filters = FilterSet::default();
         let walker = FilteredWalker::new(inner, filters);
 
-        let entries: Vec<_> = walker.flatten().collect();
         // root + file.txt + file.bak + subdir + nested.txt + .git + config + src + main.rs.
-        assert_eq!(entries.len(), 9);
+        assert_eq!(walker.flatten().count(), 9);
     }
 
     #[test]
@@ -178,12 +177,9 @@ mod tests {
         let walker = FilteredWalker::new(inner, filters);
 
         let entries: Vec<_> = walker.flatten().collect();
-        let has_bak = entries.iter().any(|e| {
-            e.path()
-                .extension()
-                .map(|ext| ext == "bak")
-                .unwrap_or(false)
-        });
+        let has_bak = entries
+            .iter()
+            .any(|e| e.path().extension().is_some_and(|ext| ext == "bak"));
         assert!(!has_bak);
     }
 
@@ -222,7 +218,7 @@ mod tests {
 
         let has_src = entries
             .iter()
-            .any(|e| e.path().file_name().map(|n| n == "src").unwrap_or(false));
+            .any(|e| e.path().file_name().is_some_and(|n| n == "src"));
         assert!(has_src);
     }
 
@@ -281,15 +277,11 @@ mod tests {
 
         while let Some(result) = walker.next() {
             let entry = result.unwrap();
-            if entry.file_name().map(|n| n == "subdir").unwrap_or(false) {
+            if entry.file_name().is_some_and(|n| n == "subdir") {
                 found_subdir = true;
                 walker.skip_current_dir();
             }
-            if entry
-                .file_name()
-                .map(|n| n == "nested.txt")
-                .unwrap_or(false)
-            {
+            if entry.file_name().is_some_and(|n| n == "nested.txt") {
                 found_nested = true;
             }
         }

@@ -324,7 +324,10 @@ pub(super) fn enforce_transfer_root_self_lock(
     // PRE-transfer stat instead - this post-mkdir stat would make a root this
     // run just created look pre-existing and mask the fresh-root self-lock.
     let existing = fast_io::destination_at::symlink_metadata(destination).ok();
-    if !existing.as_ref().is_some_and(|meta| meta.is_dir()) {
+    if !existing
+        .as_ref()
+        .is_some_and(fast_io::EntryMetadata::is_dir)
+    {
         return Ok(None);
     }
 

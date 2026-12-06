@@ -43,7 +43,7 @@ impl SimulatedLargeFile {
 
     fn content_at(&self, offset: u64) -> u8 {
         // Generate predictable content based on position
-        ((offset ^ (self.seed as u64)) & 0xFF) as u8
+        ((offset ^ u64::from(self.seed)) & 0xFF) as u8
     }
 }
 
@@ -205,10 +205,10 @@ mod sparse_file_state {
         // When creating sparse files, we seek past large regions
         // Verify that seek positions can exceed 4GB
 
-        let position: u64 = OVER_FOUR_GB;
+        let position: i64 = OVER_FOUR_GB as i64;
 
         // This should work without overflow
-        let position_i64: i64 = position as i64;
+        let position_i64: i64 = position;
         assert!(
             position_i64 > 0,
             "Position should be positive when cast to i64"
@@ -216,7 +216,7 @@ mod sparse_file_state {
 
         // Seeking relative to current position
         let step = 1024 * 1024i64; // 1MB step
-        let new_position = (position as i64).checked_add(step);
+        let new_position = position.checked_add(step);
         assert!(new_position.is_some());
     }
 
@@ -262,7 +262,6 @@ mod sparse_file_state {
         // Verify that position calculations for hole punching
         // don't overflow when dealing with large files
 
-        let _file_size: u64 = 100 * ONE_TB;
         let hole_start: u64 = 50 * ONE_TB;
         let hole_length: u64 = 10 * ONE_TB;
 
@@ -271,8 +270,8 @@ mod sparse_file_state {
         assert_eq!(position_after, Some(60 * ONE_TB));
 
         // Verify it doesn't exceed i64::MAX (required by fallocate)
-        assert!(hole_start <= i64::MAX as u64);
-        assert!(hole_length <= i64::MAX as u64);
+        assert!(i64::try_from(hole_start).is_ok());
+        assert!(i64::try_from(hole_length).is_ok());
 
         // But positions near i64::MAX should be handled carefully
         let near_max_position = I64_MAX - 1000;
@@ -327,11 +326,11 @@ mod progress_reporting {
     fn transfer_rate_large_files() {
         // Simulate high-speed transfer of large file
         // 10GB = 10 * 1024 * 1024 * 1024 = 10,737,418,240 bytes
-        let bytes_transferred: u64 = 10 * 1024 * 1024 * 1024; // 10GB
+        let bytes_transferred: f64 = 10.0 * 1024.0 * 1024.0 * 1024.0; // 10GB
         let elapsed = Duration::from_secs(100); // 100 seconds
 
         // Calculate rate
-        let rate_bps = bytes_transferred as f64 / elapsed.as_secs_f64();
+        let rate_bps = bytes_transferred / elapsed.as_secs_f64();
 
         // Should be ~107.4 MB/s (10GB / 100s = 107,374,182.4 bytes/sec)
         let expected_rate_mbs = 10.0 * 1024.0 / 100.0; // ~102.4 MB/s
@@ -489,9 +488,9 @@ mod checksum_positions {
         ];
 
         for block_idx in test_indices {
-            let position = block_idx as u64 * block_size;
+            let position = u64::from(block_idx) * block_size;
             // Verify no overflow in position calculation
-            assert!(position >= block_idx as u64);
+            assert!(position >= u64::from(block_idx));
         }
     }
 }

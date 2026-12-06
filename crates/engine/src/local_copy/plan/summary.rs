@@ -23,8 +23,9 @@ pub struct FileTypeTotals {
     pub specials: u64,
 }
 
-/// I/O technology the local-copy executor used to materialise a whole-file
-/// copy. Tracked so the `Copy method` stats line can report which kernel
+/// I/O technology the local-copy executor used to materialise a whole-file copy.
+///
+/// Tracked so the `Copy method` stats line can report which kernel
 /// acceleration ran. Upstream rsync has no equivalent - it always reconstructs
 /// files from the wire - so this is oc-rsync-specific and only populated by the
 /// local-copy fast paths, never by remote/protocol transfers.

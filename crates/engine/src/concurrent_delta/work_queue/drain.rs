@@ -67,7 +67,7 @@ impl WorkQueueReceiver {
         F: Fn(DeltaWork) -> R + Send + Sync,
         R: Send,
     {
-        let WorkQueueReceiver { rx, release } = self;
+        let Self { rx, release } = self;
         let num_shards = rayon::current_num_threads();
         let shards: Vec<std::sync::Mutex<Vec<R>>> = (0..num_shards)
             .map(|_| std::sync::Mutex::new(Vec::new()))
@@ -161,7 +161,7 @@ impl WorkQueueReceiver {
         F: Fn(DeltaWork) -> R + Send + Sync,
         R: Send,
     {
-        let WorkQueueReceiver { rx, release } = self;
+        let Self { rx, release } = self;
         let session = logging::Session::capture();
         rayon::scope(|s| {
             while let Ok(work) = rx.recv() {

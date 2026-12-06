@@ -75,7 +75,7 @@ pub(super) fn eligible(
         {
             let has_filter_rules = context
                 .filter_program()
-                .is_some_and(|p| p.has_xattr_rules());
+                .is_some_and(crate::local_copy::filter_program::FilterProgram::has_xattr_rules);
             !has_filter_rules
         }
         #[cfg(not(all(unix, feature = "xattr")))]

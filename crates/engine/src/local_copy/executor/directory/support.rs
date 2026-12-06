@@ -740,12 +740,12 @@ mod tests {
             &mut Vec::new(),
         );
         assert!(result.is_ok());
-        let _entries = result.unwrap();
 
         // Verify symlinks are included with correct metadata (symlink_metadata, not target)
         #[cfg(unix)]
         {
-            let symlink_entries: Vec<_> = _entries
+            let entries = result.expect("scan succeeds");
+            let symlink_entries: Vec<_> = entries
                 .iter()
                 .filter(|e| e.file_name.to_string_lossy().starts_with("link_"))
                 .collect();

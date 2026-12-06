@@ -467,10 +467,7 @@ fn execute_empty_file_with_checksum_mode() {
     set_file_mtime(&source, timestamp).expect("set source time");
     set_file_mtime(&destination, timestamp).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -535,10 +532,7 @@ fn execute_empty_file_update_skips_when_dest_newer() {
     set_file_mtime(&destination, FileTime::from_unix_time(2_000_000_000, 0))
         .expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -675,10 +669,7 @@ fn execute_empty_file_with_bytes_transferred_counter() {
 
     fs::write(&source, b"").expect("write empty source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -708,10 +699,7 @@ fn execute_empty_file_to_empty_file_skipped_with_times() {
     set_file_mtime(&source, timestamp).expect("set source time");
     set_file_mtime(&destination, timestamp).expect("set dest time");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let summary = plan
@@ -803,10 +791,7 @@ fn execute_empty_file_collect_events() {
 
     fs::write(&source, b"").expect("write empty source");
 
-    let operands = vec![
-        source.into_os_string(),
-        destination.clone().into_os_string(),
-    ];
+    let operands = vec![source.into_os_string(), destination.into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     let report = plan

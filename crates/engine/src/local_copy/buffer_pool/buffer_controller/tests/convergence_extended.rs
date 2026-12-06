@@ -15,7 +15,7 @@ fn convergence_multi_phase_ramp_plateau_decay() {
     // then decay. The controller must track each phase and stabilize.
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.5;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -31,7 +31,7 @@ fn convergence_multi_phase_ramp_plateau_decay() {
     // Phase 1: Ramp up from 10% to 100% of plant capacity over 50 samples.
     for i in 0..50 {
         now += Duration::from_millis(100);
-        let ramp_factor = 0.1 + 0.9 * (i as f64 / 49.0);
+        let ramp_factor = 0.1 + 0.9 * (f64::from(i) / 49.0);
         let throughput = linear_plant(ctrl.buffer_size(), k * ramp_factor, cap);
         ctrl.observe_at(throughput, now);
     }
@@ -153,7 +153,7 @@ fn convergence_sawtooth_load_bounded_oscillation() {
         for i in 0..20 {
             now += Duration::from_millis(100);
             // Ramp from 0 to 2x setpoint linearly.
-            let fraction = i as f64 / 19.0;
+            let fraction = f64::from(i) / 19.0;
             let throughput = (setpoint as f64 * 2.0 * fraction) as u64;
             ctrl.observe_at(throughput, now);
             sizes.push(ctrl.buffer_size());
@@ -179,7 +179,7 @@ fn convergence_reset_and_reconverge() {
     // verify it re-converges to the same operating point.
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.5;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -290,7 +290,7 @@ fn convergence_speed_proportional_only() {
     // within a bounded number of iterations for a linear plant.
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.3;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;
@@ -334,7 +334,7 @@ fn convergence_speed_full_pid_faster_than_integral_only() {
     // for the same plant model.
     let min = 16 * 1024;
     let max = 2 * 1024 * 1024;
-    let mid = (min + max) / 2;
+    let mid = usize::midpoint(min, max);
     let k = 0.3;
     let setpoint = (k * mid as f64) as u64;
     let cap = setpoint as f64 * 4.0;

@@ -37,7 +37,7 @@ thread_local! {
 /// Reads the thread-local virtual clock. Passed to [`AimdLimiter::with_clock`]
 /// as a plain function pointer so the limiter's hot path stays allocation-free.
 fn fake_now() -> u64 {
-    FAKE_CLOCK.with(|c| c.get())
+    FAKE_CLOCK.with(std::cell::Cell::get)
 }
 
 /// Handle that advances the virtual clock a limiter reads via [`fake_now`].
