@@ -167,12 +167,15 @@ impl Iterator for ReadDirOutcome {
 ///   `dest_dir.join(relative_path)`, and `relative_path` has a single
 ///   `Component::Normal`, the helper opens the leaf through
 ///   `openat(sandbox.current_dirfd(), leaf, O_DIRECTORY | O_NOFOLLOW |
-///   O_RDONLY | O_CLOEXEC)` so a TOCTOU symlink swap on the leaf cannot
-///   redirect the listing into an attacker-chosen directory.
+///   O_RDONLY | O_CLOEXEC)`, which costs no path re-resolution.
 /// - A nested directory opens the same way against its held or anchored
 ///   parent (the arms shared with the other `*_via_sandbox_or_fallback`
-///   helpers), so a swapped intermediate directory cannot redirect the
-///   listing either.
+///   helpers).
+/// - When an anchored open fails - a symlink in the path is the usual cause -
+///   the listing is retried with [`std::fs::read_dir`], which follows
+///   symlinks as upstream's `opendir()` does, and that verdict is reported.
+///   Listing is not the confinement boundary: every removal of a listed
+///   name goes through the confined unlink helpers.
 /// - Without a sandbox, or for a path that is not
 ///   `dest_dir.join(relative_path)`, the helper falls back to
 ///   [`std::fs::read_dir`] on `target_path`.
@@ -185,8 +188,6 @@ impl Iterator for ReadDirOutcome {
 /// # Errors
 ///
 /// Surfaces the underlying syscall error verbatim. Notable cases:
-/// - `ELOOP` or `ENOTDIR` when the leaf is a symlink and the sandbox
-///   path was selected (`O_NOFOLLOW`).
 /// - `ENOENT` when `target_path` does not exist.
 /// - `EACCES` when the caller lacks search permission on the leaf or
 ///   the parent dirfd.
@@ -220,10 +221,12 @@ pub fn read_dir_via_sandbox_or_fallback(
             )?;
             read_dir_entry_views(dir_handle, parent, Some(leaf))
         },
-    )?;
+    );
+    // upstream: flist.c:2373 - get_dirlist() lists through a plain opendir(),
+    // which follows symlinks; the removals that follow stay confined.
     match listed {
-        Some(entries) => Ok(ReadDirOutcome::At(entries.into_iter())),
-        None => std::fs::read_dir(target_path).map(ReadDirOutcome::Std),
+        Ok(Some(entries)) => Ok(ReadDirOutcome::At(entries.into_iter())),
+        Ok(None) | Err(_) => std::fs::read_dir(target_path).map(ReadDirOutcome::Std),
     }
 }
 

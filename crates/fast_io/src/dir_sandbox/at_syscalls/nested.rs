@@ -87,9 +87,9 @@ pub(super) enum ParentAnchor<'a> {
 /// # Errors
 ///
 /// Propagates the resolver's error when the parent open reaches the
-/// kernel and is refused for a *security* reason: `EXDEV` (a `..` or
-/// symlink escape beneath the anchor, Linux) or `ELOOP` (the same
-/// refusals off Linux), plus `ENOENT` (missing interior component) and
+/// kernel and is refused for a *security* reason: `ELOOP` (a `..` or
+/// symlink escape beneath the anchor, as upstream's secure walk reports
+/// it), plus `ENOENT` (missing interior component) and
 /// `ENOTDIR`. These are deliberate refusals - the caller must **not**
 /// fall back to a path-based syscall on this error, because doing so
 /// would re-open the TOCTOU window the anchor closes. Only `ENOSYS` /
@@ -151,8 +151,13 @@ pub(super) fn anchor_parent<'a>(
                 Err(err) if err.raw_os_error() == Some(libc::EAGAIN) => sandbox
                     .open_subdir_confined(&parent_rel)
                     .map(|dirfd| ParentAnchor::Anchored { dirfd, name: leaf }),
-                // Deliberate refusal (EXDEV/ELOOP/ENOENT/ENOTDIR): the
-                // op must fail, never silently re-resolve via a path.
+                // upstream: syscall.c:3109-3170 - the secure walk refuses an
+                // escape with ELOOP; the kernel resolver says EXDEV.
+                Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
+                    Err(io::Error::from_raw_os_error(libc::ELOOP))
+                }
+                // Deliberate refusal (ELOOP/ENOENT/ENOTDIR): the op must
+                // fail, never silently re-resolve via a path.
                 Err(err) => Err(err),
             };
         }

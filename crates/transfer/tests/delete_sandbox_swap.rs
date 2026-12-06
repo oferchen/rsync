@@ -14,8 +14,8 @@
 //!
 //! 1. A symlink at the deletion target is removed itself rather than
 //!    followed to its target outside the sandbox.
-//! 2. A swapped-to-symlink subdirectory refuses to list via the sandbox
-//!    helper (`ELOOP` / `ENOTDIR`), leaving the outside tree intact.
+//! 2. A swapped-to-symlink subdirectory is listed as rsync 3.5.2 lists it,
+//!    but removing a listed name is refused, leaving the outside tree intact.
 //! 3. With the sandbox absent, the helpers fall back to the path-based
 //!    `std::fs` syscalls and produce byte-identical observable behaviour
 //!    for the legitimate (non-swapped) case.
@@ -113,14 +113,12 @@ fn delete_directory_swap_to_symlink_refuses_descent() {
     );
 }
 
-/// The receiver's scan of the destination root must refuse to list a
-/// symlink that has been swapped in place of a subdirectory. The
-/// `read_dir_via_sandbox_or_fallback` helper surfaces ELOOP / ENOTDIR,
-/// which the receiver translates into a "skip this directory" branch
-/// (it cannot enumerate what to delete and so deletes nothing inside),
-/// and the outside tree is untouched.
+/// A subdirectory swapped for a symlink is still listed, as rsync 3.5.2's
+/// `get_dirlist()` lists it through a plain `opendir()` (flist.c:2373). The
+/// listing is not the boundary: removing a listed name goes through the
+/// confined unlink, which refuses, so the outside tree is untouched.
 #[test]
-fn read_dir_swap_to_symlink_refuses_listing() {
+fn read_dir_swap_to_symlink_lists_but_removal_is_refused() {
     let (_keep, parent) = test_support::create_canonical_tempdir();
 
     let outside = parent.join("outside");
@@ -134,14 +132,23 @@ fn read_dir_swap_to_symlink_refuses_listing() {
 
     let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
 
-    let err =
+    let names: Vec<_> =
         read_dir_via_sandbox_or_fallback(Some(&sandbox), &dest, Path::new("subdir"), &scan_target)
-            .expect_err("symlink at listing leaf must be refused");
-    let errno = err.raw_os_error();
-    assert!(
-        errno == Some(fast_io::errno::ELOOP) || errno == Some(fast_io::errno::ENOTDIR),
-        "expected ELOOP or ENOTDIR (symlink not followed), got {err:?}"
-    );
+            .expect("the listing follows the link")
+            .filter_map(Result::ok)
+            .map(|view| view.file_name().to_os_string())
+            .collect();
+    assert_eq!(names, ["sentinel"]);
+
+    let err = unlink_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &dest,
+        Path::new("subdir/sentinel"),
+        &scan_target.join("sentinel"),
+        UnlinkFlags::File,
+    )
+    .expect_err("removal below an escaping link must be refused");
+    assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP));
     assert!(
         outside.join("sentinel").is_file(),
         "outside sentinel must survive"

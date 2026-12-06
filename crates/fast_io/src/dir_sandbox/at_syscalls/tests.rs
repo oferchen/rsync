@@ -1793,11 +1793,11 @@ fn read_dir_via_sandbox_anchors_a_multi_component_path() {
     assert_eq!(names[0], OsStr::new("leaf"));
 }
 
-// upstream: syscall.c:3926-3939 held_dfd_for - a nested directory is opened
-// beneath the destination, so a parent swapped for a symlink after the
-// receiver resolved it cannot redirect the listing out of the tree.
+// upstream: flist.c:2373 - get_dirlist() lists through a plain opendir(), so
+// a symlinked parent is followed. Listing is not the confinement boundary:
+// the removal of each listed name is what the secure walk refuses.
 #[test]
-fn read_dir_via_sandbox_refuses_a_swapped_nested_parent() {
+fn read_dir_via_sandbox_follows_a_symlinked_parent_like_opendir() {
     let (_keep, root) = test_support::create_canonical_tempdir();
     let outside = root.join("outside");
     std::fs::create_dir_all(outside.join("b")).expect("mkdir outside/b");
@@ -1808,13 +1808,22 @@ fn read_dir_via_sandbox_refuses_a_swapped_nested_parent() {
     let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
 
     let nested = dest.join("a/b");
-    match read_dir_via_sandbox_or_fallback(Some(&sandbox), &dest, Path::new("a/b"), &nested) {
-        Err(_) => {}
-        Ok(outcome) => panic!(
-            "listing escaped the sandbox through a/: {:?}",
-            collect_names(outcome)
-        ),
-    }
+    let outcome =
+        read_dir_via_sandbox_or_fallback(Some(&sandbox), &dest, Path::new("a/b"), &nested)
+            .expect("opendir follows the link");
+    assert_eq!(collect_names(outcome), ["secret"]);
+
+    let victim = nested.join("secret");
+    let error = unlink_via_sandbox_or_fallback(
+        Some(&sandbox),
+        &dest,
+        Path::new("a/b/secret"),
+        &victim,
+        UnlinkFlags::File,
+    )
+    .expect_err("the removal stays confined");
+    assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+    assert!(victim.exists(), "the file outside must survive");
 }
 
 #[test]
@@ -1830,29 +1839,49 @@ fn read_dir_via_sandbox_falls_back_when_sandbox_absent() {
     assert_eq!(names[0], OsStr::new("file"));
 }
 
+// upstream: flist.c:2373 - a directory symlink that leaves the destination
+// is still listed (plain opendir()); only removals below it are refused.
 #[test]
-fn read_dir_via_sandbox_refuses_symlink_at_leaf() {
-    // SEC-1.q2 core invariant: when an attacker swaps a subdir for a
-    // symlink to an outside directory between the receiver's
-    // decide-to-list moment and the syscall, the sandbox-anchored
-    // helper must refuse with ELOOP/ENOTDIR rather than redirect the
-    // listing to the attacker-chosen tree.
+fn read_dir_via_sandbox_lists_through_an_escaping_symlink_leaf() {
     let (_keep, root) = test_support::create_canonical_tempdir();
     let outside = root.join("outside");
     std::fs::create_dir(&outside).expect("mkdir outside");
     std::fs::write(outside.join("sentinel"), b"do-not-touch").expect("sentinel");
-    let link = root.join("link");
+    let dest = root.join("dest");
+    std::fs::create_dir(&dest).expect("mkdir dest");
+    let link = dest.join("link");
     symlink(&outside, &link).expect("symlink");
+    let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
 
-    let sandbox = DirSandbox::open_root(&root).expect("sandbox");
-    let err = read_dir_via_sandbox_or_fallback(Some(&sandbox), &root, Path::new("link"), &link)
-        .expect_err("symlink leaf must be refused");
-    let errno = err.raw_os_error();
-    assert!(
-        errno == Some(libc::ELOOP) || errno == Some(libc::ENOTDIR),
-        "expected ELOOP or ENOTDIR (symlink not followed), got {err:?}"
-    );
-    assert!(outside.exists(), "symlink target outside must survive");
+    let outcome = read_dir_via_sandbox_or_fallback(Some(&sandbox), &dest, Path::new("link"), &link)
+        .expect("opendir follows the link");
+    assert_eq!(collect_names(outcome), ["sentinel"]);
+}
+
+// upstream: flist.c:2373 - get_dirlist() opens with a following opendir(),
+// so `--keep-dirlinks --delete` sweeps the directory an in-tree symlink names.
+// A refused listing here leaves that directory's extraneous files in place.
+#[test]
+fn read_dir_via_sandbox_lists_through_an_in_tree_symlink_leaf() {
+    let (_keep, dest) = test_support::create_canonical_tempdir();
+    std::fs::create_dir_all(dest.join("real/sub")).expect("mkdir real/sub");
+    std::fs::write(dest.join("real/extraneous"), b"x").expect("write extraneous");
+    symlink("real", dest.join("link")).expect("symlink link -> real");
+    symlink("../../real", dest.join("real/sub/up")).expect("symlink up -> ../../real");
+    let sandbox = DirSandbox::open_root(&dest).expect("open sandbox");
+
+    for relative in ["link", "real/sub/up"] {
+        let outcome = read_dir_via_sandbox_or_fallback(
+            Some(&sandbox),
+            &dest,
+            Path::new(relative),
+            &dest.join(relative),
+        )
+        .unwrap_or_else(|error| panic!("{relative}: {error}"));
+        let mut names = collect_names(outcome);
+        names.sort();
+        assert_eq!(names, ["extraneous", "sub"], "{relative}");
+    }
 }
 
 #[test]
