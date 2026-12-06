@@ -276,7 +276,14 @@ fn apply_privilege_restrictions_with_upstream_errors(
             let message = rsync_warning!(text).with_role(Role::Daemon);
             log_message(log_sink, &message);
         }
-        (None, None)
+        // upstream: util1.c:1430 - change_dir() takes the secure walk for
+        // `am_chrooted && module_dirlen` too: the chroot guards the outer
+        // path, not the inner module, so the client's destination is entered
+        // beneath the inner root's descriptor.
+        let inner_root_fd = chroot_leaves_inner_boundary(module_root)
+            .then(|| fast_io::confinement::pinned_root_fd_for(module_root))
+            .flatten();
+        (None, inner_root_fd)
     } else {
         // Entered before the privilege drop below, as upstream does
         // (clientserver.c:1063 before :1102/:1127): the dropped identity may
@@ -331,6 +338,16 @@ fn apply_privilege_restrictions_with_upstream_errors(
         #[cfg(unix)]
         root_fd,
     }))
+}
+
+/// Whether a chroot onto the module's outer path leaves an inner boundary it
+/// does not guard, upstream's non-zero `module_dirlen` under `use chroot`.
+///
+/// upstream: clientserver.c:907-927 - the inner path after a `/./` split is
+/// `module_dir`; one that normalizes to `/` resets `module_dirlen` to 0.
+#[cfg(unix)]
+fn chroot_leaves_inner_boundary(inner_root: &Path) -> bool {
+    inner_root.parent().is_some()
 }
 
 /// Opens an unchrooted module's root through the ownership walk and returns
@@ -467,8 +484,11 @@ struct PrivilegeOutcome {
     /// upstream: clientserver.c:1063 - after `change_dir(module_chdir)` the
     /// receiver works with names relative to the module root.
     served_root: Option<PathBuf>,
-    /// The unchrooted module root's descriptor, from the ownership walk that
-    /// entered it; the receiver walks the destination beneath it.
+    /// The descriptor of a module root no chroot guards - an unchrooted
+    /// module's, or the inner path of a `/./` chroot; the receiver walks the
+    /// destination beneath it.
+    ///
+    /// upstream: util1.c:1430 - `am_daemon && (!am_chrooted || module_dirlen)`.
     #[cfg(unix)]
     root_fd: Option<std::sync::Arc<std::os::fd::OwnedFd>>,
 }
@@ -1218,6 +1238,23 @@ fn trace_seccomp_allowlist(module: &str) {
             "module '{module}': seccomp: {} syscalls allowed; any other fails with EPERM",
             worker_seccomp_allowlist().len()
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod inner_boundary_tests {
+    use super::chroot_leaves_inner_boundary;
+    use std::path::Path;
+
+    /// upstream: clientserver.c:907-927 - only a non-root inner path keeps
+    /// `module_dirlen` non-zero, and only then does change_dir() still need
+    /// the secure walk inside the jail (util1.c:1430): a symlink in the inner
+    /// module can otherwise lead the receiver into the rest of the jail.
+    #[test]
+    fn only_an_inner_path_below_the_jail_root_needs_the_confined_walk() {
+        assert!(chroot_leaves_inner_boundary(Path::new("/inner")));
+        assert!(chroot_leaves_inner_boundary(Path::new("/a/inner")));
+        assert!(!chroot_leaves_inner_boundary(Path::new("/")));
     }
 }
 

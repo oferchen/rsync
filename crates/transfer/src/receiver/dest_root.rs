@@ -352,8 +352,9 @@ pub(in crate::receiver) enum Entry {
     /// upstream: util1.c:1393-1402 change_dir() - the plain `chdir()` arm
     /// (`--insecure-links`, `insecure links = yes`, a chrooted module).
     Searched,
-    /// Through the confined walk beneath the root of an unchrooted daemon
-    /// module, held by its descriptor: an in-tree relative symlink is
+    /// Through the confined walk beneath a daemon module root no chroot
+    /// guards (unchrooted, or the inner path of a `/./` chroot), held by its
+    /// descriptor: an in-tree relative symlink is
     /// followed, one that leaves the module is refused with `ELOOP`, and no
     /// owner is judged.
     ///
@@ -364,8 +365,8 @@ pub(in crate::receiver) enum Entry {
     Confined(ModuleRoot),
 }
 
-/// An unchrooted daemon module's root, held by the descriptor the session's
-/// ownership walk opened. The destination is walked beneath it, never beneath
+/// A daemon module root no chroot guards, held by the descriptor the session
+/// opened before its privilege drop. The destination is walked beneath it, never beneath
 /// the process working directory.
 #[cfg(unix)]
 #[derive(Clone, Debug)]
