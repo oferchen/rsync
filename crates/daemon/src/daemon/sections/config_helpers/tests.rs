@@ -421,12 +421,24 @@ mod config_helpers_tests {
         assert_eq!(pattern, HostPattern::Any);
     }
 
+    /// WHY: access.c has no `all` keyword; the word is a host name like any
+    /// other (access.c:61). Measured against rsync 3.5.2: `hosts allow = all`
+    /// refuses a peer named `peer.example`, and `hosts deny = all` with
+    /// `forward lookup = no` admits it. Reading `all` as "every host" would
+    /// admit peers upstream refuses.
     #[test]
-    fn host_pattern_parse_any_all() {
-        let pattern = HostPattern::parse("all").unwrap();
-        assert_eq!(pattern, HostPattern::Any);
-        let pattern = HostPattern::parse("ALL").unwrap();
-        assert_eq!(pattern, HostPattern::Any);
+    fn all_is_a_host_name_not_a_keyword() {
+        for token in ["all", "ALL"] {
+            let pattern = HostPattern::parse(token).unwrap();
+            assert_ne!(pattern, HostPattern::Any);
+            assert_eq!(
+                pattern,
+                HostPattern::Hostname(HostnamePattern::parse(token).unwrap())
+            );
+        }
+        let name = HostnamePattern::parse("all").unwrap();
+        assert!(name.matches("all"));
+        assert!(!name.matches("peer.example"));
     }
 
     #[test]
