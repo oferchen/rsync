@@ -150,7 +150,7 @@ include!("tests/chunks/log_module_limit_logs_cap_reached.rs");
 include!("tests/chunks/module_definition_empty_acls_allow_all.rs");
 include!("tests/chunks/module_definition_hostname_allow_matches_exact.rs");
 include!("tests/chunks/module_definition_hostname_deny_takes_precedence.rs");
-include!("tests/chunks/module_definition_hostname_suffix_matches.rs");
+include!("tests/chunks/module_definition_leading_dot_token.rs");
 include!("tests/chunks/module_definition_hostname_wildcard_collapses_consecutive_asterisks.rs");
 include!("tests/chunks/module_definition_hostname_wildcard_handles_multiple_asterisks.rs");
 include!("tests/chunks/module_definition_hostname_wildcard_matches.rs");

@@ -155,11 +155,9 @@ pub(in crate::daemon) fn resolve_peer_hostname(
         addr: peer_ip,
         reason,
     })?;
-    let addrs = resolve_forward_key(&normalize_hostname_owned(name.clone())).map_err(|reason| {
-        NameLookupFailure::Forward {
-            name: name.clone(),
-            reason,
-        }
+    let addrs = resolve_forward_key(&name).map_err(|reason| NameLookupFailure::Forward {
+        name: name.clone(),
+        reason,
     })?;
     if addrs.is_empty() {
         return Err(NameLookupFailure::NoAddress { name });
@@ -248,20 +246,20 @@ pub(in crate::daemon) fn malformed_peer_address(text: &str) -> Option<NameLookup
         })
 }
 
-/// Performs the PTR (reverse) lookup and strips a trailing root dot.
+/// Performs the PTR (reverse) lookup and returns the resolver's name as is.
+///
+/// upstream: clientname.c:147-153 - `client_name()` uses `getnameinfo()`'s
+/// buffer unchanged, so a name a hosts file spells `host.example.` keeps its
+/// root dot in the log, in `%h` and against `hosts allow`/`hosts deny`.
 ///
 /// The error is `gai_strerror()`'s text for the failure.
 fn reverse_lookup_name(peer_ip: IpAddr) -> Result<String, String> {
     #[cfg(test)]
     if let Some(mapped) = TEST_HOSTNAME_OVERRIDES.with(|map| map.borrow().get(&peer_ip).cloned()) {
-        return mapped
-            .map(trim_root_dot)
-            .ok_or_else(|| TEST_LOOKUP_FAILURE.to_owned());
+        return mapped.ok_or_else(|| TEST_LOOKUP_FAILURE.to_owned());
     }
 
-    lookup_addr(&peer_ip)
-        .map(trim_root_dot)
-        .map_err(|error| gai_reason(&error))
+    lookup_addr(&peer_ip).map_err(|error| gai_reason(&error))
 }
 
 /// `gai_strerror()`'s text for a failed lookup, as upstream prints it.
@@ -290,8 +288,9 @@ const TEST_LOOKUP_FAILURE: &str = "Name or service not known";
 /// This is the single forward-DNS seam shared by two callers: reverse-name
 /// forward-confirmation (`forward_confirms`) and the forward resolution of
 /// config-specified `hosts allow`/`hosts deny` hostname tokens
-/// (`HostPattern::forward_resolve_matches`). The lookup key is normalized so
-/// both callers agree on casing and trailing dots.
+/// (`HostPattern::forward_resolve_matches`). The name goes to the resolver as
+/// given, root dot included, as upstream passes it (clientname.c:434,
+/// access.c:77).
 ///
 /// `None` means the LOOKUP FAILED; `Some(addrs)` means it succeeded, possibly
 /// with an empty or non-matching set. Upstream draws exactly this line and the
@@ -306,17 +305,17 @@ const TEST_LOOKUP_FAILURE: &str = "Name or service not known";
 /// successful lookup with no records); a name with no entry models a failed
 /// lookup.
 pub(in crate::daemon) fn forward_resolve(name: &str) -> Option<Vec<SocketAddr>> {
-    let key = normalize_hostname_owned(name.to_owned());
-    resolve_forward_key(&key).ok()
+    resolve_forward_key(name).ok()
 }
 
 /// Test-build forward resolver: consults the injected override table and
 /// reports a FAILED lookup for unknown names, keeping access-control tests
-/// hermetic and free of real DNS traffic.
+/// hermetic and free of real DNS traffic. Names compare without regard to
+/// case, as a resolver's do; a root dot is part of the name.
 #[cfg(test)]
 fn resolve_forward_key(key: &str) -> Result<Vec<SocketAddr>, String> {
     TEST_FORWARD_OVERRIDES
-        .with(|map| map.borrow().get(key).cloned())
+        .with(|map| map.borrow().get(&key.to_ascii_lowercase()).cloned())
         .ok_or_else(|| TEST_LOOKUP_FAILURE.to_owned())
 }
 
@@ -368,21 +367,6 @@ pub(in crate::daemon) fn netgroup_contains(netgroup: &str, host: &str) -> bool {
     })
 }
 
-/// Removes the trailing root dot a resolver may append to a name.
-fn trim_root_dot(mut name: String) -> String {
-    if name.ends_with('.') {
-        name.pop();
-    }
-    name
-}
-
-/// Normalizes a hostname key by removing trailing dots and lowercasing.
-pub(super) fn normalize_hostname_owned(name: String) -> String {
-    let mut name = trim_root_dot(name);
-    name.make_ascii_lowercase();
-    name
-}
-
 #[cfg(test)]
 thread_local! {
     pub(in crate::daemon) static TEST_HOSTNAME_OVERRIDES: RefCell<HashMap<IpAddr, Option<String>>> =
@@ -405,7 +389,7 @@ pub(crate) fn set_test_hostname_override(addr: IpAddr, hostname: Option<&str>) {
 
 /// Sets a test override for the forward (A/AAAA) resolution of `name`.
 ///
-/// The normalized `name` resolves to `addrs`; forward-confirmation succeeds
+/// `name` resolves to `addrs`; forward-confirmation succeeds
 /// only when the peer IP is among them. A name with no override models a
 /// failed lookup, so confirmation fails closed.
 #[cfg(test)]
@@ -419,9 +403,9 @@ pub(crate) fn set_test_forward_override(name: &str, addrs: &[IpAddr]) {
 /// addresses, so a record can carry an IPv6 scope id.
 #[cfg(test)]
 pub(crate) fn set_test_forward_records(name: &str, records: &[SocketAddr]) {
-    let normalized = normalize_hostname_owned(name.to_owned());
     TEST_FORWARD_OVERRIDES.with(|map| {
-        map.borrow_mut().insert(normalized, records.to_vec());
+        map.borrow_mut()
+            .insert(name.to_ascii_lowercase(), records.to_vec());
     });
 }
 
