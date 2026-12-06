@@ -69,7 +69,7 @@ fn daemon_dry_run_push() {
     // Drop the probe connection so the daemon worker finishes quickly
     drop(probe_stream);
 
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/");
     let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 

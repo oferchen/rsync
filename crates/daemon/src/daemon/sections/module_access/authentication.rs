@@ -254,7 +254,10 @@ fn perform_module_authentication(
     // the client choose which algorithm it is checked against.
     let digest = match negotiate_server_daemon_digest(
         client_digests,
-        protocol_version.map_or(ProtocolVersion::NEWEST.as_u8(), |v| v.as_u8()),
+        protocol_version.map_or(
+            ProtocolVersion::NEWEST.as_u8(),
+            protocol::ProtocolVersion::as_u8,
+        ),
     ) {
         Ok(digest) => digest,
         Err(_) => {

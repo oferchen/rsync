@@ -530,7 +530,7 @@ mod variable_expansion_tests {
     fn config_vars_have_no_built_in_names() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _module = crate::test_env::EnvGuard::remove("MODULE");
         let _addr = crate::test_env::EnvGuard::remove("ADDR");
         let _host = crate::test_env::EnvGuard::remove("DIFFHOST");
@@ -567,7 +567,7 @@ mod variable_expansion_tests {
     fn config_vars_fall_back_to_the_environment() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _set = crate::test_env::EnvGuard::set(
             "OC_RSYNC_TEST_EXPAND_SET",
             std::ffi::OsStr::new("value"),
@@ -586,7 +586,7 @@ mod variable_expansion_tests {
     fn config_vars_resume_after_an_unresolved_name() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _unset = crate::test_env::EnvGuard::remove("OC_RSYNC_TEST_FOO");
         let _set = crate::test_env::EnvGuard::set("OC_RSYNC_TEST_BAR", std::ffi::OsStr::new("x"));
         let vars = sample_hook_vars();
@@ -617,7 +617,7 @@ mod variable_expansion_tests {
     fn module_vars_follow_upstream_set_env_order() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _user = crate::test_env::EnvGuard::remove("RSYNC_USER_NAME");
         let _path = crate::test_env::EnvGuard::remove("RSYNC_MODULE_PATH");
         let mut module = module_with("/srv/%RSYNC_USER_NAME%/%RSYNC_MODULE_PATH%");
@@ -685,7 +685,7 @@ mod variable_expansion_tests {
     fn selecting_a_module_expands_the_parameters_read_before_authentication() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _user = crate::test_env::EnvGuard::remove("RSYNC_USER_NAME");
         let _path = crate::test_env::EnvGuard::remove("RSYNC_MODULE_PATH");
         let _unset = crate::test_env::EnvGuard::remove("OC_UNSET_VAR");
@@ -745,7 +745,7 @@ mod variable_expansion_tests {
     fn auth_users_are_parsed_after_expansion() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _user = crate::test_env::EnvGuard::remove("RSYNC_USER_NAME");
 
         let mut by_module = deferred("authusers", "%RSYNC_MODULE_NAME% carol:ro");
@@ -769,7 +769,7 @@ mod variable_expansion_tests {
     fn uid_and_gid_resolve_after_authentication() {
         let _lock = crate::test_env::ENV_LOCK
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _path = crate::test_env::EnvGuard::remove("RSYNC_MODULE_PATH");
         let template = "nosuch-%RSYNC_MODULE_NAME%-%RSYNC_USER_NAME%-%RSYNC_MODULE_PATH%";
         let expansion = "nosuch-backup-alice-%RSYNC_MODULE_PATH%";

@@ -57,16 +57,16 @@ fn resolve_module_charset_converter(charset: Option<&str>) -> Option<FilenameCon
         return Some(FilenameConverter::identity());
     }
 
-    FilenameConverter::new(local_part, "UTF-8")
-        .inspect_err(|_error| {
-            #[cfg(feature = "tracing")]
-            tracing::warn!(
-                charset = %local_part,
-                error = %_error,
-                "module 'charset' directive: unsupported encoding; daemon will not transcode filenames",
-            );
-        })
-        .ok()
+    let converter = FilenameConverter::new(local_part, "UTF-8");
+    #[cfg(feature = "tracing")]
+    if let Err(error) = &converter {
+        tracing::warn!(
+            charset = %local_part,
+            error = %error,
+            "module 'charset' directive: unsupported encoding; daemon will not transcode filenames",
+        );
+    }
+    converter.ok()
 }
 
 /// Parses the daemon chmod directive for the direction this session uses.

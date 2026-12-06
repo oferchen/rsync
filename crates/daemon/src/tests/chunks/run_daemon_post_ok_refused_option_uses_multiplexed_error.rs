@@ -73,9 +73,10 @@ fn run_daemon_post_ok_refused_option_uses_multiplexed_error() {
         if line.trim_end() == "@RSYNCD: OK" {
             break;
         }
-        if line.starts_with("@ERROR:") {
-            panic!("daemon refused module before post-OK handoff: {line:?}");
-        }
+        assert!(
+            !line.starts_with("@ERROR:"),
+            "daemon refused module before post-OK handoff: {line:?}"
+        );
     }
 
     // Send a packed flag string that hides `-z` (compress) inside the

@@ -19,7 +19,7 @@ impl RuntimeOptions {
         // upstream: upstream has no SIGHUP reload and instead re-reads its one
         // config file on every connection (clientserver.c:1434).
         if self.config_path.is_none() {
-            self.config_path = Some(path.clone());
+            self.config_path = Some(path);
         }
 
         for (options, origin) in parsed.global_refuse_options {

@@ -151,7 +151,7 @@ fn daemon_itemize_pull_reports_events() {
     let data_copied_paths: Vec<&std::path::Path> = events
         .iter()
         .filter(|e| matches!(e.kind(), ClientEventKind::DataCopied))
-        .map(|e| e.relative_path())
+        .map(core::client::ClientEvent::relative_path)
         .collect();
 
     assert!(
@@ -184,7 +184,7 @@ fn daemon_itemize_pull_reports_events() {
     let dir_created_paths: Vec<&std::path::Path> = events
         .iter()
         .filter(|e| matches!(e.kind(), ClientEventKind::DirectoryCreated))
-        .map(|e| e.relative_path())
+        .map(core::client::ClientEvent::relative_path)
         .collect();
 
     assert!(

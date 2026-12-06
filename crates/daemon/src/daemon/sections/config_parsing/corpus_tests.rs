@@ -52,9 +52,7 @@ mod rsyncd_conf_corpus_tests {
     }
 
     fn opt_path(value: Option<&Path>) -> String {
-        value
-            .map(|path| path.display().to_string())
-            .unwrap_or_default()
+        value.map_or_default(|path| path.display().to_string())
     }
 
     fn boolean(value: bool) -> String {
@@ -107,7 +105,7 @@ mod rsyncd_conf_corpus_tests {
         upstream: &Section,
         diffs: &mut String,
     ) {
-        let get = |key: &str| upstream.get(key).map(String::as_str).unwrap_or_default();
+        let get = |key: &str| upstream.get(key).map_or_default(String::as_str);
         let mut check = |key: &str, ours: String, theirs: String| {
             if ours != theirs {
                 let _ = writeln!(
@@ -386,7 +384,7 @@ mod rsyncd_conf_corpus_tests {
 
     /// Compares the settings a listening daemon reads at startup.
     fn compare_startup(oc: &ParsedConfigModules, upstream: &Section, diffs: &mut String) {
-        let get = |key: &str| upstream.get(key).map(String::as_str).unwrap_or_default();
+        let get = |key: &str| upstream.get(key).map_or_default(String::as_str);
         let mut check = |key: &str, ours: String, theirs: String| {
             if ours != theirs {
                 let _ = writeln!(diffs, "  [startup] {key}: oc={ours:?} upstream={theirs:?}");
@@ -396,24 +394,21 @@ mod rsyncd_conf_corpus_tests {
             "pid_file",
             oc.pid_file
                 .as_ref()
-                .map(|(p, _)| p.display().to_string())
-                .unwrap_or_default(),
+                .map_or_default(|(p, _)| p.display().to_string()),
             get("pid_file").to_owned(),
         );
         check(
             "socket_options",
             oc.socket_options
                 .as_ref()
-                .map(|(s, _)| s.clone())
-                .unwrap_or_default(),
+                .map_or_default(|(s, _)| s.clone()),
             get("socket_options").to_owned(),
         );
         check(
             "bind_address",
             oc.bind_address
                 .as_ref()
-                .map(|(a, _)| a.to_string())
-                .unwrap_or_default(),
+                .map_or_default(|(a, _)| a.to_string()),
             get("bind_address").to_owned(),
         );
         check(
@@ -432,7 +427,7 @@ mod rsyncd_conf_corpus_tests {
     }
 
     fn compare_globals(oc: &ParsedConfigModules, upstream: &Section, diffs: &mut String) {
-        let get = |key: &str| upstream.get(key).map(String::as_str).unwrap_or_default();
+        let get = |key: &str| upstream.get(key).map_or_default(String::as_str);
         let mut check = |key: &str, ours: String, theirs: String| {
             if ours != theirs {
                 let _ = writeln!(diffs, "  [global] {key}: oc={ours:?} upstream={theirs:?}");
@@ -440,11 +435,10 @@ mod rsyncd_conf_corpus_tests {
         };
         let path = |slot: &Option<(PathBuf, ConfigDirectiveOrigin)>| {
             slot.as_ref()
-                .map(|(p, _)| p.display().to_string())
-                .unwrap_or_default()
+                .map_or_default(|(p, _)| p.display().to_string())
         };
         let text = |slot: &Option<(String, ConfigDirectiveOrigin)>| {
-            slot.as_ref().map(|(s, _)| s.clone()).unwrap_or_default()
+            slot.as_ref().map_or_default(|(s, _)| s.clone())
         };
         check("pid_file", path(&oc.pid_file), get("pid_file").to_owned());
         check(
@@ -471,8 +465,7 @@ mod rsyncd_conf_corpus_tests {
             "bind_address",
             oc.bind_address
                 .as_ref()
-                .map(|(a, _)| a.to_string())
-                .unwrap_or_default(),
+                .map_or_default(|(a, _)| a.to_string()),
             get("bind_address").to_owned(),
         );
         check(
@@ -499,8 +492,7 @@ mod rsyncd_conf_corpus_tests {
                 "{:?}",
                 oc.proxy_protocol_hosts
                     .as_ref()
-                    .map(|(h, _)| h.clone())
-                    .unwrap_or_default()
+                    .map_or_default(|(h, _)| h.clone())
             ),
             format!("{:?}", parse_host_list(get("proxy_protocol_hosts"))),
         );

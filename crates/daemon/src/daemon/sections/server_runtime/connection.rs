@@ -22,17 +22,17 @@ struct AcceptLoopState<'a> {
     /// upstream: this daemon-wide cap has no upstream counterpart; it applies
     /// the same refusal across every module.
     max_connections: Option<usize>,
-    config_path: &'a Option<PathBuf>,
+    config_path: Option<&'a Path>,
     /// `--log-file-format`, re-applied to the modules on every SIGHUP reload.
     log_file_format: Option<String>,
     /// Daemon-wide zero-copy policy, re-applied to the modules on every
     /// SIGHUP reload.
     zero_copy_policy: fast_io::ZeroCopyPolicy,
     dparams: &'a [String],
-    connection_limiter: &'a Option<Arc<ConnectionLimiter>>,
+    connection_limiter: Option<&'a Arc<ConnectionLimiter>>,
     modules: Arc<Vec<ModuleRuntime>>,
     motd_lines: Arc<Vec<String>>,
-    log_sink: &'a Option<SharedLogSink>,
+    log_sink: Option<&'a SharedLogSink>,
     notifier: &'a systemd::ServiceNotifier,
     bandwidth_limit: Option<NonZeroU64>,
     reverse_lookup: bool,
@@ -62,10 +62,10 @@ struct AcceptLoopState<'a> {
 /// upstream's accept loop, whose body has no error exit at all
 /// (socket.c:732-786).
 fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
-    reap_finished_workers(&mut state.workers, state.log_sink.as_ref());
+    reap_finished_workers(&mut state.workers, state.log_sink);
 
     if state.signal_flags.shutdown.load(Ordering::Relaxed) {
-        if let Some(log) = state.log_sink.as_ref() {
+        if let Some(log) = state.log_sink {
             let message = rsync_info!("received shutdown signal, stopping accept loop")
                 .with_role(Role::Daemon);
             log_message(log, &message);
@@ -77,7 +77,7 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
     // lets active transfers drain; upstream's main.c:1688 sigusr1_handler()
     // exits immediately with RERR_SIGNAL1.
     if state.signal_flags.graceful_exit.load(Ordering::Relaxed) {
-        if let Some(log) = state.log_sink.as_ref() {
+        if let Some(log) = state.log_sink {
             let text = format!(
                 "received SIGUSR1, draining {} active connection(s) before exit",
                 state.workers.len()
@@ -89,7 +89,7 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
             .notifier
             .status("Graceful exit: draining active transfers")
         {
-            log_sd_notify_failure(state.log_sink.as_ref(), "graceful exit status", &error);
+            log_sd_notify_failure(state.log_sink, "graceful exit status", &error);
         }
         return Some(true);
     }
@@ -100,12 +100,12 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
         .swap(false, Ordering::Relaxed)
     {
         reload_daemon_config(
-            state.config_path.as_deref(),
+            state.config_path,
             state.dparams,
             state.connection_limiter,
             &mut state.modules,
             &mut state.motd_lines,
-            state.log_sink.as_ref(),
+            state.log_sink,
             state.notifier,
             state.log_file_format.as_deref(),
             state.zero_copy_policy,
@@ -121,7 +121,7 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
         .swap(false, Ordering::Relaxed)
     {
         log_progress_summary(
-            state.log_sink.as_ref(),
+            state.log_sink,
             state.workers.len(),
             state.served,
             state.start_time,
@@ -132,7 +132,7 @@ fn check_signals_and_maintain(state: &mut AcceptLoopState<'_>) -> Option<bool> {
     if current_active != state.active_connections {
         let status = format_connection_status(current_active);
         if let Err(error) = state.notifier.status(&status) {
-            log_sd_notify_failure(state.log_sink.as_ref(), "connection status update", &error);
+            log_sd_notify_failure(state.log_sink, "connection status update", &error);
         }
         state.active_connections = current_active;
     }
@@ -175,7 +175,7 @@ fn refuse_if_at_capacity(
     }
     .to_wire();
     if let Err(error) = stream.write_all(&payload)
-        && let Some(log) = state.log_sink.as_ref()
+        && let Some(log) = state.log_sink
     {
         let text = format!("failed to deliver max-connections refusal to {peer_addr}: {error}");
         let message = rsync_warning!(text).with_role(Role::Daemon);
@@ -183,7 +183,7 @@ fn refuse_if_at_capacity(
     }
     let _ = stream.flush();
 
-    if let Some(log) = state.log_sink.as_ref() {
+    if let Some(log) = state.log_sink {
         log_max_connections_rejection(log, peer_addr, "global", limit, current);
     }
 
@@ -244,7 +244,7 @@ fn spawn_connection_worker(
     let context = ConnectionContext::new(
         Arc::clone(&state.modules),
         Arc::clone(&state.motd_lines),
-        state.log_sink.as_ref().map(Arc::clone),
+        state.log_sink.map(Arc::clone),
         Arc::from(""),
         state.bandwidth_limit,
         state.reverse_lookup,
@@ -260,7 +260,7 @@ fn spawn_connection_worker(
         let backing = match spawn.start(&stream) {
             Ok(child) => SessionBacking::Process(child),
             Err(error) => {
-                refuse_unforkable_connection(&error, stream, state.log_sink.as_ref());
+                refuse_unforkable_connection(&error, stream, state.log_sink);
                 return None;
             }
         };
@@ -333,7 +333,7 @@ fn fork_session_backing(
             Some(SessionBacking { child_pid })
         }
         Err(error) => {
-            refuse_unforkable_connection(&error, stream, state.log_sink.as_ref());
+            refuse_unforkable_connection(&error, stream, state.log_sink);
             None
         }
     }
@@ -437,7 +437,7 @@ fn update_connection_status_after_accept(state: &mut AcceptLoopState<'_>) {
     if current_active != state.active_connections {
         let status = format_connection_status(current_active);
         if let Err(error) = state.notifier.status(&status) {
-            log_sd_notify_failure(state.log_sink.as_ref(), "connection status update", &error);
+            log_sd_notify_failure(state.log_sink, "connection status update", &error);
         }
         state.active_connections = current_active;
     }
@@ -459,7 +459,7 @@ fn handle_accepted_connection(
     // upstream: clientserver.c:1539 - the daemon enables SO_KEEPALIVE on the
     // accepted client socket; the configured socket options went to the
     // listener before bind(2).
-    enable_accepted_stream_keepalive(&tcp_stream, state.log_sink.as_ref());
+    enable_accepted_stream_keepalive(&tcp_stream, state.log_sink);
 
     let Some(stream) = wrap_accepted_stream(tcp_stream, state) else {
         return false;
@@ -490,7 +490,7 @@ fn admit_connection(
     // would refuse a connection the daemon has room for. Under a forked
     // backing this is also where the per-pid `session_fork::try_reap`
     // belongs - one call per worker the parent owns, never a bulk sweep.
-    reap_finished_workers(&mut state.workers, state.log_sink.as_ref());
+    reap_finished_workers(&mut state.workers, state.log_sink);
 
     if refuse_if_at_capacity(&mut stream, raw_peer_addr, state) {
         drop(stream);
@@ -512,7 +512,7 @@ fn admit_connection(
         && state.served >= limit
     {
         if let Err(error) = state.notifier.status("Draining worker threads") {
-            log_sd_notify_failure(state.log_sink.as_ref(), "connection status update", &error);
+            log_sd_notify_failure(state.log_sink, "connection status update", &error);
         }
         return true;
     }

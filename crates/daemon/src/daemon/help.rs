@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use core::branding::{Brand, manifest, source_line};
 
 /// Column at which every option description starts.
@@ -195,11 +197,12 @@ fn push_extension_options(text: &mut String) {
 /// upstream: usage.c:369 daemon_usage()
 fn push_trailer(text: &mut String, program: &str, config_name: &str, default_config: &str) {
     text.push('\n');
-    text.push_str(&format!(
+    let _ = write!(
+        text,
         "If you were not trying to invoke {program} as a daemon, avoid using any of the\n\
          daemon-specific {program} options.  See also the {config_name} configuration\n\
          file (default {default_config}).\n",
-    ));
+    );
 }
 
 #[cfg(test)]

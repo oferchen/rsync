@@ -683,7 +683,7 @@ fn validate_client_paths_in_module(
     // same `--link-dest=/abs/snap` twice does not bloat the allowlist.
     let mut accepted: Vec<std::path::PathBuf> = Vec::new();
 
-    let mut iter = client_args.iter().peekable();
+    let mut iter = client_args.iter();
     while let Some(arg) = iter.next() {
         let raw_path = if let Some(rest) = arg.strip_prefix("--temp-dir=") {
             Some(rest.to_owned())
@@ -1029,7 +1029,6 @@ fn engage_landlock_sandbox(
                 };
                 log_message(log, &message);
             }
-            Ok(true)
         }
         LandlockOutcome::Unavailable => {
             trace_landlock(ctx.request, "unavailable after a positive probe");
@@ -1043,7 +1042,6 @@ fn engage_landlock_sandbox(
                 let message = rsync_warning!(text).with_role(Role::Daemon);
                 log_message(log, &message);
             }
-            Ok(true)
         }
         LandlockOutcome::Error(err) => {
             trace_landlock(
@@ -1066,9 +1064,9 @@ fn engage_landlock_sandbox(
                 let message = rsync_warning!(text).with_role(Role::Daemon);
                 log_message(log, &message);
             }
-            Ok(true)
         }
     }
+    Ok(true)
 }
 
 /// Engages the LSM-SECCOMP BPF allowlist for the worker.

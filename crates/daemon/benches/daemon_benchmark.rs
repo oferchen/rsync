@@ -2,6 +2,8 @@
 //!
 //! Run with: `cargo bench -p daemon --bench daemon_benchmark`
 
+use std::fmt::Write as _;
+
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 
 use daemon::auth::{
@@ -14,7 +16,7 @@ fn generate_secrets(user_count: usize) -> String {
     let mut content = String::with_capacity(user_count * 40);
     content.push_str("# Daemon secrets file\n");
     for i in 0..user_count {
-        content.push_str(&format!("user_{i}:password_{i}_secret\n"));
+        let _ = writeln!(content, "user_{i}:password_{i}_secret");
     }
     content
 }

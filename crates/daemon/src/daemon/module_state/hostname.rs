@@ -383,7 +383,7 @@ thread_local! {
 pub(crate) fn set_test_hostname_override(addr: IpAddr, hostname: Option<&str>) {
     TEST_HOSTNAME_OVERRIDES.with(|map| {
         map.borrow_mut()
-            .insert(addr, hostname.map(|value| value.to_owned()));
+            .insert(addr, hostname.map(std::borrow::ToOwned::to_owned));
     });
 }
 

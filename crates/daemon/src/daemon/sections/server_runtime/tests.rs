@@ -131,11 +131,9 @@ fn connection_counter_concurrent_access() {
     for _ in 0..10 {
         let cloned = counter.clone();
         let handle = thread::spawn(move || {
-            let mut guards = Vec::new();
-            for _ in 0..100 {
-                guards.push(cloned.acquire());
-            }
+            let guards: Vec<_> = (0..100).map(|_| cloned.acquire()).collect();
             assert!(cloned.active() >= 100);
+            drop(guards);
         });
         handles.push(handle);
     }
@@ -598,7 +596,7 @@ fn reload_config_with_no_config_path_is_noop() {
     reload_daemon_config(
         None,
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,
@@ -630,7 +628,7 @@ fn reload_config_with_missing_file_keeps_old_config() {
     reload_daemon_config(
         Some(&missing),
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,
@@ -672,7 +670,7 @@ fn reload_config_replaces_modules_and_motd() {
     reload_daemon_config(
         Some(&conf_path),
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,
@@ -684,6 +682,47 @@ fn reload_config_replaces_modules_and_motd() {
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].definition.name, "alpha");
     assert_eq!(modules[0].definition.path, PathBuf::from("/alpha"));
+}
+
+#[cfg(unix)]
+#[test]
+fn reload_config_keeps_the_global_limiter_for_modules_without_a_lock_file() {
+    use std::io::Write;
+
+    // A reload must not lift `max connections`: a reloaded module without its
+    // own `lock file` shares the daemon-wide limiter, exactly as at startup.
+    let dir = tempfile::tempdir().unwrap();
+    let conf_path = dir.path().join("rsyncd.conf");
+    {
+        let mut f = fs::File::create(&conf_path).unwrap();
+        writeln!(f, "[limited]").unwrap();
+        writeln!(f, "path = /limited").unwrap();
+        writeln!(f, "max connections = 1").unwrap();
+    }
+
+    let global = Arc::new(ConnectionLimiter::open(dir.path().join("rsyncd.lock")));
+    let mut modules: Arc<Vec<ModuleRuntime>> = Arc::new(Vec::new());
+    let mut motd: Arc<Vec<String>> = Arc::new(Vec::new());
+    let notifier = systemd::ServiceNotifier::new();
+
+    reload_daemon_config(
+        Some(&conf_path),
+        &[],
+        Some(&global),
+        &mut modules,
+        &mut motd,
+        None,
+        &notifier,
+        None,
+        fast_io::ZeroCopyPolicy::Auto,
+    );
+
+    assert_eq!(modules.len(), 1);
+    let limiter = modules[0]
+        .connection_limiter
+        .as_ref()
+        .expect("a reloaded module keeps the global limiter");
+    assert!(Arc::ptr_eq(limiter, &global));
 }
 
 #[cfg(unix)]
@@ -707,7 +746,7 @@ fn reload_config_existing_connections_keep_old_config() {
     reload_daemon_config(
         Some(&conf_path),
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,
@@ -728,7 +767,7 @@ fn reload_config_existing_connections_keep_old_config() {
     reload_daemon_config(
         Some(&conf_path),
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,
@@ -766,7 +805,7 @@ fn reload_config_with_invalid_syntax_keeps_old_config() {
     reload_daemon_config(
         Some(&conf_path),
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,
@@ -785,7 +824,7 @@ fn reload_config_with_invalid_syntax_keeps_old_config() {
     reload_daemon_config(
         Some(&conf_path),
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,
@@ -893,9 +932,9 @@ fn enable_accepted_stream_keepalive_is_unconditional() {
 /// and `notifier` alive for the duration of the borrow.
 fn test_accept_loop_state<'a>(
     signal_flags: &'a SignalFlags,
-    config_path: &'a Option<PathBuf>,
-    limiter: &'a Option<Arc<ConnectionLimiter>>,
-    log_sink: &'a Option<SharedLogSink>,
+    config_path: Option<&'a Path>,
+    limiter: Option<&'a Arc<ConnectionLimiter>>,
+    log_sink: Option<&'a SharedLogSink>,
     notifier: &'a systemd::ServiceNotifier,
     counter: ConnectionCounter,
     max_connections: Option<usize>,
@@ -983,11 +1022,11 @@ fn refuse_if_at_capacity_admits_when_no_cap_configured() {
     let _g2 = counter.acquire();
     let state = test_accept_loop_state(
         &flags,
-        &config_path,
-        &limiter,
-        &log_sink,
+        config_path.as_deref(),
+        limiter.as_ref(),
+        log_sink.as_ref(),
         &notifier,
-        counter.clone(),
+        counter,
         None,
     );
 
@@ -1022,9 +1061,9 @@ fn accept_loop_refuses_when_at_capacity() {
 
     let state = test_accept_loop_state(
         &flags,
-        &config_path,
-        &limiter,
-        &log_sink,
+        config_path.as_deref(),
+        limiter.as_ref(),
+        log_sink.as_ref(),
         &notifier,
         counter.clone(),
         Some(2),
@@ -1076,11 +1115,11 @@ fn refuse_if_at_capacity_emits_structured_warning() {
 
     let state = test_accept_loop_state(
         &flags,
-        &config_path,
-        &limiter,
-        &log_sink,
+        config_path.as_deref(),
+        limiter.as_ref(),
+        log_sink.as_ref(),
         &notifier,
-        counter.clone(),
+        counter,
         Some(2),
     );
 
@@ -1139,9 +1178,9 @@ fn accept_loop_recovers_after_disconnect() {
 
     let state = test_accept_loop_state(
         &flags,
-        &config_path,
-        &limiter,
-        &log_sink,
+        config_path.as_deref(),
+        limiter.as_ref(),
+        log_sink.as_ref(),
         &notifier,
         counter.clone(),
         Some(2),
@@ -1193,9 +1232,9 @@ fn admit_with_an_ended_session_holding_the_cap() -> test_support::forked_server:
     let counter = ConnectionCounter::new();
     let mut state = test_accept_loop_state(
         &flags,
-        &config_path,
-        &limiter,
-        &log_sink,
+        config_path.as_deref(),
+        limiter.as_ref(),
+        log_sink.as_ref(),
         &notifier,
         counter.clone(),
         Some(1),
@@ -1890,9 +1929,9 @@ fn accept_loop_stops_after_shutdown_signal_while_parked() {
             let mut engine = PollAcceptEngine::new(vec![listener], &[local], None).expect("engine");
             let mut state = test_accept_loop_state(
                 &flags,
-                &config_path,
-                &limiter,
-                &log_sink,
+                config_path.as_deref(),
+                limiter.as_ref(),
+                log_sink.as_ref(),
                 &notifier,
                 ConnectionCounter::new(),
                 None,
@@ -1984,9 +2023,7 @@ fn poll_until_connection(engine: &mut PollAcceptEngine) -> SocketAddr {
 fn live_thread_count() -> usize {
     #[cfg(target_os = "linux")]
     {
-        std::fs::read_dir("/proc/self/task")
-            .map(|entries| entries.count())
-            .unwrap_or(0)
+        std::fs::read_dir("/proc/self/task").map_or(0, std::iter::Iterator::count)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -2556,13 +2593,14 @@ fn quic_parity_context() -> ConnectionContext {
 #[cfg(all(unix, feature = "quic"))]
 fn der_to_pem(label: &str, der: &[u8]) -> String {
     use base64::Engine as _;
+    use std::fmt::Write as _;
     let body = base64::engine::general_purpose::STANDARD.encode(der);
     let mut out = format!("-----BEGIN {label}-----\n");
     for chunk in body.as_bytes().chunks(64) {
         out.push_str(std::str::from_utf8(chunk).expect("base64 is ascii"));
         out.push('\n');
     }
-    out.push_str(&format!("-----END {label}-----\n"));
+    let _ = writeln!(out, "-----END {label}-----");
     out
 }
 
@@ -2757,7 +2795,7 @@ fn reload_config_reapplies_the_log_file_format_override() {
     reload_daemon_config(
         Some(&conf_path),
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,
@@ -2796,7 +2834,7 @@ fn reload_config_reapplies_the_zero_copy_policy() {
     reload_daemon_config(
         Some(&conf_path),
         &[],
-        &limiter,
+        limiter.as_ref(),
         &mut modules,
         &mut motd,
         None,

@@ -85,7 +85,7 @@ impl ConnectionState {
     /// the protocol. `Closing` is not a progression target - teardown is
     /// always available and is expressed by [`close`](Self::close) instead.
     #[must_use]
-    pub const fn valid_transitions(self) -> &'static [ConnectionState] {
+    pub const fn valid_transitions(self) -> &'static [Self] {
         match self {
             Self::Greeting => &[Self::ModuleSelect],
             Self::ModuleSelect => &[Self::Authenticating, Self::Transferring],
@@ -107,7 +107,7 @@ impl ConnectionState {
     /// through `switch_step` and preserving the first exit code when a cleanup
     /// action calls back into it.
     #[must_use]
-    pub const fn close(self) -> ConnectionState {
+    pub const fn close(self) -> Self {
         Self::Closing
     }
 
@@ -129,10 +129,7 @@ impl ConnectionState {
     /// assert!(state.transition(ConnectionState::Transferring).is_err());
     /// assert!(state.transition(ConnectionState::Closing).is_err());
     /// ```
-    pub const fn transition(
-        self,
-        next: ConnectionState,
-    ) -> Result<ConnectionState, InvalidTransition> {
+    pub const fn transition(self, next: Self) -> Result<Self, InvalidTransition> {
         // PartialEq::eq is not available in const context for custom enums,
         // so compare discriminants via as-cast.
         let next_disc = next as u8;

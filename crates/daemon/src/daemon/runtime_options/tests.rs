@@ -166,10 +166,7 @@ mod runtime_options_tests {
     fn parse_bind_address_option() {
         let args = vec![OsString::from("--address"), OsString::from("127.0.0.1")];
         let options = RuntimeOptions::parse(&args).expect("parse");
-        assert_eq!(
-            options.bind_address(),
-            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
-        );
+        assert_eq!(options.bind_address(), IpAddr::V4(Ipv4Addr::LOCALHOST));
     }
 
     #[test]
@@ -273,7 +270,9 @@ mod runtime_options_tests {
     fn module_zero_copy_policy(arguments: &[&str], env: Option<&str>) -> fast_io::ZeroCopyPolicy {
         use crate::test_env::{ENV_LOCK, EnvGuard};
 
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _env = match env {
             Some(value) => EnvGuard::set(fast_io::ZERO_COPY_ENV, std::ffi::OsStr::new(value)),
             None => EnvGuard::remove(fast_io::ZERO_COPY_ENV),
@@ -507,7 +506,7 @@ mod runtime_options_tests {
                 OsString::from("--log-file"),
                 OsString::from(&cli),
                 OsString::from("--config"),
-                config.clone(),
+                config,
             ],
         ] {
             let options = RuntimeOptions::parse(&args).expect("parse");

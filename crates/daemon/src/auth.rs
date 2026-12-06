@@ -345,7 +345,7 @@ impl SecretsFile {
     /// assert_eq!(secrets.lookup("charlie"), None);
     /// ```
     pub fn lookup(&self, username: &str) -> Option<&str> {
-        self.entries.get(username).map(|s| s.as_str())
+        self.entries.get(username).map(std::string::String::as_str)
     }
 
     /// Checks the secrets file against upstream's strict-modes rules.

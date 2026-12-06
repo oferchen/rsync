@@ -111,7 +111,7 @@ fn daemon_hardlinks_relative_receive_preserves_links() {
 
     // upstream: flist.c:2873-2886 - the `/./` marker splits the operand into
     // the directory to enter and the relative name to send.
-    let mut source_arg = source_dir.clone().into_os_string();
+    let mut source_arg = source_dir.into_os_string();
     source_arg.push("/./");
     let rsync_url = format!("rsync://127.0.0.1:{port}/pushmod/");
 
