@@ -1055,11 +1055,13 @@ where
                 let (readable, link_sources) =
                     alt_basis_roots(&config.reference_directories, &anchors);
                 let allowed_refs: Vec<&std::path::Path> =
-                    allowed.iter().map(|p| p.as_path()).collect();
+                    allowed.iter().map(std::path::PathBuf::as_path).collect();
                 let readable_refs: Vec<&std::path::Path> =
-                    readable.iter().map(|p| p.as_path()).collect();
-                let link_source_refs: Vec<&std::path::Path> =
-                    link_sources.iter().map(|p| p.as_path()).collect();
+                    readable.iter().map(std::path::PathBuf::as_path).collect();
+                let link_source_refs: Vec<&std::path::Path> = link_sources
+                    .iter()
+                    .map(std::path::PathBuf::as_path)
+                    .collect();
                 let outcome = restrict_to_paths(&allowed_refs, &readable_refs, &link_source_refs);
                 surface_landlock_outcome(&outcome, &canonical_root, &allowed_refs);
             }
@@ -1471,7 +1473,7 @@ fn apply_value_flags<Err: Write>(
             window_str,
         )) {
             Ok(window) => {
-                config.file_selection.modify_window = ::metadata::ModifyWindow::from_secs(window)
+                config.file_selection.modify_window = ::metadata::ModifyWindow::from_secs(window);
             }
             Err(msg) => {
                 write_server_error(stderr, brand, msg.text().to_owned());

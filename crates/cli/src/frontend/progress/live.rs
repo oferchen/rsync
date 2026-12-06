@@ -371,7 +371,7 @@ impl<'a> LiveProgress<'a> {
     }
 }
 
-impl<'a> ClientProgressObserver for LiveProgress<'a> {
+impl ClientProgressObserver for LiveProgress<'_> {
     fn on_flist_count(&mut self, total: usize) {
         self.flist_count = Some(total);
     }

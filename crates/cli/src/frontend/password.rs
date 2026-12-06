@@ -105,8 +105,7 @@ pub(crate) fn load_password_command(command: &OsStr) -> Result<Vec<u8>, Message>
         let code = output
             .status
             .code()
-            .map(|c| c.to_string())
-            .unwrap_or_else(|| "signal".to_owned());
+            .map_or_else(|| "signal".to_owned(), |c| c.to_string());
         return Err(rsync_error!(
             1,
             format!(

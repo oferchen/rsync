@@ -435,15 +435,15 @@ fn parse_compression_settings<Err>(
     stderr: &mut MessageSink<Err>,
     compress_flag: bool,
     compress_count: u8,
-    compress_level: &Option<OsString>,
-    compress_choice: &Option<OsString>,
-    compress_threads: &Option<OsString>,
-    skip_compress: &Option<OsString>,
+    compress_level: Option<&OsString>,
+    compress_choice: Option<&OsString>,
+    compress_threads: Option<&OsString>,
+    skip_compress: Option<&OsString>,
 ) -> Result<CompressionResult, i32>
 where
     Err: Write,
 {
-    let compression_threads = match compress_threads.as_ref() {
+    let compression_threads = match compress_threads {
         Some(value) => match parse_compress_threads(value.as_os_str()) {
             Ok(threads) => threads,
             Err(message) => return Err(fail_with_message(message, stderr)),
@@ -460,7 +460,7 @@ where
     // Parse `--compress-choice` before `--compress-level` so the level is
     // clamped against the selected codec's range. This mirrors upstream, where
     // `token.c:init_compression_level()` runs once `do_compression` is known.
-    if let Some(choice) = compress_choice.as_ref() {
+    if let Some(choice) = compress_choice {
         match parse_compress_choice(choice.as_os_str()) {
             Ok(CompressChoice::Disabled) => {
                 compress = false;
@@ -515,7 +515,7 @@ where
     // option. No value is refused (token.c:144 `add_nocompress_suffixes()` has
     // no error path), and it is only forwarded to the remote sender
     // (options.c:3100-3101).
-    let skip_compress_spec = skip_compress.clone();
+    let skip_compress_spec = skip_compress.cloned();
 
     let raw_level = match compress_level {
         Some(value) => match parse_compress_level_value(value.as_os_str()) {
@@ -677,10 +677,10 @@ where
         stderr,
         inputs.compress_flag,
         inputs.compress_count,
-        inputs.compress_level,
-        inputs.compress_choice,
-        inputs.compress_threads,
-        inputs.skip_compress,
+        inputs.compress_level.as_ref(),
+        inputs.compress_choice.as_ref(),
+        inputs.compress_threads.as_ref(),
+        inputs.skip_compress.as_ref(),
     ) {
         Ok(result) => result,
         Err(code) => return SettingsOutcome::Exit(code),
@@ -731,14 +731,16 @@ mod compression_defer_tests {
         choice: Option<&str>,
     ) -> CompressionResult {
         let mut stderr = MessageSink::new(Vec::<u8>::new());
+        let level = level.map(OsString::from);
+        let choice = choice.map(OsString::from);
         parse_compression_settings(
             &mut stderr,
             compress_flag,
             compress_count,
-            &level.map(OsString::from),
-            &choice.map(OsString::from),
-            &None,
-            &None,
+            level.as_ref(),
+            choice.as_ref(),
+            None,
+            None,
         )
         .expect("compression settings parse")
     }

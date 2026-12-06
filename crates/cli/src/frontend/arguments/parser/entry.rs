@@ -246,7 +246,7 @@ fn check_daemon_option_argv(args: &[OsString], program_name: &str) -> Result<(),
             };
             match DAEMON_LONG_OPTIONS.iter().find(|(known, _)| *known == name) {
                 Some((_, true)) => {
-                    let value = inline.or_else(|| tokens.next().map(|v| v.into_owned()));
+                    let value = inline.or_else(|| tokens.next().map(std::borrow::Cow::into_owned));
                     value.filter(|_| name == "dparam")
                 }
                 Some((_, false)) if inline.is_none() => None,
@@ -261,7 +261,7 @@ fn check_daemon_option_argv(args: &[OsString], program_name: &str) -> Result<(),
                 b'M' | b'T' => {
                     let rest = &short[1..];
                     let value = if rest.is_empty() {
-                        tokens.next().map(|v| v.into_owned())
+                        tokens.next().map(std::borrow::Cow::into_owned)
                     } else {
                         Some(rest.to_owned())
                     };
@@ -399,8 +399,7 @@ fn local_remote_option_argv(
 fn leftover_tokens(matches: &clap::ArgMatches) -> Vec<OsString> {
     matches
         .get_many::<OsString>("args")
-        .map(|tokens| tokens.cloned().collect())
-        .unwrap_or_default()
+        .map_or_default(|tokens| tokens.cloned().collect())
 }
 
 /// Returns the first unknown option that only the `-M` fold introduced.
@@ -645,8 +644,7 @@ fn parsed_args_from_matches(
         })?;
     let remote_options: Vec<OsString> = matches
         .remove_many::<OsString>("remote-option")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     check_remote_option_dashes(&remote_options, program_name.as_str())?;
     let protect_args = if matches.get_flag("no-protect-args") {
         Some(false)
@@ -863,16 +861,16 @@ fn parsed_args_from_matches(
     } else {
         None
     };
-    let ssh_cipher: Vec<String> = matches
-        .remove_one::<OsString>("ssh-cipher")
-        .map(|v| {
-            v.to_string_lossy()
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let ssh_cipher: Vec<String> =
+        matches
+            .remove_one::<OsString>("ssh-cipher")
+            .map_or_default(|v| {
+                v.to_string_lossy()
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            });
     let ssh_connect_timeout = matches
         .remove_one::<OsString>("ssh-connect-timeout")
         .and_then(|v| v.to_string_lossy().parse::<u64>().ok());
@@ -881,8 +879,7 @@ fn parsed_args_from_matches(
         .and_then(|v| v.to_string_lossy().parse::<u64>().ok());
     let ssh_identity: Vec<PathBuf> = matches
         .remove_many::<OsString>("ssh-identity")
-        .map(|vals| vals.map(PathBuf::from).collect())
-        .unwrap_or_default();
+        .map_or_default(|vals| vals.map(PathBuf::from).collect());
     let ssh_no_agent = matches.get_flag("ssh-no-agent");
     let ssh_strict_host_key_checking = matches
         .remove_one::<OsString>("ssh-strict-host-key-checking")
@@ -922,8 +919,7 @@ fn parsed_args_from_matches(
     let copy_as = matches.remove_one::<OsString>("copy-as");
     let chmod = matches
         .remove_many::<OsString>("chmod")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let perms = archive_aware_flag(&matches, "perms", "no-perms", archive_index, true);
     let executability = if matches.get_flag("executability") {
         Some(true)
@@ -1226,8 +1222,7 @@ fn parsed_args_from_matches(
     let early_input = matches.remove_one::<OsString>("early-input");
     let link_dest_args: Vec<OsString> = matches
         .remove_many::<OsString>("link-dest")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let link_dests = link_dest_args.iter().map(PathBuf::from).collect();
     let link_destinations = link_dest_args;
     let remove_source_files =
@@ -1270,18 +1265,15 @@ fn parsed_args_from_matches(
         matches.get_count("itemize-changes") > 1 && !matches.get_flag("no-itemize-changes");
     let no_itemize_changes_flag = matches.get_flag("no-itemize-changes");
     let name_overridden = itemize_changes_flag || no_itemize_changes_flag;
-    let mut verbosity = matches.get_count("verbose");
-    if matches.get_flag("no-verbose") {
-        verbosity = 0;
-    }
     let quiet = matches.get_flag("quiet");
-    if quiet {
-        verbosity = 0;
-    }
+    let verbosity = if quiet || matches.get_flag("no-verbose") {
+        0
+    } else {
+        matches.get_count("verbose")
+    };
     let remainder = matches
         .remove_many::<OsString>("args")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let checksum = tri_state_flag_positive_first(&matches, "checksum", "no-checksum");
     let size_only = matches.get_flag("size-only");
     let ignore_times = matches.get_flag("ignore-times");
@@ -1361,28 +1353,22 @@ fn parsed_args_from_matches(
     let mut filter_order = build_filter_order(&matches, args);
     let excludes = matches
         .remove_many::<OsString>("exclude")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let includes = matches
         .remove_many::<OsString>("include")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let compare_destinations = matches
         .remove_many::<OsString>("compare-dest")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let copy_destinations = matches
         .remove_many::<OsString>("copy-dest")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let exclude_from = matches
         .remove_many::<OsString>("exclude-from")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let include_from = matches
         .remove_many::<OsString>("include-from")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let _ = matches.remove_many::<OsString>("filter");
     let rsync_filter_shortcuts = matches.get_count("rsync-filter") as usize;
     // parsed.filters is the ordered stream's `--filter`/`-f`/`-F` directives,
@@ -1409,15 +1395,13 @@ fn parsed_args_from_matches(
     let apple_double_skip = matches.get_flag("apple-double-skip");
     let files_from: Vec<OsString> = matches
         .remove_many::<OsString>("files-from")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let from0 = matches.get_flag("from0");
     let disable_from0 = matches.get_flag("no-from0");
     let from0 = from0 && !disable_from0;
     let info: Vec<OsString> = matches
         .remove_many::<OsString>("info")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     // upstream: generator.c:625-626 - the itemize line for an unchanged entry
     // is emitted only when `INFO_GTE(NAME, 2)` is in effect, which `-vv` and
     // `--info=name2` both set. Resolve the effective NAME info level the same
@@ -1451,8 +1435,7 @@ fn parsed_args_from_matches(
     };
     let debug = matches
         .remove_many::<OsString>("debug")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let ignore_existing = matches.get_flag("ignore-existing");
     let existing = matches.get_flag("existing");
     let update = matches.get_flag("update");
@@ -1467,13 +1450,9 @@ fn parsed_args_from_matches(
     let out_format = matches.remove_one::<OsString>("out-format");
     let dparam: Vec<OsString> = matches
         .remove_many::<OsString>("dparam")
-        .map(Iterator::collect)
-        .unwrap_or_default();
+        .map_or_default(Iterator::collect);
     let itemize_changes = itemize_changes_flag && !no_itemize_changes_flag;
-    let mut no_motd = matches.get_flag("no-motd");
-    if matches.get_flag("motd") {
-        no_motd = false;
-    }
+    let no_motd = matches.get_flag("no-motd") && !matches.get_flag("motd");
 
     // upstream: options.c:2291-2302 - `--fake-super` (am_root < 0) conflicts with
     // `-XX` (preserve_xattrs > 1); `-X`/`-XX` map to xattr levels 1/2 here.

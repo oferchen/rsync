@@ -13,7 +13,12 @@ use core::client::{ClientEntryKind, ClientEntryMetadata, ClientEvent, ClientEven
 /// `YXcstpoguax` format, where Y is the update type, X is the file type,
 /// and positions 2-10 indicate which attributes changed.
 pub(super) fn format_itemized_changes(event: &ClientEvent, is_sender: bool) -> String {
-    use ClientEventKind::*;
+    use ClientEventKind::{
+        DataCopied, DeviceCopied, DirectoryCreated, FifoCopied, HardLink, MetadataReused,
+        ReferenceCopied, SkippedDirectory, SkippedExisting, SkippedMissingDestination,
+        SkippedMountPoint, SkippedNewerDestination, SkippedNonRegular, SkippedUnsafeSymlink,
+        SourceRemoved, SymlinkCopied,
+    };
 
     if matches!(event.kind(), ClientEventKind::EntryDeleted) {
         // upstream: log.c:819-822 - padded to 11 chars to match YXcstpoguax width
@@ -22,10 +27,8 @@ pub(super) fn format_itemized_changes(event: &ClientEvent, is_sender: bool) -> S
 
     let mut fields = ['.'; 11];
 
-    let entry_kind = event
-        .metadata()
-        .map(ClientEntryMetadata::kind)
-        .unwrap_or_else(|| match event.kind() {
+    let entry_kind = event.metadata().map_or_else(
+        || match event.kind() {
             DirectoryCreated => ClientEntryKind::Directory,
             SymlinkCopied => ClientEntryKind::Symlink,
             FifoCopied => ClientEntryKind::Fifo,
@@ -38,7 +41,9 @@ pub(super) fn format_itemized_changes(event: &ClientEvent, is_sender: bool) -> S
             | SkippedMissingDestination
             | SkippedNewerDestination => ClientEntryKind::File,
             _ => ClientEntryKind::Other,
-        });
+        },
+        ClientEntryMetadata::kind,
+    );
     let is_regular = matches!(entry_kind, ClientEntryKind::File);
 
     // upstream: log.c:824-827 - '<' when `!local_server && *op == 's'`, '>' otherwise
@@ -141,7 +146,7 @@ pub(super) fn format_itemized_changes(event: &ClientEvent, is_sender: bool) -> S
     // upstream: log.c:858-868 - when update type is '.', 'h', or 'c' and all
     // attribute positions (2-10) are dots, collapse them to spaces.
     if matches!(fields[0], '.' | 'h' | 'c') && fields[2..].iter().all(|&ch| ch == '.') {
-        for slot in fields[2..].iter_mut() {
+        for slot in &mut fields[2..] {
             *slot = ' ';
         }
     }

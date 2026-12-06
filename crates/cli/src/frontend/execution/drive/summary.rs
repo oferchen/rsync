@@ -424,7 +424,7 @@ where
         // and cannot substitute RERR_SIGNAL.
         let code = summary
             .as_ref()
-            .and_then(|summary| summary.io_error_exit_code())
+            .and_then(core::client::ClientSummary::io_error_exit_code)
             .unwrap_or(0);
         if code != 0 {
             emit_exit_diagnostic(code, is_sender, stderr);
@@ -438,7 +438,7 @@ where
     // the `change_dir#N` line of the entry it refused (main.c:778-781).
     let pending: Vec<_> = drain_stamped_events_for_client()
         .into_iter()
-        .map(|stamped| stamped.into_value())
+        .map(logging::Stamped::into_value)
         .collect();
     if !pending.is_empty() {
         let _ = render_diagnostic_events(&pending, stdout, stderr.writer_mut(), msgs_to_stderr);

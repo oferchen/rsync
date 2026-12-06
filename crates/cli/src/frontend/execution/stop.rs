@@ -123,7 +123,7 @@ enum BuildError {
 impl From<BuildError> for StopAtError {
     fn from(error: BuildError) -> Self {
         match error {
-            BuildError::InvalidDate => StopAtError::InvalidFormat,
+            BuildError::InvalidDate => Self::InvalidFormat,
         }
     }
 }
@@ -238,7 +238,7 @@ fn parse_stop_at_internal(input: &str, now: OffsetDateTime) -> Result<SystemTime
     }
 
     if tm_mday < 0 {
-        tm_mday = now.day() as i32;
+        tm_mday = i32::from(now.day());
         in_date_flag = in_date_flag.max(3);
     }
 
@@ -251,7 +251,7 @@ fn parse_stop_at_internal(input: &str, now: OffsetDateTime) -> Result<SystemTime
             return Err(StopAtError::InvalidFormat);
         }
         in_date_flag = 0;
-        tm_hour = now.hour() as i32;
+        tm_hour = i32::from(now.hour());
         repeat_seconds = 60 * 60;
     }
 

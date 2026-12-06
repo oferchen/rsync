@@ -235,7 +235,7 @@ fn format_progress_elapsed_complex() {
 fn format_progress_elapsed_large_hours() {
     // 100 hours, 0 minutes, 0 seconds
     assert_eq!(
-        format_progress_elapsed(Duration::from_secs(360_000)),
+        format_progress_elapsed(Duration::from_hours(100)),
         "100:00:00"
     );
 }
@@ -345,7 +345,7 @@ fn p_short_option_sets_progress_setting_in_parsed_args() {
     use crate::frontend::progress::ProgressSetting;
 
     let args = ["rsync", "-P", "src/", "dst/"];
-    let parsed = parse_args(args.iter().map(|s| s.to_string())).expect("parse");
+    let parsed = parse_args(args.iter().map(std::string::ToString::to_string)).expect("parse");
     assert_eq!(
         parsed.progress,
         ProgressSetting::PerFile,
@@ -360,7 +360,7 @@ fn double_p_short_option_sets_progress_and_partial() {
     use crate::frontend::progress::ProgressSetting;
 
     let args = ["rsync", "-PP", "src/", "dst/"];
-    let parsed = parse_args(args.iter().map(|s| s.to_string())).expect("parse");
+    let parsed = parse_args(args.iter().map(std::string::ToString::to_string)).expect("parse");
     assert_eq!(
         parsed.progress,
         ProgressSetting::PerFile,
@@ -619,7 +619,7 @@ fn progress_then_no_progress_disables() {
     use crate::frontend::progress::ProgressSetting;
 
     let args = ["rsync", "--progress", "--no-progress", "src/", "dst/"];
-    let parsed = parse_args(args.iter().map(|s| s.to_string())).expect("parse");
+    let parsed = parse_args(args.iter().map(std::string::ToString::to_string)).expect("parse");
     assert_eq!(
         parsed.progress,
         ProgressSetting::Disabled,
@@ -633,7 +633,7 @@ fn no_progress_then_progress_enables() {
     use crate::frontend::progress::ProgressSetting;
 
     let args = ["rsync", "--no-progress", "--progress", "src/", "dst/"];
-    let parsed = parse_args(args.iter().map(|s| s.to_string())).expect("parse");
+    let parsed = parse_args(args.iter().map(std::string::ToString::to_string)).expect("parse");
     assert_eq!(
         parsed.progress,
         ProgressSetting::PerFile,

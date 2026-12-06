@@ -51,7 +51,7 @@ use logging_sink::MessageSink;
 use protocol::ProtocolVersion;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::super::super::{
     PROTOCOL_ERROR, ProtocolArg, ProtocolArgError, SYNTAX_ERROR, UNSUPPORTED_ERROR, exit_trailer,
@@ -67,16 +67,14 @@ use super::super::messages::fail_with_message;
 
 /// Rejects `--password-file=-` combined with `--files-from=-` since both read stdin.
 pub(crate) fn validate_stdin_sources_conflict<Err>(
-    password_file: &Option<PathBuf>,
+    password_file: Option<&Path>,
     files_from: &[OsString],
     stderr: &mut MessageSink<Err>,
 ) -> Result<(), i32>
 where
     Err: Write,
 {
-    if password_file
-        .as_deref()
-        .is_some_and(|path| path == Path::new("-"))
+    if password_file.is_some_and(|path| path == Path::new("-"))
         && files_from
             .iter()
             .any(|entry| entry.as_os_str() == OsStr::new("-"))

@@ -689,7 +689,9 @@ mod tests {
                 "for {input}, expected {expected:?}, got {:?}",
                 p.kind,
             ),
-            other => panic!("expected placeholder for {input}, got {other:?}"),
+            other @ OutFormatToken::Literal(_) => {
+                panic!("expected placeholder for {input}, got {other:?}")
+            }
         }
     }
 
@@ -699,7 +701,9 @@ mod tests {
         assert_eq!(tokens.len(), 1, "expected 1 token for {input}");
         match &tokens[0] {
             OutFormatToken::Literal(text) => assert_eq!(text, expected, "for {input}"),
-            other => panic!("expected literal for {input}, got {other:?}"),
+            other @ OutFormatToken::Placeholder(_) => {
+                panic!("expected literal for {input}, got {other:?}")
+            }
         }
     }
 
@@ -823,7 +827,7 @@ mod tests {
         assert_eq!(tokens.len(), 1);
         match &tokens[0] {
             OutFormatToken::Literal(s) => assert_eq!(s, "%"),
-            other => panic!("expected literal '%', got {other:?}"),
+            other @ OutFormatToken::Placeholder(_) => panic!("expected literal '%', got {other:?}"),
         }
     }
 
@@ -835,7 +839,9 @@ mod tests {
         assert_eq!(tokens.len(), 1);
         match &tokens[0] {
             OutFormatToken::Literal(s) => assert_eq!(s, "%%"),
-            other => panic!("expected literal '%%', got {other:?}"),
+            other @ OutFormatToken::Placeholder(_) => {
+                panic!("expected literal '%%', got {other:?}")
+            }
         }
     }
 
@@ -911,7 +917,7 @@ mod tests {
         assert_eq!(tokens.len(), 1);
         match &tokens[0] {
             OutFormatToken::Literal(s) => assert_eq!(s, "hello world"),
-            other => panic!("expected literal, got {other:?}"),
+            other @ OutFormatToken::Placeholder(_) => panic!("expected literal, got {other:?}"),
         }
     }
 
@@ -926,7 +932,7 @@ mod tests {
                 assert_eq!(p.format.width(), Some(20));
                 assert_eq!(p.format.align(), PlaceholderAlignment::Left);
             }
-            other => panic!("expected placeholder, got {other:?}"),
+            other @ OutFormatToken::Literal(_) => panic!("expected placeholder, got {other:?}"),
         }
     }
 }

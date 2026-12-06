@@ -357,7 +357,7 @@ fn info_name0_suppresses_verbose_output() {
     let destination = tmp.path().join("quiet.out");
     std::fs::write(&source, b"quiet").expect("write source");
 
-    let (code, stdout, _stderr) = run_with_args([
+    let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
         OsString::from("-v"),
         OsString::from("--info=name0"),
@@ -366,12 +366,13 @@ fn info_name0_suppresses_verbose_output() {
     ]);
 
     assert_eq!(code, 0);
-    #[cfg(unix)]
-    assert!(
-        _stderr.is_empty(),
-        "unexpected stderr: {}",
-        String::from_utf8_lossy(&_stderr)
-    );
+    if cfg!(unix) {
+        assert!(
+            stderr.is_empty(),
+            "unexpected stderr: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+    }
     let rendered = String::from_utf8(stdout).expect("stdout utf8");
     assert!(!rendered.contains("quiet.txt"));
     assert!(rendered.contains("sent"));
@@ -401,7 +402,7 @@ fn info_flist0_suppresses_incremental_banner_at_verbose() {
         OsString::from("-v"),
         OsString::from("--info=flist0"),
         src_arg,
-        dst.clone().into_os_string(),
+        dst.into_os_string(),
     ]);
 
     assert_eq!(code, 0);
@@ -443,7 +444,7 @@ fn info_name0_suppresses_created_directory_notice_at_verbose() {
         OsString::from("-v"),
         OsString::from("--info=name0"),
         src_arg,
-        dst.clone().into_os_string(),
+        dst.into_os_string(),
     ]);
 
     assert_eq!(code, 0);
@@ -480,7 +481,7 @@ fn info_name2_reports_unchanged_entries() {
         String::from_utf8_lossy(&initial.2)
     );
 
-    let (code, stdout, _stderr) = run_with_args([
+    let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
         OsString::from("--info=name2"),
         source.into_os_string(),
@@ -488,12 +489,13 @@ fn info_name2_reports_unchanged_entries() {
     ]);
 
     assert_eq!(code, 0);
-    #[cfg(unix)]
-    assert!(
-        _stderr.is_empty(),
-        "unexpected stderr: {}",
-        String::from_utf8_lossy(&_stderr)
-    );
+    if cfg!(unix) {
+        assert!(
+            stderr.is_empty(),
+            "unexpected stderr: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+    }
     let rendered = String::from_utf8(stdout).expect("stdout utf8");
     assert!(rendered.contains("unchanged.txt"));
 }
@@ -503,7 +505,7 @@ fn info_flag_captured_in_parsed_args() {
     let parsed = crate::frontend::arguments::parse_args(
         ["rsync", "--info=name", "src/", "dst/"]
             .iter()
-            .map(|s| s.to_string()),
+            .map(std::string::ToString::to_string),
     )
     .expect("parse");
     assert!(!parsed.info.is_empty());
@@ -514,7 +516,7 @@ fn info_flag_multiple_values_captured() {
     let parsed = crate::frontend::arguments::parse_args(
         ["rsync", "--info=name", "--info=stats2", "src/", "dst/"]
             .iter()
-            .map(|s| s.to_string()),
+            .map(std::string::ToString::to_string),
     )
     .expect("parse");
     // With value_delimiter(','), clap splits tokens individually
@@ -526,7 +528,7 @@ fn info_flag_comma_separated_captured() {
     let parsed = crate::frontend::arguments::parse_args(
         ["rsync", "--info=name,stats2,copy", "src/", "dst/"]
             .iter()
-            .map(|s| s.to_string()),
+            .map(std::string::ToString::to_string),
     )
     .expect("parse");
     // clap with value_delimiter splits "name,stats2,copy" into 3 values
@@ -538,7 +540,7 @@ fn debug_flag_captured_in_parsed_args() {
     let parsed = crate::frontend::arguments::parse_args(
         ["rsync", "--debug=io", "src/", "dst/"]
             .iter()
-            .map(|s| s.to_string()),
+            .map(std::string::ToString::to_string),
     )
     .expect("parse");
     assert!(!parsed.debug.is_empty());
@@ -652,7 +654,7 @@ fn info_all_enables_comprehensive_output() {
         OsString::from(RSYNC),
         OsString::from("--info=all"),
         source.into_os_string(),
-        destination.clone().into_os_string(),
+        destination.into_os_string(),
     ]);
 
     assert_eq!(code, 0);

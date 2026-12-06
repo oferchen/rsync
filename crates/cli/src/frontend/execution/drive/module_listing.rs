@@ -142,7 +142,7 @@ where
     let mut list_options = ModuleListOptions::default()
         .suppress_motd(no_motd)
         .with_address_mode(address_mode)
-        .with_bind_address(bind_address.map(|addr| addr.socket()))
+        .with_bind_address(bind_address.map(core::client::BindAddress::socket))
         .with_connect_program(connect_program.cloned())
         .with_remote_shell(remote_shell_args)
         .with_rsync_path(rsync_path.cloned())

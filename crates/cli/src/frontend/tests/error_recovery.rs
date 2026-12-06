@@ -35,7 +35,7 @@ fn missing_source_operand_yields_exit_23_and_remaining_files_transfer() {
         OsString::from(RSYNC),
         OsString::from("-r"),
         {
-            let mut p = src_dir.clone().into_os_string();
+            let mut p = src_dir.into_os_string();
             p.push("/");
             p
         },
@@ -70,9 +70,9 @@ fn missing_source_operand_yields_exit_23_and_remaining_files_transfer() {
     // disappears mid-transfer after it was already in the file list.
     let (code, _stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
-        file_a.clone().into_os_string(),
+        file_a.into_os_string(),
         file_b.into_os_string(),
-        file_c.clone().into_os_string(),
+        file_c.into_os_string(),
         dst_dir.clone().into_os_string(),
     ]);
 

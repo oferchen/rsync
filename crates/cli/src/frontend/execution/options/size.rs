@@ -30,8 +30,8 @@ pub(crate) enum SizeParseError {
 impl From<SizeArgError> for SizeParseError {
     fn from(error: SizeArgError) -> Self {
         match error {
-            SizeArgError::Invalid => SizeParseError::Invalid,
-            SizeArgError::TooLarge => SizeParseError::TooLarge,
+            SizeArgError::Invalid => Self::Invalid,
+            SizeArgError::TooLarge => Self::TooLarge,
         }
     }
 }

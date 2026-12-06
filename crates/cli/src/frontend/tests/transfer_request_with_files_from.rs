@@ -128,7 +128,7 @@ fn files_from_embedded_dot_marker_determines_destination_structure() {
         OsString::from(RSYNC),
         OsString::from("-av"),
         OsString::from(format!("--files-from={}", list_path.display())),
-        scratch.clone().into_os_string(),
+        scratch.into_os_string(),
         OsString::from(format!("{}/", dest.display())),
     ]);
 
@@ -193,7 +193,7 @@ fn files_from_dotdir_entry_walks_immediate_children() {
         OsString::from(RSYNC),
         OsString::from("-av"),
         OsString::from(format!("--files-from={}", list_path.display())),
-        scratch.clone().into_os_string(),
+        scratch.into_os_string(),
         OsString::from(format!("{}/", dest.display())),
     ]);
 
@@ -244,7 +244,7 @@ fn files_from_slash_ending_entry_walks_immediate_children() {
         OsString::from(RSYNC),
         OsString::from("-av"),
         OsString::from(format!("--files-from={}", list_path.display())),
-        scratch.clone().into_os_string(),
+        scratch.into_os_string(),
         OsString::from(format!("{}/", dest.display())),
     ]);
 

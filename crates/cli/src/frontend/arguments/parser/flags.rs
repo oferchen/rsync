@@ -87,14 +87,10 @@ fn indexed_values(
     id: &str,
     wrap: fn(OsString) -> StopOption,
 ) -> Vec<(usize, StopOption)> {
-    let indices: Vec<usize> = matches
-        .indices_of(id)
-        .map(Iterator::collect)
-        .unwrap_or_default();
+    let indices: Vec<usize> = matches.indices_of(id).map_or_default(Iterator::collect);
     matches
         .remove_many::<OsString>(id)
-        .map(|values| indices.into_iter().zip(values.map(wrap)).collect())
-        .unwrap_or_default()
+        .map_or_default(|values| indices.into_iter().zip(values.map(wrap)).collect())
 }
 
 /// Resolves a tri-state flag pair where the positive flag takes precedence on tie.

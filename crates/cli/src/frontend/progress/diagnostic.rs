@@ -82,7 +82,7 @@ pub fn set_msgs_to_stderr(value: bool) {
 
 /// Read the recorded `--msgs-to-stderr` setting for the current thread.
 pub fn msgs_to_stderr() -> bool {
-    MSGS_TO_STDERR.with(|cell| cell.get())
+    MSGS_TO_STDERR.with(std::cell::Cell::get)
 }
 
 /// The client-side destination `rwrite()` picks for a given log code.

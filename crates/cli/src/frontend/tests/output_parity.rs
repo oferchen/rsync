@@ -589,7 +589,7 @@ fn parity_totals_raw_level_zero_omits_separators() {
     // upstream: --no-h (level 0) renders byte counters as raw digits with no
     // thousands separators, unlike the default level 1 which groups them.
     // A 1,234,567-byte file must print `Total file size: 1234567 bytes`.
-    let (summary, _temp) = create_known_summary(&[("raw.bin", &[0u8; 1_234_567])]);
+    let (summary, _temp) = create_known_summary(&[("raw.bin", &vec![0u8; 1_234_567])]);
     let output = render_stats(&summary, HumanReadableMode::Raw);
 
     assert!(
@@ -1300,7 +1300,7 @@ fn parity_stats_human_readable_disabled_uses_comma_separators() {
             for part in &parts {
                 if part.contains(',') {
                     // Verify comma is used as thousands separator
-                    let digits_only: String = part.chars().filter(|c| c.is_ascii_digit()).collect();
+                    let digits_only: String = part.chars().filter(char::is_ascii_digit).collect();
                     assert!(
                         !digits_only.is_empty(),
                         "comma-separated value should contain digits: {part:?}"
@@ -1997,8 +1997,8 @@ fn parity_out_format_o_placeholder_shows_operation() {
     let (code, stdout, _stderr) = run_with_args([
         OsString::from(RSYNC),
         OsString::from("--out-format=%o %n"),
-        source.clone().into_os_string(),
-        dest.clone().into_os_string(),
+        source.into_os_string(),
+        dest.into_os_string(),
     ]);
 
     assert_eq!(code, 0);

@@ -125,3 +125,6 @@ toml = { workspace = true }
 [[bench]]
 name = "startup_benchmark"
 harness = false
+
+[lints]
+workspace = true

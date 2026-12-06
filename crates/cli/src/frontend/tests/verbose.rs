@@ -464,7 +464,7 @@ fn level_2_local_brackets_name_list_with_delta_and_total() {
     std::fs::write(source.join("a.txt"), b"hello\n").expect("write a");
     std::fs::write(source.join("b.txt"), b"worldworld\n").expect("write b");
 
-    let mut src_arg = source.clone().into_os_string();
+    let mut src_arg = source.into_os_string();
     src_arg.push("/");
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
@@ -560,7 +560,7 @@ fn level_2_local_delta_total_reports_real_match_counters() {
         .expect("backdate basis");
     std::fs::write(source.join("f.bin"), &updated).expect("write source");
 
-    let mut src_arg = source.clone().into_os_string();
+    let mut src_arg = source.into_os_string();
     src_arg.push("/");
     let (code, stdout, stderr) = run_with_args([
         OsString::from(RSYNC),
@@ -1296,7 +1296,7 @@ fn duplicates_testsuite_emits_bare_name_lines() {
     fs::write(&name1, b"This is the file\n").expect("write name1");
     symlink(&name1, &name2).expect("create symlink");
 
-    let mut from_arg = from.clone().into_os_string();
+    let mut from_arg = from.into_os_string();
     from_arg.push("/");
     let mut argv = vec![OsString::from(RSYNC), OsString::from("-avv")];
     for _ in 0..10 {
@@ -1339,7 +1339,7 @@ fn level_2_all_uptodate_matches_upstream_banner_and_uptodate_lines() {
     std::fs::write(from.join("foo").join("a.txt"), b"alpha").expect("write a");
     std::fs::write(from.join("foo").join("b.txt"), b"bravo").expect("write b");
 
-    let mut from_slash = from.clone().into_os_string();
+    let mut from_slash = from.into_os_string();
     from_slash.push("/");
 
     // Seed the destination so the second invocation finds everything uptodate.
@@ -1413,7 +1413,7 @@ fn level_1_all_uptodate_emits_banner_only() {
     std::fs::create_dir_all(&from).expect("mkdir from");
     std::fs::write(from.join("only.txt"), b"only").expect("write");
 
-    let mut from_slash = from.clone().into_os_string();
+    let mut from_slash = from.into_os_string();
     from_slash.push("/");
 
     let (code, _stdout, _stderr) = run_with_args([
@@ -1535,7 +1535,7 @@ fn level_2_blank_line_precedes_totals_trailer() {
     std::fs::create_dir_all(&from).expect("mkdir from");
     std::fs::write(from.join("trailer.txt"), b"separator").expect("write source");
 
-    let mut from_slash = from.clone().into_os_string();
+    let mut from_slash = from.into_os_string();
     from_slash.push("/");
 
     let (code, stdout, stderr) = run_with_args([
@@ -1648,7 +1648,7 @@ fn itemize_hardlink_already_linked_omits_arrow_suffix() {
     std::fs::hard_link(from.join("leader.bin"), from.join("follower.bin"))
         .expect("source hardlink");
 
-    let mut from_slash = from.clone().into_os_string();
+    let mut from_slash = from.into_os_string();
     from_slash.push("/");
 
     // First pass: create the destination alias.

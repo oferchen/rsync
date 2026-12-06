@@ -103,10 +103,7 @@ fn stats_sparse_transfer_reports_literal_data() {
         .lines()
         .find(|line| line.starts_with("Literal data: "))
         .expect("literal data line present");
-    let numeric_only: String = literal_line
-        .chars()
-        .filter(|ch| ch.is_ascii_digit())
-        .collect();
+    let numeric_only: String = literal_line.chars().filter(char::is_ascii_digit).collect();
     assert_eq!(
         numeric_only,
         sparse_len.to_string(),

@@ -31,7 +31,10 @@ impl MappingParser<UserMapping> for UnixUserMappingParser {
         value: &OsString,
         parsed_chown: Option<&ParsedChown>,
     ) -> Result<UserMapping, core::message::Message> {
-        if parsed_chown.and_then(|parsed| parsed.owner()).is_some() {
+        if parsed_chown
+            .and_then(crate::frontend::execution::chown::ParsedChown::owner)
+            .is_some()
+        {
             return Err(core::rsync_error!(
                 1,
                 "--usermap conflicts with prior --chown user specification"
@@ -53,7 +56,10 @@ impl MappingParser<GroupMapping> for UnixGroupMappingParser {
         value: &OsString,
         parsed_chown: Option<&ParsedChown>,
     ) -> Result<GroupMapping, core::message::Message> {
-        if parsed_chown.and_then(|parsed| parsed.group()).is_some() {
+        if parsed_chown
+            .and_then(crate::frontend::execution::chown::ParsedChown::group)
+            .is_some()
+        {
             return Err(core::rsync_error!(
                 1,
                 "--groupmap conflicts with prior --chown group specification"

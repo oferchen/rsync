@@ -71,7 +71,7 @@ const INVALID_UTF8_NAMES: &[&[u8]] = &[];
 /// Builds `root/src` holding one file per name, every timestamp pinned so the
 /// two listings carry identical dates.
 fn build(root: &Path) {
-    let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_577_836_800);
+    let stamp = SystemTime::UNIX_EPOCH + Duration::from_hours(438288);
     let src = root.join("src");
     fs::create_dir_all(&src).expect("mkdir src");
     for name in PORTABLE_NAMES.iter().chain(INVALID_UTF8_NAMES) {

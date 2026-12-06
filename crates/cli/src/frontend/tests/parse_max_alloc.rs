@@ -383,7 +383,9 @@ fn max_alloc_non_zero_value_still_transfers() {
 fn max_alloc_zero_from_the_environment_transfers() {
     // upstream: options.c:2103-2122 - RSYNC_MAX_ALLOC seeds `max_alloc_arg`,
     // so an environment-supplied zero resolves exactly like the flag.
-    let _lock = ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _lock = ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let _rsh = clear_rsync_rsh();
     let _env = EnvGuard::set("RSYNC_MAX_ALLOC", OsStr::new("0"));
 
