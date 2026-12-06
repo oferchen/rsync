@@ -96,30 +96,8 @@ pub fn run_deadlined_with_stdin(
     budget: Duration,
     stdin: Option<&[u8]>,
 ) -> io::Result<Deadlined> {
-    command.stdin(if stdin.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    });
-    command.stdout(Stdio::piped());
-    command.stderr(Stdio::piped());
-
-    let mut child = command.spawn()?;
+    let (mut child, stdout, stderr) = spawn_drained(command, stdin)?;
     let deadline = Instant::now() + budget;
-
-    if let Some(data) = stdin {
-        let mut sink = child.stdin.take().expect("stdin was piped");
-        let data = data.to_vec();
-        // Detached on purpose: the thread ends when the child consumes the
-        // input or when the pipe closes on child exit. Dropping `sink` there
-        // signals EOF.
-        thread::spawn(move || {
-            let _ = sink.write_all(&data);
-        });
-    }
-
-    let stdout = Drain::spawn(child.stdout.take().expect("stdout was piped"));
-    let stderr = Drain::spawn(child.stderr.take().expect("stderr was piped"));
 
     let status = loop {
         match child.try_wait()? {
@@ -151,6 +129,65 @@ pub fn run_deadlined_with_stdin(
             })
         }
     }
+}
+
+/// Run `command` to completion with no wall-clock budget, feeding `stdin` and
+/// draining both pipes throughout.
+///
+/// For a run whose duration scales with host load and whose caller asserts
+/// behaviour only. Nothing here bounds the wait: a child or descendant that
+/// never closes its output is ended by the test harness's per-test timeout
+/// (nextest `slow-timeout`), not by this function. Always returns
+/// [`Deadlined::Finished`].
+///
+/// # Errors
+///
+/// As [`run_deadlined`], plus a failed wait on the child.
+pub fn run_to_exit_with_stdin(
+    command: &mut Command,
+    stdin: Option<&[u8]>,
+) -> io::Result<Deadlined> {
+    let (mut child, stdout, stderr) = spawn_drained(command, stdin)?;
+    let status = child.wait()?;
+    stdout.wait_for_eof_unbounded();
+    stderr.wait_for_eof_unbounded();
+    Ok(Deadlined::Finished {
+        status,
+        stdout: stdout.snapshot(),
+        stderr: stderr.snapshot(),
+    })
+}
+
+/// Spawn `command` with piped output, start feeding `stdin`, and start
+/// draining both output pipes.
+fn spawn_drained(
+    command: &mut Command,
+    stdin: Option<&[u8]>,
+) -> io::Result<(std::process::Child, Drain, Drain)> {
+    command.stdin(if stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    command.stdout(Stdio::piped());
+    command.stderr(Stdio::piped());
+
+    let mut child = command.spawn()?;
+
+    if let Some(data) = stdin {
+        let mut sink = child.stdin.take().expect("stdin was piped");
+        let data = data.to_vec();
+        // Detached on purpose: the thread ends when the child consumes the
+        // input or when the pipe closes on child exit. Dropping `sink` there
+        // signals EOF.
+        thread::spawn(move || {
+            let _ = sink.write_all(&data);
+        });
+    }
+
+    let stdout = Drain::spawn(child.stdout.take().expect("stdout was piped"));
+    let stderr = Drain::spawn(child.stderr.take().expect("stderr was piped"));
+    Ok((child, stdout, stderr))
 }
 
 /// One child pipe being read to EOF on its own thread.
@@ -189,6 +226,12 @@ impl Drain {
         self.eof
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .is_ok()
+    }
+
+    /// Wait until the pipe reaches EOF, however long that takes. A closed
+    /// channel means the reader thread has ended, which is EOF too.
+    fn wait_for_eof_unbounded(&self) {
+        let _ = self.eof.recv();
     }
 
     fn snapshot(&self) -> Vec<u8> {

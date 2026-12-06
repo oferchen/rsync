@@ -14,6 +14,7 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use test_support::deadline::run_to_exit_with_stdin;
 use test_support::{Deadlined, OcRsyncCliRunner, RunnerError, run_deadlined};
 
 /// Output per stream, comfortably past the 64 KiB pipe buffer on both Linux and
@@ -142,4 +143,46 @@ fn cli_runner_reports_a_timeout_when_a_descendant_holds_the_pipe_open() {
         RunnerError::Timeout { after, .. } => assert_eq!(after, SHORT_BUDGET),
         other => panic!("expected a timeout, got: {other}"),
     }
+}
+
+/// The unbounded run keeps the drain: a child that outwrites the pipe buffer
+/// is collected in full, with its stdin delivered.
+#[test]
+fn run_to_exit_collects_a_child_that_outwrites_the_pipe_buffer() {
+    let script = format!("cat; {}", flood_script());
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(&script);
+    let outcome = run_to_exit_with_stdin(&mut command, Some(b"fed\n")).expect("spawn");
+
+    match outcome {
+        Deadlined::Finished {
+            status,
+            stdout,
+            stderr,
+        } => {
+            assert!(status.success(), "flooding child exited non-zero");
+            assert_eq!(&stdout[..4], b"fed\n", "stdin was not delivered");
+            assert_eq!(stdout.len(), 4 + FLOOD, "stdout was truncated");
+            assert_eq!(stderr.len(), FLOOD, "stderr was truncated");
+        }
+        Deadlined::Expired { budget, .. } => {
+            panic!("an unbounded run reported a budget of {budget:?}")
+        }
+    }
+}
+
+/// `without_timeout` removes the bound, overriding a budget set earlier: a
+/// child that outlives a 200 ms budget still completes.
+#[test]
+fn cli_runner_without_timeout_outlives_a_shorter_budget() {
+    let out = OcRsyncCliRunner::new()
+        .binary("/bin/sh")
+        .args(["-c", "sleep 1; echo done"])
+        .timeout(Duration::from_millis(200))
+        .without_timeout()
+        .run()
+        .expect("an unbounded run must not time out");
+
+    out.assert_success();
+    assert_eq!(out.stdout, b"done\n");
 }
