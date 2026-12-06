@@ -76,7 +76,6 @@ mod options;
 mod overrides;
 pub mod pipelined_state;
 mod plan;
-mod skip_compress;
 pub mod win_copy;
 mod wire_tally;
 
@@ -108,7 +107,6 @@ pub use error::{
 #[cfg(test)]
 pub(crate) use plan::FilterOutcome;
 
-pub use skip_compress::{SkipCompressList, SkipCompressParseError};
 pub(crate) use wire_tally::WireTally;
 pub use wire_tally::WireTotals;
 

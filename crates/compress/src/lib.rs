@@ -68,7 +68,6 @@
 //! - [`zlib`] for the zlib encoder/decoder implementation and API surface.
 //! - [`lz4`] for LZ4 compression (frame format and raw wire protocol blocks).
 //! - [`zstd`] for the Zstandard encoder/decoder implementation.
-//! - [`skip_compress`] for compression tuning based on file type detection.
 //! - `engine` for the transfer pipeline that integrates these helpers.
 
 /// Shared compression algorithm enumeration and default level constants.
@@ -77,8 +76,6 @@ mod common;
 /// LZ4 compression support in both standard frame and rsync raw-block formats.
 #[cfg(feature = "lz4")]
 pub mod lz4;
-/// Compression tuning based on file type detection.
-pub mod skip_compress;
 /// Strategy pattern for runtime compression algorithm selection.
 pub mod strategy;
 /// Raw deflate compression helpers for rsync wire protocol compatibility.
@@ -95,7 +92,6 @@ pub use common::CountingSink;
 /// backend without any dependent crate naming it. Version reports read
 /// this constant because only this crate's `cfg` sees that.
 pub const ZLIB_NG_BACKEND: bool = cfg!(feature = "zlib-ng");
-pub use skip_compress::DEFAULT_SKIP_COMPRESS_SUFFIXES;
 #[cfg(feature = "lz4")]
 pub use strategy::Lz4Strategy;
 #[cfg(feature = "zstd")]

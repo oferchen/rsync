@@ -6,7 +6,6 @@ use std::time::SystemTime;
 use ::metadata::{ChmodModifiers, GroupMapping, ModifyWindow, UserMapping};
 use compress::algorithm::CompressionAlgorithm;
 use compress::zlib::CompressionLevel;
-use engine::SkipCompressList;
 
 use super::builder::ClientConfigBuilder;
 use super::{
@@ -163,13 +162,11 @@ pub struct ClientConfig {
     /// Upstream: `options.c:93 do_compression_threads`,
     /// `token.c:752 ZSTD_c_nbWorkers`.
     pub(super) compression_threads: Option<std::num::NonZeroU8>,
-    pub(super) skip_compress: SkipCompressList,
-    /// Raw `--skip-compress` spec forwarded verbatim to the remote sender.
+    /// `--skip-compress` value forwarded verbatim to the remote sender.
     ///
-    /// `Some` only when the suffix list was explicitly set (CLI or environment);
-    /// the built-in default list forwards nothing, matching upstream's NULL
-    /// `skip_compress` global (options.c:156).
-    pub(super) skip_compress_spec: Option<String>,
+    /// `Some` only when the option was given, matching upstream's NULL
+    /// `skip_compress` global (options.c:157).
+    pub(super) skip_compress_spec: Option<OsString>,
     /// Whether `-C` / `--cvs-exclude` was requested (upstream `cvs_exclude`).
     pub(super) cvs_exclude: bool,
     pub(super) open_noatime: bool,
@@ -431,7 +428,6 @@ impl Default for ClientConfig {
             compression_level: None,
             compression_setting: CompressionSetting::default(),
             compression_threads: None,
-            skip_compress: SkipCompressList::default(),
             skip_compress_spec: None,
             cvs_exclude: false,
             open_noatime: false,

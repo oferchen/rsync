@@ -283,7 +283,6 @@ fn apply_common_daemon_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::SkipCompressList;
 
     // WHY: `--skip-compress` on a `-z` sender must mirror upstream 3.5.1, where
     // set_compression()'s per-file suffix lookup is compiled out (token.c:234,
@@ -335,8 +334,7 @@ mod tests {
     fn client_skip_compress_match_all_never_stores_sender_stream() {
         let config = ClientConfig::builder()
             .compress(true)
-            .skip_compress(SkipCompressList::parse("*").expect("`*` parses"))
-            .skip_compress_spec(Some("*".to_owned()))
+            .skip_compress_spec(Some("*".into()))
             .build();
 
         let server_config = build_server_config_for_generator(&config, &[], Vec::new())

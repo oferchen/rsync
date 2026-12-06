@@ -1036,7 +1036,7 @@ include!("timeout_handling.rs");
 include!("execute_contimeout.rs");
 include!("execute_log_file.rs");
 include!("execute_filter_program.rs");
-include!("execute_skip_compress.rs");
+include!("execute_compress_every_suffix.rs");
 include!("execute_direct_write.rs");
 include!("execute_dry_run.rs");
 include!("files_from_vanished.rs");

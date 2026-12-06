@@ -319,7 +319,7 @@ pub(crate) fn copy_file(
     let append_allowed = context.append_enabled();
     let append_verify = context.append_verify_enabled();
     let whole_file_enabled = context.whole_file_enabled();
-    let compress_enabled = context.should_compress(record_path.as_path());
+    let compress_enabled = context.compress_enabled();
     let relative_for_link = relative.unwrap_or(record_path.as_path());
 
     // upstream: rsync.c:dest_mode() uses `exists` to apply umask-masked source

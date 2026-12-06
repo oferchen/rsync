@@ -175,10 +175,8 @@ fn test_compression_with_multiple_files() {
 }
 
 #[test]
-fn test_skip_compress_default_patterns() {
+fn test_compress_copies_already_compressed_suffixes() {
     run_with_timeout(LOCAL_TIMEOUT, || {
-        // Verify that default skip-compress patterns are applied
-        // (This tests the skip_compress infrastructure in local copy mode)
         let temp = test_support::create_tempdir();
         let source_root = temp.path().join("source");
         let dest_root = temp.path().join("dest");
@@ -186,7 +184,6 @@ fn test_skip_compress_default_patterns() {
         fs::create_dir_all(&source_root).expect("source root");
         fs::create_dir_all(&dest_root).expect("dest root");
 
-        // Create files that match skip-compress patterns
         let data = create_compressible_data(4096);
         touch(&source_root.join("archive.tar.gz"), &data);
         touch(&source_root.join("video.mp4"), &data);
@@ -202,7 +199,6 @@ fn test_skip_compress_default_patterns() {
 
         let summary = core::client::run_client(config).expect("run client");
 
-        // Verify all files copied correctly (skip-compress doesn't affect correctness)
         assert_eq!(fs::read(dest_root.join("archive.tar.gz")).unwrap(), data);
         assert_eq!(fs::read(dest_root.join("video.mp4")).unwrap(), data);
         assert_eq!(fs::read(dest_root.join("text.txt")).unwrap(), data);

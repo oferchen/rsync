@@ -433,10 +433,9 @@ pub(super) fn build_full_daemon_args(
     } else if let Some(spec) = config.skip_compress_spec() {
         // upstream: options.c:3099-3102 - `else { if (skip_compress)
         // safe_arg("--skip-compress", skip_compress); }`. Forwarded only on a
-        // PULL (the remote sender performs the compression). Only an
-        // explicitly-set spec is sent; the built-in default list is never
-        // forwarded.
-        args.push(format!("--skip-compress={spec}"));
+        // PULL (the remote sender performs the compression), and only when
+        // the option was given.
+        args.push(format!("--skip-compress={}", spec.to_string_lossy()));
     }
 
     // upstream: options.c:3104-3105 - `if (max_alloc_arg && max_alloc !=

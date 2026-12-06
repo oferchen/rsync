@@ -118,7 +118,7 @@ fn old_args_level_two_escapes_nothing_like_upstream() {
 fn pull_option_values_match_upstream_argv() {
     let config = ClientConfig::builder()
         .compress(true)
-        .skip_compress_spec(Some("gz/j*g".to_owned()))
+        .skip_compress_spec(Some("gz/j*g".into()))
         .files_from(FilesFromSource::RemoteFile("/f rom~".to_owned()))
         .checksum_choice(StrongChecksumChoice::parse("md5").expect("md5"))
         .remote_options(["--log-file=/l g*"])

@@ -21,7 +21,6 @@ use protocol::iconv::FilenameConverter;
 use crate::batch::BatchWriter;
 use crate::local_copy::executor::SparseDetectStrategy;
 use crate::local_copy::filter_program::FilterProgram;
-use crate::local_copy::skip_compress::SkipCompressList;
 use crate::signature::SignatureAlgorithm;
 
 /// Controls when deletion sweeps run relative to content transfers.
@@ -275,7 +274,6 @@ pub struct LocalCopyOptions {
     /// Worker count for `ZSTD_c_nbWorkers`, only meaningful for zstd.
     /// upstream: `token.c:752`, `options.c:93`.
     pub(super) compression_threads: Option<NonZeroU8>,
-    pub(super) skip_compress: SkipCompressList,
     pub(super) open_noatime: bool,
     pub(super) whole_file: Option<bool>,
     pub(super) copy_links: bool,
@@ -454,7 +452,6 @@ impl LocalCopyOptions {
             compression_level_override: None,
             compression_level: CompressionLevel::Default,
             compression_threads: None,
-            skip_compress: SkipCompressList::default(),
             open_noatime: false,
             whole_file: None,
             copy_links: false,

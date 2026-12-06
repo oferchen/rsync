@@ -6,9 +6,7 @@ use std::num::{NonZeroU8, NonZeroU32};
 
 use compress::algorithm::CompressionAlgorithm;
 use compress::zlib::CompressionLevel;
-use core::client::{
-    BandwidthLimit, CompressRequest, CompressionSetting, SkipCompressList, parse_skip_compress_list,
-};
+use core::client::{BandwidthLimit, CompressRequest, CompressionSetting};
 use core::message::Role;
 use core::rsync_error;
 use logging_sink::MessageSink;
@@ -77,10 +75,9 @@ pub(crate) struct DerivedSettings {
     pub(crate) modify_window_setting: Option<i64>,
     pub(crate) compress: bool,
     pub(crate) compression_level_override: Option<CompressionLevel>,
-    pub(crate) skip_compress_list: Option<SkipCompressList>,
-    /// Raw `--skip-compress` spec forwarded to the remote sender; `Some` only
+    /// `--skip-compress` value forwarded to the remote sender; `Some` only
     /// when `--skip-compress` is given.
-    pub(crate) skip_compress_spec: Option<String>,
+    pub(crate) skip_compress_spec: Option<OsString>,
     pub(crate) compression_setting: CompressionSetting,
     pub(crate) compression_algorithm: Option<CompressionAlgorithm>,
     /// Raw `--compress-choice` name preserved for the `--debug=NSTR` summary
@@ -421,8 +418,7 @@ where
 struct CompressionResult {
     compress: bool,
     compression_level_override: Option<CompressionLevel>,
-    skip_compress_list: Option<SkipCompressList>,
-    skip_compress_spec: Option<String>,
+    skip_compress_spec: Option<OsString>,
     compression_setting: CompressionSetting,
     compression_algorithm: Option<CompressionAlgorithm>,
     /// Raw `--compress-choice` name (trimmed, lowercased) preserved for the
@@ -515,20 +511,11 @@ where
         }
     }
 
-    // upstream: options.c:157 - the `skip_compress` global is NULL unless the
-    // `--skip-compress` option is given, and only that explicit value is
-    // forwarded to the remote sender (options.c:3035-3036).
-    let mut skip_compress_spec = None;
-    let skip_compress_list = match skip_compress.as_ref() {
-        Some(value) => match parse_skip_compress_list(value.as_os_str()) {
-            Ok(list) => {
-                skip_compress_spec = Some(value.to_string_lossy().into_owned());
-                Some(list)
-            }
-            Err(message) => return Err(fail_with_message(message, stderr)),
-        },
-        None => None,
-    };
+    // upstream: options.c:157, :781 - `--skip-compress` is a plain string
+    // option. No value is refused (token.c:144 `add_nocompress_suffixes()` has
+    // no error path), and it is only forwarded to the remote sender
+    // (options.c:3100-3101).
+    let skip_compress_spec = skip_compress.clone();
 
     let raw_level = match compress_level {
         Some(value) => match parse_compress_level_value(value.as_os_str()) {
@@ -562,7 +549,6 @@ where
     Ok(CompressionResult {
         compress,
         compression_level_override,
-        skip_compress_list,
         skip_compress_spec,
         compression_setting,
         compression_algorithm,
@@ -723,7 +709,6 @@ where
         modify_window_setting: limits.modify_window_setting,
         compress: compression.compress,
         compression_level_override: compression.compression_level_override,
-        skip_compress_list: compression.skip_compress_list,
         skip_compress_spec: compression.skip_compress_spec,
         compression_setting: compression.compression_setting,
         compression_algorithm: compression.compression_algorithm,

@@ -989,7 +989,6 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
         options
             .with_compression_algorithm(algorithm)
             .with_default_compression_level(config.compression_setting().level_or_default())
-            .with_skip_compress(config.skip_compress().clone())
             .compress(config.compress())
             .with_compression_level_override(config.compression_level())
             // upstream: options.c:89 do_compression_threads, plumbed into

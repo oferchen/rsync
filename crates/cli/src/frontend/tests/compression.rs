@@ -84,19 +84,43 @@ fn compress_level_out_of_range_is_clamped() {
     assert_eq!(parsed.compress_level, Some(OsString::from("12")));
 }
 
+/// upstream: token.c:144 `add_nocompress_suffixes()` and :107 `add_suffix()`
+/// have no error path - `[foo` and `[]` are a literal `[`, any byte is a
+/// suffix letter - so rsync 3.5.2 runs the transfer for every value below
+/// (measured: exit 0, no diagnostic).
 #[test]
-fn skip_compress_invalid_reports_error() {
-    let _lock = ENV_LOCK.lock().expect("env mutex poisoned");
-    let (code, stdout, stderr) = run_with_args([
-        OsString::from(RSYNC),
-        OsString::from("--skip-compress=mp[]"),
-    ]);
+fn skip_compress_accepts_every_value() {
+    let values = ["gz", "mp[3", "mp[]", "]", "gz,zip", "caf\u{e9}", ""]
+        .into_iter()
+        .map(OsString::from);
+    #[cfg(unix)]
+    let values = values.chain([std::os::unix::ffi::OsStringExt::from_vec(vec![0xff])]);
 
-    assert_eq!(code, 1);
-    assert!(stdout.is_empty());
-    let rendered = String::from_utf8(stderr).expect("diagnostic is valid UTF-8");
-    assert!(rendered.contains("invalid --skip-compress specification"));
-    assert!(rendered.contains("empty character class"));
+    for value in values {
+        let tmp = test_support::create_tempdir();
+        let source = tmp.path().join("file.gz");
+        let destination = tmp.path().join("dest.gz");
+        std::fs::write(&source, b"payload").expect("write source");
+        let mut option = OsString::from("--skip-compress=");
+        option.push(&value);
+
+        let (code, stdout, stderr) = run_with_args([
+            OsString::from(RSYNC),
+            OsString::from("-z"),
+            option,
+            source.into_os_string(),
+            destination.clone().into_os_string(),
+        ]);
+
+        assert_eq!(code, 0, "{value:?}: {}", String::from_utf8_lossy(&stderr));
+        assert!(stdout.is_empty(), "{value:?}");
+        assert!(
+            stderr.is_empty(),
+            "{value:?}: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+        assert_eq!(std::fs::read(destination).expect("read dest"), b"payload");
+    }
 }
 
 #[test]
