@@ -49,9 +49,10 @@ impl ServedRoot {
         }
     }
 
-    /// The root's own descriptor, from the ownership walk that entered it.
+    /// The root's own descriptor, opened before the privilege drop.
     ///
-    /// Present for an unchrooted session: the receiver walks the client's
+    /// Present for a session no chroot guards (unchrooted, or the inner path
+    /// of a `/./` chroot): the receiver walks the client's
     /// destination beneath it, never beneath the process working directory.
     #[cfg(unix)]
     #[must_use]

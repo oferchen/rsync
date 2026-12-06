@@ -1161,9 +1161,10 @@ impl ReceiverContext {
     ///
     /// upstream: util1.c:1351-1446 change_dir() - a non-daemon receiver walks
     /// unless `--insecure-links` restores the plain chdir. A daemon serving an
-    /// unchrooted module is in the module root already (clientserver.c:1063)
-    /// and enters the client's destination beneath it through the confined
-    /// walk unless `insecure links = yes`; a chrooted one takes the plain
+    /// module no chroot guards (unchrooted, or the inner path of a `/./`
+    /// chroot) is in the module root already (clientserver.c:1063) and enters
+    /// the client's destination beneath it through the confined walk unless
+    /// `insecure links = yes`; a module chrooted at its root takes the plain
     /// chdir.
     fn destination_entry(&self) -> Entry {
         #[cfg(unix)]
