@@ -689,3 +689,87 @@ fn zstd_encoder_with_workers_roundtrips() {
     assert_eq!(literals, data);
     assert_eq!(blocks, vec![7]);
 }
+
+/// Wraps `payload` in DEFLATED_DATA blocks of at most `piece` bytes.
+fn deflated_blocks(payload: &[u8], piece: usize) -> Vec<u8> {
+    let mut wire = Vec::new();
+    for chunk in payload.chunks(piece) {
+        wire.push(DEFLATED_DATA | (chunk.len() >> 8) as u8);
+        wire.push(chunk.len() as u8);
+        wire.extend_from_slice(chunk);
+    }
+    wire
+}
+
+fn decode_error(wire: &[u8]) -> String {
+    let mut decoder = ZstdTokenDecoder::new().unwrap();
+    let mut cursor = Cursor::new(wire);
+    loop {
+        match decoder.recv_token(&mut cursor) {
+            Ok(CompressedToken::End) => return String::from("stream decoded to its end"),
+            Ok(_) => {}
+            Err(err) => return err.to_string(),
+        }
+    }
+}
+
+/// zstd v0.1 to v0.4 legacy frames are refused the way rsync 3.5.2 refuses
+/// them when linked against a distribution libzstd (`ZSTD_LEGACY_SUPPORT=5`):
+/// "unknown frame descriptor" before any output. Left to the bundled library,
+/// the v0.4 frame below (magic plus an empty header) decodes as a complete
+/// empty frame and v0.1 to v0.3 fail under another code. The refusal must not
+/// depend on how the peer splits the magic across DEFLATED_DATA blocks.
+#[test]
+fn zstd_legacy_frames_before_v05_are_refused_like_a_distribution_libzstd() {
+    let magics = [
+        [0xFD, 0x2F, 0xB5, 0x1E],
+        [0x22, 0xB5, 0x2F, 0xFD],
+        [0x23, 0xB5, 0x2F, 0xFD],
+        [0x24, 0xB5, 0x2F, 0xFD],
+    ];
+    for magic in magics {
+        let mut frame = magic.to_vec();
+        frame.extend_from_slice(&[0u8; 4]);
+        for piece in [8, 4, 3, 2, 1] {
+            let mut wire = deflated_blocks(&frame, piece);
+            wire.push(END_FLAG);
+            let error = decode_error(&wire);
+            assert!(
+                error.contains("ZSTD decomp returned -10 (0 bytes)"),
+                "magic {magic:02x?} in {piece}-byte blocks: {error}"
+            );
+        }
+    }
+}
+
+/// The refusal looks only at the start of a frame. Incompressible data is
+/// stored verbatim, so the four magic bytes can open a DEFLATED_DATA block in
+/// the middle of a current-format frame; that block is data and must decode.
+#[test]
+fn zstd_legacy_magic_bytes_opening_a_block_inside_a_frame_are_data() {
+    let magic = 0xFD2F_B524_u32.to_le_bytes();
+    let mut data = xorshift_bytes(4096, 0x0bad_5eed_0bad_5eed);
+    data[2000..2004].copy_from_slice(&magic);
+    let mut encoder = ZstdTokenEncoder::new(3, None).unwrap();
+    let mut wire = Vec::new();
+    encoder.send_literal(&mut wire, &data).unwrap();
+    encoder.finish(&mut wire).unwrap();
+
+    let mut payload = Vec::new();
+    let mut pos = 0;
+    while (wire[pos] & 0xC0) == DEFLATED_DATA {
+        let len = (usize::from(wire[pos] & 0x3F) << 8) | usize::from(wire[pos + 1]);
+        payload.extend_from_slice(&wire[pos + 2..pos + 2 + len]);
+        pos += 2 + len;
+    }
+    assert_eq!(&wire[pos..], [END_FLAG]);
+    let at = payload
+        .windows(magic.len())
+        .position(|window| window == magic)
+        .expect("incompressible data is stored verbatim");
+
+    let mut rewired = deflated_blocks(&payload[..at], MAX_DATA_COUNT);
+    rewired.extend(deflated_blocks(&payload[at..], MAX_DATA_COUNT));
+    rewired.push(END_FLAG);
+    assert_eq!(decode_events(&rewired), vec![Event::Literal(data)]);
+}
