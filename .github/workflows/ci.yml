@@ -344,7 +344,7 @@ jobs:
         key: test
     - name: Install cargo-nextest
       if: needs.changes.outputs.docs_only != 'true'
-      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
       with:
         tool: cargo-nextest
     - name: Regenerate Cargo.lock
@@ -460,7 +460,7 @@ jobs:
         shared-key: ci-${{ runner.os }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
         key: linux-quic
     - name: Install cargo-nextest
-      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
       with:
         tool: cargo-nextest
     - name: Build quic forwarding (rsync_io + cli + daemon, --features quic)
@@ -859,7 +859,7 @@ jobs:
         shared-key: ci-musl-x86_64-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
     - name: Install cargo-nextest
       if: needs.changes.outputs.docs_only != 'true'
-      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
       with:
         tool: cargo-nextest
     - name: Build
