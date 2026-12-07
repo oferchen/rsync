@@ -475,8 +475,8 @@ pub use page_aligned::{PageAlignedBuffer, page_size, round_up_to_page};
 pub use parallel::{ParallelExecutor, ParallelResult};
 pub use platform_copy::{
     CopyMethod, CopyResult, DefaultPlatformCopy, NoCowPlatformCopy, NoZeroCopyPlatformCopy,
-    PlatformCopy, RequireCowPlatformCopy, try_clonefile, try_fcopyfile, try_ficlone,
-    try_refs_reflink, try_refs_reflink_range,
+    PlatformCopy, RequireCowPlatformCopy, reflink_may_succeed, try_clonefile, try_fcopyfile,
+    try_ficlone, try_refs_reflink, try_refs_reflink_range,
 };
 pub use preallocate::preallocate;
 pub use punch_hole::punch_hole;

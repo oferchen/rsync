@@ -118,6 +118,33 @@ pub fn detect_cow_filesystem(path: &Path) -> io::Result<bool> {
     detect_cow_support(path).map(CowSupport::may_attempt_reflink)
 }
 
+/// Directory whose filesystem answers for a clone that creates `dest`.
+fn probe_dir(dest: &Path) -> &Path {
+    dest.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(dest)
+}
+
+/// Whether a reflink that creates `dest` is worth attempting.
+///
+/// `false` only when the filesystem holding `dest`'s parent is known not to
+/// reflink, from its type or from an earlier failed clone on the same mount
+/// (see `remember_no_reflink`). A probe error answers `true`: the clone
+/// itself then decides. The answer is a capability hint, never a confinement
+/// decision - the clone's own create does that.
+#[must_use]
+pub fn reflink_may_succeed(dest: &Path) -> bool {
+    detect_cow_support(probe_dir(dest)).map_or(true, CowSupport::may_attempt_reflink)
+}
+
+/// Remembers that a clone creating `dest` failed as unsupported, so later
+/// files on the same mount skip the attempt.
+#[cfg(target_os = "linux")]
+pub(crate) fn remember_no_reflink(dest: &Path) {
+    // A failed statfs only loses the cache entry: the next clone probes again.
+    let _ = record_probe_outcome(probe_dir(dest), CowSupport::No);
+}
+
 /// Records the outcome of a confirming FICLONE probe so later callers
 /// for the same mountpoint can skip the syscall when the probe failed
 /// (or treat it as cached success when it worked).
@@ -393,6 +420,33 @@ mod tests {
         record_probe_outcome(&path, CowSupport::No).expect("record outcome");
         let after = detect_cow_support(&path).expect("post-record probe");
         assert_eq!(after, CowSupport::No);
+    }
+
+    /// A clone that failed as unsupported must stop later files in the same
+    /// directory from paying a create, an ioctl and an unlink each: the
+    /// answer is keyed on the destination's parent, not on the file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_clone_turns_the_reflink_hint_off_for_its_directory() {
+        let dir = test_support::create_tempdir();
+        let dest = dir.path().join("file");
+        record_probe_outcome(dir.path(), CowSupport::Yes).expect("record outcome");
+        assert!(reflink_may_succeed(&dest));
+
+        remember_no_reflink(&dest);
+
+        assert!(!reflink_may_succeed(&dest));
+        assert!(!reflink_may_succeed(&dir.path().join("sibling")));
+    }
+
+    /// A probe that cannot run must not veto the clone: the clone's own
+    /// confined create is what decides.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_unprobeable_parent_leaves_the_decision_to_the_clone() {
+        assert!(reflink_may_succeed(Path::new(
+            "/nonexistent-cow-detect-target/file"
+        )));
     }
 
     #[test]
