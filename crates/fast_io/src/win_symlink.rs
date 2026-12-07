@@ -116,7 +116,8 @@ fn try_create_symlink(target: &Path, link: &Path, directory: bool) -> io::Result
     };
 
     // SAFETY: both wide buffers are NUL-terminated and live for the whole
-    // call; `CreateSymbolicLinkW` only reads them and returns success as a bool.
+    // call; `CreateSymbolicLinkW` only reads them and returns a nonzero
+    // `BOOLEAN` on success.
     let ok = unsafe {
         CreateSymbolicLinkW(
             link_w.as_ptr(),
@@ -124,7 +125,7 @@ fn try_create_symlink(target: &Path, link: &Path, directory: bool) -> io::Result
             base | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE,
         )
     };
-    if ok {
+    if ok != 0 {
         return Ok(());
     }
     let err = io::Error::last_os_error();
@@ -137,7 +138,7 @@ fn try_create_symlink(target: &Path, link: &Path, directory: bool) -> io::Result
     // unprivileged one gets the ERROR_PRIVILEGE_NOT_HELD the caller expects.
     // SAFETY: identical invariants to the call above.
     let ok = unsafe { CreateSymbolicLinkW(link_w.as_ptr(), target_w.as_ptr(), base) };
-    if ok {
+    if ok != 0 {
         return Ok(());
     }
     Err(io::Error::last_os_error())
