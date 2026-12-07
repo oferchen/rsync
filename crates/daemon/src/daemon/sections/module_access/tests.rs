@@ -1946,6 +1946,12 @@ mod module_access_tests {
         assert!(!dont_compress_is_match_all("*.gz *.zip"));
         assert!(!dont_compress_is_match_all("gz"));
         assert!(!dont_compress_is_match_all(""));
+        // upstream: token.c:199-211 splits on ' ' only, so a tab or newline
+        // stays inside its token and the list is not the lone `*`.
+        assert!(dont_compress_is_match_all("  *  "));
+        assert!(!dont_compress_is_match_all("*\t*.gz"));
+        assert!(!dont_compress_is_match_all("*.gz\t*"));
+        assert!(!dont_compress_is_match_all("*\n"));
     }
 
     #[test]

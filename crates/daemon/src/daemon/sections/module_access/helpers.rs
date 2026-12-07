@@ -256,15 +256,18 @@ pub(crate) fn sanitize_module_identifier(input: &str) -> Cow<'_, str> {
 ///
 /// Upstream treats a bare `*` token in the sender's dont-compress match list as
 /// a signal to store the entire zlib stream (level 0) rather than compress per
-/// block. Any other suffix present alongside the `*` is discarded.
+/// block. Any other suffix present alongside the `*` is discarded. Only the
+/// space character separates tokens, so a tab stays part of its token.
 ///
 /// # Upstream Reference
 ///
-/// - `token.c:213-218`: `init_set_compression()` optimises a `*` match-string,
-///   setting `per_file_default_level = skip_compression_level` and clearing the
+/// - `token.c:199-211`: `init_set_compression()` skips `' '` and ends a token
+///   at `' '` or the end of the string.
+/// - `token.c:213-218`: it optimises a `*` match-string, setting
+///   `per_file_default_level = skip_compression_level` and clearing the
 ///   per-file suffix tree.
 fn dont_compress_is_match_all(value: &str) -> bool {
-    value.split_whitespace().any(|token| token == "*")
+    value.split(' ').any(|token| token == "*")
 }
 
 /// Builds daemon-side filter rules from the module's filter configuration.
