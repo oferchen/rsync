@@ -229,7 +229,14 @@ impl FileListReader {
     /// - Protocol 30+: Variable-length encoding (varlong30)
     pub(super) fn read_size<R: Read + ?Sized>(&self, reader: &mut R) -> io::Result<u64> {
         let size = self.codec.read_file_size(reader)?;
-        Ok(size as u64)
+        // upstream: flist.c:1351-1354 exit_cleanup(RERR_UNSUPPORTED); the
+        // `Unsupported` kind maps to exit 4.
+        u64::try_from(size).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Offset underflow: file-length is negative",
+            )
+        })
     }
 }
 

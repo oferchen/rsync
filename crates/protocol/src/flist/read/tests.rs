@@ -4,6 +4,7 @@ use std::io::Cursor;
 
 use crate::CompatibilityFlags;
 use crate::ProtocolVersion;
+use crate::codec::ProtocolCodec;
 use crate::flist::entry::FileEntry;
 use crate::flist::flags::{XMIT_EXTENDED_FLAGS, XMIT_IO_ERROR_ENDLIST};
 
@@ -42,6 +43,29 @@ fn read_simple_entry() {
     assert_eq!(read_entry.size(), 100);
     assert_eq!(read_entry.mode(), 0o100644);
     assert_eq!(read_entry.mtime(), 1700000000);
+}
+
+#[test]
+fn negative_file_length_is_refused_as_unsupported() {
+    // upstream: flist.c:1351-1354 - a negative length from the sender ends
+    // the run with RERR_UNSUPPORTED (exit 4). Reading it as an unsigned size
+    // would hand the receiver an 18-exabyte file instead.
+    for protocol in [29u8, 32] {
+        let reader = FileListReader::new(ProtocolVersion::try_from(protocol).unwrap());
+        let mut wire = Vec::new();
+        reader.codec.write_file_size(&mut wire, -1).unwrap();
+        let err = reader.read_size(&mut Cursor::new(&wire)).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::Unsupported,
+            "protocol {protocol}"
+        );
+        assert_eq!(err.to_string(), "Offset underflow: file-length is negative");
+
+        let mut wire = Vec::new();
+        reader.codec.write_file_size(&mut wire, 7).unwrap();
+        assert_eq!(reader.read_size(&mut Cursor::new(&wire)).unwrap(), 7);
+    }
 }
 
 #[test]
