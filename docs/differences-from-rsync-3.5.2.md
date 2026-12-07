@@ -108,6 +108,17 @@ neither.
 `OC_RSYNC_DAEMON_SECCOMP` turn the layers off; `oc-rsync --lsm-status` reports
 what is active.
 
+Landlock changes one set of messages. A path that leaves the transfer's
+directories is refused by the kernel with `Permission denied (13)` before
+oc-rsync's own check runs; that check reports `Too many levels of symbolic
+links (40)`, as rsync 3.5.2 does. It shows when a daemon receives with
+`--delete -K` into a module where a directory symlink points outside the
+module: oc-rsync prints `opendir "a" (in m) failed: Permission denied (13)`
+where rsync 3.5.2 prints `delete_file: unlink(...) failed: Too many levels of
+symbolic links (40)` for each entry. Both exit 23 and neither removes anything
+outside the module. With `OC_RSYNC_NO_LANDLOCK=1` the lines equal rsync
+3.5.2's.
+
 ### Environment variables
 
 [`oc-extension-env-reference.md`](./oc-extension-env-reference.md) is the
