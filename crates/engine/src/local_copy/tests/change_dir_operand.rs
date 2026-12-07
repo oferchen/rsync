@@ -126,3 +126,89 @@ fn delete_missing_args_does_not_reach_a_trailing_slash_operand() {
         "the transfer continues with the remaining operands"
     );
 }
+
+// An operand `dir/name` is stat'd from inside `dir` (flist.c:2860-2871,
+// 2926-2936), so a `dir` that cannot be entered is the reported failure.
+//
+// Measured against rsync 3.5.2 (`-r src/nodir/f out/`, `src/plain/f`,
+// `src/noperm/f`): exit 23 and
+// `rsync: [sender] change_dir "<cwd>/src/nodir" failed: No such file or directory (2)`,
+// `... "<cwd>/src/plain" failed: Not a directory (20)`,
+// `... "<cwd>/src/noperm" failed: Permission denied (13)`.
+#[test]
+fn parent_change_dir_failure_names_the_dir_that_cannot_be_entered() {
+    let temp = create_tempdir();
+    let base = temp.path();
+    fs::write(base.join("file"), b"x").expect("write file");
+    fs::create_dir(base.join("dir")).expect("create dir");
+    let failure = |operand: PathBuf| {
+        operand_parent_change_dir_failure(&operand).map(|(dir, error)| (dir, error.kind()))
+    };
+
+    assert_eq!(
+        failure(base.join("nope/f")),
+        Some((base.join("nope"), io::ErrorKind::NotFound))
+    );
+    assert_eq!(
+        failure(base.join("nope/sub/f")),
+        Some((base.join("nope/sub"), io::ErrorKind::NotFound)),
+        "the split is at the LAST `/`, so the whole dir half is named"
+    );
+    assert_eq!(
+        failure(base.join("file/f")),
+        Some((base.join("file"), io::ErrorKind::NotADirectory))
+    );
+    assert_eq!(
+        failure(base.join("dir/missing")),
+        None,
+        "an enterable dir leaves the operand's own link_stat failure standing"
+    );
+    assert_eq!(
+        failure(PathBuf::from("missing")),
+        None,
+        "an operand without a dir half is stat'd where the sender already is"
+    );
+}
+
+#[test]
+fn delete_missing_args_does_not_reach_an_operand_below_a_missing_dir() {
+    let temp = create_tempdir();
+    let source_root = temp.path().join("src");
+    fs::create_dir(&source_root).expect("create source root");
+    let present = source_root.join("a");
+    fs::write(&present, b"hi\n").expect("write source");
+    let destination_root = temp.path().join("dst");
+    fs::create_dir(&destination_root).expect("create destination");
+    fs::write(destination_root.join("f"), b"keep").expect("write stale file");
+
+    let operands = vec![
+        source_root.join("nope/f").into_os_string(),
+        present.into_os_string(),
+        destination_root.clone().into_os_string(),
+    ];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    let error = plan
+        .execute_with_options(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().delete_missing_args(true),
+        )
+        .expect_err("an unenterable operand dir is a transfer error (exit 23)");
+
+    assert!(error.is_change_dir_failed(), "got {error}");
+    assert_eq!(error.exit_code(), 23);
+    assert!(
+        error.to_string().starts_with("change_dir \"")
+            && error.to_string().contains("nope\" failed: "),
+        "upstream's text names the dir half, not the operand: {error}"
+    );
+    assert_eq!(
+        fs::read(destination_root.join("f")).expect("stale file survives"),
+        b"keep",
+        "the missing-args deletion must never run for this operand"
+    );
+    assert_eq!(
+        fs::read(destination_root.join("a")).expect("sibling operand copied"),
+        b"hi\n",
+        "the transfer continues with the remaining operands"
+    );
+}
