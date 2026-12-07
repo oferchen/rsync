@@ -370,7 +370,7 @@ nix = { version = "0.31", default-features = false }
 # Windows API bindings (high-level) - shared by daemon, metadata, platform (per-crate features)
 windows = "0.101"
 # Windows API bindings (low-level) - shared by engine and fast_io (per-crate features)
-windows-sys = "0.61"
+windows-sys = "0.101"
 # Extended attribute helpers - shared by apple-fs, cli, daemon (dev), engine (dev), metadata (optional)
 xattr = "1.6"
 # Zstandard codec - shared by compress and protocol (optional)

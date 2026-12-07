@@ -478,7 +478,7 @@ mod imp {
         #[allow(unsafe_code)]
         unsafe {
             let info = base.cast::<FILE_RENAME_INFO>();
-            (*info).Anonymous.ReplaceIfExists = replace_existing;
+            (*info).Anonymous.ReplaceIfExists = u8::from(replace_existing);
             (*info).RootDirectory = std::ptr::null_mut();
             (*info).FileNameLength = name_bytes as u32;
             let name_dst = std::ptr::addr_of_mut!((*info).FileName).cast::<u16>();
