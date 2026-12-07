@@ -353,9 +353,10 @@ fn build_cross_source_overlap(
                 if seen_root.insert(name.clone()) {
                     root_names.push(name.clone());
                 }
-                // lstat semantics: a symlink to a directory is not a directory
-                // (its own name is the entry), matching the walker.
-                if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_dir()) {
+                // The entry's own type, not its target's: a symlink to a
+                // directory is not a directory, matching the walker. Read from
+                // the directory entry, so no stat call is made per name.
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     groups.entry(name).or_default().push(path);
                 } else {
                     root_non_dirs.insert(name);
@@ -420,9 +421,8 @@ fn scan_overlap_directory(
             if seen.insert(name.clone()) {
                 names.push(name.clone());
             }
-            let path = entry.path();
-            if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_dir()) {
-                child_groups.entry(name).or_default().push(path);
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                child_groups.entry(name).or_default().push(entry.path());
             } else {
                 non_dirs.insert(name);
             }
