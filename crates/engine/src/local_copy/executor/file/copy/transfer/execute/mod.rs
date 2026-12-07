@@ -24,7 +24,7 @@ mod clonefile;
 /// standard copy path then stages its temp beside the destination and reports
 /// that failure per file, as upstream reports its mkstemp (`receiver.c:465-468`);
 /// upstream has no clone fast path to fail differently.
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 fn is_confinement_refusal(error: &std::io::Error) -> bool {
     error.raw_os_error() == Some(fast_io::errno::ELOOP)
 }

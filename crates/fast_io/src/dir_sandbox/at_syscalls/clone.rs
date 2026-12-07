@@ -107,7 +107,12 @@ pub fn confined_clone_file(
     let c_name =
         CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
 
-    clone_at(source, dirfd, &c_name, fresh)
+    let attempt = clone_at(source, dirfd, &c_name, fresh)?;
+    #[cfg(target_os = "linux")]
+    if matches!(attempt, CloneAttempt::Unsupported) {
+        crate::platform_copy::remember_no_reflink(dest);
+    }
+    Ok(attempt)
 }
 
 /// macOS: `fclonefileat(2)` publishes the clone under the anchored dirfd.

@@ -59,7 +59,12 @@ mod types;
 use std::io;
 use std::path::Path;
 
-pub use cow_detect::{CowSupport, detect_cow_filesystem, detect_cow_support, record_probe_outcome};
+#[cfg(target_os = "linux")]
+pub(crate) use cow_detect::remember_no_reflink;
+pub use cow_detect::{
+    CowSupport, detect_cow_filesystem, detect_cow_support, record_probe_outcome,
+    reflink_may_succeed,
+};
 pub use no_zero_copy::NoZeroCopyPlatformCopy;
 pub use require_cow::RequireCowPlatformCopy;
 pub use types::{CopyMethod, CopyResult, PlatformCopy};
