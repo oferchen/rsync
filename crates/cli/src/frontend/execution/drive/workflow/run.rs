@@ -286,6 +286,7 @@ where
         dry_run,
         list_only,
         remote_shell: _,
+        remote_shell_from_env: _,
         connect_program,
         daemon_port,
         #[cfg(feature = "quic")]
@@ -867,7 +868,12 @@ where
             address_mode,
             bind_address: bind_address.as_ref(),
             connect_program: connect_program.as_ref(),
-            remote_shell: parsed.remote_shell.as_ref(),
+            // upstream: main.c:1505 - only an explicit `-e` carries a
+            // daemon listing over a remote shell.
+            remote_shell: parsed
+                .remote_shell
+                .as_ref()
+                .filter(|_| !parsed.remote_shell_from_env),
             rsync_path: parsed.rsync_path.as_ref(),
             timeout_setting,
             connect_timeout_setting,
@@ -1403,6 +1409,7 @@ where
         name_level,
         iconv: iconv_setting,
         remote_shell: parsed.remote_shell.clone(),
+        remote_shell_from_env: parsed.remote_shell_from_env,
         rsync_path: parsed.rsync_path.clone(),
         early_input: early_input.map(PathBuf::from),
         prefer_aes_gcm,

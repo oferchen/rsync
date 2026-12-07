@@ -570,9 +570,13 @@ fn parsed_args_from_matches(
     // NOT dry_run!"). The receiver skips destination writes under `list_only`
     // independently (see `run_client` mode selection and
     // `TransferFlags::skip_dest_writes`), so we must not conflate the two here.
-    let remote_shell = matches
+    let explicit_remote_shell = matches
         .remove_one::<OsString>("rsh")
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.is_empty());
+    // upstream: main.c:540-542 - RSYNC_RSH is only the default command for a
+    // remote shell that is being spawned anyway; it never sets `shell_cmd`.
+    let remote_shell_from_env = explicit_remote_shell.is_none();
+    let remote_shell = explicit_remote_shell
         .or_else(|| env::var_os("RSYNC_RSH").filter(|value| !value.is_empty()));
     let rsync_path = matches
         .remove_one::<OsString>("rsync-path")
@@ -1609,6 +1613,7 @@ fn parsed_args_from_matches(
         dry_run,
         list_only,
         remote_shell,
+        remote_shell_from_env,
         connect_program,
         remote_options,
         refused_remote_option,

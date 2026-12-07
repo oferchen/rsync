@@ -59,8 +59,13 @@ pub struct ParsedArgs {
     /// Remaining non-option arguments (sources and destination).
     pub remainder: Vec<OsString>,
 
-    /// `--rsh`, `-e` - remote shell command.
+    /// `--rsh`, `-e` - remote shell command, or the `RSYNC_RSH` default.
     pub remote_shell: Option<OsString>,
+
+    /// No `--rsh`/`-e` was given, so `remote_shell` is at most the `RSYNC_RSH`
+    /// default. Upstream reaches a daemon over a remote shell only for an
+    /// explicit `-e` (`main.c:1505`, `daemon_connection = shell_cmd ? 1 : -1`).
+    pub remote_shell_from_env: bool,
 
     /// `--connect-program` - program for direct daemon connection.
     pub connect_program: Option<OsString>,

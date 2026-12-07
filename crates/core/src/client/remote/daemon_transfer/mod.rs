@@ -450,7 +450,7 @@ pub fn run_daemon_over_remote_shell(
     // upstream: main.c:620-628 - when daemon_connection > 0, the remote
     // command is `rsync_path --server --daemon .` with no server_options().
     let shell_args = config
-        .remote_shell()
+        .daemon_remote_shell()
         .ok_or_else(|| invalid_argument_error("daemon-over-remote-shell requires -e/--rsh", 1))?;
 
     // upstream: main.c:1659-1665 - `--contimeout` bounds spawning the helper,

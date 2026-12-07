@@ -332,7 +332,7 @@ fn run_client_internal(
         // upstream: main.c:1615-1630 - when `-e`/`--rsh` is active with `::`,
         // the client spawns SSH with `rsync --server --daemon .` as the remote
         // command, then speaks the daemon protocol over the SSH pipes.
-        let summary = if config.remote_shell().is_some() {
+        let summary = if config.daemon_remote_shell().is_some() {
             remote::run_daemon_over_remote_shell(&config, observer, batch_writer.clone())?
         } else {
             remote::run_daemon_transfer(&config, observer, batch_writer.clone())?
