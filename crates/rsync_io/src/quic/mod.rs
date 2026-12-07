@@ -123,8 +123,8 @@ fn identity_err(err: rustls::Error) -> io::Error {
     }
 }
 
-fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// How the connection ended, recorded once by the driver.
@@ -497,7 +497,7 @@ impl QuicServerSetup {
     ) -> io::Result<Self> {
         let (certificate, chain, key) = identity.materialize()?;
 
-        let versions = rustls::ServerConfig::builder_with_provider(ring_provider())
+        let versions = rustls::ServerConfig::builder_with_provider(crypto_provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(io_err)?;
         // Default off: no `client_ca` means `with_no_client_auth`, byte-identical
@@ -512,7 +512,7 @@ impl QuicServerSetup {
             Some(roots) => {
                 let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
                     Arc::new(roots),
-                    ring_provider(),
+                    crypto_provider(),
                 )
                 .build()
                 .map_err(io_err)?;
@@ -1326,7 +1326,7 @@ mod tests {
 
     /// Drives one `ping`/`pong` round trip against `acceptor` with a client
     /// pinned to `cert` and its cipher family fixed to `cipher`. The acceptor
-    /// offers the full ring suite list, so a completed handshake proves the
+    /// offers the full provider suite list, so a completed handshake proves the
     /// client's restricted offer interoperates, and the stream must report
     /// `expected` as the negotiated suite: the report is what the
     /// `--debug=connect` diagnostic and the interop cells check `--quic-cipher`

@@ -1,6 +1,6 @@
 //! Client-side QUIC cipher-suite selection.
 //!
-//! rustls' ring provider lists its TLS 1.3 cipher suites in a fixed,
+//! rustls' aws-lc-rs provider lists its TLS 1.3 cipher suites in a fixed,
 //! non-adaptive preference order - AES-256-GCM, AES-128-GCM, then
 //! ChaCha20-Poly1305 - regardless of whether the host CPU can accelerate AES.
 //! rustls' own `manual/defaults.rs` documents this and instructs the
@@ -24,15 +24,15 @@ use std::io;
 use std::sync::{Arc, OnceLock};
 
 use rustls::crypto::CryptoProvider;
-use rustls::crypto::cipher::{AeadKey, Iv};
-use rustls::crypto::ring::cipher_suite::{
+use rustls::crypto::aws_lc_rs::cipher_suite::{
     TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
 };
+use rustls::crypto::cipher::{AeadKey, Iv};
 use rustls::quic::{Algorithm, HeaderProtectionKey, PacketKey};
 use rustls::{CipherSuite, CipherSuiteCommon, SupportedCipherSuite, Tls13CipherSuite};
 
 /// Every TLS 1.3 suite a client provider built here can offer.
-const RING_TLS13_SUITES: [SupportedCipherSuite; 3] = [
+const TLS13_SUITES: [SupportedCipherSuite; 3] = [
     TLS13_AES_256_GCM_SHA384,
     TLS13_AES_128_GCM_SHA256,
     TLS13_CHACHA20_POLY1305_SHA256,
@@ -56,8 +56,8 @@ pub(super) fn keyed_suite() -> Option<CipherSuite> {
     KEYED_SUITE.with(Cell::get)
 }
 
-/// A ring suite's QUIC key builder that records the suite whenever packet keys
-/// are derived from it. The keys it returns are ring's own, so packet
+/// A provider suite's QUIC key builder that records the suite whenever packet keys
+/// are derived from it. The keys it returns are the provider's own, so packet
 /// protection is unchanged; only key derivation is observed.
 struct KeyedSuiteProbe {
     inner: &'static dyn Algorithm,
@@ -83,38 +83,40 @@ impl Algorithm for KeyedSuiteProbe {
     }
 }
 
-/// The ring TLS 1.3 suite that `suite` names.
-fn ring_tls13(suite: SupportedCipherSuite) -> &'static Tls13CipherSuite {
+/// The provider's TLS 1.3 suite that `suite` names.
+fn provider_tls13(suite: SupportedCipherSuite) -> &'static Tls13CipherSuite {
     suite
         .tls13()
-        .expect("RING_TLS13_SUITES holds TLS 1.3 suites only")
+        .expect("TLS13_SUITES holds TLS 1.3 suites only")
 }
 
-/// The ring TLS 1.3 suites with their QUIC key builders wrapped in a
+/// The provider's TLS 1.3 suites with their QUIC key builders wrapped in a
 /// [`KeyedSuiteProbe`], built once per process so they can be `'static`.
 fn probed_suites() -> &'static [Tls13CipherSuite; 3] {
     static PROBES: OnceLock<[KeyedSuiteProbe; 3]> = OnceLock::new();
     static SUITES: OnceLock<[Tls13CipherSuite; 3]> = OnceLock::new();
     SUITES.get_or_init(|| {
         let probes = PROBES.get_or_init(|| {
-            RING_TLS13_SUITES.map(|suite| {
-                let ring = ring_tls13(suite);
+            TLS13_SUITES.map(|suite| {
+                let base = provider_tls13(suite);
                 KeyedSuiteProbe {
-                    inner: ring.quic.expect("ring's TLS 1.3 suites support QUIC"),
-                    suite: ring.common.suite,
+                    inner: base
+                        .quic
+                        .expect("the provider's TLS 1.3 suites support QUIC"),
+                    suite: base.common.suite,
                 }
             })
         });
         std::array::from_fn(|i| {
-            let ring = ring_tls13(RING_TLS13_SUITES[i]);
+            let base = provider_tls13(TLS13_SUITES[i]);
             Tls13CipherSuite {
                 common: CipherSuiteCommon {
-                    suite: ring.common.suite,
-                    hash_provider: ring.common.hash_provider,
-                    confidentiality_limit: ring.common.confidentiality_limit,
+                    suite: base.common.suite,
+                    hash_provider: base.common.hash_provider,
+                    confidentiality_limit: base.common.confidentiality_limit,
                 },
-                hkdf_provider: ring.hkdf_provider,
-                aead_alg: ring.aead_alg,
+                hkdf_provider: base.hkdf_provider,
+                aead_alg: base.aead_alg,
                 quic: Some(&probes[i]),
             }
         })
@@ -222,7 +224,7 @@ fn hardware_aes() -> bool {
 /// - `Some(choice)` offers the chosen family's suites (see [`QuicCipher::suites`]),
 ///   fixing the 1-RTT AEAD while keeping the AES-128-GCM suite QUIC requires
 ///   for Initial packets.
-/// - `None` yields the CPU-adaptive default: the bare ring provider
+/// - `None` yields the CPU-adaptive default: the bare aws-lc-rs provider
 ///   (AES-256-GCM, AES-128-GCM, ChaCha20-Poly1305 - byte-identical to today)
 ///   when the host has hardware AES, or a ChaCha20-Poly1305-first reordering
 ///   otherwise. AES-GCM stays available in the reordered case, only lower
@@ -232,7 +234,7 @@ fn hardware_aes() -> bool {
 /// report the suite it negotiated ([`keyed_suite`]); the suite list, its order
 /// and the handshake bytes are unchanged.
 pub(crate) fn client_provider(cipher: Option<QuicCipher>) -> Arc<CryptoProvider> {
-    let base = rustls::crypto::ring::default_provider();
+    let base = rustls::crypto::aws_lc_rs::default_provider();
     let suites = match cipher {
         Some(choice) => choice.suites(),
         // Hardware AES present: keep the default order unchanged so the
@@ -362,7 +364,7 @@ mod tests {
     /// so the offered list - and the ClientHello - is unchanged.
     #[test]
     fn probed_providers_keep_suite_identity_and_order() {
-        for suite in RING_TLS13_SUITES {
+        for suite in TLS13_SUITES {
             assert_eq!(probed(suite).suite(), suite.suite());
         }
     }
@@ -384,7 +386,7 @@ mod tests {
             .position(|s| *s == CipherSuite::TLS13_AES_256_GCM_SHA384)
             .expect("aes present");
         if hardware_aes() {
-            // Byte-identical to the bare ring default: AES ahead of ChaCha20.
+            // Byte-identical to the bare provider default: AES ahead of ChaCha20.
             assert!(aes < chacha, "hardware AES keeps the AES-first default");
         } else {
             assert!(chacha < aes, "no hardware AES prefers ChaCha20");
@@ -392,14 +394,14 @@ mod tests {
     }
 
     /// On a host with hardware AES (all CI/dev machines), the unset default is
-    /// the bare ring provider's exact suite list - the proof that
+    /// the bare aws-lc-rs provider's exact suite list - the proof that
     /// `--quic-cipher` unset is byte-identical to the pre-feature handshake.
     #[test]
-    fn default_matches_bare_ring_provider_on_hardware_aes() {
+    fn default_matches_bare_provider_on_hardware_aes() {
         if !hardware_aes() {
             return;
         }
-        let bare = suite_ids(&Arc::new(rustls::crypto::ring::default_provider()));
+        let bare = suite_ids(&Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
         let adaptive = suite_ids(&client_provider(None));
         assert_eq!(adaptive, bare);
     }

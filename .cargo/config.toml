@@ -45,6 +45,13 @@ rustflags = ["-C", "target-cpu=x86-64-v3"]  # AVX2, FMA, BMI1/2
 [env]
 # Exclude test files from coverage metrics (focus on implementation code)
 CARGO_LLVM_COV_SHOW_ENV = "0"
+# AWS-LC seeds its random generator from the OS and, by default, from a CPU
+# jitter source whose start-up costs about 36 ms in every process (measured on
+# x86_64 Linux, first random request 36.1 ms vs 0.05 ms). That is paid by each
+# `quic://` client run. Opting out leaves the OS generator as the only source,
+# which is what the `ring` provider used before. Read by the aws-lc-sys build
+# script, so it only applies to builds made from this checkout.
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
 
 [alias]
 xtask = "run --package xtask --"

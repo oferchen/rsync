@@ -23,7 +23,7 @@ The repository ships a dedicated GNU compatibility shim and a CI cross-check, bu
 
 - **Cross-compile from Linux.** `cargo-zigbuild` or `cross` against `x86_64-pc-windows-gnu` lets contributors without a Windows host produce a Windows binary. MSVC cross-compilation requires `xwin` plus a Microsoft EULA acceptance.
 - **No MSVC license dependency.** GNU avoids redistributing or accepting Microsoft Build Tools licensing during local development.
-- **OpenSSL linkage.** Some downstream packagers historically prefer the GNU toolchain because OpenSSL builds against MinGW use the same `pkg-config` flow as Linux. oc-rsync uses `rustls`/`ring`, so this advantage does not apply to our build.
+- **OpenSSL linkage.** Some downstream packagers historically prefer the GNU toolchain because OpenSSL builds against MinGW use the same `pkg-config` flow as Linux. oc-rsync uses `rustls` with a bundled crypto provider and no OpenSSL, so this advantage does not apply to our build.
 
 ## 4. Who consumes the GNU build?
 

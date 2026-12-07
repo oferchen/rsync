@@ -36,11 +36,26 @@ Such a build refuses `quic://` and `--quic` with a "not compiled into this
 build" error.
 
 It pulls in `quinn-proto` (the QUIC state machine), `quinn-udp`, and `rustls`
-with the `ring` provider for TLS 1.3. `rcgen` is also linked, for the library's
-ephemeral test identity. The daemon and the client never generate a
-certificate at runtime. Measured on a Linux x86_64 release build, `quic` grows
-the binary from 15,355,480 to 17,165,920 bytes (+1.81 MB, +11.8%) and the
-normal dependency graph from 406 to 420 unique crates (+14).
+with the `aws-lc-rs` provider for TLS 1.3. `aws-lc-rs` compiles AWS-LC (C and
+assembly) from source, so a `quic` build needs a C compiler; it needs no system
+OpenSSL. `rcgen` is also linked, for the library's ephemeral test identity. The
+daemon and the client never generate a certificate at runtime. Measured on a
+Linux x86_64 release build, `quic` grows the binary from 12,948,296 to
+16,938,864 bytes (+3.99 MB, +30.8%) and the normal dependency graph from 292 to
+305 unique crates (+13).
+
+The provider offers the hybrid post-quantum key exchange `X25519MLKEM768`
+first, then `secp384r1`, `X25519` and `secp256r1`. A client's first flight is
+two 1200-byte datagrams instead of one. Builds that used the `ring` provider
+(oc-rsync up to 0.6.4) offer no post-quantum group; a connection with one of
+them settles on a classical group, and transfers work in both directions.
+
+The repository's `.cargo/config.toml` sets `AWS_LC_SYS_NO_JITTER_ENTROPY=1`, so
+AWS-LC takes its randomness from the operating system only, as `ring` did.
+AWS-LC's default adds a CPU jitter source that costs about 36 ms at the start
+of every process, which a `quic://` client would pay on each run. A build made
+outside this checkout (for example `cargo install`) does not read that file;
+set the variable in the build environment to get the same behaviour.
 
 Release artifacts built by `.github/workflows/release-cross.yml` enable `quic`
 for Linux (glibc and musl), macOS and Windows. Releases up to and including

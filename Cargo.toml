@@ -139,8 +139,9 @@ embedded-ssh = ["cli/embedded-ssh", "core/embedded-ssh"]
 # when `quic cert file` and `quic key file` are set. Design:
 # docs/design/quic-transport-policy.md.
 #
-# Packagers: it pulls a pure-Rust crypto surface (quinn-proto, rustls with the
-# ring provider, rcgen) via `rsync_io/quic`; there is no system libssl or
+# Packagers: it pulls quinn-proto, rustls with the aws-lc-rs provider and rcgen
+# via `rsync_io/quic`. aws-lc-rs compiles AWS-LC (C and assembly) from source
+# with the C compiler, so a build needs one; there is no system libssl or
 # OpenSSL requirement. Build with `--no-default-features` to leave it out.
 #
 # `test-support/quic` is named here as well as in `core` and `transfer`: a
@@ -296,12 +297,13 @@ dashmap = "6.1"
 # 0.9.x) by upgrading to rsa 0.10 with the constant-time rewrite. The keys
 # helpers (formerly russh-keys) are now re-exported under russh::keys.
 russh = { version = "0.65.0", default-features = false, features = ["flate2", "ring", "rsa"] }
-# QUIC transport (feature-gated) - quinn's sans-IO core with the rustls/ring
-# provider, driven directly from a dedicated I/O thread (no tokio, no quinn
-# runtime layer). default-features off keeps the aws-lc-rs provider and the
-# platform certificate verifier out of the dependency graph; `ring` 0.17 is
-# already pinned via russh.
-quinn-proto = { version = "0.11.16", default-features = false, features = ["rustls-ring"] }
+# QUIC transport (feature-gated) - quinn's sans-IO core with the
+# rustls/aws-lc-rs provider, driven directly from a dedicated I/O thread (no
+# tokio, no quinn runtime layer). default-features off keeps the platform
+# certificate verifier out of the dependency graph. rustls 0.23.48 deprecates
+# the ring provider (no post-quantum key exchange); `ring` 0.17 stays in the
+# tree only through russh.
+quinn-proto = { version = "0.11.16", default-features = false, features = ["rustls-aws-lc-rs"] }
 # Datagram I/O for the QUIC driver: UDP GSO/GRO, recvmmsg batching, ECN and
 # the don't-fragment bit that path-MTU discovery needs. A safe wrapper crate
 # (the unsafe-code policy's first rung); runtime-independent, no tokio.
@@ -310,9 +312,9 @@ quinn-udp = { version = "0.6.3", default-features = false }
 # Byte buffers for the quinn-proto datagram interface (already in the tree
 # as quinn-proto's own buffer type).
 bytes = "1.12"
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
 # Self-signed certificate generation for QUIC loopback tests
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 # HMAC-SHA1 for writing hashed `known_hosts` entries (HashKnownHosts yes),
 # the `|1|salt|hash` format OpenSSH uses and russh reads back.
 hmac = "0.13"

@@ -99,8 +99,8 @@ pub fn private_ca_file(path: &Path) -> io::Result<QuicTrust> {
 /// daemon's server identity ([`QuicServerIdentity::PemFiles`](super::QuicServerIdentity))
 /// and the client's mutual-TLS certificate ([`ClientAuth::from_pem_files`]) go
 /// through here, so the two sides accept identical file shapes and surface
-/// identical errors. The key is PKCS#8, PKCS#1, or SEC1 (the encodings the ring
-/// provider accepts). Fails loudly - a missing/unreadable file, a malformed PEM
+/// identical errors. The key is PKCS#8, PKCS#1, or SEC1 (the encodings the
+/// aws-lc-rs provider accepts). Fails loudly - a missing/unreadable file, a malformed PEM
 /// certificate, a chain with no certificate, or an unreadable key each return an
 /// [`io::Error`] naming the offending path - rather than yielding an empty chain
 /// that would fail opaquely later in the handshake.
@@ -188,7 +188,7 @@ mod tests {
     use rustls::client::danger::ServerCertVerifier;
     use rustls::pki_types::{ServerName, UnixTime};
 
-    use super::super::{QuicConnector, QuicTrust, ring_provider};
+    use super::super::{QuicConnector, QuicTrust, crypto_provider};
     use super::*;
 
     /// A fresh self-signed certificate, unrelated to any test CA.
@@ -350,7 +350,7 @@ mod tests {
 
         let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
             Arc::new(roots),
-            ring_provider(),
+            crypto_provider(),
         )
         .build()
         .expect("build webpki verifier");
