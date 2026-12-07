@@ -368,7 +368,7 @@ md-5 = { version = "0.10", default-features = false }
 # Unix syscall wrappers - shared by apple-fs, core, platform (per-crate features)
 nix = { version = "0.31", default-features = false }
 # Windows API bindings (high-level) - shared by daemon, metadata, platform (per-crate features)
-windows = "0.62"
+windows = "0.101"
 # Windows API bindings (low-level) - shared by engine and fast_io (per-crate features)
 windows-sys = "0.61"
 # Extended attribute helpers - shared by apple-fs, cli, daemon (dev), engine (dev), metadata (optional)
