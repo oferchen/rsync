@@ -1623,6 +1623,49 @@ fn execute_multi_source_merge_dir_wins_over_colliding_file() {
     );
 }
 
+/// The directory wins whichever operand names it: here the FILE comes first.
+/// upstream `flist.c:3618-3622` keeps the directory "because it might have
+/// contents in the list", so keeping the first operand's file would drop the
+/// later operand's whole subtree from the destination.
+#[test]
+fn execute_multi_source_merge_dir_wins_over_an_earlier_file() {
+    let temp = create_tempdir();
+    let first = temp.path().join("first");
+    let second = temp.path().join("second");
+    fs::create_dir_all(&first).expect("create first");
+    fs::write(first.join("dir-and-not-dir"), b"not-dir").expect("write colliding file");
+    fs::write(first.join("plain"), b"first").expect("write plain");
+    fs::create_dir_all(second.join("dir-and-not-dir")).expect("create second dir");
+    fs::write(second.join("dir-and-not-dir").join("inside"), b"extra").expect("write inside");
+    fs::write(second.join("plain"), b"second").expect("write plain");
+
+    let dest_root = temp.path().join("to");
+    let mut first_op = first.into_os_string();
+    first_op.push(std::path::MAIN_SEPARATOR.to_string());
+    let mut second_op = second.into_os_string();
+    second_op.push(std::path::MAIN_SEPARATOR.to_string());
+    let operands = vec![first_op, second_op, dest_root.clone().into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+
+    plan.execute_with(LocalCopyExecution::Apply)
+        .expect("merge succeeds");
+
+    let collided = dest_root.join("dir-and-not-dir");
+    assert!(
+        collided.is_dir(),
+        "the later operand's directory must win over the first operand's file"
+    );
+    assert_eq!(
+        fs::read(collided.join("inside")).expect("read inside"),
+        b"extra"
+    );
+    assert_eq!(
+        fs::read(dest_root.join("plain")).expect("read plain"),
+        b"first",
+        "two plain files still keep the first operand's copy"
+    );
+}
+
 #[test]
 fn execute_directory_update_only_copies_newer() {
     let temp = create_tempdir();

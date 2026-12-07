@@ -444,6 +444,71 @@ fn a_shared_xattr_list_is_requested_once_from_a_3_5_2_sender() {
     }
 }
 
+/// Two operands merged into one destination can name the same entry as a file
+/// and as a directory. The receiver keeps the directory "because it might have
+/// contents in the list" (`flist.c:3618-3622`) and clears the file. Keeping the
+/// file instead creates it, and every entry below the directory then fails with
+/// `recv_generator: failed to stat ...: Not a directory` and exit 23. An
+/// unrelated file sorts between the two names, so only a search finds the twin.
+#[test]
+fn a_directory_wins_over_a_same_named_file_from_another_operand() {
+    let oc = oc_rsync_binary();
+    let recursions = [None, Some("--no-inc-recursive")];
+    let orders = [["a", "b"], ["b", "a"]];
+    for direction in DIRECTIONS {
+        for (recursion, order) in recursions
+            .into_iter()
+            .flat_map(|recursion| orders.map(|order| (recursion, order)))
+        {
+            let fx = Fixture::new();
+            fs::create_dir_all(fx.src("a")).expect("create a");
+            fs::create_dir_all(fx.src("b/n")).expect("create b/n");
+            fs::write(fx.src("a/n"), "file").expect("write a/n");
+            fs::write(fx.src("a/p"), "between").expect("write a/p");
+            fs::write(fx.src("b/n/k"), "inside").expect("write b/n/k");
+
+            let mut command = Command::new(&oc);
+            command
+                .arg("-r")
+                .args(recursion)
+                .arg("--rsh")
+                .arg(&fx.shim)
+                .arg("--rsync-path")
+                .arg(&oc);
+            for operand in order {
+                let source = format!("{}/", fx.src(operand).display());
+                command.arg(match direction {
+                    Direction::Pull => format!("h:{source}"),
+                    _ => source,
+                });
+            }
+            let dest = format!("{}/dst/", fx.root.display());
+            command.arg(match direction {
+                Direction::Pull => dest,
+                _ => format!("h:{dest}"),
+            });
+            let out = command.output().expect("run the transfer");
+            let cell = format!("{direction:?} {recursion:?} {order:?}");
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{cell}: stderr:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                fs::read_to_string(fx.dst("n/k")).ok().as_deref(),
+                Some("inside"),
+                "{cell}: the directory and its contents land"
+            );
+            assert_eq!(
+                fs::read_to_string(fx.dst("p")).ok().as_deref(),
+                Some("between"),
+                "{cell}: the unrelated file lands"
+            );
+        }
+    }
+}
+
 /// An xattr report on an entry that is not transferred makes the receiver run
 /// `set_file_attrs()` a second time (`receiver.c:921-923`), so a refused
 /// `utimes` is reported once by the generator and once by the receiver.
