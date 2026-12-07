@@ -283,6 +283,17 @@ fn merged_sort_entry(entry: &MergedRootEntry) -> FileEntry {
     }
 }
 
+/// What the cross-source pre-scan learned about destination directories that
+/// several source operands feed. See [`build_cross_source_overlap`].
+#[derive(Default)]
+struct CrossSourceOverlap {
+    /// Per destination directory, the union of every contributor's entry names.
+    keep: HashMap<PathBuf, Vec<OsString>>,
+    /// Destinations one operand names as a directory and another as a
+    /// non-directory.
+    directory_wins: Vec<PathBuf>,
+}
+
 /// Depth bound for the cross-source overlap pre-scan, mirroring the recursive
 /// executor's own nesting cap so a pathological (e.g. bind-mount-looped) tree
 /// cannot recurse unboundedly.
@@ -309,12 +320,18 @@ const CROSS_SCAN_MAX_DEPTH: usize = 1000;
 /// widen protection, never delete more. Unreadable directories are skipped
 /// here - the transfer walk surfaces their errors, and an I/O error blocks
 /// the delete pass anyway (generator.c:304-311).
-fn build_cross_source_keep(
+///
+/// The same scan finds every destination one operand names as a directory and
+/// another as a non-directory. upstream: flist.c:3618-3622 keeps the directory
+/// "because it might have contents in the list", so the non-directory is never
+/// transferred, itemized or counted, whichever operand names it.
+fn build_cross_source_overlap(
     context: &CopyContext,
     plan: &LocalCopyPlan,
     destination_root: &Path,
-) -> HashMap<PathBuf, Vec<OsString>> {
-    let mut map = HashMap::new();
+) -> CrossSourceOverlap {
+    let mut overlap = CrossSourceOverlap::default();
+    let mut root_non_dirs: HashSet<OsString> = HashSet::new();
     let mut root_names: Vec<OsString> = Vec::new();
     let mut seen_root: HashSet<OsString> = HashSet::new();
     // Destination-root child name -> the source DIRECTORIES that feed it.
@@ -340,6 +357,8 @@ fn build_cross_source_keep(
                 // (its own name is the entry), matching the walker.
                 if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_dir()) {
                     groups.entry(name).or_default().push(path);
+                } else {
+                    root_non_dirs.insert(name);
                 }
             }
         } else if let Some(name) = source.path().file_name() {
@@ -352,31 +371,34 @@ fn build_cross_source_keep(
                     .entry(name)
                     .or_default()
                     .push(source.path().to_path_buf());
+            } else {
+                root_non_dirs.insert(name);
             }
         }
     }
 
     for (name, contributors) in groups {
+        let destination = destination_root.join(Path::new(&name));
+        if root_non_dirs.contains(&name) {
+            overlap.directory_wins.push(destination.clone());
+        }
         if contributors.len() >= 2 {
-            scan_overlap_directory(
-                context,
-                &mut map,
-                destination_root.join(Path::new(&name)),
-                &contributors,
-                1,
-            );
+            scan_overlap_directory(context, &mut overlap, destination, &contributors, 1);
         }
     }
-    map.insert(destination_root.to_path_buf(), root_names);
-    map
+    overlap
+        .keep
+        .insert(destination_root.to_path_buf(), root_names);
+    overlap
 }
 
-/// Records the union of `contributors`' entry names under `dest_dir` and
-/// recurses into subdirectories that >= 2 contributors share. See
-/// [`build_cross_source_keep`].
+/// Records the union of `contributors`' entry names under `dest_dir`, the
+/// names a directory wins over a non-directory, and recurses into
+/// subdirectories that >= 2 contributors share. See
+/// [`build_cross_source_overlap`].
 fn scan_overlap_directory(
     context: &CopyContext,
-    map: &mut HashMap<PathBuf, Vec<OsString>>,
+    overlap: &mut CrossSourceOverlap,
     dest_dir: PathBuf,
     contributors: &[PathBuf],
     depth: usize,
@@ -386,6 +408,7 @@ fn scan_overlap_directory(
     }
     let mut names: Vec<OsString> = Vec::new();
     let mut seen: HashSet<OsString> = HashSet::new();
+    let mut non_dirs: HashSet<OsString> = HashSet::new();
     let mut child_groups: HashMap<OsString, Vec<PathBuf>> = HashMap::new();
     for dir in contributors {
         let Ok(read_dir) = fs::read_dir(dir) else {
@@ -400,21 +423,21 @@ fn scan_overlap_directory(
             let path = entry.path();
             if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_dir()) {
                 child_groups.entry(name).or_default().push(path);
+            } else {
+                non_dirs.insert(name);
             }
         }
     }
     for (name, group) in child_groups {
+        let destination = dest_dir.join(Path::new(&name));
+        if non_dirs.contains(&name) {
+            overlap.directory_wins.push(destination.clone());
+        }
         if group.len() >= 2 {
-            scan_overlap_directory(
-                context,
-                map,
-                dest_dir.join(Path::new(&name)),
-                &group,
-                depth + 1,
-            );
+            scan_overlap_directory(context, overlap, destination, &group, depth + 1);
         }
     }
-    map.insert(dest_dir, names);
+    overlap.keep.insert(dest_dir, names);
 }
 
 /// Runs (or defers) the destination-root delete sweep for the merged
@@ -755,12 +778,16 @@ pub(crate) fn copy_sources(
             // a deferred pass (see `effective_delete_timing`). `--relative`
             // operand shapes carry implied parent directories the pre-scan
             // does not model; they keep the legacy deferred behaviour.
-            if multiple_sources
-                && context.options().delete_timing().is_some()
-                && !context.sender_options().relative_paths_enabled()
-            {
-                let cross = build_cross_source_keep(context, plan, destination_path);
-                context.set_cross_source_keep(cross);
+            if multiple_sources && !context.sender_options().relative_paths_enabled() {
+                let overlap = build_cross_source_overlap(context, plan, destination_path);
+                // Claimed up front, the destination is the directory's: the
+                // walk skips a non-directory that lands on a claimed name.
+                for destination in &overlap.directory_wins {
+                    context.claim_destination(destination);
+                }
+                if context.options().delete_timing().is_some() {
+                    context.set_cross_source_keep(overlap.keep);
+                }
             }
 
             // Build the ordered work list. Upstream accumulates every source into
