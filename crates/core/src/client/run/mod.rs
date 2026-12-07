@@ -698,7 +698,7 @@ const fn signature_checksum_nstr_name(
     match algorithm {
         SignatureAlgorithm::Md4 | SignatureAlgorithm::Md4Seeded { .. } => "md4",
         SignatureAlgorithm::Md5 { .. } => "md5",
-        SignatureAlgorithm::Sha1 => "sha1",
+        SignatureAlgorithm::Sha1 | SignatureAlgorithm::Sha1Seeded { .. } => "sha1",
         SignatureAlgorithm::Xxh64 { .. } => "xxh64",
         SignatureAlgorithm::Xxh3 { .. } => "xxh3",
         SignatureAlgorithm::Xxh3_128 { .. } => "xxh128",

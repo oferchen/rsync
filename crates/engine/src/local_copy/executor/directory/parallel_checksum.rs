@@ -65,7 +65,11 @@ impl LocalFileHasher {
             SignatureAlgorithm::Md4 => Self::Md4(Md4::new()),
             SignatureAlgorithm::Md4Seeded { seed } => Self::Md4Seeded(Md4::new(), seed),
             SignatureAlgorithm::Md5 { seed_config } => Self::Md5(Md5::with_seed(seed_config)),
-            SignatureAlgorithm::Sha1 => Self::Sha1(Sha1::new()),
+            // upstream: checksum.c:589-593 sum_init() - the OpenSSL whole-file
+            // sum takes no seed.
+            SignatureAlgorithm::Sha1 | SignatureAlgorithm::Sha1Seeded { .. } => {
+                Self::Sha1(Sha1::new())
+            }
             SignatureAlgorithm::Xxh64 { seed } => Self::Xxh64(Xxh64::new(seed)),
             SignatureAlgorithm::Xxh3 { seed } => Self::Xxh3(Xxh3::new(seed)),
             SignatureAlgorithm::Xxh3_128 { seed } => Self::Xxh3_128(Xxh3_128::new(seed)),
