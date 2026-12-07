@@ -57,7 +57,7 @@ embedded-ssh = [
     # ssh_config CNAME following needs getaddrinfo's canonical name.
     "dep:dns-lookup",
 ]
-# QUIC transport: quinn-proto (sans-IO) + rustls (ring provider) behind an
+# QUIC transport: quinn-proto (sans-IO) + rustls (aws-lc-rs provider) behind an
 # off-by-default gate, driven by a dedicated I/O thread - no async runtime.
 # Establishes a connection with an in-process self-signed certificate and
 # exposes one bidirectional stream as blocking `Read`/`Write`. Not wired into

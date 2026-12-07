@@ -25,7 +25,7 @@ fast_io = { path = "../fast_io" }
 
 # Self-signed certificate generation for the QUIC e2e helpers. Optional and
 # pulled only by the `quic` feature so the common (non-QUIC) test build never
-# compiles the rustls/ring cert stack. Mirrors `rsync_io`'s own `rcgen` gate.
+# compiles the rustls/aws-lc-rs cert stack. Mirrors `rsync_io`'s own `rcgen` gate.
 # `rcgen`'s own `pem` feature is left off (it wants a newer `pem` crate than the
 # workspace pins); the helper PEM-encodes the DER output with `base64` instead,
 # the same shape the `core` connect tests use.
