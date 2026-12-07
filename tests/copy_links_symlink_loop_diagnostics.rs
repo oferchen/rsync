@@ -110,15 +110,21 @@ fn ancestor_loop_unrolls_until_the_kernel_reports_eloop() {
     let run = copy_links(&cwd, "al/");
 
     assert_eq!(run.code, 23, "stderr: {}", run.stderr);
+    // The count is the kernel's to choose. Linux zeroes its followed-link
+    // counter once per lookup (fs/namei.c set_nameidata()) and keeps it when
+    // filename_lookup() repeats a walk that left RCU mode, so a path with 21
+    // to 40 links can report ELOOP early. Every line must still be the loop's
+    // ELOOP diagnostic.
     let errors = error_lines(&run.stderr);
-    assert_eq!(errors.len(), 1, "stderr: {}", run.stderr);
-    assert!(
-        errors[0].starts_with("rsync: [sender] ")
-            && errors[0].contains(&format!("\"{}/al/sub/up/sub/up/", cwd.display()))
-            && errors[0].ends_with(&format!(" failed: {}", eloop_text())),
-        "unexpected diagnostic: {}",
-        errors[0]
-    );
+    assert!(!errors.is_empty(), "stderr: {}", run.stderr);
+    for error in errors {
+        assert!(
+            error.starts_with("rsync: [sender] ")
+                && error.contains(&format!("\"{}/al/sub/up/sub/up/", cwd.display()))
+                && error.ends_with(&format!(" failed: {}", eloop_text())),
+            "unexpected diagnostic: {error}"
+        );
+    }
     assert_eq!(
         fs::read(cwd.join("out/normal.txt")).expect("normal.txt copied"),
         b"n\n"
