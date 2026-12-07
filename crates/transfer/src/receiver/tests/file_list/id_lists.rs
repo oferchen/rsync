@@ -564,3 +564,75 @@ fn inc_recurse_inline_named_entry_is_mapped_once() {
         "a mapped entry must not carry the wire name into the metadata apply"
     );
 }
+
+/// Applies the remap to one entry owned by `sender_uid:sender_gid` under the
+/// given numeric-ids mode and maps, with a uid/gid list naming both ids
+/// `root` when the mode still reads the lists.
+#[cfg(unix)]
+fn remap_numeric(
+    mode: NumericIds,
+    usermap: Option<&str>,
+    groupmap: Option<&str>,
+) -> (Option<u32>, Option<u32>) {
+    use protocol::flist::FileEntry;
+    use protocol::idlist::IdList;
+
+    let handshake = test_handshake();
+    let mut config = config_with_flags(true, true, mode);
+    config.user_mapping = usermap.map(|m| metadata::UserMapping::parse(m).unwrap());
+    config.group_mapping = groupmap.map(|m| metadata::GroupMapping::parse(m).unwrap());
+    let mut ctx = ReceiverContext::new_for_test(&handshake, config);
+    let proto = ctx.protocol().as_u8();
+
+    if !mode.is_explicit() {
+        let mut wire = Vec::new();
+        for id in [1500, 2500] {
+            let mut list = IdList::new();
+            list.add_id(id, Some(b"root".to_vec()));
+            list.write(&mut wire, false, proto).expect("write id list");
+        }
+        ctx.receive_id_lists(&mut Cursor::new(wire))
+            .expect("read id lists");
+    }
+
+    let mut entry = FileEntry::new_file("f".into(), 0, 0o644);
+    entry.set_uid(1500);
+    entry.set_gid(2500);
+    ctx.file_list.push(entry);
+    ctx.remap_flist_ownership_from_id_lists();
+    (ctx.file_list[0].uid(), ctx.file_list[0].gid())
+}
+
+/// `--numeric-ids` skips the name lookup, not `--usermap` / `--groupmap`:
+/// rsync 3.5.2 remaps when `!numeric_ids || usermap` (`groupmap` for groups)
+/// and `recv_add_id()` sees an empty name, so a numeric rule and a `*`
+/// wildcard apply while a name rule cannot match. Before the fix the remap
+/// returned early and the entry kept the sender's ids.
+///
+/// upstream: uidlist.c:488-495 recv_id_list(), uidlist.c:243-286 recv_add_id().
+#[test]
+#[cfg(unix)]
+fn remap_numeric_ids_still_applies_usermap_and_groupmap() {
+    for mode in [NumericIds::Explicit, NumericIds::DaemonForced] {
+        assert_eq!(
+            remap_numeric(mode, Some("1500:7000"), Some("2500:8000")),
+            (Some(7000), Some(8000)),
+            "{mode:?}: numeric rules key on the raw sender id"
+        );
+        assert_eq!(
+            remap_numeric(mode, Some("*:7001"), Some("*:8001")),
+            (Some(7001), Some(8001)),
+            "{mode:?}: `*` matches the empty name"
+        );
+        assert_eq!(
+            remap_numeric(mode, Some("root:7002"), Some("root:8002")),
+            (Some(1500), Some(2500)),
+            "{mode:?}: a name rule cannot match, and the sent names are not resolved"
+        );
+        assert_eq!(
+            remap_numeric(mode, None, None),
+            (Some(1500), Some(2500)),
+            "{mode:?}: no map keeps the raw ids"
+        );
+    }
+}

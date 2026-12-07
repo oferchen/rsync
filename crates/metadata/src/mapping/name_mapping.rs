@@ -138,8 +138,8 @@ impl NameMapping {
     /// When `numeric_ids` is set, the receiver treats every id as nameless:
     /// upstream never transmits id names in that mode, so `recv_add_id` matches
     /// against an empty name. We therefore skip the local name lookup and
-    /// present an empty name, which lets an empty-name matcher (e.g. `:1`)
-    /// match every id while named/wildcard matchers match nothing.
+    /// present an empty name, which lets an empty-name matcher (e.g. `:1`) and
+    /// a bare `*` match every id while named matchers match nothing.
     /// upstream: uidlist.c:parse_name_map/recv_add_id under `numeric_ids`.
     pub(super) fn resolve_rule(
         &self,
@@ -182,7 +182,7 @@ impl NameMapping {
     /// missing name is normalized to `""` (upstream: `if (!name) name = ""`), so
     /// an empty-name matcher matches a nameless id while named/wildcard matchers
     /// do not. Under `numeric_ids` the sender omits names, so the presented name
-    /// is empty and only numeric rules can match.
+    /// is empty and only numeric rules and a bare `*` can match.
     fn resolve_rule_named(
         &self,
         identifier: u32,

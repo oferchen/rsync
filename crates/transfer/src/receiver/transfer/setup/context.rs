@@ -1384,6 +1384,11 @@ impl ReceiverContext {
             self.config.group_mapping.clone(),
             self.config.flags.numeric_ids.maps_numeric(),
         )
+        .with_numeric_scope(
+            self.compat_flags
+                .is_some_and(|f| f.contains(protocol::CompatibilityFlags::INC_RECURSE)),
+            self.config.am_root().is_set(),
+        )
     }
 
     /// Builds the cross-host ACL id remapper (non-Unix: no `--usermap`).

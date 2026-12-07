@@ -28,8 +28,10 @@ use crate::mapping::{GroupMapping, UserMapping};
 /// snapshot first (remote id -> local id, already folded through name-based
 /// NSS resolution when the sender sent names), then apply `--usermap` /
 /// `--groupmap` on top exactly like `metadata::apply::ownership` does for file
-/// owners. When `numeric_ids` is set no remap occurs, matching upstream's
-/// `recv_id_list()` guard.
+/// owners. When `numeric_ids` is set the id-list is skipped and only the
+/// `--usermap` / `--groupmap` rules can apply, keyed on the raw id with an
+/// empty name, and only where upstream calls `match_uid` / `match_gid` for an
+/// unnamed entry (see [`AclIdMapper::with_numeric_scope`]).
 #[derive(Clone, Debug, Default)]
 pub struct AclIdMapper {
     /// Remote uid -> local uid snapshot from the received uid id-list.
@@ -42,8 +44,12 @@ pub struct AclIdMapper {
     /// Parsed `--groupmap` rules, applied after the id-list.
     #[cfg(unix)]
     group_mapping: Option<GroupMapping>,
-    /// When set, ids pass through unchanged (upstream `numeric_ids`).
+    /// When set, the id-list is skipped (upstream `numeric_ids`).
     numeric_ids: bool,
+    /// The transfer uses incremental recursion (upstream `inc_recurse`).
+    inc_recurse: bool,
+    /// Upstream `am_root != 0` on the receiver.
+    am_root: bool,
 }
 
 impl AclIdMapper {
@@ -68,7 +74,24 @@ impl AclIdMapper {
             user_mapping,
             group_mapping,
             numeric_ids,
+            inc_recurse: false,
+            am_root: false,
         }
+    }
+
+    /// Sets the state that decides whether a numeric transfer still maps an
+    /// unnamed ACL id through `--usermap` / `--groupmap`.
+    ///
+    /// upstream: acls.c:945-951 recv_ida_entries() - under incremental
+    /// recursion a user id is matched only for `!numeric_ids` and a group id
+    /// for `!am_root || !numeric_ids`; otherwise uidlist.c:485-486
+    /// recv_id_list() runs match_acl_ids() for `numeric_ids && (usermap ||
+    /// groupmap)` on both kinds.
+    #[must_use]
+    pub const fn with_numeric_scope(mut self, inc_recurse: bool, am_root: bool) -> Self {
+        self.inc_recurse = inc_recurse;
+        self.am_root = am_root;
+        self
     }
 
     /// Builds a mapper from id-list snapshots (non-Unix: no `--usermap`).
@@ -79,6 +102,8 @@ impl AclIdMapper {
             uid_map,
             gid_map,
             numeric_ids,
+            inc_recurse: false,
+            am_root: false,
         }
     }
 
@@ -88,6 +113,16 @@ impl AclIdMapper {
     #[must_use]
     pub fn map_uid(&self, id: u32) -> u32 {
         if self.numeric_ids {
+            // upstream: acls.c:946 and uidlist.c:485-486 - an incremental
+            // transfer never matches the user id; otherwise match_acl_ids()
+            // maps it, and recv_add_id() sees no name.
+            #[cfg(unix)]
+            if !self.inc_recurse
+                && let Some(mapping) = &self.user_mapping
+                && let Ok(Some(remapped)) = mapping.map_uid_named(id, None, true)
+            {
+                return remapped;
+            }
             return id;
         }
         let mapped = self.uid_map.get(&id).copied().unwrap_or(id);
@@ -106,6 +141,15 @@ impl AclIdMapper {
     #[must_use]
     pub fn map_gid(&self, id: u32) -> u32 {
         if self.numeric_ids {
+            // upstream: acls.c:949 - an incremental transfer matches the group
+            // id only when not root; uidlist.c:485-486 otherwise.
+            #[cfg(unix)]
+            if (!self.inc_recurse || !self.am_root)
+                && let Some(mapping) = &self.group_mapping
+                && let Ok(Some(remapped)) = mapping.map_gid_named(id, None, true)
+            {
+                return remapped;
+            }
             return id;
         }
         let mapped = self.gid_map.get(&id).copied().unwrap_or(id);
@@ -172,5 +216,42 @@ mod tests {
         uid.insert(1000u32, 2000u32);
         let m = mapper(uid, HashMap::new(), true);
         assert_eq!(m.map_uid(1000), 1000);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn numeric_ids_still_applies_usermap_and_groupmap() {
+        // WHY: rsync 3.5.2 keeps --usermap/--groupmap for ACL ids under
+        // --numeric-ids, but only where it calls match_uid/match_gid on an
+        // unnamed entry: without incremental recursion both kinds
+        // (uidlist.c:485-486), with it never the user id and the group id only
+        // when not root (acls.c:946-950). Measured live on 3.5.2: a non-root
+        // incremental push maps group 4002->4012 but keeps user 4001; root
+        // keeps both; --no-inc-recursive maps both.
+        let mapper = |inc_recurse, am_root, usermap, groupmap| {
+            let mut uid = HashMap::new();
+            uid.insert(1000u32, 2000u32);
+            AclIdMapper::new(
+                uid,
+                HashMap::new(),
+                Some(UserMapping::parse(usermap).unwrap()),
+                Some(GroupMapping::parse(groupmap).unwrap()),
+                true,
+            )
+            .with_numeric_scope(inc_recurse, am_root)
+        };
+        for am_root in [false, true] {
+            let flat = mapper(false, am_root, "1000:5000", "*:6000");
+            assert_eq!(flat.map_uid(1000), 5000, "numeric usermap rule keys on the raw id");
+            assert_eq!(flat.map_uid(1001), 1001, "no rule and no id-list under numeric ids");
+            assert_eq!(flat.map_gid(77), 6000, "`*` matches the empty name");
+            let named = mapper(false, am_root, "root:5000", "root:6000");
+            assert_eq!(named.map_uid(0), 0, "a name rule never matches without a name");
+            assert_eq!(named.map_gid(0), 0, "a name rule never matches without a name");
+            let inc = mapper(true, am_root, "1000:5000", "77:6000");
+            assert_eq!(inc.map_uid(1000), 1000, "incremental: user id is never matched");
+            let want_gid = if am_root { 77 } else { 6000 };
+            assert_eq!(inc.map_gid(77), want_gid, "incremental: group id matched unless root");
+        }
     }
 }
