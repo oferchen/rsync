@@ -1666,6 +1666,55 @@ fn execute_multi_source_merge_dir_wins_over_an_earlier_file() {
     );
 }
 
+/// Below the destination root the two operands are walked one after the other,
+/// so the rule has to hold there too: the file that loses to a directory is
+/// never transferred. Copying it first and replacing it afterwards ends with
+/// the right tree but reports a transfer rsync 3.5.2 never makes
+/// (`flist.c:3618-3622`).
+#[test]
+fn execute_multi_source_merge_nested_dir_wins_without_copying_the_file() {
+    for file_first in [true, false] {
+        let temp = create_tempdir();
+        let with_file = temp.path().join("with_file");
+        let with_dir = temp.path().join("with_dir");
+        fs::create_dir_all(with_file.join("d")).expect("create with_file/d");
+        fs::write(with_file.join("d").join("n"), b"not-dir").expect("write colliding file");
+        fs::write(with_file.join("d").join("p"), b"plain").expect("write plain");
+        fs::create_dir_all(with_dir.join("d").join("n")).expect("create with_dir/d/n");
+        fs::write(with_dir.join("d").join("n").join("k"), b"inside").expect("write inside");
+
+        let dest_root = temp.path().join("to");
+        let mut operands: Vec<_> = [&with_file, &with_dir]
+            .into_iter()
+            .map(|source| {
+                let mut operand = source.clone().into_os_string();
+                operand.push(std::path::MAIN_SEPARATOR.to_string());
+                operand
+            })
+            .collect();
+        if !file_first {
+            operands.reverse();
+        }
+        operands.push(dest_root.clone().into_os_string());
+        let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+
+        let summary = plan
+            .execute_with(LocalCopyExecution::Apply)
+            .expect("merge succeeds");
+
+        assert_eq!(
+            fs::read(dest_root.join("d").join("n").join("k")).expect("read inside"),
+            b"inside",
+            "file_first={file_first}: the directory and its contents land"
+        );
+        assert_eq!(
+            summary.files_copied(),
+            2,
+            "file_first={file_first}: only d/p and d/n/k are transferred"
+        );
+    }
+}
+
 #[test]
 fn execute_directory_update_only_copies_newer() {
     let temp = create_tempdir();
