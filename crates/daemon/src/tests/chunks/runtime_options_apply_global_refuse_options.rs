@@ -3,7 +3,7 @@ fn runtime_options_apply_global_refuse_options() {
     let mut file = NamedTempFile::new().expect("config file");
     writeln!(
         file,
-        "refuse options = compress, delete\n[docs]\npath = /srv/docs\n[logs]\npath = /srv/logs\nrefuse options = stats\n",
+        "refuse options = compress delete\n[docs]\npath = /srv/docs\n[logs]\npath = /srv/logs\nrefuse options = stats\n",
     )
     .expect("write config");
 

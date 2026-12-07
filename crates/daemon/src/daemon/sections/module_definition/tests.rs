@@ -165,29 +165,24 @@ fn set_auth_users_last_assignment_wins() {
 fn set_refuse_options_stores_options() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     let options = vec!["delete".to_owned(), "hardlinks".to_owned()];
-    let result = builder.set_refuse_options(options.clone(), &test_config_path(), 5);
-    assert!(result.is_ok());
+    builder.set_refuse_options(options.clone());
     assert_eq!(builder.refuse_options, Some(options));
 }
 
-/// A parsed-empty `refuse options` list is a hard error at the setter. An empty
-/// directive value is handled by the caller and never reaches it.
+/// upstream stores `refuse options` as a plain string, so a value with no
+/// token is a list that refuses nothing, not a config error.
 #[test]
-fn set_refuse_options_rejects_empty() {
+fn set_refuse_options_accepts_an_empty_list() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
-    let result = builder.set_refuse_options(vec![], &test_config_path(), 5);
-    assert!(result.is_err());
+    builder.set_refuse_options(vec![]);
+    assert_eq!(builder.refuse_options, Some(vec![]));
 }
 
 #[test]
 fn set_refuse_options_last_assignment_wins() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
-    builder
-        .set_refuse_options(vec!["delete".to_owned()], &test_config_path(), 5)
-        .expect("first list accepted");
-    builder
-        .set_refuse_options(vec!["hardlinks".to_owned()], &test_config_path(), 10)
-        .expect("repeat overwrites");
+    builder.set_refuse_options(vec!["delete".to_owned()]);
+    builder.set_refuse_options(vec!["hardlinks".to_owned()]);
     assert_eq!(builder.refuse_options, Some(vec!["hardlinks".to_owned()]));
 }
 

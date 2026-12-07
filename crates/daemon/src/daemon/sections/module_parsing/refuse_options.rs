@@ -725,10 +725,12 @@ fn is_option_refused(
         } else {
             (false, rule.as_str())
         };
-        let mut pattern = canonical_option(pattern_raw);
-        if pattern.is_empty() {
+        // The rule is used verbatim (options.c:1085-1088): `--delete` or
+        // `delete=x` names no option and so refuses nothing.
+        if pattern_raw.is_empty() {
             continue;
         }
+        let mut pattern = pattern_raw.to_owned();
 
         // upstream: options.c:993-996 - `a` / `archive` rules expand to the
         // character class containing every short letter implied by `-a`.

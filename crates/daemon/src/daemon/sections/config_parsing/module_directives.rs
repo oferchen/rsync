@@ -89,17 +89,7 @@ fn apply_module_directive(
         }
         // upstream: authenticate.c:297-298 - an empty `auth users` lets anyone
         // in; as a P_LOCAL value it also clears an inherited global list.
-        "authusers" if value.is_empty() => builder.set_auth_users(Vec::new()),
-        "authusers" => {
-            let users = parse_auth_user_list(value).map_err(|error| {
-                config_parse_error(
-                    path,
-                    line_number,
-                    format!("invalid 'auth users' directive: {error}"),
-                )
-            })?;
-            builder.set_auth_users(users);
-        }
+        "authusers" => builder.set_auth_users(parse_auth_user_list(value)),
         "authdigest" => {
             builder.set_auth_digest(value);
         }
@@ -111,14 +101,7 @@ fn apply_module_directive(
         // upstream: an empty P_STRING stores "", which refuses nothing.
         "refuseoptions" if value.is_empty() => builder.refuse_options = Some(Vec::new()),
         "refuseoptions" => {
-            let options = parse_refuse_option_list(value).map_err(|error| {
-                config_parse_error(
-                    path,
-                    line_number,
-                    format!("invalid 'refuse options' directive: {error}"),
-                )
-            })?;
-            builder.set_refuse_options(options, path, line_number)?;
+            builder.set_refuse_options(parse_refuse_option_list(value));
         }
         "readonly" => {
             if let Some(parsed) =

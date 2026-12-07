@@ -157,14 +157,7 @@ fn expand_selected_module_vars(module: &mut ModuleDefinition, vars: &HookVariabl
         module.hosts_deny = parse_host_list(&expand_config_vars(&template, vars));
     }
     if let Some(template) = module.deferred.take(DeferredParam::AuthUsers) {
-        let users = expand_config_vars(&template, vars);
-        // upstream: authenticate.c:297 - an empty list lets anyone in, while a
-        // list naming nobody still demands a login that no rule can match.
-        module.auth_users = if users.is_empty() {
-            Vec::new()
-        } else {
-            parse_auth_user_list(&users).unwrap_or_else(|_| vec![AuthUser::new(String::new())])
-        };
+        module.auth_users = parse_auth_user_list(&expand_config_vars(&template, vars));
     }
 }
 
@@ -221,8 +214,7 @@ fn expand_authenticated_module_vars(module: &mut ModuleDefinition, vars: &HookVa
     if let Some(template) = module.deferred.take(DeferredParam::RefuseOptions) {
         // upstream: options.c:1037 - an empty list refuses nothing.
         module.refuse_options =
-            parse_refuse_option_list(&expand_config_vars(&template, &later_vars))
-                .unwrap_or_default();
+            parse_refuse_option_list(&expand_config_vars(&template, &later_vars));
     }
 }
 

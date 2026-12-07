@@ -51,62 +51,20 @@ fn conf_split(value: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Parses a comma/whitespace-separated list with deduplication.
+/// Parses an `auth users` value into its ordered rules.
 ///
-/// Splits input by comma and whitespace, trims tokens, skips empty ones,
-/// deduplicates based on a key function, and transforms tokens for storage.
-///
-/// Deliberately NOT [`conf_split`]: its only caller is
-/// [`parse_refuse_option_list`], and `refuse options` is not one of upstream's
-/// two `conf_strtok` directives.
-fn parse_dedup_list<K, V, F, G>(
-    value: &str,
-    key_fn: F,
-    value_fn: G,
-    empty_error: &str,
-) -> Result<Vec<V>, String>
-where
-    K: Eq + std::hash::Hash,
-    F: Fn(&str) -> K,
-    G: Fn(&str) -> V,
-{
-    let mut items = Vec::new();
-    let mut seen = HashSet::new();
-
-    for segment in value.split(',') {
-        for token in segment.split_whitespace() {
-            let trimmed = token.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-
-            let key = key_fn(trimmed);
-            if seen.insert(key) {
-                items.push(value_fn(trimmed));
-            }
-        }
-    }
-
-    if items.is_empty() {
-        return Err(empty_error.to_owned());
-    }
-
-    Ok(items)
-}
-
-/// Parses a comma/whitespace-separated list of usernames with deduplication.
-///
-/// Usernames are case-preserved but deduplicated case-insensitively.
-/// Group references using `@group` syntax are stored verbatim and resolved to
+/// Every token becomes a rule, in order and in its original case: upstream
+/// tries each token against the connecting user with the case-sensitive
+/// `wildmatch` and stops at the first hit (authenticate.c:351-402), so
+/// `B*:rw b*:deny *` denies `bob`. Folding or de-duplicating names would drop
+/// the rule that decides. Group references using `@group` syntax are stored verbatim and resolved to
 /// membership at authentication time (see `authorize_auth_user`), matching
 /// upstream `auth_server`.
 ///
 /// # Access Level Suffixes
 ///
-/// Entries may include an access level suffix:
-/// - `:ro` - Read-only access (overrides module's read_only setting)
-/// - `:rw` - Read-write access (overrides module's read_only setting)
-/// - `:deny` - Deny access (authentication succeeds but access is blocked)
+/// A name ends at its first `:`; see [`parse_access_suffix`] for how the text
+/// after it selects read-only, read-write or deny.
 ///
 /// # Group Tokens
 ///
@@ -126,72 +84,67 @@ where
 /// - all members of @staff have read-only access
 /// - bob is denied access
 /// - charlie has default access (uses module settings)
-pub(crate) fn parse_auth_user_list(value: &str) -> Result<Vec<AuthUser>, String> {
+pub(crate) fn parse_auth_user_list(value: &str) -> Vec<AuthUser> {
+    // upstream: authenticate.c:297-298 - an empty value lets anyone in.
+    if value.is_empty() {
+        return Vec::new();
+    }
+
     // upstream: authenticate.c:351 iterates this value with conf_strtok(), so a
     // leading comma opts the whole list into comma-only splitting and an entry
-    // may then contain spaces (e.g. a group name like `@domain admins`).
-    let raw_entries: Vec<String> = conf_split(value).into_iter().map(str::to_owned).collect();
+    // may then contain spaces (e.g. a group name like `@domain admins`). Each
+    // token is kept verbatim (including `@group`) and matched at auth time.
+    let rules: Vec<AuthUser> = conf_split(value)
+        .into_iter()
+        .map(|entry| {
+            let (name, access_level) = parse_access_suffix(entry);
+            AuthUser::with_access(name.to_owned(), access_level)
+        })
+        .collect();
 
-    if raw_entries.is_empty() {
-        return Err("must specify at least one username".to_owned());
+    // A value made only of separators still demands a login, and no rule can
+    // match it: every attempt ends in "no matching rule" (authenticate.c:406).
+    if rules.is_empty() {
+        return vec![AuthUser::nobody()];
     }
-
-    let mut result = Vec::new();
-    let mut seen = HashSet::new();
-
-    for entry in raw_entries {
-        let (name_part, access_level) = parse_access_suffix(&entry);
-
-        if name_part.is_empty() {
-            continue;
-        }
-
-        // A bare `@` names no group and cannot authorize anyone; skip it.
-        if name_part == "@" {
-            continue;
-        }
-
-        // upstream: authenticate.c:367-397 `auth_server()` keeps each token
-        // verbatim (including `@group`) and matches it at auth time via
-        // wildmatch / group membership. Do not expand `@group` to member usernames here.
-        let key = name_part.to_ascii_lowercase();
-        if seen.insert(key) {
-            result.push(AuthUser::with_access(name_part.to_owned(), access_level));
-        }
-    }
-
-    if result.is_empty() {
-        return Err("must specify at least one username".to_owned());
-    }
-
-    Ok(result)
+    rules
 }
 
-/// Parses the access level suffix from a username entry.
+/// Splits an `auth users` token into its name and access level.
 ///
-/// Returns the username (without suffix) and the corresponding access level.
+/// upstream: authenticate.c:354-366. The name ends at the FIRST `:`. Only the
+/// first letter after it is read (`d` for deny), or the first two for `ro` and
+/// `rw`, each case-insensitively, so `:Deny`, `:d` and `:RO` all take effect.
+/// Any other text leaves the default access, but the name is still cut at the
+/// colon.
 fn parse_access_suffix(entry: &str) -> (&str, UserAccessLevel) {
-    if let Some(name) = entry.strip_suffix(":ro") {
-        (name, UserAccessLevel::ReadOnly)
-    } else if let Some(name) = entry.strip_suffix(":rw") {
-        (name, UserAccessLevel::ReadWrite)
-    } else if let Some(name) = entry.strip_suffix(":deny") {
-        (name, UserAccessLevel::Deny)
-    } else {
-        (entry, UserAccessLevel::Default)
-    }
+    let Some((name, opts)) = entry.split_once(':') else {
+        return (entry, UserAccessLevel::Default);
+    };
+    let mut letters = opts.bytes().map(|byte| byte.to_ascii_lowercase());
+    let level = match (letters.next(), letters.next()) {
+        (Some(b'd'), _) => UserAccessLevel::Deny,
+        (Some(b'r'), Some(b'o')) => UserAccessLevel::ReadOnly,
+        (Some(b'r'), Some(b'w')) => UserAccessLevel::ReadWrite,
+        _ => UserAccessLevel::Default,
+    };
+    (name, level)
 }
 
-/// Parses a comma/whitespace-separated list of refused options with deduplication.
+/// Splits a `refuse options` value into its rules.
 ///
-/// Options are normalized to lowercase for both storage and deduplication.
-pub(crate) fn parse_refuse_option_list(value: &str) -> Result<Vec<String>, String> {
-    parse_dedup_list(
-        value,
-        str::to_ascii_lowercase,
-        str::to_ascii_lowercase,
-        "must specify at least one option",
-    )
+/// upstream: options.c:1079-1093 set_refuse_options(). The only separator is
+/// the space character, and every token is applied in order with the last
+/// match winning, so `delete !delete delete` refuses `--delete`. Tokens keep
+/// their case because the rules are matched with the case-sensitive
+/// `wildmatch` (options.c:1000-1001): `H` names `--hard-links`, not `-h`. A
+/// comma or tab is part of its token, as it is upstream.
+pub(crate) fn parse_refuse_option_list(value: &str) -> Vec<String> {
+    value
+        .split(' ')
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Classification of a boolean directive value, mirroring the branches of
@@ -540,14 +493,14 @@ mod conf_strtok_tests {
 
     #[test]
     fn auth_users_honours_the_leading_comma_form() {
-        let users = parse_auth_user_list(",domain admins,alice").expect("comma-only list parses");
+        let users = parse_auth_user_list(",domain admins,alice");
         let names: Vec<&str> = users.iter().map(|u| u.username.as_str()).collect();
         assert_eq!(names, ["domain admins", "alice"]);
     }
 
     #[test]
     fn auth_users_without_a_leading_comma_still_splits_on_whitespace() {
-        let users = parse_auth_user_list("alice bob").expect("plain list parses");
+        let users = parse_auth_user_list("alice bob");
         let names: Vec<&str> = users.iter().map(|u| u.username.as_str()).collect();
         assert_eq!(names, ["alice", "bob"]);
     }

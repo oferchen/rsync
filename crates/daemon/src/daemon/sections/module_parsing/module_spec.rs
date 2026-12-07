@@ -444,9 +444,7 @@ fn apply_inline_module_options(
                 module.hosts_deny = patterns;
             }
             "authusers" => {
-                let users = parse_auth_user_list(value).map_err(|error| {
-                    config_error(format!("invalid 'auth users' directive: {error}"))
-                })?;
+                let users = parse_auth_user_list(value);
                 if users.is_empty() {
                     return Err(config_error(
                         "'auth users' option must list at least one user".to_owned(),
@@ -466,10 +464,7 @@ fn apply_inline_module_options(
                 module.secrets_file = Some(PathBuf::from(unescape_module_component(value)));
             }
             "refuseoptions" => {
-                let options = parse_refuse_option_list(value).map_err(|error| {
-                    config_error(format!("invalid 'refuse options' directive: {error}"))
-                })?;
-                module.refuse_options = options;
+                module.refuse_options = parse_refuse_option_list(value);
             }
             "uid" => {
                 let uid = parse_uid_setting(value)

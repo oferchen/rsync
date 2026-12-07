@@ -11,65 +11,112 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_auth_user_list_single() {
-        let result = parse_auth_user_list("alice").unwrap();
+        let result = parse_auth_user_list("alice");
         assert_eq!(usernames(&result), vec!["alice"]);
         assert_eq!(result[0].access_level, UserAccessLevel::Default);
     }
 
     #[test]
     fn parse_auth_user_list_multiple_comma() {
-        let result = parse_auth_user_list("alice, bob, charlie").unwrap();
+        let result = parse_auth_user_list("alice, bob, charlie");
         assert_eq!(usernames(&result), vec!["alice", "bob", "charlie"]);
     }
 
     #[test]
     fn parse_auth_user_list_multiple_whitespace() {
-        let result = parse_auth_user_list("alice bob charlie").unwrap();
+        let result = parse_auth_user_list("alice bob charlie");
         assert_eq!(usernames(&result), vec!["alice", "bob", "charlie"]);
     }
 
     #[test]
-    fn parse_auth_user_list_deduplicates() {
-        let result = parse_auth_user_list("alice, ALICE, bob").unwrap();
-        assert_eq!(usernames(&result), vec!["alice", "bob"]);
+    fn parse_auth_user_list_keeps_every_rule_in_order() {
+        // upstream: authenticate.c:351-402 tries every token in order with the
+        // case-sensitive wildmatch. Dropping `b*:deny` as a case-folded
+        // duplicate of `B*` let `bob` fall through to `*` and log in.
+        let result = parse_auth_user_list("B*:rw b*:deny *");
+        assert_eq!(usernames(&result), vec!["B*", "b*", "*"]);
+        assert_eq!(result[1].access_level, UserAccessLevel::Deny);
     }
 
     #[test]
-    fn parse_auth_user_list_empty() {
-        let result = parse_auth_user_list("");
-        assert!(result.is_err());
+    fn parse_auth_user_list_cuts_the_name_at_the_first_colon() {
+        // upstream: authenticate.c:354-366 - the name ends at the first `:`,
+        // then one letter (`d`) or two (`ro`, `rw`) are read without regard to
+        // case. An exact lower-case suffix match left `alice:Deny` as a name
+        // nobody has, so alice was let in by a later `*`.
+        let cases = [
+            ("alice:Deny", "alice", UserAccessLevel::Deny),
+            ("alice:DENY", "alice", UserAccessLevel::Deny),
+            ("alice:d", "alice", UserAccessLevel::Deny),
+            ("alice:denied", "alice", UserAccessLevel::Deny),
+            ("alice:RO", "alice", UserAccessLevel::ReadOnly),
+            ("alice:Rw", "alice", UserAccessLevel::ReadWrite),
+            ("alice:rwx", "alice", UserAccessLevel::ReadWrite),
+            ("alice:r", "alice", UserAccessLevel::Default),
+            ("alice:x", "alice", UserAccessLevel::Default),
+            ("a:b:ro", "a", UserAccessLevel::Default),
+        ];
+        for (entry, name, level) in cases {
+            let result = parse_auth_user_list(entry);
+            assert_eq!(usernames(&result), vec![name], "{entry}");
+            assert_eq!(result[0].access_level, level, "{entry}");
+        }
     }
 
     #[test]
-    fn parse_auth_user_list_whitespace_only() {
-        let result = parse_auth_user_list("   ");
-        assert!(result.is_err());
+    fn parse_auth_user_list_empty_value_lets_anyone_in() {
+        // upstream: authenticate.c:297-298.
+        assert!(parse_auth_user_list("").is_empty());
+    }
+
+    #[test]
+    fn parse_auth_user_list_of_separators_demands_a_login_nobody_passes() {
+        // upstream: the value is non-empty, so auth_server() asks for a login,
+        // and with no token every user ends in "no matching rule". Rejecting
+        // the config, or reading it as "no restriction", are both wrong.
+        for value in ["   ", " , ,  ", "\t"] {
+            let rules = parse_auth_user_list(value);
+            assert_eq!(
+                usernames(&rules),
+                vec![AuthUser::nobody().username.as_str()],
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_auth_user_list_keeps_a_rule_with_an_empty_name() {
+        // upstream: `:deny` leaves an empty pattern that matches only an empty
+        // username; the list still continues to `*` for everyone else.
+        let rules = parse_auth_user_list(":deny *");
+        assert_eq!(usernames(&rules), vec!["", "*"]);
+        assert_eq!(rules[0].access_level, UserAccessLevel::Deny);
     }
 
     #[test]
     fn parse_auth_user_list_with_ro_suffix() {
-        let result = parse_auth_user_list("alice:ro").unwrap();
+        let result = parse_auth_user_list("alice:ro");
         assert_eq!(usernames(&result), vec!["alice"]);
         assert_eq!(result[0].access_level, UserAccessLevel::ReadOnly);
     }
 
     #[test]
     fn parse_auth_user_list_with_rw_suffix() {
-        let result = parse_auth_user_list("alice:rw").unwrap();
+        let result = parse_auth_user_list("alice:rw");
         assert_eq!(usernames(&result), vec!["alice"]);
         assert_eq!(result[0].access_level, UserAccessLevel::ReadWrite);
     }
 
     #[test]
     fn parse_auth_user_list_with_deny_suffix() {
-        let result = parse_auth_user_list("alice:deny").unwrap();
+        let result = parse_auth_user_list("alice:deny");
         assert_eq!(usernames(&result), vec!["alice"]);
         assert_eq!(result[0].access_level, UserAccessLevel::Deny);
     }
 
     #[test]
     fn parse_auth_user_list_mixed_access_levels() {
-        let result = parse_auth_user_list("alice:rw, bob:ro, charlie:deny, dave").unwrap();
+        let result = parse_auth_user_list("alice:rw, bob:ro, charlie:deny, dave");
         assert_eq!(usernames(&result), vec!["alice", "bob", "charlie", "dave"]);
         assert_eq!(result[0].access_level, UserAccessLevel::ReadWrite);
         assert_eq!(result[1].access_level, UserAccessLevel::ReadOnly);
@@ -79,26 +126,46 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_refuse_option_list_single() {
-        let result = parse_refuse_option_list("delete").unwrap();
-        assert_eq!(result, vec!["delete"]);
+        assert_eq!(parse_refuse_option_list("delete"), vec!["delete"]);
     }
 
     #[test]
     fn parse_refuse_option_list_multiple() {
-        let result = parse_refuse_option_list("delete, chmod, chown").unwrap();
-        assert_eq!(result, vec!["delete", "chmod", "chown"]);
+        assert_eq!(
+            parse_refuse_option_list("  delete  chmod chown "),
+            vec!["delete", "chmod", "chown"]
+        );
     }
 
     #[test]
-    fn parse_refuse_option_list_deduplicates() {
-        let result = parse_refuse_option_list("delete, DELETE, chmod").unwrap();
-        assert_eq!(result, vec!["delete", "chmod"]);
+    fn parse_refuse_option_list_keeps_case_order_and_repeats() {
+        // upstream: options.c:1079-1093 applies every token in order and
+        // matches with the case-sensitive wildmatch. Lower-casing turned `H`
+        // (--hard-links) into `h`, and de-duplication dropped the final
+        // `delete` that re-refuses after `!delete`.
+        assert_eq!(
+            parse_refuse_option_list("H no-H delete !delete delete"),
+            vec!["H", "no-H", "delete", "!delete", "delete"]
+        );
     }
 
     #[test]
-    fn parse_refuse_option_list_empty() {
-        let result = parse_refuse_option_list("");
-        assert!(result.is_err());
+    fn parse_refuse_option_list_splits_on_the_space_character_only() {
+        // upstream: options.c:1080-1083 - a comma or tab stays in its token.
+        assert_eq!(
+            parse_refuse_option_list("delete, compress"),
+            vec!["delete,", "compress"]
+        );
+        assert_eq!(
+            parse_refuse_option_list("delete\tcompress"),
+            vec!["delete\tcompress"]
+        );
+    }
+
+    #[test]
+    fn parse_refuse_option_list_without_tokens_is_empty() {
+        assert!(parse_refuse_option_list("").is_empty());
+        assert!(parse_refuse_option_list("   ").is_empty());
     }
 
     #[test]
