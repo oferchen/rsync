@@ -430,56 +430,39 @@ pub(super) fn resolve_duplicate(
     }
 }
 
-/// Scans backward from a directory entry for an active, same-named non-dir
-/// earlier in the sorted list.
+/// Finds the active non-directory that has the same name as the directory at
+/// `dir_idx` and sorts before it.
 ///
-/// The primary adjacent-name check catches a directory whose same-named non-dir
-/// twin sorts immediately before it. This handles the non-adjacent case: files
-/// sort before directories, but an entry such as `item!` (a byte that sorts
-/// before `/`) can sit between the exact same-named non-dir `item` and the
-/// directory `item` (which sorts as `item/`). Only names equal to this dir's
-/// name, or extending it with a byte that sorts before `/`, can lie in that
-/// span, so the scan stops once it leaves the zone. Tombstoned slots keep their
-/// position and are skipped without ending the scan.
+/// Files sort before every directory of their level, so any number of
+/// unrelated files can lie between the two; only a search in sort order finds
+/// the twin. Cleared slots keep their position and are stepped over.
 ///
 /// # Upstream Reference
 ///
-/// - `flist.c:3597-3604` - "Make sure that this directory doesn't duplicate a
-///   non-directory earlier in the list." Upstream temporarily sets
-///   `file->mode = S_IFREG` and calls `flist_find()` (a binary search over the
-///   sorted array) to locate the twin.
+/// - `flist.c:3608-3615` - "Make sure that this directory doesn't duplicate a
+///   non-directory earlier in the list." Upstream sets `file->mode = S_IFREG`
+///   and calls `flist_find()` with `flist->high` at the previous kept entry.
+/// - `flist.c:3383-3421` - `flist_find()`, a binary search that walks off
+///   cleared slots.
 fn find_regfile_dup(file_list: &[FileEntry], dir_idx: usize) -> Option<usize> {
-    let dir_name = file_list[dir_idx].name_bytes();
-    let dir_name = dir_name.as_ref();
-    let mut k = dir_idx;
-    while k > 0 {
-        k -= 1;
-        // Tombstones keep their slot; skip them and keep scanning.
-        if !file_list[k].is_active() {
+    let dir = &file_list[dir_idx];
+    let dir_name = dir.name_bytes();
+    let probe = SortKey {
+        rooted: dir.is_rooted(),
+        ..SortKey::for_name(&dir_name, false)
+    };
+    let (mut low, mut high) = (0usize, dir_idx);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let Some(at) = (mid..high).find(|&k| file_list[k].is_active()) else {
+            high = mid;
             continue;
-        }
-        // A name of the other rootedness is a different name, and it lies
-        // outside the zone.
-        if file_list[k].is_rooted() != file_list[dir_idx].is_rooted() {
-            break;
-        }
-        let name = file_list[k].name_bytes();
-        let name = name.as_ref();
-        if name == dir_name {
-            if !file_list[k].is_dir() {
-                return Some(k);
-            }
-            // A same-named dir is handled via the adjacent-name path; keep
-            // scanning past it for an earlier non-dir twin.
-            continue;
-        }
-        // Leave the zone once the name is neither the dir's name nor an
-        // extension of it by a byte that sorts before '/'.
-        let extends_before_slash = name.len() > dir_name.len()
-            && name.starts_with(dir_name)
-            && name[dir_name.len()] < b'/';
-        if !extends_before_slash {
-            break;
+        };
+        let name = file_list[at].name_bytes();
+        match compare_with_keys(&name, &SortKey::new(at, &file_list[at]), &dir_name, &probe) {
+            Ordering::Equal => return Some(at),
+            Ordering::Less => low = at + 1,
+            Ordering::Greater => high = mid,
         }
     }
     None
@@ -927,6 +910,60 @@ mod tests {
             .map(|e| (e.name(), e.is_dir()))
             .collect();
         assert_eq!(survivors, vec![("item!", false), ("item", true)]);
+    }
+
+    /// A directory must win over a same-named file however many unrelated
+    /// files sort between the two. Files sort before every directory of their
+    /// level, so the twin of dir `n` can sit any distance back; when the file
+    /// survives, the receiver creates it and every entry below `n/` fails.
+    /// upstream: flist.c:3608-3615 - `flist_find()` binary-searches for it.
+    #[test]
+    fn flist_clean_dir_dups_regfile_behind_unrelated_files() {
+        let mut entries = vec![
+            make_file("n"),
+            make_file("p"),
+            make_file("q"),
+            make_dir("n"),
+            make_file("n/k"),
+        ];
+        sort_file_list(&mut entries, false, false);
+        assert_eq!(active_names(&entries), vec!["n", "p", "q", "n", "n/k"]);
+        let (cleaned, stats) = flist_clean(entries, false, true);
+        assert_eq!(stats.duplicates_removed, 1);
+        let survivors: Vec<(&str, bool)> = cleaned
+            .iter()
+            .filter(|e| e.is_active())
+            .map(|e| (e.name(), e.is_dir()))
+            .collect();
+        assert_eq!(
+            survivors,
+            vec![("p", false), ("q", false), ("n", true), ("n/k", false)]
+        );
+        assert!(!cleaned[0].is_active(), "the file keeps its slot, cleared");
+    }
+
+    /// The search for a directory's file twin must step over slots an earlier
+    /// duplicate already cleared, and must not mistake a same-named directory
+    /// for the twin.
+    #[test]
+    fn flist_clean_dir_dups_regfile_past_cleared_slots() {
+        let mut entries = vec![
+            make_file("n"),
+            make_file("p"),
+            make_file("p"),
+            make_dir("m"),
+            make_dir("n"),
+            make_dir("n"),
+        ];
+        sort_file_list(&mut entries, false, false);
+        let (cleaned, stats) = flist_clean(entries, false, true);
+        assert_eq!(stats.duplicates_removed, 3);
+        let survivors: Vec<(&str, bool)> = cleaned
+            .iter()
+            .filter(|e| e.is_active())
+            .map(|e| (e.name(), e.is_dir()))
+            .collect();
+        assert_eq!(survivors, vec![("p", false), ("m", true), ("n", true)]);
     }
 
     /// Two distinct names that are not valid UTF-8 must both survive the clean

@@ -240,13 +240,19 @@ fn merged_contents_worklist(
                 }
                 Some(&existing) => {
                     let merged = &mut order[existing];
-                    // Merge same-named directories (their contents combine under
-                    // one dest dir); a file, or a type that disagrees with the
-                    // first occurrence, keeps the first operand's entry. Without
-                    // recursion a directory contributes only its own entry, so
-                    // the first operand's one stands for all.
-                    if merged.is_dir && is_dir && context.recursive_enabled() {
-                        merged.paths.push(path);
+                    // upstream: flist.c:3618-3636 - "If one is a dir and the
+                    // other is not, we want to keep the dir because it might
+                    // have contents in the list. Otherwise keep the first one."
+                    // Same-named directories merge their contents under one
+                    // dest dir; without recursion a directory contributes only
+                    // its own entry, so the first operand's one stands for all.
+                    match (merged.is_dir, is_dir) {
+                        (false, true) => {
+                            merged.is_dir = true;
+                            merged.paths = vec![path];
+                        }
+                        (true, true) if context.recursive_enabled() => merged.paths.push(path),
+                        _ => {}
                     }
                 }
             }
