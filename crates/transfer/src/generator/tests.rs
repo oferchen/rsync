@@ -4901,6 +4901,49 @@ mod files_from {
         assert!(text.starts_with(&expected), "got {text:?}");
     }
     #[test]
+    fn build_file_list_operand_below_a_missing_dir_fails_change_dir_not_missing_args() {
+        // upstream: flist.c:2860-2871 + 2926-2936 - `nope/f` is split at its
+        // last `/` and stat'd from inside `nope`, so the failed chdir is the
+        // reported error. It sets IOERR_GENERAL and skips the operand before
+        // the --missing-args handling, so no mode-0 sentinel is sent.
+        let temp_dir = TempDir::new().unwrap();
+        let handshake = test_handshake();
+        let mut config = test_config();
+        config.file_selection.delete_missing_args = true;
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        let count = ctx
+            .build_file_list(&[temp_dir.path().join("nope/f")])
+            .unwrap();
+        assert_eq!(
+            count,
+            0,
+            "no mode-0 deletion sentinel: {:?}",
+            ctx.file_list()
+        );
+        assert_eq!(
+            ctx.io_error() & io_error_flags::IOERR_GENERAL,
+            io_error_flags::IOERR_GENERAL,
+            "change_pathname() sets IOERR_GENERAL, unlike a missing link_stat"
+        );
+        let mut buf = Vec::new();
+        {
+            let mut writer = crate::writer::ServerWriter::new_plain(&mut buf)
+                .activate_multiplex()
+                .unwrap();
+            ctx.flush_flist_diagnostics(&mut writer).unwrap();
+            writer.flush().unwrap();
+        }
+        let frames = decode_mux_frames(&buf);
+        assert_eq!(frames.len(), 1, "one change_dir diagnostic: {frames:?}");
+        assert_eq!(frames[0].0, protocol::MessageCode::ErrorXfer);
+        let text = String::from_utf8_lossy(&frames[0].1);
+        let expected = format!(
+            "rsync: [sender] change_dir \"{}\" failed: ",
+            temp_dir.path().join("nope").display()
+        );
+        assert!(text.starts_with(&expected), "got {text:?}");
+    }
+    #[test]
     fn build_file_list_default_missing_source_reports_via_error_xfer_only() {
         // upstream: flist.c:2951-2955 - a top-level source that never existed
         // takes the `errno == ENOENT` path, which reports FERROR_XFER but skips

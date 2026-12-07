@@ -496,6 +496,16 @@ impl GeneratorContext {
                     Ok(metadata)
                 }
             });
+        // upstream: flist.c:2926-2936 - an operand `dir/name` is stat'd from
+        // inside `dir`, so a `dir` that cannot be entered is reported instead
+        // of `name`, ahead of the --missing-args handling.
+        if resolved.is_err()
+            && !self.config.flags.relative
+            && let Some((dir, error)) = engine::local_copy::operand_parent_change_dir_failure(path)
+        {
+            self.report_change_dir_failure(&dir, &error);
+            return Ok(false);
+        }
         match resolved {
             Ok(metadata) => {
                 // upstream: flist.c:2974-2977 - a directory argument is dropped

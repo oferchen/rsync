@@ -133,7 +133,18 @@ pub(super) fn fetch_source_metadata(
         context.record_file_list_generation(metadata_start.elapsed());
         return Ok(SourceMetadataResult::ChangeDirFailed(dir, error));
     }
-    match operand_link_stat(context, source, source_path) {
+    let stat = operand_link_stat(context, source, source_path);
+    // upstream: flist.c:2926-2936 - an operand `dir/name` is stat'd from inside
+    // `dir`, so a `dir` that cannot be entered is reported instead of `name`.
+    if stat.is_err()
+        && !context.sender_options().relative_paths_enabled()
+        && let Some((dir, error)) =
+            crate::local_copy::operand_parent_change_dir_failure(source.path())
+    {
+        context.record_file_list_generation(metadata_start.elapsed());
+        return Ok(SourceMetadataResult::ChangeDirFailed(dir, error));
+    }
+    match stat {
         Ok(metadata) => Ok(SourceMetadataResult::Found(metadata)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             context.record_file_list_generation(metadata_start.elapsed());

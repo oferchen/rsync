@@ -621,9 +621,6 @@ pub const fn excluded_operand_is_skipped(is_dotdir: bool, exists: bool, excluded
 /// only a later `link_stat` failure reaches. The returned `dir` is spelled as
 /// upstream prints it: uncleaned, with only the marker removed.
 ///
-/// Stat'ing `dir/.` performs `chdir(dir)`'s checks with its errno: the path
-/// must resolve, be a directory, and grant search permission.
-///
 /// Callers gate on `!--relative`, which takes the `link_stat` route instead.
 ///
 /// # Upstream Reference
@@ -644,16 +641,50 @@ pub fn operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)
     } else {
         return None;
     };
-    let error = match std::fs::metadata(&probe) {
-        Ok(metadata) if metadata.is_dir() => return None,
-        Ok(_) => io::Error::from(io::ErrorKind::NotADirectory),
-        Err(error) => error,
-    };
+    let error = chdir_error(&probe)?;
     // upstream: flist.c:2863-2866 - a split at the leading `/` names `/`.
     if dir.as_os_str().is_empty() {
         return Some((PathBuf::from("/"), error));
     }
     Some((dir, error))
+}
+
+/// Reports the directory upstream's sender cannot `chdir` into for a
+/// non-`--relative` operand that names an entry below it (`dir/name`), with
+/// the error.
+///
+/// `send_file_list()` splits every such operand at its last `/` and
+/// `change_pathname()`s into the `dir` half before it stats `name`, so a `dir`
+/// that is missing, not a directory or not searchable is reported as
+/// `change_dir "<dir>" failed` and never reaches `link_stat` or the
+/// `--missing-args` handling.
+///
+/// Call this only after the operand's own stat failed. A stat that succeeds
+/// walked `dir` with the checks `chdir` makes, so the common path pays no
+/// extra syscall. `None` means `dir` can be entered and the stat error stands.
+/// The DOTDIR spellings belong to [`operand_change_dir_failure`].
+///
+/// # Upstream Reference
+///
+/// - `flist.c:2860-2871` - the split at the last `/`
+/// - `flist.c:2926-2936` - a failed `change_pathname()` skips the operand
+/// - `flist.c:689-697` - `change_pathname()` sets `IOERR_GENERAL` and reports
+///   `change_dir %s failed`
+pub fn operand_parent_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
+    let dir = operand.parent().filter(|dir| !dir.as_os_str().is_empty())?;
+    chdir_error(&dir.join(".")).map(|error| (dir.to_path_buf(), error))
+}
+
+/// The error `chdir` reports for the directory `probe` (`<dir>/.`) names.
+///
+/// Stat'ing `<dir>/.` makes `chdir(dir)`'s checks with its errno: the path
+/// must resolve, be a directory, and grant search permission.
+fn chdir_error(probe: &Path) -> Option<io::Error> {
+    match std::fs::metadata(probe) {
+        Ok(metadata) if metadata.is_dir() => None,
+        Ok(_) => Some(io::Error::from(io::ErrorKind::NotADirectory)),
+        Err(error) => Some(error),
+    }
 }
 /// `operand` without its last `len` bytes, which the caller has checked are
 /// ASCII marker bytes.
