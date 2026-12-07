@@ -593,11 +593,18 @@ impl ReceiverContext {
             sandbox: setup.sandbox.clone(),
             temp_dir: self.config.temp_dir.as_ref().map(PathBuf::from),
             metadata_opts: Some(setup.metadata_opts.clone()),
-            // upstream: generator.c:2703 `make_backups = -make_backups`
-            // negates make_backups during the redo pass so the inplace
-            // pre-image copy does not overwrite the good phase-1 backup
-            // with the now-corrupted destination.
-            backup: if is_redo_pass { None } else { backup },
+            // upstream: receiver.c:949-952 - the receiver negates make_backups
+            // for the redo pass only under `--partial` without a partial-dir
+            // ("prevents double backup"): the failed first pass already backed
+            // up the original when it kept the partial over the destination.
+            // Any other redo commit backs up the destination like a first-pass
+            // one. The generator's own negation (generator.c:2703) is the
+            // `inplace_backup_config` gate above.
+            backup: if is_redo_pass && partial_mode == PartialMode::Partial {
+                None
+            } else {
+                backup
+            },
             acl_cache: setup.acl_cache.clone(),
             acl_id_map: setup.acl_id_map.clone(),
             xattr_filter: self.xattr_name_filter_arc(),

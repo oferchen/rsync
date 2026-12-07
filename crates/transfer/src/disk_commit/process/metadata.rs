@@ -25,10 +25,19 @@ use super::super::config::DiskCommitConfig;
 ///
 /// Skips metadata for device targets: changing perms/ownership on a device
 /// node after writing data is not appropriate.
+///
+/// `ok_to_set_time` is upstream's `finish_transfer()` argument of that name,
+/// the file's `recv_ok`: an in-place file that failed verification keeps the
+/// mtime its writes gave it rather than the sender's, so a later quick check
+/// does not take the damaged file for an up-to-date one.
+///
+/// upstream: rsync.c:911-912, :937-938 - `ok_to_set_time ? ATTRS_ACCURATE_TIME
+/// : ATTRS_SKIP_MTIME | ATTRS_SKIP_ATIME | ATTRS_SKIP_CRTIME`
 pub(super) fn apply_file_metadata(
     target_path: &Path,
     begin: &BeginMessage,
     config: &DiskCommitConfig,
+    ok_to_set_time: bool,
 ) -> Option<(PathBuf, String)> {
     // The desired metadata rides on the begin message per-file (see
     // `BeginMessage::file_entry`), so the disk thread no longer indexes a shared
@@ -63,6 +72,13 @@ pub(super) fn apply_file_metadata(
                 basis_path: begin.xattr_basis.as_deref().unwrap_or(&begin.file_path),
                 dest_root: config.dest_dir.as_deref(),
                 fname_paths: config.full_fname_paths(),
+                attrs_flags: if ok_to_set_time {
+                    metadata::AttrsFlags::empty()
+                } else {
+                    metadata::AttrsFlags::SKIP_MTIME
+                        | metadata::AttrsFlags::SKIP_ATIME
+                        | metadata::AttrsFlags::SKIP_CRTIME
+                },
             },
         )
     }
@@ -94,6 +110,8 @@ struct MetadataApplyInputs<'a> {
     dest_root: Option<&'a Path>,
     /// Path context a failed step's name renders against.
     fname_paths: FullFnamePaths<'a>,
+    /// Time attributes `set_file_attrs()` leaves alone.
+    attrs_flags: metadata::AttrsFlags,
 }
 
 /// Applies file metadata, ACLs, and xattrs from the receiver's caches.
@@ -121,6 +139,7 @@ fn apply_metadata_acls_and_xattrs(
         basis_path,
         dest_root,
         fname_paths,
+        attrs_flags,
     } = inputs;
 
     let (opts, entry) = match (metadata_opts, file_entry) {
@@ -133,11 +152,12 @@ fn apply_metadata_acls_and_xattrs(
     // Pass the PRE-transfer stat instead so `set_file_attrs()`'s dest_mode()
     // chmod keeps an existing file's prior perm bits and applies the
     // umask-masked source mode to a brand-new file.
-    if let Err(e) = metadata::apply_metadata_with_pre_transfer_stat(
+    if let Err(e) = metadata::apply_metadata_with_attrs_flags_and_pre_transfer(
         file_path,
         entry,
         opts,
         None,
+        attrs_flags,
         pre_transfer_meta,
     ) {
         // upstream: rsync.c:685-687, 784, 814-816 - set_file_attrs() reports
@@ -285,7 +305,7 @@ mod tests {
 
         // target_path == file_path: the final-destination apply path.
         let begin = begin_for(&path, Some(entry));
-        let err = apply_file_metadata(&path, &begin, &config);
+        let err = apply_file_metadata(&path, &begin, &config, true);
         assert!(err.is_none(), "metadata apply reported an error: {err:?}");
 
         let meta = std::fs::metadata(&path).unwrap();
@@ -339,7 +359,7 @@ mod tests {
         };
         let mut begin = begin_for(&final_path, Some(entry));
         begin.dest_mode_basis = dest_mode_basis;
-        let err = apply_file_metadata(&staged, &begin, &config);
+        let err = apply_file_metadata(&staged, &begin, &config, true);
         let got = std::fs::metadata(&staged).unwrap().permissions().mode() & 0o7777;
         rustix::process::umask(prev);
 
@@ -388,7 +408,7 @@ mod tests {
             ..DiskCommitConfig::default()
         };
         let begin = begin_for(&path, None);
-        assert!(apply_file_metadata(&path, &begin, &config).is_none());
+        assert!(apply_file_metadata(&path, &begin, &config, true).is_none());
     }
 
     /// ACL case: the access/default ACL indices live in the entry's `extras`
@@ -430,7 +450,7 @@ mod tests {
             metadata_opts: Some(metadata::MetadataOptions::new().preserve_permissions(true)),
             ..DiskCommitConfig::default()
         };
-        assert!(apply_file_metadata(&path, &begin, &config).is_none());
+        assert!(apply_file_metadata(&path, &begin, &config, true).is_none());
     }
 
     /// Runs the commit-path apply for `root/sub/victim`, where `sub` is a
@@ -482,7 +502,7 @@ mod tests {
             dest_dir: confine.then(|| root.clone()),
             ..DiskCommitConfig::default()
         };
-        let _ = apply_file_metadata(&path, &begin_for(&path, Some(entry)), &config);
+        let _ = apply_file_metadata(&path, &begin_for(&path, Some(entry)), &config, true);
         matches!(xattr::get(&victim, "system.posix_acl_access"), Ok(Some(_)))
     }
 

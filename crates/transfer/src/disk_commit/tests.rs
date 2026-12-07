@@ -3496,8 +3496,8 @@ fn pipelined_backup_with_backup_dir_reports_destination_relative_paths() {
 /// now-corrupted destination data - a data-loss bug.
 ///
 /// This test simulates the redo scenario: the destination already has a backup
-/// from phase 1, then a second inplace write (the redo) runs with `backup: None`
-/// (as pipeline.rs now sets it). The phase-1 backup must survive intact.
+/// from phase 1, then a second inplace write (the redo) runs with `backup: None`.
+/// The phase-1 backup must survive intact.
 #[test]
 fn inplace_redo_pass_does_not_overwrite_phase1_backup() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -4189,4 +4189,189 @@ fn a_file_whose_temp_open_fails_is_not_named() {
     h.join_handle.join().unwrap();
     context.remove_sink();
     assert_eq!(*names.0.lock().unwrap(), ["kept-chunked", "kept-whole"]);
+}
+
+/// A `BeginMessage` for `path` with the given verifier, in-place flag and
+/// file-list entry; every other field takes its plain-transfer default.
+fn verify_begin(
+    path: &std::path::Path,
+    size: u64,
+    is_inplace: bool,
+    file_entry: Option<protocol::flist::FileEntry>,
+) -> Box<BeginMessage> {
+    Box::new(BeginMessage {
+        file_path: path.to_path_buf(),
+        target_size: size,
+        file_entry_index: 0,
+        checksum_verifier: Some(md5_verifier()),
+        is_device_target: false,
+        is_inplace,
+        one_inplace_target: None,
+        append_offset: 0,
+        xattr_list: None,
+        xattr_basis: None,
+        dest_mode_basis: None,
+        file_entry,
+        log_name: None,
+    })
+}
+
+/// A `--backup` config with the default `~` suffix rooted at `dest_dir`.
+fn tilde_backup(dest_dir: &std::path::Path) -> Option<BackupConfig> {
+    Some(BackupConfig {
+        dir_cache: Default::default(),
+        dest_dir: dest_dir.to_path_buf(),
+        backup_dir: None,
+        suffix: OsString::from("~"),
+    })
+}
+
+/// WHY: under `--partial` (no partial-dir) a file that fails verification is
+/// kept over the destination, which destroys the original unless it is backed
+/// up first. Upstream keeps it through `finish_transfer(partialptr, ...,
+/// !partial_dir)` (receiver.c:1318-1333), whose `overwriting_basis` argument is
+/// true here, so `make_backup()` runs before the rename (rsync.c:897-900). The
+/// redo pass then skips the backup (receiver.c:949-952) precisely because this
+/// one was taken.
+#[test]
+fn verify_failure_under_plain_partial_backs_up_the_destination_first() {
+    let _registry_lock = test_support::cleanup_registry_test_guard();
+    let dir = test_support::create_tempdir();
+    let dest_dir = dir.path().to_path_buf();
+    let file_path = dest_dir.join("kept.dat");
+    fs::write(&file_path, b"original destination").unwrap();
+
+    let config = DiskCommitConfig {
+        dest_dir: Some(dest_dir.clone()),
+        partial_mode: PartialMode::Partial,
+        backup: tilde_backup(&dest_dir),
+        ..DiskCommitConfig::default()
+    };
+    let h = spawn_disk_thread(config).unwrap();
+
+    let data = b"corrupt partial payload";
+    h.file_tx
+        .send(FileMessage::WholeFile {
+            begin: verify_begin(&file_path, data.len() as u64, false, None),
+            data: data.to_vec(),
+            expected_checksum: expected_md5(b"the good bytes"),
+        })
+        .unwrap();
+
+    let result = h.result_rx.recv().unwrap().unwrap();
+    let notice = result
+        .backup_notice
+        .expect("keeping the partial over the destination must report its backup");
+    assert_eq!(notice.backup, std::path::PathBuf::from("kept.dat~"));
+    assert_eq!(
+        fs::read(dest_dir.join("kept.dat~")).unwrap(),
+        b"original destination",
+        "the original must survive in the backup"
+    );
+    assert_eq!(
+        fs::read(&file_path).unwrap(),
+        data,
+        "the partial is kept in place"
+    );
+
+    h.file_tx.send(FileMessage::Shutdown).unwrap();
+    h.join_handle.join().unwrap();
+}
+
+/// WHY: with a partial-dir the failed file is moved aside and the destination
+/// is untouched, so there is nothing to back up yet: upstream passes
+/// `overwriting_basis = !partial_dir` = 0 (receiver.c:1326) and the backup is
+/// left to the redo commit that does replace the destination.
+#[test]
+fn verify_failure_into_partial_dir_leaves_the_backup_to_the_redo() {
+    let _registry_lock = test_support::cleanup_registry_test_guard();
+    let dir = test_support::create_tempdir();
+    let dest_dir = dir.path().to_path_buf();
+    let file_path = dest_dir.join("aside.dat");
+    fs::write(&file_path, b"original destination").unwrap();
+
+    let config = DiskCommitConfig {
+        dest_dir: Some(dest_dir.clone()),
+        partial_mode: PartialMode::PartialDir(std::path::PathBuf::from(".pd")),
+        backup: tilde_backup(&dest_dir),
+        ..DiskCommitConfig::default()
+    };
+    let h = spawn_disk_thread(config).unwrap();
+
+    let data = b"corrupt partial payload";
+    h.file_tx
+        .send(FileMessage::WholeFile {
+            begin: verify_begin(&file_path, data.len() as u64, false, None),
+            data: data.to_vec(),
+            expected_checksum: expected_md5(b"the good bytes"),
+        })
+        .unwrap();
+
+    let result = h.result_rx.recv().unwrap().unwrap();
+    assert!(result.backup_notice.is_none());
+    assert!(!dest_dir.join("aside.dat~").exists());
+    assert_eq!(fs::read(&file_path).unwrap(), b"original destination");
+
+    h.file_tx.send(FileMessage::Shutdown).unwrap();
+    h.join_handle.join().unwrap();
+}
+
+/// Sends one in-place file through the streamed (`Begin`/`Chunk`/`Commit`) or
+/// coalesced (`WholeFile`) path and returns the destination's mtime.
+fn inplace_commit_mtime(whole_file: bool, expected: &[u8]) -> i64 {
+    let _registry_lock = test_support::cleanup_registry_test_guard();
+    let dir = test_support::create_tempdir();
+    let file_path = dir.path().join("sparse_mtime.dat");
+    let data = b"in-place payload";
+    fs::write(&file_path, vec![b'x'; data.len()]).unwrap();
+    let size = data.len() as u64;
+
+    let h = spawn_disk_thread(sparse_mtime_config(false, size)).unwrap();
+    let begin = verify_begin(&file_path, size, true, Some(sparse_mtime_entry(size)));
+    if whole_file {
+        h.file_tx
+            .send(FileMessage::WholeFile {
+                begin,
+                data: data.to_vec(),
+                expected_checksum: expected_md5(expected),
+            })
+            .unwrap();
+    } else {
+        h.file_tx.send(FileMessage::Begin(begin)).unwrap();
+        h.file_tx.send(FileMessage::Chunk(data.to_vec())).unwrap();
+        h.file_tx
+            .send(FileMessage::Commit {
+                expected_checksum: expected_md5(expected),
+            })
+            .unwrap();
+    }
+    let result = h.result_rx.recv().unwrap().unwrap();
+    assert!(result.metadata_error.is_none());
+    let mtime = dest_mtime_secs(&file_path);
+    h.file_tx.send(FileMessage::Shutdown).unwrap();
+    h.join_handle.join().unwrap();
+    mtime
+}
+
+/// WHY: an in-place file that fails verification holds damaged bytes at the
+/// destination. Upstream's `finish_transfer()` sets its attributes with
+/// `ATTRS_SKIP_MTIME` because `ok_to_set_time` is the file's `recv_ok`
+/// (rsync.c:911-912, :937-938), so the file keeps the mtime of its writes. Had
+/// it taken the sender's mtime, a run that ends before the redo would leave a
+/// file a later quick check takes for up to date. A verified in-place file
+/// still gets the sender's mtime.
+#[test]
+fn inplace_verify_failure_keeps_the_write_mtime() {
+    for whole_file in [false, true] {
+        assert_ne!(
+            inplace_commit_mtime(whole_file, b"the good bytes"),
+            SPARSE_MTIME_SECS,
+            "whole_file={whole_file}: a failed in-place file must not get the sender's mtime"
+        );
+        assert_eq!(
+            inplace_commit_mtime(whole_file, b"in-place payload"),
+            SPARSE_MTIME_SECS,
+            "whole_file={whole_file}: a verified in-place file gets the sender's mtime"
+        );
+    }
 }
