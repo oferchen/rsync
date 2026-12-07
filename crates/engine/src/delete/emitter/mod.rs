@@ -397,6 +397,24 @@ impl<F: DeleteFs> DeleteEmitter<F> {
         Ok(())
     }
 
+    /// Drains a directory's plan ahead of its `rmdir` and reports
+    /// ENOTEMPTY when any entry below it could not be removed, so the
+    /// caller skips the `rmdir` and prints the non-empty notice.
+    ///
+    /// upstream: delete.c:158-163 - a child `delete_item` that does not
+    /// return `DR_SUCCESS` makes `delete_dir_contents` return
+    /// `DR_NOT_EMPTY`; delete.c:210-213 - `delete_item` then jumps to
+    /// `check_ret` without trying the `rmdir`.
+    fn drain_contents(&mut self, plan: &DeletePlan) -> io::Result<()> {
+        let residue = (self.failures.len(), self.not_empty.len());
+        self.drain_plan(plan)?;
+        if residue == (self.failures.len(), self.not_empty.len()) {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::DirectoryNotEmpty))
+        }
+    }
+
     /// Opens a dirfd for `plan_directory` against the attached
     /// [`DirSandbox`]'s root for dirfd-anchored dispatch.
     ///
@@ -571,7 +589,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
         leaf: &std::ffi::OsStr,
     ) -> io::Result<()> {
         if let Some(plan) = self.plans.take(path) {
-            self.drain_plan(&plan)?;
+            self.drain_contents(&plan)?;
             return match parent_fd {
                 Some(fd) => self.fs.rmdir_at(fd, leaf),
                 None => self.fs.rmdir(path),
@@ -612,7 +630,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
     #[cfg(not(unix))]
     fn dispatch_dir(&mut self, path: &Path) -> io::Result<()> {
         if let Some(plan) = self.plans.take(path) {
-            self.drain_plan(&plan)?;
+            self.drain_contents(&plan)?;
             return self.fs.rmdir(path);
         }
         self.fs.remove_dir_all(path)

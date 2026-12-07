@@ -298,3 +298,39 @@ fn continue_off_aborts_on_first_nonfatal_error() {
     assert_eq!(paths, vec![PathBuf::from("d/one")]);
     assert_eq!(emitter.io_error(), IOERR_GENERAL);
 }
+
+#[test]
+fn dir_with_an_undeletable_child_is_reported_non_empty_without_an_rmdir() {
+    // upstream: delete.c:158-163, :210-213 - a child that cannot be
+    // removed makes its directory DR_NOT_EMPTY: the notice is printed and
+    // no rmdir is attempted. An rmdir here would add a second error line
+    // for the directory (ELOOP below an escaping symlink) that rsync
+    // never prints.
+    let fs = ScriptedDeleteFs::new().fail("d/sub/stuck", io::ErrorKind::PermissionDenied);
+    let plans = DeletePlanMap::new();
+    plans.insert(plan("d", vec![entry("sub", DeleteEntryKind::Dir)]));
+    plans.insert(plan(
+        "d/sub",
+        vec![
+            entry("gone", DeleteEntryKind::File),
+            entry("stuck", DeleteEntryKind::File),
+        ],
+    ));
+    let mut cursor = DirTraversalCursor::new(PathBuf::from("d"));
+    cursor.observe_segment(PathBuf::from("d"), &[]);
+
+    let mut emitter = DeleteEmitter::new(fs, plans, cursor);
+    emitter.emit_all().expect("drain succeeds on non-fatal err");
+
+    let removed: Vec<PathBuf> = emitter.fs().events().into_iter().map(|e| e.path).collect();
+    assert_eq!(removed, vec![PathBuf::from("d/sub/gone")]);
+    assert_eq!(emitter.take_not_empty(), vec![PathBuf::from("d/sub")]);
+    let failed: Vec<PathBuf> = emitter
+        .take_failures()
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    assert_eq!(failed, vec![PathBuf::from("d/sub/stuck")]);
+    assert_eq!(emitter.stats().dirs, 0);
+    assert_eq!(emitter.exit_code(), EMITTER_PARTIAL_EXIT_CODE);
+}
