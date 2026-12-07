@@ -225,6 +225,7 @@ pub(crate) struct ConfigInputs {
     pub(crate) name_level: NameOutputLevel,
     pub(crate) iconv: IconvSetting,
     pub(crate) remote_shell: Option<OsString>,
+    pub(crate) remote_shell_from_env: bool,
     pub(crate) rsync_path: Option<OsString>,
     pub(crate) early_input: Option<PathBuf>,
     pub(crate) prefer_aes_gcm: Option<bool>,
@@ -417,7 +418,9 @@ pub(crate) fn build_base_config(mut inputs: ConfigInputs) -> ClientConfigBuilder
     if let Some(ref shell_spec) = inputs.remote_shell {
         match ssh::parse_remote_shell(shell_spec) {
             Ok(args) => {
-                builder = builder.set_remote_shell(args);
+                builder = builder
+                    .set_remote_shell(args)
+                    .remote_shell_from_env(inputs.remote_shell_from_env);
             }
             Err(_e) => {}
         }

@@ -93,6 +93,21 @@ fn test_rsync_rsh_env_sets_remote_shell() {
         Some("/usr/bin/ssh".into()),
         "RSYNC_RSH should set remote_shell default"
     );
+    assert!(
+        args.remote_shell_from_env,
+        "a shell taken from RSYNC_RSH is a default, not an explicit -e"
+    );
+}
+
+#[test]
+#[serial]
+fn test_explicit_rsh_is_not_an_env_default() {
+    // upstream: options.c:840 - only -e sets shell_cmd, which is what routes a
+    // daemon operand through a remote shell (main.c:1505).
+    let _guard = EnvGuard::set("RSYNC_RSH", "/usr/bin/ssh");
+    let args = parse_args(["oc-rsync", "-e", "rsh", "src", "dest"]).unwrap();
+    assert_eq!(args.remote_shell, Some("rsh".into()));
+    assert!(!args.remote_shell_from_env);
 }
 
 #[test]

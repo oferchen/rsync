@@ -279,6 +279,20 @@ impl ClientConfigBuilder {
         self
     }
 
+    /// Marks the remote shell as the `RSYNC_RSH` default rather than an
+    /// explicit `--rsh`/`-e`.
+    ///
+    /// A default shell is used when a remote shell is spawned, but it does not
+    /// route a daemon operand (`host::module`, `rsync://`) through one.
+    ///
+    /// upstream: main.c:540-542 reads `RSYNC_RSH` only inside `do_cmd()`;
+    /// main.c:1505 picks daemon-over-remote-shell from `shell_cmd` (`-e`) alone.
+    #[must_use]
+    pub const fn remote_shell_from_env(mut self, from_env: bool) -> Self {
+        self.remote_shell_from_env = from_env;
+        self
+    }
+
     /// Configures the path to the remote rsync binary.
     ///
     /// This overrides the default "rsync" command used on the remote host.

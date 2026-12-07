@@ -195,6 +195,20 @@ impl ClientConfig {
         self.remote_shell.as_deref()
     }
 
+    /// Returns the remote shell that carries a daemon connection: an explicit
+    /// `--rsh`/`-e` only. A shell that is merely the `RSYNC_RSH` default
+    /// leaves a daemon operand on the TCP socket.
+    ///
+    /// upstream: main.c:1505 `daemon_connection = shell_cmd ? 1 : -1`, where
+    /// only `-e` sets `shell_cmd` (options.c:840).
+    pub fn daemon_remote_shell(&self) -> Option<&[OsString]> {
+        if self.remote_shell_from_env {
+            None
+        } else {
+            self.remote_shell()
+        }
+    }
+
     /// Returns the custom remote rsync binary path, if specified.
     #[doc(alias = "--rsync-path")]
     pub fn rsync_path(&self) -> Option<&OsStr> {
@@ -377,6 +391,23 @@ mod tests {
         let mut disabled = default_config();
         disabled.timeout = TransferTimeout::Disabled;
         assert_eq!(disabled.ssh_io_timeout(), None);
+    }
+
+    #[test]
+    fn daemon_remote_shell_is_an_explicit_shell_only() {
+        // upstream: main.c:1505 `daemon_connection = shell_cmd ? 1 : -1` -
+        // RSYNC_RSH never sets shell_cmd, so it must not move a daemon
+        // operand off the socket, while a spawned shell still uses it.
+        let explicit = ClientConfig::builder().set_remote_shell(["rsh"]).build();
+        assert_eq!(explicit.daemon_remote_shell(), explicit.remote_shell());
+        assert!(explicit.daemon_remote_shell().is_some());
+
+        let from_env = ClientConfig::builder()
+            .set_remote_shell(["rsh"])
+            .remote_shell_from_env(true)
+            .build();
+        assert!(from_env.remote_shell().is_some());
+        assert_eq!(from_env.daemon_remote_shell(), None);
     }
 
     #[test]
