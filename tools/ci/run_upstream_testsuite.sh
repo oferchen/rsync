@@ -1178,6 +1178,16 @@ skip_rsync_ssl_cell() {
         "test_skipped('oc does not ship rsync-ssl (no TLS except QUIC); use QUIC or ssh')" \
         >"$test_file"
 }
+# hashsearch-collision-skip asserts exact --stats byte counts from unseeded
+# runs. On about 1 seed in 17,800 a truncated strong sum matches a crafted
+# block, the file is sent again and both passes are counted - in rsync 3.5.2
+# as in oc (https://github.com/oferchen/rsync/issues/9062). A fixed seed keeps
+# every assertion of the cell and removes the draw.
+pin_hashsearch_seed() {
+    local test_file="${upstream_src_dir}/testsuite/hashsearch-collision-skip_test.py"
+    [[ -f "$test_file" ]] || return 0
+    python3 "${workspace_root}/tools/ci/pin_upstream_test_seed.py" "$test_file"
+}
 # Drive upstream's own runtests.py against oc-rsync.
 #
 # Used for any tree shipping the Python suite - the 3.5.0 release tarball and
@@ -1190,6 +1200,7 @@ run_python_suite_mode() {
     ensure_oc_rsync
     ensure_upstream_src
     skip_rsync_ssl_cell
+    pin_hashsearch_seed
 
     echo "==> Building upstream (${upstream_label}) + testsuite helpers..." >&2
     (
