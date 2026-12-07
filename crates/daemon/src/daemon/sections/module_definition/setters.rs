@@ -156,30 +156,11 @@ impl ModuleDefinitionBuilder {
         self.auth_digest = normalize_auth_digest(digest);
     }
 
-    /// Stores the `refuse options` list, rejecting a value that parsed to no
-    /// options.
+    /// Stores the `refuse options` list.
     ///
-    /// An empty directive value never reaches this setter: the caller stores an
-    /// empty list for it, which refuses nothing like upstream's empty P_STRING
-    /// (options.c:1016 set_refuse_options()).
-    fn set_refuse_options(
-        &mut self,
-        options: Vec<String>,
-        config_path: &Path,
-        line: usize,
-    ) -> Result<(), DaemonError> {
-        if options.is_empty() {
-            return Err(config_parse_error(
-                config_path,
-                line,
-                format!(
-                    "'refuse options' directive in module '{}' must list at least one option",
-                    self.name
-                ),
-            ));
-        }
-
+    /// Infallible: upstream stores the value as a plain string and a list that
+    /// names no option refuses nothing (options.c:1079-1093).
+    fn set_refuse_options(&mut self, options: Vec<String>) {
         self.refuse_options = Some(options);
-        Ok(())
     }
 }

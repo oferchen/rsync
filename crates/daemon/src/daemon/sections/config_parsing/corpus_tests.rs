@@ -233,10 +233,7 @@ mod rsyncd_conf_corpus_tests {
         check(
             "auth_users",
             format!("{:?}", oc.auth_users),
-            format!(
-                "{:?}",
-                parse_auth_user_list(get("auth_users")).unwrap_or_default()
-            ),
+            format!("{:?}", parse_auth_user_list(get("auth_users"))),
         );
         check(
             "auth_digest",
@@ -246,10 +243,7 @@ mod rsyncd_conf_corpus_tests {
         check(
             "refuse_options",
             format!("{:?}", oc.refuse_options),
-            format!(
-                "{:?}",
-                parse_refuse_option_list(get("refuse_options")).unwrap_or_default()
-            ),
+            format!("{:?}", parse_refuse_option_list(get("refuse_options"))),
         );
         check(
             "secrets_file",

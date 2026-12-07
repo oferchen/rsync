@@ -107,13 +107,7 @@ fn apply_global_directive(
         // unset. The empty arms below clear the slot instead of failing the load.
         "refuseoptions" if value.is_empty() => state.global_refuse_directives.clear(),
         "refuseoptions" => {
-            let options = parse_refuse_option_list(value).map_err(|error| {
-                config_parse_error(
-                    path,
-                    line_number,
-                    format!("invalid 'refuse options' directive: {error}"),
-                )
-            })?;
+            let options = parse_refuse_option_list(value);
 
             // The list is not additive: a second `refuse options` directive
             // replaces the first, leaving exactly one global entry for the
@@ -753,17 +747,7 @@ fn apply_global_directive(
         // `auth users` must then still authenticate (authenticate.c:288
         // auth_server reads lp_auth_users), so store the list as the default.
         // upstream: authenticate.c:297-298 - an empty list means no restriction.
-        "authusers" if value.is_empty() => state.module_defaults.auth_users = Some(Vec::new()),
-        "authusers" => {
-            let users = parse_auth_user_list(value).map_err(|error| {
-                config_parse_error(
-                    path,
-                    line_number,
-                    format!("invalid 'auth users' directive: {error}"),
-                )
-            })?;
-            state.module_defaults.auth_users = Some(users);
-        }
+        "authusers" => state.module_defaults.auth_users = Some(parse_auth_user_list(value)),
         // upstream: daemon-parm.txt:19 - `auth digest` is P_LOCAL, so a global
         // value becomes the floor every module inherits unless it sets its own.
         "authdigest" => {

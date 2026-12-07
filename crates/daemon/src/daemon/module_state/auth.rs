@@ -42,6 +42,15 @@ impl AuthUser {
         }
     }
 
+    /// A rule that matches no user, for an `auth users` value that names no one.
+    ///
+    /// It is the bare `@` token: a group rule with an empty pattern, which
+    /// upstream tries against the user's group names and never matches
+    /// (authenticate.c:391). A plain empty name would match an empty username.
+    pub(crate) fn nobody() -> Self {
+        Self::with_access("@".to_owned(), UserAccessLevel::Default)
+    }
+
     /// Creates a new `AuthUser` with a specific access level.
     pub(crate) fn with_access(username: String, access_level: UserAccessLevel) -> Self {
         Self {
@@ -191,6 +200,22 @@ mod tests {
             .iter()
             .map(|token| AuthUser::new((*token).to_owned()))
             .collect()
+    }
+
+    /// The rule stored for an `auth users` value that names no one must let
+    /// nobody in: not an empty username, not a user literally called `@`, and
+    /// not a member of any group. Otherwise a list of separators would turn
+    /// into an open module.
+    #[test]
+    fn nobody_rule_matches_no_user() {
+        let list = [AuthUser::nobody()];
+        let groups = MockGroups(HashMap::from([("alice", vec!["staff", "@"])]));
+        for user in ["", "alice", "@", "*"] {
+            assert!(
+                authorize_auth_user(&list, user, &groups).is_none(),
+                "{user:?} was let in"
+            );
+        }
     }
 
     /// Exact literal tokens still authorize the named user and reject others,

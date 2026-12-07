@@ -1603,7 +1603,7 @@ mod config_parsing_tests {
         fs::create_dir(&path).expect("create dir");
 
         let config = format!(
-            "refuse options = delete, compress\n\
+            "refuse options = delete compress\n\
              \n\
              [mod]\n\
              path = {}\n",
