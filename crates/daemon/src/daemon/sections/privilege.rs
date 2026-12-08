@@ -649,6 +649,7 @@ mod privilege_tests {
         let sink = test_log_sink();
         let runtime = ModuleRuntime::new(module, None);
         let peer = PeerAddress::from_socket(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0));
+        let module_log = OnceCell::new();
         let mut ctx = ModuleRequestContext {
             reader: &mut reader,
             limiter: &mut limiter,
@@ -658,6 +659,7 @@ mod privilege_tests {
             reverse_lookup: false,
             request: &runtime.name,
             log_sink: Some(&sink),
+            module_log: &module_log,
             messages: LegacyMessageCache::shared(),
             early_input_data: None,
             client_digests: AdvertisedDigests::Absent,

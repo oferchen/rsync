@@ -166,25 +166,14 @@ fn expand_path_params<const N: usize>(params: [&mut Option<PathBuf>; N], vars: &
 /// clientserver.c:795, `auth users`, `auth digest` and `secrets file` in
 /// `auth_server()` (authenticate.c:286, :308, :136).
 ///
-/// `log file` and `syslog tag` are expanded here too, because oc reopens the
-/// module's log when the module is selected; upstream reads both later, at
-/// clientserver.c:960 `log_init(1)`, when the user name and module path are
-/// also set.
 fn expand_selected_module_vars(module: &mut ModuleDefinition, vars: &HookVariables<'_>) {
     let name_only = HookVariables {
         module_name: vars.module_name,
         ..HookVariables::default()
     };
     expand_string_params([&mut module.charset], &name_only);
-    expand_string_params([&mut module.auth_digest, &mut module.syslog_tag], vars);
-    expand_path_params(
-        [
-            &mut module.secrets_file,
-            &mut module.lock_file,
-            &mut module.log_file,
-        ],
-        vars,
-    );
+    expand_string_params([&mut module.auth_digest], vars);
+    expand_path_params([&mut module.secrets_file, &mut module.lock_file], vars);
 
     if let Some(template) = module.deferred.take(DeferredParam::HostsAllow) {
         module.hosts_allow = parse_host_list(&expand_config_vars(&template, vars));
@@ -202,7 +191,7 @@ fn expand_selected_module_vars(module: &mut ModuleDefinition, vars: &HookVariabl
 /// `vars` adds `RSYNC_USER_NAME`. `log format`, `uid`, `gid` and `path` are
 /// read before `RSYNC_MODULE_PATH` is set (clientserver.c:828, :837, :848,
 /// :881); everything else is read after it (:924) - the filter parameters at
-/// :937-954, `temp dir` at :1141, the chmod pair at :1305-1307, `refuse
+/// :937-954, `log file` and `syslog tag` at :960 `log_init(1)`, `temp dir` at :1141, the chmod pair at :1305-1307, `refuse
 /// options` at options.c:1037 and `dont compress` at token.c:192.
 ///
 /// upstream: `loadparm.c:330` `RETURN_EXPANDED`.
@@ -235,11 +224,16 @@ fn expand_authenticated_module_vars(module: &mut ModuleDefinition, vars: &HookVa
             &mut module.incoming_chmod,
             &mut module.outgoing_chmod,
             &mut module.dont_compress,
+            &mut module.syslog_tag,
         ],
         &later_vars,
     );
     expand_path_params(
-        [&mut module.exclude_from, &mut module.include_from],
+        [
+            &mut module.exclude_from,
+            &mut module.include_from,
+            &mut module.log_file,
+        ],
         &later_vars,
     );
     for rules in [&mut module.filter, &mut module.exclude, &mut module.include] {
@@ -719,16 +713,40 @@ mod variable_expansion_tests {
         let _unset = crate::test_env::EnvGuard::remove("OC_UNSET_VAR");
         let mut module = ModuleDefinition {
             auth_digest: Some(SELECTED_TEMPLATE.to_owned()),
-            syslog_tag: Some(SELECTED_TEMPLATE.to_owned()),
             lock_file: Some(PathBuf::from(SELECTED_TEMPLATE)),
-            log_file: Some(PathBuf::from(SELECTED_TEMPLATE)),
             ..Default::default()
         };
         expand_selected_module_vars(&mut module, &selected_vars());
         assert_eq!(module.auth_digest.as_deref(), Some(SELECTED_EXPANSION));
-        assert_eq!(module.syslog_tag.as_deref(), Some(SELECTED_EXPANSION));
         assert_eq!(module.lock_file, Some(PathBuf::from(SELECTED_EXPANSION)));
-        assert_eq!(module.log_file, Some(PathBuf::from(SELECTED_EXPANSION)));
+    }
+
+    /// `log file` and `syslog tag` are read by clientserver.c:960
+    /// `log_init(1)`, after RSYNC_USER_NAME (:819) and RSYNC_MODULE_PATH
+    /// (:924) are set, so both expand with the user name and the module path.
+    #[test]
+    fn log_file_and_syslog_tag_expand_after_authentication() {
+        let _lock = crate::test_env::ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _user = crate::test_env::EnvGuard::remove("RSYNC_USER_NAME");
+        let _path = crate::test_env::EnvGuard::remove("RSYNC_MODULE_PATH");
+        let template = "/var/log/%RSYNC_MODULE_NAME%-%RSYNC_USER_NAME%-%RSYNC_MODULE_PATH%";
+        let mut module = ModuleDefinition {
+            path: PathBuf::from("/srv/data"),
+            syslog_tag: Some(template.to_owned()),
+            log_file: Some(PathBuf::from(template)),
+            ..Default::default()
+        };
+
+        expand_selected_module_vars(&mut module, &selected_vars());
+        assert_eq!(module.syslog_tag.as_deref(), Some(template));
+        assert_eq!(module.log_file, Some(PathBuf::from(template)));
+
+        expand_authenticated_module_vars(&mut module, &sample_hook_vars());
+        let expansion = "/var/log/backup-alice-/srv/data";
+        assert_eq!(module.syslog_tag.as_deref(), Some(expansion));
+        assert_eq!(module.log_file, Some(PathBuf::from(expansion)));
     }
 
     /// Measured on rsync 3.5.2: `charset = <template>` reaches `iconv_open`

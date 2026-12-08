@@ -573,8 +573,9 @@ impl ModuleDefinition {
     ///
     /// This is upstream's `lp_log_file(module_id)`: the value already carries the
     /// global-section default inherited at resolution time (finish.rs). The
-    /// daemon reopens its per-connection log sink to this path at module select
-    /// (`reopen_module_log_sink`, mirroring `log_init(1)` at clientserver.c:956).
+    /// daemon reopens its per-connection log sink to this path once the module
+    /// is set up (`reopen_module_log_sink`, mirroring `log_init(1)` at
+    /// clientserver.c:960).
     pub(crate) fn module_log_file(&self) -> Option<&Path> {
         self.log_file.as_deref()
     }

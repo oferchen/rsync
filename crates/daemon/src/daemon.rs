@@ -8,6 +8,7 @@
 use dns_lookup::lookup_host;
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::convert::TryFrom;
 use std::env;
