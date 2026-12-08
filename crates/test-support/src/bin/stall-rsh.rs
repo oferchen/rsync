@@ -65,13 +65,16 @@ mod linux {
     struct Status(OsString);
 
     impl Status {
+        /// Appends `line` and its newline in one `write`, so a reader polling
+        /// the file never sees a line without its end.
         fn note(&self, line: &str) {
             let mut file = OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(&self.0)
                 .expect("open status file");
-            writeln!(file, "{line}").expect("write status file");
+            file.write_all(format!("{line}\n").as_bytes())
+                .expect("write status file");
         }
 
         fn fail(&self, what: &str, err: impl std::fmt::Display) -> ! {
