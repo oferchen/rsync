@@ -1384,6 +1384,7 @@ impl ReceiverContext {
             self.config.group_mapping.clone(),
             self.config.flags.numeric_ids.maps_numeric(),
         )
+        .with_names(self.uid_list.names_snapshot(), self.gid_list.names_snapshot())
         .with_numeric_scope(
             self.compat_flags
                 .is_some_and(|f| f.contains(protocol::CompatibilityFlags::INC_RECURSE)),
