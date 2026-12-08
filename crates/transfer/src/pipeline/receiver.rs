@@ -628,6 +628,42 @@ impl PipelinedReceiver {
         Ok((bytes, meta_errors))
     }
 
+    /// Collects the outcome of every file already handed to the disk thread
+    /// after the network side failed with `network_error`, and picks the error
+    /// the run ends with.
+    ///
+    /// The disk thread works behind the wire, so a file it has not finished
+    /// when the network side fails was received earlier: upstream's
+    /// single-threaded receiver wrote it, and reported or died on it, before
+    /// reading the bytes that failed. Its fatal commit error is therefore the
+    /// first exit and wins. Any other drain failure, such as a disk thread
+    /// that died without answering, carries no commit result, so
+    /// `network_error` stands. Per-file diagnostics are queued for the caller
+    /// to emit either way.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/receiver.c:658-660` - a failed write is
+    ///   `exit_cleanup(RERR_FILEIO)` before the next token is read.
+    /// - `rsync-3.5.2/cleanup.c:113-117` - the first exit code is kept.
+    pub fn settle_after_failure(
+        &mut self,
+        network_error: io::Error,
+    ) -> (io::Error, Vec<(PathBuf, String)>) {
+        match self.drain_all_results() {
+            Ok((_, meta_errors)) => (network_error, meta_errors),
+            Err(disk_error)
+                if matches!(
+                    CommitDisposition::of(&disk_error),
+                    CommitDisposition::Abort(_)
+                ) =>
+            {
+                (disk_error, Vec::new())
+            }
+            Err(_) => (network_error, Vec::new()),
+        }
+    }
+
     /// Adds a committed file's touched blocks, saturating at `INT64_MAX` like
     /// upstream's `int64` counter (fileio.c:236-237).
     fn record_touched_blocks(&mut self, blocks: u64) {
@@ -2939,6 +2975,81 @@ mod tests {
             left.is_empty(),
             "no file after the fatal one is committed and no temp remains: {left:?}"
         );
+    }
+
+    /// A network failure with a skipped file still queued keeps the network
+    /// error as the exit, and still reports the skipped file's line: upstream
+    /// printed it, then went on to read the bytes that failed.
+    ///
+    /// upstream: receiver.c:1242-1261 (FERROR_XFER, continue).
+    #[cfg(unix)]
+    #[test]
+    fn settling_a_network_failure_reports_queued_skips_and_keeps_its_error() {
+        let dir = test_support::create_tempdir();
+        let missing = dir.path().join("no-such-dir");
+        let mut pr = PipelinedReceiver::new(DiskCommitConfig::default()).unwrap();
+        queue_file(&mut pr, &missing, "a", 0, false);
+
+        let network = io::Error::new(io::ErrorKind::UnexpectedEof, "connection lost");
+        let (error, meta_errors) = pr.settle_after_failure(network);
+
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(error.to_string(), "connection lost");
+        assert_eq!(
+            meta_errors.len(),
+            1,
+            "a's skip still counts toward exit 23: {meta_errors:?}"
+        );
+        assert_eq!(meta_errors[0].0, missing.join("a"));
+        let warnings = pr.drain_warnings();
+        assert_eq!(warnings.len(), 1, "a's mkstemp line: {warnings:?}");
+        assert_eq!(warnings[0].0, MessageCode::ErrorXfer);
+    }
+
+    /// A fatal commit error still queued when the network side fails was the
+    /// first failure in upstream's sequential order, so it decides the exit.
+    ///
+    /// upstream: cleanup.c:113-117 - the first exit code is kept.
+    #[cfg(unix)]
+    #[test]
+    fn settling_a_network_failure_lets_a_queued_fatal_commit_win() {
+        let dir = test_support::create_tempdir();
+        let mut pr = PipelinedReceiver::new(DiskCommitConfig::default()).unwrap();
+        crate::disk_commit::close_fault::arm(fast_io::errno::EIO);
+        queue_file(&mut pr, dir.path(), "a", 0, true);
+
+        let network = io::Error::new(io::ErrorKind::UnexpectedEof, "connection lost");
+        let (error, _) = pr.settle_after_failure(network);
+
+        assert_eq!(crate::error::rerr_for_io_error(&error), 11);
+        let (op, _) = crate::temp_guard::commit_op_failure(&error).expect("close failure");
+        assert_eq!(op, crate::temp_guard::CommitOp::Close);
+    }
+
+    /// A disk thread that died without answering does not hide the network
+    /// failure: it carries no commit result, so upstream, which has no disk
+    /// thread, would report the network cause.
+    ///
+    /// upstream: cleanup.c:113-117 - only a code actually raised first wins.
+    #[test]
+    fn settling_a_network_failure_keeps_it_when_the_disk_thread_is_gone() {
+        let mut pr = PipelinedReceiver::new(DiskCommitConfig::default()).unwrap();
+        pr.file_sender().send(FileMessage::Shutdown).unwrap();
+        pr.note_commit_sent(
+            [0u8; ChecksumVerifier::MAX_DIGEST_LEN],
+            0,
+            PathBuf::from("/dest/f"),
+            PathBuf::from("f"),
+            0,
+            false,
+        );
+
+        let network = io::Error::new(io::ErrorKind::UnexpectedEof, "connection lost");
+        let (error, meta_errors) = pr.settle_after_failure(network);
+
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(error.to_string(), "connection lost");
+        assert!(meta_errors.is_empty());
     }
 
     /// The skip-or-abort split follows the failed operation, whatever the

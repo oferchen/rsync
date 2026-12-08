@@ -230,6 +230,8 @@ fn disk_thread_main(
     // answered with `discarded_after_fatal()`, keeping one result per file.
     let mut stopped = false;
     while let Ok(msg) = file_rx.recv() {
+        #[cfg(all(test, unix))]
+        hold::wait_for_release();
         // Only `process_file` reads further messages, so only its result can
         // carry the channel's Shutdown or disconnect.
         let reads_channel = matches!(msg, FileMessage::Begin(_));
@@ -319,4 +321,32 @@ fn discarded_after_fatal() -> io::Error {
 /// marker carries no diagnostic of its own.
 pub(crate) fn is_discarded_after_fatal(error: &io::Error) -> bool {
     matches!(error.get_ref(), Some(inner) if inner.is::<DiscardedAfterFatal>())
+}
+
+/// Test gate that parks the disk thread before it handles its next message,
+/// so a test can make the network side fail before any commit result exists.
+#[cfg(all(test, unix))]
+pub(crate) mod hold {
+    use std::sync::{Condvar, Mutex};
+
+    static HELD: Mutex<bool> = Mutex::new(false);
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Parks the disk thread at its next message until [`release`] runs.
+    pub(crate) fn engage() {
+        *HELD.lock().unwrap() = true;
+    }
+
+    /// Lets a parked disk thread go on.
+    pub(crate) fn release() {
+        *HELD.lock().unwrap() = false;
+        RELEASED.notify_all();
+    }
+
+    pub(super) fn wait_for_release() {
+        let mut held = HELD.lock().unwrap();
+        while *held {
+            held = RELEASED.wait(held).unwrap();
+        }
+    }
 }

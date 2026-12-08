@@ -1215,6 +1215,16 @@ impl ReceiverContext {
             ))
         })();
 
+        // A failed pass still owes the outcome of every file the disk thread
+        // was given: its per-file lines, and its fatal error if that came
+        // first in upstream's sequential order.
+        let result = result.map_err(|error| {
+            let (error, disk_meta_errors) = pipelined_receiver.settle_after_failure(error);
+            metadata_errors.extend(disk_meta_errors);
+            let _ = self.emit_drain_events(writer, &mut pipelined_receiver);
+            error
+        });
+
         // Graceful shutdown regardless of success or failure.
         let _ = pipelined_receiver.shutdown();
         self.session_token_reader = Some(token_reader);
