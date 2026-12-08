@@ -878,29 +878,28 @@ fn dir_merge_no_prefixes_bang_is_literal_without_cvs() {
     chain.leave_directory(guard);
 }
 
-// upstream: exclude.c:1273-1275 - with FILTRULE_CVS_IGNORE inherited from
-// the template (`:-C` modifier combination), a bare `!` line tentatively
-// triggers FILTRULE_CLEAR_LIST and clears any previously parsed rules.
+// upstream: exclude.c:1273-1275 - a `:C` template carries
+// FILTRULE_CVS_IGNORE, so a bare `!` word triggers FILTRULE_CLEAR_LIST and
+// clears the words parsed before it. This is the rule a server sender
+// synthesizes for `-C` (exclude.c:1987-1988), which carries only the CVS
+// flag; `C` implies NO_PREFIXES and WORD_SPLIT (exclude.c:1402-1409).
+//
+// MEASURED against rsync 3.5.2, pull and push with `-C`, an empty
+// `$HOME/.cvsignore` and `src/.cvsignore` holding `x.tmp ! z.q`: `x.tmp` and
+// `!` transfer, `z.q` does not.
 #[test]
-fn dir_merge_no_prefixes_bang_clears_list_with_cvs() {
+fn cvs_dir_merge_bang_clears_list() {
     let dir = test_support::create_tempdir();
-    let filter_content = "- foo\n!\n- bar\n";
-    fs::write(dir.path().join(".filt"), filter_content).unwrap();
+    fs::write(dir.path().join(".cvsignore"), "foo\n! bar\n").unwrap();
 
     let mut chain = FilterChain::empty();
-    chain.add_merge_config(
-        DirMergeConfig::new(".filt")
-            .with_no_prefixes(true, false)
-            .with_cvs_mode(true),
-    );
+    chain.add_merge_config(DirMergeConfig::new(".cvsignore").with_cvs_mode(true));
 
     let guard = chain.enter_directory(dir.path()).unwrap();
 
-    // After the `!` clear, the prior `- foo` literal exclude no longer
-    // applies; only the literal exclude of `- bar` (parsed after the
-    // clear) remains.
-    assert!(chain.allows(Path::new("- foo"), false));
-    assert!(!chain.allows(Path::new("- bar"), false));
+    assert!(chain.allows(Path::new("foo"), false));
+    assert!(chain.allows(Path::new("!"), false));
+    assert!(!chain.allows(Path::new("bar"), false));
 
     chain.leave_directory(guard);
 }

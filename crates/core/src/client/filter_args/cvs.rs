@@ -16,7 +16,7 @@ pub(crate) fn append_cvs_exclude_rules(destination: &mut Vec<FilterRuleSpec>, cv
         .use_whitespace()
         .allow_comments(false)
         .inherit(false)
-        .allow_list_clearing(true);
+        .cvs_mode(true);
     let mut cvs_rules = vec![FilterRuleSpec::dir_merge(".cvsignore".to_owned(), options)];
     cvs_rules.extend(cvs_default_exclude_rules(CvsTemplate::default(), cvs));
 
@@ -96,6 +96,21 @@ mod tests {
         // per-directory merge leads the list.
         assert_eq!(rules[0].kind(), FilterRuleKind::DirMerge);
         assert_eq!(rules[0].pattern(), ".cvsignore");
+    }
+
+    /// upstream: exclude.c:1951-1952 send_filter_list() parses a real `:C`, so
+    /// the per-directory `.cvsignore` carries FILTRULE_CVS_IGNORE: a bare `!`
+    /// in it clears the list (exclude.c:1273-1275) and the rule crosses the
+    /// wire as `:C` (exclude.c:1847-1848). Without the CVS mode a push sent a
+    /// plain no-prefix dir-merge and the receiver excluded a file named `!`.
+    #[test]
+    fn append_cvs_exclude_rules_dir_merge_is_a_cvs_merge() {
+        let mut rules = Vec::new();
+        append_cvs_exclude_rules(&mut rules, &CvsSession::default());
+        let options = rules[0]
+            .dir_merge_options()
+            .expect("the first -C rule is the .cvsignore dir-merge");
+        assert!(options.is_cvs_mode());
     }
 
     #[test]

@@ -88,6 +88,19 @@ pub(crate) fn parse_rules_in(
     Ok(rules)
 }
 
+/// Whether a record of a merge file read under FILTRULE_NO_PREFIXES (the `-`,
+/// `+` or `C` modifier) clears the list rather than being a literal pattern.
+///
+/// upstream: exclude.c:1273-1275 parse_rule_tok() - under FILTRULE_NO_PREFIXES
+/// only a FILTRULE_CVS_IGNORE template makes a leading `!` a tentative
+/// FILTRULE_CLEAR_LIST, and exclude.c:1472-1473 drops it again when the token is
+/// longer than the `!`. The short-prefix and keyword dispatch is skipped, so
+/// `clear` and a `!` under a plain `-`/`+` merge are patterns.
+#[must_use]
+pub fn no_prefixes_record_clears(record: &str, cvs_ignore: bool) -> bool {
+    cvs_ignore && record == "!"
+}
+
 /// Parses a per-dir merge file under FILTRULE_NO_PREFIXES semantics.
 ///
 /// When a dir-merge rule carries the `-` or `+` modifier, upstream
@@ -121,10 +134,7 @@ pub(crate) fn parse_rules_no_prefixes(
     let source = RuleSource::FileWordSplit { name: &name };
 
     let mut push_token = |token: &str| {
-        // upstream: exclude.c:1274-1275 - when FILTRULE_CVS_IGNORE is set on
-        // the template, a bare `!` becomes FILTRULE_CLEAR_LIST. Without
-        // CVS_IGNORE the `!` is taken literally per the no-prefixes contract.
-        let rule = if cvs_ignore && token == "!" {
+        let rule = if no_prefixes_record_clears(token, cvs_ignore) {
             FilterRule::clear()
         } else if force_include {
             FilterRule::include(token)

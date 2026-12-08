@@ -1439,7 +1439,6 @@ mod tests {
         let options = DirMergeOptions::new()
             .use_whitespace()
             .allow_comments(false)
-            .allow_list_clearing(true)
             .inherit(false)
             .cvs_mode(true);
 

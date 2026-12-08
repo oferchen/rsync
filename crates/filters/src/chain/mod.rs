@@ -564,28 +564,22 @@ impl FilterChain {
                 }
             };
 
-            // upstream: exclude.c:1402-1409 - dir-merge files registered as
-            // `:C` (FILTRULE_CVS_IGNORE) parse their content as whitespace
-            // separated tokens with every token implicitly an exclude.
-            // Standard parse_rules would reject names like `one-in-one-out`
-            // as "Unknown filter rule", aborting the walk.
             let report_name = crate::per_dir_merge_report_name(&merge_path);
-            let rules = if config.no_prefixes() {
+            let rules = if config.no_prefixes() || config.cvs_mode() {
                 // upstream: exclude.c:1273-1275 - the `-`/`+` modifier on the
                 // dir-merge template skips short-prefix dispatch, so each
-                // line becomes a literal exclude (or include for `+`). When
-                // CVS_IGNORE is also inherited (e.g. `:-C`), a bare `!` line
-                // clears the list per FILTRULE_CLEAR_LIST. The `w` modifier
-                // (e.g. `:w-`) tokenises on whitespace instead of per line.
+                // line becomes a literal exclude (or include for `+`). `C`
+                // implies NO_PREFIXES | WORD_SPLIT (exclude.c:1402-1409), and
+                // its CVS_IGNORE makes a bare `!` clear the list. The `w`
+                // modifier (e.g. `:w-`) tokenises on whitespace instead of
+                // per line.
                 parse_rules_no_prefixes(
                     &content,
                     &report_name,
                     config.no_prefixes_include(),
                     config.cvs_mode(),
-                    config.word_split(),
+                    config.word_split() || config.cvs_mode(),
                 )
-            } else if config.cvs_mode() {
-                parse_cvs_ignore_tokens(&content)
             } else if config.word_split() {
                 // upstream: exclude.c:1772-1773 - the `w` modifier splits the merge
                 // file on any whitespace and parses every token as its own
@@ -769,9 +763,9 @@ impl FilterChain {
     /// file. Returns the number of scopes successfully pushed.
     ///
     /// Reads `directory/<filename>` if present and folds its rules into a
-    /// new scope at `depth`. CVS-mode entries are tokenised with
-    /// [`parse_cvs_ignore_tokens`]; other dir-merge variants reuse the
-    /// standard rule parser. The scope inherits to descendant directories
+    /// new scope at `depth`. CVS-mode and no-prefix entries are read as
+    /// literal patterns; other dir-merge variants reuse the standard rule
+    /// parser. The scope inherits to descendant directories
     /// only when the source rule does not carry the no-inherit modifier.
     ///
     /// upstream: exclude.c:1573-1582 - a `:` directive inside a merge file
@@ -816,16 +810,14 @@ impl FilterChain {
         // FILTRULE_NO_PREFIXES (`-`/`+`) skips the short-prefix dispatch and
         // consumes each line as a literal exclude (or include for `+`).
         let report_name = crate::per_dir_merge_report_name(&merge_path);
-        let rules = if descriptor.no_prefixes {
+        let rules = if descriptor.no_prefixes || descriptor.cvs_mode {
             parse_rules_no_prefixes(
                 &content,
                 &report_name,
                 descriptor.no_prefixes_include,
                 descriptor.cvs_mode,
-                descriptor.word_split,
+                descriptor.word_split || descriptor.cvs_mode,
             )
-        } else if descriptor.cvs_mode {
-            parse_cvs_ignore_tokens(&content)
         } else if descriptor.word_split {
             match parse_rules_word_split(
                 &content,
@@ -1068,18 +1060,6 @@ impl FilterChain {
             pushed_count: usize::from(!is_empty),
         }
     }
-}
-
-/// Parses a CVS-style ignore file into exclude rules.
-///
-/// Splits the content at C `isspace` and treats each token as an exclude
-/// pattern (no `+`/`-` filter prefixes honoured). Blank input produces no
-/// rules. This mirrors upstream rsync's CVS-mode merge parsing for
-/// `.cvsignore` files registered via `:C` (`exclude.c:1249-1255`).
-fn parse_cvs_ignore_tokens(content: &str) -> Vec<FilterRule> {
-    crate::split_c_whitespace(content)
-        .map(FilterRule::exclude)
-        .collect()
 }
 
 /// Applies upstream's per-token implicit FILTRULE_SENDER_SIDE flip to a rule

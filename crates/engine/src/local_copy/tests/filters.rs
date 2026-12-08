@@ -214,7 +214,7 @@ fn parse_filter_directive_dir_merge_cvs_default_path() {
 
     assert_eq!(pattern, PathBuf::from(".cvsignore"));
     assert!(!options.inherit_rules());
-    assert!(options.list_clear_allowed());
+    assert!(options.is_cvs_mode());
     assert!(options.uses_whitespace());
     assert_eq!(options.enforced_kind(), Some(DirMergeEnforcedKind::Exclude));
 }

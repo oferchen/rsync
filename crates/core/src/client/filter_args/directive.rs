@@ -96,12 +96,6 @@ pub(crate) fn merge_directive_options(
         base.excludes_self()
     };
 
-    let allow_list_clear = if current.list_clear_allowed() != defaults.list_clear_allowed() {
-        current.list_clear_allowed()
-    } else {
-        base.list_clear_allowed()
-    };
-
     let uses_whitespace = if current.uses_whitespace() != defaults.uses_whitespace() {
         current.uses_whitespace()
     } else {
@@ -133,10 +127,16 @@ pub(crate) fn merge_directive_options(
         base.anchor_root_enabled()
     };
 
+    let cvs_mode = if current.is_cvs_mode() != defaults.is_cvs_mode() {
+        current.is_cvs_mode()
+    } else {
+        base.is_cvs_mode()
+    };
+
     let mut merged = DirMergeOptions::default()
         .inherit(inherit)
         .exclude_filter_file(exclude_self)
-        .allow_list_clearing(allow_list_clear)
+        .cvs_mode(cvs_mode)
         .anchor_root(anchor_root)
         .with_side_overrides(sender_override, receiver_override)
         .with_enforced_kind(enforced_kind);
@@ -250,12 +250,15 @@ mod tests {
         assert!(merged.excludes_self());
     }
 
+    /// A top-level `merge,C` reaches the parser through this merge, so the CVS
+    /// mode must survive it: it is what lets a bare `!` clear the list
+    /// (exclude.c:1273-1275).
     #[test]
-    fn merge_directive_options_allow_list_clear() {
-        let base = DirMergeOptions::default().allow_list_clearing(true);
-        let directive = MergeDirective::new(OsString::from("rules"), None);
-        let merged = merge_directive_options(&base, &directive);
-        assert!(merged.list_clear_allowed());
+    fn merge_directive_options_keep_cvs_mode() {
+        let directive = MergeDirective::new(OsString::from("rules"), None)
+            .with_options(DirMergeOptions::default().cvs_mode(true));
+        let merged = merge_directive_options(&DirMergeOptions::default(), &directive);
+        assert!(merged.is_cvs_mode());
     }
 
     #[test]

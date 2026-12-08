@@ -60,7 +60,7 @@ pub use basename::merge_file_basename;
 pub use depth::{MAX_MERGE_DEPTH, depth_limit_exceeded};
 pub use error::MergeFileError;
 pub use overflow::merge_name_overflows;
-pub use parse::parse_rules;
+pub use parse::{no_prefixes_record_clears, parse_rules};
 pub(crate) use read::scope_local_clear;
 pub use read::{read_rules, read_rules_recursive};
 pub use records::{FilterFileRecords, filter_file_records};

@@ -21,7 +21,7 @@ fn apply_merge_directive_resolves_relative_paths() {
     let mut rules = Vec::new();
     let mut visited = Vec::new();
     let directive = MergeDirective::new(OsString::from("./outer.rules"), None)
-        .with_options(DirMergeOptions::default().allow_list_clearing(true));
+        .with_options(DirMergeOptions::default());
     super::apply_merge_directive(
         directive,
         temp.path(),
@@ -35,38 +35,6 @@ fn apply_merge_directive_resolves_relative_paths() {
     assert!(visited.is_empty());
     let patterns: Vec<_> = rules.iter().map(|rule| rule.pattern().to_owned()).collect();
     assert_eq!(patterns, vec!["outer", "child", "grand"]);
-}
-
-#[test]
-fn apply_merge_directive_respects_forced_include() {
-    let temp = test_support::create_tempdir();
-    let path = temp.path().join("filters.rules");
-    std::fs::write(&path, b"alpha\n!\nbeta\n").expect("write filters");
-
-    let mut rules = vec![FilterRuleSpec::exclude("existing".to_owned())];
-    let mut visited = Vec::new();
-    let directive = MergeDirective::new(path.into_os_string(), Some(FilterRuleKind::Include))
-        .with_options(
-            DirMergeOptions::default()
-                .with_enforced_kind(Some(DirMergeEnforcedKind::Include))
-                .allow_list_clearing(true),
-        );
-    super::apply_merge_directive(
-        directive,
-        temp.path(),
-        &mut rules,
-        &mut visited,
-        filters::RuleSource::Argument,
-        &filters::CvsSession::default(),
-    )
-    .expect("merge succeeds");
-
-    assert!(visited.is_empty());
-    // upstream: exclude.c:1542-1551 - a clear inside a merge file runs
-    // `pop_filter_list(listp); listp->head = NULL` on the list the file is
-    // parsed into, so the "existing" rule ahead of it goes too.
-    let patterns: Vec<_> = rules.iter().map(|rule| rule.pattern().to_owned()).collect();
-    assert_eq!(patterns, vec!["beta"]);
 }
 
 /// Patterns a merge file with `options` adds after an earlier `existing`
@@ -90,6 +58,51 @@ fn merged_patterns(body: &[u8], options: DirMergeOptions) -> Vec<String> {
     .expect("merge succeeds");
     assert!(visited.is_empty());
     rules.iter().map(|rule| rule.pattern().to_owned()).collect()
+}
+
+/// upstream: exclude.c:1273-1275 parse_rule_tok() - a `merge,+` file skips
+/// prefix and keyword parsing, so `!` and `clear` are include patterns, not
+/// list clears.
+///
+/// MEASURED against rsync 3.5.2 with `--exclude=keep --filter='merge,- f'`
+/// and `f` holding `*.tmp`, `!`, `a.o`, `clear`, `b.bak`: `keep`, `!` and
+/// `clear` stay excluded, so the earlier rule survives the `!` line.
+#[test]
+fn apply_merge_directive_respects_forced_include() {
+    let options =
+        DirMergeOptions::default().with_enforced_kind(Some(DirMergeEnforcedKind::Include));
+    assert_eq!(
+        merged_patterns(b"alpha\n!\nclear\nbeta\n", options),
+        vec!["existing", "alpha", "!", "clear", "beta"]
+    );
+}
+
+/// The word-split form of the test above: `merge,w-` is still no-prefix.
+#[test]
+fn apply_word_split_no_prefix_merge_keeps_bang_and_clear_literal() {
+    let options = DirMergeOptions::default()
+        .with_enforced_kind(Some(DirMergeEnforcedKind::Exclude))
+        .use_whitespace()
+        .allow_comments(false);
+    assert_eq!(
+        merged_patterns(b"alpha ! clear beta", options),
+        vec!["existing", "alpha", "!", "clear", "beta"]
+    );
+}
+
+/// upstream: exclude.c:1273-1275 - only a `C` template turns a bare `!` into
+/// a list clear; `!x` and `clear` stay patterns.
+#[test]
+fn apply_cvs_merge_bang_clears_the_list() {
+    let options = DirMergeOptions::default()
+        .with_enforced_kind(Some(DirMergeEnforcedKind::Exclude))
+        .use_whitespace()
+        .allow_comments(false)
+        .cvs_mode(true);
+    assert_eq!(
+        merged_patterns(b"alpha ! clear !x beta", options),
+        vec!["clear", "!x", "beta"]
+    );
 }
 
 /// upstream: exclude.c:1772 parse_filter_file() splits a word-split file at C
