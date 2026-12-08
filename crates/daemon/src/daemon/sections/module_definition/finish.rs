@@ -312,11 +312,7 @@ impl ModuleDefinitionBuilder {
             include_from: self
                 .include_from
                 .unwrap_or_else(|| defaults.include_from.clone().flatten()),
-            open_noatime: self
-                .open_noatime
-                .or(defaults.open_noatime)
-                .flatten()
-                .unwrap_or(false),
+            open_noatime: self.open_noatime.or(defaults.open_noatime).flatten(),
             zero_copy_policy: fast_io::ZeroCopyPolicy::Auto,
             // upstream: daemon-parm.txt:63 default True; module value overrides the
             // global-section default (defaults.reverse_lookup), else built-in True.

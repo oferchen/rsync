@@ -1335,7 +1335,7 @@ mod config_parsing_tests {
         let config = format!("[mod]\npath = {}\nopen noatime = yes\n", path.display());
         let file = write_config(&config);
         let result = parse_config_modules(file.path()).expect("parse succeeds");
-        assert!(result.modules[0].open_noatime);
+        assert_eq!(result.modules[0].open_noatime, Some(true));
     }
 
     #[test]
@@ -1347,11 +1347,11 @@ mod config_parsing_tests {
         let config = format!("[mod]\npath = {}\nopen noatime = no\n", path.display());
         let file = write_config(&config);
         let result = parse_config_modules(file.path()).expect("parse succeeds");
-        assert!(!result.modules[0].open_noatime);
+        assert_eq!(result.modules[0].open_noatime, Some(false));
     }
 
     #[test]
-    fn parse_module_open_noatime_default_false() {
+    fn parse_module_open_noatime_default_unset() {
         let dir = TempDir::new().expect("create temp dir");
         let path = dir.path().join("data");
         fs::create_dir(&path).expect("create dir");
@@ -1359,23 +1359,23 @@ mod config_parsing_tests {
         let config = format!("[mod]\npath = {}\n", path.display());
         let file = write_config(&config);
         let result = parse_config_modules(file.path()).expect("parse succeeds");
-        assert!(!result.modules[0].open_noatime);
+        assert_eq!(result.modules[0].open_noatime, None);
     }
 
     #[test]
     fn parse_module_open_noatime_invalid_boolean_keeps_default() {
         // upstream: loadparm.c:537-543 - a badly formed boolean warns and keeps
-        // the default (open noatime defaults to false).
+        // the default (open noatime defaults to Unset).
         let file = write_config("[mod]\npath = /tmp\nopen noatime = maybe\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
-        assert!(!result.modules[0].open_noatime);
+        assert_eq!(result.modules[0].open_noatime, None);
     }
 
     #[test]
     fn parse_module_open_noatime_duplicate_last_wins() {
         let file = write_config("[mod]\npath = /tmp\nopen noatime = yes\nopen noatime = no\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
-        assert!(!result.modules[0].open_noatime);
+        assert_eq!(result.modules[0].open_noatime, Some(false));
     }
 
     #[test]

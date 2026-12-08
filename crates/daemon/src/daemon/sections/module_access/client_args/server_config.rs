@@ -167,12 +167,11 @@ fn apply_module_transfer_directives(module: &ModuleDefinition, cfg: &mut ServerC
         cfg.flags.numeric_ids = core::server::NumericIds::DaemonForced;
     }
 
-    // upstream: clientserver.c:1176-1177 - `open noatime` (a BOOL3,
-    // daemon-parm.txt:70) makes the daemon (as sender) open source files with
-    // O_NOATIME. Here the directive can only enable the flag, never clear a
-    // value the client already requested; upstream's explicit `no` also clears it.
-    if module.open_noatime {
-        cfg.write.open_noatime = true;
+    // upstream: clientserver.c:1175-1177 - `open noatime` (a BOOL3,
+    // daemon-parm.txt:70) keeps the client's choice while unset and replaces it
+    // when set, so an explicit no also clears a client's --open-noatime.
+    if let Some(open_noatime) = module.open_noatime {
+        cfg.write.open_noatime = open_noatime;
     }
 
     // oc-only: the daemon's own startup policy, never the client's.

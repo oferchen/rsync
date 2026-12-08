@@ -265,7 +265,7 @@ fn parse_module_definition(
         strict_modes: true,
         exclude_from: None,
         include_from: None,
-        open_noatime: false,
+        open_noatime: None,
         zero_copy_policy: fast_io::ZeroCopyPolicy::Auto,
         reverse_lookup: true,
         lock_file: None,

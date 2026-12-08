@@ -22,7 +22,7 @@ fn module_definition_default() {
     assert!(def.munge_symlinks.is_none());
     assert!(def.exclude_from.is_none());
     assert!(def.include_from.is_none());
-    assert!(!def.open_noatime);
+    assert_eq!(def.open_noatime, None);
 }
 
 #[test]

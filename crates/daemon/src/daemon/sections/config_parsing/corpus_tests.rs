@@ -180,8 +180,8 @@ mod rsyncd_conf_corpus_tests {
         );
         check(
             "open_noatime",
-            boolean(oc.open_noatime),
-            boolean(get("open_noatime") == "1"),
+            tri_state(oc.open_noatime),
+            get("open_noatime").to_owned(),
         );
         check(
             "use_chroot",

@@ -799,7 +799,7 @@ fn finish_uses_default_values_for_unset_fields() {
     assert!(def.strict_modes); // default true
     assert!(def.exclude_from.is_none());
     assert!(def.include_from.is_none());
-    assert!(!def.open_noatime); // default false
+    assert_eq!(def.open_noatime, None);
 }
 
 #[test]
@@ -931,5 +931,5 @@ fn finish_preserves_open_noatime_when_set() {
             &GlobalModuleDefaults::default(),
         )
         .unwrap();
-    assert!(def.open_noatime);
+    assert_eq!(def.open_noatime, Some(true));
 }

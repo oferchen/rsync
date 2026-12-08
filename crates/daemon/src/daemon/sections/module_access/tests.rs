@@ -6423,27 +6423,32 @@ mod module_access_tests {
         assert!(!cfg.deletion.ignore_errors);
     }
 
-    // upstream: loadparm `open noatime` - the module directive makes the daemon
-    // (as sender) open source files with O_NOATIME. Without wiring it into the
-    // server config the directive was parsed but never enforced.
+    // upstream: clientserver.c:1175-1177 - "The default is to use the user's
+    // setting unless the module sets True or False": an unset `open noatime`
+    // keeps the client's --open-noatime / --no-open-noatime, while yes and no
+    // both replace it. Rows: (module value, client flag, session flag).
     #[test]
-    fn module_open_noatime_forces_config_flag() {
-        let module = ModuleDefinition {
-            open_noatime: true,
-            ..Default::default()
-        };
-        let mut cfg = ServerConfig::default();
-        assert!(!cfg.write.open_noatime);
-        apply_module_transfer_directives(&module, &mut cfg);
-        assert!(cfg.write.open_noatime);
-    }
-
-    #[test]
-    fn module_without_open_noatime_leaves_config_untouched() {
-        let module = ModuleDefinition::default();
-        let mut cfg = ServerConfig::default();
-        apply_module_transfer_directives(&module, &mut cfg);
-        assert!(!cfg.write.open_noatime);
+    fn module_open_noatime_overrides_the_client_only_when_set() {
+        for (module_value, client, expected) in [
+            (None, false, false),
+            (None, true, true),
+            (Some(true), false, true),
+            (Some(true), true, true),
+            (Some(false), false, false),
+            (Some(false), true, false),
+        ] {
+            let module = ModuleDefinition {
+                open_noatime: module_value,
+                ..Default::default()
+            };
+            let mut cfg = ServerConfig::default();
+            cfg.write.open_noatime = client;
+            apply_module_transfer_directives(&module, &mut cfg);
+            assert_eq!(
+                cfg.write.open_noatime, expected,
+                "module {module_value:?}, client {client}"
+            );
+        }
     }
 
     // upstream: clientserver.c:1292-1295 - `numeric ids = yes` forces
