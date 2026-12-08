@@ -41,7 +41,7 @@ fn send_recv_empty_acl() {
     send_rsync_acl(&mut buf, &acl, AclType::Access, &mut cache, None).unwrap();
 
     let mut cursor = Cursor::new(buf);
-    let result = recv_rsync_acl(&mut cursor, AclType::Access).unwrap();
+    let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap();
 
     match result {
         RecvAclResult::Literal(received) => {
@@ -64,7 +64,7 @@ fn send_recv_acl_with_entries() {
     send_rsync_acl(&mut buf, &acl, AclType::Access, &mut cache, None).unwrap();
 
     let mut cursor = Cursor::new(buf);
-    let result = recv_rsync_acl(&mut cursor, AclType::Access).unwrap();
+    let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap();
 
     match result {
         RecvAclResult::Literal(received) => {
@@ -96,7 +96,7 @@ fn cache_hit_on_second_send() {
     assert!(buf.len() < first_len, "Cache hit should be shorter");
 
     let mut cursor = Cursor::new(buf);
-    let result = recv_rsync_acl(&mut cursor, AclType::Access).unwrap();
+    let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap();
 
     match result {
         RecvAclResult::CacheHit(idx) => {
@@ -190,7 +190,7 @@ fn send_recv_directory_acl() {
     .unwrap();
 
     let mut cursor = Cursor::new(buf);
-    let (access_result, default_result) = recv_acl(&mut cursor, true).unwrap();
+    let (access_result, default_result) = recv_acl(&mut cursor, true, &AclCache::new()).unwrap();
 
     assert!(matches!(access_result, RecvAclResult::Literal(_)));
     assert!(default_result.is_some());
@@ -369,7 +369,7 @@ fn recv_ida_entries_eof_reading_access() {
 #[test]
 fn recv_rsync_acl_eof_reading_ndx() {
     let mut cursor = Cursor::new(Vec::<u8>::new());
-    let result = recv_rsync_acl(&mut cursor, AclType::Access);
+    let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX);
     assert!(result.is_err());
 }
 
@@ -378,7 +378,7 @@ fn recv_rsync_acl_eof_reading_flags() {
     // ndx = 0 (literal) but no flags byte
     let data = vec![0x00]; // ndx + 1 = 0, so ndx = -1
     let mut cursor = Cursor::new(data);
-    let result = recv_rsync_acl(&mut cursor, AclType::Access);
+    let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX);
     assert!(result.is_err());
 }
 
@@ -387,7 +387,7 @@ fn recv_rsync_acl_eof_reading_user_obj() {
     // ndx = 0 (literal), flags indicate user_obj, but no data
     let data = vec![0x00, XMIT_USER_OBJ]; // ndx = -1, flags = XMIT_USER_OBJ
     let mut cursor = Cursor::new(data);
-    let result = recv_rsync_acl(&mut cursor, AclType::Access);
+    let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX);
     assert!(result.is_err());
 }
 
@@ -396,7 +396,7 @@ fn recv_rsync_acl_eof_reading_group_obj() {
     // flags indicate group_obj, but no data after user_obj
     let data = vec![0x00, XMIT_USER_OBJ | XMIT_GROUP_OBJ, 0x07]; // user_obj = 7
     let mut cursor = Cursor::new(data);
-    let result = recv_rsync_acl(&mut cursor, AclType::Access);
+    let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX);
     assert!(result.is_err());
 }
 
@@ -510,11 +510,11 @@ fn separate_caches_for_access_and_default() {
 
     // Both should be full literals (not cache hits)
     let mut cursor1 = Cursor::new(buf1);
-    let result1 = recv_rsync_acl(&mut cursor1, AclType::Access).unwrap();
+    let result1 = recv_rsync_acl(&mut cursor1, AclType::Access, usize::MAX).unwrap();
     assert!(matches!(result1, RecvAclResult::Literal(_)));
 
     let mut cursor2 = Cursor::new(buf2);
-    let result2 = recv_rsync_acl(&mut cursor2, AclType::Default).unwrap();
+    let result2 = recv_rsync_acl(&mut cursor2, AclType::Default, usize::MAX).unwrap();
     assert!(matches!(result2, RecvAclResult::Literal(_)));
 }
 
@@ -535,7 +535,7 @@ fn send_recv_file_acl_no_default() {
     send_acl(&mut buf, &access_acl, None, false, &mut cache, None).unwrap();
 
     let mut cursor = Cursor::new(buf);
-    let (access_result, default_result) = recv_acl(&mut cursor, false).unwrap();
+    let (access_result, default_result) = recv_acl(&mut cursor, false, &AclCache::new()).unwrap();
 
     assert!(matches!(access_result, RecvAclResult::Literal(_)));
     assert!(default_result.is_none());
@@ -588,7 +588,7 @@ fn send_recv_acl_with_mask_obj() {
     send_rsync_acl(&mut buf, &acl, AclType::Access, &mut cache, None).unwrap();
 
     let mut cursor = Cursor::new(buf);
-    let result = recv_rsync_acl(&mut cursor, AclType::Access).unwrap();
+    let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap();
 
     match result {
         RecvAclResult::Literal(received) => {

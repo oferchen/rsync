@@ -454,7 +454,7 @@ mod wire_roundtrip_tests {
         send_rsync_acl(&mut buf, &acl, AclType::Access, &mut cache, None).unwrap();
 
         let mut cursor = Cursor::new(buf);
-        let result = recv_rsync_acl(&mut cursor, AclType::Access).unwrap();
+        let result = recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap();
 
         match result {
             RecvAclResult::Literal(received) => {
@@ -480,7 +480,7 @@ mod wire_roundtrip_tests {
 
             let mut cursor = Cursor::new(buf);
             if let RecvAclResult::Literal(received) =
-                recv_rsync_acl(&mut cursor, AclType::Access).unwrap()
+                recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap()
             {
                 assert_eq!(received.user_obj, perm, "Permission {perm} not preserved");
             }
@@ -502,7 +502,8 @@ mod wire_roundtrip_tests {
         send_acl(&mut buf, &access_acl, None, false, &mut cache, None).unwrap();
 
         let mut cursor = Cursor::new(buf);
-        let (access_result, default_result) = recv_acl(&mut cursor, false).unwrap();
+        let (access_result, default_result) =
+            recv_acl(&mut cursor, false, &AclCache::new()).unwrap();
 
         assert!(matches!(access_result, RecvAclResult::Literal(_)));
         assert!(default_result.is_none());
@@ -538,7 +539,8 @@ mod wire_roundtrip_tests {
         .unwrap();
 
         let mut cursor = Cursor::new(buf);
-        let (access_result, default_result) = recv_acl(&mut cursor, true).unwrap();
+        let (access_result, default_result) =
+            recv_acl(&mut cursor, true, &AclCache::new()).unwrap();
 
         if let RecvAclResult::Literal(access) = access_result {
             assert_eq!(access.user_obj, 0x07);
@@ -573,7 +575,7 @@ mod wire_roundtrip_tests {
             send_rsync_acl(&mut buf, &acl, AclType::Access, &mut cache, None).unwrap();
 
             let mut cursor = Cursor::new(&buf);
-            match recv_rsync_acl(&mut cursor, AclType::Access).unwrap() {
+            match recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap() {
                 RecvAclResult::CacheHit(idx) => assert_eq!(idx, expected_idx),
                 RecvAclResult::Literal(_) => panic!("Expected cache hit"),
             }
@@ -604,7 +606,8 @@ mod wire_roundtrip_tests {
         buf.clear();
         send_rsync_acl(&mut buf, &acl1, AclType::Access, &mut cache, None).unwrap();
         let mut cursor = Cursor::new(&buf);
-        if let RecvAclResult::CacheHit(idx) = recv_rsync_acl(&mut cursor, AclType::Access).unwrap()
+        if let RecvAclResult::CacheHit(idx) =
+            recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap()
         {
             assert_eq!(idx, 0);
         }
@@ -612,7 +615,8 @@ mod wire_roundtrip_tests {
         buf.clear();
         send_rsync_acl(&mut buf, &acl2, AclType::Access, &mut cache, None).unwrap();
         let mut cursor = Cursor::new(&buf);
-        if let RecvAclResult::CacheHit(idx) = recv_rsync_acl(&mut cursor, AclType::Access).unwrap()
+        if let RecvAclResult::CacheHit(idx) =
+            recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap()
         {
             assert_eq!(idx, 1);
         }
@@ -687,7 +691,7 @@ mod edge_cases {
 
         let mut cursor = Cursor::new(buf);
         if let RecvAclResult::Literal(received) =
-            recv_rsync_acl(&mut cursor, AclType::Access).unwrap()
+            recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap()
         {
             assert_eq!(received.mask_obj, 0x07);
             assert_eq!(received.user_obj, NO_ENTRY);
@@ -710,7 +714,7 @@ mod edge_cases {
 
         let mut cursor = Cursor::new(buf);
         if let RecvAclResult::Literal(received) =
-            recv_rsync_acl(&mut cursor, AclType::Access).unwrap()
+            recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap()
         {
             assert_eq!(received.user_obj, 0x07);
             assert_eq!(received.group_obj, 0x07);
@@ -908,7 +912,7 @@ mod wire_format_compatibility {
         // Verify round-trip
         let mut cursor = Cursor::new(buf);
         if let RecvAclResult::Literal(received) =
-            recv_rsync_acl(&mut cursor, AclType::Access).unwrap()
+            recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap()
         {
             assert_eq!(received.user_obj, 0x07);
             assert_eq!(received.names.len(), 1);
@@ -969,7 +973,8 @@ mod wire_format_compatibility {
 
         // Should have two ACL transmissions
         let mut cursor = Cursor::new(&buf);
-        let (access_result, default_result) = recv_acl(&mut cursor, true).unwrap();
+        let (access_result, default_result) =
+            recv_acl(&mut cursor, true, &AclCache::new()).unwrap();
 
         if let RecvAclResult::Literal(access) = access_result {
             assert_eq!(access.user_obj, 0x07);
@@ -995,7 +1000,8 @@ mod wire_format_compatibility {
 
         // Only access ACL sent
         let mut cursor = Cursor::new(&buf);
-        let (access_result, default_result) = recv_acl(&mut cursor, false).unwrap();
+        let (access_result, default_result) =
+            recv_acl(&mut cursor, false, &AclCache::new()).unwrap();
 
         if let RecvAclResult::Literal(access) = access_result {
             assert_eq!(access.user_obj, 0x06);
@@ -1031,7 +1037,7 @@ mod computed_mask_and_names {
 
         let mut cursor = Cursor::new(buf);
         if let RecvAclResult::Literal(received) =
-            recv_rsync_acl(&mut cursor, AclType::Access).unwrap()
+            recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap()
         {
             // The OR of the named entries would be 0x05 | 0x03 = 0x07. The old
             // (buggy) decode stored that here, pre-empting the correct
@@ -1063,7 +1069,7 @@ mod computed_mask_and_names {
 
         let mut cursor = Cursor::new(buf);
         if let RecvAclResult::Literal(received) =
-            recv_rsync_acl(&mut cursor, AclType::Default).unwrap()
+            recv_rsync_acl(&mut cursor, AclType::Default, usize::MAX).unwrap()
         {
             // 0x05 | 0x03 (named OR) | 0x04 (group_obj) = 0x07
             assert_eq!(received.mask_obj, 0x07);
@@ -1087,7 +1093,7 @@ mod computed_mask_and_names {
 
         let mut cursor = Cursor::new(buf);
         if let RecvAclResult::Literal(received) =
-            recv_rsync_acl(&mut cursor, AclType::Access).unwrap()
+            recv_rsync_acl(&mut cursor, AclType::Access, usize::MAX).unwrap()
         {
             assert_eq!(received.mask_obj, 0x04);
         } else {
@@ -2086,7 +2092,7 @@ mod strip_perms_for_send_tests {
         send_rsync_acl(&mut buf, &acl, wire::AclType::Access, &mut cache, None).unwrap();
 
         let mut reader = Cursor::new(&buf);
-        let result = recv_rsync_acl(&mut reader, wire::AclType::Access).unwrap();
+        let result = recv_rsync_acl(&mut reader, wire::AclType::Access, usize::MAX).unwrap();
 
         match result {
             RecvAclResult::Literal(received) => {
@@ -2119,7 +2125,7 @@ mod strip_perms_for_send_tests {
         send_rsync_acl(&mut buf, &acl, wire::AclType::Access, &mut cache, None).unwrap();
 
         let mut reader = Cursor::new(&buf);
-        let result = recv_rsync_acl(&mut reader, wire::AclType::Access).unwrap();
+        let result = recv_rsync_acl(&mut reader, wire::AclType::Access, usize::MAX).unwrap();
 
         match result {
             RecvAclResult::Literal(received) => {
