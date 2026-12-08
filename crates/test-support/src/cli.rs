@@ -2,7 +2,7 @@
 //!
 //! [`OcRsyncCliRunner`] locates the workspace `oc-rsync` executable, spawns it
 //! with a caller-supplied argv / env / cwd / stdin, enforces a wall-time
-//! timeout, and returns a structured [`CliOutput`]. It backs the operational
+//! timeout unless the caller opts out, and returns a structured [`CliOutput`]. It backs the operational
 //! ports described in `docs/design/uts-nextest-edge-b-test-harness.md`
 //! section 4.
 //!
@@ -82,7 +82,7 @@ pub struct OcRsyncCliRunner {
     env: BTreeMap<OsString, OsString>,
     env_clear: bool,
     stdin: Option<Vec<u8>>,
-    timeout: Duration,
+    timeout: Option<Duration>,
     cwd: Option<PathBuf>,
     #[cfg(unix)]
     umask: Option<u32>,
@@ -109,7 +109,7 @@ impl OcRsyncCliRunner {
             env: BTreeMap::new(),
             env_clear: false,
             stdin: None,
-            timeout: DEFAULT_TIMEOUT,
+            timeout: Some(DEFAULT_TIMEOUT),
             cwd: None,
             #[cfg(unix)]
             umask: None,
@@ -169,7 +169,19 @@ impl OcRsyncCliRunner {
     /// Override the wall-time timeout (default 30 s).
     #[must_use]
     pub fn timeout(mut self, t: Duration) -> Self {
-        self.timeout = t;
+        self.timeout = Some(t);
+        self
+    }
+
+    /// Run without any wall-time timeout.
+    ///
+    /// For a run whose duration scales with host load and whose test asserts
+    /// behaviour only. A hang is then ended by nextest's per-test
+    /// `slow-timeout`, not by this runner. Every other caller keeps the 30 s
+    /// default.
+    #[must_use]
+    pub fn without_timeout(mut self) -> Self {
+        self.timeout = None;
         self
     }
 
@@ -207,7 +219,7 @@ impl OcRsyncCliRunner {
         self
     }
 
-    /// Run synchronously, enforcing the timeout.
+    /// Run synchronously, enforcing the timeout if one is set.
     ///
     /// Returns a [`CliOutput`] on any completed run (including non-zero exit).
     /// Returns a [`RunnerError`] if the binary is missing, the spawn fails, or
@@ -238,11 +250,12 @@ impl OcRsyncCliRunner {
         // enough never to fill a pipe buffer; that assumption is false in the
         // general case - a child writing past ~64 KiB blocks in `write` and the
         // runner reports its own back-pressure as a timeout.
-        let outcome = crate::deadline::run_deadlined_with_stdin(
-            &mut cmd,
-            self.timeout,
-            self.stdin.as_deref(),
-        )
+        let outcome = match self.timeout {
+            Some(budget) => {
+                crate::deadline::run_deadlined_with_stdin(&mut cmd, budget, self.stdin.as_deref())
+            }
+            None => crate::deadline::run_to_exit_with_stdin(&mut cmd, self.stdin.as_deref()),
+        }
         .map_err(RunnerError::Spawn)?;
         let duration = start.elapsed();
 

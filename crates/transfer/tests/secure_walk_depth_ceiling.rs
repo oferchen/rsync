@@ -93,11 +93,12 @@ fn transfer_with_env(
             format!("localhost:{}/", dest.display()),
         ),
     };
-    let runner = env
-        .iter()
-        .fold(OcRsyncCliRunner::new(), |runner, (key, value)| {
-            runner.env(key, value)
-        });
+    // Every cell walks a tree over 1000 levels deep, so its run time scales
+    // with host load; the assertions are about what arrives, not how fast.
+    let runner = env.iter().fold(
+        OcRsyncCliRunner::new().without_timeout(),
+        |runner, (key, value)| runner.env(key, value),
+    );
     runner
         .arg("-r")
         .args(extra)
