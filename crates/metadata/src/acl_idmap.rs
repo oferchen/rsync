@@ -301,16 +301,40 @@ mod tests {
         };
         for am_root in [false, true] {
             let flat = mapper(false, am_root, "1000:5000", "*:6000");
-            assert_eq!(flat.map_uid(1000, None), 5000, "numeric usermap rule keys on the raw id");
-            assert_eq!(flat.map_uid(1001, None), 1001, "no rule and no id-list under numeric ids");
+            assert_eq!(
+                flat.map_uid(1000, None),
+                5000,
+                "numeric usermap rule keys on the raw id"
+            );
+            assert_eq!(
+                flat.map_uid(1001, None),
+                1001,
+                "no rule and no id-list under numeric ids"
+            );
             assert_eq!(flat.map_gid(77, None), 6000, "`*` matches the empty name");
             let named = mapper(false, am_root, "root:5000", "root:6000");
-            assert_eq!(named.map_uid(0, None), 0, "a name rule never matches without a name");
-            assert_eq!(named.map_gid(0, None), 0, "a name rule never matches without a name");
+            assert_eq!(
+                named.map_uid(0, None),
+                0,
+                "a name rule never matches without a name"
+            );
+            assert_eq!(
+                named.map_gid(0, None),
+                0,
+                "a name rule never matches without a name"
+            );
             let inc = mapper(true, am_root, "1000:5000", "77:6000");
-            assert_eq!(inc.map_uid(1000, None), 1000, "incremental: user id is never matched");
+            assert_eq!(
+                inc.map_uid(1000, None),
+                1000,
+                "incremental: user id is never matched"
+            );
             let want_gid = if am_root { 77 } else { 6000 };
-            assert_eq!(inc.map_gid(77, None), want_gid, "incremental: group id matched unless root");
+            assert_eq!(
+                inc.map_gid(77, None),
+                want_gid,
+                "incremental: group id matched unless root"
+            );
         }
     }
 
@@ -341,11 +365,27 @@ mod tests {
         assert_eq!(m.map_uid(1500, None), 7000, "rule on the sender uid wins");
         assert_eq!(m.map_gid(1500, None), 8000, "rule on the sender gid wins");
         let m = listed("alice:7001", "alice:8001");
-        assert_eq!(m.map_uid(1500, None), 7001, "name rule matches the listed name");
-        assert_eq!(m.map_gid(1500, None), 8001, "name rule matches the listed name");
+        assert_eq!(
+            m.map_uid(1500, None),
+            7001,
+            "name rule matches the listed name"
+        );
+        assert_eq!(
+            m.map_gid(1500, None),
+            8001,
+            "name rule matches the listed name"
+        );
         let m = listed("1001:7002", "1001:8002");
-        assert_eq!(m.map_uid(1500, None), 1001, "a rule on the local uid does not apply");
-        assert_eq!(m.map_gid(1500, None), 1001, "a rule on the local gid does not apply");
+        assert_eq!(
+            m.map_uid(1500, None),
+            1001,
+            "a rule on the local uid does not apply"
+        );
+        assert_eq!(
+            m.map_gid(1500, None),
+            1001,
+            "a rule on the local gid does not apply"
+        );
 
         // Under incremental recursion the name arrives inline with the entry.
         let inline = |usermap, numeric| {
@@ -364,7 +404,11 @@ mod tests {
         // A daemon-forced numeric receiver still runs recv_add_id for a named
         // entry but without the name (uidlist.c:426-429).
         let m = inline("1500:7004", true);
-        assert_eq!(m.map_uid(1500, Some(b"alice")), 7004, "id rule on a named entry");
+        assert_eq!(
+            m.map_uid(1500, Some(b"alice")),
+            7004,
+            "id rule on a named entry"
+        );
         let m = inline("alice:7005", true);
         assert_eq!(m.map_uid(1500, Some(b"alice")), 1500, "the name is dropped");
     }
@@ -376,7 +420,11 @@ mod tests {
         // receiver, so a sender id paired with it must land on 0, while id 0
         // itself and an unknown name keep the sender id.
         let m = mapper(HashMap::new(), HashMap::new(), false).with_numeric_scope(true, false);
-        if crate::id_lookup::lookup_user_by_name(b"root").ok().flatten() == Some(0) {
+        if crate::id_lookup::lookup_user_by_name(b"root")
+            .ok()
+            .flatten()
+            == Some(0)
+        {
             assert_eq!(m.map_uid(4242, Some(b"root")), 0);
         }
         assert_eq!(m.map_uid(0, Some(b"no-such-user-oc")), 0);
