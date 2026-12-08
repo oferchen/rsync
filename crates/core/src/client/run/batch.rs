@@ -199,7 +199,9 @@ pub(crate) fn config_batch_flags(config: &ClientConfig) -> engine::batch::BatchF
         preserve_acls,
         preserve_xattrs,
         inplace: config.inplace(),
-        append: config.append(),
+        // upstream: batch.c:101-102 - `tweaked_append = append_mode == 1;
+        // tweaked_append_verify = append_mode == 2;`: one bit per mode.
+        append: config.append() && !config.append_verify(),
         append_verify: config.append_verify(),
     }
 }
@@ -613,7 +615,9 @@ fn build_replay_server_config(
     server_config.flags.acls = stream_flags.preserve_acls;
     server_config.flags.xattrs = stream_flags.preserve_xattrs;
     server_config.write.inplace = stream_flags.inplace;
-    server_config.flags.append = stream_flags.append;
+    // upstream: batch.c:158-161 - either bit makes append_mode positive;
+    // --append-verify is append_mode 2.
+    server_config.flags.append = stream_flags.append || stream_flags.append_verify;
     server_config.flags.append_verify = stream_flags.append_verify;
     // upstream: compat.c:415 getenv_nstr() pins a batch to zlib, which is
     // exactly the compact `-z` codec path; explicit choices do not apply.
@@ -1368,6 +1372,34 @@ mod tests {
             let server = build_replay_server_config(&config, "dest".into(), &flags, None).unwrap();
             assert_eq!(server.write.inplace, inplace, "protocol {protocol}");
         }
+    }
+
+    /// WHY: 3.5.2 records one stream-flag bit per append mode, so a batch
+    /// written under `--append-verify` must carry only bit 14; setting bit 13
+    /// too would make a 3.5.2 reader replay it as plain `--append`.
+    /// upstream: batch.c:101-102, :158-161.
+    #[test]
+    fn write_batch_records_one_bit_per_append_mode() {
+        let verify = config_batch_flags(&ClientConfig::builder().append_verify(true).build());
+        assert!(verify.append_verify && !verify.append);
+        let plain = config_batch_flags(&ClientConfig::builder().append(true).build());
+        assert!(plain.append && !plain.append_verify);
+    }
+
+    /// WHY: either append bit makes 3.5.2's `append_mode` positive, so an
+    /// `--append-verify` batch must replay with append on - otherwise the
+    /// replay rebuilds only the recorded tail and drops the kept prefix.
+    /// upstream: batch.c:158-161.
+    #[test]
+    fn replay_of_an_append_verify_batch_appends() {
+        let config = ClientConfig::builder().build();
+        let recorded = engine::batch::BatchFlags {
+            inplace: true,
+            append_verify: true,
+            ..Default::default()
+        };
+        let server = build_replay_server_config(&config, "dest".into(), &recorded, None).unwrap();
+        assert!(server.flags.append && server.flags.append_verify && server.write.inplace);
     }
 
     #[test]

@@ -268,6 +268,9 @@ pub struct DeltaApplicator<'a> {
     updating_basis: bool,
     /// Dense-mode touched blocks; sparse mode credits its own data spans.
     touched: BlockTouchTracker,
+    /// Output offset the reconstruction starts at: the kept prefix under
+    /// `--append`, otherwise 0.
+    start_offset: u64,
     stats: DeltaApplyResult,
 }
 
@@ -377,6 +380,7 @@ impl<'a> DeltaApplicator<'a> {
             cow_policy: config.cow_policy,
             updating_basis: false,
             touched: BlockTouchTracker::new(),
+            start_offset: 0,
             stats: DeltaApplyResult::default(),
         }
     }
@@ -391,6 +395,38 @@ impl<'a> DeltaApplicator<'a> {
     pub const fn with_updating_basis(mut self, updating_basis: bool) -> Self {
         self.updating_basis = updating_basis;
         self
+    }
+
+    /// Starts the reconstruction at `offset` in the output, keeping the
+    /// `[0, offset)` prefix already there (`--append`). With `verify_prefix`
+    /// (`--append-verify`) that prefix is read from the basis into the
+    /// whole-file checksum first, so a prefix that differs from the sender's
+    /// fails verification.
+    ///
+    /// upstream: receiver.c:524-545 receive_data() - `sum.flength` prefix,
+    /// `sum_update()` over it in `CHUNK_SIZE` steps when `append_mode == 2 &&
+    /// mapbuf`, then `offset = sum.flength` and `lseek(fd, offset)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the prefix cannot be read or the seek fails.
+    pub fn starting_at(mut self, offset: u64, verify_prefix: bool) -> io::Result<Self> {
+        if verify_prefix && let Some(basis_map) = self.basis_map.as_mut() {
+            let mut pos = 0;
+            while pos < offset {
+                let len = (offset - pos).min(crate::constants::CHUNK_SIZE as u64) as usize;
+                self.checksum_verifier.update(basis_map.map_ptr(pos, len)?);
+                pos += len as u64;
+            }
+        }
+        self.output.seek(SeekFrom::Start(offset))?;
+        self.start_offset = offset;
+        Ok(self)
+    }
+
+    /// Current output offset: the start offset plus the bytes reconstructed.
+    const fn output_offset(&self) -> u64 {
+        self.start_offset + self.stats.bytes_written
     }
 
     /// Returns true if a basis file is open and is using the mmap strategy.
@@ -425,7 +461,7 @@ impl<'a> DeltaApplicator<'a> {
             3,
             "recv literal data len={} offset={}",
             data.len(),
-            self.stats.bytes_written
+            self.output_offset()
         );
 
         self.checksum_verifier.update(data);
@@ -434,8 +470,7 @@ impl<'a> DeltaApplicator<'a> {
             sparse.write(&mut self.output, data)?;
         } else {
             self.output.write_all(data)?;
-            self.touched
-                .record(self.stats.bytes_written, data.len() as u64);
+            self.touched.record(self.output_offset(), data.len() as u64);
         }
 
         self.stats.bytes_written += data.len() as u64;
@@ -462,12 +497,13 @@ impl<'a> DeltaApplicator<'a> {
     pub fn apply_block_ref(&mut self, block_idx: usize) -> io::Result<()> {
         let (offset, bytes_to_copy) =
             super::block_span(self.basis_signature.map(FileSignature::layout), block_idx)?;
+        let out_offset = self.output_offset();
         let Some(basis_map) = self.basis_map.as_mut() else {
             return Err(BlockMatchWithoutBasis::error());
         };
         // upstream: receiver.c:640-645 - an in-place update seeks past a block
         // already at its own offset, so it credits no touched blocks.
-        let seek_matched = self.updating_basis && offset == self.stats.bytes_written;
+        let seek_matched = self.updating_basis && offset == out_offset;
 
         debug_log!(
             Deltasum,
@@ -476,7 +512,7 @@ impl<'a> DeltaApplicator<'a> {
             block_idx,
             offset,
             bytes_to_copy,
-            self.stats.bytes_written
+            out_offset
         );
 
         // Fast path: when no checksum is being accumulated (CSUM_NONE)
@@ -490,7 +526,7 @@ impl<'a> DeltaApplicator<'a> {
             bytes_to_copy,
         ) && let Some(basis_file) = basis_map.buffered_basis_file()
         {
-            let dest_off = self.stats.bytes_written;
+            let dest_off = out_offset;
 
             // Try FICLONERANGE first when the basis and
             // destination ranges are block-aligned and large enough to
@@ -557,8 +593,7 @@ impl<'a> DeltaApplicator<'a> {
         } else {
             self.output.write_all(block_data)?;
             if !seek_matched {
-                self.touched
-                    .record(self.stats.bytes_written, bytes_to_copy as u64);
+                self.touched.record(out_offset, bytes_to_copy as u64);
             }
         }
 
@@ -747,7 +782,7 @@ impl<'a> DeltaApplicator<'a> {
                     Deltasum,
                     2,
                     "recv data complete, final offset={}",
-                    self.stats.bytes_written
+                    self.output_offset()
                 );
                 Ok(false)
             }
@@ -788,14 +823,14 @@ impl<'a> DeltaApplicator<'a> {
             3,
             "recv literal data len={} offset={}",
             len,
-            self.stats.bytes_written
+            self.output_offset()
         );
         self.checksum_verifier.update(data);
         if let Some(ref mut sparse) = self.sparse_state {
             sparse.write(&mut self.output, data)?;
         } else {
             self.output.write_all(data)?;
-            self.touched.record(self.stats.bytes_written, len as u64);
+            self.touched.record(self.output_offset(), len as u64);
         }
         self.stats.bytes_written += len as u64;
         self.stats.literal_bytes += len as u64;
@@ -814,7 +849,7 @@ impl<'a> DeltaApplicator<'a> {
             3,
             "recv literal data len={} offset={}",
             len,
-            self.stats.bytes_written
+            self.output_offset()
         );
         // Borrow the verifier and output disjointly from the token buffer.
         let Self {
@@ -823,6 +858,7 @@ impl<'a> DeltaApplicator<'a> {
             sparse_state,
             output,
             touched,
+            start_offset,
             stats,
             ..
         } = self;
@@ -832,7 +868,7 @@ impl<'a> DeltaApplicator<'a> {
             sparse.write(output, data)?;
         } else {
             output.write_all(data)?;
-            touched.record(stats.bytes_written, len as u64);
+            touched.record(*start_offset + stats.bytes_written, len as u64);
         }
         stats.bytes_written += len as u64;
         stats.literal_bytes += len as u64;
@@ -1397,6 +1433,95 @@ mod tests {
     fn in_place_matched_blocks_are_not_touched() {
         assert_eq!(touched_blocks_for(true), 1);
         assert_eq!(touched_blocks_for(false), 2);
+    }
+
+    fn md5_of(parts: &[&[u8]]) -> Vec<u8> {
+        let mut verifier = ChecksumVerifier::for_algorithm(protocol::ChecksumAlgorithm::MD5);
+        for part in parts {
+            verifier.update(part);
+        }
+        let mut digest = [0u8; ChecksumVerifier::MAX_DIGEST_LEN];
+        let len = verifier.finalize_into(&mut digest);
+        digest[..len].to_vec()
+    }
+
+    /// Replays an `--append` delta in place: the destination holds `kept`,
+    /// the delta carries `tail` as one literal and `recorded` as the sender's
+    /// whole-file sum. Returns the file and whether verification passed.
+    fn append_in_place(
+        kept: &[u8],
+        tail: &[u8],
+        verify_prefix: bool,
+        recorded: &[u8],
+    ) -> (Vec<u8>, bool) {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("f");
+        std::fs::write(&path, kept).expect("write prefix");
+        let out = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("open in place");
+        let mut applicator = DeltaApplicator::new(
+            out,
+            &DeltaApplyConfig::default(),
+            ChecksumVerifier::for_algorithm(protocol::ChecksumAlgorithm::MD5),
+            None,
+            Some(path.as_path()),
+        )
+        .expect("construct applicator")
+        .with_updating_basis(true)
+        .starting_at(kept.len() as u64, verify_prefix)
+        .expect("start after the prefix");
+        applicator.apply_literal(tail).expect("tail");
+        let verified = applicator
+            .finish(&mut io::Cursor::new(recorded.to_vec()), None)
+            .is_ok();
+        (std::fs::read(&path).expect("read back"), verified)
+    }
+
+    /// Kept prefix spanning more than one `CHUNK_SIZE` step, and a tail.
+    fn append_fixture() -> (Vec<u8>, Vec<u8>) {
+        let kept = (0..crate::constants::CHUNK_SIZE * 2 + 123)
+            .map(|i| (i % 253) as u8)
+            .collect();
+        let tail = (0..5000).map(|i| (i % 241) as u8 ^ 0x5a).collect();
+        (kept, tail)
+    }
+
+    /// WHY: under `--append` the sender sends only the bytes after the
+    /// receiver's kept prefix, so the reconstruction must write them after
+    /// it; writing at offset 0 would overwrite the prefix and lose data while
+    /// the plain `--append` sum (tail only) still verifies.
+    /// upstream: receiver.c:544-545 - `offset = sum.flength`, then lseek.
+    #[test]
+    fn append_writes_the_tail_after_the_kept_prefix() {
+        let (kept, tail) = append_fixture();
+        let (file, verified) = append_in_place(&kept, &tail, false, &md5_of(&[&tail]));
+        assert!(verified, "--append sums only the tail");
+        assert_eq!(file, [kept, tail].concat());
+    }
+
+    /// WHY: `--append-verify` sums the whole file on the sender, so the
+    /// receiver must feed its kept prefix into the sum first; a prefix that
+    /// differs from the sender's must then fail verification so the file is
+    /// redone instead of silently kept.
+    /// upstream: receiver.c:529-541 - `sum_update()` over `[0, flength)`.
+    #[test]
+    fn append_verify_checks_the_kept_prefix() {
+        let (kept, tail) = append_fixture();
+        let whole = md5_of(&[&kept, &tail]);
+        let (file, verified) = append_in_place(&kept, &tail, true, &whole);
+        assert!(verified, "matching prefix plus tail verifies");
+        assert_eq!(file, [kept.clone(), tail.clone()].concat());
+
+        let mut stale = kept;
+        stale[crate::constants::CHUNK_SIZE + 7] ^= 0xff;
+        let (_, verified) = append_in_place(&stale, &tail, true, &whole);
+        assert!(
+            !verified,
+            "a prefix that differs from the sender's must fail"
+        );
     }
 
     #[test]
