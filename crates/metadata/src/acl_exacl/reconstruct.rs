@@ -178,9 +178,9 @@ pub(super) fn resolve_ida_id(ida: &IdAccess, id_map: Option<&AclIdMapper>) -> u3
     // through the same uid/gid table as file owners (match_uid/match_gid).
     if let Some(mapper) = id_map {
         let mapped = if is_user {
-            mapper.map_uid(wire)
+            mapper.map_uid(wire, ida.name.as_deref())
         } else {
-            mapper.map_gid(wire)
+            mapper.map_gid(wire, ida.name.as_deref())
         };
         let name_str = ida.name.as_deref().map_or_default(String::from_utf8_lossy);
         if is_user {

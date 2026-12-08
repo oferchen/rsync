@@ -65,6 +65,16 @@ impl MetadataOptions {
         self.fake_super
     }
 
+    /// Upstream's `am_root` for the ownership gates: `--super` or
+    /// `--no-super` when given, else whether the effective uid is root.
+    ///
+    /// upstream: options.c:671-672, main.c:1877. The euid is the cached libc
+    /// identity, so fakeroot's faked root counts as root as it does upstream.
+    #[must_use]
+    pub fn am_root(&self) -> bool {
+        self.super_mode.unwrap_or_else(crate::am_root)
+    }
+
     /// Reports the configured ownership override if any.
     pub const fn owner_override(&self) -> Option<u32> {
         self.owner_override

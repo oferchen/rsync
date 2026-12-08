@@ -211,11 +211,13 @@ impl ReceiverContext {
     /// the raw id and a name/wildcard rule (`--usermap=deploy:www-data`) on the
     /// sender name, neither of which survives a premature local-name rewrite.
     ///
-    /// Only applied for `numeric_ids == 0` (upstream's `!numeric_ids` gate): an
-    /// explicit or daemon-forced numeric transfer keeps the raw ids. Non-root
-    /// uid remaps are harmless because the chown is gated away in
-    /// `metadata::apply`, matching upstream where a non-root receiver cannot
-    /// chown a file to another owner.
+    /// Under `--numeric-ids` (explicit or daemon-forced) no name is consulted,
+    /// but `--usermap` / `--groupmap` still run on the raw id: upstream remaps
+    /// when `!numeric_ids || usermap` (and `groupmap` for groups), and
+    /// `recv_add_id()` then sees an empty name, so numeric rules and a `*`
+    /// wildcard match while name rules do not. Non-root uid remaps are harmless
+    /// because the chown is gated away in `metadata::apply`, matching upstream
+    /// where a non-root receiver cannot chown a file to another owner.
     ///
     /// # Upstream Reference
     ///
@@ -236,19 +238,23 @@ impl ReceiverContext {
     /// A mapped entry keeps only the local id, as upstream does; its wire name
     /// is dropped so the metadata apply does not map it a second time.
     pub(crate) fn remap_ownership(&mut self, range: std::ops::Range<usize>) {
-        if !self.config.flags.numeric_ids.is_off() {
-            return;
-        }
+        // upstream: uidlist.c:488-495 recv_id_list() - `!numeric_ids || usermap`
+        // (`groupmap` for groups); a numeric transfer keeps no names
+        // (uidlist.c:427-430), so only the map rules can change an id.
+        let numeric = self.config.flags.numeric_ids.maps_numeric();
         if self.config.flags.owner {
             let mapping = self.config.user_mapping.clone();
-            let uid_map = self.uid_list.resolved_map();
-            let names = self.uid_list.names_snapshot();
+            let (uid_map, names) = if numeric {
+                Default::default()
+            } else {
+                (self.uid_list.resolved_map(), self.uid_list.names_snapshot())
+            };
             let has_rules = mapping.as_ref().is_some_and(|m| !m.is_empty());
             if !uid_map.is_empty() || has_rules {
                 for entry in &mut self.file_list[range.clone()] {
                     if let Some(uid) = entry.uid() {
                         let mapped = mapping.as_ref().and_then(|m| {
-                            m.map_uid_named(uid, names.get(&uid).map(Vec::as_slice), false)
+                            m.map_uid_named(uid, names.get(&uid).map(Vec::as_slice), numeric)
                                 .ok()
                                 .flatten()
                         });
@@ -261,14 +267,17 @@ impl ReceiverContext {
         }
         if self.config.flags.group {
             let mapping = self.config.group_mapping.clone();
-            let gid_map = self.gid_list.resolved_map();
-            let names = self.gid_list.names_snapshot();
+            let (gid_map, names) = if numeric {
+                Default::default()
+            } else {
+                (self.gid_list.resolved_map(), self.gid_list.names_snapshot())
+            };
             let has_rules = mapping.as_ref().is_some_and(|m| !m.is_empty());
             if !gid_map.is_empty() || has_rules {
                 for entry in &mut self.file_list[range] {
                     if let Some(gid) = entry.gid() {
                         let mapped = mapping.as_ref().and_then(|m| {
-                            m.map_gid_named(gid, names.get(&gid).map(Vec::as_slice), false)
+                            m.map_gid_named(gid, names.get(&gid).map(Vec::as_slice), numeric)
                                 .ok()
                                 .flatten()
                         });

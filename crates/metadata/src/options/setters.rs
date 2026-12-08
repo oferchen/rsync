@@ -100,6 +100,17 @@ impl MetadataOptions {
         self
     }
 
+    /// Records `--super` (`Some(true)`) or `--no-super` (`Some(false)`), which
+    /// replace the effective uid as upstream's `am_root` for the ownership
+    /// gates.
+    #[must_use]
+    #[doc(alias = "--super")]
+    #[doc(alias = "--no-super")]
+    pub const fn super_mode(mut self, mode: Option<bool>) -> Self {
+        self.super_mode = mode;
+        self
+    }
+
     /// Applies an explicit ownership override using numeric identifiers.
     ///
     /// When set, the override takes precedence over [`Self::preserve_owner`]

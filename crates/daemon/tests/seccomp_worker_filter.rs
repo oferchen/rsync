@@ -465,10 +465,10 @@ fn supplementary_group_membership_is_visible_under_the_worker_filter() {
             // treat as a skip, matching the sibling tests above.
             _ => return 77,
         }
-        if !metadata::group_is_settable(member) {
+        if !metadata::group_is_settable(member, metadata::am_root()) {
             return 11;
         }
-        if metadata::group_is_settable(outsider) {
+        if metadata::group_is_settable(outsider, metadata::am_root()) {
             return 12;
         }
         0

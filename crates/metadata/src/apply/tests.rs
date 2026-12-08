@@ -3188,8 +3188,8 @@ fn non_root_ownership_gate_drops_owner_keeps_member_group() {
     let owner = Some(0);
     let group = Some(rustix::process::getegid().as_raw());
 
-    let gated_owner = super::ownership::gate_preserved_owner(owner);
-    let gated_group = super::ownership::gate_preserved_group(group);
+    let gated_owner = super::ownership::gate_preserved_owner(owner, false);
+    let gated_group = super::ownership::gate_preserved_group(group, false);
 
     assert!(
         gated_owner.is_none(),

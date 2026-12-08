@@ -233,7 +233,8 @@ impl ReceiverContext {
                         .preserve_atimes(self.config.flags.atimes)
                         .preserve_crtimes(self.config.flags.crtimes)
                         .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                        .fake_super(self.config.fake_super);
+                        .fake_super(self.config.fake_super)
+                        .super_mode(self.config.super_mode);
                     if crate::receiver::quick_check::try_reference_dest_non(
                         entry,
                         dest_dir,
@@ -367,7 +368,8 @@ impl ReceiverContext {
                 .preserve_atimes(self.config.flags.atimes)
                 .preserve_crtimes(self.config.flags.crtimes)
                 .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                .fake_super(self.config.fake_super);
+                .fake_super(self.config.fake_super)
+                .super_mode(self.config.super_mode);
             // upstream: rsync.c:set_file_attrs() - a failed chown/utimes/chmod
             // is rsyserr(FERROR_XFER), so the run ends RERR_PARTIAL (23).
             if let Err(error) = apply_metadata_from_file_entry(&node_path, entry, &options) {

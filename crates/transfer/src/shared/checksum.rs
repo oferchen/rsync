@@ -165,7 +165,9 @@ impl ChecksumFactory {
                 };
                 SignatureAlgorithm::Md5 { seed_config }
             }
-            ChecksumAlgorithm::SHA1 => SignatureAlgorithm::Sha1,
+            // upstream: checksum.c:324-337 get_checksum2() - SHA-1 hashes the
+            // 4-byte LE seed before the data when `checksum_seed != 0`.
+            ChecksumAlgorithm::SHA1 => SignatureAlgorithm::Sha1Seeded { seed: self.seed },
             ChecksumAlgorithm::XXH64 => SignatureAlgorithm::Xxh64 { seed: seed_u64 },
             ChecksumAlgorithm::XXH3 => SignatureAlgorithm::Xxh3 { seed: seed_u64 },
             ChecksumAlgorithm::XXH128 => SignatureAlgorithm::Xxh3_128 { seed: seed_u64 },
@@ -389,8 +391,31 @@ mod tests {
         let factory = ChecksumFactory::new(ChecksumAlgorithm::SHA1, 0, false);
         assert!(matches!(
             factory.signature_algorithm(),
-            SignatureAlgorithm::Sha1
+            SignatureAlgorithm::Sha1Seeded { seed: 0 }
         ));
+    }
+
+    /// The negotiated seed must reach the SHA-1 block sum; an unseeded sum
+    /// matches no block against an rsync 3.5.2 peer, whose seed is non-zero
+    /// unless `--checksum-seed=0` (upstream: checksum.c:331-334).
+    #[test]
+    fn signature_algorithm_sha1_carries_the_seed() {
+        use std::fmt::Write as _;
+        let factory = ChecksumFactory::new(ChecksumAlgorithm::SHA1, 0x1234_5678, true);
+        let sig = factory.signature_algorithm();
+        assert!(matches!(
+            sig,
+            SignatureAlgorithm::Sha1Seeded { seed: 0x1234_5678 }
+        ));
+        let got: String = sig
+            .compute_truncated(b"rsync block", 20)
+            .as_slice()
+            .iter()
+            .fold(String::new(), |mut out, b| {
+                let _ = write!(out, "{b:02x}");
+                out
+            });
+        assert_eq!(got, "d7c6e33d84be9c7e7aefcd4503b3fc4b67ce0a56");
     }
 
     #[test]

@@ -99,8 +99,17 @@ pub enum SignatureAlgorithm {
         /// Seed configuration for MD5 checksum calculation.
         seed_config: Md5Seed,
     },
-    /// SHA-1, available when both peers advertise it.
+    /// SHA-1, available when both peers advertise it, with no checksum seed.
     Sha1,
+    /// SHA-1 with rsync's checksum seed hashed before the data.
+    ///
+    /// upstream: checksum.c:324-337 get_checksum2() - the OpenSSL arm, which
+    /// is the only SHA-1 implementation, feeds the 4 little-endian seed bytes
+    /// first when `checksum_seed != 0`. A zero seed hashes the data alone.
+    Sha1Seeded {
+        /// Checksum seed (`checksum_seed`) negotiated during protocol setup.
+        seed: i32,
+    },
     /// XXH64, available in newer protocol combinations with an explicit seed.
     Xxh64 {
         /// Seed applied to the XXH64 instance.
@@ -125,7 +134,7 @@ impl SignatureAlgorithm {
     pub const fn digest_len(self) -> usize {
         match self {
             Self::Md4 | Self::Md4Seeded { .. } | Self::Md5 { .. } => 16,
-            Self::Sha1 => Sha1::DIGEST_LEN,
+            Self::Sha1 | Self::Sha1Seeded { .. } => Sha1::DIGEST_LEN,
             Self::Xxh64 { .. } | Self::Xxh3 { .. } => 8,
             Self::Xxh3_128 { .. } => 16,
         }
@@ -146,6 +155,15 @@ impl SignatureAlgorithm {
                 effective_len,
             ),
             Self::Sha1 => DigestBuf::from_slice(Sha1::digest(data).as_ref(), effective_len),
+            Self::Sha1Seeded { seed } => {
+                let mut h = Sha1::new();
+                // upstream: checksum.c:331-334 - the seed precedes the data
+                if seed != 0 {
+                    h.update(&seed.to_le_bytes());
+                }
+                h.update(data);
+                DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
+            }
             Self::Xxh64 { seed } => {
                 DigestBuf::from_slice(Xxh64::digest(seed, data).as_ref(), effective_len)
             }
@@ -237,6 +255,15 @@ impl SignatureAlgorithm {
             }
             Self::Sha1 => {
                 let mut h = Sha1::new();
+                h.update(a);
+                h.update(b);
+                DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
+            }
+            Self::Sha1Seeded { seed } => {
+                let mut h = Sha1::new();
+                if seed != 0 {
+                    h.update(&seed.to_le_bytes());
+                }
                 h.update(a);
                 h.update(b);
                 DigestBuf::from_slice(h.finalize().as_ref(), effective_len)
@@ -376,6 +403,41 @@ mod tests {
                 contiguous.as_slice(),
                 split.as_slice(),
                 "mismatch for {algo:?}"
+            );
+        }
+    }
+
+    /// A non-zero seed is hashed as 4 little-endian bytes BEFORE the block,
+    /// or an rsync 3.5.2 peer matches no block under `--checksum-choice=sha1`.
+    /// Expected digests are SHA-1 of the bytes upstream feeds the digest.
+    ///
+    /// upstream: `checksum.c:324-337` get_checksum2() OpenSSL arm.
+    #[test]
+    fn sha1_seeded_prepends_le_seed_like_upstream() {
+        use std::fmt::Write as _;
+        let data: &[u8] = b"rsync block";
+        let cases: [(i32, &str); 3] = [
+            // sha1(78 56 34 12 || data)
+            (0x1234_5678, "d7c6e33d84be9c7e7aefcd4503b3fc4b67ce0a56"),
+            // sha1(fe ff ff ff || data): a negative seed keeps its bit pattern
+            (-2, "215205cbf55b64cdbc4d18a5451c56d4e8eed549"),
+            // sha1(data): `if (checksum_seed)` skips a zero seed
+            (0, "fb3eb00477c8dd3693f46683a283bf98604f297e"),
+        ];
+        for (seed, hex) in cases {
+            let algo = SignatureAlgorithm::Sha1Seeded { seed };
+            let whole = algo.compute_truncated(data, 20);
+            let got: String = whole.as_slice().iter().fold(String::new(), |mut out, b| {
+                let _ = write!(out, "{b:02x}");
+                out
+            });
+            assert_eq!(got, hex, "seed {seed:#x}");
+            let (head, tail) = data.split_at(4);
+            assert_eq!(algo.compute_truncated_slices(head, tail, 20), whole);
+            assert_eq!(algo.compute_truncated_batch(&[data], 20)[0], whole);
+            assert_eq!(
+                algo.compute_truncated(data, 2).as_slice(),
+                &whole.as_slice()[..2]
             );
         }
     }

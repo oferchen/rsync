@@ -30,9 +30,9 @@ fn remap_named_ids(acl: &RsyncAcl, id_map: Option<&AclIdMapper>) -> RsyncAcl {
         .map(|ida| {
             let mut mapped = ida.clone();
             mapped.id = if ida.access & NAME_IS_USER != 0 {
-                mapper.map_uid(ida.id)
+                mapper.map_uid(ida.id, ida.name.as_deref())
             } else {
-                mapper.map_gid(ida.id)
+                mapper.map_gid(ida.id, ida.name.as_deref())
             };
             mapped
         })

@@ -462,6 +462,7 @@ impl ReceiverContext {
             // (ownership and special-file metadata go to user.rsync.%stat
             // xattrs instead of being applied to inodes).
             .fake_super(self.config.fake_super)
+            .super_mode(self.config.super_mode)
             // upstream: two chmod sources rewrite the destination mode on the
             // receiver, both funnelled through `chmod.c:tweak_mode()`:
             //   - daemon module `incoming chmod` (clientserver.c:rsync_module()
@@ -1383,6 +1384,15 @@ impl ReceiverContext {
             self.config.user_mapping.clone(),
             self.config.group_mapping.clone(),
             self.config.flags.numeric_ids.maps_numeric(),
+        )
+        .with_names(
+            self.uid_list.names_snapshot(),
+            self.gid_list.names_snapshot(),
+        )
+        .with_numeric_scope(
+            self.compat_flags
+                .is_some_and(|f| f.contains(protocol::CompatibilityFlags::INC_RECURSE)),
+            self.config.am_root().is_set(),
         )
     }
 

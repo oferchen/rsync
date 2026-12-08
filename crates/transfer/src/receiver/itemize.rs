@@ -1816,9 +1816,10 @@ impl ReceiverContext {
         // upstream: log.c `case 'G'` renders "DEFAULT" under `!gid_ndx` or
         // `FLAG_SKIP_GROUP`, which uidlist.c:284 sets on a receiver that cannot
         // set the group.
-        let gid = entry
-            .gid()
-            .filter(|gid| ::metadata::group_is_settable(*gid));
+        let gid = entry.gid().filter(|gid| {
+            let am_root = self.config.super_mode.unwrap_or_else(::metadata::am_root);
+            ::metadata::group_is_settable(*gid, am_root)
+        });
         let symlink_target = self
             .stored_symlink_target(entry)
             .map(std::borrow::Cow::into_owned);

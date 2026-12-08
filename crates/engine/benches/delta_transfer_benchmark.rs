@@ -75,7 +75,9 @@ fn build_index(
         | SignatureAlgorithm::Md4Seeded { .. }
         | SignatureAlgorithm::Md5 { .. } => 16,
         SignatureAlgorithm::Xxh3 { .. } | SignatureAlgorithm::Xxh64 { .. } => 8,
-        SignatureAlgorithm::Xxh3_128 { .. } | SignatureAlgorithm::Sha1 => 16,
+        SignatureAlgorithm::Xxh3_128 { .. }
+        | SignatureAlgorithm::Sha1
+        | SignatureAlgorithm::Sha1Seeded { .. } => 16,
     };
     let params = SignatureLayoutParams::new(
         data.len() as u64,

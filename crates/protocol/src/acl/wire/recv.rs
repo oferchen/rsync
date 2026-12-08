@@ -97,24 +97,37 @@ fn recv_obj_access<R: Read + ?Sized>(reader: &mut R) -> io::Result<u8> {
 /// # Upstream Reference
 ///
 /// Mirrors the wire-reading part of `recv_rsync_acl()` in `acls.c`
-/// lines 961-1014. Unlike upstream it neither validates a cache index against
-/// the list length nor stores the literal ACL; `receive_acl_cached` does both.
+/// lines 961-1014. `cached` is the number of ACLs of this type received so far
+/// (upstream `racl_list->count`); unlike upstream the literal ACL is not
+/// stored here, `receive_acl_cached` does that.
+///
+/// # Errors
+///
+/// A wire index that is negative or above `cached` is refused with upstream's
+/// `recv_acl_index` message as `InvalidData`, which maps to `RERR_STREAMIO`
+/// (12) like upstream's `exit_cleanup(RERR_STREAMIO)`.
 pub fn recv_rsync_acl<R: Read + ?Sized>(
     reader: &mut R,
     acl_type: AclType,
+    cached: usize,
 ) -> io::Result<RecvAclResult> {
-    let ndx_plus_one = read_varint(reader)?;
-    // upstream: acls.c:966-972 reads `int ndx = read_varint(f)` and rejects
-    // out-of-range indices with an error. The wire value is an index + 1, so a
-    // malicious peer can send i32::MIN, making `ndx_plus_one - 1` underflow and
-    // panic under overflow-checks builds. Reject that edge with a protocol
-    // error rather than panicking, mirroring upstream's index validation.
-    let ndx = ndx_plus_one
-        .checked_sub(1)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid ACL cache index"))?;
-
-    if ndx >= 0 {
-        return Ok(RecvAclResult::CacheHit(ndx as u32));
+    // upstream: acls.c:966-972 - `ndx` is the cache index + 1, 0 for a literal
+    // ACL; a negative or too-large value ends the transfer.
+    let ndx = read_varint(reader)?;
+    if !usize::try_from(ndx).is_ok_and(|ndx| ndx <= cached) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "recv_acl_index: {} ACL index {ndx} > {cached}",
+                match acl_type {
+                    AclType::Access => "ACL_TYPE_ACCESS",
+                    AclType::Default => "ACL_TYPE_DEFAULT",
+                },
+            ),
+        ));
+    }
+    if ndx != 0 {
+        return Ok(RecvAclResult::CacheHit(ndx.unsigned_abs() - 1));
     }
 
     let mut flags_buf = [0u8; 1];
@@ -176,11 +189,16 @@ pub fn recv_rsync_acl<R: Read + ?Sized>(
 pub fn recv_acl<R: Read + ?Sized>(
     reader: &mut R,
     is_directory: bool,
+    cache: &AclCache,
 ) -> io::Result<(RecvAclResult, Option<RecvAclResult>)> {
-    let access_result = recv_rsync_acl(reader, AclType::Access)?;
+    let access_result = recv_rsync_acl(reader, AclType::Access, cache.access_count())?;
 
     let default_result = if is_directory {
-        Some(recv_rsync_acl(reader, AclType::Default)?)
+        Some(recv_rsync_acl(
+            reader,
+            AclType::Default,
+            cache.default_count(),
+        )?)
     } else {
         None
     };
@@ -208,31 +226,12 @@ fn recv_rsync_acl_cached<R: Read + ?Sized>(
     acl_type: AclType,
     cache: &mut AclCache,
 ) -> io::Result<u32> {
-    let result = recv_rsync_acl(reader, acl_type)?;
-
-    match result {
-        RecvAclResult::CacheHit(ndx) => {
-            // upstream: acls.c:968 rejects a wire index above racl_list->count
-            let count = match acl_type {
-                AclType::Access => cache.access_count(),
-                AclType::Default => cache.default_count(),
-            };
-            if ndx as usize >= count {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "recv_acl_index: {} ACL index {} > {}",
-                        match acl_type {
-                            AclType::Access => "access",
-                            AclType::Default => "default",
-                        },
-                        ndx,
-                        count,
-                    ),
-                ));
-            }
-            Ok(ndx)
-        }
+    let cached = match acl_type {
+        AclType::Access => cache.access_count(),
+        AclType::Default => cache.default_count(),
+    };
+    match recv_rsync_acl(reader, acl_type, cached)? {
+        RecvAclResult::CacheHit(ndx) => Ok(ndx),
         RecvAclResult::Literal(acl) => {
             let ndx = match acl_type {
                 AclType::Access => cache.store_access(acl),
@@ -289,14 +288,55 @@ mod edg_panic_tests {
 
     /// A malicious peer must not crash the parser by sending a cache index that
     /// underflows the `wire_value - 1` remap. upstream: acls.c:966-972 reads the
-    /// index and rejects out-of-range values; the varint i32::MIN drives
-    /// `ndx_plus_one - 1` past i32::MIN, so the hardened decode must return a
+    /// index and rejects out-of-range values; the varint i32::MIN must return a
     /// clean InvalidData error rather than panicking under overflow-checks.
     #[test]
     fn recv_rsync_acl_rejects_underflowing_cache_index() {
         // Varint of i32::MIN: leading tag 0xF0 (4 extra bytes) + LE 0x8000_0000.
         let wire = [0xF0u8, 0x00, 0x00, 0x00, 0x80];
-        let err = recv_rsync_acl(&mut &wire[..], AclType::Access).unwrap_err();
+        let err = recv_rsync_acl(&mut &wire[..], AclType::Access, 0).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// WHY: rsync 3.5.2 ends the transfer on a negative ACL index
+    /// (acls.c:966-970, `ndx < 0`). Reading -1 as "literal ACL follows" would
+    /// consume the next bytes as ACL data and desynchronise the stream, so the
+    /// varint -1 (wire bytes FF FF FF FF FF) must be refused with upstream's
+    /// message, without reading past the index.
+    #[test]
+    fn recv_rsync_acl_refuses_a_negative_index_like_upstream() {
+        let wire = [0xF0u8, 0xFF, 0xFF, 0xFF, 0xFF, 0x01];
+        let mut reader = &wire[..];
+        let err = recv_rsync_acl(&mut reader, AclType::Access, 3).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            err.to_string(),
+            "recv_acl_index: ACL_TYPE_ACCESS ACL index -1 > 3"
+        );
+        assert_eq!(
+            reader,
+            [0x01],
+            "the literal-ACL flags byte must stay unread"
+        );
+        let err = recv_rsync_acl(&mut &wire[..], AclType::Default, 0).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "recv_acl_index: ACL_TYPE_DEFAULT ACL index -1 > 0"
+        );
+    }
+
+    /// WHY: upstream prints the wire index (cache index + 1) against the
+    /// cache length (acls.c:968-969) and accepts an index equal to it.
+    #[test]
+    fn recv_rsync_acl_checks_the_wire_index_against_the_cache_length() {
+        assert!(matches!(
+            recv_rsync_acl(&mut &[0x02u8][..], AclType::Access, 2).unwrap(),
+            super::RecvAclResult::CacheHit(1)
+        ));
+        let err = recv_rsync_acl(&mut &[0x03u8][..], AclType::Access, 2).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "recv_acl_index: ACL_TYPE_ACCESS ACL index 3 > 2"
+        );
     }
 }

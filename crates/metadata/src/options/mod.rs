@@ -34,6 +34,12 @@ pub struct MetadataOptions {
     pub(crate) preserve_crtimes: bool,
     pub(crate) numeric_ids: bool,
     pub(crate) fake_super: bool,
+    /// `--super` (`Some(true)`) or `--no-super` (`Some(false)`); `None`
+    /// leaves `am_root` to the effective uid.
+    ///
+    /// upstream: options.c:671-672 set `am_root` to 2 or 0, and rsync.c:655
+    /// and uidlist.c:284 gate the chown and chgrp on it, not on the euid.
+    pub(crate) super_mode: Option<bool>,
     pub(crate) owner_override: Option<u32>,
     pub(crate) group_override: Option<u32>,
     pub(crate) chmod: Option<ChmodModifiers>,
@@ -97,6 +103,7 @@ impl MetadataOptions {
             preserve_crtimes: false,
             numeric_ids: false,
             fake_super: false,
+            super_mode: None,
             owner_override: None,
             group_override: None,
             chmod: None,
