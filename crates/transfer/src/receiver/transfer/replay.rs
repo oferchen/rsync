@@ -668,6 +668,14 @@ impl ReceiverContext {
                 basis_path.as_deref(),
                 file_path.as_path(),
             );
+            // upstream: receiver.c:524-545 - under --append the recorded sum
+            // head's flength is the kept prefix; the tail is written after it.
+            // A redo row runs with append_mode negated (receiver.c:949-957).
+            let append_offset = if self.config.flags.append && !redoing {
+                sum_head.flength()
+            } else {
+                0
+            };
             let mut applicator = crate::delta_apply::DeltaApplicator::with_basis_file(
                 file,
                 &config,
@@ -675,7 +683,8 @@ impl ReceiverContext {
                 layout_signature.as_ref(),
                 basis_file,
             )?
-            .with_updating_basis(updating_basis);
+            .with_updating_basis(updating_basis)
+            .starting_at(append_offset, self.config.flags.append_verify)?;
 
             // upstream: receiver.c:616-620 - a match token with no basis is a
             // protocol error naming the file, as on the network receiver.
@@ -737,11 +746,12 @@ impl ReceiverContext {
             let literal_bytes = result.literal_bytes;
 
             // upstream: receiver.c:664-671 receive_data() - an in-place write
-            // truncates the destination to the length it reconstructed; a
-            // failure is reported, not fatal.
+            // truncates the destination to the end offset it reconstructed
+            // (the kept prefix plus the bytes written); a failure is
+            // reported, not fatal.
             if inplace
                 && result.final_pos.is_none()
-                && let Err(e) = file.set_len(file_entry.size())
+                && let Err(e) = file.set_len(append_offset + result.bytes_written)
             {
                 metadata_errors.push((file_path.clone(), format!("ftruncate failed: {e}")));
             }
