@@ -1,11 +1,52 @@
 //! The sender's ACL read for one file-list entry, and the marker error that
 //! drops the entry when the read fails where upstream's does.
 #[cfg(all(feature = "acl", target_os = "linux"))]
-pub(in crate::generator) use self::linux::implied_acls;
+pub(in crate::generator) use self::read::implied_acls;
 use crate::generator::GeneratorContext;
-use std::io;
+use protocol::acl::RsyncAcl;
 #[cfg(all(feature = "acl", target_os = "linux"))]
-mod linux {
+use std::collections::HashMap;
+use std::io;
+use std::rc::Rc;
+/// An entry's access ACL and, for a directory, its default ACL.
+type SenderAcls = (RsyncAcl, Option<RsyncAcl>);
+/// The distinct ACL pairs the sender read, each held once; an entry keeps
+/// only its slot. Upstream likewise holds one copy per distinct ACL for the
+/// whole run, in the lists `find_matching_rsync_acl()` searches.
+///
+/// upstream: acls.c:452-474 find_matching_rsync_acl(), :888-904
+/// send_rsync_acl().
+#[derive(Debug, Default)]
+pub(in crate::generator) struct SenderAclTable {
+    slots: Vec<Rc<SenderAcls>>,
+    #[cfg(all(feature = "acl", target_os = "linux"))]
+    index: HashMap<Rc<SenderAcls>, u32>,
+}
+impl SenderAclTable {
+    /// Returns the slot holding `acls`, adding them when they are new.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the table already holds `u32::MAX` distinct pairs.
+    #[cfg(all(feature = "acl", target_os = "linux"))]
+    pub(in crate::generator) fn intern(&mut self, acls: SenderAcls) -> io::Result<u32> {
+        if let Some(&slot) = self.index.get(&acls) {
+            return Ok(slot);
+        }
+        let slot = u32::try_from(self.slots.len())
+            .map_err(|_| io::Error::other("too many distinct ACLs"))?;
+        let acls = Rc::new(acls);
+        self.index.insert(Rc::clone(&acls), slot);
+        self.slots.push(acls);
+        Ok(slot)
+    }
+    /// The ACL pair in `slot`.
+    pub(in crate::generator) fn get(&self, slot: u32) -> Option<&SenderAcls> {
+        self.slots.get(slot as usize).map(Rc::as_ref)
+    }
+}
+#[cfg(all(feature = "acl", target_os = "linux"))]
+mod read {
     use crate::generator::GeneratorContext;
     use protocol::acl::RsyncAcl;
     use protocol::flist::FileEntry;
@@ -110,7 +151,8 @@ mod linux {
                 }
             };
             if acls != implied_acls(mode, is_dir, fake_super) {
-                entry.set_sender_acls(acls);
+                let slot = self.sender_acl_table.borrow_mut().intern(acls)?;
+                entry.set_sender_acl_slot(slot);
             }
             Ok(())
         }
@@ -131,7 +173,7 @@ impl GeneratorContext {
     ) -> bool {
         let Some(drop) = error
             .get_ref()
-            .and_then(|inner| inner.downcast_ref::<linux::AclDrop>())
+            .and_then(|inner| inner.downcast_ref::<read::AclDrop>())
         else {
             return false;
         };
@@ -158,7 +200,7 @@ mod tests {
     //! it cannot read the entry's ACL. Sending a mode-derived ACL instead
     //! makes the receiver strip a real ACL it was never told about, and the
     //! run ends 0 where upstream ends 23 and skips deletions.
-    use super::linux::AclDrop;
+    use super::read::AclDrop;
     use crate::config::ServerConfig;
     use crate::generator::GeneratorContext;
     use crate::generator::io_error_flags::IOERR_GENERAL;
@@ -261,7 +303,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let (path, meta) = file(dir.path(), "f", 0o644);
         let entry = create(&generator(true), &path, "f", &meta).unwrap();
-        assert!(entry.sender_acls().is_none());
+        assert!(entry.sender_acl_slot().is_none());
     }
 
     /// An ACL that is just the entry's mode is not stored, so a plain tree
@@ -275,17 +317,41 @@ mod tests {
         assert!(
             create(&ctx, &plain, "plain", &plain_meta)
                 .unwrap()
-                .sender_acls()
+                .sender_acl_slot()
                 .is_none()
         );
         let (changed, listed_meta) = file(dir.path(), "changed", 0o644);
         std::fs::set_permissions(&changed, std::fs::Permissions::from_mode(0o600)).unwrap();
         let entry = create(&ctx, &changed, "changed", &listed_meta).unwrap();
-        let (access, default) = entry.sender_acls().expect("read ACL kept");
+        let slot = entry.sender_acl_slot().expect("read ACL kept");
+        let table = ctx.sender_acl_table.borrow();
+        let (access, default) = table.get(slot).unwrap();
         assert_eq!(*access, protocol::acl::RsyncAcl::from_mode(0o600));
         assert!(default.is_none());
     }
 
+    /// Entries with equal ACLs share one stored copy, as upstream holds one
+    /// per distinct ACL for the run; a different ACL gets its own slot. A
+    /// copy per entry grows the sender's memory with the tree.
+    #[test]
+    fn equal_acls_share_one_stored_copy() {
+        let dir = TempDir::new().unwrap();
+        let ctx = generator(false);
+        let slots: Vec<u32> = [("a", 0o600), ("b", 0o600), ("c", 0o640)]
+            .into_iter()
+            .map(|(name, mode)| {
+                let (path, listed) = file(dir.path(), name, 0o644);
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+                create(&ctx, &path, name, &listed)
+                    .unwrap()
+                    .sender_acl_slot()
+                    .expect("read ACL kept")
+            })
+            .collect();
+        assert_eq!(slots[0], slots[1]);
+        assert_ne!(slots[0], slots[2]);
+        assert_eq!(ctx.sender_acl_table.borrow().slots.len(), 2);
+    }
     /// A directory carries a default ACL slot; with none set it is the
     /// implied one and nothing is stored.
     #[test]
@@ -296,6 +362,6 @@ mod tests {
         let meta = fast_io::EntryMetadata::from(std::fs::symlink_metadata(&sub).unwrap());
         let entry = create(&generator(false), &sub, "d", &meta).unwrap();
         assert!(entry.is_dir());
-        assert!(entry.sender_acls().is_none());
+        assert!(entry.sender_acl_slot().is_none());
     }
 }

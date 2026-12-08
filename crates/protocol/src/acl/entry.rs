@@ -22,7 +22,7 @@ use super::constants::NO_ENTRY;
 /// # Upstream Reference
 ///
 /// Corresponds to `id_access` struct in `acls.c` lines 61-64.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct IdAccess {
     /// User ID or group ID for this entry.
     pub id: u32,
@@ -102,7 +102,7 @@ impl IdAccess {
 /// List of named user/group ACL entries.
 ///
 /// Corresponds to upstream's `ida_entries` struct in `acls.c` lines 66-69.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct IdaEntries {
     entries: Vec<IdAccess>,
 }
@@ -176,7 +176,7 @@ impl FromIterator<IdAccess> for IdaEntries {
 /// # Upstream Reference
 ///
 /// Corresponds to `rsync_acl` struct in `acls.c` lines 76-83.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct RsyncAcl {
     /// Named user and group entries.
     pub names: IdaEntries,

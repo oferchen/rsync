@@ -1284,8 +1284,11 @@ impl GeneratorContext {
             return;
         }
 
-        let (access_acl, default_acl) = match entry.sender_acls() {
-            Some((access, default)) => (access.clone(), default.clone()),
+        let kept = entry
+            .sender_acl_slot()
+            .and_then(|slot| self.sender_acl_table.borrow().get(slot).cloned());
+        let (access_acl, default_acl) = match kept {
+            Some(acls) => acls,
             // create_entry() read the ACLs and kept none: they are the mode's.
             #[cfg(all(feature = "acl", target_os = "linux"))]
             None => {

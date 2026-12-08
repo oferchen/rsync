@@ -38,6 +38,7 @@ use protocol::flist::FileEntry;
 
 use super::GeneratorContext;
 
+pub(super) use self::entry::SenderAclTable;
 #[cfg(all(feature = "acl", target_os = "linux"))]
 pub(super) use self::entry::implied_acls;
 #[cfg(all(unix, test))]

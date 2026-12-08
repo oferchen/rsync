@@ -24,6 +24,7 @@ mod device;
 mod fake_super;
 mod munge;
 
+pub(in crate::generator) use self::acl::SenderAclTable;
 #[cfg(all(feature = "acl", target_os = "linux"))]
 pub(in crate::generator) use self::acl::implied_acls;
 #[cfg(all(unix, test))]
