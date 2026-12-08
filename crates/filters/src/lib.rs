@@ -165,7 +165,7 @@ pub use overlong::{is_over_long, over_long_filter};
 pub use rule::FilterRule;
 pub use rule_modifiers::{
     InvalidModifier, ModifierScope, RuleModifiers, is_c_isspace, parse_rule_modifiers,
-    parse_rule_modifiers_in,
+    parse_rule_modifiers_in, split_c_whitespace,
 };
 pub use rule_source::{OwnedRuleSource, RuleSource, trace_add_rule};
 pub use set::{

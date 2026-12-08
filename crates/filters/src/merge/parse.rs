@@ -10,7 +10,10 @@ use crate::RuleSource;
 use crate::clear_token::{ClearToken, classify_clear_token};
 use crate::cvs::{CvsSession, CvsTemplate};
 use crate::rule_source::trace_add_rule;
-use crate::{FilterRule, ModifierScope, RuleModifiers, is_c_isspace, parse_rule_modifiers_in};
+use crate::{
+    FilterRule, ModifierScope, RuleModifiers, is_c_isspace, parse_rule_modifiers_in,
+    split_c_whitespace,
+};
 
 use super::error::MergeFileError;
 
@@ -99,7 +102,7 @@ pub(crate) fn parse_rules_in(
 /// CVS_IGNORE, `!` is just another literal pattern.
 ///
 /// When `word_split` is true (the `w` modifier, e.g. `:w-`), the whole file is
-/// tokenised on any whitespace instead of one pattern per line, mirroring
+/// tokenised on C `isspace` instead of one pattern per line, mirroring
 /// upstream's `parse_filter_file()` token loop (`exclude.c:1772-1773`). Comments are
 /// not stripped in word-split mode (`exclude.c:1806`), so every token becomes a
 /// literal pattern.
@@ -137,9 +140,9 @@ pub(crate) fn parse_rules_no_prefixes(
     };
 
     if word_split {
-        // upstream: exclude.c:1772-1773 - word_split splits on any whitespace and
+        // upstream: exclude.c:1772-1773 - word_split splits on C isspace and
         // parses every non-empty token; comments are not skipped (line 1806).
-        for token in content.split_whitespace() {
+        for token in split_c_whitespace(content) {
             push_token(token);
         }
     } else {
@@ -178,7 +181,7 @@ pub(crate) fn parse_rules_word_split(
     let mut rules = Vec::new();
     let name = source_path.display().to_string();
     let source = RuleSource::FileWordSplit { name: &name };
-    for token in content.split_whitespace() {
+    for token in split_c_whitespace(content) {
         for rule in parse_rule_line(token, source_path, 0)?.into_rules(cvs) {
             refuse_side_in_sided_file(&rule, template_sided, token, &source, source_path, 0)?;
             trace_add_rule(

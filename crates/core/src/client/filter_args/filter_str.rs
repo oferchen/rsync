@@ -80,7 +80,7 @@ pub(crate) fn parse_filter_str(
     loop {
         // upstream: exclude.c:1250-1255 - a word-split parse skips leading
         // whitespace, and a string with nothing left ends it.
-        rest = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        rest = rest.trim_start_matches(filters::is_c_isspace);
         if rest.is_empty() {
             return Ok(());
         }
@@ -267,7 +267,7 @@ fn dropped_for_other_side(rule: &FilterRuleSpec, xflags: Xflags) -> bool {
 /// upstream: exclude.c:1218-1227 rule_strcmp() - whitespace, `_`, `,` or the
 /// end of the string.
 fn is_keyword_end(byte: u8) -> bool {
-    byte == b'_' || byte == b',' || byte.is_ascii_whitespace()
+    byte == b'_' || byte == b',' || filters::is_c_isspace(char::from(byte))
 }
 
 /// The long keywords, each reachable from its own first byte.
@@ -286,12 +286,11 @@ const KEYWORDS: &[&str] = &[
     "show",
 ];
 
-/// Bytes up to the first ASCII whitespace.
+/// Bytes up to the first C `isspace` character.
 ///
 /// upstream: exclude.c:1459-1461 - `while (!isspace(*cp) && *cp != '\0') cp++`.
 fn word_len(s: &str) -> usize {
-    s.find(|ch: char| ch.is_ascii_whitespace())
-        .unwrap_or(s.len())
+    s.find(filters::is_c_isspace).unwrap_or(s.len())
 }
 
 /// Length of the one word-split rule at the front of `s`.
@@ -333,7 +332,7 @@ pub(super) fn rule_len(s: &str) -> usize {
     if !is_clear {
         let mut k = i + 1;
         while k < n && b[k] != b' ' && b[k] != b'_' {
-            if b[k].is_ascii_whitespace() {
+            if filters::is_c_isspace(char::from(b[k])) {
                 k -= 1;
                 break;
             }

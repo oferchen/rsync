@@ -68,3 +68,41 @@ fn apply_merge_directive_respects_forced_include() {
     let patterns: Vec<_> = rules.iter().map(|rule| rule.pattern().to_owned()).collect();
     assert_eq!(patterns, vec!["beta"]);
 }
+
+/// Patterns a merge file with `options` adds after an earlier `existing`
+/// exclude.
+fn merged_patterns(body: &[u8], options: DirMergeOptions) -> Vec<String> {
+    let temp = test_support::create_tempdir();
+    let path = temp.path().join("filters.rules");
+    std::fs::write(&path, body).expect("write filters");
+
+    let mut rules = vec![FilterRuleSpec::exclude("existing".to_owned())];
+    let mut visited = Vec::new();
+    let directive = MergeDirective::new(path.into_os_string(), None).with_options(options);
+    super::apply_merge_directive(
+        directive,
+        temp.path(),
+        &mut rules,
+        &mut visited,
+        filters::RuleSource::Argument,
+        &filters::CvsSession::default(),
+    )
+    .expect("merge succeeds");
+    assert!(visited.is_empty());
+    rules.iter().map(|rule| rule.pattern().to_owned()).collect()
+}
+
+/// upstream: exclude.c:1772 parse_filter_file() splits a word-split file at C
+/// `isspace`; U+00A0 is not one, so `foo\u{a0}bar` stays one pattern while a
+/// vertical tab separates.
+#[test]
+fn apply_word_split_merge_splits_on_c_isspace_only() {
+    let options = DirMergeOptions::default()
+        .with_enforced_kind(Some(DirMergeEnforcedKind::Exclude))
+        .use_whitespace()
+        .allow_comments(false);
+    assert_eq!(
+        merged_patterns("foo\u{a0}bar one\x0btwo".as_bytes(), options),
+        vec!["existing", "foo\u{a0}bar", "one", "two"]
+    );
+}

@@ -15,7 +15,7 @@ fn split(text: &str) -> Vec<&str> {
     let mut rules = Vec::new();
     let mut rest = text;
     loop {
-        rest = rest.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        rest = rest.trim_start_matches(filters::is_c_isspace);
         if rest.is_empty() {
             return rules;
         }
@@ -335,4 +335,17 @@ fn split_tab_after_a_keyword_empties_the_pattern() {
     // NON-VACUITY CONTROL: a single SPACE does not step back, so the very
     // same keyword keeps its pattern.
     assert_eq!(split("exclude foo"), vec!["exclude foo"]);
+}
+
+/// upstream: exclude.c:1218-1227, 1367-1370 and 1459-1461 test `isspace`, so
+/// a vertical tab ends a keyword, the modifier run and the pattern exactly
+/// as a TAB does. Rust's `is_ascii_whitespace` leaves out `\v`, which glued
+/// `- foo<VT>bar` into one rule. A non-breaking space is not C `isspace` and
+/// stays inside the pattern.
+#[test]
+fn split_vertical_tab_is_c_isspace_but_nbsp_is_not() {
+    assert_eq!(split("- foo\x0bbar"), vec!["- foo", "bar"]);
+    assert_eq!(split("exclude\x0bfoo"), vec!["exclude", "foo"]);
+    assert_eq!(split("\x0b- foo"), vec!["- foo"]);
+    assert_eq!(split("- foo\u{a0}bar"), vec!["- foo\u{a0}bar"]);
 }

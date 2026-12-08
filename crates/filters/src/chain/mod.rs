@@ -1072,14 +1072,12 @@ impl FilterChain {
 
 /// Parses a CVS-style ignore file into exclude rules.
 ///
-/// Splits the content on whitespace and treats each token as an exclude
+/// Splits the content at C `isspace` and treats each token as an exclude
 /// pattern (no `+`/`-` filter prefixes honoured). Blank input produces no
 /// rules. This mirrors upstream rsync's CVS-mode merge parsing for
 /// `.cvsignore` files registered via `:C` (`exclude.c:1249-1255`).
 fn parse_cvs_ignore_tokens(content: &str) -> Vec<FilterRule> {
-    content
-        .split_whitespace()
-        .filter(|token| !token.is_empty())
+    crate::split_c_whitespace(content)
         .map(FilterRule::exclude)
         .collect()
 }

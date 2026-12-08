@@ -150,11 +150,7 @@ fn parse_merge_contents(
     files: &dyn FilterFileSource,
 ) -> Result<(), Message> {
     if options.uses_whitespace() {
-        for token in contents.split_whitespace() {
-            if token.is_empty() {
-                continue;
-            }
-
+        for token in filters::split_c_whitespace(contents) {
             if token == "!" {
                 if options.list_clear_allowed() {
                     destination.clear();

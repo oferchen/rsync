@@ -905,6 +905,27 @@ fn dir_merge_no_prefixes_bang_clears_list_with_cvs() {
     chain.leave_directory(guard);
 }
 
+// upstream: exclude.c:1772 parse_filter_file() splits a `:C` file at C
+// `isspace`; U+00A0 is not one, so `foo\u{a0}bar` is one pattern.
+#[test]
+fn cvs_dir_merge_splits_on_c_isspace_only() {
+    let dir = test_support::create_tempdir();
+    fs::write(dir.path().join(".cvsignore"), "foo\u{a0}bar one\x0btwo").unwrap();
+
+    let mut chain = FilterChain::empty();
+    chain.add_merge_config(DirMergeConfig::new(".cvsignore").with_cvs_mode(true));
+
+    let guard = chain.enter_directory(dir.path()).unwrap();
+
+    assert!(!chain.allows(Path::new("foo\u{a0}bar"), false));
+    assert!(chain.allows(Path::new("foo"), false));
+    assert!(chain.allows(Path::new("bar"), false));
+    assert!(!chain.allows(Path::new("one"), false));
+    assert!(!chain.allows(Path::new("two"), false));
+
+    chain.leave_directory(guard);
+}
+
 /// upstream: exclude.c:1478-1481 parse_rule_tok - under --delete-excluded,
 /// tokens expanded from a `:C .cvsignore` per-directory merge acquire the
 /// implicit FILTRULE_SENDER_SIDE flag. The receiver's delete-pass then

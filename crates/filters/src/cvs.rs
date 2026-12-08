@@ -33,7 +33,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use crate::{FilterRule, RuleModifiers};
+use crate::{FilterRule, RuleModifiers, split_c_whitespace};
 
 /// Default CVS exclusion patterns.
 ///
@@ -146,7 +146,7 @@ pub fn cvs_ignore_list() -> Vec<CvsIgnorePattern> {
 
 /// Appends the words of one CVS ignore source, honouring a bare `!` clear.
 fn push_cvsignore_words(list: &mut Vec<CvsIgnorePattern>, text: &str) {
-    for word in text.split_whitespace() {
+    for word in split_c_whitespace(text) {
         if word == "!" {
             list.clear();
         } else {

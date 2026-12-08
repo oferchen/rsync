@@ -665,3 +665,48 @@ fn a_named_operand_among_several_reads_its_merge_file_after_the_mkdir_only_with_
         assert_eq!(dest.exists(), inc_recurse, "inc_recurse={inc_recurse}");
     }
 }
+
+/// Patterns a merge file with `options` yields, and whether it cleared the
+/// inherited list.
+fn loaded_patterns(body: &[u8], options: DirMergeOptions) -> (Vec<String>, bool) {
+    let temp = tempdir().expect("tempdir");
+    let filter = temp.path().join("filter.rules");
+    fs::write(&filter, body).expect("write filter");
+    let mut visited = Vec::new();
+    let entries = load_dir_merge_rules_recursive(
+        &filter,
+        &options,
+        false,
+        &mut visited,
+        MergeFileOrigin::Argument,
+        &filters::CvsSession::default(),
+    )
+    .expect("parse filter");
+    let patterns = entries
+        .rules
+        .iter()
+        .map(|rule| rule.pattern_text().into_owned())
+        .collect();
+    (patterns, entries.clear_inherited)
+}
+
+/// upstream: exclude.c:1772 parse_filter_file() - a word-split file splits at
+/// C `isspace`, so U+00A0 stays inside a pattern and a vertical tab separates.
+#[test]
+fn word_split_dir_merge_splits_on_c_isspace_only() {
+    let options = DirMergeOptions::default()
+        .with_enforced_kind(Some(DirMergeEnforcedKind::Exclude))
+        .use_whitespace()
+        .allow_comments(false);
+    assert_eq!(
+        loaded_patterns("foo\u{a0}bar one\x0btwo".as_bytes(), options),
+        (
+            vec![
+                "foo\u{a0}bar".to_owned(),
+                "one".to_owned(),
+                "two".to_owned()
+            ],
+            false
+        )
+    );
+}

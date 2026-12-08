@@ -479,11 +479,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
     match options.parser() {
         DirMergeParser::Whitespace { enforce_kind } => {
             let enforce_kind = *enforce_kind;
-            for token in contents.split_whitespace() {
-                if token.is_empty() {
-                    continue;
-                }
-
+            for token in filters::split_c_whitespace(&contents) {
                 if token == "!" || token == "clear" {
                     if options.list_clear_allowed() {
                         entries.rules.clear();
