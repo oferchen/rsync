@@ -275,12 +275,8 @@ fn getgroups_failed_message(err: &io::Error) -> String {
 /// exit-code-23 error, e.g. under `-aR` when an implied parent directory is
 /// owned by another user, or under a non-root `--chown=user:group`.
 #[cfg(unix)]
-pub(super) fn gate_preserved_owner(owner: Option<u32>) -> Option<u32> {
-    // The cached identity is libc-based (like `nix`), so the euid reflects
-    // fakeroot's faked identity, making `am_root` true under fakeroot exactly
-    // like upstream. A rustix raw syscall would report the real non-root euid
-    // and gate the chown away.
-    owner.filter(|_| crate::identity::is_root())
+pub(super) fn gate_preserved_owner(owner: Option<u32>, am_root: bool) -> Option<u32> {
+    owner.filter(|_| am_root)
 }
 
 /// Gates a resolved group GID against process privilege, whether it came from
@@ -291,10 +287,8 @@ pub(super) fn gate_preserved_owner(owner: Option<u32>) -> Option<u32> {
 /// non-root process may only set a group it belongs to, so a non-member group
 /// is skipped rather than attempted and failed.
 #[cfg(unix)]
-pub(super) fn gate_preserved_group(group: Option<u32>) -> Option<u32> {
-    // See `gate_preserved_owner`: the cached identity is libc-based so
-    // fakeroot's faked root euid is honoured, matching upstream's `am_root` gate.
-    group.filter(|gid| crate::identity::is_root() || process_in_group(*gid))
+pub(super) fn gate_preserved_group(group: Option<u32>, am_root: bool) -> Option<u32> {
+    group.filter(|gid| group_is_settable(*gid, am_root))
 }
 
 /// Whether this process may set a file's group to `gid`, i.e. whether upstream
@@ -308,18 +302,18 @@ pub(super) fn gate_preserved_group(group: Option<u32>) -> Option<u32> {
 /// non-root process that does not belong to `gid` can never set it, so
 /// upstream neither attempts the chown nor reports the group as changed.
 ///
+/// `am_root` is upstream's `am_root`, see `MetadataOptions::am_root`.
+///
 /// Always `true` off unix, where there is no POSIX group to gate.
 #[must_use]
-pub fn group_is_settable(gid: u32) -> bool {
+pub fn group_is_settable(gid: u32, am_root: bool) -> bool {
     #[cfg(unix)]
     {
-        // See `gate_preserved_group`: the cached identity is libc-based so a
-        // fakeroot euid counts as root, matching upstream's `am_root`.
-        crate::identity::is_root() || process_in_group(gid)
+        am_root || process_in_group(gid)
     }
     #[cfg(not(unix))]
     {
-        let _ = gid;
+        let _ = (gid, am_root);
         true
     }
 }
@@ -428,7 +422,7 @@ pub(super) fn resolve_ownership(
     }
 
     let owner = if let Some(uid) = options.owner_override() {
-        gate_preserved_owner(Some(uid))
+        gate_preserved_owner(Some(uid), options.am_root())
     } else if options.owner() {
         let mut raw_uid = metadata.uid();
         if let Some(mapping) = options.user_mapping()
@@ -438,12 +432,15 @@ pub(super) fn resolve_ownership(
         {
             raw_uid = mapped;
         }
-        gate_preserved_owner(map_uid(raw_uid, options.numeric_ids_enabled()))
+        gate_preserved_owner(
+            map_uid(raw_uid, options.numeric_ids_enabled()),
+            options.am_root(),
+        )
     } else {
         None
     };
     let group = if let Some(gid) = options.group_override() {
-        gate_preserved_group(Some(gid))
+        gate_preserved_group(Some(gid), options.am_root())
     } else if options.group() {
         let mut raw_gid = metadata.gid();
         if let Some(mapping) = options.group_mapping()
@@ -453,7 +450,10 @@ pub(super) fn resolve_ownership(
         {
             raw_gid = mapped;
         }
-        gate_preserved_group(map_gid(raw_gid, options.numeric_ids_enabled()))
+        gate_preserved_group(
+            map_gid(raw_gid, options.numeric_ids_enabled()),
+            options.am_root(),
+        )
     } else {
         None
     };
@@ -640,17 +640,17 @@ pub(super) fn apply_ownership_from_entry(
     }
 
     let owner = if let Some(uid_override) = options.owner_override() {
-        gate_preserved_owner(Some(uid_override))
+        gate_preserved_owner(Some(uid_override), options.am_root())
     } else if options.owner() {
-        gate_preserved_owner(resolve_owner_uid(entry, options))
+        gate_preserved_owner(resolve_owner_uid(entry, options), options.am_root())
     } else {
         None
     };
 
     let group = if let Some(gid_override) = options.group_override() {
-        gate_preserved_group(Some(gid_override))
+        gate_preserved_group(Some(gid_override), options.am_root())
     } else if options.group() {
-        gate_preserved_group(resolve_group_gid(entry, options))
+        gate_preserved_group(resolve_group_gid(entry, options), options.am_root())
     } else {
         None
     };
@@ -725,17 +725,17 @@ pub(super) fn apply_symlink_ownership_from_entry(
     }
 
     let owner = if let Some(uid_override) = options.owner_override() {
-        gate_preserved_owner(Some(uid_override))
+        gate_preserved_owner(Some(uid_override), options.am_root())
     } else if options.owner() {
-        gate_preserved_owner(resolve_owner_uid(entry, options))
+        gate_preserved_owner(resolve_owner_uid(entry, options), options.am_root())
     } else {
         None
     };
 
     let group = if let Some(gid_override) = options.group_override() {
-        gate_preserved_group(Some(gid_override))
+        gate_preserved_group(Some(gid_override), options.am_root())
     } else if options.group() {
-        gate_preserved_group(resolve_group_gid(entry, options))
+        gate_preserved_group(resolve_group_gid(entry, options), options.am_root())
     } else {
         None
     };
@@ -1243,5 +1243,49 @@ mod post_chown_tests {
             post_chown_bookkeeping(&suid, None, None, Some(&suid_meta)),
             "a setuid file must force a re-stat so the chown-dropped bit is restored"
         );
+    }
+}
+
+/// WHY: rsync 3.5.2 gates the chown on `am_root` (rsync.c:655) and the chgrp
+/// on FLAG_SKIP_GROUP (uidlist.c:284), and `--super` / `--no-super` set
+/// `am_root` (options.c:671-672). A non-root `--super` receiver must attempt
+/// the chown and report its failure, and a root `--no-super` receiver must
+/// leave ownership alone; gating on the euid did the opposite of both.
+#[cfg(all(test, unix))]
+mod super_mode_gate_tests {
+    use super::{gate_preserved_group, gate_preserved_owner, group_is_settable};
+    use crate::MetadataOptions;
+
+    /// A gid this process is not a member of.
+    fn foreign_gid() -> u32 {
+        (1..65534)
+            .find(|gid| !super::process_in_group(*gid))
+            .expect("the process belongs to every gid below 65534")
+    }
+
+    #[test]
+    fn super_mode_replaces_the_euid_as_am_root() {
+        let euid_root = crate::am_root();
+        assert_eq!(MetadataOptions::new().am_root(), euid_root);
+        assert!(MetadataOptions::new().super_mode(Some(true)).am_root());
+        assert!(!MetadataOptions::new().super_mode(Some(false)).am_root());
+    }
+
+    #[test]
+    fn owner_gate_follows_am_root_not_the_euid() {
+        assert_eq!(gate_preserved_owner(Some(4001), true), Some(4001));
+        assert_eq!(gate_preserved_owner(Some(4001), false), None);
+    }
+
+    #[test]
+    fn group_gate_lets_am_root_set_a_foreign_group() {
+        let gid = foreign_gid();
+        assert!(group_is_settable(gid, true));
+        assert!(
+            !group_is_settable(gid, false),
+            "no-super root keeps FLAG_SKIP_GROUP"
+        );
+        assert_eq!(gate_preserved_group(Some(gid), true), Some(gid));
+        assert_eq!(gate_preserved_group(Some(gid), false), None);
     }
 }

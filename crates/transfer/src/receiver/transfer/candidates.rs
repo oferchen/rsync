@@ -1317,9 +1317,11 @@ impl ReceiverContext {
                     iflags |= ItemFlags::ITEM_REPORT_PERMS;
                 }
             }
-            // upstream: generator.c:596-597 - uid_ndx && am_root && uid differs
+            // upstream: generator.c:596-597 - uid_ndx && am_root && uid differs,
+            // where am_root honours --super / --no-super (options.c:671-672).
+            let am_root = self.config.super_mode.unwrap_or_else(metadata::am_root);
             if self.config.flags.owner
-                && metadata::am_root()
+                && am_root
                 && let Some(uid) = entry.uid()
                 && dest_meta.uid() != uid
             {
@@ -1337,7 +1339,7 @@ impl ReceiverContext {
             if self.config.flags.group
                 && let Some(gid) = entry.gid()
                 && dest_meta.gid() != gid
-                && metadata::group_is_settable(gid)
+                && metadata::group_is_settable(gid, am_root)
             {
                 iflags |= ItemFlags::ITEM_REPORT_GROUP;
             }
@@ -2769,7 +2771,7 @@ mod itemize_order_tests {
         let mut settable = FileEntry::new_file("f.txt".into(), 1, 0o644);
         settable.set_mtime(1_600_000_000, 0);
         settable.set_gid(dest_gid.wrapping_add(1));
-        if metadata::group_is_settable(dest_gid.wrapping_add(1)) {
+        if metadata::group_is_settable(dest_gid.wrapping_add(1), metadata::am_root()) {
             let flags = ctx.itemize_existing_flags(
                 &settable,
                 &path,
@@ -2786,7 +2788,7 @@ mod itemize_order_tests {
             return;
         }
         // gid 0 (wheel/root) is not a supplementary group of an ordinary user.
-        if !metadata::group_is_settable(0) && dest_gid != 0 {
+        if !metadata::group_is_settable(0, metadata::am_root()) && dest_gid != 0 {
             let mut unsettable = FileEntry::new_file("f.txt".into(), 1, 0o644);
             unsettable.set_mtime(1_600_000_000, 0);
             unsettable.set_gid(0);

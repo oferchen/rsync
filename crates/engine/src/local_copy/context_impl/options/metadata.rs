@@ -11,6 +11,7 @@ impl CopyContext<'_> {
             .preserve_crtimes(self.options.preserve_crtimes())
             .numeric_ids(self.options.numeric_ids_enabled())
             .fake_super(self.options.fake_super_enabled())
+            .super_mode(self.options.am_root_options().0)
             .with_owner_override(self.options.owner_override())
             .with_group_override(self.options.group_override())
             .with_chmod(self.options.chmod().cloned())

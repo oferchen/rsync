@@ -274,7 +274,8 @@ impl ReceiverContext {
                         .preserve_times(self.preserve_symlink_times())
                         .preserve_atimes(self.config.flags.atimes)
                         .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                        .fake_super(self.config.fake_super);
+                        .fake_super(self.config.fake_super)
+                        .super_mode(self.config.super_mode);
                     // upstream: rsync.c:set_file_attrs() - rsyserr(FERROR_XFER)
                     if let Err(error) =
                         apply_symlink_metadata_from_entry(&link_path, entry, &symlink_options)
@@ -350,7 +351,8 @@ impl ReceiverContext {
                     .preserve_times(self.preserve_symlink_times())
                     .preserve_atimes(self.config.flags.atimes)
                     .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                    .fake_super(self.config.fake_super);
+                    .fake_super(self.config.fake_super)
+                    .super_mode(self.config.super_mode);
                 if crate::receiver::quick_check::try_reference_dest_non(
                     entry,
                     dest_dir,
@@ -432,6 +434,7 @@ impl ReceiverContext {
                 .preserve_atimes(self.config.flags.atimes)
                 .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
                 .fake_super(self.config.fake_super)
+                .super_mode(self.config.super_mode)
                 .with_destination_is_new(pre_replace_meta.is_none());
             if let Err(error) = apply_symlink_metadata_from_entry_with_pre_transfer(
                 &link_path,
@@ -618,7 +621,8 @@ impl ReceiverContext {
                         .preserve_times(self.preserve_symlink_times())
                         .preserve_atimes(self.config.flags.atimes)
                         .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
-                        .fake_super(self.config.fake_super);
+                        .fake_super(self.config.fake_super)
+                        .super_mode(self.config.super_mode);
                     // upstream: rsync.c:set_file_attrs() - rsyserr(FERROR_XFER)
                     if let Err(error) =
                         apply_symlink_metadata_from_entry(&link_path, entry, &symlink_options)
@@ -728,6 +732,7 @@ impl ReceiverContext {
                 .preserve_atimes(self.config.flags.atimes)
                 .numeric_ids(self.config.flags.numeric_ids.maps_numeric())
                 .fake_super(self.config.fake_super)
+                .super_mode(self.config.super_mode)
                 .with_destination_is_new(pre_replace_meta.is_none());
             if let Err(error) = apply_symlink_metadata_from_entry_with_pre_transfer(
                 &link_path,
