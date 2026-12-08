@@ -42,6 +42,42 @@ fn expand_environment_vars(template: &str) -> String {
     expand_config_vars(template, &HookVariables::default())
 }
 
+/// Config keys of the parameters that are not strings: BOOL, BOOL3, INTEGER
+/// and ENUM in daemon-parm.txt, in `normalize_param_name` form.
+const TYPED_PARAMETERS: &[&str] = &[
+    "listenbacklog",
+    "port",
+    "proxyprotocol",
+    "maxconnections",
+    "maxverbosity",
+    "timeout",
+    "syslogfacility",
+    "fakesuper",
+    "forwardlookup",
+    "ignoreerrors",
+    "ignorenonreadable",
+    "insecurelinks",
+    "list",
+    "readonly",
+    "reverselookup",
+    "strictmodes",
+    "transferlogging",
+    "writeonly",
+    "mungesymlinks",
+    "numericids",
+    "opennoatime",
+    "usechroot",
+];
+
+/// Reports whether `key` names a parameter whose value is expanded while the
+/// config loads, before it is parsed.
+///
+/// upstream: loadparm.c:525-534 do_parameter() - every type but P_PATH and
+/// P_STRING runs `expand_vars(parmvalue, 0)` at once.
+fn is_typed_parameter(key: &str) -> bool {
+    TYPED_PARAMETERS.contains(&key)
+}
+
 /// Reports whether `value` holds a `%NAME%` reference upstream would look up.
 ///
 /// upstream: loadparm.c:250-252 - `%`, an uppercase letter, a later `%`.

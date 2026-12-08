@@ -4532,6 +4532,49 @@ mod config_parsing_tests {
         );
     }
 
+    /// Every parameter that is not a string expands `%VAR%` from the
+    /// environment while the config loads, then parses the result: global
+    /// and module bools, bool3s, integers and the enum.
+    ///
+    /// upstream: loadparm.c:525-534 do_parameter() - `default: parmvalue =
+    /// expand_vars(parmvalue, 0)` for every type but P_PATH and P_STRING.
+    #[test]
+    fn typed_parameters_expand_environment_variables_at_load() {
+        let _lock = crate::test_env::ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _num = crate::test_env::EnvGuard::set("OC_CFG_NUM", std::ffi::OsStr::new("7"));
+        let _no = crate::test_env::EnvGuard::set("OC_CFG_NO", std::ffi::OsStr::new("no"));
+        let _yes = crate::test_env::EnvGuard::set("OC_CFG_YES", std::ffi::OsStr::new("yes"));
+        let _fac = crate::test_env::EnvGuard::set("OC_CFG_FAC", std::ffi::OsStr::new("local3"));
+        let file = write_config(
+            "listen backlog = %OC_CFG_NUM%\n\
+             port = 1%OC_CFG_NUM%\n\
+             proxy protocol = %OC_CFG_YES%\n\
+             timeout = %OC_CFG_NUM%\n\
+             [m]\n\
+             path = /srv\n\
+             read only = %OC_CFG_NO%\n\
+             use chroot = %OC_CFG_NO%\n\
+             numeric ids = %OC_CFG_YES%\n\
+             max connections = %OC_CFG_NUM%\n\
+             max verbosity = %OC_CFG_NUM%\n\
+             syslog facility = %OC_CFG_FAC%\n",
+        );
+        let parsed = parse_config_modules(file.path()).expect("config parses");
+        assert_eq!(parsed.listen_backlog.map(|(value, _)| value), Some(7));
+        assert_eq!(parsed.rsync_port.map(|(value, _)| value), Some(17));
+        assert_eq!(parsed.proxy_protocol.map(|(value, _)| value), Some(true));
+        let module = &parsed.modules[0];
+        assert_eq!(module.timeout, NonZeroU64::new(7));
+        assert!(!module.read_only);
+        assert!(!module.use_chroot);
+        assert_eq!(module.numeric_ids, Some(true));
+        assert_eq!(module.max_connections, MaxConnections::from_configured(7));
+        assert_eq!(module.max_verbosity, 7);
+        assert_eq!(module.syslog_facility.as_deref(), Some("local3"));
+    }
+
     /// A typed parameter whose value names a variable is not parsed while the
     /// config loads; a module inherits such a value from the global section
     /// unless it assigns the parameter itself.

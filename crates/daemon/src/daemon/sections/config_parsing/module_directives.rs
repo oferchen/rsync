@@ -78,6 +78,13 @@ fn apply_module_directive(
     {
         return Ok(());
     }
+    let expanded;
+    let value = if is_typed_parameter(key) {
+        expanded = expand_environment_vars(value);
+        expanded.as_str()
+    } else {
+        value
+    };
     match key {
         // upstream: daemon-parm.txt `STRING name` (P_LOCAL) - a `name` line
         // overwrites the section's own name, which is what lp_number() looks a

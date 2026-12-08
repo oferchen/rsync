@@ -93,9 +93,10 @@ fn apply_global_directive(
     // upstream: loadparm.c:330 RETURN_EXPANDED - a global string is expanded on
     // its first read, which for these is before any connection variable is
     // set (clientserver.c:187, :1480-1519, :1594, :1851; socket.c:610), so
-    // only the daemon's own environment can resolve a reference.
+    // only the daemon's own environment can resolve a reference. A typed
+    // parameter is expanded here too, before it is parsed (loadparm.c:525-534).
     let expanded;
-    let value = if EARLY_READ_GLOBALS.contains(&key) {
+    let value = if EARLY_READ_GLOBALS.contains(&key) || is_typed_parameter(key) {
         expanded = expand_environment_vars(value);
         expanded.as_str()
     } else {
