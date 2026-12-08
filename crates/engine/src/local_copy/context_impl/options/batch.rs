@@ -1007,8 +1007,8 @@ impl CopyContext<'_> {
     /// the wire tally, so the file is not read again after the copy. The
     /// copy buffer's size varies with the file, so the run, not the read,
     /// sets the token boundaries. Otherwise only the `-z` tally sees the
-    /// bytes. An append resumes mid-file and keeps the capture after the
-    /// copy, which records the file from its start.
+    /// bytes. An append's read loop starts at the kept prefix, so its tokens
+    /// are the tail alone, as [`Self::record_batch_append`] set up.
     ///
     /// upstream: match.c:480-486 `match_sums()` hands the whole file to
     /// `matched()` with no block sums; token.c:317-327 `simple_send_token()`
@@ -1017,7 +1017,6 @@ impl CopyContext<'_> {
         &mut self,
         run: &mut Vec<u8>,
         data: &[u8],
-        initial_bytes: u64,
         source: &std::path::Path,
     ) -> Result<u64, crate::local_copy::LocalCopyError> {
         if self.batch_delta_buf.is_none() {
@@ -1026,10 +1025,6 @@ impl CopyContext<'_> {
             if self.token_stream.is_some() {
                 return self.write_batch_literal_token(data, source);
             }
-            return Ok(data.len() as u64);
-        }
-        if initial_bytes > 0 {
-            // An append's tokens come from the capture after the copy.
             return Ok(data.len() as u64);
         }
         if self.batch_whole_file_sum.is_none() {
@@ -1071,22 +1066,61 @@ impl CopyContext<'_> {
     }
 
     /// Completes a whole-file copy the read loop performed: under a batch the
-    /// loop already wrote the tokens, except for an append, whose capture
-    /// reads the file from its start; with no batch only the tally is left.
-    pub(crate) fn finish_read_loop_whole_file(
-        &mut self,
-        source: &std::path::Path,
-        file_size: u64,
-        append_offset: u64,
-    ) -> Result<(), crate::local_copy::LocalCopyError> {
+    /// loop already wrote the tokens; with no batch only the tally of the
+    /// `literal_len` bytes it sent is left.
+    pub(crate) fn finish_read_loop_whole_file(&mut self, literal_len: u64) {
         if self.batch_delta_buf.is_none() {
-            self.tally_whole_file_literal(file_size);
-            Ok(())
-        } else if append_offset > 0 {
-            self.capture_batch_whole_file(source, file_size)
-        } else {
-            Ok(())
+            self.tally_whole_file_literal(literal_len);
         }
+    }
+
+    /// Records an `--append` transfer that keeps the first `append_offset`
+    /// bytes of the destination: the batch carries the sum head describing
+    /// that prefix and, through the read loop, only the tail after it.
+    ///
+    /// The whole-file sum covers the tail; under `--append-verify` the
+    /// source's prefix is summed first, so a replay can check the prefix it
+    /// keeps against the sender's.
+    ///
+    /// upstream: sender.c:777 echoes the generator's head into the batch;
+    /// match.c:441-469 match_sums() sums `[0, flength)` only when
+    /// `append_mode == 2`, then starts the literal data at `flength`.
+    pub(crate) fn record_batch_append(
+        &mut self,
+        head: protocol::wire::SumHead,
+        source: &std::path::Path,
+        append_offset: u64,
+        verify_prefix: bool,
+    ) -> Result<(), crate::local_copy::LocalCopyError> {
+        use std::io::Read;
+
+        if self.batch_delta_buf.is_none() {
+            return Ok(());
+        }
+        self.batch_delta_sum_head = head;
+        let mut sum = self.new_batch_file_sum();
+        if verify_prefix {
+            let read_error = |e| {
+                crate::local_copy::LocalCopyError::io(
+                    "read source prefix for batch checksum",
+                    source.to_path_buf(),
+                    e,
+                )
+            };
+            let mut prefix = std::fs::File::open(source)
+                .map_err(read_error)?
+                .take(append_offset);
+            let mut chunk = vec![0u8; BATCH_LITERAL_CHUNK];
+            loop {
+                let n = prefix.read(&mut chunk).map_err(read_error)?;
+                if n == 0 {
+                    break;
+                }
+                sum.update(&chunk[..n]);
+            }
+        }
+        self.batch_whole_file_sum = Some(sum);
+        Ok(())
     }
 
     /// Ends the current file's `-z` token stream: its tail and `END_FLAG` go to

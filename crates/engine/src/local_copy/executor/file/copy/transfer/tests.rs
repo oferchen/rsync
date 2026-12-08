@@ -1031,3 +1031,47 @@ fn a_stable_source_copies_in_one_pass_with_no_redo() {
         "clean copy must commit exactly one record"
     );
 }
+
+/// The `--append` head must describe exactly the destination's kept prefix:
+/// a batch replay derives `flength = count * blength - (blength - remainder)`
+/// from it (sender.c:362-366) and writes the recorded tail there, so any
+/// geometry that does not round-trip puts the tail at the wrong offset.
+#[test]
+fn append_sum_head_round_trips_the_kept_prefix_length() {
+    use super::super::super::comparison::append_sum_head;
+    use ::signature::SHORT_SUM_LENGTH;
+    use std::num::NonZeroU8;
+
+    let short = NonZeroU8::new(SHORT_SUM_LENGTH).expect("short sum length is non-zero");
+    let md4 = crate::signature::SignatureAlgorithm::Md4;
+    // The 100,000-byte prefix 3.5.2 records as 143 x 700 with a 600-byte tail
+    // block (generator.c:740-777 sum_sizes_sqroot(), BLOCK_SIZE below 490,000).
+    let head = append_sum_head(100_000, None, md4, short).expect("head for 100,000 bytes");
+    assert_eq!(
+        (
+            head.count(),
+            head.blength(),
+            head.s2length(),
+            head.remainder()
+        ),
+        (143, 700, 2, 600)
+    );
+    for length in [
+        1,
+        699,
+        700,
+        701,
+        489_999,
+        490_000,
+        490_001,
+        1 << 32,
+        5_000_000_123,
+    ] {
+        let head = append_sum_head(length, None, md4, short).expect("head");
+        assert_eq!(
+            head.flength(),
+            length,
+            "head {head:?} for a {length}-byte prefix"
+        );
+    }
+}
