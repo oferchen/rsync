@@ -276,7 +276,13 @@ impl GeneratorContext {
 
         // upstream: xattrs.c:709 recv_xattr_request() marks XSTATE_TODO on
         // matching entries and consumes the stream up to the 0 terminator.
-        let _indices = protocol::xattr::recv_xattr_request(reader, &mut list)?;
+        // upstream: xattrs.c:764 names the file by f_name(file, NULL), its
+        // file-list name.
+        let fname = self
+            .file_list
+            .get(ndx)
+            .map_or_else(String::new, |entry| entry.path().display().to_string());
+        let _indices = protocol::xattr::recv_xattr_request(reader, &mut list, &fname)?;
         Ok(Some(list))
     }
 

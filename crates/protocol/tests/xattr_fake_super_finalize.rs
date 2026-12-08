@@ -55,7 +55,7 @@ fn sender_consumes_generator_bare_terminator() {
     list.entries_mut()[0].set_num(1);
 
     let mut cursor = Cursor::new(request_stream);
-    let indices = protocol::xattr::recv_xattr_request(&mut cursor, &mut list).unwrap();
+    let indices = protocol::xattr::recv_xattr_request(&mut cursor, &mut list, "f").unwrap();
 
     assert!(indices.is_empty(), "no entries should be flagged TODO");
     assert_eq!(list.entries()[0].state(), XattrState::Done);
@@ -101,7 +101,7 @@ fn sender_round_trips_request_into_response() {
     // Sender reads the request, marking the requested entries TODO.
     let mut request_cursor = Cursor::new(request_stream);
     let requested =
-        protocol::xattr::recv_xattr_request(&mut request_cursor, &mut sender_list).unwrap();
+        protocol::xattr::recv_xattr_request(&mut request_cursor, &mut sender_list, "f").unwrap();
     assert_eq!(requested, vec![0usize, 2usize]); // 0-based indices for nums 1 and 3
     assert_eq!(sender_list.entries()[0].state(), XattrState::Todo);
     assert_eq!(sender_list.entries()[1].state(), XattrState::Done);
