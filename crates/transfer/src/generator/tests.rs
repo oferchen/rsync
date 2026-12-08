@@ -8884,3 +8884,190 @@ fn lazy_producer_applies_ancestor_dir_merge_rules() {
         "lazy producer must filter like the whole-tree walk"
     );
 }
+
+/// The sender answers an abbreviated-xattr request with the value it reads
+/// from the file at answer time, not the one it read for the file list.
+/// upstream: xattrs.c:686-697 send_xattr_request().
+#[cfg(all(unix, feature = "xattr"))]
+mod xattr_request_reread {
+    use super::*;
+    use crate::writer::ServerWriter;
+
+    const NAME: &str = "user.oc_reread";
+
+    /// A `-X` sender whose list holds `entry` carrying a 40-byte `NAME`
+    /// value, or `None` when the filesystem refuses user xattrs.
+    fn fixture(entry: &str, is_dir: bool) -> Option<(TempDir, GeneratorContext, usize)> {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(entry);
+        if is_dir {
+            fs::create_dir(&path).unwrap();
+        } else {
+            fs::write(&path, b"data").unwrap();
+        }
+        if let Err(error) = xattr::set(&path, NAME, &[b'a'; 40]) {
+            eprintln!(
+                "skip: {} refuses user xattrs: {error}",
+                dir.path().display()
+            );
+            return None;
+        }
+        let mut config = test_config();
+        config.flags.xattrs = true;
+        config.flags.dirs = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        build_file_list_for_contents(&mut ctx, dir.path());
+        let ndx = ctx
+            .file_list()
+            .iter()
+            .position(|e| e.name() == entry)
+            .expect("entry is listed");
+        Some((dir, ctx, ndx))
+    }
+
+    /// The entry's list with `NAME` requested, as `recv_xattr_request` leaves it.
+    fn requested(ctx: &GeneratorContext, ndx: usize) -> (protocol::xattr::XattrList, usize) {
+        let mut list = ctx.file_list()[ndx]
+            .xattr_list()
+            .cloned()
+            .expect("the file-list read captured the value");
+        let idx = list
+            .find_index_by_name(NAME.as_bytes())
+            .expect("NAME listed");
+        list.mark_todo(idx);
+        (list, idx)
+    }
+
+    /// Runs the re-read and returns the diagnostics it framed.
+    fn reread(
+        ctx: &mut GeneratorContext,
+        ndx: usize,
+        list: &mut protocol::xattr::XattrList,
+    ) -> Vec<(protocol::MessageCode, Vec<u8>)> {
+        let mut buf = Vec::new();
+        {
+            let mut writer = ServerWriter::new_plain(&mut buf)
+                .activate_multiplex()
+                .unwrap();
+            ctx.reread_requested_xattrs(&mut writer, ndx, Some(list))
+                .unwrap();
+            writer.flush().unwrap();
+        }
+        decode_mux_frames(&buf)
+    }
+
+    /// The response bytes for one requested item: num, length, value, end.
+    fn response_for(num: i32, value: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        protocol::write_varint(&mut out, num).unwrap();
+        protocol::write_varint(&mut out, value.len() as i32).unwrap();
+        out.extend_from_slice(value);
+        protocol::write_varint(&mut out, 0).unwrap();
+        out
+    }
+
+    fn sent(list: &mut protocol::xattr::XattrList) -> Vec<u8> {
+        let mut out = Vec::new();
+        protocol::xattr::send_sender_xattr_response(&mut out, list).unwrap();
+        out
+    }
+
+    fn errno_text(errno: i32) -> String {
+        engine::local_copy::upstream_io_error(&io::Error::from_raw_os_error(errno))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const MISSING: i32 = fast_io::errno::ENODATA;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const MISSING: i32 = fast_io::errno::ENOATTR;
+
+    /// A value that changed after the file list was built reaches the
+    /// receiver as it is now, with its new length.
+    #[test]
+    fn a_changed_value_is_sent_as_the_file_holds_it_now() {
+        let Some((dir, mut ctx, ndx)) = fixture("f", false) else {
+            return;
+        };
+        let (mut list, idx) = requested(&ctx, ndx);
+        let num = list.entries()[idx].num() as i32;
+        xattr::set(dir.path().join("f"), NAME, &[b'b'; 50]).unwrap();
+        let frames = reread(&mut ctx, ndx, &mut list);
+        assert!(
+            frames.is_empty(),
+            "a successful re-read prints nothing: {frames:?}"
+        );
+        assert!(!ctx.got_xfer_error());
+        assert_eq!(sent(&mut list), response_for(num, &[b'b'; 50]));
+    }
+
+    /// A directory carries xattrs too, and is re-read through the same open.
+    #[test]
+    fn a_directory_value_is_reread() {
+        let Some((dir, mut ctx, ndx)) = fixture("d", true) else {
+            return;
+        };
+        let (mut list, idx) = requested(&ctx, ndx);
+        let num = list.entries()[idx].num() as i32;
+        xattr::set(dir.path().join("d"), NAME, &[b'c'; 33]).unwrap();
+        assert!(reread(&mut ctx, ndx, &mut list).is_empty());
+        assert_eq!(sent(&mut list), response_for(num, &[b'c'; 33]));
+    }
+
+    /// A value removed since the file list is answered with length 0, after
+    /// upstream's two lines, and the run ends with exit 23.
+    #[test]
+    fn a_removed_value_sends_zero_length_and_reports_both_lines() {
+        let Some((dir, mut ctx, ndx)) = fixture("f", false) else {
+            return;
+        };
+        let (mut list, idx) = requested(&ctx, ndx);
+        let num = list.entries()[idx].num() as i32;
+        xattr::remove(dir.path().join("f"), NAME).unwrap();
+        let frames = reread(&mut ctx, ndx, &mut list);
+        assert_eq!(frames.len(), 2, "{frames:?}");
+        let first = String::from_utf8(frames[0].1.clone()).unwrap();
+        assert_eq!(frames[0].0, protocol::MessageCode::ErrorXfer);
+        assert!(
+            first.starts_with("rsync: [sender] get_xattr_data: lgetxattr(")
+                && first.ends_with(&format!(",\"{NAME}\",0) failed: {}\n", errno_text(MISSING))),
+            "{first:?}"
+        );
+        assert_eq!(frames[1].0, protocol::MessageCode::ErrorXfer);
+        assert_eq!(
+            frames[1].1,
+            format!("failed to re-read xattr {NAME} for f\n").into_bytes()
+        );
+        assert!(
+            ctx.got_xfer_error(),
+            "FERROR_XFER sets got_xfer_error (exit 23)"
+        );
+        assert_eq!(sent(&mut list), response_for(num, &[]));
+    }
+
+    /// A file that vanished since the file list fails its open; the read
+    /// error is the open's errno, as upstream's path read would report.
+    #[test]
+    fn a_vanished_file_reports_the_open_errno() {
+        let Some((dir, mut ctx, ndx)) = fixture("f", false) else {
+            return;
+        };
+        let (mut list, idx) = requested(&ctx, ndx);
+        let num = list.entries()[idx].num() as i32;
+        fs::remove_file(dir.path().join("f")).unwrap();
+        let frames = reread(&mut ctx, ndx, &mut list);
+        assert_eq!(frames.len(), 2, "{frames:?}");
+        let first = String::from_utf8(frames[0].1.clone()).unwrap();
+        assert!(
+            first.ends_with(&format!(
+                ",\"{NAME}\",0) failed: {}\n",
+                errno_text(fast_io::errno::ENOENT)
+            )),
+            "{first:?}"
+        );
+        assert_eq!(
+            frames[1].1,
+            format!("failed to re-read xattr {NAME} for f\n").into_bytes()
+        );
+        assert_eq!(sent(&mut list), response_for(num, &[]));
+    }
+}

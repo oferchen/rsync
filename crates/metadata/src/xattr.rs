@@ -314,6 +314,96 @@ pub fn read_xattrs_for_wire(
     Ok(XattrList::with_entries(entries))
 }
 
+/// One requested attribute value, re-read by the sender.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct XattrReread {
+    /// The attribute's local name, as upstream's `rxa->name` holds it. When
+    /// no local name maps to the requested wire name, the wire name.
+    pub name: Vec<u8>,
+    /// The value read, or the error the read failed with.
+    pub value: io::Result<Vec<u8>>,
+}
+
+#[cfg(unix)]
+impl XattrReread {
+    /// The error upstream prints a `get_xattr_data:` line for. `None` on
+    /// success and for `ENOTSUP`, which `get_xattr_data()` returns without a
+    /// message (`xattrs.c:205-206`).
+    #[must_use]
+    pub fn reported_error(&self) -> Option<&io::Error> {
+        self.value
+            .as_ref()
+            .err()
+            .filter(|error| !is_xattr_unsupported(error))
+    }
+}
+
+/// Re-reads the value a sender transmitted under `wire_name`, through the
+/// sender's held descriptor `file`.
+///
+/// Where the file-list translation is the identity (Linux without
+/// `--fake-super`), `wire_name` is the local name and is read directly, as
+/// upstream reads `rxa->name`. Otherwise the local name is the one of
+/// `file`'s attributes that translates to `wire_name` exactly as
+/// [`read_xattrs_for_wire`] translated it for the file list, so no separate
+/// inverse mapping can drift from it. A name that is no longer present reads
+/// as the missing-attribute errno.
+///
+/// # Upstream Reference
+///
+/// - `xattrs.c:686-697` - `send_xattr_request()` re-reads the long datum
+///   with `get_xattr_data(fname, -1, rxa->name, &len, 0)`
+/// - `xattrs.c:197-198` - `get_xattr_data()` reads through `sys_fgetxattr`
+///   when given a held fd
+#[cfg(unix)]
+pub fn reread_xattr_at(file: &std::fs::File, wire_name: &[u8], am_root: AmRoot) -> XattrReread {
+    use protocol::xattr::{local_to_wire, strip_send_disguise};
+    if cfg!(target_os = "linux") && !am_root.is_fake() {
+        let value = crate::xattr_unix::read_attribute_at(file, wire_name)
+            .and_then(|value| value.ok_or_else(missing_attribute));
+        return XattrReread {
+            name: wire_name.to_vec(),
+            value,
+        };
+    }
+    let names = match crate::xattr_unix::list_attributes_at(file) {
+        Ok(names) => names,
+        Err(error) => {
+            return XattrReread {
+                name: wire_name.to_vec(),
+                value: Err(error),
+            };
+        }
+    };
+    let local = names
+        .iter()
+        .map(|name| crate::xattr_unix::os_name_to_bytes(name))
+        .find(|local| {
+            local_to_wire(strip_send_disguise(local, am_root), true).as_deref() == Some(wire_name)
+        });
+    let Some(name) = local else {
+        return XattrReread {
+            name: wire_name.to_vec(),
+            value: Err(missing_attribute()),
+        };
+    };
+    let value = crate::xattr_unix::read_attribute_at(file, &name)
+        .and_then(|value| value.ok_or_else(missing_attribute));
+    XattrReread { name, value }
+}
+
+/// The errno a missing attribute reads as: `ENODATA` on Linux, `ENOATTR`
+/// elsewhere, as `fgetxattr(2)` reports it.
+#[cfg(unix)]
+fn missing_attribute() -> io::Error {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let errno = fast_io::errno::ENODATA;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let errno = fast_io::errno::ENOATTR;
+    io::Error::from_raw_os_error(errno)
+}
+
 /// Removes from `destination` every extended attribute that also exists on
 /// `source`, mirroring upstream `-a` without `-X`: a freshly written
 /// destination carries none of the source's xattrs.
@@ -3194,5 +3284,49 @@ mod tests {
             Err(CopyXattrsError::Set { name: failed, .. }) => assert_eq!(failed, name),
             other => panic!("expected a set failure, got {other:?}"),
         }
+    }
+
+    /// Under `--fake-super` the sender strips the `user.rsync.` disguise
+    /// before sending, so a requested wire name differs from the local one.
+    /// The re-read must find the disguised attribute, as upstream reads the
+    /// local `rxa->name` it listed (xattrs.c:692), not the wire name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fake_super_reread_finds_the_disguised_local_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("disguised");
+        fs::write(&path, b"data").expect("write");
+        if !xattrs_supported(&path) {
+            return;
+        }
+        let value = [b'v'; 40];
+        write_attribute(&path, b"user.rsync.user.oc_hidden", &value, false).expect("set");
+        let file = fs::File::open(&path).expect("open");
+        let reread = reread_xattr_at(&file, b"user.oc_hidden", AmRoot::FakeSuper);
+        assert_eq!(reread.name, b"user.rsync.user.oc_hidden");
+        assert_eq!(reread.value.expect("the disguised value is found"), value);
+    }
+
+    /// A requested resource fork past the kernel's 64 MiB single-call
+    /// ceiling is re-read whole, as 3.5.2's `sys_lgetxattr` loops with a
+    /// rising position (lib/sysxattrs.c:74-94); one `getxattr(2)` would
+    /// return a truncated value.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reread_recovers_a_resource_fork_past_the_single_call_ceiling() {
+        const FETCH_LIMIT: usize = 64 * 1024 * 1024;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bigfork");
+        fs::write(&path, b"payload").expect("write");
+        let value: Vec<u8> = (0..FETCH_LIMIT + 4096).map(|i| (i % 251) as u8).collect();
+        xattr::set(&path, "com.apple.ResourceFork", &value)
+            .expect("the temp filesystem must store a resource fork over 64 MiB");
+        let wire = protocol::xattr::local_to_wire(b"com.apple.ResourceFork", true)
+            .expect("a resource fork has a wire name");
+        let reread = reread_xattr(RereadSource::Path(&path), &wire, AmRoot::Unprivileged);
+        assert_eq!(reread.name, b"com.apple.ResourceFork");
+        let got = reread.value.expect("the resource fork is re-read");
+        assert_eq!(got.len(), value.len(), "the re-read stops at the 64 MiB ceiling");
+        assert!(got == value, "the re-read value differs from the resource fork");
     }
 }

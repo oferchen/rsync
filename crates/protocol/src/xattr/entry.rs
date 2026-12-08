@@ -160,6 +160,17 @@ impl XattrEntry {
         self.state = XattrState::Done;
     }
 
+    /// Replaces the value with one re-read from the file, keeping the
+    /// transfer state, so a requested item is answered with the file's
+    /// current data. An empty `value` answers a failed re-read.
+    ///
+    /// upstream: xattrs.c:686-697 - the sender re-reads the long datum when
+    /// answering a request ("length might have changed!") and writes a zero
+    /// length when the read fails.
+    pub fn refresh_value(&mut self, value: Vec<u8>) {
+        self.datum_len = value.len();
+        self.datum = value;
+    }
     /// Updates this entry with the full value.
     ///
     /// Used when receiving the full value for an abbreviated entry.

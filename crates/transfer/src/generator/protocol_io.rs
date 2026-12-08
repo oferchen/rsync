@@ -356,6 +356,102 @@ impl GeneratorContext {
         Ok(())
     }
 
+    /// Re-reads each requested (`XSTATE_TODO`) value in `list` from the
+    /// source file, so the response carries the file's current data.
+    ///
+    /// The file is opened through [`GeneratorContext::source_open`], the same
+    /// confined open the transfer uses, and every value is read through that
+    /// descriptor. Symlinks, devices and specials are not opened - opening
+    /// them would follow the link or touch the device - so their requests are
+    /// answered from the file-list read.
+    ///
+    /// A failed read prints upstream's two lines, sets `got_xfer_error`
+    /// (exit 23) and answers the item with a zero length.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `xattrs.c:686-697` - `send_xattr_request()`: `failed to re-read
+    ///   xattr %s for %s` and `write_varint(f_out, 0)` on failure
+    /// - `xattrs.c:203-209` - `get_xattr_data()`: `rsyserr(FERROR_XFER, errno,
+    ///   "get_xattr_data: lgetxattr(%s,\"%s\",0) failed", ...)`, silent on
+    ///   `ENOTSUP`
+    /// - `sender.c:477-494` - called from `write_ndx_and_attrs()`, which runs
+    ///   only after the transfer's open succeeded
+    #[cfg(all(unix, feature = "xattr"))]
+    pub(super) fn reread_requested_xattrs<W: Write>(
+        &mut self,
+        writer: &mut super::super::writer::ServerWriter<W>,
+        ndx: usize,
+        list: Option<&mut protocol::xattr::XattrList>,
+    ) -> io::Result<()> {
+        let Some(list) = list else {
+            return Ok(());
+        };
+        let todo = list.todo_indices();
+        let Some(entry) = self.file_list.get(ndx) else {
+            return Ok(());
+        };
+        if todo.is_empty() || !(entry.is_file() || entry.is_dir()) {
+            return Ok(());
+        }
+        // upstream: xattrs.c:692 names the file by its file-list name.
+        let fname = entry.path().display().to_string();
+        let source_path = self.reconstruct_source_path(ndx);
+        let opened = self.source_open().open(&source_path);
+        let am_root = self.config.am_root();
+        for idx in todo {
+            let wire_name = list.entries()[idx].name();
+            let reread = match &opened {
+                Ok(file) => metadata::reread_xattr_at(file, wire_name, am_root),
+                Err(error) => metadata::XattrReread {
+                    name: wire_name.to_vec(),
+                    value: Err(error.raw_os_error().map_or_else(
+                        || io::Error::new(error.kind(), error.to_string()),
+                        io::Error::from_raw_os_error,
+                    )),
+                },
+            };
+            let name = String::from_utf8_lossy(&reread.name).into_owned();
+            if let Some(error) = reread.reported_error() {
+                let full = crate::full_fname::full_fname(
+                    &source_path.display().to_string(),
+                    self.full_fname_paths(),
+                );
+                let text = format!(
+                    "rsync: [sender] get_xattr_data: lgetxattr({full},\"{name}\",0) failed: {}\n",
+                    engine::local_copy::upstream_io_error(error),
+                );
+                self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, &text)?;
+            }
+            let value = match reread.value {
+                Ok(value) => value,
+                Err(_) => {
+                    self.emit_sender_diagnostic(
+                        writer,
+                        SenderDiagnostic::ErrorXfer,
+                        &format!("failed to re-read xattr {name} for {fname}\n"),
+                    )?;
+                    Vec::new()
+                }
+            };
+            list.entries_mut()[idx].refresh_value(value);
+        }
+        Ok(())
+    }
+
+    /// Without Unix xattr support the values come from a backend with no
+    /// descriptor-based read, so requests are answered from the file-list
+    /// read.
+    #[cfg(not(all(unix, feature = "xattr")))]
+    pub(super) fn reread_requested_xattrs<W: Write>(
+        &mut self,
+        _writer: &mut super::super::writer::ServerWriter<W>,
+        _ndx: usize,
+        _list: Option<&mut protocol::xattr::XattrList>,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Emits a sender-side diagnostic, framing it for the peer when this
     /// process is the server.
     ///

@@ -183,9 +183,11 @@ pub fn send_xattr_values<W: Write>(writer: &mut W, list: &XattrList) -> io::Resu
 /// - `sender.c:469-486` - called from `write_ndx_and_attrs()` on the sender
 ///   when echoing iflags that include `ITEM_REPORT_XATTR`.
 ///
-/// Deviation from upstream: the value written is the one held in `list`;
-/// upstream re-reads it from disk with `get_xattr_data()` and sends a zero
-/// length if that fails (`xattrs.c:688-697`).
+/// The value written is the entry's datum. A sender refreshes each
+/// requested entry from the file first ([`XattrEntry::refresh_value`]), as
+/// upstream re-reads it with `get_xattr_data()` (`xattrs.c:686-697`).
+///
+/// [`XattrEntry::refresh_value`]: crate::xattr::XattrEntry::refresh_value
 pub fn send_sender_xattr_response<W: Write>(
     writer: &mut W,
     list: &mut XattrList,

@@ -387,6 +387,9 @@ pub use xattr::{
 #[cfg(all(feature = "xattr", unix))]
 pub use xattr::{CopyXattrsError, copy_xattrs_at};
 
+#[cfg(all(feature = "xattr", unix))]
+pub use xattr::{XattrReread, reread_xattr_at};
+
 #[cfg(not(all(feature = "xattr", any(unix, windows))))]
 pub use xattr_stub::{
     apply_xattrs_from_list, read_xattrs_for_wire, strip_source_internal_xattrs,

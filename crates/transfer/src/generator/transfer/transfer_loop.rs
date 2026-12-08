@@ -917,6 +917,9 @@ impl GeneratorContext {
                 // request and apply xattr-only updates. Without this echo the
                 // wire stream stalls when ITEM_REPORT_XATTR is the only delta.
                 self.emit_client_item(io.output(), &iflags, ndx, xname.as_deref(), itemize, false)?;
+                // upstream: sender.c:595 - write_ndx_and_attrs() re-reads each
+                // requested value (xattrs.c:686-697).
+                self.reread_requested_xattrs(io.output(), ndx, pending_xattr_response.as_mut())?;
                 self.write_ndx_iflags_and_xattr_response(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1095,6 +1098,9 @@ impl GeneratorContext {
                     }
                 };
 
+                // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
+                // requested value once the open has succeeded (xattrs.c:686-697).
+                self.reread_requested_xattrs(io.output(), ndx, pending_xattr_response.as_mut())?;
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1279,6 +1285,9 @@ impl GeneratorContext {
                 run_scan_counters.false_alarms += scan_counters.false_alarms;
                 read_error = scan_source.and_then(ScanSource::into_read_error);
 
+                // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
+                // requested value once the open has succeeded (xattrs.c:686-697).
+                self.reread_requested_xattrs(io.output(), ndx, pending_xattr_response.as_mut())?;
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1393,6 +1402,9 @@ impl GeneratorContext {
                     }
                 };
 
+                // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
+                // requested value once the open has succeeded (xattrs.c:686-697).
+                self.reread_requested_xattrs(io.output(), ndx, pending_xattr_response.as_mut())?;
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1511,6 +1523,7 @@ impl GeneratorContext {
                 // upstream: sender.c:791 `end_progress(st.st_size)` - the final
                 // line reports the file's size, not the bytes that crossed
                 // the wire for it (and never the run's running wire total).
+                let file_entry = &self.file_list[ndx];
                 let event = super::super::super::TransferProgressEvent {
                     path: file_entry.path(),
                     file_bytes: file_entry.size(),
@@ -4564,5 +4577,140 @@ mod lazy_lookahead_scan_tests {
             !s.ctx.lazy_scan_exhausted(),
             "the fixture must leave unscanned directories behind the ceiling"
         );
+    }
+}
+#[cfg(all(test, unix, feature = "xattr"))]
+mod xattr_request_reread_wiring_tests {
+    //! The send loop answers an abbreviated-xattr request with the value the
+    //! file holds when the request arrives, on both paths upstream's
+    //! `write_ndx_and_attrs()` serves: a transfer (sender.c:776) and an
+    //! itemize-only item (sender.c:595). upstream: xattrs.c:686-697.
+    use crate::config::ServerConfig;
+    use crate::generator::GeneratorContext;
+    use crate::handshake::HandshakeResult;
+    use crate::receiver::SumHead;
+    use crate::role::ServerRole;
+    use crate::writer::ServerWriter;
+    use protocol::ProtocolVersion;
+    use protocol::codec::{MonotonicNdxWriter, NdxCodec};
+    use std::ffi::OsString;
+    use std::io::Cursor;
+    use std::path::PathBuf;
+
+    const NAME: &str = "user.oc_wired";
+
+    fn test_handshake() -> HandshakeResult {
+        HandshakeResult {
+            protocol: ProtocolVersion::try_from(32u8).unwrap(),
+            buffered: Vec::new(),
+            compat_exchanged: false,
+            client_args: None,
+            io_timeout: None,
+            negotiated_algorithms: None,
+            compat_flags: None,
+            checksum_seed: 0,
+        }
+    }
+
+    /// A `-X` sender over one file whose 40-byte `NAME` value is listed
+    /// abbreviated, then changed to 50 bytes of `b` before any request is
+    /// read. Returns `None` when the filesystem refuses user xattrs.
+    fn sender_with_a_changed_value() -> Option<(tempfile::TempDir, GeneratorContext, i32)> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("only.txt");
+        std::fs::write(&file, b"payload").expect("write source");
+        if let Err(error) = xattr::set(&file, NAME, &[b'a'; 40]) {
+            eprintln!(
+                "skip: {} refuses user xattrs: {error}",
+                dir.path().display()
+            );
+            return None;
+        }
+        let mut config = ServerConfig {
+            role: ServerRole::Generator,
+            protocol: ProtocolVersion::try_from(32u8).unwrap(),
+            flag_string: "-logDtpre.".to_owned(),
+            args: vec![OsString::from(&file)],
+            ..Default::default()
+        };
+        config.flags.xattrs = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        ctx.build_file_list(&[PathBuf::from(&file)])
+            .expect("build file list");
+        let list = ctx.file_list()[0].xattr_list().expect("xattrs listed");
+        let idx = list
+            .find_index_by_name(NAME.as_bytes())
+            .expect("NAME listed");
+        let num = list.entries()[idx].num() as i32;
+        xattr::set(&file, NAME, &[b'b'; 50]).expect("change the value");
+        Some((dir, ctx, num))
+    }
+
+    /// The receiver's frame for NDX 0 with `iflags`, asking for item `num`.
+    fn request(iflags: u16, num: i32, transfer: bool) -> Vec<u8> {
+        let mut ndx = MonotonicNdxWriter::new(32);
+        let mut wire = Vec::new();
+        ndx.write_ndx(&mut wire, 0).expect("ndx");
+        wire.extend_from_slice(&iflags.to_le_bytes());
+        protocol::write_varint(&mut wire, num).expect("request num");
+        protocol::write_varint(&mut wire, 0).expect("request end");
+        if transfer {
+            SumHead::new(0, 0, 0, 0).write(&mut wire).expect("sum_head");
+        }
+        ndx.write_ndx_done(&mut wire).expect("done");
+        ndx.write_ndx_done(&mut wire).expect("done");
+        ndx.write_ndx_done(&mut wire).expect("done");
+        wire
+    }
+
+    fn sent(ctx: &mut GeneratorContext, wire: Vec<u8>) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut writer = ServerWriter::new_plain(&mut out);
+        let mut progress: Option<&mut dyn crate::TransferProgressCallback> = None;
+        let mut itemize: Option<&mut dyn crate::ItemizeCallback> = None;
+        ctx.run_transfer_loop_split(
+            &mut Cursor::new(wire),
+            &mut writer,
+            &mut progress,
+            &mut itemize,
+        )
+        .expect("the request is served");
+        drop(writer);
+        out
+    }
+
+    fn response(num: i32, value: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        protocol::write_varint(&mut out, num).unwrap();
+        protocol::write_varint(&mut out, value.len() as i32).unwrap();
+        out.extend_from_slice(value);
+        protocol::write_varint(&mut out, 0).unwrap();
+        out
+    }
+
+    fn assert_answers_current_value(iflags: u16, transfer: bool) {
+        let Some((_dir, mut ctx, num)) = sender_with_a_changed_value() else {
+            return;
+        };
+        let out = sent(&mut ctx, request(iflags, num, transfer));
+        let fresh = response(num, &[b'b'; 50]);
+        assert!(
+            out.windows(fresh.len()).any(|w| w == fresh.as_slice()),
+            "the response must carry the file's current value: {out:?}"
+        );
+        assert!(
+            !out.windows(40).any(|w| w == [b'a'; 40]),
+            "the file-list value must not reach the receiver"
+        );
+    }
+
+    #[test]
+    fn a_transfer_request_answers_with_the_current_value() {
+        assert_answers_current_value(0x8000 | 0x0100, true);
+    }
+
+    #[test]
+    fn an_itemize_only_request_answers_with_the_current_value() {
+        assert_answers_current_value(0x0100, false);
     }
 }
