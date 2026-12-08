@@ -12,7 +12,6 @@
 
 use std::io::{self, IoSlice, Read, Write};
 use std::ops::Range;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use logging::{InfoFlag, PhaseTimer, info_gte};
@@ -1247,10 +1246,10 @@ impl GeneratorContext {
 
     /// Reads filesystem ACLs and sets them on the writer for the next entry.
     ///
-    /// When `--acls` is enabled and the entry is not a symlink, reads the
-    /// real access ACL (and default ACL for directories) from the filesystem
-    /// and passes them to the writer via `set_pending_acl`. The writer will
-    /// strip base permission entries before sending.
+    /// When `--acls` is enabled and the entry is not a symlink, passes the
+    /// access ACL (and default ACL for directories) `create_entry()` read to
+    /// the writer via `set_pending_acl`; builds without that read read them
+    /// here. The writer will strip base permission entries before sending.
     ///
     /// Updates the `PREPARE_ACL_CALLS` / `PREPARE_ACL_ELAPSED_NS` counters
     /// used for the INC_RECURSE diagnostics. The timer wraps the entire
@@ -1285,19 +1284,27 @@ impl GeneratorContext {
             return;
         }
 
-        let full_path = self.reconstruct_source_path(index);
-        let mode = entry.mode();
-
-        // upstream: acls.c:785-786 - read access ACL
-        let access_acl = self.read_source_acl(&full_path, mode, false);
-
-        // upstream: acls.c:791-795 - read default ACL for directories
-        let default_acl = if entry.is_dir() {
-            Some(self.read_source_acl(&full_path, mode, true))
-        } else {
-            None
+        let (access_acl, default_acl) = match entry.sender_acls() {
+            Some((access, default)) => (access.clone(), default.clone()),
+            // create_entry() read the ACLs and kept none: they are the mode's.
+            #[cfg(all(feature = "acl", target_os = "linux"))]
+            None => {
+                let _ = index;
+                super::file_list::implied_acls(entry.mode(), entry.is_dir(), self.config.fake_super)
+            }
+            #[cfg(not(all(feature = "acl", target_os = "linux")))]
+            None => {
+                let full_path = self.reconstruct_source_path(index);
+                let mode = entry.mode();
+                // upstream: acls.c:785-786 - read access ACL
+                let access = self.read_source_acl(&full_path, mode, false);
+                // upstream: acls.c:791-795 - read default ACL for directories
+                let default = entry
+                    .is_dir()
+                    .then(|| self.read_source_acl(&full_path, mode, true));
+                (access, default)
+            }
         };
-
         flist_writer.set_pending_acl(access_acl, default_acl);
     }
 
@@ -1310,11 +1317,13 @@ impl GeneratorContext {
     ///
     /// `get_rsync_acl()` (`acls.c:599-607`) via [`metadata::read_sender_acl`].
     /// A corrupt stash makes upstream's `get_acl()` fail and
-    /// `send_file_name()` drop the entry (`flist.c:2050-2056`); this sender
-    /// does not drop entries on an ACL read error.
+    /// `send_file_name()` drop the entry (`flist.c:2050-2056`). Only builds
+    /// without the Linux ACL read in `create_entry()` come here, and they do
+    /// not drop entries on an ACL read error.
+    #[cfg(not(all(feature = "acl", target_os = "linux")))]
     fn read_source_acl(
         &self,
-        full_path: &Path,
+        full_path: &std::path::Path,
         mode: u32,
         is_default: bool,
     ) -> protocol::acl::RsyncAcl {

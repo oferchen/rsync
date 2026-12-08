@@ -736,6 +736,18 @@ impl FileEntry {
     pub fn set_xattr_list(&mut self, list: crate::xattr::XattrList) {
         self.extras_mut().xattr_list = Some(list);
     }
+    /// Returns the ACLs the sender read for this entry: the access ACL and,
+    /// for a directory, the default ACL. `None` when they are the ones its
+    /// mode implies.
+    #[inline]
+    #[must_use]
+    pub fn sender_acls(&self) -> Option<&super::extras::SenderAcls> {
+        self.extras.as_ref().and_then(|e| e.sender_acls.as_deref())
+    }
+    /// Keeps the ACLs the sender read for this entry until it is written.
+    pub fn set_sender_acls(&mut self, acls: super::extras::SenderAcls) {
+        self.extras_mut().sender_acls = Some(Box::new(acls));
+    }
 
     /// Returns true if this entry is a block or character device.
     ///

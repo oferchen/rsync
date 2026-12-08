@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
+use crate::acl::RsyncAcl;
 use crate::xattr::XattrList;
+/// An entry's access ACL and, for a directory, its default ACL.
+pub type SenderAcls = (RsyncAcl, Option<RsyncAcl>);
 
 /// Presence bit: `rdev_major` and `rdev_minor` hold meaningful values.
 pub(super) const EXTRAS_PRESENT_RDEV: u16 = 1 << 0;
@@ -59,6 +62,10 @@ pub(super) struct FileEntryExtras {
     /// On the receiver side this field is unused - the receiver uses
     /// `xattr_ndx` to look up data in the `XattrCache`.
     pub(super) xattr_list: Option<XattrList>,
+    /// Sender-side ACLs read from the filesystem, kept only when they differ
+    /// from the ACLs the entry's mode implies, so a plain entry carries no
+    /// copy. Unused on the receiver side.
+    pub(super) sender_acls: Option<Box<SenderAcls>>,
     /// The name exactly as read from the wire, kept only on non-Unix targets
     /// and only when it is not valid UTF-8: the `PathBuf` there holds a lossy
     /// copy, so this is the one place the received bytes survive. See

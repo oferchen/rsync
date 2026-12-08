@@ -38,6 +38,8 @@ use protocol::flist::FileEntry;
 
 use super::GeneratorContext;
 
+#[cfg(all(feature = "acl", target_os = "linux"))]
+pub(super) use self::entry::implied_acls;
 #[cfg(all(unix, test))]
 pub(super) use self::entry::rdev_to_major_minor;
 
@@ -296,9 +298,14 @@ impl GeneratorContext {
         {
             // upstream: flist.c:3007 - the implied dot dir is sent with
             // NO_FILTERS (0).
-            let mut dot_entry = self.create_entry(base_dir, PathBuf::from("."), &meta, 0)?;
-            mark_implied_dir(&mut dot_entry);
-            self.push_file_item(dot_entry, base_dir.to_path_buf());
+            match self.create_entry(base_dir, PathBuf::from("."), &meta, 0) {
+                Ok(mut dot_entry) => {
+                    mark_implied_dir(&mut dot_entry);
+                    self.push_file_item(dot_entry, base_dir.to_path_buf());
+                }
+                Err(e) if self.report_acl_drop(&e, false) => {}
+                Err(e) => return Err(e),
+            }
         }
 
         // Every --files-from entry that is itself a directory. Used only to
@@ -427,11 +434,14 @@ impl GeneratorContext {
                         };
                         // upstream: flist.c:2627 - implied dirs are sent with
                         // ALL_FILTERS (2).
-                        let Ok(mut file_entry) =
-                            self.create_entry(&full, ancestor.clone(), &meta, 2)
-                        else {
-                            continue;
-                        };
+                        let mut file_entry =
+                            match self.create_entry(&full, ancestor.clone(), &meta, 2) {
+                                Ok(entry) => entry,
+                                Err(e) => {
+                                    self.report_acl_drop(&e, false);
+                                    continue;
+                                }
+                            };
                         // upstream: flist.c:2467 - implied parents clear
                         // FLAG_CONTENT_DIR so a real upstream receiver does
                         // not scan them for --delete (over-delete data loss).
@@ -612,9 +622,14 @@ impl GeneratorContext {
         {
             // upstream: flist.c:3007 - the implied dot dir is sent with
             // NO_FILTERS (0).
-            let mut dot_entry = self.create_entry(dot_root, PathBuf::from("."), &meta, 0)?;
-            mark_implied_dir(&mut dot_entry);
-            self.push_file_item(dot_entry, dot_root.to_path_buf());
+            match self.create_entry(dot_root, PathBuf::from("."), &meta, 0) {
+                Ok(mut dot_entry) => {
+                    mark_implied_dir(&mut dot_entry);
+                    self.push_file_item(dot_entry, dot_root.to_path_buf());
+                }
+                Err(e) if self.report_acl_drop(&e, false) => {}
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }
@@ -681,11 +696,17 @@ impl GeneratorContext {
                 }
             };
             // upstream: flist.c:2627 - implied dirs are sent with ALL_FILTERS (2).
-            if let Ok(mut entry) = self.create_entry(&full, relative_ancestor, &meta, 2) {
-                // upstream: flist.c:2467 - implied parents clear FLAG_CONTENT_DIR
-                // so a real upstream receiver does not scan them for --delete.
-                mark_implied_dir(&mut entry);
-                self.push_file_item(entry, full);
+            match self.create_entry(&full, relative_ancestor, &meta, 2) {
+                Ok(mut entry) => {
+                    // upstream: flist.c:2467 - implied parents clear
+                    // FLAG_CONTENT_DIR so a real upstream receiver does not
+                    // scan them for --delete.
+                    mark_implied_dir(&mut entry);
+                    self.push_file_item(entry, full);
+                }
+                Err(e) => {
+                    self.report_acl_drop(&e, false);
+                }
             }
         }
 
