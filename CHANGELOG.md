@@ -837,6 +837,9 @@ The other seven have no PR to list: CVE-2026-53801, 70455, 70457 and 70460 are f
 - A daemon opens a client's `-M` merge file through the ownership walk from the module root, as rsync 3.5.2 does: `..` and symlinks that leave the module are refused with `ELOOP`, symlinks inside it are followed, and a refusal names the sanitized path (#8394)
 - A refused command line prints its cause on one line and the `syntax or usage error (code 1)` trailer on the next, as rsync 3.5.2's `option_error()` does. A value joined to a switch and a value-taking option that ends the command line print popt's lines (`--version=extra: option does not take an argument`, `--port: missing argument`), and mixing `--compare-dest`, `--copy-dest` and `--link-dest` prints `ERROR: the --link-dest option conflicts with the --compare-dest option`, naming the options in command-line order (#8916)
 - The options popt converts to a number (`--port`, `--timeout`, `--contimeout`, `--protocol`, `--max-delete`, `--modify-window`/`-@`, `--compress-level`, `--compress-threads`, `--checksum-seed`) refuse a bad value with popt's lines, as rsync 3.5.2 does (`--port=abc: invalid numeric value`, `--port=99999999999: number too large or too small`, naming the value token when it is written apart from the option), and accept every spelling popt accepts: hex, octal, a leading sign or blank, and the empty string as 0. A `--port` outside 0-65535 is still refused, now with popt's overflow line (`--port=70000: number too large or too small`); rsync 3.5.2 accepts it, mapping a negative port to the default and letting getaddrinfo() keep the low 16 bits of a larger one (#8916)
+- Word-split filter sources (the `w` and `C` modifiers, `.cvsignore`, `$CVSIGNORE`) are cut at C `isspace` characters only, as rsync 3.5.2 does (exclude.c:1249-1255, 1458-1462, 1772): a non-breaking space or another Unicode space stays inside the pattern.
+- In a merge file read without prefixes (the `-`, `+` or `C` modifier), `!` and `clear` are literal patterns; only a bare `!` in a `C` file clears the list, as in rsync 3.5.2 (exclude.c:1273-1275, 1472-1473). A local copy no longer clears the list there, a top-level merge no longer refuses the file, and a `-C` push sends the `.cvsignore` rule as `:C`.
+- `$HOME/.cvsignore` is read once per transfer through the same symlink-checked open as other merge files, as rsync 3.5.2's `get_cvs_excludes()` does (exclude.c:1494-1504, 1680-1684).
 
 ### Removed
 
@@ -981,6 +984,9 @@ user-facing work; consult the linked PRs for full detail.
 
 ### Fixed
 
+- `$HOME/.cvsignore` is opened through the same ownership-checked open as every other merge file and read once per transfer session, as rsync 3.5.2's `get_cvs_excludes()` reads it once per process (`exclude.c:1494-1507`, `1680-1684`); a missing, unreadable or refused file still adds nothing
+- In a merge file read without prefixes (`merge,-`, `:+`, `:w-` and the like), `!` and `clear` are literal patterns, as in rsync 3.5.2 (`exclude.c:1273-1275`); a local copy cleared the list on them and a top-level merge refused the file. Only a `C` rule's file lets a bare `!` clear the list, and that now also holds for the `.cvsignore` a server sender reads for `-C` and for the `:C` rule a `-C` push sends
+- Word-split filter sources - a `w` or `C` merge file, a `.cvsignore`, `$HOME/.cvsignore`, `$CVSIGNORE` and a word-split `--filter` string - split only at C `isspace` characters (space, tab, newline, vertical tab, form feed, carriage return), as rsync 3.5.2 does (`exclude.c:1249-1255`, `1458-1462`, `1772`). A non-breaking space or another Unicode space now stays inside a pattern instead of ending it
 **Daemon**
 - Survive transient `accept(2)` errors (`ECONNABORTED`/`EMFILE`) under load instead of treating them as fatal (#6763)
 - Enable `SO_KEEPALIVE` on accepted client sockets and align listener socket options with upstream (`SO_REUSEADDR` only by default, honor `--port 0`) (#6720, #6562)

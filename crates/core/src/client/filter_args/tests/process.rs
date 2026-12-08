@@ -43,8 +43,7 @@ fn process_merge_directive_applies_parent_overrides_to_nested_merges() {
     let options = DirMergeOptions::default()
         .sender_modifier()
         .inherit(false)
-        .exclude_filter_file(true)
-        .allow_list_clearing(false);
+        .exclude_filter_file(true);
 
     let mut rules = Vec::new();
     let mut visited = Vec::new();

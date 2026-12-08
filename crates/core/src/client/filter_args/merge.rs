@@ -150,24 +150,15 @@ fn parse_merge_contents(
     files: &dyn FilterFileSource,
 ) -> Result<(), Message> {
     if options.uses_whitespace() {
-        for token in contents.split_whitespace() {
-            if token.is_empty() {
-                continue;
-            }
-
-            if token == "!" {
-                if options.list_clear_allowed() {
+        for token in filters::split_c_whitespace(contents) {
+            if let Some(kind) = options.enforced_kind() {
+                // upstream: exclude.c:1273-1275 - a no-prefix token is a
+                // literal pattern unless the `C` template makes a bare `!`
+                // clear the list; `clear` is never a keyword here.
+                if filters::no_prefixes_record_clears(token, options.is_cvs_mode()) {
                     destination.clear();
                     continue;
                 }
-                let message = rsync_error!(
-                    1,
-                    format!("list-clearing '!' is not permitted in merge file '{display}'")
-                );
-                return Err(message);
-            }
-
-            if let Some(kind) = options.enforced_kind() {
                 let mut rule = match kind {
                     DirMergeEnforcedKind::Include => FilterRuleSpec::include(token.to_owned()),
                     DirMergeEnforcedKind::Exclude => FilterRuleSpec::exclude(token.to_owned()),
@@ -217,19 +208,11 @@ fn parse_merge_contents(
             continue;
         }
 
-        if line == "!" {
-            if options.list_clear_allowed() {
+        if let Some(kind) = options.enforced_kind() {
+            if filters::no_prefixes_record_clears(line, options.is_cvs_mode()) {
                 destination.clear();
                 continue;
             }
-            let message = rsync_error!(
-                1,
-                format!("list-clearing '!' is not permitted in merge file '{display}'")
-            );
-            return Err(message);
-        }
-
-        if let Some(kind) = options.enforced_kind() {
             // upstream: FILTRULE_NO_PREFIXES takes the whole line as the pattern
             // verbatim (exclude.c:1273-1275,1465), so no whitespace is trimmed.
             let mut rule = match kind {

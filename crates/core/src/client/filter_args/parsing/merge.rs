@@ -30,7 +30,7 @@ pub(super) fn parse_merge_modifiers(
 fn merge_options(mods: filters::RuleModifiers) -> DirMergeOptions {
     let mut options = DirMergeOptions::default();
     if mods.cvs_ignore {
-        options = options.allow_list_clearing(true).cvs_mode(true);
+        options = options.cvs_mode(true);
     }
     if mods.word_split {
         options = options.use_whitespace().allow_comments(false);

@@ -135,6 +135,18 @@ pub fn is_c_isspace(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
 }
 
+/// Splits `text` into the words a word-split filter source yields: the runs
+/// between C `isspace()` characters, empty runs dropped.
+///
+/// upstream: exclude.c:1249-1255 parse_rule_tok() skips leading `isspace`
+/// bytes and exclude.c:1458-1462 ends the token at the next one;
+/// parse_filter_file() cuts a word-split file at the same set
+/// (exclude.c:1772). `str::split_whitespace` also splits at non-ASCII Unicode
+/// spaces such as U+00A0, which upstream keeps as ordinary pattern bytes.
+pub fn split_c_whitespace(text: &str) -> impl Iterator<Item = &str> {
+    text.split(is_c_isspace).filter(|word| !word.is_empty())
+}
+
 /// Byte offset of `inner` within `outer`, when `inner` is a slice of it.
 fn offset_within(outer: &str, inner: &str) -> Option<usize> {
     let offset = (inner.as_ptr() as usize).checked_sub(outer.as_ptr() as usize)?;
@@ -186,6 +198,16 @@ fn apply_modifier(mods: &mut RuleModifiers, ch: char, scope: ModifierScope) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// upstream: exclude.c:1772 cuts a word-split file at C `isspace` - space,
+    /// tab, newline, vertical tab, form feed and carriage return - and nothing
+    /// else, so a non-breaking space stays inside the word.
+    #[test]
+    fn split_c_whitespace_cuts_only_at_c_isspace() {
+        let words: Vec<&str> =
+            split_c_whitespace(" a\tb\nc\x0bd\x0ce\rf  g\u{a0}h\u{2003}i ").collect();
+        assert_eq!(words, ["a", "b", "c", "d", "e", "f", "g\u{a0}h\u{2003}i"]);
+    }
 
     fn rejects(run: &str, scope: ModifierScope) -> InvalidModifier {
         parse_rule_modifiers(run, scope).expect_err(run)

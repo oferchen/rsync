@@ -50,7 +50,6 @@ pub struct DirMergeOptions {
     inherit: bool,
     exclude_self: bool,
     parser: DirMergeParser,
-    allow_list_clear: bool,
     sender_side: SideState,
     receiver_side: SideState,
     anchor_root: bool,
@@ -78,7 +77,6 @@ impl DirMergeOptions {
                 enforce_kind: None,
                 allow_comments: true,
             },
-            allow_list_clear: true,
             sender_side: SideState::Unspecified,
             receiver_side: SideState::Unspecified,
             anchor_root: false,
@@ -134,13 +132,6 @@ impl DirMergeOptions {
             },
             other @ DirMergeParser::Whitespace { .. } => other,
         };
-        self
-    }
-
-    /// Permits list-clearing `!` directives inside the merge file.
-    #[must_use]
-    pub const fn allow_list_clearing(mut self, allow: bool) -> Self {
-        self.allow_list_clear = allow;
         self
     }
 
@@ -228,12 +219,6 @@ impl DirMergeOptions {
     #[must_use]
     pub const fn excludes_self(&self) -> bool {
         self.exclude_self
-    }
-
-    /// Returns whether list-clearing directives are permitted.
-    #[must_use]
-    pub const fn list_clear_allowed(&self) -> bool {
-        self.allow_list_clear
     }
 
     /// Returns the parser configuration used when reading the file.
@@ -422,7 +407,6 @@ mod tests {
         let opts = DirMergeOptions::new();
         assert!(opts.inherit_rules());
         assert!(!opts.excludes_self());
-        assert!(opts.list_clear_allowed());
         assert!(opts.allows_comments());
         assert!(!opts.uses_whitespace());
         assert_eq!(opts.enforced_kind(), None);
@@ -528,20 +512,6 @@ mod tests {
     fn dir_merge_options_allow_comments_ignored_for_whitespace() {
         let opts = DirMergeOptions::new().use_whitespace().allow_comments(true);
         assert!(!opts.allows_comments());
-    }
-
-    #[test]
-    fn dir_merge_options_allow_list_clearing_false() {
-        let opts = DirMergeOptions::new().allow_list_clearing(false);
-        assert!(!opts.list_clear_allowed());
-    }
-
-    #[test]
-    fn dir_merge_options_allow_list_clearing_true() {
-        let opts = DirMergeOptions::new()
-            .allow_list_clearing(false)
-            .allow_list_clearing(true);
-        assert!(opts.list_clear_allowed());
     }
 
     #[test]
@@ -660,7 +630,6 @@ mod tests {
             .inherit(false)
             .exclude_filter_file(true)
             .with_enforced_kind(Some(DirMergeEnforcedKind::Exclude))
-            .allow_list_clearing(false)
             .sender_modifier()
             .anchor_root(true)
             .mark_perishable();
@@ -668,7 +637,6 @@ mod tests {
         assert!(!opts.inherit_rules());
         assert!(opts.excludes_self());
         assert_eq!(opts.enforced_kind(), Some(DirMergeEnforcedKind::Exclude));
-        assert!(!opts.list_clear_allowed());
         assert!(opts.applies_to_sender());
         assert!(!opts.applies_to_receiver());
         assert!(opts.anchor_root_enabled());

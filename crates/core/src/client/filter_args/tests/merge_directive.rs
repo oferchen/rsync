@@ -5,7 +5,6 @@ fn merge_directive_options_inherit_parent_configuration() {
     let base = DirMergeOptions::default()
         .inherit(false)
         .exclude_filter_file(true)
-        .allow_list_clearing(false)
         .anchor_root(true)
         .allow_comments(false)
         .with_side_overrides(Some(true), Some(false));
@@ -15,7 +14,6 @@ fn merge_directive_options_inherit_parent_configuration() {
 
     assert!(!merged.inherit_rules());
     assert!(merged.excludes_self());
-    assert!(!merged.list_clear_allowed());
     assert!(merged.anchor_root_enabled());
     assert!(!merged.allows_comments());
     assert_eq!(merged.sender_side_override(), Some(true));
@@ -82,7 +80,6 @@ fn merge_directive_options_respect_child_overrides() {
 
     let child_options = DirMergeOptions::default()
         .inherit(true)
-        .allow_list_clearing(true)
         .with_enforced_kind(Some(DirMergeEnforcedKind::Include))
         .use_whitespace()
         .with_side_overrides(Some(false), Some(true));

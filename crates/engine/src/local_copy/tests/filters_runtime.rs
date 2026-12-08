@@ -245,9 +245,7 @@ fn dir_merge_clear_keyword_discards_rules_in_whitespace_mode() {
     fs::write(&filter, b"-_keep clear -_skip").expect("write filter");
 
     let mut visited = Vec::new();
-    let options = DirMergeOptions::default()
-        .use_whitespace()
-        .allow_list_clearing(true);
+    let options = DirMergeOptions::default().use_whitespace();
     let entries = load_dir_merge_rules_recursive(
         &filter,
         &options,
@@ -287,9 +285,7 @@ fn dir_merge_clear_keyword_is_case_sensitive_in_both_parser_modes() {
         (
             "words.rules",
             &b"-_keep CLEAR"[..],
-            DirMergeOptions::default()
-                .use_whitespace()
-                .allow_list_clearing(true),
+            DirMergeOptions::default().use_whitespace(),
         ),
     ] {
         let filter = temp.path().join(name);
@@ -328,9 +324,7 @@ fn dir_merge_lower_case_clear_still_clears_in_both_parser_modes() {
         (
             "words.ok",
             &b"-_keep clear"[..],
-            DirMergeOptions::default()
-                .use_whitespace()
-                .allow_list_clearing(true),
+            DirMergeOptions::default().use_whitespace(),
         ),
     ] {
         let filter = temp.path().join(name);
@@ -664,4 +658,91 @@ fn a_named_operand_among_several_reads_its_merge_file_after_the_mkdir_only_with_
         );
         assert_eq!(dest.exists(), inc_recurse, "inc_recurse={inc_recurse}");
     }
+}
+
+/// Patterns a merge file with `options` yields, and whether it cleared the
+/// inherited list.
+fn loaded_patterns(body: &[u8], options: DirMergeOptions) -> (Vec<String>, bool) {
+    let temp = tempdir().expect("tempdir");
+    let filter = temp.path().join("filter.rules");
+    fs::write(&filter, body).expect("write filter");
+    let mut visited = Vec::new();
+    let entries = load_dir_merge_rules_recursive(
+        &filter,
+        &options,
+        false,
+        &mut visited,
+        MergeFileOrigin::Argument,
+        &filters::CvsSession::default(),
+    )
+    .expect("parse filter");
+    let patterns = entries
+        .rules
+        .iter()
+        .map(|rule| rule.pattern_text().into_owned())
+        .collect();
+    (patterns, entries.clear_inherited)
+}
+
+/// upstream: exclude.c:1273-1275 parse_rule_tok() - a `:-` file skips prefix
+/// and keyword parsing, so `!` and `clear` are exclude patterns.
+///
+/// MEASURED against rsync 3.5.2, local copy with `--filter=': .ex'` spelled
+/// `:- .ex` and `.ex` holding `*.tmp`, `!`, `a.o`, `clear`, `b.bak`: files
+/// named `!` and `clear` are excluded and `*.tmp` stays in force.
+#[test]
+fn no_prefix_dir_merge_keeps_bang_and_clear_literal() {
+    let lines = DirMergeOptions::default().with_enforced_kind(Some(DirMergeEnforcedKind::Exclude));
+    let words = lines.clone().use_whitespace().allow_comments(false);
+    for (options, body) in [
+        (lines, &b"*.tmp\n!\na.o\nclear\nb.bak\n"[..]),
+        (words, &b"*.tmp ! a.o clear b.bak"[..]),
+    ] {
+        assert_eq!(
+            loaded_patterns(body, options),
+            (
+                vec!["*.tmp", "!", "a.o", "clear", "b.bak"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                false
+            )
+        );
+    }
+}
+
+/// upstream: exclude.c:1273-1275 - a `C` template makes a bare `!` clear the
+/// list, while `clear` and `!x` stay patterns.
+#[test]
+fn cvs_dir_merge_bang_clears_but_clear_is_a_pattern() {
+    let options = DirMergeOptions::default()
+        .with_enforced_kind(Some(DirMergeEnforcedKind::Exclude))
+        .use_whitespace()
+        .allow_comments(false)
+        .cvs_mode(true);
+    assert_eq!(
+        loaded_patterns(b"x.tmp ! clear !x", options),
+        (vec!["clear".to_owned(), "!x".to_owned()], true)
+    );
+}
+
+/// upstream: exclude.c:1772 parse_filter_file() - a word-split file splits at
+/// C `isspace`, so U+00A0 stays inside a pattern and a vertical tab separates.
+#[test]
+fn word_split_dir_merge_splits_on_c_isspace_only() {
+    let options = DirMergeOptions::default()
+        .with_enforced_kind(Some(DirMergeEnforcedKind::Exclude))
+        .use_whitespace()
+        .allow_comments(false);
+    assert_eq!(
+        loaded_patterns("foo\u{a0}bar one\x0btwo".as_bytes(), options),
+        (
+            vec![
+                "foo\u{a0}bar".to_owned(),
+                "one".to_owned(),
+                "two".to_owned()
+            ],
+            false
+        )
+    );
 }

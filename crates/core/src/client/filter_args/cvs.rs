@@ -16,7 +16,7 @@ pub(crate) fn append_cvs_exclude_rules(destination: &mut Vec<FilterRuleSpec>, cv
         .use_whitespace()
         .allow_comments(false)
         .inherit(false)
-        .allow_list_clearing(true);
+        .cvs_mode(true);
     let mut cvs_rules = vec![FilterRuleSpec::dir_merge(".cvsignore".to_owned(), options)];
     cvs_rules.extend(cvs_default_exclude_rules(CvsTemplate::default(), cvs));
 
@@ -47,7 +47,7 @@ pub(crate) fn cvs_default_exclude_rules(
 ) -> Vec<FilterRuleSpec> {
     let template = cvs.established(template);
     let builtin_perishable = SUPPORTED_PROTOCOL_BOUNDS.1 >= 30;
-    filters::cvs_ignore_list()
+    cvs.ignore_list()
         .iter()
         .map(|entry| cvs_rule(template, entry, builtin_perishable))
         .collect()
@@ -96,6 +96,47 @@ mod tests {
         // per-directory merge leads the list.
         assert_eq!(rules[0].kind(), FilterRuleKind::DirMerge);
         assert_eq!(rules[0].pattern(), ".cvsignore");
+    }
+
+    /// upstream: exclude.c:1951-1952 send_filter_list() parses a real `:C`, so
+    /// the per-directory `.cvsignore` carries FILTRULE_CVS_IGNORE: a bare `!`
+    /// in it clears the list (exclude.c:1273-1275) and the rule crosses the
+    /// wire as `:C` (exclude.c:1847-1848). Without the CVS mode a push sent a
+    /// plain no-prefix dir-merge and the receiver excluded a file named `!`.
+    #[test]
+    fn append_cvs_exclude_rules_dir_merge_is_a_cvs_merge() {
+        let mut rules = Vec::new();
+        append_cvs_exclude_rules(&mut rules, &CvsSession::default());
+        let options = rules[0]
+            .dir_merge_options()
+            .expect("the first -C rule is the .cvsignore dir-merge");
+        assert!(options.is_cvs_mode());
+    }
+
+    /// upstream: exclude.c:1494-1507 get_cvs_excludes() reads `$HOME/.cvsignore`
+    /// once per process, splits it at C `isspace` and lets a bare `!` clear the
+    /// list. U+00A0 stays inside a pattern, and a later change to the file is
+    /// not seen by the same session.
+    #[test]
+    fn home_cvsignore_is_read_once_per_session_and_split_on_c_isspace() {
+        let home = test_support::create_tempdir();
+        let file = home.path().join(".cvsignore");
+        std::fs::write(&file, "gone ! keep\u{a0}x two").expect("write .cvsignore");
+        let _home = platform::env::EnvGuard::set("HOME", home.path());
+        let _cvsignore = platform::env::EnvGuard::remove("CVSIGNORE");
+
+        let patterns = |session: &CvsSession| -> Vec<String> {
+            cvs_default_exclude_rules(CvsTemplate::default(), session)
+                .iter()
+                .map(|rule| rule.pattern().to_owned())
+                .collect()
+        };
+        let session = CvsSession::default();
+        assert_eq!(patterns(&session), ["keep\u{a0}x", "two"]);
+
+        std::fs::write(&file, "changed").expect("rewrite .cvsignore");
+        assert_eq!(patterns(&session), ["keep\u{a0}x", "two"]);
+        assert!(patterns(&CvsSession::default()).contains(&"changed".to_owned()));
     }
 
     #[test]

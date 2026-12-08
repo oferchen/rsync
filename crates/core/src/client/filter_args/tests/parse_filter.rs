@@ -370,9 +370,7 @@ fn parse_filter_directive_accepts_merge_sender_modifier() {
     let directive =
         parse_filter_directive(OsStr::new("merge,s rules"), filters::RuleSource::Argument)
             .expect("merge directive with 's' parses");
-    let expected_options = DirMergeOptions::default()
-        .allow_list_clearing(true)
-        .sender_modifier();
+    let expected_options = DirMergeOptions::default().sender_modifier();
     let expected =
         MergeDirective::new(OsString::from("rules"), None).with_options(expected_options);
     assert_eq!(directive, FilterDirective::Merge(expected));
@@ -386,7 +384,6 @@ fn parse_filter_directive_accepts_merge_anchor_and_whitespace_modifiers() {
     )
     .expect("merge directive with '/' and 'w' parses");
     let expected_options = DirMergeOptions::default()
-        .allow_list_clearing(true)
         .anchor_root(true)
         .use_whitespace()
         .allow_comments(false);
@@ -641,7 +638,7 @@ fn parse_filter_directive_accepts_dir_merge_with_cvs_modifier() {
     assert!(options.uses_whitespace());
     assert!(!options.allows_comments());
     assert!(!options.inherit_rules());
-    assert!(options.list_clear_allowed());
+    assert!(options.is_cvs_mode());
 }
 
 #[test]

@@ -142,6 +142,9 @@ pub(super) fn parse_merge_modifiers(
     if mods.no_inherit {
         options = options.inherit(false);
     }
+    if mods.cvs_ignore {
+        options = options.cvs_mode(true);
+    }
     if mods.exclude_self {
         options = options.exclude_filter_file(true);
     }

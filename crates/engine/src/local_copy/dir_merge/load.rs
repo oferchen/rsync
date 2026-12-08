@@ -318,6 +318,16 @@ pub(crate) struct DirMergeEntries {
 }
 
 impl DirMergeEntries {
+    /// Drops every rule gathered so far and the inherited list above it.
+    ///
+    /// upstream: exclude.c:1542-1551 parse_filter_str() - a FILTRULE_CLEAR_LIST
+    /// rule pops the list it is parsed into.
+    fn clear_list(&mut self) {
+        self.rules.clear();
+        self.nested_dir_merges.clear();
+        self.clear_inherited = true;
+    }
+
     fn push_rule(&mut self, rule: FilterRule) {
         // upstream: exclude.c:259-275 add_rule() logs every parsed rule at
         // `DEBUG_GTE(FILTER, 2)`, routing the text through `rule_text_len` and
@@ -479,23 +489,15 @@ pub(crate) fn load_dir_merge_rules_recursive(
     match options.parser() {
         DirMergeParser::Whitespace { enforce_kind } => {
             let enforce_kind = *enforce_kind;
-            for token in contents.split_whitespace() {
-                if token.is_empty() {
-                    continue;
-                }
-
-                if token == "!" || token == "clear" {
-                    if options.list_clear_allowed() {
-                        entries.rules.clear();
-                        entries.clear_inherited = true;
+            for token in filters::split_c_whitespace(&contents) {
+                if let Some(kind) = enforce_kind {
+                    // upstream: exclude.c:1273-1275 - a no-prefix token is a
+                    // literal pattern unless the `C` template makes a bare
+                    // `!` clear the list; `clear` is never a keyword here.
+                    if filters::no_prefixes_record_clears(token, options.is_cvs_mode()) {
+                        entries.clear_list();
                         continue;
                     }
-                    return Err(map_error(FilterParseError::new(format!(
-                        "list-clearing '{token}' is not permitted in this filter file"
-                    ))));
-                }
-
-                if let Some(kind) = enforce_kind {
                     let rule = match kind {
                         DirMergeEnforcedKind::Include => FilterRule::include(token.to_owned()),
                         DirMergeEnforcedKind::Exclude => FilterRule::exclude(token.to_owned()),
@@ -533,11 +535,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                             ));
                         }
                     }
-                    Ok(Some(ParsedFilterDirective::Clear)) => {
-                        entries.rules.clear();
-                        entries.nested_dir_merges.clear();
-                        entries.clear_inherited = true;
-                    }
+                    Ok(Some(ParsedFilterDirective::Clear)) => entries.clear_list(),
                     Ok(Some(ParsedFilterDirective::Merge {
                         path: merge_path,
                         options: merge_options,
@@ -628,18 +626,12 @@ pub(crate) fn load_dir_merge_rules_recursive(
                     continue;
                 }
 
-                if line == "!" || line == "clear" {
-                    if options.list_clear_allowed() {
-                        entries.rules.clear();
-                        entries.clear_inherited = true;
+                if let Some(kind) = enforce_kind {
+                    // upstream: exclude.c:1273-1275, as in the word-split arm.
+                    if filters::no_prefixes_record_clears(line, options.is_cvs_mode()) {
+                        entries.clear_list();
                         continue;
                     }
-                    return Err(map_error(FilterParseError::new(format!(
-                        "list-clearing '{line}' is not permitted in this filter file"
-                    ))));
-                }
-
-                if let Some(kind) = enforce_kind {
                     let rule = match kind {
                         DirMergeEnforcedKind::Include => FilterRule::include(line.to_owned()),
                         DirMergeEnforcedKind::Exclude => FilterRule::exclude(line.to_owned()),
@@ -734,11 +726,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
                             ));
                         }
                     }
-                    Ok(Some(ParsedFilterDirective::Clear)) => {
-                        entries.rules.clear();
-                        entries.nested_dir_merges.clear();
-                        entries.clear_inherited = true;
-                    }
+                    Ok(Some(ParsedFilterDirective::Clear)) => entries.clear_list(),
                     Ok(None) => {}
                     Err(error) => return Err(map_error(error)),
                 }

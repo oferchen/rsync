@@ -68,6 +68,27 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     }
 }
 
+/// Read a merge file as raw bytes through the same hardened open as
+/// [`read_to_string`], for a source whose bytes need not be UTF-8.
+///
+/// upstream: exclude.c:1504 get_cvs_excludes() reads `$HOME/.cvsignore` with
+/// parse_filter_file(), so it takes the open at exclude.c:1680-1684 like every
+/// other merge file.
+pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+
+        let mut contents = Vec::new();
+        fast_io::operator_open_read_confined(path)?.read_to_end(&mut contents)?;
+        Ok(contents)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::read(path)
+    }
+}
+
 /// Whether `error` is the ownership walk refusing an untrusted symlink.
 ///
 /// Callers must treat this exactly as they treat a missing merge file. Upstream
