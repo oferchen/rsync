@@ -190,6 +190,7 @@ pub fn process_file_response_streaming<R: Read>(
     let updating_basis = super::updates_basis_in_place(
         one_inplace_target.is_some(),
         header.use_inplace,
+        header.basis_is_backup,
         header.basis_path.as_deref(),
         &header.file_path,
     );

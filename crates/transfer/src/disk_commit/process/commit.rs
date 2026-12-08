@@ -285,16 +285,12 @@ pub(super) fn commit_file(
             // then ftruncate to the logical length for the in-place update.
             finalize_sparse(config.backup_env(), &begin.file_path, sparse)?;
         } else {
-            // upstream: receiver.c:353 - set_file_length(fd, F_LENGTH(file))
-            // In append mode, bytes_written only counts newly received data -
-            // the full file size includes the existing content we seeked past.
-            let final_size = if begin.append_offset > 0 {
-                begin.target_size
-            } else {
-                bytes_written
-            };
+            // upstream: receiver.c:668-671 - ftruncate(fd, offset): the length
+            // received, not the file-list length. In append mode the offset
+            // starts at the kept prefix (receiver.c:544-545) and
+            // bytes_written counts only what follows it.
             let file = open_dest_for_write(config.backup_env(), &begin.file_path)?;
-            file.set_len(final_size)?;
+            file.set_len(begin.append_offset + bytes_written)?;
         }
         false
     } else {
@@ -413,8 +409,15 @@ pub(super) fn delay_updates_staging_path(
 /// - `PartialDir(dir)`: moves the temp file into the partial directory,
 ///   using the destination filename as the target name.
 ///
-/// Errors are logged and silently ignored - partial retention is best-effort.
+/// Rename errors are logged and ignored - partial retention is best-effort.
 /// On failure, the guard's Drop will clean up the temp file.
+///
+/// Plain `--partial` puts the partial over the destination through
+/// `finish_transfer(..., overwriting_basis = !partial_dir)`, which backs the
+/// destination up first under `--backup`. A failed backup is returned before
+/// anything is renamed, as upstream exits on it (`rsync.c:897-900`). The redo
+/// pass leaves `config.backup` unset for plain `--partial`, so the original
+/// backed up by the first pass is never replaced by a partial one.
 ///
 /// `zero_mtime` selects between the two upstream retention paths for plain
 /// `--partial`:
@@ -437,15 +440,20 @@ pub(super) fn delay_updates_staging_path(
 /// - `cleanup.c:174-180` - signal cleanup zeros modtime for plain `--partial`
 /// - `receiver.c:1326` - normal keep uses `ok_to_set_time = recv_ok` (0 on fail)
 /// - `rsync.c:911-912` - `ok_to_set_time ? ATTRS_ACCURATE_TIME : ATTRS_SKIP_MTIME`
+/// - `rsync.c:897-900` - `make_backup()` before the partial replaces `fname`
 pub(super) fn retain_partial_file(
     config: &DiskCommitConfig,
     cleanup_guard: &mut TempFileGuard,
     dest_path: &Path,
     zero_mtime: bool,
-) {
+) -> io::Result<Option<BackupNotice>> {
+    let mut backup_notice = None;
     match &config.partial_mode {
         PartialMode::None => {}
         PartialMode::Partial => {
+            if let Some(ref backup_config) = config.backup {
+                backup_notice = make_backup(dest_path, backup_config, config.backup_env())?;
+            }
             // upstream: cleanup.c:182-183 - finish_transfer() puts the temp at
             // the destination. The incomplete content replaces any existing
             // file at the destination path.
@@ -522,6 +530,7 @@ pub(super) fn retain_partial_file(
             }
         }
     }
+    Ok(backup_notice)
 }
 
 /// Renames a temp file to its final destination, trying io_uring first.

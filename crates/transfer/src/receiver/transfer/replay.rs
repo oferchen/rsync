@@ -659,11 +659,15 @@ impl ReceiverContext {
 
             token_reader.reset();
 
-            // upstream: receiver.c:1156-1157 - `updating_basis_or_equiv = ... ||
-            // (inplace && fnamecmp == fname ...)`: a block already at its offset
+            // upstream: receiver.c:1156-1157 - a block already at its offset
             // in the file being rewritten is skipped, as skip_matched() does.
-            let updating_basis =
-                self.config.write.inplace && basis_path.as_deref() == Some(file_path.as_path());
+            let updating_basis = crate::transfer_ops::updates_basis_in_place(
+                false,
+                self.config.write.inplace,
+                attrs.fnamecmp_type == Some(protocol::FnameCmpType::Backup),
+                basis_path.as_deref(),
+                file_path.as_path(),
+            );
             let mut applicator = crate::delta_apply::DeltaApplicator::with_basis_file(
                 file,
                 &config,

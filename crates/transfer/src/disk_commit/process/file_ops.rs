@@ -175,15 +175,17 @@ fn withhold_failed_commit(
     bytes_written: u64,
     touched_blocks_4k: u64,
     computed_checksum: Option<ComputedChecksum>,
-) -> CommitResult {
+) -> io::Result<CommitResult> {
     // upstream: receiver.c:1318-1335 - a one_inplace update that fails
     // verification is neither kept nor unlinked: it stays in the partial file
     // it was written in, and the destination is untouched.
-    if begin.one_inplace_target.is_none() {
-        retain_partial_file(config, &mut cleanup_guard, &begin.file_path, false);
-    }
+    let backup_notice = if begin.one_inplace_target.is_none() {
+        retain_partial_file(config, &mut cleanup_guard, &begin.file_path, false)?
+    } else {
+        None
+    };
     drop(cleanup_guard);
-    CommitResult {
+    Ok(CommitResult {
         bytes_written,
         // upstream credits blocks at write time (fileio.c:218), so a file that
         // fails verification still counts what it wrote.
@@ -192,8 +194,8 @@ fn withhold_failed_commit(
         metadata_error: None,
         computed_checksum,
         delayed_path: None,
-        backup_notice: None,
-    }
+        backup_notice,
+    })
 }
 
 /// Processes a single file: open, write chunks, commit or abort.
@@ -346,7 +348,7 @@ pub(in crate::disk_commit) fn process_file(
                 if literal_bytes > 0 && temp_output {
                     // Interrupt path (cleanup.c:174-180): zero the mtime so an
                     // aborted partial stands out and --update will not skip it.
-                    retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
+                    let _ = retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
                 }
                 drop(cleanup_guard);
                 return Err(io::Error::new(
@@ -463,14 +465,14 @@ pub(in crate::disk_commit) fn process_file(
                 let (computed_checksum, verify_ok) =
                     verify_whole_file_checksum(checksum_verifier.take(), &expected_checksum);
                 if !verify_ok && needs_rename {
-                    return Ok(withhold_failed_commit(
+                    return withhold_failed_commit(
                         config,
                         cleanup_guard,
                         &begin,
                         bytes_written,
                         touched_blocks_4k,
                         computed_checksum,
-                    ));
+                    );
                 }
 
                 // upstream: fileio.c:47 sparse_end() runs inside receive_data()
@@ -492,7 +494,7 @@ pub(in crate::disk_commit) fn process_file(
                 // resolver does not follow, while the destination name it is
                 // renamed to does not.
                 let pre_meta_error = if temp_output {
-                    apply_file_metadata(cleanup_guard.path(), &begin, config)
+                    apply_file_metadata(cleanup_guard.path(), &begin, config, verify_ok)
                 } else {
                     None
                 };
@@ -522,11 +524,11 @@ pub(in crate::disk_commit) fn process_file(
                 let metadata_error = if let Some(staged) = outcome.delayed_path.as_ref() {
                     // upstream: receiver.c:1326 - finish_transfer(partialptr, ...)
                     // applies metadata to the staged partial file.
-                    apply_file_metadata(staged, &begin, config)
+                    apply_file_metadata(staged, &begin, config, verify_ok)
                 } else if temp_output && !outcome.was_copy {
                     pre_meta_error
                 } else {
-                    apply_file_metadata(&begin.file_path, &begin, config)
+                    apply_file_metadata(&begin.file_path, &begin, config, verify_ok)
                 };
 
                 return Ok(CommitResult {
@@ -557,7 +559,7 @@ pub(in crate::disk_commit) fn process_file(
                 if literal_bytes > 0 && temp_output {
                     // Interrupt path (cleanup.c:174-180): zero the mtime so an
                     // aborted partial stands out and --update will not skip it.
-                    retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
+                    let _ = retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
                 }
                 drop(cleanup_guard);
                 return Err(io::Error::other(reason));
@@ -573,7 +575,7 @@ pub(in crate::disk_commit) fn process_file(
                 if literal_bytes > 0 && temp_output {
                     // Interrupt path (cleanup.c:174-180): zero the mtime so an
                     // aborted partial stands out and --update will not skip it.
-                    retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
+                    let _ = retain_partial_file(config, &mut cleanup_guard, &begin.file_path, true);
                 }
                 drop(cleanup_guard);
                 return Err(io::Error::new(
@@ -717,14 +719,14 @@ pub(in crate::disk_commit) fn process_whole_file(
     let (computed_checksum, verify_ok) =
         verify_whole_file_checksum(checksum_verifier.take(), &expected_checksum);
     if !verify_ok && needs_rename {
-        return Ok(withhold_failed_commit(
+        return withhold_failed_commit(
             config,
             cleanup_guard,
             &begin,
             bytes_written,
             touched_blocks_4k,
             computed_checksum,
-        ));
+        );
     }
 
     // upstream: fileio.c:47 sparse_end() runs before finish_transfer() ->
@@ -737,7 +739,7 @@ pub(in crate::disk_commit) fn process_whole_file(
     // upstream: rsync.c:937-938 finish_transfer() - apply metadata to the
     // temp file before rename (see process_file for full rationale).
     let pre_meta_error = if needs_rename {
-        apply_file_metadata(cleanup_guard.path(), &begin, config)
+        apply_file_metadata(cleanup_guard.path(), &begin, config, verify_ok)
     } else {
         None
     };
@@ -756,11 +758,11 @@ pub(in crate::disk_commit) fn process_whole_file(
     }
 
     let metadata_error = if let Some(staged) = outcome.delayed_path.as_ref() {
-        apply_file_metadata(staged, &begin, config)
+        apply_file_metadata(staged, &begin, config, verify_ok)
     } else if needs_rename && !outcome.was_copy {
         pre_meta_error
     } else {
-        apply_file_metadata(&begin.file_path, &begin, config)
+        apply_file_metadata(&begin.file_path, &begin, config, verify_ok)
     };
 
     Ok(CommitResult {
