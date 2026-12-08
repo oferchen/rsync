@@ -9,12 +9,14 @@ fn parse_config_modules_detects_recursive_include() {
     // exercised through the amp form.
     writeln!(
         File::create(&first).expect("create first"),
-        "&include second.conf\n"
+        "&include {}",
+        second.display()
     )
     .expect("write first");
     writeln!(
         File::create(&second).expect("create second"),
-        "&include first.conf\n"
+        "&include {}",
+        first.display()
     )
     .expect("write second");
 

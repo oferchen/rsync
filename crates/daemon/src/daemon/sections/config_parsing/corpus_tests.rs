@@ -521,8 +521,13 @@ mod rsyncd_conf_corpus_tests {
             entries.len()
         );
 
+        // tools/ci/rsyncd_conf_corpus.py captures each dump with the entry as
+        // the working directory, which is where a relative `&include` /
+        // `&merge` resolves (params.c:419), so oc parses from there too.
+        let original_cwd = std::env::current_dir().expect("cwd");
         let mut report = String::new();
         for entry in &entries {
+            std::env::set_current_dir(entry).expect("enter corpus entry");
             let upstream = read_dump(&entry.join("upstream.dump"));
             let parsed = match parse_config_modules(&entry.join("rsyncd.conf")) {
                 Ok(parsed) => parsed,
@@ -560,6 +565,7 @@ mod rsyncd_conf_corpus_tests {
                 let _ = writeln!(report, "{}:\n{diffs}", entry.display());
             }
         }
+        std::env::set_current_dir(original_cwd).expect("restore cwd");
         assert!(
             report.is_empty(),
             "configs oc reads differently from upstream:\n{report}"

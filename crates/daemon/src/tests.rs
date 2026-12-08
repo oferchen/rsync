@@ -348,6 +348,9 @@ include!("tests/chunks/runtime_options_defaults_lock_file_to_upstream_path.rs");
 include!("tests/chunks/runtime_options_loads_lock_file_from_config.rs");
 include!("tests/chunks/runtime_options_loads_max_connections_from_config.rs");
 include!("tests/chunks/runtime_options_loads_modules_from_included_config.rs");
+include!(
+    "tests/chunks/runtime_options_resolves_a_relative_include_against_the_working_directory.rs"
+);
 include!("tests/chunks/runtime_options_loads_motd_from_config_directives.rs");
 include!("tests/chunks/runtime_options_unreadable_motd_is_not_fatal.rs");
 include!("tests/chunks/runtime_options_loads_pid_file_from_config.rs");
