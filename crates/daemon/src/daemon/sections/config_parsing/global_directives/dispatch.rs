@@ -81,7 +81,7 @@ fn apply_global_directive(
     state: &mut GlobalParseState,
     key: &str,
     value: &str,
-    path: &Path,
+    #[cfg_attr(not(feature = "quic"), allow(unused_variables))] path: &Path,
     line_number: usize,
     canonical: &Path,
 ) -> Result<(), DaemonError> {
@@ -164,9 +164,7 @@ fn apply_global_directive(
             store_global_directive(&mut state.pid_file, resolved, canonical, line_number);
         }
         "reverselookup" => {
-            let Some(parsed) =
-                apply_boolean_directive(value, false, "reverse lookup", path, line_number)
-            else {
+            let Some(parsed) = apply_boolean_directive(value, false) else {
                 return Ok(());
             };
 
@@ -343,7 +341,7 @@ fn apply_global_directive(
         // global-section value is the default for every module that does not
         // override it.
         "usechroot" => {
-            let Some(parsed) = apply_bool3_directive(value, "use chroot", path, line_number) else {
+            let Some(parsed) = apply_bool3_directive(value) else {
                 return Ok(());
             };
 
@@ -383,11 +381,10 @@ fn apply_global_directive(
         // upstream: daemon-parm.txt:3 - `address` sets the bind address for
         // the daemon listener.
         "address" if value.is_empty() => state.bind_address = None,
+        // An unresolvable value is not a load error: upstream stores the
+        // string (P_STRING) and fails only when the listener binds.
         "address" => {
-            let parsed_addr = parse_bind_address(&OsString::from(value)).map_err(|_| {
-                config_parse_error(path, line_number, format!("invalid bind address '{value}'"))
-            })?;
-
+            let parsed_addr = parse_bind_address(&OsString::from(value));
             store_global_directive(&mut state.bind_address, parsed_addr, canonical, line_number);
         }
         // upstream: daemon-parm.txt `Locals:` `uid` is P_LOCAL. A value in the
@@ -462,9 +459,7 @@ fn apply_global_directive(
             );
         }
         "proxyprotocol" => {
-            let Some(parsed) =
-                apply_boolean_directive(value, false, "proxy protocol", path, line_number)
-            else {
+            let Some(parsed) = apply_boolean_directive(value, false) else {
                 return Ok(());
             };
 
@@ -517,9 +512,7 @@ fn apply_global_directive(
             state.module_defaults.max_verbosity = Some(parse_atoi(value));
         }
         "transferlogging" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "transfer logging", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.transfer_logging = Some(parsed);
             }
         }
@@ -569,9 +562,7 @@ fn apply_global_directive(
         // leaves that phase reading nothing and silently falling back to the
         // 60s built-in bound.
         "timeout" => {
-            let timeout = parse_timeout_seconds(value).ok_or_else(|| {
-                config_parse_error(path, line_number, format!("invalid timeout '{value}'"))
-            })?;
+            let timeout = parse_timeout_seconds(value);
             state.module_defaults.timeout = Some(timeout);
             store_global_directive(&mut state.daemon_timeout, timeout, canonical, line_number);
         }
@@ -587,98 +578,73 @@ fn apply_global_directive(
             state.module_defaults.temp_dir = Some(non_empty(value).map(strip_trailing_slashes));
         }
         "readonly" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "read only", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.read_only = Some(parsed);
             }
         }
         "writeonly" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "write only", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.write_only = Some(parsed);
             }
         }
         "list" => {
-            if let Some(parsed) = apply_boolean_directive(value, false, "list", path, line_number) {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.listable = Some(parsed);
             }
         }
         "mungesymlinks" => {
-            if let Some(parsed) = apply_bool3_directive(value, "munge symlinks", path, line_number)
-            {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 state.module_defaults.munge_symlinks = Some(parsed);
             }
         }
         "numericids" => {
-            if let Some(parsed) = apply_bool3_directive(value, "numeric ids", path, line_number) {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 state.module_defaults.numeric_ids = Some(parsed);
             }
         }
         "fakesuper" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "fake super", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.fake_super = Some(parsed);
             }
         }
         "paralleldeltascan" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "parallel delta scan", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.parallel_delta_scan = Some(parsed);
             }
         }
         "insecurelinks" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "insecure links", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.insecure_links = Some(parsed);
             }
         }
         "maxconnections" => {
-            let max = parse_max_connections_directive(value).ok_or_else(|| {
-                config_parse_error(
-                    path,
-                    line_number,
-                    format!("invalid max connections value '{value}'"),
-                )
-            })?;
+            let max = parse_max_connections_directive(value);
             state.module_defaults.max_connections = Some(max);
         }
         "ignoreerrors" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "ignore errors", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.ignore_errors = Some(parsed);
             }
         }
         "ignorenonreadable" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "ignore nonreadable", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.ignore_nonreadable = Some(parsed);
             }
         }
         "strictmodes" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "strict modes", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.strict_modes = Some(parsed);
             }
         }
         "forwardlookup" => {
             // forward lookup is both P_LOCAL and has a global handler above
             // for reverse_lookup. This arm handles the module-default case.
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "forward lookup", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.forward_lookup = Some(parsed);
             }
         }
         "opennoatime" => {
-            if let Some(parsed) = apply_bool3_directive(value, "open noatime", path, line_number) {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 state.module_defaults.open_noatime = Some(parsed);
             }
         }

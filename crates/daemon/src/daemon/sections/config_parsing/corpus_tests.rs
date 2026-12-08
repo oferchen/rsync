@@ -402,7 +402,7 @@ mod rsyncd_conf_corpus_tests {
             "bind_address",
             oc.bind_address
                 .as_ref()
-                .map_or_default(|(a, _)| a.to_string()),
+                .map_or_default(|(a, _)| a.as_ref().map_or_default(ToString::to_string)),
             get("bind_address").to_owned(),
         );
         check(
@@ -459,7 +459,7 @@ mod rsyncd_conf_corpus_tests {
             "bind_address",
             oc.bind_address
                 .as_ref()
-                .map_or_default(|(a, _)| a.to_string()),
+                .map_or_default(|(a, _)| a.as_ref().map_or_default(ToString::to_string)),
             get("bind_address").to_owned(),
         );
         check(

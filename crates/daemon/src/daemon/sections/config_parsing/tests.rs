@@ -2400,7 +2400,7 @@ mod config_parsing_tests {
         let file = write_config("address = 192.168.1.100\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
         let (addr, _) = result.bind_address.expect("should have bind_address");
-        assert_eq!(addr, IpAddr::V4(Ipv4Addr::new(192, 168, 1, 100)));
+        assert_eq!(addr, Ok(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 100))));
     }
 
     #[test]
@@ -2408,7 +2408,7 @@ mod config_parsing_tests {
         let file = write_config("address = ::1\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
         let (addr, _) = result.bind_address.expect("should have bind_address");
-        assert_eq!(addr, IpAddr::V6(Ipv6Addr::LOCALHOST));
+        assert_eq!(addr, Ok(IpAddr::V6(Ipv6Addr::LOCALHOST)));
     }
 
     #[test]
@@ -2418,12 +2418,17 @@ mod config_parsing_tests {
         assert!(result.bind_address.is_none());
     }
 
+    /// upstream: `address` is P_STRING - an unresolvable value loads and is
+    /// reported only when the listener binds (socket.c:574-578).
     #[test]
-    fn parse_address_invalid() {
-        let file = write_config("address = not-an-ip\n");
-        let err = parse_config_modules(file.path()).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("invalid bind address"), "{msg}");
+    fn parse_address_unresolvable_loads_and_holds_the_failure() {
+        let file = write_config("address = not-an-ip.invalid\n");
+        let result = parse_config_modules(file.path()).expect("an unresolvable address loads");
+        let (addr, _) = result.bind_address.expect("should have bind_address");
+        assert!(
+            matches!(addr, Err(BindAddressFailure::Lookup { ref address, .. }) if address == "not-an-ip.invalid"),
+            "{addr:?}"
+        );
     }
 
     #[test]
@@ -2431,7 +2436,7 @@ mod config_parsing_tests {
         let file = write_config("address = 10.0.0.1\naddress = 10.0.0.1\n");
         let result = parse_config_modules(file.path()).expect("identical duplicates accepted");
         let (addr, _) = result.bind_address.expect("should have bind_address");
-        assert_eq!(addr, IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)));
+        assert_eq!(addr, Ok(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))));
     }
 
     #[test]
@@ -2439,7 +2444,7 @@ mod config_parsing_tests {
         let file = write_config("address = 10.0.0.1\naddress = 10.0.0.2\n");
         let result = parse_config_modules(file.path()).expect("parse succeeds");
         let (addr, _) = result.bind_address.expect("should have bind_address");
-        assert_eq!(addr, IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)));
+        assert_eq!(addr, Ok(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2))));
     }
 
     #[test]

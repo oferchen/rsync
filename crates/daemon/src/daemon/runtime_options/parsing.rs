@@ -92,11 +92,9 @@ impl RuntimeOptions {
                 // CLI port suppresses the config value.
                 options.port_overridden = options.port != 0;
             } else if let Some(value) = take_option_value(argument, &mut iter, "--bind")? {
-                let addr = parse_bind_address(&value)?;
-                options.set_bind_address(addr)?;
+                options.set_bind_address_value(&value)?;
             } else if let Some(value) = take_option_value(argument, &mut iter, "--address")? {
-                let addr = parse_bind_address(&value)?;
-                options.set_bind_address(addr)?;
+                options.set_bind_address_value(&value)?;
             } else if let Some(value) = take_option_value(argument, &mut iter, "--config")? {
                 if read_config {
                     options.load_config_modules(&value, &mut seen_modules)?;

@@ -630,6 +630,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
     let socket_options_str = options.socket_options().map(str::to_string);
     let RuntimeOptions {
         bind_address,
+        bind_address_failure,
         port,
         modules,
         motd_lines,
@@ -720,6 +721,9 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
         daemon_timeout,
     );
 
+    if let Some(failure) = bind_address_failure {
+        return Err(failure.into_error(port));
+    }
     let bind_addr = std::net::SocketAddr::new(bind_address, port);
     let worker_threads = std::thread::available_parallelism()
         .map_or(1, NonZeroUsize::get)

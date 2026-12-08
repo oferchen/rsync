@@ -119,12 +119,17 @@ impl RuntimeOptions {
         // Apply the `address` directive only when no CLI --address/--bind was given.
         // upstream: clientserver.c:1851-1852 `daemon_main()` - CLI --address
         // overrides the config file `address`.
-        if let Some((addr, _origin)) = startup.bind_address
+        if let Some((resolved, _origin)) = startup.bind_address
             && !self.bind_address_overridden
         {
-            self.bind_address = addr;
+            match resolved {
+                Ok(addr) => {
+                    self.bind_address = addr;
+                    self.address_family = Some(AddressFamily::from_ip(addr));
+                }
+                Err(failure) => self.bind_address_failure = Some(failure),
+            }
             self.bind_address_overridden = true;
-            self.address_family = Some(AddressFamily::from_ip(addr));
         }
 
         if let Some((uid_str, origin)) = parsed.daemon_uid {

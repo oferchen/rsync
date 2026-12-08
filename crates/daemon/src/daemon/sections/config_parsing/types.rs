@@ -64,7 +64,7 @@ pub(crate) struct ParsedConfigModules {
     ///
     /// upstream: daemon-parm.txt:3 - `bind_address|address` STRING, public name
     /// `address`; clientserver.c:1786 `daemon_main()` binds the listener to it.
-    bind_address: Option<(IpAddr, ConfigDirectiveOrigin)>,
+    bind_address: Option<(Result<IpAddr, BindAddressFailure>, ConfigDirectiveOrigin)>,
     /// Process-wide daemon uid from the `daemon uid` global directive.
     ///
     /// upstream: daemon-parm.txt:6 `daemon_uid`; clientserver.c:1519-1532

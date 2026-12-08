@@ -34,6 +34,8 @@ pub(crate) struct RuntimeOptions {
     /// (`open_socket_in`) for the family-iteration loop oc-rsync reproduces.
     pub(crate) dual_stack: bool,
     bind_address_overridden: bool,
+    /// An `address` / `--address` that did not resolve, reported at bind.
+    bind_address_failure: Option<BindAddressFailure>,
     port_overridden: bool,
     log_file: Option<PathBuf>,
     log_file_from_config: bool,
@@ -190,6 +192,7 @@ impl Default for RuntimeOptions {
             address_family: None,
             dual_stack: false,
             bind_address_overridden: false,
+            bind_address_failure: None,
             port_overridden: false,
             log_file: None,
             log_file_format: None,

@@ -234,6 +234,7 @@ include!("tests/chunks/run_daemon_refusal_lingers_so_the_peer_can_read_it.rs");
 include!("tests/chunks/run_daemon_records_log_file_entries.rs");
 include!("tests/chunks/run_daemon_rejects_duplicate_session_limits.rs");
 include!("tests/chunks/run_daemon_rejects_invalid_max_sessions.rs");
+include!("tests/chunks/run_daemon_fails_at_bind_when_the_address_does_not_resolve.rs");
 include!("tests/chunks/run_daemon_rejects_invalid_port.rs");
 include!("tests/chunks/run_daemon_rejects_unknown_argument.rs");
 include!("tests/chunks/run_daemon_rejects_push_to_read_only_module.rs");

@@ -93,6 +93,7 @@ fn serve_connections(
         address_family,
         dual_stack,
         bind_address_overridden,
+        bind_address_failure,
         config_path,
         log_file_format,
         zero_copy_policy,
@@ -188,6 +189,9 @@ fn serve_connections(
     // partially configured (where `bind(2)` to `[::]:port` returns
     // `EADDRNOTAVAIL`) cleanly fall back to the IPv4 listener instead of
     // exiting 10 with a silent dual-stack misconfiguration.
+    if let Some(failure) = bind_address_failure {
+        return Err(failure.into_error(port));
+    }
     let bind_addresses = resolve_bind_addresses(
         bind_address,
         bind_address_overridden,

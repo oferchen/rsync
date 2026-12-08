@@ -70,8 +70,8 @@ fn apply_module_directive(
     builder: &mut ModuleDefinitionBuilder,
     key: &str,
     value: &str,
-    path: &Path,
-    line_number: usize,
+    #[cfg_attr(not(feature = "quic"), allow(unused_variables))] path: &Path,
+    #[cfg_attr(not(feature = "quic"), allow(unused_variables))] line_number: usize,
 ) -> Result<(), DaemonError> {
     if let Some(param) = DeferredParam::from_key(key)
         && builder.defer(param, value)
@@ -123,58 +123,47 @@ fn apply_module_directive(
             builder.set_refuse_options(parse_refuse_option_list(value));
         }
         "readonly" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "read only", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_read_only(parsed);
             }
         }
         "writeonly" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "write only", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_write_only(parsed);
             }
         }
         "usechroot" => {
-            if let Some(parsed) = apply_bool3_directive(value, "use chroot", path, line_number) {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 builder.set_use_chroot(parsed);
             }
         }
         "numericids" => {
-            if let Some(parsed) = apply_bool3_directive(value, "numeric ids", path, line_number) {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 builder.set_numeric_ids(parsed);
             }
         }
         "list" => {
-            if let Some(parsed) = apply_boolean_directive(value, false, "list", path, line_number) {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_listable(parsed);
             }
         }
         "fakesuper" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "fake super", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_fake_super(parsed);
             }
         }
         "paralleldeltascan" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "parallel delta scan", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_parallel_delta_scan(parsed);
             }
         }
         "insecurelinks" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "insecure links", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_insecure_links(parsed);
             }
         }
         "mungesymlinks" => {
-            if let Some(parsed) = apply_bool3_directive(value, "munge symlinks", path, line_number)
-            {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 builder.set_munge_symlinks(parsed);
             }
         }
@@ -189,19 +178,11 @@ fn apply_module_directive(
         "uid" => builder.set_uid(parse_uid_setting(value).ok_or_else(|| value.to_owned())),
         "gid" => builder.set_gid(parse_gid_setting(value).map_err(|_| rejected_gid_token(value))),
         "timeout" => {
-            let timeout = parse_timeout_seconds(value).ok_or_else(|| {
-                config_parse_error(path, line_number, format!("invalid timeout '{value}'"))
-            })?;
+            let timeout = parse_timeout_seconds(value);
             builder.set_timeout(timeout);
         }
         "maxconnections" => {
-            let max = parse_max_connections_directive(value).ok_or_else(|| {
-                config_parse_error(
-                    path,
-                    line_number,
-                    format!("invalid max connections value '{value}'"),
-                )
-            })?;
+            let max = parse_max_connections_directive(value);
             builder.set_max_connections(max);
         }
         "incomingchmod" => {
@@ -215,23 +196,17 @@ fn apply_module_directive(
             builder.set_max_verbosity(parsed);
         }
         "ignoreerrors" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "ignore errors", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_ignore_errors(parsed);
             }
         }
         "ignorenonreadable" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "ignore nonreadable", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_ignore_nonreadable(parsed);
             }
         }
         "transferlogging" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "transfer logging", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_transfer_logging(parsed);
             }
         }
@@ -299,21 +274,17 @@ fn apply_module_directive(
             builder.set_charset(cs);
         }
         "forwardlookup" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "forward lookup", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_forward_lookup(parsed);
             }
         }
         "strictmodes" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "strict modes", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_strict_modes(parsed);
             }
         }
         "opennoatime" => {
-            if let Some(parsed) = apply_bool3_directive(value, "open noatime", path, line_number) {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 builder.set_open_noatime(parsed);
             }
         }
@@ -346,9 +317,7 @@ fn apply_module_directive(
         // upstream: daemon-parm.txt:63 `reverse_lookup` BOOL, P_LOCAL. Consumed
         // per-module at clientserver.c:768 `lp_reverse_lookup(i)`.
         "reverselookup" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "reverse lookup", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 builder.set_reverse_lookup(parsed);
             }
         }

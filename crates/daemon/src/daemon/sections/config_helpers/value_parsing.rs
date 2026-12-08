@@ -198,17 +198,12 @@ pub(crate) fn parse_boolean_directive(value: &str) -> Option<bool> {
 /// ignores its failure return, so a badly formed boolean only warns
 /// (loadparm.c:491) and the directive's previous default is retained rather
 /// than aborting the load.
-pub(crate) fn apply_bool3_directive(
-    value: &str,
-    directive: &str,
-    path: &Path,
-    line_number: usize,
-) -> Option<Option<bool>> {
+pub(crate) fn apply_bool3_directive(value: &str) -> Option<Option<bool>> {
     // upstream: loadparm.c set_boolean(pb, value, True) - `unset`/`-1` stores
     // Unset, which a section keeps rather than inheriting a copied value.
     match classify_boolean_directive(value, true) {
         BooleanDirective::Unset => Some(None),
-        _ => apply_boolean_directive(value, true, directive, path, line_number).map(Some),
+        _ => apply_boolean_directive(value, true).map(Some),
     }
 }
 
@@ -216,26 +211,23 @@ pub(crate) fn apply_bool3_directive(
 ///
 /// See [`apply_bool3_directive`] for the P_BOOL3 parameters, whose `unset`
 /// is a value of its own.
-pub(crate) fn apply_boolean_directive(
-    value: &str,
-    allow_unset: bool,
-    directive: &str,
-    path: &Path,
-    line_number: usize,
-) -> Option<bool> {
+pub(crate) fn apply_boolean_directive(value: &str, allow_unset: bool) -> Option<bool> {
     match classify_boolean_directive(value, allow_unset) {
         BooleanDirective::Value(flag) => Some(flag),
         BooleanDirective::Unset => None,
         BooleanDirective::Malformed => {
-            eprintln!(
-                "warning: badly formed boolean in configuration file: '{value}' for '{directive}' in '{}' line {} [daemon={}]",
-                path.display(),
-                line_number,
-                env!("CARGO_PKG_VERSION"),
-            );
+            eprintln!("{}", badly_formed_boolean_line(value));
             None
         }
     }
+}
+
+/// rsync 3.5.2's line for a value `set_boolean()` rejects.
+///
+/// upstream: loadparm.c:491 - `rprintf(FLOG, "Badly formed boolean in
+/// configuration file: \"%s\".\n", parmvalue)`.
+fn badly_formed_boolean_line(value: &str) -> String {
+    format!("Badly formed boolean in configuration file: \"{value}\".")
 }
 
 /// Strips trailing `/` characters from a `P_PATH` value, keeping at least one
@@ -415,15 +407,10 @@ fn parse_gid_token(token: &str) -> Result<u32, String> {
 /// value is read with `atoi()` leniency: a leading integer is parsed and
 /// trailing non-digits are tolerated. A non-positive result (including an
 /// empty or non-numeric value, which `atoi` maps to `0`) disables the timeout,
-/// yielding `Some(None)`; a positive value yields `Some(Some(n))`. Never
-/// returns `None`.
-pub(crate) fn parse_timeout_seconds(value: &str) -> Option<Option<NonZeroU64>> {
-    let seconds = parse_atoi(value).max(0) as u64;
-    if seconds == 0 {
-        Some(None)
-    } else {
-        Some(NonZeroU64::new(seconds))
-    }
+/// yielding `None`; a positive value yields `Some(n)`. Like upstream's
+/// loader, no value is an error.
+pub(crate) fn parse_timeout_seconds(value: &str) -> Option<NonZeroU64> {
+    NonZeroU64::new(parse_atoi(value).max(0) as u64)
 }
 
 /// Parses a max-connections directive value.
@@ -434,10 +421,10 @@ pub(crate) fn parse_timeout_seconds(value: &str) -> Option<Option<NonZeroU64>> {
 /// non-numeric value, which `atoi` maps to `0`) means unlimited and a positive
 /// result is a slot count. A negative value disables the module - upstream's
 /// slot scan in connection.c:39 `claim_connection()` never runs, so every connection
-/// is refused - so the sign is preserved rather than clamped. Never returns
-/// `None`.
-pub(crate) fn parse_max_connections_directive(value: &str) -> Option<MaxConnections> {
-    Some(MaxConnections::from_configured(parse_atoi(value)))
+/// is refused - so the sign is preserved rather than clamped. Like upstream's
+/// loader, no value is an error.
+pub(crate) fn parse_max_connections_directive(value: &str) -> MaxConnections {
+    MaxConnections::from_configured(parse_atoi(value))
 }
 
 #[cfg(test)]

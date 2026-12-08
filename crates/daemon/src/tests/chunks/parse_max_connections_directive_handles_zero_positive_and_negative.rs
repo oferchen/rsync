@@ -6,26 +6,26 @@ fn parse_max_connections_directive_handles_zero_positive_and_negative() {
     // without taking a lock - that is the unlimited case.
     assert_eq!(
         parse_max_connections_directive(""),
-        Some(MaxConnections::Unlimited)
+        MaxConnections::Unlimited
     );
     assert_eq!(
         parse_max_connections_directive("  "),
-        Some(MaxConnections::Unlimited)
+        MaxConnections::Unlimited
     );
     assert_eq!(
         parse_max_connections_directive("0"),
-        Some(MaxConnections::Unlimited)
+        MaxConnections::Unlimited
     );
     assert_eq!(
         parse_max_connections_directive("invalid"),
-        Some(MaxConnections::Unlimited)
+        MaxConnections::Unlimited
     );
 
     // A positive value bounds the slot scan at connection.c:39.
     let expected = NonZeroU32::new(25).expect("non-zero");
     assert_eq!(
         parse_max_connections_directive("25"),
-        Some(MaxConnections::Limited(expected))
+        MaxConnections::Limited(expected)
     );
 
     // A negative value can never satisfy `i < max_connections`, so the slot
@@ -34,12 +34,12 @@ fn parse_max_connections_directive_handles_zero_positive_and_negative() {
     // clientserver.c:797-800 echoes the configured number verbatim.
     assert_eq!(
         parse_max_connections_directive("-1"),
-        Some(MaxConnections::Disabled(-1))
+        MaxConnections::Disabled(-1)
     );
 
     // atoi leniency applies to the disabling form too.
     assert_eq!(
         parse_max_connections_directive("-7 trailing"),
-        Some(MaxConnections::Disabled(-7))
+        MaxConnections::Disabled(-7)
     );
 }
