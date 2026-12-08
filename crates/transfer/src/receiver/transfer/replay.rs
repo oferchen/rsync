@@ -1349,3 +1349,20 @@ fn open_inplace_dest(
         fast_io::open_inplace_output(file_path, false, fast_io::InplaceResolution::Direct)
     }
 }
+
+/// The batch stream of a `--read-batch` replay, stopped by the first shutdown
+/// signal.
+///
+/// upstream: rsync.c:868-874 `sig_int()` - a process that is neither
+/// `am_server` nor `am_receiver` calls `exit_cleanup(RERR_SIGNAL)` on the first
+/// signal, and a client replaying a batch runs its generator as that process.
+/// The replay has no socket for the signal watcher to close, so the check runs
+/// before each read of the batch.
+pub(in crate::receiver) struct StopOnSignal<R>(pub(in crate::receiver) R);
+
+impl<R: Read> Read for StopOnSignal<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        crate::shared::check_shutdown()?;
+        self.0.read(buf)
+    }
+}

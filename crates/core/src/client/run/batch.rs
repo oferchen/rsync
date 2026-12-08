@@ -846,6 +846,38 @@ mod tests {
         assert!(!dest.join("big").exists());
     }
 
+    /// The first shutdown signal stops a `--read-batch` replay with exit 20,
+    /// leaving neither the file nor its temp.
+    ///
+    /// WHY: a client replaying a batch is neither a server nor a receiver
+    /// process, so upstream exits on the first signal; the replay has no
+    /// socket for the signal watcher to close, so without its own check it
+    /// would run to the end and exit 0.
+    ///
+    /// upstream: rsync.c:868-874 sig_int() - exit_cleanup(RERR_SIGNAL) when
+    /// !am_server && !am_receiver.
+    #[test]
+    fn the_first_signal_stops_a_replay_with_exit_20() {
+        let _registry = test_support::cleanup_registry_test_guard();
+        engine::CleanupManager::global().reset_for_testing();
+        let temp = test_support::create_tempdir();
+        let batch_path = big_file_batch(temp.path());
+        let dest = temp.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        on_replay_temp(&dest, |_| {
+            fast_io::signal::mark_shutdown();
+            Ok(())
+        });
+        let result = replay_into(&batch_path, &dest);
+        fast_io::signal::reset_shutdown_for_testing();
+
+        let error = result.expect_err("the signal must stop the replay");
+        assert_eq!(error.exit_code(), 20);
+        assert!(!dest.join("big").exists(), "the file must not be committed");
+        assert_eq!(replay_temp_in(&dest), None, "no temp may be left");
+    }
+
     fn read_batch_config(proto: i32) -> BatchConfig {
         BatchConfig::new(BatchMode::Read, "test_batch".to_owned(), proto)
     }

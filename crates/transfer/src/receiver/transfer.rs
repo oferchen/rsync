@@ -136,7 +136,7 @@ impl ReceiverContext {
         // (upstream's replay generator writes progress into a dead pipe);
         // the parameter is kept so the signature matches the other drivers.
         let _ = progress;
-        let reader = crate::reader::ServerReader::new_plain(batch_input);
+        let reader = crate::reader::ServerReader::new_plain(replay::StopOnSignal(batch_input));
         let mut sink = crate::writer::DiscardSink::new();
         self.run_replay(reader, &mut sink)
     }
