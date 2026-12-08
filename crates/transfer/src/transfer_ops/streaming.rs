@@ -180,10 +180,21 @@ pub fn process_file_response_streaming<R: Read>(
         None
     };
 
+    // upstream: receiver.c:1109-1123 - a partial-dir basis that did not open
+    // leaves the destination name as the basis name, with no basis open.
+    let basis_path = if header.partial_dir_basis && basis_map.is_none() {
+        Some(super::unopened_partial_basis_fallback(
+            ctx.config,
+            &header.file_path,
+            ctx.wire_basis.entry_relative_path,
+        )?)
+    } else {
+        header.basis_path
+    };
+
     // upstream: receiver.c:1153-1155 - one_inplace also needs the basis open
     // (fd1 != -1); the file it rewrites is that basis.
-    let one_inplace_target = header
-        .basis_path
+    let one_inplace_target = basis_path
         .as_ref()
         .filter(|_| header.one_inplace && basis_map.is_some())
         .cloned();
@@ -191,7 +202,7 @@ pub fn process_file_response_streaming<R: Read>(
         one_inplace_target.is_some(),
         header.use_inplace,
         header.basis_is_backup,
-        header.basis_path.as_deref(),
+        basis_path.as_deref(),
         &header.file_path,
     );
 
@@ -222,7 +233,7 @@ pub fn process_file_response_streaming<R: Read>(
         // for a --fuzzy / --link-dest / --compare-dest / --partial-dir transfer
         // is not the primary destination. Carry that basis so an entry the
         // generator left abbreviated (it matched the basis) still resolves.
-        xattr_basis: header.basis_path.clone(),
+        xattr_basis: basis_path,
         dest_mode_basis,
         // Carry this file's metadata entry with the message instead of having
         // the disk thread index a shared clone of the whole flist. Cloning one
