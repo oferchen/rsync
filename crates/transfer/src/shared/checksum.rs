@@ -400,6 +400,7 @@ mod tests {
     /// unless `--checksum-seed=0` (upstream: checksum.c:331-334).
     #[test]
     fn signature_algorithm_sha1_carries_the_seed() {
+        use std::fmt::Write as _;
         let factory = ChecksumFactory::new(ChecksumAlgorithm::SHA1, 0x1234_5678, true);
         let sig = factory.signature_algorithm();
         assert!(matches!(
@@ -410,8 +411,10 @@ mod tests {
             .compute_truncated(b"rsync block", 20)
             .as_slice()
             .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+            .fold(String::new(), |mut out, b| {
+                let _ = write!(out, "{b:02x}");
+                out
+            });
         assert_eq!(got, "d7c6e33d84be9c7e7aefcd4503b3fc4b67ce0a56");
     }
 

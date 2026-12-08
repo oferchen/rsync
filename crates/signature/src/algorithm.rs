@@ -414,6 +414,7 @@ mod tests {
     /// upstream: `checksum.c:324-337` get_checksum2() OpenSSL arm.
     #[test]
     fn sha1_seeded_prepends_le_seed_like_upstream() {
+        use std::fmt::Write as _;
         let data: &[u8] = b"rsync block";
         let cases: [(i32, &str); 3] = [
             // sha1(78 56 34 12 || data)
@@ -426,11 +427,10 @@ mod tests {
         for (seed, hex) in cases {
             let algo = SignatureAlgorithm::Sha1Seeded { seed };
             let whole = algo.compute_truncated(data, 20);
-            let got: String = whole
-                .as_slice()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
+            let got: String = whole.as_slice().iter().fold(String::new(), |mut out, b| {
+                let _ = write!(out, "{b:02x}");
+                out
+            });
             assert_eq!(got, hex, "seed {seed:#x}");
             let (head, tail) = data.split_at(4);
             assert_eq!(algo.compute_truncated_slices(head, tail, 20), whole);
