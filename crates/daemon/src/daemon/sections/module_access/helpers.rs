@@ -115,7 +115,7 @@ fn open_log_file(path: &Path) -> io::Result<std::fs::File> {
 /// Reopens the connection's log sink to the selected module's `log file`.
 ///
 /// upstream: log.c:193-212 `log_init(1)` reopens the daemon logfile to
-/// `lp_log_file(module_id)` at module selection (clientserver.c:956). A module's
+/// `lp_log_file(module_id)` once the module is set up (clientserver.c:960). A module's
 /// resolved `log file` already inherits the global-section default (finish.rs),
 /// so [`ModuleDefinition::module_log_file`] is exactly upstream's
 /// `lp_log_file(module_id)`.

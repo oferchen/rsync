@@ -267,7 +267,7 @@ fn parse_config_file(
                         format!("Unknown directive: &{name}."),
                     ));
                 }
-                apply_include_directive(parse, &key, value, path, line_number, &canonical, stack)?;
+                apply_include_directive(parse, &key, value, path, line_number, stack)?;
                 if parse.stopped {
                     break;
                 }
@@ -497,6 +497,7 @@ fn daemon_parameter_path(value: &str) -> PathBuf {
     PathBuf::from(value)
 }
 
+#[cfg(any(feature = "quic", test))]
 fn resolve_config_relative_path(config_path: &Path, value: &str) -> PathBuf {
     let candidate = Path::new(value);
     // `has_root` also keeps a POSIX `/x` value as written on Windows, where it

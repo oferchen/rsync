@@ -288,15 +288,16 @@ pub(crate) struct ModuleDefinition {
     /// `FILTRULE_INCLUDE | FILTRULE_WORD_SPLIT` in `rsync_module()`
     /// (clientserver.c:941-944).
     pub(crate) include: Vec<String>,
-    /// When true, source files are opened with `O_NOATIME` to avoid updating access times.
+    /// Whether the daemon opens source files with `O_NOATIME`: `None` keeps the
+    /// client's `--open-noatime` / `--no-open-noatime` choice, `Some(v)`
+    /// replaces it with `v`.
     ///
-    /// Only effective on Linux where `O_NOATIME` is supported. On other platforms this
-    /// is accepted but has no effect (no-op). False leaves the client's own
-    /// `--open-noatime` choice in place.
+    /// Only effective on Linux where `O_NOATIME` is supported; elsewhere it is
+    /// accepted and has no effect.
     ///
     /// upstream: daemon-parm.txt:70 `BOOL3 open_noatime Unset`; clientserver.c:1176-1177
     /// overrides the client's choice whenever the value is set, including to no.
-    pub(crate) open_noatime: bool,
+    pub(crate) open_noatime: Option<bool>,
     /// Daemon-wide zero-copy policy for this module's socket sends.
     ///
     /// oc-only, not an rsyncd.conf directive: it comes from the daemon's own
@@ -572,8 +573,9 @@ impl ModuleDefinition {
     ///
     /// This is upstream's `lp_log_file(module_id)`: the value already carries the
     /// global-section default inherited at resolution time (finish.rs). The
-    /// daemon reopens its per-connection log sink to this path at module select
-    /// (`reopen_module_log_sink`, mirroring `log_init(1)` at clientserver.c:956).
+    /// daemon reopens its per-connection log sink to this path once the module
+    /// is set up (`reopen_module_log_sink`, mirroring `log_init(1)` at
+    /// clientserver.c:960).
     pub(crate) fn module_log_file(&self) -> Option<&Path> {
         self.log_file.as_deref()
     }
@@ -820,8 +822,8 @@ impl ModuleDefinition {
         &self.include
     }
 
-    /// Returns whether O_NOATIME is enabled.
-    pub(crate) fn open_noatime(&self) -> bool {
+    /// Returns the module's `open noatime` setting; `None` when unset.
+    pub(crate) fn open_noatime(&self) -> Option<bool> {
         self.open_noatime
     }
 }

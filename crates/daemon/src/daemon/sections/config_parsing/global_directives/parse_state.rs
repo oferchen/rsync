@@ -66,7 +66,7 @@ struct GlobalParseState {
     global_use_chroot: Option<(Option<bool>, ConfigDirectiveOrigin)>,
     syslog_facility: Option<(String, ConfigDirectiveOrigin)>,
     syslog_tag: Option<(String, ConfigDirectiveOrigin)>,
-    bind_address: Option<(IpAddr, ConfigDirectiveOrigin)>,
+    bind_address: Option<(Result<IpAddr, BindAddressFailure>, ConfigDirectiveOrigin)>,
     daemon_uid: Option<(String, ConfigDirectiveOrigin)>,
     daemon_gid: Option<(String, ConfigDirectiveOrigin)>,
     listen_backlog: Option<(u32, ConfigDirectiveOrigin)>,

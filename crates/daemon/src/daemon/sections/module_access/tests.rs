@@ -703,6 +703,56 @@ mod module_access_tests {
         )
     }
 
+    /// SECURITY: a module whose own `secrets file` is empty refuses the right
+    /// password with "no secrets file" even though the global section names a
+    /// readable secrets file that holds it. Reading the global file here would
+    /// let in a client that rsync 3.5.2 turns away.
+    ///
+    /// upstream: loadparm.c:348 `FN_LOCAL_STRING` returns the module's `""`;
+    /// authenticate.c:149-150 `if (!fname || !*fname) return "no secrets file";`.
+    #[test]
+    fn empty_module_secrets_file_refuses_the_password_the_global_file_holds() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let secrets = dir.path().join("secrets");
+        fs::write(&secrets, "alice:password123\n").expect("write secrets");
+        let data = dir.path().join("data");
+        fs::create_dir(&data).expect("create data dir");
+        let config = dir.path().join("rsyncd.conf");
+        fs::write(
+            &config,
+            format!(
+                "use chroot = no\nstrict modes = no\nsecrets file = {}\n\
+                 [empty]\npath = {data}\nauth users = alice\nsecrets file =\n\
+                 [inherits]\npath = {data}\nauth users = alice\n",
+                secrets.display(),
+                data = data.display(),
+            ),
+        )
+        .expect("write config");
+        let parsed = parse_config_modules(&config).expect("parse config");
+        let module = |name: &str| {
+            parsed
+                .modules
+                .iter()
+                .find(|module| module.name == name)
+                .expect("module present")
+        };
+        let challenge = "challenge";
+        let response = client_digest("password123", challenge);
+        let check = |name: &str| {
+            verify_secret_response(
+                module(name),
+                "alice",
+                None,
+                challenge,
+                &response,
+                DaemonAuthDigest::Md5,
+                None,
+            )
+        };
+        assert_eq!(check("empty"), Err(SecretRefusal::NoSecretsFile));
+        assert_eq!(check("inherits"), Ok(()));
+    }
     /// A shared `@group:secret` line authenticates a member authorized through
     /// that same group token. Upstream matches such a line against the group
     /// name that `auth users` resolved, so the shared entry is the credential
@@ -6373,27 +6423,32 @@ mod module_access_tests {
         assert!(!cfg.deletion.ignore_errors);
     }
 
-    // upstream: loadparm `open noatime` - the module directive makes the daemon
-    // (as sender) open source files with O_NOATIME. Without wiring it into the
-    // server config the directive was parsed but never enforced.
+    // upstream: clientserver.c:1175-1177 - "The default is to use the user's
+    // setting unless the module sets True or False": an unset `open noatime`
+    // keeps the client's --open-noatime / --no-open-noatime, while yes and no
+    // both replace it. Rows: (module value, client flag, session flag).
     #[test]
-    fn module_open_noatime_forces_config_flag() {
-        let module = ModuleDefinition {
-            open_noatime: true,
-            ..Default::default()
-        };
-        let mut cfg = ServerConfig::default();
-        assert!(!cfg.write.open_noatime);
-        apply_module_transfer_directives(&module, &mut cfg);
-        assert!(cfg.write.open_noatime);
-    }
-
-    #[test]
-    fn module_without_open_noatime_leaves_config_untouched() {
-        let module = ModuleDefinition::default();
-        let mut cfg = ServerConfig::default();
-        apply_module_transfer_directives(&module, &mut cfg);
-        assert!(!cfg.write.open_noatime);
+    fn module_open_noatime_overrides_the_client_only_when_set() {
+        for (module_value, client, expected) in [
+            (None, false, false),
+            (None, true, true),
+            (Some(true), false, true),
+            (Some(true), true, true),
+            (Some(false), false, false),
+            (Some(false), true, false),
+        ] {
+            let module = ModuleDefinition {
+                open_noatime: module_value,
+                ..Default::default()
+            };
+            let mut cfg = ServerConfig::default();
+            cfg.write.open_noatime = client;
+            apply_module_transfer_directives(&module, &mut cfg);
+            assert_eq!(
+                cfg.write.open_noatime, expected,
+                "module {module_value:?}, client {client}"
+            );
+        }
     }
 
     // upstream: clientserver.c:1292-1295 - `numeric ids = yes` forces

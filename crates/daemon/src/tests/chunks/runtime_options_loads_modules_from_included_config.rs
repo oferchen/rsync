@@ -13,7 +13,8 @@ fn runtime_options_loads_modules_from_included_config() {
     let main_path = dir.path().join("rsyncd.conf");
     writeln!(
         File::create(&main_path).expect("create config"),
-        "&include modules.conf\n"
+        "&include {}",
+        include_path.display()
     )
     .expect("write main config");
 

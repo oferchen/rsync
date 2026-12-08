@@ -90,6 +90,19 @@ impl RuntimeOptions {
         Ok(())
     }
 
+    /// Applies a CLI `--address` / `--bind` value. One that does not resolve
+    /// is held for the bind step, as rsync 3.5.2 resolves it only there.
+    fn set_bind_address_value(&mut self, value: &OsString) -> Result<(), DaemonError> {
+        match parse_bind_address(value) {
+            Ok(addr) => self.set_bind_address(addr),
+            Err(failure) => {
+                self.bind_address_failure = Some(failure);
+                self.bind_address_overridden = true;
+                Ok(())
+            }
+        }
+    }
+
     fn set_bind_address(&mut self, addr: IpAddr) -> Result<(), DaemonError> {
         if let Some(family) = self.address_family {
             if !family.matches(addr) {
@@ -107,6 +120,7 @@ impl RuntimeOptions {
         }
 
         self.bind_address = addr;
+        self.bind_address_failure = None;
         self.bind_address_overridden = true;
         Ok(())
     }

@@ -81,7 +81,7 @@ fn apply_global_directive(
     state: &mut GlobalParseState,
     key: &str,
     value: &str,
-    path: &Path,
+    #[cfg_attr(not(feature = "quic"), allow(unused_variables))] path: &Path,
     line_number: usize,
     canonical: &Path,
 ) -> Result<(), DaemonError> {
@@ -93,9 +93,10 @@ fn apply_global_directive(
     // upstream: loadparm.c:330 RETURN_EXPANDED - a global string is expanded on
     // its first read, which for these is before any connection variable is
     // set (clientserver.c:187, :1480-1519, :1594, :1851; socket.c:610), so
-    // only the daemon's own environment can resolve a reference.
+    // only the daemon's own environment can resolve a reference. A typed
+    // parameter is expanded here too, before it is parsed (loadparm.c:525-534).
     let expanded;
-    let value = if EARLY_READ_GLOBALS.contains(&key) {
+    let value = if EARLY_READ_GLOBALS.contains(&key) || is_typed_parameter(key) {
         expanded = expand_environment_vars(value);
         expanded.as_str()
     } else {
@@ -164,9 +165,7 @@ fn apply_global_directive(
             store_global_directive(&mut state.pid_file, resolved, canonical, line_number);
         }
         "reverselookup" => {
-            let Some(parsed) =
-                apply_boolean_directive(value, false, "reverse lookup", path, line_number)
-            else {
+            let Some(parsed) = apply_boolean_directive(value, false) else {
                 return Ok(());
             };
 
@@ -343,7 +342,7 @@ fn apply_global_directive(
         // global-section value is the default for every module that does not
         // override it.
         "usechroot" => {
-            let Some(parsed) = apply_bool3_directive(value, "use chroot", path, line_number) else {
+            let Some(parsed) = apply_bool3_directive(value) else {
                 return Ok(());
             };
 
@@ -383,11 +382,10 @@ fn apply_global_directive(
         // upstream: daemon-parm.txt:3 - `address` sets the bind address for
         // the daemon listener.
         "address" if value.is_empty() => state.bind_address = None,
+        // An unresolvable value is not a load error: upstream stores the
+        // string (P_STRING) and fails only when the listener binds.
         "address" => {
-            let parsed_addr = parse_bind_address(&OsString::from(value)).map_err(|_| {
-                config_parse_error(path, line_number, format!("invalid bind address '{value}'"))
-            })?;
-
+            let parsed_addr = parse_bind_address(&OsString::from(value));
             store_global_directive(&mut state.bind_address, parsed_addr, canonical, line_number);
         }
         // upstream: daemon-parm.txt `Locals:` `uid` is P_LOCAL. A value in the
@@ -396,18 +394,20 @@ fn apply_global_directive(
         // Conflating it with the P_GLOBAL `daemon uid` made a root daemon drop
         // every uid-less module to `nobody` (clientserver.c:833 `am_root ?
         // NOBODY_USER`) even when the operator set a global `uid = 0`.
-        "uid" if value.is_empty() => state.module_defaults.uid = None,
+        "uid" if value.is_empty() => state.module_defaults.uid = Some(None),
         "uid" => {
-            state.module_defaults.uid =
-                Some(parse_uid_setting(value).ok_or_else(|| value.to_owned()));
+            state.module_defaults.uid = Some(Some(
+                parse_uid_setting(value).ok_or_else(|| value.to_owned()),
+            ));
         }
         // upstream: daemon-parm.txt `Locals:` `gid` is P_LOCAL - the global
         // value is the default `lp_gid(module_id)` every module inherits
         // (clientserver.c:844), distinct from the P_GLOBAL `daemon gid` drop.
-        "gid" if value.is_empty() => state.module_defaults.gid = None,
+        "gid" if value.is_empty() => state.module_defaults.gid = Some(None),
         "gid" => {
-            state.module_defaults.gid =
-                Some(parse_gid_setting(value).map_err(|_| rejected_gid_token(value)));
+            state.module_defaults.gid = Some(Some(
+                parse_gid_setting(value).map_err(|_| rejected_gid_token(value)),
+            ));
         }
         // upstream: daemon-parm.txt `Globals:` `daemon_uid`/`daemon_gid` are
         // P_GLOBAL. `daemon uid` sets the process-wide uid, applied per
@@ -460,9 +460,7 @@ fn apply_global_directive(
             );
         }
         "proxyprotocol" => {
-            let Some(parsed) =
-                apply_boolean_directive(value, false, "proxy protocol", path, line_number)
-            else {
+            let Some(parsed) = apply_boolean_directive(value, false) else {
                 return Ok(());
             };
 
@@ -501,44 +499,27 @@ fn apply_global_directive(
         // Last-wins here too: `do_parameter()` resolves the same parameter
         // pointer whether the section is global or a module and assigns it
         // through `string_set()` (loadparm.c:498-590), so a repeated global
-        // `exclude` REPLACES the default rather than extending it. These three
-        // are the only `Vec`-shaped fields on `GlobalModuleDefaults`; every
-        // other field is an `Option`, which is last-wins by construction.
-        "exclude" => {
-            if !value.is_empty() {
-                state.module_defaults.exclude = vec![value.to_owned()];
-            }
-        }
+        // `exclude` REPLACES the default rather than extending it, and an
+        // empty one clears it.
+        "exclude" => state.module_defaults.exclude = Some(rule_value(value)),
         // upstream: daemon-parm.txt `Locals:` `include` is P_STRING/P_LOCAL
         // (daemon-parm.txt:31, generated into loadparm.c), NOT file inclusion -
         // upstream reserves `&include` for pulling in another file (params.c).
         // A bare global `include` therefore seeds every module's include-filter
         // default, mirroring `exclude` above.
-        "include" => {
-            if !value.is_empty() {
-                state.module_defaults.include = vec![value.to_owned()];
-            }
-        }
-        "filter" => {
-            if !value.is_empty() {
-                state.module_defaults.filter = vec![value.to_owned()];
-            }
-        }
+        "include" => state.module_defaults.include = Some(rule_value(value)),
+        "filter" => state.module_defaults.filter = Some(rule_value(value)),
         "maxverbosity" => {
             state.module_defaults.max_verbosity = Some(parse_atoi(value));
         }
         "transferlogging" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "transfer logging", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.transfer_logging = Some(parsed);
             }
         }
-        "logformat" => {
-            if !value.is_empty() {
-                state.module_defaults.log_format = Some(value.to_owned());
-            }
-        }
+        // upstream: log.c:871 - an empty format writes no per-file rows; it
+        // still replaces the built-in default.
+        "logformat" => state.module_defaults.log_format = Some(value.to_owned()),
         // `log file` feeds TWO consumers, because upstream reads it through two
         // different lenses. It is `P_LOCAL` (daemon-parm.txt:35), so the global
         // value is the default every module inherits - that is the
@@ -553,14 +534,17 @@ fn apply_global_directive(
         // Recording only the module default leaves `log_init`'s equivalent with
         // nothing to open, so the log file is never created and those lines are
         // lost - measured against rsync 3.5.1, which writes three of them here.
+        // upstream: log.c:225-228 - an empty name opens no log file.
+        "logfile" if value.is_empty() => {
+            state.module_defaults.log_file = Some(None);
+            state.log_file = None;
+        }
         "logfile" => {
-            if !value.is_empty() {
-                state.module_defaults.log_file = Some(daemon_parameter_path(value));
-                // upstream: log.c:224 - the startup `log_init(0)` reads the
-                // global value before any connection variable exists.
-                let startup = daemon_parameter_path(&expand_environment_vars(value));
-                store_global_directive(&mut state.log_file, startup, canonical, line_number);
-            }
+            state.module_defaults.log_file = Some(Some(daemon_parameter_path(value)));
+            // upstream: log.c:224 - the startup `log_init(0)` reads the
+            // global value before any connection variable exists.
+            let startup = daemon_parameter_path(&expand_environment_vars(value));
+            store_global_directive(&mut state.log_file, startup, canonical, line_number);
         }
         "hostsallow" => {
             let patterns = parse_host_list(value);
@@ -579,16 +563,12 @@ fn apply_global_directive(
         // leaves that phase reading nothing and silently falling back to the
         // 60s built-in bound.
         "timeout" => {
-            let timeout = parse_timeout_seconds(value).ok_or_else(|| {
-                config_parse_error(path, line_number, format!("invalid timeout '{value}'"))
-            })?;
+            let timeout = parse_timeout_seconds(value);
             state.module_defaults.timeout = Some(timeout);
             store_global_directive(&mut state.daemon_timeout, timeout, canonical, line_number);
         }
         "dontcompress" => {
-            if !value.is_empty() {
-                state.module_defaults.dont_compress = Some(value.to_owned());
-            }
+            state.module_defaults.dont_compress = Some(non_empty(value).map(str::to_owned));
         }
         "tempdir" => {
             // upstream: daemon-parm.txt marks `temp dir` P_LOCAL, so a value in
@@ -596,103 +576,76 @@ fn apply_global_directive(
             // (loadparm.c init_section copies Vars.l). P_PATH: trailing slashes
             // are stripped. Without this arm a global `temp dir` fell through to
             // the unknown-directive warning and modules never inherited it.
-            if !value.is_empty() {
-                state.module_defaults.temp_dir = Some(strip_trailing_slashes(value));
-            }
+            state.module_defaults.temp_dir = Some(non_empty(value).map(strip_trailing_slashes));
         }
         "readonly" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "read only", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.read_only = Some(parsed);
             }
         }
         "writeonly" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "write only", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.write_only = Some(parsed);
             }
         }
         "list" => {
-            if let Some(parsed) = apply_boolean_directive(value, false, "list", path, line_number) {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.listable = Some(parsed);
             }
         }
         "mungesymlinks" => {
-            if let Some(parsed) = apply_bool3_directive(value, "munge symlinks", path, line_number)
-            {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 state.module_defaults.munge_symlinks = Some(parsed);
             }
         }
         "numericids" => {
-            if let Some(parsed) = apply_bool3_directive(value, "numeric ids", path, line_number) {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 state.module_defaults.numeric_ids = Some(parsed);
             }
         }
         "fakesuper" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "fake super", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.fake_super = Some(parsed);
             }
         }
         "paralleldeltascan" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "parallel delta scan", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.parallel_delta_scan = Some(parsed);
             }
         }
         "insecurelinks" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "insecure links", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.insecure_links = Some(parsed);
             }
         }
         "maxconnections" => {
-            let max = parse_max_connections_directive(value).ok_or_else(|| {
-                config_parse_error(
-                    path,
-                    line_number,
-                    format!("invalid max connections value '{value}'"),
-                )
-            })?;
+            let max = parse_max_connections_directive(value);
             state.module_defaults.max_connections = Some(max);
         }
         "ignoreerrors" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "ignore errors", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.ignore_errors = Some(parsed);
             }
         }
         "ignorenonreadable" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "ignore nonreadable", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.ignore_nonreadable = Some(parsed);
             }
         }
         "strictmodes" => {
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "strict modes", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.strict_modes = Some(parsed);
             }
         }
         "forwardlookup" => {
             // forward lookup is both P_LOCAL and has a global handler above
             // for reverse_lookup. This arm handles the module-default case.
-            if let Some(parsed) =
-                apply_boolean_directive(value, false, "forward lookup", path, line_number)
-            {
+            if let Some(parsed) = apply_boolean_directive(value, false) {
                 state.module_defaults.forward_lookup = Some(parsed);
             }
         }
         "opennoatime" => {
-            if let Some(parsed) = apply_bool3_directive(value, "open noatime", path, line_number) {
+            if let Some(parsed) = apply_bool3_directive(value) {
                 state.module_defaults.open_noatime = Some(parsed);
             }
         }
@@ -701,45 +654,29 @@ fn apply_global_directive(
         // as given, so a relative path resolves against the daemon's cwd at
         // read time - never against the config file's directory.
         "excludefrom" => {
-            if !value.is_empty() {
-                state.module_defaults.exclude_from = Some(daemon_parameter_path(value));
-            }
+            state.module_defaults.exclude_from = Some(non_empty(value).map(daemon_parameter_path));
         }
         "includefrom" => {
-            if !value.is_empty() {
-                state.module_defaults.include_from = Some(daemon_parameter_path(value));
-            }
+            state.module_defaults.include_from = Some(non_empty(value).map(daemon_parameter_path));
         }
+        // upstream: clientserver.c:1390 - read only by the listing.
         "comment" => {
-            if !value.is_empty() {
-                // upstream: clientserver.c:1390 - read only by the listing.
-                state.module_defaults.comment = Some(expand_environment_vars(value));
-            }
+            state.module_defaults.comment = Some(non_empty(value).map(expand_environment_vars));
         }
         "earlyexec" => {
-            if !value.is_empty() {
-                state.module_defaults.early_exec = Some(value.to_owned());
-            }
+            state.module_defaults.early_exec = Some(non_empty(value).map(str::to_owned));
         }
         "pre-xferexec" => {
-            if !value.is_empty() {
-                state.module_defaults.pre_xfer_exec = Some(value.to_owned());
-            }
+            state.module_defaults.pre_xfer_exec = Some(non_empty(value).map(str::to_owned));
         }
         "post-xferexec" => {
-            if !value.is_empty() {
-                state.module_defaults.post_xfer_exec = Some(value.to_owned());
-            }
+            state.module_defaults.post_xfer_exec = Some(non_empty(value).map(str::to_owned));
         }
         "nameconverter" => {
-            if !value.is_empty() {
-                state.module_defaults.name_converter = Some(value.to_owned());
-            }
+            state.module_defaults.name_converter = Some(non_empty(value).map(str::to_owned));
         }
         "charset" => {
-            if !value.is_empty() {
-                state.module_defaults.charset = Some(value.to_owned());
-            }
+            state.module_defaults.charset = Some(non_empty(value).map(str::to_owned));
         }
         // upstream: daemon-parm.txt:20 - `auth users` is P_LOCAL, so a value in
         // the global section is the default every module inherits unless it sets

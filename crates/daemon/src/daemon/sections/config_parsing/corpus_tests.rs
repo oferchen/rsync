@@ -180,8 +180,8 @@ mod rsyncd_conf_corpus_tests {
         );
         check(
             "open_noatime",
-            boolean(oc.open_noatime),
-            boolean(get("open_noatime") == "1"),
+            tri_state(oc.open_noatime),
+            get("open_noatime").to_owned(),
         );
         check(
             "use_chroot",
@@ -402,7 +402,7 @@ mod rsyncd_conf_corpus_tests {
             "bind_address",
             oc.bind_address
                 .as_ref()
-                .map_or_default(|(a, _)| a.to_string()),
+                .map_or_default(|(a, _)| a.as_ref().map_or_default(ToString::to_string)),
             get("bind_address").to_owned(),
         );
         check(
@@ -459,7 +459,7 @@ mod rsyncd_conf_corpus_tests {
             "bind_address",
             oc.bind_address
                 .as_ref()
-                .map_or_default(|(a, _)| a.to_string()),
+                .map_or_default(|(a, _)| a.as_ref().map_or_default(ToString::to_string)),
             get("bind_address").to_owned(),
         );
         check(
@@ -521,8 +521,13 @@ mod rsyncd_conf_corpus_tests {
             entries.len()
         );
 
+        // tools/ci/rsyncd_conf_corpus.py captures each dump with the entry as
+        // the working directory, which is where a relative `&include` /
+        // `&merge` resolves (params.c:419), so oc parses from there too.
+        let original_cwd = std::env::current_dir().expect("cwd");
         let mut report = String::new();
         for entry in &entries {
+            std::env::set_current_dir(entry).expect("enter corpus entry");
             let upstream = read_dump(&entry.join("upstream.dump"));
             let parsed = match parse_config_modules(&entry.join("rsyncd.conf")) {
                 Ok(parsed) => parsed,
@@ -560,6 +565,7 @@ mod rsyncd_conf_corpus_tests {
                 let _ = writeln!(report, "{}:\n{diffs}", entry.display());
             }
         }
+        std::env::set_current_dir(original_cwd).expect("restore cwd");
         assert!(
             report.is_empty(),
             "configs oc reads differently from upstream:\n{report}"

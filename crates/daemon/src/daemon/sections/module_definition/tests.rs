@@ -78,14 +78,14 @@ fn set_path_last_assignment_wins() {
 fn set_comment_stores_value() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_comment(Some("A test module".to_owned()));
-    assert_eq!(builder.comment, Some("A test module".to_owned()));
+    assert_eq!(builder.comment, Some(Some("A test module".to_owned())));
 }
 
 #[test]
 fn set_comment_allows_none() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_comment(None);
-    assert!(builder.comment.is_none());
+    assert_eq!(builder.comment, Some(None));
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn set_comment_last_assignment_wins() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_comment(Some("first".to_owned()));
     builder.set_comment(Some("second".to_owned()));
-    assert_eq!(builder.comment, Some("second".to_owned()));
+    assert_eq!(builder.comment, Some(Some("second".to_owned())));
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn set_use_chroot_last_assignment_wins() {
 fn set_uid_stores_value() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_uid(Ok(1000));
-    assert_eq!(builder.uid, Some(Ok(1000)));
+    assert_eq!(builder.uid, Some(Some(Ok(1000))));
 }
 
 #[test]
@@ -273,14 +273,14 @@ fn set_uid_last_assignment_wins() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_uid(Ok(1000));
     builder.set_uid(Ok(2000));
-    assert_eq!(builder.uid, Some(Ok(2000)));
+    assert_eq!(builder.uid, Some(Some(Ok(2000))));
 }
 
 #[test]
 fn set_gid_stores_value() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_gid(Ok(GidSetting::List(vec![100])));
-    assert_eq!(builder.gid, Some(Ok(GidSetting::List(vec![100]))));
+    assert_eq!(builder.gid, Some(Some(Ok(GidSetting::List(vec![100])))));
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn set_gid_last_assignment_wins() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_gid(Ok(GidSetting::List(vec![100])));
     builder.set_gid(Ok(GidSetting::List(vec![200])));
-    assert_eq!(builder.gid, Some(Ok(GidSetting::List(vec![200]))));
+    assert_eq!(builder.gid, Some(Some(Ok(GidSetting::List(vec![200])))));
 }
 
 #[test]
@@ -473,7 +473,7 @@ fn set_exclude_from_stores_value() {
     builder.set_exclude_from(PathBuf::from("/etc/excludes.txt"));
     assert_eq!(
         builder.exclude_from,
-        Some(PathBuf::from("/etc/excludes.txt"))
+        Some(Some(PathBuf::from("/etc/excludes.txt")))
     );
 }
 
@@ -482,7 +482,10 @@ fn set_exclude_from_last_assignment_wins() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_exclude_from(PathBuf::from("/etc/excludes.txt"));
     builder.set_exclude_from(PathBuf::from("/etc/other.txt"));
-    assert_eq!(builder.exclude_from, Some(PathBuf::from("/etc/other.txt")));
+    assert_eq!(
+        builder.exclude_from,
+        Some(Some(PathBuf::from("/etc/other.txt")))
+    );
 }
 
 #[test]
@@ -491,7 +494,7 @@ fn set_include_from_stores_value() {
     builder.set_include_from(PathBuf::from("/etc/includes.txt"));
     assert_eq!(
         builder.include_from,
-        Some(PathBuf::from("/etc/includes.txt"))
+        Some(Some(PathBuf::from("/etc/includes.txt")))
     );
 }
 
@@ -500,7 +503,10 @@ fn set_include_from_last_assignment_wins() {
     let mut builder = ModuleDefinitionBuilder::new("mod".to_owned(), 1);
     builder.set_include_from(PathBuf::from("/etc/includes.txt"));
     builder.set_include_from(PathBuf::from("/etc/other.txt"));
-    assert_eq!(builder.include_from, Some(PathBuf::from("/etc/other.txt")));
+    assert_eq!(
+        builder.include_from,
+        Some(Some(PathBuf::from("/etc/other.txt")))
+    );
 }
 
 #[test]
@@ -793,7 +799,7 @@ fn finish_uses_default_values_for_unset_fields() {
     assert!(def.strict_modes); // default true
     assert!(def.exclude_from.is_none());
     assert!(def.include_from.is_none());
-    assert!(!def.open_noatime); // default false
+    assert_eq!(def.open_noatime, None);
 }
 
 #[test]
@@ -925,5 +931,5 @@ fn finish_preserves_open_noatime_when_set() {
             &GlobalModuleDefaults::default(),
         )
         .unwrap();
-    assert!(def.open_noatime);
+    assert_eq!(def.open_noatime, Some(true));
 }

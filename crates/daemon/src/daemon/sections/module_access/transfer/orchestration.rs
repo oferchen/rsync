@@ -243,19 +243,6 @@ fn process_approved_module(
         }
     };
 
-    // Reconfigure the process-wide syslog handle for this connection when the
-    // selected module carries a `syslog tag`/`syslog facility` (its own override
-    // or an inherited global-section value). The guard restores the daemon-global
-    // logger on drop, so it is held for the module's whole session. In log-file
-    // mode (`log_sink` is Some) syslog is inactive, so the reconfiguration is
-    // skipped. upstream: log.c:193-212 log_init(1) reopens syslog per selected module.
-    #[cfg(unix)]
-    let _module_syslog_guard = if ctx.log_sink.is_none() {
-        module.reconfigure_syslog()
-    } else {
-        None
-    };
-
     apply_module_timeout(ctx.reader.get_mut(), module)?;
 
     let (auth_user, auth_access_level) =
@@ -346,6 +333,22 @@ fn process_approved_module(
             *ctx.session_exit_code = Some(SessionExit::RefusedWithCause { exit: code, cause });
             return Ok(());
         }
+    };
+
+    // upstream: clientserver.c:960 `log_init(1)` - the module's own log takes
+    // over only now; every line above went to the daemon's log.
+    ctx.reopen_module_log(module);
+    // Reconfigure the process-wide syslog handle for this connection when the
+    // module carries a `syslog tag`/`syslog facility` (its own override or an
+    // inherited global-section value). The guard restores the daemon-global
+    // logger on drop, so it is held for the module's whole session. In log-file
+    // mode (`log_sink` is Some) syslog is inactive, so the reconfiguration is
+    // skipped. upstream: log.c:193-212 log_init(1) reopens syslog per module.
+    #[cfg(unix)]
+    let _module_syslog_guard = if ctx.log_sink.is_none() {
+        module.reconfigure_syslog()
+    } else {
+        None
     };
 
     // upstream: clientserver.c:963-1036 - the hook directives are read, and so

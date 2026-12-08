@@ -5,25 +5,31 @@
 /// one module section overwrites the value the earlier occurrence stored, so the
 /// last assignment wins.
 ///
+/// A string parameter held as `Option<Option<T>>` is `None` while the module
+/// never set it and `Some(None)` once an empty value was given. upstream stores
+/// that empty value as `""`, which `FN_LOCAL_STRING` returns in preference to
+/// the global one (loadparm.c:347-348), so an empty module value overrides the
+/// inherited default instead of falling back to it.
+///
 /// upstream: loadparm.c:498 do_parameter() - per-module parameter storage.
 struct ModuleDefinitionBuilder {
     name: String,
     path: Option<PathBuf>,
-    comment: Option<String>,
+    comment: Option<Option<String>>,
     hosts_allow: Option<Vec<HostPattern>>,
     hosts_deny: Option<Vec<HostPattern>>,
     auth_users: Option<Vec<AuthUser>>,
     auth_digest: Option<String>,
-    secrets_file: Option<PathBuf>,
+    secrets_file: Option<Option<PathBuf>>,
     declaration_line: usize,
     refuse_options: Option<Vec<String>>,
     read_only: Option<bool>,
     write_only: Option<bool>,
     numeric_ids: Option<Option<bool>>,
     /// `Err` holds a value that did not resolve; see `UnresolvedId`.
-    uid: Option<Result<u32, String>>,
+    uid: Option<Option<Result<u32, String>>>,
     /// `Err` holds the rejected token; see `UnresolvedId`.
-    gid: Option<Result<GidSetting, String>>,
+    gid: Option<Option<Result<GidSetting, String>>>,
     timeout: Option<Option<NonZeroU64>>,
     listable: Option<bool>,
     use_chroot: Option<Option<bool>>,
@@ -48,26 +54,29 @@ struct ModuleDefinitionBuilder {
     charset: Option<Option<String>>,
     forward_lookup: Option<bool>,
     strict_modes: Option<bool>,
-    exclude_from: Option<PathBuf>,
-    include_from: Option<PathBuf>,
+    exclude_from: Option<Option<PathBuf>>,
+    include_from: Option<Option<PathBuf>>,
     open_noatime: Option<Option<bool>>,
-    log_file: Option<PathBuf>,
+    log_file: Option<Option<PathBuf>>,
     reverse_lookup: Option<bool>,
     lock_file: Option<PathBuf>,
     syslog_tag: Option<String>,
     syslog_facility: Option<String>,
-    /// Direct filter rules for this module.
+    /// Direct filter rules for this module; `Some(vec![])` is an empty value
+    /// that clears the inherited global rules.
     ///
     /// upstream: daemon-parm.txt:27 `filter` STRING, P_LOCAL.
-    filter: Vec<String>,
-    /// Direct exclude rules for this module.
+    filter: Option<Vec<String>>,
+    /// Direct exclude rules for this module; `Some(vec![])` is an empty value
+    /// that clears the inherited global rules.
     ///
     /// upstream: daemon-parm.txt:25 `exclude` STRING, P_LOCAL.
-    exclude: Vec<String>,
-    /// Direct include rules for this module.
+    exclude: Option<Vec<String>>,
+    /// Direct include rules for this module; `Some(vec![])` is an empty value
+    /// that clears the inherited global rules.
     ///
     /// upstream: daemon-parm.txt:31 `include` STRING, P_LOCAL.
-    include: Vec<String>,
+    include: Option<Vec<String>>,
     /// Assignments of the typed parameters whose value waits for a connection.
     deferred: DeferredAssignments,
 }
@@ -122,9 +131,9 @@ impl ModuleDefinitionBuilder {
             lock_file: None,
             syslog_tag: None,
             syslog_facility: None,
-            filter: Vec::new(),
-            exclude: Vec::new(),
-            include: Vec::new(),
+            filter: None,
+            exclude: None,
+            include: None,
             deferred: DeferredAssignments::new(),
         }
     }

@@ -139,36 +139,33 @@ impl ModuleDefinitionBuilder {
         let auth_digest = self.auth_digest.or_else(|| defaults.auth_digest.clone());
         // upstream: authenticate.c:148-150 check_secret() - a module that
         // requires authentication but has no secrets file is not a config
-        // error; every login to it fails with "no secrets file".
+        // error; every login to it fails with "no secrets file". A module's
+        // own empty `secrets file` is such a module even under a global one.
         let deferred = self.deferred.or(&defaults.deferred);
         let secrets_file =
             if auth_users.is_empty() && !deferred.is_deferred(DeferredParam::AuthUsers) {
-                self.secrets_file
+                self.secrets_file.flatten()
             } else {
                 self.secrets_file
-                    .or_else(|| default_secrets.map(Path::to_path_buf))
+                    .unwrap_or_else(|| default_secrets.map(Path::to_path_buf))
             };
 
         // upstream: daemon-parm.txt:25,27,31 - exclude/filter/include are STRING
         // P_LOCAL parameters.
         // In the global section they set defaults; per-module directives override
-        // (not append to) the defaults. If the module has its own exclude rules,
-        // use those; otherwise inherit the global defaults.
-        let exclude = if self.exclude.is_empty() {
-            defaults.exclude.clone()
-        } else {
-            self.exclude
-        };
-        let include = if self.include.is_empty() {
-            defaults.include.clone()
-        } else {
-            self.include
-        };
-        let filter = if self.filter.is_empty() {
-            defaults.filter.clone()
-        } else {
-            self.filter
-        };
+        // (not append to) the defaults, an empty one included.
+        let exclude = self
+            .exclude
+            .or_else(|| defaults.exclude.clone())
+            .unwrap_or_default();
+        let include = self
+            .include
+            .or_else(|| defaults.include.clone())
+            .unwrap_or_default();
+        let filter = self
+            .filter
+            .or_else(|| defaults.filter.clone())
+            .unwrap_or_default();
 
         // upstream: daemon-parm.txt:29-30 - hosts_allow/hosts_deny are STRING P_LOCAL
         // parameters with global defaults.
@@ -188,12 +185,12 @@ impl ModuleDefinitionBuilder {
         let uid = if deferred.is_deferred(DeferredParam::Uid) {
             None
         } else {
-            self.uid.or_else(|| defaults.uid.clone())
+            self.uid.unwrap_or_else(|| defaults.uid.clone().flatten())
         };
         let gid = if deferred.is_deferred(DeferredParam::Gid) {
             None
         } else {
-            self.gid.or_else(|| defaults.gid.clone())
+            self.gid.unwrap_or_else(|| defaults.gid.clone().flatten())
         };
         let unresolved_id = match (&uid, &gid) {
             (Some(Err(name)), _) => Some(UnresolvedId::Uid(name.clone())),
@@ -207,7 +204,9 @@ impl ModuleDefinitionBuilder {
             // set, so only the daemon's own environment resolves a reference.
             name: expand_environment_vars(&self.name),
             path,
-            comment: self.comment.or_else(|| defaults.comment.clone()),
+            comment: self
+                .comment
+                .unwrap_or_else(|| defaults.comment.clone().flatten()),
             hosts_allow,
             hosts_deny,
             auth_users,
@@ -274,40 +273,46 @@ impl ModuleDefinitionBuilder {
                     .clone()
                     .or_else(|| Some("%o %h [%a] %m (%u) %f %l".to_owned()))
             }),
-            log_file: self.log_file.or_else(|| defaults.log_file.clone()),
+            log_file: self
+                .log_file
+                .unwrap_or_else(|| defaults.log_file.clone().flatten()),
             // upstream: loadparm.c:46 seeds `dont compress` with the built-in
             // DEFAULT_DONT_COMPRESS list when neither the module nor the global
             // section sets it, so `lp_dont_compress(module_id)` is never empty.
             dont_compress: self
                 .dont_compress
-                .unwrap_or_else(|| defaults.dont_compress.clone())
-                .or_else(|| Some(DEFAULT_DONT_COMPRESS.to_owned())),
+                .or_else(|| defaults.dont_compress.clone())
+                .unwrap_or_else(|| Some(DEFAULT_DONT_COMPRESS.to_owned())),
             early_exec: self
                 .early_exec
-                .unwrap_or_else(|| defaults.early_exec.clone()),
+                .unwrap_or_else(|| defaults.early_exec.clone().flatten()),
             pre_xfer_exec: self
                 .pre_xfer_exec
-                .unwrap_or_else(|| defaults.pre_xfer_exec.clone()),
+                .unwrap_or_else(|| defaults.pre_xfer_exec.clone().flatten()),
             post_xfer_exec: self
                 .post_xfer_exec
-                .unwrap_or_else(|| defaults.post_xfer_exec.clone()),
+                .unwrap_or_else(|| defaults.post_xfer_exec.clone().flatten()),
             name_converter: self
                 .name_converter
-                .unwrap_or_else(|| defaults.name_converter.clone()),
-            temp_dir: self.temp_dir.unwrap_or_else(|| defaults.temp_dir.clone()),
-            charset: self.charset.unwrap_or_else(|| defaults.charset.clone()),
+                .unwrap_or_else(|| defaults.name_converter.clone().flatten()),
+            temp_dir: self
+                .temp_dir
+                .unwrap_or_else(|| defaults.temp_dir.clone().flatten()),
+            charset: self
+                .charset
+                .unwrap_or_else(|| defaults.charset.clone().flatten()),
             forward_lookup: self
                 .forward_lookup
                 .or(defaults.forward_lookup)
                 .unwrap_or(true),
             strict_modes: self.strict_modes.or(defaults.strict_modes).unwrap_or(true),
-            exclude_from: self.exclude_from.or_else(|| defaults.exclude_from.clone()),
-            include_from: self.include_from.or_else(|| defaults.include_from.clone()),
-            open_noatime: self
-                .open_noatime
-                .or(defaults.open_noatime)
-                .flatten()
-                .unwrap_or(false),
+            exclude_from: self
+                .exclude_from
+                .unwrap_or_else(|| defaults.exclude_from.clone().flatten()),
+            include_from: self
+                .include_from
+                .unwrap_or_else(|| defaults.include_from.clone().flatten()),
+            open_noatime: self.open_noatime.or(defaults.open_noatime).flatten(),
             zero_copy_policy: fast_io::ZeroCopyPolicy::Auto,
             // upstream: daemon-parm.txt:63 default True; module value overrides the
             // global-section default (defaults.reverse_lookup), else built-in True.

@@ -234,20 +234,20 @@ mod config_helpers_tests {
         // upstream: loadparm.c:537-543 do_parameter() ignores set_boolean()'s
         // failure, so a badly formed boolean warns and retains the default
         // rather than aborting. Here that surfaces as `None` (no value to set).
-        let path = std::path::Path::new("rsyncd.conf");
-        assert_eq!(
-            apply_boolean_directive("maybe", false, "read only", path, 1),
-            None
-        );
+        assert_eq!(apply_boolean_directive("maybe", false), None);
         // A BOOL3 `unset` also yields None (leave the setting at its default).
-        assert_eq!(
-            apply_boolean_directive("unset", true, "use chroot", path, 1),
-            None
-        );
+        assert_eq!(apply_boolean_directive("unset", true), None);
         // Concrete values are returned for the caller to apply.
+        assert_eq!(apply_boolean_directive("yes", false), Some(true));
+    }
+
+    #[test]
+    fn badly_formed_boolean_line_is_upstreams() {
+        // upstream: loadparm.c:491 set_boolean() - the value in double quotes,
+        // no directive name, path or line number.
         assert_eq!(
-            apply_boolean_directive("yes", false, "read only", path, 1),
-            Some(true)
+            badly_formed_boolean_line("maybe"),
+            "Badly formed boolean in configuration file: \"maybe\"."
         );
     }
 
@@ -396,12 +396,12 @@ mod config_helpers_tests {
 
     #[test]
     fn parse_timeout_seconds_zero() {
-        assert_eq!(parse_timeout_seconds("0"), Some(None));
+        assert_eq!(parse_timeout_seconds("0"), None);
     }
 
     #[test]
     fn parse_timeout_seconds_positive() {
-        let result = parse_timeout_seconds("30").unwrap();
+        let result = parse_timeout_seconds("30");
         assert!(result.is_some());
         assert_eq!(result.unwrap().get(), 30);
     }
@@ -409,14 +409,14 @@ mod config_helpers_tests {
     #[test]
     fn parse_timeout_seconds_empty_disables() {
         // upstream: `timeout` is P_INTEGER, so atoi("") == 0 disables it.
-        assert_eq!(parse_timeout_seconds(""), Some(None));
+        assert_eq!(parse_timeout_seconds(""), None);
     }
 
     #[test]
     fn parse_timeout_seconds_atoi_leniency() {
         // upstream: atoi("abc") == 0 (disabled); atoi("30x") == 30.
-        assert_eq!(parse_timeout_seconds("abc"), Some(None));
-        assert_eq!(parse_timeout_seconds("30x").unwrap().unwrap().get(), 30);
+        assert_eq!(parse_timeout_seconds("abc"), None);
+        assert_eq!(parse_timeout_seconds("30x").unwrap().get(), 30);
     }
 
     #[test]
@@ -425,7 +425,7 @@ mod config_helpers_tests {
         // limit before the lock file is opened, so zero means unlimited.
         assert_eq!(
             parse_max_connections_directive("0"),
-            Some(MaxConnections::Unlimited)
+            MaxConnections::Unlimited
         );
     }
 
@@ -435,9 +435,7 @@ mod config_helpers_tests {
         // value is a slot count.
         assert_eq!(
             parse_max_connections_directive("10"),
-            Some(MaxConnections::Limited(
-                NonZeroU32::new(10).expect("non-zero")
-            ))
+            MaxConnections::Limited(NonZeroU32::new(10).expect("non-zero"))
         );
     }
 
@@ -446,7 +444,7 @@ mod config_helpers_tests {
         // upstream: `max connections` is P_INTEGER, so atoi("") == 0 (unlimited).
         assert_eq!(
             parse_max_connections_directive(""),
-            Some(MaxConnections::Unlimited)
+            MaxConnections::Unlimited
         );
     }
 
@@ -458,7 +456,7 @@ mod config_helpers_tests {
         // Clamping the sign away would silently serve the module unlimited.
         assert_eq!(
             parse_max_connections_directive("-1"),
-            Some(MaxConnections::Disabled(-1))
+            MaxConnections::Disabled(-1)
         );
     }
 
@@ -468,17 +466,15 @@ mod config_helpers_tests {
         // leniency applies to the disabling form, atoi("-7 trailing") == -7.
         assert_eq!(
             parse_max_connections_directive("abc"),
-            Some(MaxConnections::Unlimited)
+            MaxConnections::Unlimited
         );
         assert_eq!(
             parse_max_connections_directive("10x"),
-            Some(MaxConnections::Limited(
-                NonZeroU32::new(10).expect("non-zero")
-            ))
+            MaxConnections::Limited(NonZeroU32::new(10).expect("non-zero"))
         );
         assert_eq!(
             parse_max_connections_directive("-7 trailing"),
-            Some(MaxConnections::Disabled(-7))
+            MaxConnections::Disabled(-7)
         );
     }
 

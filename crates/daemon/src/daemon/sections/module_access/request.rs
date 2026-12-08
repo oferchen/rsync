@@ -30,6 +30,9 @@ struct ModuleRequestContext<'a> {
     reverse_lookup: bool,
     request: &'a str,
     log_sink: Option<&'a SharedLogSink>,
+    /// Holds the sink reopened to the module's `log file`, so `log_sink` can
+    /// borrow it for the rest of the request once the module is set up.
+    module_log: &'a OnceCell<SharedLogSink>,
     messages: &'a LegacyMessageCache,
     /// Early-input data sent by the client before the module name.
     ///
@@ -71,6 +74,20 @@ struct ModuleRequestContext<'a> {
 }
 
 impl ModuleRequestContext<'_> {
+    /// Switches this connection's log to the module's `log file`.
+    ///
+    /// upstream: clientserver.c:960 `log_init(1)` runs after the access check,
+    /// authentication, the uid/gid and path checks and the daemon filter parse,
+    /// so every line before it, refusals included, stays in the daemon's log.
+    /// log.c:193-229 reopens only when the name differs; a module without its
+    /// own `log file` keeps the startup sink.
+    fn reopen_module_log(&mut self, module: &ModuleDefinition) {
+        if let Some(sink) = reopen_module_log_sink(module, self.log_sink) {
+            let slot = self.module_log;
+            self.log_sink = Some(slot.get_or_init(|| sink));
+        }
+    }
+
     /// Returns the peer host string that every log escape, daemon log line and
     /// `RSYNC_HOST_NAME` renders, in upstream's shape: the resolved name, else
     /// `UNKNOWN` when a lookup was attempted, else `UNDETERMINED`.
@@ -803,14 +820,7 @@ fn respond_with_module_request(
     };
     let module = &selected_module;
 
-    // upstream: clientserver.c:960 `log_init(1)` reopens the daemon log to
-    // `lp_log_file(module_id)` once the module is selected, so every subsequent
-    // diagnostic for this connection lands in the module's `log file`. Keep the
-    // reopened sink alive for the rest of the request; shadow `log_sink` so the
-    // bandwidth-change log, refusal path, and transfer all use it.
-    let module_log_sink = reopen_module_log_sink(module, log_sink);
-    let log_sink = module_log_sink.as_ref().or(log_sink);
-
+    let module_log = OnceCell::new();
     let mut ctx = ModuleRequestContext {
         reader,
         limiter,
@@ -820,6 +830,7 @@ fn respond_with_module_request(
         reverse_lookup: module_reverse_lookup,
         request,
         log_sink,
+        module_log: &module_log,
         messages,
         early_input_data,
         client_digests,

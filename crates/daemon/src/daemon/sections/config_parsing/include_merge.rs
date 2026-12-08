@@ -18,7 +18,6 @@ fn apply_include_directive(
     value: &str,
     path: &Path,
     line_number: usize,
-    canonical: &Path,
     stack: &mut Vec<PathBuf>,
 ) -> Result<(), DaemonError> {
     let trimmed = value.trim();
@@ -30,7 +29,10 @@ fn apply_include_directive(
         ));
     }
 
-    let include_path = resolve_config_relative_path(canonical, trimmed);
+    // upstream: params.c:419 include_config() stats the value as written, so a
+    // relative path names a file under the daemon's working directory, not
+    // beside the including config.
+    let include_path = daemon_parameter_path(trimmed);
     let manage_globals = directive == "&include";
     // upstream: params.c:include_config sends `]push`/`]pop` only when there
     // is a section function, which a globals-only load has not.

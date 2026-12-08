@@ -107,7 +107,37 @@ fn parse_port(value: &OsString) -> Result<u16, DaemonError> {
         .map_err(|_| config_error(format!("invalid value for --port: '{text}'")))
 }
 
-fn parse_bind_address(value: &OsString) -> Result<IpAddr, DaemonError> {
+/// Why a daemon bind address did not resolve. rsync 3.5.2 keeps `address` /
+/// `--address` as a string and resolves it only when the listener opens, so
+/// the failure is held here and reported at bind time, not at config load.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BindAddressFailure {
+    /// `getaddrinfo()` failed: the address as written and the resolver's text.
+    Lookup { address: String, reason: String },
+    /// `getaddrinfo()` succeeded with no address.
+    NoAddress,
+}
+
+impl BindAddressFailure {
+    /// The exit-10 error rsync 3.5.2 reports for this failure.
+    ///
+    /// upstream: socket.c:574-578 and :651-655 open_socket_in(), then
+    /// socket.c:706-707 start_accept_loop() `exit_cleanup(RERR_SOCKETIO)`.
+    fn into_error(self, port: u16) -> DaemonError {
+        let text = match self {
+            Self::Lookup { address, reason } => {
+                format!("getaddrinfo: bind address {address}: {reason}")
+            }
+            Self::NoAddress => format!("unable to bind any inbound sockets on port {port}"),
+        };
+        DaemonError::new(
+            SOCKET_IO_EXIT_CODE,
+            rsync_error!(SOCKET_IO_EXIT_CODE, text).with_role(Role::Daemon),
+        )
+    }
+}
+
+fn parse_bind_address(value: &OsString) -> Result<IpAddr, BindAddressFailure> {
     let text = value.to_string_lossy();
     let trimmed = text.trim();
     let candidate = trimmed
@@ -120,9 +150,19 @@ fn parse_bind_address(value: &OsString) -> Result<IpAddr, DaemonError> {
     }
 
     lookup_host(candidate)
-        .map_err(|_| config_error(format!("invalid bind address '{text}'")))?
+        .map_err(|error| {
+            // `LookupError` prefixes the gai_strerror() text upstream prints.
+            let reason = error.to_string();
+            BindAddressFailure::Lookup {
+                address: trimmed.to_owned(),
+                reason: reason
+                    .strip_prefix("failed to lookup address information: ")
+                    .unwrap_or(&reason)
+                    .to_owned(),
+            }
+        })?
         .next()
-        .ok_or_else(|| config_error(format!("invalid bind address '{text}'")))
+        .ok_or(BindAddressFailure::NoAddress)
 }
 
 fn parse_max_sessions(value: &OsString) -> Result<NonZeroUsize, DaemonError> {
@@ -225,7 +265,7 @@ fn parse_module_definition(
         strict_modes: true,
         exclude_from: None,
         include_from: None,
-        open_noatime: false,
+        open_noatime: None,
         zero_copy_policy: fast_io::ZeroCopyPolicy::Auto,
         reverse_lookup: true,
         lock_file: None,
@@ -477,14 +517,11 @@ fn apply_inline_module_options(
                 module.gid = Some(gid);
             }
             "timeout" => {
-                let timeout = parse_timeout_seconds(value)
-                    .ok_or_else(|| config_error(format!("invalid timeout '{value}'")))?;
+                let timeout = parse_timeout_seconds(value);
                 module.timeout = timeout;
             }
             "maxconnections" => {
-                let max = parse_max_connections_directive(value).ok_or_else(|| {
-                    config_error(format!("invalid max connections value '{value}'"))
-                })?;
+                let max = parse_max_connections_directive(value);
                 module.max_connections = max;
             }
             "incomingchmod" => {
