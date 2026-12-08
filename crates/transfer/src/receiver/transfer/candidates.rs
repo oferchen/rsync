@@ -406,6 +406,13 @@ impl ReceiverContext {
         // A held destination answers every stat beneath the pinned root
         // through its held parent, one directory at a time, as upstream's
         // do_stat_at() does through held_dfd_for() (syscall.c:3858-3871).
+        //
+        // upstream: generator.c:1782 gen_entry_stat(.., keep_dirlinks && is_dir)
+        // reaches link_stat_at() (flist.c:538) or link_stat() (flist.c:514-526)
+        // - a file's destination is lstat'd (do_recv() zeroes copy_links,
+        // main.c:1024), so a symlink in its place is seen as one and removed
+        // below (generator.c:2189-2194) instead of being followed by the
+        // alt-dest copy or link.
         #[cfg(unix)]
         let anchored = sandbox.map(|sandbox| {
             stat_paths
@@ -415,7 +422,7 @@ impl ReceiverContext {
                         Some(sandbox),
                         dest_dir,
                         file_path,
-                        true,
+                        false,
                     );
                     (*idx, file_path.clone(), meta)
                 })
@@ -433,7 +440,8 @@ impl ReceiverContext {
                     self.parallel_thresholds
                         .for_op(crate::parallel_io::ParallelOp::Stat),
                     move |(idx, file_path)| {
-                        let meta = fs::metadata(&file_path).map(fast_io::EntryMetadata::from);
+                        let meta =
+                            fs::symlink_metadata(&file_path).map(fast_io::EntryMetadata::from);
                         (idx, file_path, meta)
                     },
                 ),
@@ -838,9 +846,9 @@ impl ReceiverContext {
             #[cfg(unix)]
             let meta = match sandbox {
                 Some(sandbox) => {
-                    super::super::directory::dest_lstat(Some(sandbox), dest_dir, &file_path, true)
+                    super::super::directory::dest_lstat(Some(sandbox), dest_dir, &file_path, false)
                 }
-                None => fs::metadata(&file_path).map(fast_io::EntryMetadata::from),
+                None => fs::symlink_metadata(&file_path).map(fast_io::EntryMetadata::from),
             };
             #[cfg(not(unix))]
             let meta = fs::metadata(&file_path).map(fast_io::EntryMetadata::from);
