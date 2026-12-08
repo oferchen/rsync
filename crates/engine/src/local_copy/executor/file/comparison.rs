@@ -8,7 +8,10 @@ use std::time::SystemTime;
 
 use metadata::ModifyWindow;
 
-use crate::delta::{DeltaSignatureIndex, SignatureLayoutParams, calculate_signature_layout};
+use crate::delta::{
+    DeltaSignatureIndex, SignatureLayout, SignatureLayoutError, SignatureLayoutParams,
+    calculate_signature_layout,
+};
 use crate::local_copy::executor::directory::pair_checksums_match;
 use crate::local_copy::{DeltaBasis, LocalCopyError, full_fname, upstream_io_error};
 use crate::signature::{
@@ -18,6 +21,7 @@ use crate::signature::{
 use ::signature::{MAX_SUM_LENGTH, SHORT_SUM_LENGTH};
 
 use protocol::ProtocolVersion;
+use protocol::wire::SumHead;
 
 /// Returns `true` when a source and destination are the same rsync file type
 /// for the purposes of the `--update` skip decision.
@@ -152,6 +156,67 @@ pub(crate) fn build_delta_signature(
     )
 }
 
+/// The block layout `sum_sizes_sqroot()` picks for a basis of `length` bytes.
+fn basis_layout(
+    length: u64,
+    block_size_override: Option<NonZeroU32>,
+    algorithm: SignatureAlgorithm,
+    csum_length: NonZeroU8,
+) -> Result<SignatureLayout, SignatureLayoutError> {
+    // upstream: generator.c:748 `max_s2length = MIN(SUM_LENGTH, xfer_sum_len)`
+    let digest_len = NonZeroU8::new(algorithm.digest_len().min(usize::from(MAX_SUM_LENGTH)) as u8)
+        .expect("strong checksum digest length must be non-zero");
+    let params = SignatureLayoutParams::new(
+        length,
+        block_size_override,
+        ProtocolVersion::NEWEST,
+        csum_length,
+    )
+    .with_transfer_digest_length(digest_len);
+    calculate_signature_layout(params)
+}
+
+/// The sum head an `--append` transfer carries: the geometry
+/// `sum_sizes_sqroot()` picks for the `length` bytes the destination already
+/// holds, sent without any block sums.
+///
+/// The receiver turns `count`, `blength` and `remainder` back into the length
+/// of the kept prefix, so the head is what tells a batch replay where the
+/// recorded tail starts.
+///
+/// upstream: generator.c:824-830 generate_and_send_sums() writes the head and
+/// returns before the sums under `append_mode > 0`; sender.c:362-366
+/// receive_sums() derives `flength` from it.
+pub(crate) fn append_sum_head(
+    length: u64,
+    block_size_override: Option<NonZeroU32>,
+    algorithm: SignatureAlgorithm,
+    csum_length: NonZeroU8,
+) -> Result<SumHead, LocalCopyError> {
+    let reject = |detail: String| {
+        LocalCopyError::io(
+            "derive append sum_head",
+            std::path::PathBuf::new(),
+            io::Error::new(io::ErrorKind::InvalidData, detail),
+        )
+    };
+    let layout = basis_layout(length, block_size_override, algorithm, csum_length)
+        .map_err(|error| reject(error.to_string()))?;
+    let count = u32::try_from(layout.block_count()).map_err(|_| {
+        reject(format!(
+            "block count {} exceeds the wire field",
+            layout.block_count()
+        ))
+    })?;
+    SumHead::with_blocks(
+        count,
+        layout.block_length().get(),
+        u32::from(layout.strong_sum_length().get()),
+        layout.remainder(),
+    )
+    .map_err(|error| reject(error.to_string()))
+}
+
 /// [`build_delta_signature`] for a basis opened the way its `role` requires.
 pub(crate) fn build_basis_signature(
     destination: &Path,
@@ -166,17 +231,7 @@ pub(crate) fn build_basis_signature(
         return Ok(None);
     }
 
-    // upstream: generator.c:748 `max_s2length = MIN(SUM_LENGTH, xfer_sum_len)`
-    let digest_len = NonZeroU8::new(algorithm.digest_len().min(usize::from(MAX_SUM_LENGTH)) as u8)
-        .expect("strong checksum digest length must be non-zero");
-    let params = SignatureLayoutParams::new(
-        length,
-        block_size_override,
-        ProtocolVersion::NEWEST,
-        csum_length,
-    )
-    .with_transfer_digest_length(digest_len);
-    let Ok(layout) = calculate_signature_layout(params) else {
+    let Ok(layout) = basis_layout(length, block_size_override, algorithm, csum_length) else {
         return Ok(None);
     };
 

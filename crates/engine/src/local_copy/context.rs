@@ -1498,7 +1498,7 @@ mod tests {
         let mut run = Vec::new();
         for piece in content.chunks(25_600) {
             context
-                .record_whole_file_chunk(&mut run, piece, 0, &gone)
+                .record_whole_file_chunk(&mut run, piece, &gone)
                 .expect("record chunk");
         }
         context

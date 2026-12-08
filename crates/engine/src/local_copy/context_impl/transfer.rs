@@ -818,12 +818,8 @@ impl CopyContext<'_> {
             })?;
 
             self.register_progress();
-            let wire_bytes = self.record_whole_file_chunk(
-                &mut batch_run,
-                &buffer[..read],
-                initial_bytes,
-                source,
-            )?;
+            let wire_bytes =
+                self.record_whole_file_chunk(&mut batch_run, &buffer[..read], source)?;
             self.register_limiter_bytes(wire_bytes);
 
             total_bytes = total_bytes.saturating_add(read as u64);
@@ -925,12 +921,8 @@ impl CopyContext<'_> {
             write_sparse_chunk(writer, &mut sparse_state, &buffer[..read], destination)?;
 
             self.register_progress();
-            let wire_bytes = self.record_whole_file_chunk(
-                &mut batch_run,
-                &buffer[..read],
-                initial_bytes,
-                source,
-            )?;
+            let wire_bytes =
+                self.record_whole_file_chunk(&mut batch_run, &buffer[..read], source)?;
             self.register_limiter_bytes(wire_bytes);
 
             total_bytes = total_bytes.saturating_add(read as u64);

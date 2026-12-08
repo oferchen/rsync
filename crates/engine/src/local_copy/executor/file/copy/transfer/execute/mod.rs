@@ -86,7 +86,7 @@ use crate::local_copy::{
 
 use super::super::super::append::{AppendMode, determine_append_mode};
 use super::super::super::comparison::{
-    block_sum_length, build_basis_signature, build_delta_signature,
+    append_sum_head, block_sum_length, build_basis_signature, build_delta_signature,
 };
 use super::super::super::compute_backup_path;
 use super::super::super::guard::{DestinationWriteGuard, remove_incomplete_destination};
@@ -557,6 +557,15 @@ pub(in crate::local_copy) fn execute_transfer_once(
         reader
             .seek(SeekFrom::Start(append_offset))
             .map_err(|error| LocalCopyError::io("copy file", source, error))?;
+        // upstream: generator.c:824-830 - the append head describes the kept
+        // prefix and carries no sums; the sender echoes it into the batch.
+        let head = append_sum_head(
+            append_offset,
+            context.block_size_override(),
+            context.options().transfer_checksum_algorithm(),
+            block_sum_length(redoing),
+        )?;
+        context.record_batch_append(head, source, append_offset, append_verify)?;
     }
 
     // Discard the pre-computed delta signature when appending - delta transfer
@@ -899,7 +908,8 @@ pub(in crate::local_copy) fn execute_transfer_once(
             // capture ops inline in flush_literal_chunk/copy_matched_block.
             // upstream: match.c:match_sums() - whole-file path writes literals.
             if delta_signature.is_none() {
-                context.finish_read_loop_whole_file(source, file_size, append_offset)?;
+                // upstream: match.c:466-469 - an append sends only the tail as literal.
+                context.finish_read_loop_whole_file(file_size.saturating_sub(append_offset));
             }
 
             // Write the token end marker to the batch file for this file.
