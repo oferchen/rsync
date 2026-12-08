@@ -4375,3 +4375,60 @@ fn inplace_verify_failure_keeps_the_write_mtime() {
         );
     }
 }
+
+/// Appends `sent` after a kept 4-byte prefix through the streamed or
+/// coalesced path, with the file list claiming `listed` bytes, and returns
+/// the destination's contents.
+fn append_commit(whole_file: bool, listed: u64, sent: &[u8]) -> Vec<u8> {
+    let _registry_lock = test_support::cleanup_registry_test_guard();
+    let dir = test_support::create_tempdir();
+    let file_path = dir.path().join("appended.dat");
+    fs::write(&file_path, b"KEEP").unwrap();
+
+    let h = spawn_disk_thread(DiskCommitConfig::default()).unwrap();
+    let mut begin = verify_begin(&file_path, listed, true, None);
+    begin.append_offset = 4;
+    if whole_file {
+        h.file_tx
+            .send(FileMessage::WholeFile {
+                begin,
+                data: sent.to_vec(),
+                expected_checksum: expected_md5(sent),
+            })
+            .unwrap();
+    } else {
+        h.file_tx.send(FileMessage::Begin(begin)).unwrap();
+        h.file_tx.send(FileMessage::Chunk(sent.to_vec())).unwrap();
+        h.file_tx
+            .send(FileMessage::Commit {
+                expected_checksum: expected_md5(sent),
+            })
+            .unwrap();
+    }
+    h.result_rx.recv().unwrap().unwrap();
+    h.file_tx.send(FileMessage::Shutdown).unwrap();
+    h.join_handle.join().unwrap();
+    fs::read(&file_path).unwrap()
+}
+
+/// WHY: the sender sends the file's size when it opens it, which differs from
+/// the file-list length when the source changed in between (sender.c:789
+/// `match_sums(..., st.st_size)`). Upstream truncates to the offset it
+/// received to (receiver.c:668-671), so the destination holds exactly what
+/// was sent and verified. Truncating to the file-list length instead cuts off
+/// verified data from a grown source, or pads a shrunk one with zeros.
+#[test]
+fn append_truncates_to_the_received_length_not_the_listed_one() {
+    for whole_file in [false, true] {
+        assert_eq!(
+            append_commit(whole_file, 10, b"grown-source"),
+            b"KEEPgrown-source",
+            "whole_file={whole_file}: a grown source keeps every received byte"
+        );
+        assert_eq!(
+            append_commit(whole_file, 20, b"shrunk"),
+            b"KEEPshrunk",
+            "whole_file={whole_file}: a shrunk source is not padded to the listed length"
+        );
+    }
+}

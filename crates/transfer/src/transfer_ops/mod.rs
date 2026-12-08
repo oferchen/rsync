@@ -329,19 +329,22 @@ fn is_one_inplace(
     inplace_partial && partial_dir && fnamecmp_type == Some(protocol::FnameCmpType::PartialDir)
 }
 
-/// Upstream's `updating_basis_or_equiv`: the output is the basis being read,
+/// Upstream's `updating_basis_or_equiv`: the output holds the basis bytes,
 /// so a matched block already at its output offset is seeked past instead of
 /// rewritten. That is a `one_inplace` update, or `--inplace` with the
-/// destination as its own basis.
+/// destination as its own basis or with the `--backup` pre-image copy of it
+/// (`FNAMECMP_BACKUP`), whose bytes the destination still holds at every
+/// offset not yet written.
 ///
 /// upstream: rsync-3.5.2/receiver.c:1156-1157
-fn updates_basis_in_place(
+pub(crate) fn updates_basis_in_place(
     one_inplace: bool,
     inplace: bool,
+    basis_is_backup: bool,
     basis: Option<&std::path::Path>,
     output: &std::path::Path,
 ) -> bool {
-    one_inplace || (inplace && basis == Some(output))
+    one_inplace || (inplace && (basis == Some(output) || basis_is_backup))
 }
 
 /// Decides whether the receiver writes this file straight to its final
@@ -575,6 +578,7 @@ fn read_response_header<R: Read>(
         target_size,
         use_inplace,
         one_inplace,
+        basis_is_backup: sender_attrs.fnamecmp_type == Some(protocol::FnameCmpType::Backup),
         append_offset,
         xattr_values: sender_attrs.xattr_values,
         data_read_start,
@@ -599,6 +603,9 @@ pub(crate) struct ResponseHeader {
     /// Whether upstream's `one_inplace` applies to the named basis, less the
     /// check that it opens ([`is_one_inplace`]).
     one_inplace: bool,
+    /// Whether the basis is the `--inplace --backup` pre-image copy
+    /// (`FNAMECMP_BACKUP`, generator.c:2371-2399).
+    basis_is_backup: bool,
     /// Byte offset at which to start writing in append mode.
     ///
     /// Derived from the echoed sum_head: existing file length that the sender
@@ -669,10 +676,56 @@ mod tests {
     fn one_inplace_updates_its_basis_in_place() {
         let partial = std::path::Path::new("pd/f");
         let dest = std::path::Path::new("f");
-        assert!(updates_basis_in_place(true, false, Some(partial), dest));
-        assert!(updates_basis_in_place(false, true, Some(dest), dest));
-        assert!(!updates_basis_in_place(false, true, Some(partial), dest));
-        assert!(!updates_basis_in_place(false, false, Some(dest), dest));
+        assert!(updates_basis_in_place(
+            true,
+            false,
+            false,
+            Some(partial),
+            dest
+        ));
+        assert!(updates_basis_in_place(false, true, false, Some(dest), dest));
+        assert!(!updates_basis_in_place(
+            false,
+            true,
+            false,
+            Some(partial),
+            dest
+        ));
+        assert!(!updates_basis_in_place(
+            false,
+            false,
+            false,
+            Some(dest),
+            dest
+        ));
+    }
+
+    /// Under `--inplace --backup` the basis is the backup copy, yet the
+    /// destination still holds the same bytes ahead of the write position, so
+    /// a block matched at its own offset must be seeked past, not rewritten:
+    /// rewriting it costs a write per matched block and, under `--sparse`,
+    /// would lose the hole-preserving skip. Without `--inplace` the output is
+    /// a fresh temp file and every block must be written.
+    ///
+    /// upstream: receiver.c:1156-1157 - `fnamecmp_type == FNAMECMP_BACKUP`
+    #[test]
+    fn inplace_backup_basis_updates_the_destination_in_place() {
+        let backup = std::path::Path::new("f~");
+        let dest = std::path::Path::new("f");
+        assert!(updates_basis_in_place(
+            false,
+            true,
+            true,
+            Some(backup),
+            dest
+        ));
+        assert!(!updates_basis_in_place(
+            false,
+            false,
+            true,
+            Some(backup),
+            dest
+        ));
     }
 
     #[test]

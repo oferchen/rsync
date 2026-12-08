@@ -659,11 +659,15 @@ impl ReceiverContext {
 
             token_reader.reset();
 
-            // upstream: receiver.c:1156-1157 - `updating_basis_or_equiv = ... ||
-            // (inplace && fnamecmp == fname ...)`: a block already at its offset
+            // upstream: receiver.c:1156-1157 - a block already at its offset
             // in the file being rewritten is skipped, as skip_matched() does.
-            let updating_basis =
-                self.config.write.inplace && basis_path.as_deref() == Some(file_path.as_path());
+            let updating_basis = crate::transfer_ops::updates_basis_in_place(
+                false,
+                self.config.write.inplace,
+                attrs.fnamecmp_type == Some(protocol::FnameCmpType::Backup),
+                basis_path.as_deref(),
+                file_path.as_path(),
+            );
             let mut applicator = crate::delta_apply::DeltaApplicator::with_basis_file(
                 file,
                 &config,
@@ -733,11 +737,12 @@ impl ReceiverContext {
             let literal_bytes = result.literal_bytes;
 
             // upstream: receiver.c:664-671 receive_data() - an in-place write
-            // truncates the destination to the length it reconstructed; a
-            // failure is reported, not fatal.
+            // truncates the destination to the length it reconstructed (the
+            // received offset, not the file-list length); a failure is
+            // reported, not fatal.
             if inplace
                 && result.final_pos.is_none()
-                && let Err(e) = file.set_len(file_entry.size())
+                && let Err(e) = file.set_len(result.bytes_written)
             {
                 metadata_errors.push((file_path.clone(), format!("ftruncate failed: {e}")));
             }

@@ -285,16 +285,12 @@ pub(super) fn commit_file(
             // then ftruncate to the logical length for the in-place update.
             finalize_sparse(config.backup_env(), &begin.file_path, sparse)?;
         } else {
-            // upstream: receiver.c:353 - set_file_length(fd, F_LENGTH(file))
-            // In append mode, bytes_written only counts newly received data -
-            // the full file size includes the existing content we seeked past.
-            let final_size = if begin.append_offset > 0 {
-                begin.target_size
-            } else {
-                bytes_written
-            };
+            // upstream: receiver.c:668-671 - ftruncate(fd, offset): the length
+            // received, not the file-list length. In append mode the offset
+            // starts at the kept prefix (receiver.c:544-545) and
+            // bytes_written counts only what follows it.
             let file = open_dest_for_write(config.backup_env(), &begin.file_path)?;
-            file.set_len(final_size)?;
+            file.set_len(begin.append_offset + bytes_written)?;
         }
         false
     } else {
