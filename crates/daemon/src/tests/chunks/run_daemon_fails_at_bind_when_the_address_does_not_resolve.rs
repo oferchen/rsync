@@ -31,13 +31,16 @@ fn run_daemon_fails_at_bind_when_the_address_does_not_resolve() {
             OsString::from("bogus.invalid"),
         ],
     ] {
+        // Each start brings its own flags: Windows installs its console
+        // handler once per process, so a second start could not register.
         let config = DaemonConfig::builder()
             .disable_default_paths()
             .arguments(arguments)
+            .signal_flags(platform::signal::SignalFlags::new())
             .build();
         let error = run_daemon(config).expect_err("an unresolvable address fails at bind");
-        assert_eq!(error.exit_code(), 10, "RERR_SOCKETIO");
         let message = error.message().to_string();
+        assert_eq!(error.exit_code(), 10, "RERR_SOCKETIO: {message}");
         assert!(
             message.contains("getaddrinfo: bind address bogus.invalid: "),
             "{message}"
@@ -70,8 +73,8 @@ fn run_async_daemon_fails_at_bind_when_the_address_does_not_resolve() {
         .arguments([OsString::from("--config"), config_path.into_os_string()])
         .build();
     let error = crate::run_async_daemon(config).expect_err("an unresolvable address fails at bind");
-    assert_eq!(error.exit_code(), 10, "RERR_SOCKETIO");
     let message = error.message().to_string();
+    assert_eq!(error.exit_code(), 10, "RERR_SOCKETIO: {message}");
     assert!(
         message.contains("getaddrinfo: bind address bogus.invalid: "),
         "{message}"
