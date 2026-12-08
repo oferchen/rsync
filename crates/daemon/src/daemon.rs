@@ -457,6 +457,7 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
         reverse_lookup,
         lock_file,
         daemon_timeout,
+        unresolved_daemon_id,
         ..
     } = options;
 
@@ -508,6 +509,13 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
     } else {
         None
     };
+
+    if refuse_unresolved_daemon_id(unresolved_daemon_id.as_ref(), log_sink.as_ref()) {
+        return single_session_exit(
+            Ok(Some(SessionExit::Aborted)),
+            "stdio daemon session failed",
+        );
+    }
 
     if let Some(log) = log_sink.as_ref() {
         log_connection(
@@ -643,6 +651,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
         proxy_protocol_hosts,
         daemon_uid,
         daemon_gid,
+        unresolved_daemon_id,
         daemon_chroot,
         daemon_timeout,
         ..
@@ -651,7 +660,11 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
     // Fail closed on privileged configuration: the async accept path does not
     // perform chroot or setuid/setgid, so silently serving a privileged module
     // would be a security regression. Reject up front with a clear message.
-    if daemon_uid.is_some() || daemon_gid.is_some() || daemon_chroot.is_some() {
+    if daemon_uid.is_some()
+        || daemon_gid.is_some()
+        || unresolved_daemon_id.is_some()
+        || daemon_chroot.is_some()
+    {
         return Err(async_privileged_module_error());
     }
     if daemon_is_root() {
@@ -720,6 +733,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
         reverse_lookup,
         proxy_policy,
         daemon_timeout,
+        unresolved_daemon_id,
     );
 
     if let Some(failure) = bind_address_failure {

@@ -102,6 +102,7 @@ fn serve_connections(
         syslog_tag,
         daemon_uid,
         daemon_gid,
+        unresolved_daemon_id,
         daemon_chroot,
         proxy_protocol,
         proxy_protocol_hosts,
@@ -453,6 +454,7 @@ fn serve_connections(
         reverse_lookup,
         proxy_policy,
         daemon_timeout,
+        unresolved_daemon_id,
         #[cfg(unix)]
         listener_fds: Vec::new(),
     };

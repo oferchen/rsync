@@ -81,10 +81,14 @@ impl RuntimeOptions {
     /// to a numeric uid/gid, so it refuses any of them at startup.
     #[cfg(any(windows, test))]
     pub(crate) fn configured_privilege_drop_directive(&self) -> Option<String> {
-        if self.daemon_uid.is_some() {
+        if self.daemon_uid.is_some()
+            || matches!(self.unresolved_daemon_id, Some(UnresolvedId::Uid(_)))
+        {
             return Some("'daemon uid'".to_owned());
         }
-        if self.daemon_gid.is_some() {
+        if self.daemon_gid.is_some()
+            || matches!(self.unresolved_daemon_id, Some(UnresolvedId::Gid(_)))
+        {
             return Some("'daemon gid'".to_owned());
         }
         self.modules.iter().find_map(|module| {

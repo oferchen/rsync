@@ -110,14 +110,23 @@ pub(crate) struct RuntimeOptions {
     ///
     /// upstream: daemon-parm.txt:6 `daemon uid`, resolved and applied per
     /// connection in `start_daemon()` (clientserver.c:1509-1522). Deviation from
-    /// upstream: resolved from a username or numeric string at config load time.
+    /// upstream: resolved from a username or numeric string at config load time;
+    /// a name that does not resolve goes to `unresolved_daemon_id`.
     daemon_uid: Option<u32>,
     /// Resolved numeric gid the daemon process should drop to after binding.
     ///
     /// upstream: daemon-parm.txt:5 `daemon gid`, resolved and applied per
     /// connection in `start_daemon()` (clientserver.c:1496-1508). Deviation from
-    /// upstream: resolved from a group name or numeric string at config load time.
+    /// upstream: resolved from a group name or numeric string at config load time;
+    /// a name that does not resolve goes to `unresolved_daemon_id`.
     daemon_gid: Option<u32>,
+    /// The `daemon gid` or `daemon uid` value that names no group or user,
+    /// the gid taking precedence because upstream checks it first.
+    ///
+    /// upstream: clientserver.c:1506-1532 `start_daemon()` resolves both per
+    /// connection, so a name that does not resolve leaves the daemon running
+    /// and refuses every connection before the greeting.
+    unresolved_daemon_id: Option<UnresolvedId>,
     listen_backlog: Option<u32>,
     listen_backlog_from_config: bool,
     /// TCP port from the `port` global config parameter.
@@ -230,6 +239,7 @@ impl Default for RuntimeOptions {
             syslog_tag_from_config: false,
             daemon_uid: None,
             daemon_gid: None,
+            unresolved_daemon_id: None,
             listen_backlog: None,
             listen_backlog_from_config: false,
             rsync_port: None,
