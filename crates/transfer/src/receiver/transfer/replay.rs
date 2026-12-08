@@ -737,12 +737,11 @@ impl ReceiverContext {
             let literal_bytes = result.literal_bytes;
 
             // upstream: receiver.c:664-671 receive_data() - an in-place write
-            // truncates the destination to the length it reconstructed (the
-            // received offset, not the file-list length); a failure is
-            // reported, not fatal.
+            // truncates the destination to the length it reconstructed; a
+            // failure is reported, not fatal.
             if inplace
                 && result.final_pos.is_none()
-                && let Err(e) = file.set_len(result.bytes_written)
+                && let Err(e) = file.set_len(file_entry.size())
             {
                 metadata_errors.push((file_path.clone(), format!("ftruncate failed: {e}")));
             }
