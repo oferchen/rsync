@@ -15,7 +15,8 @@
 //! 1. **Encode/decode round-trip**: a `FileEntry` written by
 //!    `FileListWriter::write_entry` and read back by
 //!    `FileListReader::read_entry` reproduces the original name, size,
-//!    mtime, mode, uid, gid, and optional fields.
+//!    mtime, mode, uid, gid, and optional fields. A file length above
+//!    `i64::MAX` is the exception: the reader must refuse it as negative.
 //!
 //! 2. **Reader/writer flag parity**: when both reader and writer are
 //!    configured with the same preserve flags, the decode succeeds and
@@ -172,6 +173,20 @@ fn build_entry(fields: &EntryFields) -> Option<FileEntry> {
     Some(entry)
 }
 
+/// The reader's refusal of a negative file length.
+///
+/// upstream: flist.c:1351-1354
+const NEGATIVE_LENGTH_REFUSAL: &str = "Offset underflow: file-length is negative";
+
+/// Whether the entry's length fits the signed 64-bit `off_t` the wire carries.
+///
+/// A larger length is written as a negative number (upstream: flist.c:904
+/// writes `F_LENGTH` unchecked) and the reader refuses it, so such an entry
+/// must not round-trip. No file a sender can stat has such a length.
+fn length_fits_off_t(entry: &FileEntry) -> bool {
+    i64::try_from(entry.size()).is_ok()
+}
+
 /// Get protocol version and compat flags for a mode.
 fn proto_config(mode: &ProtoMode) -> (ProtocolVersion, CompatibilityFlags) {
     match mode {
@@ -250,7 +265,21 @@ fn check_roundtrip(input: &FlistInput) {
     // both are hard failures.
     let mut cursor = Cursor::new(wire.as_slice());
     let decoded = match reader.read_entry(&mut cursor) {
+        Ok(Some(_)) if !length_fits_off_t(&entry) => panic!(
+            "reader accepted a file length above i64::MAX: size={} name={:?}",
+            entry.size(),
+            String::from_utf8_lossy(&entry.name_bytes()),
+        ),
         Ok(Some(d)) => d,
+        Err(e) if !length_fits_off_t(&entry) => {
+            assert_eq!(
+                e.to_string(),
+                NEGATIVE_LENGTH_REFUSAL,
+                "wrong refusal for a file length above i64::MAX: size={}",
+                entry.size(),
+            );
+            return;
+        }
         Ok(None) => panic!(
             "writer produced bytes the reader treats as end-of-list before the entry: \
              name={:?}",
