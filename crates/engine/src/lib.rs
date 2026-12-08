@@ -130,7 +130,6 @@ pub mod append_gate;
 pub mod async_io;
 
 pub mod block_touch;
-pub mod cleanup;
 pub mod commit_failure;
 pub mod concurrent_delta;
 pub mod delete;
@@ -239,7 +238,7 @@ pub use util::poison::{lock_or_recover, read_or_recover, write_or_recover};
 /// Global cleanup manager for tracking and removing stale temp files on
 /// abnormal exit. Used by the transfer pipeline to register temp files
 /// before writing and unregister them after a successful commit/rename.
-pub use util::cleanup::CleanupManager;
+pub use util::cleanup::{CleanupManager, TempUnlink};
 
 /// Moves an interrupted `--partial` temp file onto its partial destination (or
 /// unlinks it when no partial is kept). Shared by the transfer guard and the
