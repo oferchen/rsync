@@ -287,7 +287,10 @@ pub fn sync_acls_confined(
 
 pub use acl_idmap::AclIdMapper;
 
-#[cfg(all(feature = "acl", target_os = "linux"))]
+#[cfg(all(
+    feature = "acl",
+    any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+))]
 pub use acl_exacl::{AclReadError, LocalAcls};
 
 #[cfg(all(

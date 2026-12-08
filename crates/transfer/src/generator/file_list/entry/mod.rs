@@ -25,7 +25,10 @@ mod fake_super;
 mod munge;
 
 pub(in crate::generator) use self::acl::SenderAclTable;
-#[cfg(all(feature = "acl", target_os = "linux"))]
+#[cfg(all(
+    feature = "acl",
+    any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+))]
 pub(in crate::generator) use self::acl::implied_acls;
 #[cfg(all(unix, test))]
 pub(in crate::generator) use self::device::rdev_to_major_minor;

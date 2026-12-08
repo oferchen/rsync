@@ -1290,12 +1290,18 @@ impl GeneratorContext {
         let (access_acl, default_acl) = match kept {
             Some(acls) => acls,
             // create_entry() read the ACLs and kept none: they are the mode's.
-            #[cfg(all(feature = "acl", target_os = "linux"))]
+            #[cfg(all(
+                feature = "acl",
+                any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+            ))]
             None => {
                 let _ = index;
                 super::file_list::implied_acls(entry.mode(), entry.is_dir(), self.config.fake_super)
             }
-            #[cfg(not(all(feature = "acl", target_os = "linux")))]
+            #[cfg(not(all(
+                feature = "acl",
+                any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+            )))]
             None => {
                 let full_path = self.reconstruct_source_path(index);
                 let mode = entry.mode();
@@ -1320,10 +1326,14 @@ impl GeneratorContext {
     ///
     /// `get_rsync_acl()` (`acls.c:599-607`) via [`metadata::read_sender_acl`].
     /// A corrupt stash makes upstream's `get_acl()` fail and
-    /// `send_file_name()` drop the entry (`flist.c:2050-2056`). Only builds
-    /// without the Linux ACL read in `create_entry()` come here, and they do
-    /// not drop entries on an ACL read error.
-    #[cfg(not(all(feature = "acl", target_os = "linux")))]
+    /// `send_file_name()` drop the entry (`flist.c:2053-2060`). Only builds
+    /// without the ACL read in `create_entry()` come here (no `acl` feature,
+    /// or a platform other than Linux, macOS and FreeBSD), and they do not
+    /// drop entries on an ACL read error.
+    #[cfg(not(all(
+        feature = "acl",
+        any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+    )))]
     fn read_source_acl(
         &self,
         full_path: &std::path::Path,

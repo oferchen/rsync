@@ -340,7 +340,7 @@ impl GeneratorContext {
             entry.set_hardlink_ino(identity.file_index as i64);
         }
 
-        // upstream: flist.c:2034-2035 send_file_name() applies the client
+        // upstream: flist.c:1970-1971 send_file_name() applies the client
         // `--chmod` (chmod_modes) to each entry's mode as the sender builds the
         // file list, and clientserver.c:1299 appends the daemon module
         // `outgoing chmod` to that same `chmod_modes` list. On a push oc is the
@@ -364,10 +364,13 @@ impl GeneratorContext {
                 entry.set_mode(rewritten);
             }
         }
-        // upstream: flist.c:2050-2056 send_file_name() reads the ACL with the
+        // upstream: flist.c:2053-2060 send_file_name() reads the ACL with the
         // tweaked mode, before get_xattr(), and drops the entry when
         // get_acl() fails.
-        #[cfg(all(feature = "acl", target_os = "linux"))]
+        #[cfg(all(
+            feature = "acl",
+            any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+        ))]
         if self.config.flags.acls && !entry.is_symlink() {
             self.read_entry_acls(full_path, &mut entry)?;
         }

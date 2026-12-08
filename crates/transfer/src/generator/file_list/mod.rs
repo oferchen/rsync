@@ -39,7 +39,10 @@ use protocol::flist::FileEntry;
 use super::GeneratorContext;
 
 pub(super) use self::entry::SenderAclTable;
-#[cfg(all(feature = "acl", target_os = "linux"))]
+#[cfg(all(
+    feature = "acl",
+    any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+))]
 pub(super) use self::entry::implied_acls;
 #[cfg(all(unix, test))]
 pub(super) use self::entry::rdev_to_major_minor;

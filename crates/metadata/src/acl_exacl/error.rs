@@ -54,18 +54,21 @@ pub(super) fn is_unsupported_error(e: &io::Error) -> bool {
 pub(super) fn with_os_errno(error: io::Error) -> io::Error {
     logging::errno_in_message(&error).map_or(error, io::Error::from_raw_os_error)
 }
+
 #[cfg(test)]
 mod errno_tests {
     use super::*;
-    /// The line upstream prints names the errno; exacl's wrapped error must
-    /// come back as that errno, not as its own path-prefixed text.
+    /// The line upstream prints names the errno; exacl's own wrapped error
+    /// for a missing file must come back as `ENOENT`, not as its text.
     #[test]
     fn exacl_path_error_regains_its_errno() {
-        let wrapped = io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("File {:?}: {}", "/x/f", io::Error::from_raw_os_error(2)),
+        let dir = tempfile::tempdir().expect("tempdir");
+        let error = exacl::getfacl(dir.path().join("missing"), None)
+            .expect_err("a missing file has no ACL to read");
+        assert_eq!(
+            with_os_errno(error).raw_os_error(),
+            Some(fast_io::errno::ENOENT)
         );
-        assert_eq!(with_os_errno(wrapped).raw_os_error(), Some(2));
     }
     /// An error without an OS errno is left as it is.
     #[test]
