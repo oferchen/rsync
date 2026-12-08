@@ -31,6 +31,11 @@ struct ConnectionContext {
     /// `daemon_handshake_timeout(-1)` - the GLOBAL value, read before any
     /// module is selected.
     daemon_timeout: Option<NonZeroU64>,
+    /// The `daemon gid` / `daemon uid` value that did not resolve.
+    ///
+    /// upstream: clientserver.c:1506-1532 - `start_daemon()` refuses every
+    /// connection when either names no group or user.
+    unresolved_daemon_id: Option<UnresolvedId>,
 }
 
 impl ConnectionContext {
@@ -46,6 +51,7 @@ impl ConnectionContext {
         reverse_lookup: bool,
         proxy_policy: ProxyProtocolPolicy,
         daemon_timeout: Option<NonZeroU64>,
+        unresolved_daemon_id: Option<UnresolvedId>,
     ) -> Self {
         Self {
             modules,
@@ -56,6 +62,7 @@ impl ConnectionContext {
             reverse_lookup,
             proxy_policy,
             daemon_timeout,
+            unresolved_daemon_id,
         }
     }
 
@@ -97,6 +104,7 @@ impl ConnectionContext {
                     reverse_lookup: self.reverse_lookup,
                     proxy_policy: self.proxy_policy.clone(),
                     daemon_timeout: self.daemon_timeout,
+                    unresolved_daemon_id: self.unresolved_daemon_id.as_ref(),
                 },
             )
         }));

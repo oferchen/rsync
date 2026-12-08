@@ -17,6 +17,9 @@ struct SessionParams<'a> {
     /// value, read before any module is selected. `None` is upstream's
     /// `timeout <= 0`, which takes the built-in `DAEMON_HANDSHAKE_TIMEOUT`.
     daemon_timeout: Option<NonZeroU64>,
+    /// The `daemon gid` / `daemon uid` value that did not resolve; see
+    /// `refuse_unresolved_daemon_id`.
+    unresolved_daemon_id: Option<&'a UnresolvedId>,
 }
 
 /// Parameters for the legacy `@RSYNCD:` session handler.
@@ -66,6 +69,7 @@ fn handle_session(
         reverse_lookup,
         proxy_policy,
         daemon_timeout,
+        unresolved_daemon_id,
     } = params;
 
     // rsync daemon protocol is ALWAYS the legacy @RSYNCD protocol.
@@ -114,6 +118,9 @@ fn handle_session(
     } else {
         None
     };
+    if refuse_unresolved_daemon_id(unresolved_daemon_id, log_sink.as_ref()) {
+        return Ok(Some(SessionExit::Aborted));
+    }
     let peer = PeerAddress::from_socket(peer_addr);
     if let Some(log) = log_sink.as_ref() {
         log_connection(
@@ -146,6 +153,32 @@ fn handle_session(
             )
         }
     }
+}
+
+/// Logs why a connection is refused when `daemon gid` or `daemon uid` names
+/// no group or user, and returns `true` when the caller must close it.
+///
+/// The refusal goes to the daemon log only; the client gets no greeting.
+///
+/// upstream: clientserver.c:1506-1532 `start_daemon()` - after the PROXY
+/// header and the reverse lookup, before the `connect from` line, a failed
+/// `group_to_gid()` or `user_to_uid()` logs the line below (FLOG) and returns
+/// -1, which closes the connection with nothing sent.
+fn refuse_unresolved_daemon_id(
+    unresolved: Option<&UnresolvedId>,
+    log_sink: Option<&SharedLogSink>,
+) -> bool {
+    let Some(unresolved) = unresolved else {
+        return false;
+    };
+    if let Some(log) = log_sink {
+        let text = match unresolved {
+            UnresolvedId::Gid(name) => format!("Invalid daemon gid: {name}"),
+            UnresolvedId::Uid(name) => format!("Invalid daemon uid: {name}"),
+        };
+        log_message(log, &rsync_info!(text).with_role(Role::Daemon));
+    }
+    true
 }
 
 /// Applies the `proxy protocol` gate and reads the PROXY header when trusted.
@@ -925,6 +958,7 @@ mod session_runtime_tests {
             reverse_lookup: false,
             proxy_policy: ProxyProtocolPolicy::Disabled,
             daemon_timeout: None,
+            unresolved_daemon_id: None,
         };
         assert!(params.modules.is_empty());
         assert!(params.motd_lines.is_empty());
@@ -946,6 +980,7 @@ mod session_runtime_tests {
             reverse_lookup: true,
             proxy_policy: ProxyProtocolPolicy::Disabled,
             daemon_timeout: None,
+            unresolved_daemon_id: None,
         };
         assert_eq!(params.daemon_limit, NonZeroU64::new(1000));
         assert!(params.reverse_lookup);

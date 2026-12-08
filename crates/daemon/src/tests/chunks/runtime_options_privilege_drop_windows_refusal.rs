@@ -4,7 +4,7 @@
 // the operator asked to drop. Unix parses the same configurations unchanged.
 
 /// Every privilege-drop directive alone, with the name the refusal reports.
-const PRIVILEGE_DROP_CONFIGS: [(&str, &str); 5] = [
+const PRIVILEGE_DROP_CONFIGS: [(&str, &str); 7] = [
     ("'daemon uid'", "daemon uid = 1000\n"),
     ("'daemon gid'", "daemon gid = 1000\n"),
     ("'uid' in module [data]", "[data]\npath = .\nuid = 1000\n"),
@@ -13,6 +13,8 @@ const PRIVILEGE_DROP_CONFIGS: [(&str, &str); 5] = [
         "'uid' in module [data]",
         "[data]\npath = .\nuid = oc-rsync-no-such-user\n",
     ),
+    ("'daemon uid'", "daemon uid = oc-rsync-no-such-user\n"),
+    ("'daemon gid'", "daemon gid = oc-rsync-no-such-group\n"),
 ];
 
 fn parse_privilege_config(text: &str) -> Result<RuntimeOptions, DaemonError> {

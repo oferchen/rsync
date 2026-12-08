@@ -498,13 +498,17 @@ impl RuntimeOptions {
     /// upstream: daemon-parm.txt:6 `daemon uid` accepts both numeric IDs and
     /// usernames, resolved per connection by `start_daemon()`
     /// (clientserver.c:1522). Deviation from upstream: resolution happens at
-    /// config load time.
+    /// config load time. A name that does not resolve is kept for the
+    /// per-connection refusal. The gid is applied after the uid and replaces
+    /// it, so an unresolved gid's refusal wins as in clientserver.c:1506-1532.
     fn set_daemon_uid_from_config(
         &mut self,
         value: &str,
         origin: &ConfigDirectiveOrigin,
     ) -> Result<(), DaemonError> {
-        if self.daemon_uid.is_some() {
+        if self.daemon_uid.is_some()
+            || matches!(self.unresolved_daemon_id, Some(UnresolvedId::Uid(_)))
+        {
             return Err(config_parse_error(
                 &origin.path,
                 origin.line,
@@ -512,9 +516,10 @@ impl RuntimeOptions {
             ));
         }
 
-        let resolved =
-            resolve_uid(value).map_err(|msg| config_parse_error(&origin.path, origin.line, msg))?;
-        self.daemon_uid = Some(resolved);
+        match resolve_uid(value) {
+            Ok(resolved) => self.daemon_uid = Some(resolved),
+            Err(_) => self.unresolved_daemon_id = Some(UnresolvedId::Uid(value.to_owned())),
+        }
         Ok(())
     }
 
@@ -523,13 +528,16 @@ impl RuntimeOptions {
     /// upstream: daemon-parm.txt:5 `daemon gid` accepts both numeric IDs and
     /// group names, resolved per connection by `start_daemon()`
     /// (clientserver.c:1509). Deviation from upstream: resolution happens at
-    /// config load time.
+    /// config load time. A name that does not resolve is kept for the
+    /// per-connection refusal, replacing an unresolved uid.
     fn set_daemon_gid_from_config(
         &mut self,
         value: &str,
         origin: &ConfigDirectiveOrigin,
     ) -> Result<(), DaemonError> {
-        if self.daemon_gid.is_some() {
+        if self.daemon_gid.is_some()
+            || matches!(self.unresolved_daemon_id, Some(UnresolvedId::Gid(_)))
+        {
             return Err(config_parse_error(
                 &origin.path,
                 origin.line,
@@ -537,9 +545,10 @@ impl RuntimeOptions {
             ));
         }
 
-        let resolved =
-            resolve_gid(value).map_err(|msg| config_parse_error(&origin.path, origin.line, msg))?;
-        self.daemon_gid = Some(resolved);
+        match resolve_gid(value) {
+            Ok(resolved) => self.daemon_gid = Some(resolved),
+            Err(_) => self.unresolved_daemon_id = Some(UnresolvedId::Gid(value.to_owned())),
+        }
         Ok(())
     }
 }

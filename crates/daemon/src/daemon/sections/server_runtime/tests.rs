@@ -272,6 +272,7 @@ fn a_forked_session_ended_before_its_request_line_exits_255() {
         false,
         ProxyProtocolPolicy::Disabled,
         None,
+        None,
     );
 
     let status = serve_forked_session(&context, DaemonStream::plain(server), peer, peer);
@@ -326,6 +327,7 @@ fn a_forked_session_that_refuses_its_client_exits_like_upstream() {
             false,
             ProxyProtocolPolicy::Disabled,
             None,
+            None,
         );
 
         let status = serve_forked_session(&context, DaemonStream::plain(server), peer, peer);
@@ -339,6 +341,80 @@ fn a_forked_session_that_refuses_its_client_exits_like_upstream() {
             "client sent {input:?}"
         );
         drop(client);
+    }
+}
+
+/// A session whose daemon has an unresolvable `daemon gid` or `daemon uid`
+/// closes before the greeting: the client receives nothing, the requested
+/// module is never looked at, the child exits 255 and the daemon log holds
+/// only the refusal line - no `connect from` line.
+///
+/// upstream: clientserver.c:1506-1532 `start_daemon()` logs `Invalid daemon
+/// gid: %s` / `Invalid daemon uid: %s` (FLOG) and returns -1 before the
+/// `connect from` line and `exchange_protocols()`; socket.c:770-773 passes
+/// the -1 to `_exit()`.
+#[cfg(unix)]
+#[test]
+fn a_forked_session_refuses_an_unresolvable_daemon_id_before_the_greeting() {
+    use std::io::{Read as _, Write as _};
+
+    let cells = [
+        (
+            UnresolvedId::Gid("oc_no_such_group_zz".to_owned()),
+            "Invalid daemon gid: oc_no_such_group_zz",
+        ),
+        (
+            UnresolvedId::Uid("oc_no_such_user_zz".to_owned()),
+            "Invalid daemon uid: oc_no_such_user_zz",
+        ),
+    ];
+    for (unresolved, expected) in cells {
+        let log_dir = tempfile::tempdir().expect("log dir");
+        let log_path = log_dir.path().join("daemon.log");
+        let log_sink = open_daemon_log_sink(&log_path, Brand::Oc).expect("open log");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind tcp");
+        let addr = listener.local_addr().expect("local addr");
+        let mut client = TcpStream::connect(addr).expect("connect");
+        client
+            .write_all(b"@RSYNCD: 32.0 sha512 sha256 sha1 md5 md4\nnopath\n")
+            .expect("send client bytes");
+        client
+            .shutdown(std::net::Shutdown::Write)
+            .expect("half-close the client");
+        let (server, peer) = listener.accept().expect("accept");
+        let module = ModuleRuntime::new(
+            ModuleDefinition {
+                name: "nopath".to_owned(),
+                ..Default::default()
+            },
+            None,
+        );
+        let context = ConnectionContext::new(
+            Arc::new(vec![module]),
+            Arc::new(Vec::new()),
+            Some(log_sink),
+            Arc::from(""),
+            None,
+            false,
+            ProxyProtocolPolicy::Disabled,
+            None,
+            Some(unresolved),
+        );
+
+        let status = serve_forked_session(&context, DaemonStream::plain(server), peer, peer);
+        drop(context);
+
+        let mut received = Vec::new();
+        let _ = client.read_to_end(&mut received);
+        assert!(
+            received.is_empty(),
+            "{expected}: the client must get no greeting, got {:?}",
+            String::from_utf8_lossy(&received)
+        );
+        assert_eq!(status, 255, "{expected}");
+        let log = std::fs::read_to_string(&log_path).expect("read daemon log");
+        let lines: Vec<&str> = log.lines().map(log_body).collect();
+        assert_eq!(lines, [expected], "daemon log:\n{log}");
     }
 }
 
@@ -376,6 +452,7 @@ fn a_forked_session_that_refuses_a_module_exits_255() {
         None,
         false,
         ProxyProtocolPolicy::Disabled,
+        None,
         None,
     );
 
@@ -963,6 +1040,7 @@ fn test_accept_loop_state<'a>(
         reverse_lookup: false,
         proxy_policy: ProxyProtocolPolicy::Disabled,
         daemon_timeout: None,
+        unresolved_daemon_id: None,
         // No accept engine here, so no listeners to shed - matching the
         // production state before `build_accept_engine` hands them over.
         #[cfg(unix)]
@@ -2584,6 +2662,7 @@ fn quic_parity_context() -> ConnectionContext {
         None,
         false,
         ProxyProtocolPolicy::Disabled,
+        None,
         None,
     )
 }

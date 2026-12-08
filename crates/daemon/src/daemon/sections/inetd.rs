@@ -128,6 +128,7 @@ fn serve_socket_session(
         daemon_timeout,
         proxy_protocol,
         proxy_protocol_hosts,
+        unresolved_daemon_id,
         ..
     } = options;
 
@@ -248,6 +249,10 @@ fn serve_socket_session(
         None
     };
 
+    if refuse_unresolved_daemon_id(unresolved_daemon_id.as_ref(), log_sink.as_ref()) {
+        return single_session_exit(Ok(Some(SessionExit::Aborted)), failure_context);
+    }
+
     let peer = PeerAddress::from_socket(peer_addr);
     if let Some(log) = log_sink.as_ref() {
         log_connection(
@@ -319,6 +324,71 @@ mod inetd_tests {
         let b = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind b");
         a.connect(b.local_addr().expect("addr")).expect("connect");
         assert!(!is_inetd_socket(&a));
+    }
+
+    /// An inetd session whose config names no such `daemon gid` or
+    /// `daemon uid` ends before the greeting: the client receives nothing,
+    /// the process exits 255 without a trailer, and the daemon log holds the
+    /// refusal line and no `connect from` line.
+    ///
+    /// upstream: clientserver.c:1823 runs the inetd session through
+    /// `start_daemon()`, whose clientserver.c:1506-1532 checks log `Invalid
+    /// daemon gid: %s` / `Invalid daemon uid: %s` and return -1.
+    #[cfg(unix)]
+    #[test]
+    fn an_inetd_session_refuses_an_unresolvable_daemon_id() {
+        use std::io::{Read as _, Write as _};
+
+        for (directive, expected) in [
+            (
+                "daemon uid = oc_no_such_user_zz",
+                "Invalid daemon uid: oc_no_such_user_zz",
+            ),
+            (
+                "daemon gid = oc_no_such_group_zz",
+                "Invalid daemon gid: oc_no_such_group_zz",
+            ),
+        ] {
+            let dir = tempfile::tempdir().expect("config dir");
+            let log_path = dir.path().join("daemon.log");
+            let config = dir.path().join("rsyncd.conf");
+            std::fs::write(
+                &config,
+                format!(
+                    "log file = {}\n{directive}\n[data]\npath = {}\n",
+                    log_path.display(),
+                    dir.path().display()
+                ),
+            )
+            .expect("write config");
+            let options = RuntimeOptions::parse(&[
+                std::ffi::OsString::from("--config"),
+                config.into_os_string(),
+            ])
+            .expect("an unresolvable daemon id must load");
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let mut client = std::net::TcpStream::connect(listener.local_addr().expect("addr"))
+                .expect("connect");
+            client
+                .write_all(b"@RSYNCD: 32.0 sha512 sha256 sha1 md5 md4\ndata\n")
+                .expect("send client bytes");
+            client
+                .shutdown(std::net::Shutdown::Write)
+                .expect("half-close the client");
+            let (server, _) = listener.accept().expect("accept");
+
+            let error = serve_socket_session(options, server, 0, "inetd daemon session failed")
+                .expect_err("the session must not report success");
+
+            assert_eq!(error.exit_code(), 255, "{expected}");
+            assert!(!error.prints_trailer(), "{expected}");
+            let mut received = Vec::new();
+            let _ = client.read_to_end(&mut received);
+            assert!(received.is_empty(), "{expected}: got {received:?}");
+            let log = std::fs::read_to_string(&log_path).expect("read daemon log");
+            assert_eq!(log.matches(expected).count(), 1, "log:\n{log}");
+            assert!(!log.contains("connect from"), "log:\n{log}");
+        }
     }
 
     #[cfg(unix)]

@@ -205,3 +205,51 @@ fn pipe_stdin_without_a_peer_address_exits_with_a_socket_error() {
     );
     assert!(trailer(&log), "log:\n{log}");
 }
+/// A daemon reached through a remote shell whose config names no such
+/// `daemon gid` or `daemon uid` ends the session before the greeting: nothing
+/// on stdout or stderr, exit 255, and the daemon log holds the refusal line
+/// and no `connect from` line. Measured against rsync 3.5.2. The peer address
+/// comes from `SSH_CONNECTION`, because upstream reads it before the check
+/// (clientserver.c:1477).
+///
+/// upstream: main.c:1978 runs the session through `start_daemon()`, whose
+/// clientserver.c:1506-1532 checks log `Invalid daemon gid: %s` /
+/// `Invalid daemon uid: %s` and return -1, which main() returns as 255.
+#[test]
+fn unresolvable_daemon_id_ends_the_session_before_the_greeting() {
+    for (directive, expected) in [
+        (
+            "daemon uid = oc_no_such_user_zz",
+            "Invalid daemon uid: oc_no_such_user_zz",
+        ),
+        (
+            "daemon gid = oc_no_such_group_zz",
+            "Invalid daemon gid: oc_no_such_group_zz",
+        ),
+    ] {
+        let fx = Fixture::new();
+        let conf = fx.path("rsyncd.conf");
+        let text = fs::read_to_string(&conf).expect("read config");
+        fs::write(&conf, format!("{directive}\n{text}")).expect("write config");
+        let output = Command::new(oc_rsync_bin())
+            .arg(format!("--config={}", conf.display()))
+            .args(["--server", "--daemon", "."])
+            .env_remove("REMOTE_HOST")
+            .env_remove("SSH_CLIENT")
+            .env_remove("SSH2_CLIENT")
+            .env("SSH_CONNECTION", "127.0.0.1 40000 127.0.0.1 22")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run oc-rsync daemon");
+        let log = fs::read_to_string(fx.path("daemon.log")).unwrap_or_default();
+        assert_eq!(output.status.code(), Some(255), "{expected}\nlog:\n{log}");
+        assert!(output.stdout.is_empty(), "{expected}: {:?}", output.stdout);
+        assert!(
+            output.stderr.is_empty(),
+            "{expected}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(log.matches(expected).count(), 1, "log:\n{log}");
+        assert!(line_index(&log, "connect from").is_none(), "log:\n{log}");
+    }
+}

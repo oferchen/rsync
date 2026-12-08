@@ -840,6 +840,7 @@ The other seven have no PR to list: CVE-2026-53801, 70455, 70457 and 70460 are f
 - Word-split filter sources (the `w` and `C` modifiers, `.cvsignore`, `$CVSIGNORE`) are cut at C `isspace` characters only, as rsync 3.5.2 does (exclude.c:1249-1255, 1458-1462, 1772): a non-breaking space or another Unicode space stays inside the pattern.
 - In a merge file read without prefixes (the `-`, `+` or `C` modifier), `!` and `clear` are literal patterns; only a bare `!` in a `C` file clears the list, as in rsync 3.5.2 (exclude.c:1273-1275, 1472-1473). A local copy no longer clears the list there, a top-level merge no longer refuses the file, and a `-C` push sends the `.cvsignore` rule as `:C`.
 - `$HOME/.cvsignore` is read once per transfer through the same symlink-checked open as other merge files, as rsync 3.5.2's `get_cvs_excludes()` does (exclude.c:1494-1504, 1680-1684).
+- A daemon whose `daemon uid` or `daemon gid` names an unknown account now starts, as rsync 3.5.2 does, and refuses every connection before the greeting: it logs `Invalid daemon gid: NAME` or `Invalid daemon uid: NAME` (gid checked first) to the daemon log and closes. This covers the listening daemon, inetd and a daemon run over a remote shell (`clientserver.c:1506-1532`). It used to fail at config load with exit 1.
 
 ### Removed
 

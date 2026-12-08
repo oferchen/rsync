@@ -42,6 +42,9 @@ struct AcceptLoopState<'a> {
     /// upstream: clientserver.c:1451 arms the handshake deadline from
     /// `daemon_handshake_timeout(-1)`, the GLOBAL value.
     daemon_timeout: Option<NonZeroU64>,
+    /// The `daemon gid` / `daemon uid` value that did not resolve; every
+    /// connection is refused with it before the greeting.
+    unresolved_daemon_id: Option<UnresolvedId>,
     /// Listener descriptors a forked session child must close before it serves.
     ///
     /// Filled from the accept engine once that engine owns the listeners - it
@@ -250,6 +253,7 @@ fn spawn_connection_worker(
         state.reverse_lookup,
         state.proxy_policy.clone(),
         state.daemon_timeout,
+        state.unresolved_daemon_id.clone(),
     );
     let slot = state.connection_counter.acquire();
 

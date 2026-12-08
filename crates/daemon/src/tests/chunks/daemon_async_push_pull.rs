@@ -308,6 +308,53 @@ fn daemon_async_rejects_privileged_module() {
     );
 }
 
+/// An unresolvable `daemon uid` or `daemon gid` keeps the async path fail
+/// closed: it would refuse every connection after the id check
+/// (clientserver.c:1506-1532), which the async worker does not run, so it
+/// must refuse to start instead of serving with the listener's privileges.
+#[cfg(all(unix, feature = "async-daemon"))]
+#[test]
+fn daemon_async_rejects_an_unresolvable_daemon_id() {
+    let _lock = ENV_LOCK.lock().expect("env lock");
+    for directive in [
+        "daemon uid = oc_no_such_user_zz",
+        "daemon gid = oc_no_such_group_zz",
+    ] {
+        let temp = tempdir().expect("tempdir");
+        let module_dir = temp.path().join("module");
+        fs::create_dir_all(&module_dir).expect("create module dir");
+        let config_file = temp.path().join("rsyncd.conf");
+        fs::write(
+            &config_file,
+            format!(
+                "{directive}\n[open]\npath = {}\nuse chroot = no\n",
+                module_dir.display()
+            ),
+        )
+        .expect("write daemon config");
+        let (port, held_listener) = allocate_test_port();
+        drop(held_listener);
+        let daemon_config = DaemonConfig::builder()
+            .disable_default_paths()
+            .arguments([
+                OsString::from("--config"),
+                config_file.as_os_str().to_owned(),
+                OsString::from("--no-detach"),
+                OsString::from("--address"),
+                OsString::from("127.0.0.1"),
+                OsString::from("--port"),
+                OsString::from(port.to_string()),
+            ])
+            .build();
+        let error = crate::run_async_daemon(daemon_config)
+            .expect_err("an unresolvable daemon id must be refused");
+        let rendered = error.message().to_string();
+        assert!(
+            rendered.contains("async-daemon does not support privileged"),
+            "{directive}: {rendered}"
+        );
+    }
+}
 /// A root async daemon must refuse to start even with an unprivileged module.
 ///
 /// WHY: a root daemon drops every session to `nobody` when the module names no

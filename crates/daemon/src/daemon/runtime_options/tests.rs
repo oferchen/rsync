@@ -1310,4 +1310,38 @@ mod runtime_options_tests {
             _ => panic!("an empty global lock file must fail to open, not use the default"),
         }
     }
+
+    /// A `daemon uid` or `daemon gid` the host cannot resolve loads: the value
+    /// is kept for the per-connection refusal, and the gid wins when both
+    /// fail, in either order, because upstream checks the gid first.
+    ///
+    /// upstream: clientserver.c:1506-1532 `start_daemon()`.
+    #[test]
+    fn runtime_options_defers_an_unresolvable_daemon_id() {
+        let user = || UnresolvedId::Uid("oc_no_such_user_zz".to_owned());
+        let group = || UnresolvedId::Gid("oc_no_such_group_zz".to_owned());
+        let cases = [
+            ("daemon uid = oc_no_such_user_zz\n", user()),
+            ("daemon gid = oc_no_such_group_zz\n", group()),
+            (
+                "daemon uid = oc_no_such_user_zz\ndaemon gid = oc_no_such_group_zz\n",
+                group(),
+            ),
+            (
+                "daemon gid = oc_no_such_group_zz\ndaemon uid = oc_no_such_user_zz\n",
+                group(),
+            ),
+            ("daemon gid = 0\ndaemon uid = oc_no_such_user_zz\n", user()),
+        ];
+        for (text, expected) in cases {
+            let dir = TempDir::new().expect("config dir");
+            let config = dir.path().join("rsyncd.conf");
+            fs::write(&config, text).expect("write config");
+            let options =
+                RuntimeOptions::parse(&[OsString::from("--config"), config.into_os_string()])
+                    .expect("an unresolvable daemon id must load");
+            assert_eq!(options.unresolved_daemon_id, Some(expected), "{text}");
+            assert_eq!(options.daemon_uid, None, "{text}");
+        }
+    }
 }
