@@ -4583,4 +4583,157 @@ mod config_parsing_tests {
             "the later plain `gid` replaces the deferred one"
         );
     }
+
+    /// Parses `config` with one data directory substituted for `{data}`.
+    fn parse_with_data(config: &str) -> ParsedConfigModules {
+        let dir = TempDir::new().expect("create temp dir");
+        let data = section_model_data_dir(&dir);
+        let file = write_config(&config.replace("{data}", &data));
+        parse_config_modules(file.path()).expect("parse succeeds")
+    }
+
+    /// An empty module `secrets file` is set, not unset: the module refuses
+    /// every login with "no secrets file" instead of reading the global file.
+    ///
+    /// upstream: loadparm.c:382-385 `string_set()` stores `""`; loadparm.c:348
+    /// `FN_LOCAL_STRING` returns the section's `""`; authenticate.c:149-150
+    /// `if (!fname || !*fname) return "no secrets file";`.
+    #[test]
+    fn empty_module_secrets_file_overrides_the_global_one() {
+        let result = parse_with_data(&format!(
+            "use chroot = no\nsecrets file = {secrets}\n\
+             [empty]\npath = {{data}}\nauth users = alice\nsecrets file =\n\
+             [inherits]\npath = {{data}}\nauth users = alice\n",
+            secrets = abs("/etc/rsyncd.secrets")
+        ));
+        assert_eq!(module_named(&result, "empty").secrets_file, None);
+        assert_eq!(
+            module_named(&result, "inherits").secrets_file,
+            Some(PathBuf::from(abs("/etc/rsyncd.secrets")))
+        );
+    }
+
+    /// An empty module `uid`/`gid` drops the global one, so a root daemon
+    /// runs the module as nobody and sets no gid.
+    ///
+    /// upstream: clientserver.c:837 `p = *lp_uid(module_id) ? lp_uid(module_id)
+    /// : am_root ? NOBODY_USER : NULL;` and :848 `*lp_gid(module_id) ? ... : NULL`.
+    #[test]
+    fn empty_module_uid_and_gid_override_the_global_ones() {
+        let result = parse_with_data(
+            "use chroot = no\nuid = 0\ngid = 0\n\
+             [empty]\npath = {data}\nuid =\ngid =\n\
+             [inherits]\npath = {data}\n",
+        );
+        let empty = module_named(&result, "empty");
+        assert_eq!(empty.uid, None);
+        assert_eq!(empty.gid, None);
+        let inherits = module_named(&result, "inherits");
+        assert_eq!(inherits.uid, Some(0));
+        assert!(inherits.gid.is_some());
+    }
+
+    /// An empty module `exclude`, `include` or `filter` adds no rules and
+    /// replaces the global ones.
+    ///
+    /// upstream: clientserver.c:937-956 parses `lp_filter`, `lp_include_from`,
+    /// `lp_include`, `lp_exclude_from`, `lp_exclude` of the module; an empty
+    /// string yields no rule.
+    #[test]
+    fn empty_module_rule_lists_clear_the_global_ones() {
+        let result = parse_with_data(
+            "use chroot = no\nexclude = *.tmp\ninclude = *.rs\nfilter = - *.o\n\
+             [empty]\npath = {data}\nexclude =\ninclude =\nfilter =\n\
+             [inherits]\npath = {data}\n",
+        );
+        let empty = module_named(&result, "empty");
+        assert!(empty.exclude.is_empty());
+        assert!(empty.include.is_empty());
+        assert!(empty.filter.is_empty());
+        let inherits = module_named(&result, "inherits");
+        assert_eq!(inherits.exclude, vec!["*.tmp"]);
+        assert_eq!(inherits.include, vec!["*.rs"]);
+        assert_eq!(inherits.filter, vec!["- *.o"]);
+    }
+
+    /// The remaining module string parameters with a NULL default: an empty
+    /// value overrides the global one (log.c:225-228 then opens no log file).
+    #[test]
+    fn empty_module_strings_override_the_global_ones() {
+        let result = parse_with_data(&format!(
+            "use chroot = no\ncomment = shared\nlog file = {log}\n\
+             exclude from = {ex}\ninclude from = {inc}\n\
+             [empty]\npath = {{data}}\ncomment =\nlog file =\n\
+             exclude from =\ninclude from =\n\
+             [inherits]\npath = {{data}}\n",
+            log = abs("/var/log/rsyncd.log"),
+            ex = abs("/etc/ex.rules"),
+            inc = abs("/etc/inc.rules"),
+        ));
+        let empty = module_named(&result, "empty");
+        assert_eq!(empty.comment, None);
+        assert_eq!(empty.log_file, None);
+        assert_eq!(empty.exclude_from, None);
+        assert_eq!(empty.include_from, None);
+        let inherits = module_named(&result, "inherits");
+        assert_eq!(inherits.comment.as_deref(), Some("shared"));
+        assert_eq!(
+            inherits.log_file,
+            Some(PathBuf::from(abs("/var/log/rsyncd.log")))
+        );
+        assert_eq!(
+            inherits.exclude_from,
+            Some(PathBuf::from(abs("/etc/ex.rules")))
+        );
+        assert_eq!(
+            inherits.include_from,
+            Some(PathBuf::from(abs("/etc/inc.rules")))
+        );
+    }
+
+    /// An empty `log format` is the empty format, not the built-in default:
+    /// it writes no per-file rows (log.c:871) but still `deleting` lines
+    /// (log.c:1012-1015). Both the module and the global arm store it.
+    #[test]
+    fn empty_log_format_replaces_the_default_format() {
+        let result = parse_with_data(
+            "use chroot = no\n\
+             [module]\npath = {data}\nlog format =\n\
+             [default]\npath = {data}\n\
+             [global]\nlog format =\n\
+             [global_empty]\npath = {data}\n",
+        );
+        assert_eq!(
+            module_named(&result, "module").log_format.as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            module_named(&result, "default").log_format.as_deref(),
+            Some("%o %h [%a] %m (%u) %f %l")
+        );
+        assert_eq!(
+            module_named(&result, "global_empty").log_format.as_deref(),
+            Some("")
+        );
+    }
+
+    /// An empty global value is set too: a later `[global]` section that
+    /// empties `exclude` gives every module declared after it no rules, while
+    /// a module declared before keeps the value it copied.
+    ///
+    /// upstream: loadparm.c:394-398 `init_section()` copies `Vars.l`, `""`
+    /// included, and loadparm.c:348 prefers the copied value.
+    #[test]
+    fn empty_global_value_clears_an_earlier_global_value() {
+        let result = parse_with_data(
+            "use chroot = no\nexclude = *.tmp\ndont compress =\n\
+             [before]\npath = {data}\n\
+             [global]\nexclude =\n\
+             [after]\npath = {data}\n",
+        );
+        assert_eq!(module_named(&result, "before").exclude, vec!["*.tmp"]);
+        assert!(module_named(&result, "after").exclude.is_empty());
+        // loadparm.c:46 seeds the built-in list only when nothing set it.
+        assert_eq!(module_named(&result, "after").dont_compress, None);
+    }
 }

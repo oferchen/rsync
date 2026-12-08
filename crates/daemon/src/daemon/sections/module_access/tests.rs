@@ -703,6 +703,56 @@ mod module_access_tests {
         )
     }
 
+    /// SECURITY: a module whose own `secrets file` is empty refuses the right
+    /// password with "no secrets file" even though the global section names a
+    /// readable secrets file that holds it. Reading the global file here would
+    /// let in a client that rsync 3.5.2 turns away.
+    ///
+    /// upstream: loadparm.c:348 `FN_LOCAL_STRING` returns the module's `""`;
+    /// authenticate.c:149-150 `if (!fname || !*fname) return "no secrets file";`.
+    #[test]
+    fn empty_module_secrets_file_refuses_the_password_the_global_file_holds() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let secrets = dir.path().join("secrets");
+        fs::write(&secrets, "alice:password123\n").expect("write secrets");
+        let data = dir.path().join("data");
+        fs::create_dir(&data).expect("create data dir");
+        let config = dir.path().join("rsyncd.conf");
+        fs::write(
+            &config,
+            format!(
+                "use chroot = no\nstrict modes = no\nsecrets file = {}\n\
+                 [empty]\npath = {data}\nauth users = alice\nsecrets file =\n\
+                 [inherits]\npath = {data}\nauth users = alice\n",
+                secrets.display(),
+                data = data.display(),
+            ),
+        )
+        .expect("write config");
+        let parsed = parse_config_modules(&config).expect("parse config");
+        let module = |name: &str| {
+            parsed
+                .modules
+                .iter()
+                .find(|module| module.name == name)
+                .expect("module present")
+        };
+        let challenge = "challenge";
+        let response = client_digest("password123", challenge);
+        let check = |name: &str| {
+            verify_secret_response(
+                module(name),
+                "alice",
+                None,
+                challenge,
+                &response,
+                DaemonAuthDigest::Md5,
+                None,
+            )
+        };
+        assert_eq!(check("empty"), Err(SecretRefusal::NoSecretsFile));
+        assert_eq!(check("inherits"), Ok(()));
+    }
     /// A shared `@group:secret` line authenticates a member authorized through
     /// that same group token. Upstream matches such a line against the group
     /// name that `auth users` resolved, so the shared entry is the credential

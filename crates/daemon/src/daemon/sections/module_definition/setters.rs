@@ -32,7 +32,6 @@ macro_rules! last_wins_setters {
 
 last_wins_setters! {
     set_path => path: PathBuf,
-    set_secrets_file => secrets_file: PathBuf,
     set_hosts_allow => hosts_allow: Vec<HostPattern>,
     set_hosts_deny => hosts_deny: Vec<HostPattern>,
     set_read_only => read_only: bool,
@@ -40,8 +39,6 @@ last_wins_setters! {
     set_numeric_ids => numeric_ids: Option<bool>,
     set_listable => listable: bool,
     set_use_chroot => use_chroot: Option<bool>,
-    set_uid => uid: Result<u32, String>,
-    set_gid => gid: Result<GidSetting, String>,
     set_timeout => timeout: Option<NonZeroU64>,
     set_max_connections => max_connections: MaxConnections,
     set_incoming_chmod => incoming_chmod: Option<String>,
@@ -64,10 +61,7 @@ last_wins_setters! {
     set_charset => charset: Option<String>,
     set_forward_lookup => forward_lookup: bool,
     set_strict_modes => strict_modes: bool,
-    set_exclude_from => exclude_from: PathBuf,
-    set_include_from => include_from: PathBuf,
     set_open_noatime => open_noatime: Option<bool>,
-    set_log_file => log_file: PathBuf,
     /// Sets the per-module `reverse lookup` override.
     ///
     /// upstream: daemon-parm.txt:63 `reverse_lookup` BOOL, P_LOCAL.
@@ -87,12 +81,37 @@ last_wins_setters! {
     set_syslog_facility => syslog_facility: String,
 }
 
-/// Generates the setters for the filter-rule slots, which hold `Vec<String>`
-/// rather than `Option<String>`.
+/// Generates the setters for the string parameters an empty value overrides.
 ///
-/// These three are the only P_LOCAL slots on the builder that are not
-/// `Option`-shaped, so they are the only ones whose type can express
-/// accumulation at all. That is exactly why they need saying out loud: for
+/// Each stores `Some(Some(value))`; the parser stores `Some(None)` for an
+/// empty value, which `finish` keeps instead of inheriting the global default.
+macro_rules! last_wins_overriding_setters {
+    ($( $setter:ident => $field:ident : $ty:ty ),+ $(,)?) => {
+        impl ModuleDefinitionBuilder {
+            $(
+                fn $setter(&mut self, value: $ty) {
+                    self.$field = Some(Some(value));
+                }
+            )+
+        }
+    };
+}
+
+last_wins_overriding_setters! {
+    set_secrets_file => secrets_file: PathBuf,
+    set_uid => uid: Result<u32, String>,
+    set_gid => gid: Result<GidSetting, String>,
+    set_exclude_from => exclude_from: PathBuf,
+    set_include_from => include_from: PathBuf,
+    set_log_file => log_file: PathBuf,
+}
+
+/// Generates the setters for the filter-rule slots, which hold
+/// `Option<Vec<String>>` rather than `Option<String>`.
+///
+/// These three are the only P_LOCAL slots on the builder whose value is a
+/// `Vec`, so they are the only ones whose type can express accumulation at
+/// all. That is exactly why they need saying out loud: for
 /// every `Option` field above, "a repeat replaces" is true by construction
 /// and no code has to enforce it, while here it has to be written down.
 ///
@@ -108,7 +127,7 @@ macro_rules! last_wins_rule_setters {
             $(
                 $(#[$attr])*
                 fn $setter(&mut self, value: Vec<String>) {
-                    self.$field = value;
+                    self.$field = Some(value);
                 }
             )+
         }
@@ -132,9 +151,10 @@ last_wins_rule_setters! {
 
 impl ModuleDefinitionBuilder {
     /// Stores the module `comment`, where an empty directive value means "no
-    /// comment" and is represented by `None` rather than by an unset field.
+    /// comment" and is represented by `Some(None)` rather than by an unset
+    /// field, so it overrides a global `comment`.
     fn set_comment(&mut self, comment: Option<String>) {
-        self.comment = comment;
+        self.comment = Some(comment);
     }
 
     /// Stores the `auth users` list. An empty list is an explicit "no

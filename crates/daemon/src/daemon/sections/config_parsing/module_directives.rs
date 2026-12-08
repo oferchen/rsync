@@ -41,6 +41,23 @@ fn is_global_only_directive(key: &str) -> bool {
     GLOBAL_ONLY_DIRECTIVES.contains(&key)
 }
 
+/// Stores a `filter`/`exclude`/`include` value as its single rule string; an
+/// empty value is no rule at all.
+fn rule_value(value: &str) -> Vec<String> {
+    if value.is_empty() {
+        Vec::new()
+    } else {
+        vec![value.to_owned()]
+    }
+}
+
+/// Returns `value` unless it is empty. An empty string value is still a set
+/// value (loadparm.c:382-385 `string_set()` stores `""`), so callers store
+/// the `None` this returns as an explicit override, not as "unset".
+fn non_empty(value: &str) -> Option<&str> {
+    (!value.is_empty()).then_some(value)
+}
+
 /// Applies a single per-module directive to the builder.
 ///
 /// Unknown keys are accepted here; the parser already reported them.
@@ -95,8 +112,10 @@ fn apply_module_directive(
         }
         // upstream: authenticate.c:131-159 check_secret() opens the file when a
         // client authenticates, so a missing or unusable file fails only that
-        // authentication. An empty value is legal and means no secrets file.
-        "secretsfile" if value.is_empty() => builder.secrets_file = None,
+        // authentication. An empty value is stored as "" and overrides a global
+        // `secrets file`, so every login fails with "no secrets file"
+        // (authenticate.c:149-150).
+        "secretsfile" if value.is_empty() => builder.secrets_file = Some(None),
         "secretsfile" => builder.set_secrets_file(daemon_parameter_path(value)),
         // upstream: an empty P_STRING stores "", which refuses nothing.
         "refuseoptions" if value.is_empty() => builder.refuse_options = Some(Vec::new()),
@@ -159,10 +178,11 @@ fn apply_module_directive(
                 builder.set_munge_symlinks(parsed);
             }
         }
-        // upstream: clientserver.c:837 - an empty `uid` means the default
-        // (`*lp_uid(i) ? ... : am_root ? NOBODY_USER : NULL`).
-        "uid" if value.is_empty() => builder.uid = None,
-        "gid" if value.is_empty() => builder.gid = None,
+        // upstream: clientserver.c:837 and :848 - an empty `uid`/`gid` means
+        // the default (`*lp_uid(i) ? ... : am_root ? NOBODY_USER : NULL`), and
+        // as a stored "" it overrides a global `uid`/`gid` (loadparm.c:347-348).
+        "uid" if value.is_empty() => builder.uid = Some(None),
+        "gid" if value.is_empty() => builder.gid = Some(None),
         // upstream: clientserver.c:837-874 resolves the names when a client
         // selects the module, so a value that does not resolve now is kept
         // and refuses only that module.
@@ -215,15 +235,12 @@ fn apply_module_directive(
                 builder.set_transfer_logging(parsed);
             }
         }
-        "logformat" => {
-            let format = if value.is_empty() {
-                None
-            } else {
-                Some(value.to_owned())
-            };
-            builder.set_log_format(format);
-        }
-        "logfile" if value.is_empty() => builder.log_file = None,
+        // upstream: log.c:871 - an empty format writes no per-file rows
+        // (`deleting` lines still go out); it is not the built-in default.
+        "logformat" => builder.set_log_format(Some(value.to_owned())),
+        // upstream: an empty value overrides a global `log file`; log.c:225-228
+        // log_init() then logs the module through syslog.
+        "logfile" if value.is_empty() => builder.log_file = Some(None),
         "logfile" => builder.set_log_file(daemon_parameter_path(value)),
         "dontcompress" => {
             let patterns = if value.is_empty() {
@@ -306,36 +323,26 @@ fn apply_module_directive(
         // daemon's working directory at read time (pre-change_dir, so the
         // launch cwd), never against the config file's directory. See
         // `daemon_parameter_path` for the storage rule.
-        "excludefrom" if value.is_empty() => builder.exclude_from = None,
+        "excludefrom" if value.is_empty() => builder.exclude_from = Some(None),
         "excludefrom" => builder.set_exclude_from(daemon_parameter_path(value)),
         // upstream: daemon-parm.txt - `include_from` STRING, default NULL.
         // Same storage rule as `exclude from` above: the value is kept
         // verbatim and resolved at read time against the daemon's cwd.
-        "includefrom" if value.is_empty() => builder.include_from = None,
+        "includefrom" if value.is_empty() => builder.include_from = Some(None),
         "includefrom" => builder.set_include_from(daemon_parameter_path(value)),
         // upstream: daemon-parm.txt:27 - `filter` STRING, P_LOCAL. Last-wins like
         // every other directive: `do_parameter()` reaches `string_set()`, which
         // overwrites the previous value
         // (loadparm.c:571-573), so a second `filter` line REPLACES the first.
         // It does not extend it - a value carrying several rules says so with
-        // whitespace inside that one value.
-        "filter" => {
-            if !value.is_empty() {
-                builder.set_filter(vec![value.to_owned()]);
-            }
-        }
+        // whitespace inside that one value. An empty value is stored as "" and
+        // clears the global rules, since clientserver.c:937-956 parses only the
+        // module's own value.
+        "filter" => builder.set_filter(rule_value(value)),
         // upstream: daemon-parm.txt:25 - `exclude` STRING, P_LOCAL.
-        "exclude" => {
-            if !value.is_empty() {
-                builder.set_exclude(vec![value.to_owned()]);
-            }
-        }
+        "exclude" => builder.set_exclude(rule_value(value)),
         // upstream: daemon-parm.txt:31 - `include` STRING, P_LOCAL.
-        "include" => {
-            if !value.is_empty() {
-                builder.set_include(vec![value.to_owned()]);
-            }
-        }
+        "include" => builder.set_include(rule_value(value)),
         // upstream: daemon-parm.txt:63 `reverse_lookup` BOOL, P_LOCAL. Consumed
         // per-module at clientserver.c:768 `lp_reverse_lookup(i)`.
         "reverselookup" => {

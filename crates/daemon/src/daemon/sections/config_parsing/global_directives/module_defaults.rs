@@ -9,19 +9,24 @@
 /// upstream: loadparm.c - when a P_LOCAL parameter appears in the global
 /// section, it sets the default value (`def_ptr`) that all subsequently
 /// parsed modules inherit via `init_section()` / `copy_section()`.
+///
+/// For the string parameters `Some(None)` (or `Some(vec![])` for the rule
+/// lists) is an explicit empty value: loadparm.c:382-385 `string_set()`
+/// stores `""`, which is set, so it replaces the built-in default and an
+/// earlier global value alike.
 #[derive(Clone, Default)]
 struct GlobalModuleDefaults {
-    exclude: Vec<String>,
-    include: Vec<String>,
-    filter: Vec<String>,
+    exclude: Option<Vec<String>>,
+    include: Option<Vec<String>>,
+    filter: Option<Vec<String>>,
     max_verbosity: Option<i32>,
     transfer_logging: Option<bool>,
     log_format: Option<String>,
-    log_file: Option<PathBuf>,
+    log_file: Option<Option<PathBuf>>,
     hosts_allow: Option<Vec<HostPattern>>,
     hosts_deny: Option<Vec<HostPattern>>,
     timeout: Option<Option<NonZeroU64>>,
-    dont_compress: Option<String>,
+    dont_compress: Option<Option<String>>,
     read_only: Option<bool>,
     write_only: Option<bool>,
     listable: Option<bool>,
@@ -39,16 +44,16 @@ struct GlobalModuleDefaults {
     syslog_tag: Option<String>,
     syslog_facility: Option<String>,
     open_noatime: Option<Option<bool>>,
-    exclude_from: Option<PathBuf>,
-    include_from: Option<PathBuf>,
-    comment: Option<String>,
-    early_exec: Option<String>,
-    pre_xfer_exec: Option<String>,
-    post_xfer_exec: Option<String>,
-    name_converter: Option<String>,
-    temp_dir: Option<String>,
+    exclude_from: Option<Option<PathBuf>>,
+    include_from: Option<Option<PathBuf>>,
+    comment: Option<Option<String>>,
+    early_exec: Option<Option<String>>,
+    pre_xfer_exec: Option<Option<String>>,
+    post_xfer_exec: Option<Option<String>>,
+    name_converter: Option<Option<String>>,
+    temp_dir: Option<Option<String>>,
     path: Option<PathBuf>,
-    charset: Option<String>,
+    charset: Option<Option<String>>,
     /// Global-section default for the module `uid`.
     ///
     /// upstream: daemon-parm.txt `Locals:` - `uid`/`gid` are P_LOCAL. A value in
@@ -56,9 +61,9 @@ struct GlobalModuleDefaults {
     /// inherits (clientserver.c:833,844 read the per-module value). These are
     /// distinct from the P_GLOBAL `daemon uid`/`daemon gid` process-wide drop
     /// (clientserver.c:1496,1509 `lp_daemon_gid`/`lp_daemon_uid`).
-    uid: Option<Result<u32, String>>,
+    uid: Option<Option<Result<u32, String>>>,
     /// Global-section default for the module `gid`; see `uid`.
-    gid: Option<Result<GidSetting, String>>,
+    gid: Option<Option<Result<GidSetting, String>>>,
     /// Global-section default for the module `auth users`.
     ///
     /// upstream: daemon-parm.txt:20 marks `auth users` P_LOCAL, so a
@@ -100,14 +105,11 @@ impl GlobalModuleDefaults {
         fn copied_or_latest<T: Clone>(copied: Option<&T>, latest: Option<&T>) -> Option<T> {
             copied.or(latest).cloned()
         }
-        fn copied_or_latest_list(copied: &[String], latest: &[String]) -> Vec<String> {
-            if copied.is_empty() { latest } else { copied }.to_vec()
-        }
         Self {
             // FN_LOCAL_STRING with a NULL default.
-            exclude: copied_or_latest_list(&snapshot.exclude, &latest.exclude),
-            include: copied_or_latest_list(&snapshot.include, &latest.include),
-            filter: copied_or_latest_list(&snapshot.filter, &latest.filter),
+            exclude: copied_or_latest(snapshot.exclude.as_ref(), latest.exclude.as_ref()),
+            include: copied_or_latest(snapshot.include.as_ref(), latest.include.as_ref()),
+            filter: copied_or_latest(snapshot.filter.as_ref(), latest.filter.as_ref()),
             log_file: copied_or_latest(snapshot.log_file.as_ref(), latest.log_file.as_ref()),
             hosts_allow: copied_or_latest(
                 snapshot.hosts_allow.as_ref(),
