@@ -38,6 +38,20 @@ pub(crate) type SourceFd = std::os::fd::RawFd;
 #[cfg(not(unix))]
 pub(crate) type SourceFd = ();
 
+/// The descriptor of an opened source file, so the xattr re-read can reach
+/// the same entry; `None` where descriptors are not used.
+pub(crate) fn source_fd_of(file: &std::fs::File) -> Option<SourceFd> {
+    #[cfg(unix)]
+    {
+        Some(std::os::fd::AsRawFd::as_raw_fd(file))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        None
+    }
+}
+
 /// Context for the generator role during a transfer.
 ///
 /// Holds protocol state, configuration, file list, and filter rules needed

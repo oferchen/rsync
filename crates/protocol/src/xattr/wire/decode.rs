@@ -270,13 +270,15 @@ pub fn recv_xattr_request<R: Read>(
             .ok_or_else(|| {
                 protocol_violation(format!("[sender] could not find xattr #{num} for {fname}"))
             })?;
-        // upstream: xattrs.c:767-771 - only an item sent abbreviated and not
-        // yet requested may be asked for.
+        // upstream: xattrs.c:767-771 - only an item sent abbreviated and
+        // still XSTATE_ABBREV may be asked for: one already requested, in
+        // this request or an earlier one for any file sharing the list, is
+        // fatal. The message names the item by its local name (`rxa->name`).
         let entry = &list.entries()[idx];
-        if !entry.should_abbreviate() || entry.state() == XattrState::Todo {
+        if !entry.should_abbreviate() || entry.state() != XattrState::Abbrev {
             return Err(protocol_violation(format!(
                 "[sender] internal abbrev error on {fname} ({}, len={})!",
-                entry.name_str(),
+                String::from_utf8_lossy(entry.local_name()),
                 entry.datum_len()
             )));
         }

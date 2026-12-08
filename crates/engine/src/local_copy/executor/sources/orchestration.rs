@@ -1071,6 +1071,7 @@ fn completed_run_exit_error(
         || context.unsupported_operation_skipped()
         || context.sender_remove_error_occurred()
         || context.make_way_error_occurred()
+        || context.xattr_reread_error_occurred()
         || context.create_error_occurred()
         || context.source_read_error_occurred()
         || context.io_error_requires_partial_exit();

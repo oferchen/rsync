@@ -8,12 +8,13 @@
 //!
 //! - `xattrs.c` - `send_xattr_request()`, `send_xattr()`
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 use md5::{Digest, Md5};
 
 use crate::varint::write_varint;
-use crate::xattr::{MAX_FULL_DATUM, MAX_XATTR_DIGEST_LEN, XattrList};
+use crate::xattr::{MAX_FULL_DATUM, MAX_XATTR_DIGEST_LEN, XattrEntry, XattrList, XattrState};
 
 /// Sends xattr data to the wire.
 ///
@@ -154,64 +155,66 @@ pub fn send_xattr_values<W: Write>(writer: &mut W, list: &XattrList) -> io::Resu
     Ok(())
 }
 
-/// Writes the sender-side response to the generator's xattr abbreviation request.
+/// Writes the sender's answer to a generator request (`fname != NULL`,
+/// `f_out >= 0`).
 ///
-/// Mirrors upstream `xattrs.c:send_xattr_request()` when called by the
-/// sender (`fname != NULL`, `f_out >= 0`). For every entry the generator
-/// flagged via `XSTATE_TODO`, emits the delta-encoded 1-based `num`, the full
-/// value length, and the value bytes. A trailing `0` varint terminates the
-/// stream, matching upstream's `write_byte(f_out, 0)`.
+/// For each abbreviated item of `list` the request marked `XSTATE_TODO`, it
+/// marks the item answered (`XSTATE_DONE`), writes its delta-encoded 1-based
+/// `num`, then the value `value_of` returns for it - its length and bytes, or
+/// a zero length when it returns none. A trailing `0` varint ends the stream,
+/// matching upstream's `write_byte(f_out, 0)`.
 ///
-/// The list passed in must have entries with `state().needs_send()` true for
-/// the items the generator requested. After writing, those entries' states are
-/// reset to [`XattrState::Done`](crate::xattr::XattrState::Done) to match
-/// upstream's `rxa->datum[0] = XSTATE_DONE`.
+/// `value_of` is where the sender re-reads the item (upstream's
+/// `get_xattr_data()`); it gets the writer too, so a failure's diagnostics
+/// are emitted after the item's `num`, where upstream emits them.
 ///
 /// # Wire Format
 ///
 /// ```text
-/// For each entry where state.needs_send() is true:
+/// For each requested item:
 ///   rel_num : varint  // num - prior_req (1-based, delta-encoded)
-///   length  : varint
+///   length  : varint  // 0 when the re-read failed
 ///   value   : bytes[length]
 /// terminator: varint  // 0 signals end of stream
 /// ```
 ///
 /// # Upstream Reference
 ///
-/// - `xattrs.c:651-703` - `send_xattr_request()` sender path (`fname != NULL`)
-/// - `sender.c:469-486` - called from `write_ndx_and_attrs()` on the sender
+/// - `xattrs.c:649-700` - `send_xattr_request()` sender path (`fname != NULL`)
+/// - `sender.c:477-494` - called from `write_ndx_and_attrs()` on the sender
 ///   when echoing iflags that include `ITEM_REPORT_XATTR`.
-///
-/// The value written is the entry's datum. A sender refreshes each
-/// requested entry from the file first ([`XattrEntry::refresh_value`]), as
-/// upstream re-reads it with `get_xattr_data()` (`xattrs.c:686-697`).
-///
-/// [`XattrEntry::refresh_value`]: crate::xattr::XattrEntry::refresh_value
-pub fn send_sender_xattr_response<W: Write>(
+pub fn send_sender_xattr_response<W, F>(
     writer: &mut W,
     list: &mut XattrList,
-) -> io::Result<()> {
-    use crate::xattr::XattrState;
-
+    mut value_of: F,
+) -> io::Result<()>
+where
+    W: Write + ?Sized,
+    F: for<'e> FnMut(&mut W, &'e XattrEntry) -> io::Result<Option<Cow<'e, [u8]>>>,
+{
     let mut prior_req = 0i32;
     for entry in list.entries_mut() {
-        if !entry.state().needs_send() {
+        // upstream: xattrs.c:658-672 - only a long datum still XSTATE_TODO.
+        if entry.datum_len() <= MAX_FULL_DATUM || entry.state() != XattrState::Todo {
             continue;
         }
+        // upstream: xattrs.c:674 - flag that we handled this abbreviated item.
+        entry.set_state(XattrState::Done);
         let num = entry.num() as i32;
-        // upstream: write_varint(f_out, rxa->num - prior_req)
         write_varint(writer, num - prior_req)?;
         prior_req = num;
-        // upstream: write_varint(f_out, len); write_bigbuf(f_out, ptr, len)
-        write_varint(writer, entry.datum_len() as i32)?;
-        writer.write_all(entry.datum())?;
-        // upstream: rxa->datum[0] = XSTATE_DONE after emission
-        entry.set_state(XattrState::Done);
+        match value_of(writer, entry)? {
+            Some(value) => {
+                // upstream: xattrs.c:694-695 - "length might have changed!"
+                write_varint(writer, value.len() as i32)?;
+                writer.write_all(&value)?;
+            }
+            // upstream: xattrs.c:690 - a failed re-read is answered with 0.
+            None => write_varint(writer, 0)?,
+        }
     }
-    // upstream: write_byte(f_out, 0) - terminate the stream
-    write_varint(writer, 0)?;
-    Ok(())
+    // upstream: xattrs.c:699 - write_byte(f_out, 0) ends the list.
+    write_varint(writer, 0)
 }
 
 /// Computes the abbreviation checksum for a large xattr value.

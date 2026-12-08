@@ -218,6 +218,64 @@ impl SourceOpen {
     }
 }
 
+impl SourceOpen {
+    /// Whether a symlinked leaf is followed (`--copy-links` /
+    /// `--copy-unsafe-links`), so the descriptor [`Self::open`] returns may be
+    /// a symlink's target rather than the entry itself.
+    #[cfg(all(target_os = "linux", feature = "xattr"))]
+    pub(crate) fn follows_symlinks(&self) -> bool {
+        self.follow_symlinks
+    }
+
+    /// Re-reads attribute `local_name` of `path`'s entry itself, a final
+    /// symlink never followed whatever the symlink mode: the parent through
+    /// the same resolver [`Self::open`] uses, the leaf looked up in it, and
+    /// nothing of the entry opened. With no root, or without `/proc/self/fd`,
+    /// the path itself is read. A refused parent is the query's error.
+    ///
+    /// upstream: `xattrs.c:199-200` - the request re-read is
+    /// `sys_lgetxattr(fname)`, which needs no read permission and reads the
+    /// entry, never its target.
+    #[cfg(all(target_os = "linux", feature = "xattr"))]
+    pub(crate) fn reread_xattr(&self, path: &Path, local_name: &[u8]) -> metadata::StagedRead {
+        use metadata::RereadSource;
+        use std::os::fd::AsFd;
+        #[cfg(test)]
+        if let Some(hook) = self.before_open {
+            hook(path);
+        }
+        let beneath = |dir: std::os::fd::BorrowedFd<'_>, leaf: &std::ffi::OsStr| {
+            metadata::reread_xattr(RereadSource::Beneath { dir, leaf }, local_name)
+        };
+        let by_path = || metadata::reread_xattr(RereadSource::Path(path), local_name);
+        if !fast_io::xattr::fd_reads_supported() {
+            return by_path();
+        }
+        let reached = if let Some(root) = self.confine_root.as_deref()
+            && let Ok(relative) = path.strip_prefix(root.root())
+        {
+            root.with_entry(relative, beneath)
+        } else if let Some(base) = self.files_from.as_deref() {
+            base.with_entry(path, beneath)
+        } else if let Some(held) = self
+            .pinned_roots
+            .as_deref()
+            .and_then(|roots| roots.held_root(path))
+        {
+            held.and_then(|held| {
+                fast_io::confined_open::with_entry_beneath(
+                    held.anchor.as_fd(),
+                    &held.relative,
+                    beneath,
+                )
+            })
+        } else {
+            return by_path();
+        };
+        reached.unwrap_or_else(metadata::StagedRead::Query)
+    }
+}
+
 /// Batches `requests` under the pinned source roots: one batch per held root,
 /// anchored at its descriptor, and one leaf-only batch for the paths no root
 /// covers. A root that fails its identity check is left to the synchronous
@@ -380,6 +438,35 @@ fn try_open_noatime(_path: &Path) -> io::Result<Option<fs::File>> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    /// With no pinned or confined root the entry is still read itself, in
+    /// either symlink mode: a final symlink is the link, not its target, as
+    /// `lgetxattr(2)` by path reads it.
+    /// upstream: xattrs.c:199-200 get_xattr_data().
+    #[cfg(all(target_os = "linux", feature = "xattr"))]
+    #[test]
+    fn reread_without_roots_reads_a_symlink_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("f");
+        std::fs::write(&target, b"data").unwrap();
+        xattr::set(&target, "user.t", b"v").expect("the temp filesystem must store user xattrs");
+        std::os::unix::fs::symlink("f", dir.path().join("link")).unwrap();
+        for follow_symlinks in [false, true] {
+            let open = SourceOpen::new(None, None, follow_symlinks, false);
+            assert!(
+                matches!(open.reread_xattr(&target, b"user.t"), metadata::StagedRead::Value(v) if v == b"v"),
+                "follow_symlinks={follow_symlinks}: the file's own value"
+            );
+            match open.reread_xattr(&dir.path().join("link"), b"user.t") {
+                metadata::StagedRead::Query(error) => {
+                    assert_eq!(error.raw_os_error(), Some(fast_io::errno::ENODATA));
+                }
+                other => panic!(
+                    "follow_symlinks={follow_symlinks}: the link itself, not its target: {other:?}"
+                ),
+            }
+        }
+    }
 
     #[test]
     fn open_source_with_noatime_disabled_returns_readable_handle() {

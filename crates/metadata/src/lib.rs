@@ -391,7 +391,7 @@ pub use xattr::{
 pub use xattr::{CopyXattrsError, copy_xattrs_at};
 
 #[cfg(all(feature = "xattr", unix))]
-pub use xattr::{XattrReread, reread_xattr_at};
+pub use xattr::{RereadSource, StagedRead, reread_query_is_silent, reread_xattr};
 
 #[cfg(not(all(feature = "xattr", any(unix, windows))))]
 pub use xattr_stub::{

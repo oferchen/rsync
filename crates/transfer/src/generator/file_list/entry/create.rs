@@ -384,15 +384,17 @@ impl GeneratorContext {
                 flags.devices,
                 flags.specials,
             ) {
-                // Follow symlinks only for non-symlink entries (lgetxattr for symlinks)
-                let follow = !file_type.is_symlink();
                 let xattr_filter = self.xattr_name_filter();
                 let predicate = xattr_filter.map(|set| {
                     move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Sender)
                 });
                 let opts = metadata::XattrSendOptions {
                     role: metadata::XattrRole::Sender,
-                    follow_symlinks: follow,
+                    // upstream: flist.c:2066 get_xattr(fname, -1, ...) lists and
+                    // reads by path with llistxattr/lgetxattr (xattrs.c:161-162,
+                    // 199-200): the entry itself, never a symlink's target, so
+                    // -L changes the entry type but not whose xattrs are sent.
+                    follow_symlinks: false,
                     // upstream: xattrs.c:249 - `am_sender` forces user_only = 0,
                     // so the sender transmits every namespace but system.*;
                     // under --fake-super (`am_root < 0`) it also strips the

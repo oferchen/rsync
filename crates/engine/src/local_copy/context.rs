@@ -304,6 +304,11 @@ pub(crate) struct CopyContext<'a> {
     /// %s` at `FERROR_XFER`.
     // upstream: delete.c:283-285; log.c:417-418 got_xfer_error
     make_way_error: bool,
+    /// Set when the sender could not re-read an abbreviated xattr value the
+    /// generator asked for. The value goes out empty, the run continues, and
+    /// this flag drives the final `RERR_PARTIAL` (exit 23).
+    // upstream: xattrs.c:690-691 rprintf(FERROR_XFER, ...); log.c:337-338
+    xattr_reread_error: bool,
     /// Children of directory obstacles that `--max-delete` refused to delete,
     /// reported in the run's `Deletions stopped due to --max-delete limit`
     /// warning.

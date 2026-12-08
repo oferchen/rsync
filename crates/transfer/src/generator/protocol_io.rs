@@ -223,17 +223,18 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:581-585` - `recv_xattr_request()` called when
+    /// - `sender.c:586-589` - `recv_xattr_request()` called when
     ///   `preserve_xattrs && iflags & ITEM_REPORT_XATTR && do_xfers
     ///    && !(want_xattr_optim && BITS_SET(iflags, ITEM_XNAME_FOLLOWS|ITEM_LOCAL_CHANGE))`
-    /// - `xattrs.c:709-790` - `recv_xattr_request()` sender path marks entries
+    /// - `xattrs.c:709-798` - `recv_xattr_request()` sender path marks entries
     ///   `XSTATE_TODO` for items the generator wants the full value of.
     pub(super) fn read_generator_xattr_request_if_any<R: Read>(
         &self,
         reader: &mut R,
         ndx: usize,
         iflags: &ItemFlags,
-    ) -> io::Result<Option<protocol::xattr::XattrList>> {
+        lists: &mut protocol::flist::FileListWriter,
+    ) -> io::Result<Option<XattrRequest>> {
         // upstream: sender.c:587 - `preserve_xattrs && ... && do_xfers`
         if !self.config.flags.xattrs || !self.config.flags.do_xfers() {
             return Ok(None);
@@ -259,53 +260,38 @@ impl GeneratorContext {
             return Ok(None);
         }
 
-        // Build the per-file xattr list by cloning the sender-side file
-        // entry's cached xattrs so the TODO marks do not poison the cached
-        // flist xattrs. When the file entry has no xattrs the list is
-        // empty; the generator's request must still be drained because it
-        // emits at least the 0 terminator under this gate.
-        let mut list = if ndx < self.file_list.len() {
-            self.file_list[ndx]
-                .xattr_list()
-                .cloned()
-                .unwrap_or_default()
-        } else {
-            protocol::xattr::XattrList::new()
-        };
-
-        // upstream: xattrs.c:709 recv_xattr_request() marks XSTATE_TODO on
-        // matching entries and consumes the stream up to the 0 terminator.
+        // upstream: xattrs.c:715-716 - the request is applied to the one list
+        // the file-list entry indexes, shared by every file with equal xattrs,
+        // so an item asked for once stays answered for all of them.
         // upstream: xattrs.c:764 names the file by f_name(file, NULL), its
         // file-list name.
-        let fname = self
-            .file_list
-            .get(ndx)
-            .map_or_else(String::new, |entry| entry.path().display().to_string());
-        let _indices = protocol::xattr::recv_xattr_request(reader, &mut list, &fname)?;
-        Ok(Some(list))
+        let entry = self.file_list.get(ndx);
+        let fname = entry.map_or_else(String::new, |entry| entry.path().display().to_string());
+        let list = entry
+            .and_then(|entry| entry.xattr_list())
+            .and_then(|list| lists.sent_xattr_index(list));
+        let mut none = protocol::xattr::XattrList::new();
+        let target = match list.and_then(|index| lists.sent_xattr_list_mut(index)) {
+            Some(target) => target,
+            None => &mut none,
+        };
+        protocol::xattr::recv_xattr_request(reader, target, &fname)?;
+        Ok(Some(XattrRequest { list }))
     }
 
-    /// Writes NDX, iflags, and optional xattr response without a sum_head.
-    ///
-    /// Used for non-transfer items (no `ITEM_TRANSFER` in iflags) and the
-    /// `--dry-run` echo path, where upstream calls `write_ndx_and_attrs()`
-    /// without a following `write_sum_head()`. When `xattr_response` is
-    /// `Some` with entries flagged via [`XattrState::Todo`], the full values
-    /// are written immediately after iflags via
-    /// [`send_sender_xattr_response`](protocol::xattr::send_sender_xattr_response).
+    /// Writes NDX, iflags and the fields their `*_FOLLOWS` bits announce:
+    /// the part of upstream's `write_ndx_and_attrs()` before its xattr
+    /// response, which [`Self::send_xattr_response`] writes.
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:581-587` - non-transfer echo of NDX + iflags + xattr_request
-    /// - `xattrs.c:623-675` - `send_xattr_request()` sender path
-    ///
-    /// [`XattrState::Todo`]: protocol::xattr::XattrState::Todo
-    pub(super) fn write_ndx_iflags_and_xattr_response<W: Write>(
+    /// - `sender.c:477-488` - `write_ndx_and_attrs()` up to the
+    ///   `send_xattr_request()` call
+    pub(super) fn write_ndx_and_iflags<W: Write>(
         &self,
         writer: &mut W,
         ndx_codec: &mut impl NdxCodec,
         attrs: &NdxAttrs<'_>,
-        xattr_response: Option<&mut protocol::xattr::XattrList>,
     ) -> io::Result<()> {
         let NdxAttrs {
             ndx,
@@ -341,114 +327,142 @@ impl GeneratorContext {
             // byte.
             protocol::write_vstring(writer, xname.unwrap_or(&[]))?;
         }
-        // upstream: sender.c:492-496 - send_xattr_request(fname, file, f_out)
-        // is invoked from inside write_ndx_and_attrs() when ITEM_REPORT_XATTR
-        // is set in iflags. Skipping this body causes the receiver to read the
-        // following bytes as a stale xattr request, desyncing the goodbye phase.
-        let preserve_xattrs = self.config.flags.xattrs;
-        if preserve_xattrs
-            && (iflags.raw() & ItemFlags::ITEM_REPORT_XATTR != 0)
-            && let Some(list) = xattr_response
-        {
-            protocol::xattr::send_sender_xattr_response(writer, list)?;
-        }
         Ok(())
     }
 
-    /// Re-reads each requested (`XSTATE_TODO`) value in `list` from the
-    /// source file, so the response carries the file's current data.
+    /// Answers a generator request read by
+    /// [`Self::read_generator_xattr_request_if_any`]: for each item of the
+    /// shared list still marked requested, marks it answered and writes its
+    /// relative `num`, the value's current length and the value.
     ///
-    /// The file is opened through [`GeneratorContext::source_open`], the same
-    /// confined open the transfer uses, and every value is read through that
-    /// descriptor. Symlinks, devices and specials are not opened - opening
-    /// them would follow the link or touch the device - so their requests are
-    /// answered from the file-list read.
+    /// Every entry type is re-read - file, directory, symlink, device or
+    /// special - under its local name and without being opened for reading:
+    /// like upstream's `lgetxattr(2)`, the read needs no read permission and
+    /// never follows a final symlink, under `-L` too. `held` is the
+    /// transfer's own read descriptor, reused when it is the entry itself
+    /// (no symlink-following mode); otherwise the entry's parent is reached
+    /// through the same confined resolver as the transfer's open and the
+    /// leaf read in it (see [`Self::reread_entry_xattr`]).
     ///
-    /// A failed read prints upstream's two lines, sets `got_xfer_error`
-    /// (exit 23) and answers the item with a zero length.
+    /// A failed read prints upstream's lines after the item's `num`, sets
+    /// `got_xfer_error` (exit 23) and answers the item with a zero length.
     ///
     /// # Upstream Reference
     ///
-    /// - `xattrs.c:686-697` - `send_xattr_request()`: `failed to re-read
-    ///   xattr %s for %s` and `write_varint(f_out, 0)` on failure
-    /// - `xattrs.c:203-209` - `get_xattr_data()`: `rsyserr(FERROR_XFER, errno,
-    ///   "get_xattr_data: lgetxattr(%s,\"%s\",0) failed", ...)`, silent on
-    ///   `ENOTSUP`
-    /// - `sender.c:477-494` - called from `write_ndx_and_attrs()`, which runs
-    ///   only after the transfer's open succeeded
+    /// - `xattrs.c:651-703` - `send_xattr_request()` sender path:
+    ///   `XSTATE_TODO` -> `XSTATE_DONE`, `write_varint(num - prior_req)`,
+    ///   then `failed to re-read xattr %s for %s` and a zero length on
+    ///   failure, and `write_byte(f_out, 0)` after the list
+    /// - `xattrs.c:197-241` - `get_xattr_data()` with fd -1 reads by path
+    ///   (`sys_lgetxattr`) in two calls, each with its own message
+    /// - `sender.c:477-494` - called from `write_ndx_and_attrs()`: at
+    ///   `sender.c:594` for an item that is not transferred, with nothing
+    ///   open, and at `sender.c:776` after the transfer's open
+    pub(super) fn send_xattr_response<W: Write>(
+        &mut self,
+        writer: &mut super::super::writer::ServerWriter<W>,
+        lists: &mut protocol::flist::FileListWriter,
+        request: Option<XattrRequest>,
+        ndx: usize,
+        held: Option<super::context::SourceFd>,
+    ) -> io::Result<()> {
+        let Some(request) = request else {
+            return Ok(());
+        };
+        match request
+            .list
+            .and_then(|index| lists.sent_xattr_list_mut(index))
+        {
+            Some(list) => {
+                protocol::xattr::send_sender_xattr_response(writer, list, |writer, item| {
+                    self.reread_xattr_value(writer, ndx, held, item)
+                })
+            }
+            None => protocol::write_varint(writer, 0),
+        }
+    }
+
+    /// Re-reads one requested value, printing upstream's lines on failure.
     #[cfg(all(unix, feature = "xattr"))]
-    pub(super) fn reread_requested_xattrs<W: Write>(
+    fn reread_xattr_value<'a, W: Write>(
         &mut self,
         writer: &mut super::super::writer::ServerWriter<W>,
         ndx: usize,
-        list: Option<&mut protocol::xattr::XattrList>,
-    ) -> io::Result<()> {
-        let Some(list) = list else {
-            return Ok(());
-        };
-        let todo = list.todo_indices();
-        let Some(entry) = self.file_list.get(ndx) else {
-            return Ok(());
-        };
-        if todo.is_empty() || !(entry.is_file() || entry.is_dir()) {
-            return Ok(());
+        held: Option<super::context::SourceFd>,
+        item: &'a protocol::xattr::XattrEntry,
+    ) -> io::Result<Option<std::borrow::Cow<'a, [u8]>>> {
+        let source_path = self.reconstruct_source_path(ndx);
+        let local = item.local_name();
+        let read = self.reread_entry_xattr(&source_path, held, local);
+        if let metadata::StagedRead::Value(value) = read {
+            return Ok(Some(value.into()));
+        }
+        let full = crate::full_fname::full_fname(
+            &source_path.display().to_string(),
+            self.full_fname_paths(),
+        );
+        if let Some(line) =
+            engine::local_copy::xattr_reread::reread_failure_line(&read, &full, local)
+        {
+            self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, &line)?;
         }
         // upstream: xattrs.c:692 names the file by its file-list name.
-        let fname = entry.path().display().to_string();
-        let source_path = self.reconstruct_source_path(ndx);
-        let opened = self.source_open().open(&source_path);
-        let am_root = self.config.am_root();
-        for idx in todo {
-            let wire_name = list.entries()[idx].name();
-            let reread = match &opened {
-                Ok(file) => metadata::reread_xattr_at(file, wire_name, am_root),
-                Err(error) => metadata::XattrReread {
-                    name: wire_name.to_vec(),
-                    value: Err(error.raw_os_error().map_or_else(
-                        || io::Error::new(error.kind(), error.to_string()),
-                        io::Error::from_raw_os_error,
-                    )),
-                },
-            };
-            let name = String::from_utf8_lossy(&reread.name).into_owned();
-            if let Some(error) = reread.reported_error() {
-                let full = crate::full_fname::full_fname(
-                    &source_path.display().to_string(),
-                    self.full_fname_paths(),
-                );
-                let text = format!(
-                    "rsync: [sender] get_xattr_data: lgetxattr({full},\"{name}\",0) failed: {}\n",
-                    engine::local_copy::upstream_io_error(error),
-                );
-                self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, &text)?;
+        let fname = self
+            .file_list
+            .get(ndx)
+            .map_or_else(String::new, |entry| entry.path().display().to_string());
+        self.emit_sender_diagnostic(
+            writer,
+            SenderDiagnostic::ErrorXfer,
+            &engine::local_copy::xattr_reread::reread_failed_line(local, &fname),
+        )?;
+        Ok(None)
+    }
+
+    /// How [`Self::send_xattr_response`] reads one value: through the held
+    /// descriptor when it is the entry itself, else through
+    /// [`super::open_source::SourceOpen::reread_xattr`]. Without
+    /// `/proc/self/fd` the path itself is read, as upstream always does.
+    #[cfg(all(target_os = "linux", feature = "xattr"))]
+    fn reread_entry_xattr(
+        &self,
+        path: &std::path::Path,
+        held: Option<super::context::SourceFd>,
+        local_name: &[u8],
+    ) -> metadata::StagedRead {
+        let open = self.source_open();
+        match held {
+            Some(fd) if !open.follows_symlinks() && fast_io::xattr::fd_reads_supported() => {
+                metadata::reread_xattr(metadata::RereadSource::Descriptor(fd), local_name)
             }
-            let value = match reread.value {
-                Ok(value) => value,
-                Err(_) => {
-                    self.emit_sender_diagnostic(
-                        writer,
-                        SenderDiagnostic::ErrorXfer,
-                        &format!("failed to re-read xattr {name} for {fname}\n"),
-                    )?;
-                    Vec::new()
-                }
-            };
-            list.entries_mut()[idx].refresh_value(value);
+            _ => open.reread_xattr(path, local_name),
         }
-        Ok(())
+    }
+
+    /// Off Linux the entry is read by path without following a final
+    /// symlink, exactly as upstream's `sys_lgetxattr` does.
+    #[cfg(all(unix, not(target_os = "linux"), feature = "xattr"))]
+    fn reread_entry_xattr(
+        &self,
+        path: &std::path::Path,
+        _held: Option<super::context::SourceFd>,
+        local_name: &[u8],
+    ) -> metadata::StagedRead {
+        metadata::reread_xattr(metadata::RereadSource::Path(path), local_name)
     }
 
     /// Without Unix xattr support the values come from a backend with no
-    /// descriptor-based read, so requests are answered from the file-list
-    /// read.
+    /// entry read, so a request is answered with the file-list value.
     #[cfg(not(all(unix, feature = "xattr")))]
-    pub(super) fn reread_requested_xattrs<W: Write>(
+    #[allow(clippy::unnecessary_wraps)]
+    fn reread_xattr_value<'a, W: Write>(
         &mut self,
         _writer: &mut super::super::writer::ServerWriter<W>,
         _ndx: usize,
-        _list: Option<&mut protocol::xattr::XattrList>,
-    ) -> io::Result<()> {
-        Ok(())
+        _held: Option<super::context::SourceFd>,
+        item: &'a protocol::xattr::XattrEntry,
+    ) -> io::Result<Option<std::borrow::Cow<'a, [u8]>>> {
+        Ok(Some(item.datum().into()))
     }
 
     /// Emits a sender-side diagnostic, framing it for the peer when this
@@ -1258,8 +1272,8 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// Mirrors `flist.c:2050-2066` where `get_acl()` reads filesystem ACLs
-    /// and `send_acl()` strips and sends them.
+    /// Mirrors `flist.c:2053-2060` where `get_acl()` reads filesystem ACLs
+    /// and `flist.c:2084` where `send_acl()` strips and sends them.
     fn prepare_pending_acl(
         &self,
         entry: &protocol::flist::FileEntry,
@@ -1618,4 +1632,11 @@ impl<W: Write> Write for FirstByteWriter<'_, W> {
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
     }
+}
+
+/// A generator xattr request the sender has read: the shared file-list
+/// xattr list it applies to, `None` when the entry sent no list.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct XattrRequest {
+    list: Option<u32>,
 }

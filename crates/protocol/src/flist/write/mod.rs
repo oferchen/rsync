@@ -23,7 +23,7 @@ use crate::acl::{AclCache, RsyncAcl, send_acl};
 use crate::codec::{ProtocolCodecEnum, create_protocol_codec};
 use crate::iconv::FilenameConverter;
 use crate::idlist::IdSightings;
-use crate::xattr::{XattrCache, send_xattr};
+use crate::xattr::{XattrCache, XattrList, send_xattr};
 
 use super::entry::FileEntry;
 use super::state::{FileListCompressionState, FileListStats};
@@ -388,6 +388,22 @@ impl FileListWriter {
         self.pending_owner_names.1.as_deref().or(entry.group_name())
     }
 
+    /// The index of the list this writer sent for an entry carrying `list`:
+    /// the one copy every entry with equal xattrs shares, as upstream's
+    /// `F_XATTR(file)` indexes `rsync_xal_l`.
+    ///
+    /// upstream: xattrs.c:658, xattrs.c:721 - `glst += F_XATTR(file)`.
+    #[must_use]
+    pub fn sent_xattr_index(&self, list: &XattrList) -> Option<u32> {
+        self.xattr_cache.find(list)
+    }
+
+    /// The sent list at `index`. Its item states record which values the
+    /// receiver has asked for, across every file sharing it.
+    pub fn sent_xattr_list_mut(&mut self, index: u32) -> Option<&mut XattrList> {
+        self.xattr_cache.get_mut(index as usize)
+    }
+
     /// Sets the ACL data for the next `write_entry` call.
     ///
     /// The caller reads real filesystem ACLs and provides them here. The writer
@@ -619,7 +635,16 @@ impl FileListWriter {
             let cached_index = self.xattr_cache.find(&list);
             send_xattr(writer, &list, cached_index, self.checksum_seed)?;
             if cached_index.is_none() {
-                // upstream: xattrs.c:566 - rsync_xal_store() adds to cache
+                // upstream: xattrs.c:566 - rsync_xal_store() adds to cache.
+                // The stored copy is the one list every entry with these
+                // xattrs shares, so it carries the request state: a long
+                // value starts abbreviated (xattrs.c:329-331, rsync_xal_get).
+                let mut list = list;
+                for item in list.entries_mut() {
+                    if item.should_abbreviate() {
+                        item.set_state(crate::xattr::XattrState::Abbrev);
+                    }
+                }
                 let _ = self.xattr_cache.store(list);
             }
         }

@@ -233,6 +233,15 @@ impl SourceRemovalOutcome {
     }
 }
 
+/// What [`GeneratorContext::write_ndx_attrs_and_sum_head`] needs to answer
+/// a generator xattr request inside `write_ndx_and_attrs()`.
+struct XattrAnswer<'a> {
+    lists: &'a mut protocol::flist::FileListWriter,
+    request: Option<super::super::protocol_io::XattrRequest>,
+    ndx: usize,
+    held: Option<super::super::context::SourceFd>,
+}
+
 impl GeneratorContext {
     /// Writes one file's NDX + iflags (+ optional xattr response) header and the
     /// sum head that follows it.
@@ -245,20 +254,21 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `sender.c:469-486` - `write_ndx_and_attrs()` body (calls
+    /// - `sender.c:477-494` - `write_ndx_and_attrs()` body (calls
     ///   `send_xattr_request(fname, file, f_out)` when ITEM_REPORT_XATTR set)
-    /// - `sender.c:768-769` - `write_ndx_and_attrs(f_out, ...)` followed by
+    /// - `sender.c:776-777` - `write_ndx_and_attrs(f_out, ...)` followed by
     ///   `write_sum_head(f_xfer, s)`
-    fn write_ndx_attrs_and_sum_head<W: Write + MsgInfoSender>(
-        &self,
-        writer: &mut W,
+    fn write_ndx_attrs_and_sum_head<W: Write>(
+        &mut self,
+        writer: &mut crate::writer::ServerWriter<W>,
         ndx_codec: &mut impl NdxCodec,
         attrs: &NdxAttrs<'_>,
         sum_head: &SumHead,
-        xattr_response: Option<&mut protocol::xattr::XattrList>,
+        xattr: XattrAnswer<'_>,
         divert: bool,
     ) -> io::Result<()> {
-        self.write_ndx_iflags_and_xattr_response(writer, ndx_codec, attrs, xattr_response)?;
+        self.write_ndx_and_iflags(writer, ndx_codec, attrs)?;
+        self.send_xattr_response(writer, xattr.lists, xattr.request, xattr.ndx, xattr.held)?;
         sum_head.write(&mut XferSink::new(writer, divert))
     }
 
@@ -879,7 +889,7 @@ impl GeneratorContext {
                 ));
             }
 
-            // upstream: sender.c:589-593 - drain the generator's xattr request
+            // upstream: sender.c:586-589 - drain the generator's xattr request
             // when preserve_xattrs && ITEM_REPORT_XATTR is set. The generator
             // always emits at least a 0 terminator (varint) under this gate, so
             // skipping it desyncs the subsequent sum_head read and aborts the
@@ -890,8 +900,12 @@ impl GeneratorContext {
             // Returns the per-file xattr list with XSTATE_TODO entries set on
             // the indices the generator requested, ready for write_ndx_and_attrs
             // to echo the full values back via send_sender_xattr_response.
-            let mut pending_xattr_response =
-                self.read_generator_xattr_request_if_any(io.input(), ndx, &iflags)?;
+            let pending_xattr = self.read_generator_xattr_request_if_any(
+                io.input(),
+                ndx,
+                &iflags,
+                &mut flist_writer,
+            )?;
 
             // upstream: sender.c:583-584
             debug_log!(
@@ -903,7 +917,7 @@ impl GeneratorContext {
             );
 
             if !iflags.needs_transfer() {
-                // upstream: sender.c:596-610 - a non-transfer item that is new
+                // upstream: sender.c:595-608 - a non-transfer item that is new
                 // (ITEM_IS_NEW) bumps stats.created_files plus the per-type
                 // counter for its mode. This is how a pushed new directory,
                 // symlink, device, or FIFO reaches the "Number of created files"
@@ -911,16 +925,15 @@ impl GeneratorContext {
                 if iflags.raw() & ItemFlags::ITEM_IS_NEW != 0 {
                     created_stats.record(self.file_list[ndx].mode());
                 }
-                // upstream: sender.c:589-595 - non-transfer items still echo
+                // upstream: sender.c:592-594 - non-transfer items still echo
                 // NDX + iflags + (optional xattr response) via write_ndx_and_attrs
                 // so the receiver can pair the response with its outstanding
                 // request and apply xattr-only updates. Without this echo the
                 // wire stream stalls when ITEM_REPORT_XATTR is the only delta.
                 self.emit_client_item(io.output(), &iflags, ndx, xname.as_deref(), itemize, false)?;
-                // upstream: sender.c:595 - write_ndx_and_attrs() re-reads each
-                // requested value (xattrs.c:686-697).
-                self.reread_requested_xattrs(io.output(), ndx, pending_xattr_response.as_mut())?;
-                self.write_ndx_iflags_and_xattr_response(
+                // upstream: sender.c:594 - write_ndx_and_attrs() re-reads each
+                // requested value with nothing open (xattrs.c:686-697).
+                self.write_ndx_and_iflags(
                     io.output(),
                     &mut ndx_write_codec,
                     &NdxAttrs {
@@ -929,8 +942,8 @@ impl GeneratorContext {
                         fnamecmp_type,
                         xname: xname.as_deref(),
                     },
-                    pending_xattr_response.as_mut(),
                 )?;
+                self.send_xattr_response(io.output(), &mut flist_writer, pending_xattr, ndx, None)?;
                 continue;
             }
 
@@ -950,12 +963,11 @@ impl GeneratorContext {
             }
 
             // upstream: sender.c:356-359 - dry_run (!do_xfers) logs the item and
-            // echoes write_ndx_and_attrs() without calling receive_sums(). The
-            // echo still carries the xattr response when ITEM_REPORT_XATTR is
-            // set so the receiver can pair its outstanding request.
+            // echoes write_ndx_and_attrs() without calling receive_sums(). No
+            // xattr request was read, so the echo carries no response
+            // (sender.c:490, `do_xfers` gates send_xattr_request()).
             if self.config.flags.dry_run {
-                let file_entry = &self.file_list[ndx];
-                self.write_ndx_iflags_and_xattr_response(
+                self.write_ndx_and_iflags(
                     io.output(),
                     &mut ndx_write_codec,
                     &NdxAttrs {
@@ -964,8 +976,8 @@ impl GeneratorContext {
                         fnamecmp_type,
                         xname: xname.as_deref(),
                     },
-                    pending_xattr_response.as_mut(),
                 )?;
+                let file_entry = &self.file_list[ndx];
                 // upstream: sender.c:633-635 - the created_files++ for a new
                 // transfer item sits in the else (first-send) branch BEFORE the
                 // `if (!do_xfers)` dry-run continue, so a dry run counts created
@@ -1081,7 +1093,7 @@ impl GeneratorContext {
                 // upstream: match.c:407-426 - append mode streams only the tail
                 // past the existing prefix; the sum_head's count/blength encode
                 // that flength. No block matching, no signature blocks.
-                let (source, _src_fd, file_size): (Box<dyn Read>, Option<_>, u64) = match self
+                let (source, src_fd, file_size): (Box<dyn Read>, Option<_>, u64) = match self
                     .open_source_unbuffered(&source_path, file_size)
                 {
                     Ok(triple) => triple,
@@ -1099,8 +1111,8 @@ impl GeneratorContext {
                 };
 
                 // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
-                // requested value once the open has succeeded (xattrs.c:686-697).
-                self.reread_requested_xattrs(io.output(), ndx, pending_xattr_response.as_mut())?;
+
+                // requested value after the transfer's open (xattrs.c:686-697).
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1111,7 +1123,15 @@ impl GeneratorContext {
                         xname: xname.as_deref(),
                     },
                     &sum_head,
-                    pending_xattr_response.as_mut(),
+                    XattrAnswer {
+                        lists: &mut flist_writer,
+
+                        request: pending_xattr,
+
+                        ndx,
+
+                        held: src_fd,
+                    },
                     divert_xfer,
                 )?;
 
@@ -1286,8 +1306,8 @@ impl GeneratorContext {
                 read_error = scan_source.and_then(ScanSource::into_read_error);
 
                 // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
-                // requested value once the open has succeeded (xattrs.c:686-697).
-                self.reread_requested_xattrs(io.output(), ndx, pending_xattr_response.as_mut())?;
+
+                // requested value after the transfer's open (xattrs.c:686-697).
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1298,7 +1318,15 @@ impl GeneratorContext {
                         xname: xname.as_deref(),
                     },
                     &sum_head,
-                    pending_xattr_response.as_mut(),
+                    XattrAnswer {
+                        lists: &mut flist_writer,
+
+                        request: pending_xattr,
+
+                        ndx,
+
+                        held: super::super::context::source_fd_of(&source),
+                    },
                     divert_xfer,
                 )?;
 
@@ -1403,8 +1431,8 @@ impl GeneratorContext {
                 };
 
                 // upstream: sender.c:776 - write_ndx_and_attrs() re-reads each
-                // requested value once the open has succeeded (xattrs.c:686-697).
-                self.reread_requested_xattrs(io.output(), ndx, pending_xattr_response.as_mut())?;
+
+                // requested value after the transfer's open (xattrs.c:686-697).
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
                     &mut ndx_write_codec,
@@ -1415,7 +1443,15 @@ impl GeneratorContext {
                         xname: xname.as_deref(),
                     },
                     &sum_head,
-                    pending_xattr_response.as_mut(),
+                    XattrAnswer {
+                        lists: &mut flist_writer,
+
+                        request: pending_xattr,
+
+                        ndx,
+
+                        held: src_fd,
+                    },
                     divert_xfer,
                 )?;
 
@@ -4584,7 +4620,7 @@ mod xattr_request_reread_wiring_tests {
     //! The send loop answers an abbreviated-xattr request with the value the
     //! file holds when the request arrives, on both paths upstream's
     //! `write_ndx_and_attrs()` serves: a transfer (sender.c:776) and an
-    //! itemize-only item (sender.c:595). upstream: xattrs.c:686-697.
+    //! itemize-only item (sender.c:594). upstream: xattrs.c:686-697.
     use crate::config::ServerConfig;
     use crate::generator::GeneratorContext;
     use crate::handshake::HandshakeResult;
@@ -4614,18 +4650,13 @@ mod xattr_request_reread_wiring_tests {
 
     /// A `-X` sender over one file whose 40-byte `NAME` value is listed
     /// abbreviated, then changed to 50 bytes of `b` before any request is
-    /// read. Returns `None` when the filesystem refuses user xattrs.
-    fn sender_with_a_changed_value() -> Option<(tempfile::TempDir, GeneratorContext, i32)> {
+    /// read. A temp filesystem that refuses user xattrs fails the test
+    /// rather than letting it report a pass unrun.
+    fn sender_with_a_changed_value() -> (tempfile::TempDir, GeneratorContext, i32) {
         let dir = tempfile::tempdir().expect("tempdir");
         let file = dir.path().join("only.txt");
         std::fs::write(&file, b"payload").expect("write source");
-        if let Err(error) = xattr::set(&file, NAME, &[b'a'; 40]) {
-            eprintln!(
-                "skip: {} refuses user xattrs: {error}",
-                dir.path().display()
-            );
-            return None;
-        }
+        xattr::set(&file, NAME, &[b'a'; 40]).expect("the temp filesystem must store user xattrs");
         let mut config = ServerConfig {
             role: ServerRole::Generator,
             protocol: ProtocolVersion::try_from(32u8).unwrap(),
@@ -4637,13 +4668,16 @@ mod xattr_request_reread_wiring_tests {
         let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
         ctx.build_file_list(&[PathBuf::from(&file)])
             .expect("build file list");
-        let list = ctx.file_list()[0].xattr_list().expect("xattrs listed");
-        let idx = list
-            .find_index_by_name(NAME.as_bytes())
-            .expect("NAME listed");
-        let num = list.entries()[idx].num() as i32;
+        // The list goes out first: a request names an item of the list the
+        // receiver was sent.
+        ctx.send_file_list(&mut Vec::new()).expect("send file list");
+        let num = ctx.file_list()[0]
+            .xattr_list()
+            .and_then(|list| list.iter().find(|e| e.local_name() == NAME.as_bytes()))
+            .expect("NAME listed")
+            .num() as i32;
         xattr::set(&file, NAME, &[b'b'; 50]).expect("change the value");
-        Some((dir, ctx, num))
+        (dir, ctx, num)
     }
 
     /// The receiver's frame for NDX 0 with `iflags`, asking for item `num`.
@@ -4689,9 +4723,7 @@ mod xattr_request_reread_wiring_tests {
     }
 
     fn assert_answers_current_value(iflags: u16, transfer: bool) {
-        let Some((_dir, mut ctx, num)) = sender_with_a_changed_value() else {
-            return;
-        };
+        let (_dir, mut ctx, num) = sender_with_a_changed_value();
         let out = sent(&mut ctx, request(iflags, num, transfer));
         let fresh = response(num, &[b'b'; 50]);
         assert!(

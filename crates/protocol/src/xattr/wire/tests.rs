@@ -835,7 +835,8 @@ fn sender_response_emits_terminator_when_no_todo() {
     list.entries_mut()[0].set_num(1);
 
     let mut buf = Vec::new();
-    send_sender_xattr_response(&mut buf, &mut list).unwrap();
+    send_sender_xattr_response(&mut buf, &mut list, |_, item| Ok(Some(item.datum().into())))
+        .unwrap();
 
     assert_eq!(buf, vec![0u8]);
 }
@@ -865,7 +866,10 @@ fn sender_response_round_trip_with_todo_entries() {
     sender_list.push(entry_b);
 
     let mut buf = Vec::new();
-    send_sender_xattr_response(&mut buf, &mut sender_list).unwrap();
+    send_sender_xattr_response(&mut buf, &mut sender_list, |_, item| {
+        Ok(Some(item.datum().into()))
+    })
+    .unwrap();
 
     let mut cursor = Cursor::new(buf);
     let rel1 = read_varint(&mut cursor).unwrap();
@@ -935,22 +939,25 @@ fn abbreviated_request_response_wire_is_golden() {
     let indices = recv_xattr_request(&mut Cursor::new(req), &mut list, "f").unwrap();
     assert_eq!(indices, vec![0, 2]);
 
-    // Sender -> receiver: full values for the two TODO entries, in num order.
+    // Sender -> receiver: the re-read values of the two TODO entries, in num
+    // order, each with its length as re-read (upstream: xattrs.c:686-697).
     let mut resp_list = XattrList::new();
-    let mut a = XattrEntry::new(b"user.a1".to_vec(), b"abc".to_vec());
-    a.set_num(1);
-    a.mark_todo();
-    resp_list.push(a);
-    let mut b = XattrEntry::new(b"user.a2".to_vec(), vec![0u8; 10]);
-    b.set_num(2); // not requested: stays out of the response
-    resp_list.push(b);
-    let mut c = XattrEntry::new(b"user.a3".to_vec(), b"de".to_vec());
-    c.set_num(3);
-    c.mark_todo();
-    resp_list.push(c);
-
+    for i in 1..=3u32 {
+        let mut e = XattrEntry::new(format!("user.a{i}").into_bytes(), vec![0u8; 100]);
+        e.set_num(i);
+        if i != 2 {
+            e.mark_todo();
+        }
+        resp_list.push(e);
+    }
     let mut resp = Vec::new();
-    send_sender_xattr_response(&mut resp, &mut resp_list).unwrap();
+    send_sender_xattr_response(&mut resp, &mut resp_list, |_, item| {
+        Ok(Some(match item.num() {
+            1 => b"abc".as_slice().into(),
+            _ => b"de".as_slice().into(),
+        }))
+    })
+    .unwrap();
     assert_eq!(
         resp,
         vec![0x01, 0x03, b'a', b'b', b'c', 0x02, 0x02, b'd', b'e', 0x00],
@@ -1698,11 +1705,16 @@ fn xattr_request_accumulation_overflow_is_protocol_violation() {
 }
 /// Builds a sender list as the file-list reader does: full values, nums
 /// 1..=n in sorted order.
+/// A sender's list as the file-list writer stores it: a long value starts
+/// abbreviated (upstream: xattrs.c:329-331).
 fn sender_list_of(values: &[(&str, usize)]) -> XattrList {
     let mut list = XattrList::new();
     for (i, &(name, len)) in values.iter().enumerate() {
         let mut entry = XattrEntry::new(name.as_bytes().to_vec(), vec![b'v'; len]);
         entry.set_num(i as u32 + 1);
+        if entry.should_abbreviate() {
+            entry.set_state(XattrState::Abbrev);
+        }
         list.push(entry);
     }
     list
@@ -1769,6 +1781,25 @@ fn xattr_request_for_the_same_item_twice_is_protocol_violation() {
         &err,
         "[sender] internal abbrev error on f (user.b, len=50)!",
     );
+}
+
+/// The refusal names the item as the sender read it (`rxa->name`), not by
+/// its wire name: an attribute read locally as `b` and sent as `user.b`
+/// prints `b`.
+/// upstream: xattrs.c:768-770 recv_xattr_request().
+#[test]
+fn xattr_request_refusal_names_the_local_name() {
+    let mut list = XattrList::new();
+    for (num, name) in [(1, "user.a"), (2, "user.b")] {
+        let mut entry = XattrEntry::new(name.as_bytes().to_vec(), vec![b'v'; 40]);
+        entry.set_local_name(&name.as_bytes()[5..]);
+        entry.set_num(num);
+        entry.set_state(XattrState::Abbrev);
+        list.push(entry);
+    }
+    let err = recv_xattr_request(&mut Cursor::new(request_of(&[2, -1, 1])), &mut list, "f")
+        .expect_err("a repeated request must be refused");
+    assert_protocol_violation(&err, "[sender] internal abbrev error on f (b, len=40)!");
 }
 
 /// A backward delta is legal on the sender, which scans the list both ways.
