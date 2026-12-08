@@ -23,7 +23,7 @@ mod tests;
 
 pub(crate) use self::commit::make_backup;
 pub(crate) use self::commit::make_backup_copy;
-pub(super) use self::file_ops::{process_file, process_whole_file};
+pub(super) use self::file_ops::{discard_file_messages, process_file, process_whole_file};
 
 /// Forces the backup ladder's link and rename tiers onto `EXDEV` for the
 /// guard's lifetime, so a test can exercise the cross-device `copy_file()`

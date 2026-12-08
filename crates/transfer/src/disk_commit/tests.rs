@@ -4042,7 +4042,9 @@ fn failing_file_then_good_file(
 /// shorter than the claimed append offset.
 ///
 /// upstream: receiver.c:1254-1261 discards the failed file's data so the next
-/// file starts on a clean stream.
+/// file starts on a clean stream. The error here is not a per-file commit
+/// failure, so the receiver ends the run on it and the next file is drained
+/// unwritten with the discard marker.
 #[test]
 fn setup_error_drains_the_files_remaining_messages() {
     let _registry_lock = test_support::cleanup_registry_test_guard();
@@ -4070,13 +4072,26 @@ fn setup_error_drains_the_files_remaining_messages() {
     };
     let next = dir.path().join("next.dat");
     let outcomes = failing_file_then_good_file(config, failing, vec![0u8; 16], next.clone());
-    assert_eq!(outcomes, [Err(std::io::ErrorKind::UnexpectedEof), Ok(4)]);
-    assert_eq!(fs::read(next).unwrap(), b"tail");
+    assert_eq!(
+        outcomes,
+        [
+            Err(std::io::ErrorKind::UnexpectedEof),
+            Err(std::io::ErrorKind::Other)
+        ]
+    );
+    assert!(
+        !next.exists(),
+        "no file is written after a run-ending error"
+    );
 }
 
 /// WHY: the same drain applies when a chunk write fails mid-file. `/dev/full`
 /// rejects every write with ENOSPC, and chunks larger than the write buffer
 /// force the failure inside the chunk loop rather than at the commit flush.
+/// A failed write ends the run, so the next file is drained unwritten and
+/// answered with the discard marker - not misread as orphan chunks.
+///
+/// upstream: receiver.c:658-660 - `write failed on`, exit_cleanup(RERR_FILEIO).
 #[cfg(target_os = "linux")]
 #[test]
 fn chunk_write_error_drains_the_files_remaining_messages() {
@@ -4103,8 +4118,17 @@ fn chunk_write_error_drains_the_files_remaining_messages() {
     };
     let next = dir.path().join("next.dat");
     let outcomes = failing_file_then_good_file(config, failing, vec![0u8; 1 << 19], next.clone());
-    assert_eq!(outcomes, [Err(std::io::ErrorKind::StorageFull), Ok(4)]);
-    assert_eq!(fs::read(next).unwrap(), b"tail");
+    assert_eq!(
+        outcomes,
+        [
+            Err(std::io::ErrorKind::StorageFull),
+            Err(std::io::ErrorKind::Other)
+        ]
+    );
+    assert!(
+        !next.exists(),
+        "no file is written after a fatal write error"
+    );
 }
 
 #[derive(Default)]

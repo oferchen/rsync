@@ -55,6 +55,7 @@ pub(crate) use self::config::BackupEnv;
 pub(crate) use self::process::ForceExdev;
 pub(crate) use self::process::make_backup;
 pub(crate) use self::process::make_backup_copy;
+pub(crate) use self::thread::is_discarded_after_fatal;
 #[cfg(all(test, unix))]
 pub(crate) use self::writer::close_fault;
 /// The checked close every receive path ends a written file with, shared by the

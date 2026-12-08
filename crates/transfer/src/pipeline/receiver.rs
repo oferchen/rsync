@@ -468,6 +468,11 @@ impl PipelinedReceiver {
         meta_errors: &mut Vec<(PathBuf, String)>,
     ) -> Option<io::Error> {
         let pending = self.expected_checksums.pop_front();
+        // The fatal error that made the disk thread drop this file was already
+        // absorbed; the file itself was never touched.
+        if crate::disk_commit::is_discarded_after_fatal(&error) {
+            return None;
+        }
         let path = pending.map_or_default(|p| p.file_path);
         match CommitDisposition::of(&error) {
             CommitDisposition::SkipFile => {
@@ -2842,6 +2847,98 @@ mod tests {
                 "a file whose close failed must not be renamed into place (chunked={chunked})"
             );
         }
+    }
+
+    /// A Begin for `name` in `dir`, numbered `index` in the file list.
+    #[cfg(unix)]
+    fn begin_for(dir: &std::path::Path, name: &str, index: usize) -> BeginMessage {
+        BeginMessage {
+            file_path: dir.join(name),
+            target_size: 7,
+            file_entry_index: index,
+            checksum_verifier: None,
+            is_device_target: false,
+            is_inplace: false,
+            one_inplace_target: None,
+            append_offset: 0,
+            xattr_list: None,
+            xattr_basis: None,
+            dest_mode_basis: None,
+            file_entry: None,
+            log_name: None,
+        }
+    }
+
+    /// Hands `name` to the disk thread as one coalesced WholeFile, or as
+    /// Begin/Chunk/Commit when `chunked`, and records the commit as pending.
+    #[cfg(unix)]
+    fn queue_file(
+        pr: &mut PipelinedReceiver,
+        dir: &std::path::Path,
+        name: &str,
+        index: usize,
+        chunked: bool,
+    ) {
+        let begin = Box::new(begin_for(dir, name, index));
+        let tx = pr.file_sender();
+        if chunked {
+            tx.send(FileMessage::Begin(begin)).unwrap();
+            tx.send(FileMessage::Chunk(b"payload".to_vec())).unwrap();
+            tx.send(FileMessage::Commit {
+                expected_checksum: Default::default(),
+            })
+            .unwrap();
+        } else {
+            tx.send(FileMessage::WholeFile {
+                begin,
+                data: b"payload".to_vec(),
+                expected_checksum: Default::default(),
+            })
+            .unwrap();
+        }
+        pr.note_commit_sent(
+            [0u8; ChecksumVerifier::MAX_DIGEST_LEN],
+            0,
+            dir.join(name),
+            PathBuf::from(name),
+            index,
+            false,
+        );
+    }
+
+    /// After a fatal commit error on one file, the files queued behind it are
+    /// neither written nor reported: upstream's exit_cleanup() never returns,
+    /// so it touches no later file. The run still ends on the first error,
+    /// with that error's single line, and no temp file is left behind.
+    ///
+    /// upstream: receiver.c:1296-1300 `close failed on` + exit_cleanup(RERR_FILEIO);
+    /// cleanup.c:103 `_exit_cleanup()` is NORETURN.
+    #[cfg(unix)]
+    #[test]
+    fn a_fatal_commit_error_stops_every_file_queued_behind_it() {
+        let dir = test_support::create_tempdir();
+        let mut pr = PipelinedReceiver::new(DiskCommitConfig::default()).unwrap();
+        crate::disk_commit::close_fault::arm(fast_io::errno::EIO);
+        queue_file(&mut pr, dir.path(), "a", 0, false);
+        queue_file(&mut pr, dir.path(), "b", 1, false);
+        queue_file(&mut pr, dir.path(), "c", 2, true);
+
+        let error = pr
+            .drain_all_results()
+            .expect_err("the failed close of a ends the run");
+        assert_eq!(crate::error::rerr_for_io_error(&error), 11);
+        assert_eq!(pr.drain_warnings().len(), 1, "only a's close line");
+        pr.shutdown()
+            .expect("the dropped files carry no diagnostic");
+
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            left.is_empty(),
+            "no file after the fatal one is committed and no temp remains: {left:?}"
+        );
     }
 
     /// The skip-or-abort split follows the failed operation, whatever the

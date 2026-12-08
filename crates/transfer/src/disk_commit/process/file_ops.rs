@@ -801,7 +801,7 @@ pub(in crate::disk_commit) fn process_whole_file(
 /// signal is propagated so the disk loop exits, exactly as the write path does.
 ///
 /// upstream: receiver.c:1254-1261 - discard this file's data and continue.
-fn discard_file_messages(
+pub(in crate::disk_commit) fn discard_file_messages(
     file_rx: &spsc::Receiver<FileMessage>,
     buf_return_tx: &spsc::Sender<Vec<u8>>,
     err: io::Error,

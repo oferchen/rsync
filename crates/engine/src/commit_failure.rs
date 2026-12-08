@@ -315,6 +315,16 @@ impl CommitDisposition {
             None => Self::Propagate,
         }
     }
+
+    /// Whether the receiver ends the whole run on this disposition rather than
+    /// moving on to the next file.
+    ///
+    /// upstream: `cleanup.c:103` - `_exit_cleanup()` is `NORETURN`, so no file
+    /// after the failing one is touched.
+    #[must_use]
+    pub const fn stops_run(self) -> bool {
+        matches!(self, Self::Abort(_) | Self::Propagate)
+    }
 }
 
 #[cfg(test)]
@@ -392,6 +402,20 @@ mod tests {
             CommitDisposition::of(&tagged(CommitOp::Rename)),
             CommitDisposition::SkipFile
         );
+    }
+
+    /// Only a skipped or discarded file lets the run go on; an abort, and any
+    /// error that is not a commit-path failure, ends it at that file.
+    ///
+    /// upstream: rsync.c:897-900 and receiver.c:658-660 `exit_cleanup()`,
+    /// against receiver.c:1319-1325 and rsync.c:918-927, which continue.
+    #[test]
+    fn only_skip_and_discard_let_the_run_continue() {
+        assert!(!CommitDisposition::SkipFile.stops_run());
+        assert!(!CommitDisposition::Discard.stops_run());
+        assert!(CommitDisposition::Abort(MessageCode::ErrorXfer).stops_run());
+        assert!(CommitDisposition::Abort(MessageCode::Error).stops_run());
+        assert!(CommitDisposition::Propagate.stops_run());
     }
 
     /// The innermost stage names the failure: a copy fallback wrapped by the
