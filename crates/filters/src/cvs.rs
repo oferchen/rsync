@@ -29,7 +29,6 @@
 //! - upstream: options.c - `--cvs-exclude` (`-C`) option handling
 
 use std::env;
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -122,9 +121,13 @@ pub struct CvsIgnorePattern {
 /// upstream: exclude.c:1489-1507 get_cvs_excludes(). Both extra sources are
 /// parsed word-split with no prefixes, so a bare `!` clears everything
 /// collected so far, defaults included (exclude.c:1273-1275, 1472-1473,
-/// 1541-1551), while `!foo` is a literal pattern. An unreadable
-/// `$HOME/.cvsignore` adds nothing, as `parse_filter_file` without
+/// 1541-1551), while `!foo` is a literal pattern. `$HOME/.cvsignore` is opened
+/// like any other merge file (exclude.c:1680-1684), and a missing, unreadable
+/// or refused one adds nothing, as `parse_filter_file` without
 /// XFLG_FATAL_ERRORS returns quietly (exclude.c:1703-1722).
+///
+/// Every call reads the sources again; a session reads them once through
+/// [`CvsSession::ignore_list`].
 #[must_use]
 pub fn cvs_ignore_list() -> Vec<CvsIgnorePattern> {
     let mut list: Vec<CvsIgnorePattern> = default_patterns()
@@ -134,7 +137,7 @@ pub fn cvs_ignore_list() -> Vec<CvsIgnorePattern> {
         })
         .collect();
     if let Some(home) = env::var_os("HOME").filter(|home| !home.is_empty())
-        && let Ok(contents) = fs::read(Path::new(&home).join(".cvsignore"))
+        && let Ok(contents) = crate::merge_open::read(&Path::new(&home).join(".cvsignore"))
     {
         push_cvsignore_words(&mut list, &String::from_utf8_lossy(&contents));
     }
@@ -241,6 +244,7 @@ impl CvsTemplate {
 #[derive(Clone, Debug, Default)]
 pub struct CvsSession {
     first: Arc<OnceLock<CvsTemplate>>,
+    list: Arc<OnceLock<Vec<CvsIgnorePattern>>>,
 }
 
 impl CvsSession {
@@ -251,12 +255,23 @@ impl CvsSession {
         *self.first.get_or_init(|| template)
     }
 
+    /// The session's CVS ignore list, read on first use and shared by every
+    /// later `C` rule of the session.
+    ///
+    /// upstream: exclude.c:1494-1496 - get_cvs_excludes() returns at once
+    /// after its first call, so `$HOME/.cvsignore` and `$CVSIGNORE` are read
+    /// once per process however many `C` rules there are.
+    #[must_use]
+    pub fn ignore_list(&self) -> &[CvsIgnorePattern] {
+        self.list.get_or_init(cvs_ignore_list)
+    }
+
     /// The session's CVS ignore list, which a `C` rule with `template` stands
     /// for, as rules under the [established](Self::established) template.
     #[must_use]
     pub fn rules(&self, template: CvsTemplate, builtin_perishable: bool) -> Vec<FilterRule> {
         let template = self.established(template);
-        cvs_ignore_list()
+        self.ignore_list()
             .iter()
             .map(|entry| template.rule(entry, builtin_perishable))
             .collect()

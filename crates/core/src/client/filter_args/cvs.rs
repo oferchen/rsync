@@ -47,7 +47,7 @@ pub(crate) fn cvs_default_exclude_rules(
 ) -> Vec<FilterRuleSpec> {
     let template = cvs.established(template);
     let builtin_perishable = SUPPORTED_PROTOCOL_BOUNDS.1 >= 30;
-    filters::cvs_ignore_list()
+    cvs.ignore_list()
         .iter()
         .map(|entry| cvs_rule(template, entry, builtin_perishable))
         .collect()
@@ -111,6 +111,32 @@ mod tests {
             .dir_merge_options()
             .expect("the first -C rule is the .cvsignore dir-merge");
         assert!(options.is_cvs_mode());
+    }
+
+    /// upstream: exclude.c:1494-1507 get_cvs_excludes() reads `$HOME/.cvsignore`
+    /// once per process, splits it at C `isspace` and lets a bare `!` clear the
+    /// list. U+00A0 stays inside a pattern, and a later change to the file is
+    /// not seen by the same session.
+    #[test]
+    fn home_cvsignore_is_read_once_per_session_and_split_on_c_isspace() {
+        let home = test_support::create_tempdir();
+        let file = home.path().join(".cvsignore");
+        std::fs::write(&file, "gone ! keep\u{a0}x two").expect("write .cvsignore");
+        let _home = platform::env::EnvGuard::set("HOME", home.path());
+        let _cvsignore = platform::env::EnvGuard::remove("CVSIGNORE");
+
+        let patterns = |session: &CvsSession| -> Vec<String> {
+            cvs_default_exclude_rules(CvsTemplate::default(), session)
+                .iter()
+                .map(|rule| rule.pattern().to_owned())
+                .collect()
+        };
+        let session = CvsSession::default();
+        assert_eq!(patterns(&session), ["keep\u{a0}x", "two"]);
+
+        std::fs::write(&file, "changed").expect("rewrite .cvsignore");
+        assert_eq!(patterns(&session), ["keep\u{a0}x", "two"]);
+        assert!(patterns(&CvsSession::default()).contains(&"changed".to_owned()));
     }
 
     #[test]

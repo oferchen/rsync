@@ -981,6 +981,7 @@ user-facing work; consult the linked PRs for full detail.
 
 ### Fixed
 
+- `$HOME/.cvsignore` is opened through the same ownership-checked open as every other merge file and read once per transfer session, as rsync 3.5.2's `get_cvs_excludes()` reads it once per process (`exclude.c:1494-1507`, `1680-1684`); a missing, unreadable or refused file still adds nothing
 - In a merge file read without prefixes (`merge,-`, `:+`, `:w-` and the like), `!` and `clear` are literal patterns, as in rsync 3.5.2 (`exclude.c:1273-1275`); a local copy cleared the list on them and a top-level merge refused the file. Only a `C` rule's file lets a bare `!` clear the list, and that now also holds for the `.cvsignore` a server sender reads for `-C` and for the `:C` rule a `-C` push sends
 - Word-split filter sources - a `w` or `C` merge file, a `.cvsignore`, `$HOME/.cvsignore`, `$CVSIGNORE` and a word-split `--filter` string - split only at C `isspace` characters (space, tab, newline, vertical tab, form feed, carriage return), as rsync 3.5.2 does (`exclude.c:1249-1255`, `1458-1462`, `1772`). A non-breaking space or another Unicode space now stays inside a pattern instead of ending it
 **Daemon**
