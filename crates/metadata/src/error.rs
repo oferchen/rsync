@@ -140,6 +140,21 @@ impl MetadataError {
     /// - `log.c:499-500` - `rsyserr()` appends `": %s (%d)"`
     #[must_use]
     pub fn set_file_attrs_text(&self, full_fname: &str) -> Option<String> {
+        let (operation, source) = self.set_file_attrs_call(full_fname)?;
+        Some(format!(
+            "{operation}: {}",
+            logging::upstream_errno_text(source)
+        ))
+    }
+
+    /// Renders the call `set_file_attrs()` names for this failure, without
+    /// the errno suffix, with the error whose `strerror`/errno the caller
+    /// appends - the shape of a generator `FERROR_XFER` list entry.
+    ///
+    /// Returns `None` for an operation `set_file_attrs()` has no `rsyserr()`
+    /// arm for. The wording is [`Self::set_file_attrs_text`]'s.
+    #[must_use]
+    pub fn set_file_attrs_call(&self, full_fname: &str) -> Option<(String, &io::Error)> {
         let operation = match self.context {
             CHOWN_CONTEXT => format!("chown {full_fname} failed"),
             CHGRP_CONTEXT => format!("chgrp {full_fname} failed"),
@@ -151,10 +166,7 @@ impl MetadataError {
             }
             _ => return None,
         };
-        Some(format!(
-            "{operation}: {}",
-            logging::upstream_errno_text(&self.source)
-        ))
+        Some((operation, &self.source))
     }
 
     /// Reports whether upstream's `set_file_attrs()` has an `rsyserr()` arm
