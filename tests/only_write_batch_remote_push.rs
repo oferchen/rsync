@@ -218,11 +218,9 @@ fn only_write_batch_push_leaves_the_destination_untouched() {
         count_files(&dest),
         0,
         "--only-write-batch must not update the destination; found: {:?}",
-        fs::read_dir(&dest)
-            .map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>())
-            .unwrap_or_default()
+        fs::read_dir(&dest).map_or_default(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>())
     );
-    let recorded = fs::metadata(&batch).map(|m| m.len()).unwrap_or(0);
+    let recorded = fs::metadata(&batch).map_or(0, |m| m.len());
     assert!(
         recorded > 0,
         "a non-empty batch file must still be produced at {}",
@@ -263,7 +261,7 @@ fn write_batch_push_still_transfers_and_records() {
         fs::read(src.join("alpha.txt")).unwrap(),
         "--write-batch destination content must match the source"
     );
-    let recorded = fs::metadata(&batch).map(|m| m.len()).unwrap_or(0);
+    let recorded = fs::metadata(&batch).map_or(0, |m| m.len());
     assert!(
         recorded > 0,
         "--write-batch must record a non-empty batch at {}",

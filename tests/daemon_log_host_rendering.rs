@@ -137,24 +137,28 @@ fn spawn_daemon(binary: &Path, conf: &Path) -> test_support::inetd_server::Inetd
 fn probe_line(log: &str) -> String {
     log.lines()
         .find(|line| line.contains("PROBE "))
-        .map(|line| {
-            let start = line.find("PROBE ").expect("PROBE marker");
-            line[start..].to_owned()
-        })
-        .unwrap_or_else(|| panic!("no PROBE line in daemon log:\n{log}"))
+        .map_or_else(
+            || panic!("no PROBE line in daemon log:\n{log}"),
+            |line| {
+                let start = line.find("PROBE ").expect("PROBE marker");
+                line[start..].to_owned()
+            },
+        )
 }
 
 /// Extracts the `rsync allowed access ... from <host> (<addr>)` line body.
 fn access_line(log: &str) -> String {
     log.lines()
         .find(|line| line.contains("rsync allowed access on module"))
-        .map(|line| {
-            let start = line
-                .find("rsync allowed access")
-                .expect("allowed-access marker");
-            line[start..].to_owned()
-        })
-        .unwrap_or_else(|| panic!("no allowed-access line in daemon log:\n{log}"))
+        .map_or_else(
+            || panic!("no allowed-access line in daemon log:\n{log}"),
+            |line| {
+                let start = line
+                    .find("rsync allowed access")
+                    .expect("allowed-access marker");
+                line[start..].to_owned()
+            },
+        )
 }
 
 /// With `reverse lookup = no` no name is ever sought, so upstream reports

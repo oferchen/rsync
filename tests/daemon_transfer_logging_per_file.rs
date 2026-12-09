@@ -701,10 +701,10 @@ fn run_module_log_bytes(
 
     let url = format!("rsync://127.0.0.1:{port}/m/{tail}");
     let local = format!("{}/", if push { &src } else { &dest }.display());
-    let (from, to) = if push {
-        (local.as_str(), url.as_str())
+    let [from, to] = if push {
+        [local.as_str(), url.as_str()]
     } else {
-        (url.as_str(), local.as_str())
+        [url.as_str(), local.as_str()]
     };
     let status = Command::new(&oc)
         .args(client_args)

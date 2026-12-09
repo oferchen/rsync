@@ -116,7 +116,7 @@ fn skip_reason() -> Option<String> {
     if let Some(reason) = test_support::Capabilities::probe()
         .skip_reason(&[test_support::capabilities::names::XATTRS])
     {
-        return Some(reason.to_string());
+        return Some(reason);
     }
     if test_support::require_tool("setfattr").is_none() {
         return Some("setfattr is not on PATH".into());

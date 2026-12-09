@@ -294,7 +294,7 @@ impl ParityHarness {
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(
-            fs::metadata(&batch).map(|m| m.len()).unwrap_or(0) > 0,
+            fs::metadata(&batch).map_or(0, |m| m.len()) > 0,
             "{producer_label}: a non-empty batch file must be produced"
         );
         batch
@@ -547,8 +547,7 @@ fn replay_hardlink_pair_parity() {
         let group_token = |line: &str| -> String {
             line.split_once("group=")
                 .and_then(|(_, rest)| rest.split_once(" bytes="))
-                .map(|(g, _)| g.to_string())
-                .unwrap_or_default()
+                .map_or_default(|(g, _)| g.to_string())
         };
         let leader_group = group_token(leader);
         assert!(
@@ -588,7 +587,7 @@ fn replay_itemize_file_rows_match_upstream() {
     let file_rows = |replay: &Replay| -> Vec<String> {
         stdout_lines(replay)
             .into_iter()
-            .filter(|line| matches!(line.as_bytes().get(1), Some(b'f') | Some(b'L')))
+            .filter(|line| matches!(line.as_bytes().get(1), Some(b'f' | b'L')))
             .collect()
     };
     for (batch_label, oc, upstream) in &matrix.cells {

@@ -333,8 +333,7 @@ fn backup_leaves_the_peeled_child_in_place_and_refuses() {
         "the peel must back the child up in place, not unlink it; \
          dst/obstacle now holds: {:?}",
         fs::read_dir(obstacle(&fx))
-            .map(|entries| entries.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
-            .unwrap_or_default()
+            .map_or_default(|entries| entries.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
     );
     assert!(
         stderr.contains("could not make way for new symlink: obstacle"),

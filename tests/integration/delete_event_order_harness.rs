@@ -111,16 +111,15 @@ impl Event {
     pub fn parent(&self) -> PathBuf {
         self.path
             .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("/"))
+            .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
     }
 
     /// File-name component, falling back to the full path on edge cases.
     pub fn basename(&self) -> String {
-        self.path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.path.to_string_lossy().into_owned())
+        self.path.file_name().map_or_else(
+            || self.path.to_string_lossy().into_owned(),
+            |n| n.to_string_lossy().into_owned(),
+        )
     }
 }
 

@@ -25,6 +25,7 @@ mod integration;
 use integration::helpers::{RsyncCommand, TestDir};
 
 use checksums::strong::Sha256;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
@@ -108,7 +109,7 @@ fn sha256_file(path: &Path) -> [u8; 32] {
 fn hex(digest: &[u8; 32]) -> String {
     let mut out = String::with_capacity(64);
     for b in digest {
-        out.push_str(&format!("{b:02x}"));
+        let _ = write!(out, "{b:02x}");
     }
     out
 }
@@ -221,14 +222,13 @@ fn parallel_threshold_trip_local_mode_byte_identity() {
         }
     }
 
-    if !mismatches.is_empty() {
-        panic!(
-            "PIP-9.c regression: {} of {} files mismatched after transfer:\n  {}",
-            mismatches.len(),
-            FILE_COUNT,
-            mismatches.join("\n  "),
-        );
-    }
+    assert!(
+        mismatches.is_empty(),
+        "PIP-9.c regression: {} of {} files mismatched after transfer:\n  {}",
+        mismatches.len(),
+        FILE_COUNT,
+        mismatches.join("\n  "),
+    );
 }
 
 #[cfg(test)]

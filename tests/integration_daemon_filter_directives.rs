@@ -206,7 +206,7 @@ fn run_filter_scenario(
     // Build the client-side push directly through `core::client::run_client`
     // so the test exercises the same in-process orchestration as production
     // CLI invocations, without spawning a separate subprocess.
-    let mut src_arg = src.clone().into_os_string();
+    let mut src_arg = src.into_os_string();
     src_arg.push("/");
     let url = format!("rsync://127.0.0.1:{port}/uploads/");
 
@@ -372,7 +372,7 @@ fn daemon_exclude_from_directive_loads_pattern_file() {
 
     let daemon_handle = DaemonHandle::spawn(daemon_config);
 
-    let mut src_arg = src.clone().into_os_string();
+    let mut src_arg = src.into_os_string();
     src_arg.push("/");
     let url = format!("rsync://127.0.0.1:{port}/uploads/");
 

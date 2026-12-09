@@ -248,7 +248,7 @@ fn snapshot_inner(
             let target = fs::read_link(&path)?;
             entries.push((rel, EntryKind::Symlink(target)));
         } else if ft.is_dir() {
-            entries.push((rel.clone(), EntryKind::Dir));
+            entries.push((rel, EntryKind::Dir));
             snapshot_inner(base, &path, entries)?;
         } else if ft.is_file() {
             let bytes = fs::read(&path)?;
@@ -553,8 +553,7 @@ fn seed_for_run() -> u64 {
     }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0xC0FF_EE12_3456_789A)
+        .map_or(0xC0FF_EE12_3456_789A, |d| d.as_nanos() as u64)
 }
 
 fn run_until_budget(budget: Duration) {

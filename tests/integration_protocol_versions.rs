@@ -204,7 +204,7 @@ fn delta_transfer_multiple_files_protocol_consistency() {
         fs::write(&file_path, &content).unwrap();
 
         // Create basis files with partial matches
-        let mut basis = content.clone();
+        let mut basis = content;
         if basis.len() > 512 {
             // Modify middle section
             let mid = basis.len() / 2;

@@ -18,6 +18,7 @@
 
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -218,8 +219,10 @@ fn replay(root: &Path, binary: &Path, batch: &Path, flags: &[&str], tag: &str) -
     stdout
         .lines()
         .filter(|line| !line.starts_with("sent "))
-        .map(|line| format!("{line}\n"))
-        .collect()
+        .fold(String::new(), |mut records, line| {
+            let _ = writeln!(records, "{line}");
+            records
+        })
 }
 
 fn compare_with_upstream(flags: &[&str]) {

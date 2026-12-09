@@ -435,8 +435,7 @@ fn ssh_localhost_reachable() -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Probe whether `rsync` is on PATH on the localhost SSH endpoint.
@@ -455,6 +454,5 @@ fn rsync_on_localhost_via_ssh() -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }

@@ -12,6 +12,7 @@
 
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::fs::PermissionsExt;
@@ -62,7 +63,12 @@ fn transfer(server: &Path, direction: Direction, before: &[&str], after: &[&str]
         fs::write(root.join("src/d").join(name), format!("{name}\n")).unwrap();
     }
     fs::write(root.join("src/.rsync-filter"), "- a\n").unwrap();
-    let quote = |tokens: &[&str]| -> String { tokens.iter().map(|t| format!("'{t}' ")).collect() };
+    let quote = |tokens: &[&str]| -> String {
+        tokens.iter().fold(String::new(), |mut quoted, t| {
+            let _ = write!(quoted, "'{t}' ");
+            quoted
+        })
+    };
     let rsh = root.join("rsh");
     fs::write(
         &rsh,

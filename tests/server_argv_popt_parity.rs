@@ -10,6 +10,7 @@
 
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -46,7 +47,12 @@ fn push(client: &Path, server: &Path, before: &[&str], after: &[&str]) -> Push {
     fs::create_dir_all(root.join("src/d")).unwrap();
     fs::create_dir_all(root.join("dst")).unwrap();
     fs::write(root.join("src/d/f"), "x\n").unwrap();
-    let quote = |tokens: &[&str]| -> String { tokens.iter().map(|t| format!("'{t}' ")).collect() };
+    let quote = |tokens: &[&str]| -> String {
+        tokens.iter().fold(String::new(), |mut quoted, t| {
+            let _ = write!(quoted, "'{t}' ");
+            quoted
+        })
+    };
     // A remote shell that runs the server locally, splicing the extra tokens
     // around the `--server` the client put first.
     let rsh = root.join("rsh");

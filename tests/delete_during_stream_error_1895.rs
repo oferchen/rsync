@@ -150,7 +150,7 @@ fn count_dst_tmp_files(dst: &Path) -> usize {
         {
             count += 1;
         }
-        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
+        if entry.file_type().is_ok_and(|t| t.is_dir())
             && let Ok(sub) = fs::read_dir(entry.path())
         {
             stack.extend(sub.flatten());

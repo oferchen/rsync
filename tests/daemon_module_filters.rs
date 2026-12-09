@@ -11,6 +11,7 @@
 
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -68,7 +69,7 @@ fn module_pull(daemon: &Path, params: &[&str], rules: &str) -> Served {
     );
     for param in params {
         let param = param.replace("{RULES}", &rules_path.display().to_string());
-        config.push_str(&format!("    {param}\n"));
+        let _ = writeln!(config, "    {param}");
     }
     let config_path = root.join("rsyncd.conf");
     fs::write(&config_path, config).unwrap();

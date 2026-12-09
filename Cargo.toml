@@ -220,6 +220,9 @@ mimalloc = { workspace = true }
 [target.'cfg(all(unix, not(target_env = "musl")))'.dependencies]
 checksums = { path = "crates/checksums", default-features = false, features = ["openssl"] }
 
+[lints]
+workspace = true
+
 [workspace]
 members = [
     "crates/cli",

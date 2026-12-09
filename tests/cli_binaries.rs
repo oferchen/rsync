@@ -50,9 +50,10 @@ fn combined_utf8(output: &std::process::Output) -> String {
 fn client_help_lists_usage() {
     for binary in client_binaries() {
         if locate_binary(binary).is_none() {
-            if binary == PROGRAM_NAME {
-                panic!("expected {binary} to be available for testing");
-            }
+            assert!(
+                binary != PROGRAM_NAME,
+                "expected {binary} to be available for testing"
+            );
             println!(
                 "skipping {binary} compatibility wrapper tests because the binary was not built"
             );
@@ -81,9 +82,10 @@ fn client_help_lists_usage() {
 fn client_without_operands_shows_usage() {
     for binary in client_binaries() {
         if locate_binary(binary).is_none() {
-            if binary == PROGRAM_NAME {
-                panic!("expected {binary} to be available for testing");
-            }
+            assert!(
+                binary != PROGRAM_NAME,
+                "expected {binary} to be available for testing"
+            );
             println!(
                 "skipping {binary} compatibility wrapper tests because the binary was not built"
             );
@@ -108,9 +110,10 @@ fn client_without_operands_shows_usage() {
 fn daemon_help_lists_usage() {
     for binary in daemon_binaries() {
         if locate_binary(binary).is_none() {
-            if binary == DAEMON_PROGRAM_NAME {
-                panic!("expected {binary} to be available for testing");
-            }
+            assert!(
+                binary != DAEMON_PROGRAM_NAME,
+                "expected {binary} to be available for testing"
+            );
             println!(
                 "skipping {binary} compatibility wrapper tests because the binary was not built"
             );
@@ -142,9 +145,10 @@ fn daemon_help_lists_usage() {
 fn client_version_reports_branding_metadata() {
     for binary in client_binaries() {
         if locate_binary(binary).is_none() {
-            if binary == PROGRAM_NAME {
-                panic!("expected {binary} to be available for testing");
-            }
+            assert!(
+                binary != PROGRAM_NAME,
+                "expected {binary} to be available for testing"
+            );
             println!(
                 "skipping {binary} compatibility wrapper tests because the binary was not built"
             );
@@ -183,9 +187,10 @@ fn client_version_reports_branding_metadata() {
 fn daemon_version_reports_branding_metadata() {
     for binary in daemon_binaries() {
         if locate_binary(binary).is_none() {
-            if binary == DAEMON_PROGRAM_NAME {
-                panic!("expected {binary} to be available for testing");
-            }
+            assert!(
+                binary != DAEMON_PROGRAM_NAME,
+                "expected {binary} to be available for testing"
+            );
             println!(
                 "skipping {binary} compatibility wrapper tests because the binary was not built"
             );
@@ -227,9 +232,10 @@ fn daemon_version_reports_branding_metadata() {
 fn daemon_rejects_unknown_flag() {
     for binary in daemon_binaries() {
         if locate_binary(binary).is_none() {
-            if binary == DAEMON_PROGRAM_NAME {
-                panic!("expected {binary} to be available for testing");
-            }
+            assert!(
+                binary != DAEMON_PROGRAM_NAME,
+                "expected {binary} to be available for testing"
+            );
             println!(
                 "skipping {binary} compatibility wrapper tests because the binary was not built"
             );
@@ -390,7 +396,7 @@ fn split_shell_words(input: &str) -> Result<Vec<String>, &'static str> {
     let mut current = String::new();
     let mut parts = Vec::new();
     let mut pending_empty = false;
-    let mut chars = input.chars().peekable();
+    let mut chars = input.chars();
 
     while let Some(ch) = chars.next() {
         match state {

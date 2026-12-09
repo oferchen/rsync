@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use test_support::forked_server::RunResult;
-use test_support::oc_daemon::OcDaemon;
+use test_support::oc_daemon::{OcDaemon, OcDaemonBuilder};
 
 const VICTIM: &str = "VICTIM-ORIGINAL\n";
 
@@ -111,7 +111,7 @@ fn start_daemon(port: u16, args: &[String]) -> Daemon {
         .expect("--config= comes first");
     let daemon = rest
         .iter()
-        .fold(OcDaemon::builder(config), |builder, arg| builder.arg(arg))
+        .fold(OcDaemon::builder(config), OcDaemonBuilder::arg)
         .reserved_port(port)
         .expect("reserved listener")
         .spawn()

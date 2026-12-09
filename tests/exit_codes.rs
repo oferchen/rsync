@@ -274,8 +274,8 @@ mod exit_code_10_socket_io {
         let port = refused_port();
         let url = format!("rsync://127.0.0.1:{port}/mod/");
         for (args, who) in [
-            (vec![format!("{url}file"), dest.clone()], "Receiver"),
-            (vec![source.display().to_string(), url.clone()], "sender"),
+            (vec![format!("{url}file"), dest], "Receiver"),
+            (vec![source.display().to_string(), url], "sender"),
             (vec![format!("rsync://127.0.0.1:{port}/")], "Receiver"),
         ] {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();

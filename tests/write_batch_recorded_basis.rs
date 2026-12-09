@@ -129,11 +129,11 @@ impl Shape {
             .args(["-a", "--no-whole-file", "--checksum-seed=1"])
             .args(self.flags)
             .arg(format!("--write-batch={}", recording.batch.display()));
-        let mut _daemon = None;
-        let (from, to) = match link {
+        let (from, to, _daemon) = match link {
             Link::Local => (
                 format!("{}/", src_dir.display()),
                 format!("{}/", dest.display()),
+                None,
             ),
             Link::RemoteShellPush | Link::RemoteShellPull => {
                 runner = runner
@@ -142,8 +142,8 @@ impl Shape {
                 let src = format!("{}/", src_dir.display());
                 let dest = format!("{}/", dest.display());
                 match link {
-                    Link::RemoteShellPush => (src, format!("localhost:{dest}")),
-                    _ => (format!("localhost:{src}"), dest),
+                    Link::RemoteShellPush => (src, format!("localhost:{dest}"), None),
+                    _ => (format!("localhost:{src}"), dest, None),
                 }
             }
             Link::DaemonPush | Link::DaemonPull => {
@@ -158,14 +158,14 @@ impl Shape {
                 .expect("write rsyncd.conf");
                 let daemon = OcDaemon::builder(&config).spawn().expect("spawn daemon");
                 let module = format!("rsync://127.0.0.1:{}/m", daemon.port());
-                _daemon = Some(daemon);
-                match link {
+                let (from, to) = match link {
                     Link::DaemonPush => (
                         format!("{}/", src_dir.display()),
                         format!("{module}/recorded/"),
                     ),
                     _ => (format!("{module}/src/"), format!("{}/", dest.display())),
-                }
+                };
+                (from, to, Some(daemon))
             }
         };
         let out = runner.arg(from).arg(to).run().expect("recorder completes");

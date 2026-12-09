@@ -369,8 +369,7 @@ fn push_through_an_in_module_symlink_is_judged_by_the_alias_name() {
 #[test]
 fn push_through_a_symlink_leaving_the_module_is_refused() {
     let client = require_upstream_rsync(UpstreamVersion::V3_5_2)
-        .map(|u| u.binary().to_path_buf())
-        .unwrap_or_else(oc_rsync);
+        .map_or_else(oc_rsync, |u| u.binary().to_path_buf());
     for rule in &RULES {
         for transport in TRANSPORTS {
             let outcome = transfer(
