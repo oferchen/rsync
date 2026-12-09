@@ -251,7 +251,13 @@ where
         // server included.
         core::exit_code::process_latch().reset();
         install_signal_handling();
-        let code = server::run_server_mode(&args, stdout, stderr);
+        // The server's code goes through the latch like the client's, so an
+        // abort the watcher sees afterwards defers to it (cleanup.c:113-117).
+        let code = latched_run_exit(
+            core::exit_code::process_latch(),
+            server::run_server_mode(&args, stdout, stderr),
+            None,
+        );
         // upstream: cleanup.c:264-265 - a server leaving with a nonzero code
         // lingers before close_all() and exit().
         if code != 0 {
@@ -600,6 +606,32 @@ mod exit_latch_race_tests {
             thread::spawn(move || abort(&latch, SIGNAL))
         };
         assert_eq!(watcher.join().expect("watcher thread"), None);
+    }
+
+    /// A server run's own exit code is latched and the exit claimed, so an
+    /// abort the watcher acts on afterwards stands down instead of replacing
+    /// the decided code with RERR_SIGNAL.
+    ///
+    /// upstream: cleanup.c:113-117 keeps the first exit code; cleanup.c:105
+    /// lets only one caller run the exit path.
+    #[test]
+    fn a_server_run_latches_its_code_before_a_late_abort() {
+        let tmp = test_support::create_tempdir();
+        let args = [
+            std::ffi::OsString::from("oc-rsync"),
+            "--server".into(),
+            "-rb".into(),
+            "--backup-dir=.".into(),
+            ".".into(),
+            tmp.path().as_os_str().to_os_string(),
+        ];
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = super::run(args, &mut stdout, &mut stderr);
+        assert_eq!(code, 1, "{}", String::from_utf8_lossy(&stderr));
+
+        let latch = core::exit_code::process_latch();
+        assert_eq!(abort(latch, SIGNAL), None, "the late abort must not exit");
+        assert_eq!(latch.resolve(0), 1, "the server's code stays the exit code");
     }
 
     /// A signal reason observed by the run's tail is recorded before the

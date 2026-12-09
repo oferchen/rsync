@@ -17,13 +17,14 @@
 use std::io;
 use std::thread::{self, JoinHandle};
 
+use engine::commit_failure::CommitDisposition;
 use logging::debug_log;
 
 use crate::pipeline::messages::{CommitResult, FileMessage};
 use crate::pipeline::spsc;
 
 use super::config::DiskCommitConfig;
-use super::process::{process_file, process_whole_file};
+use super::process::{discard_file_messages, process_file, process_whole_file};
 use super::writer::WRITE_BUF_SIZE;
 
 /// Channels and handle returned by [`spawn_disk_thread`].
@@ -223,63 +224,129 @@ fn disk_thread_main(
     log_io_uring_status(config.io_uring_policy, disk_batch.is_some());
     log_iocp_status(config.iocp_policy, iocp_batch.is_some());
 
+    // upstream: receiver.c:658-660 and rsync.c:897-900 - a fatal commit error
+    // is exit_cleanup(), which never returns, so no later file is touched.
+    // Files the network thread queued behind it are drained unwritten and
+    // answered with `discarded_after_fatal()`, keeping one result per file.
+    let mut stopped = false;
     while let Ok(msg) = file_rx.recv() {
-        match msg {
+        #[cfg(all(test, unix))]
+        hold::wait_for_release();
+        // Only `process_file` reads further messages, so only its result can
+        // carry the channel's Shutdown or disconnect.
+        let reads_channel = matches!(msg, FileMessage::Begin(_));
+        let result = match msg {
             FileMessage::Shutdown => break,
-            FileMessage::Begin(begin) => {
-                let result = process_file(
-                    &file_rx,
-                    &buf_return_tx,
-                    &config,
-                    *begin,
-                    &mut write_buf,
-                    disk_batch.as_mut(),
-                    iocp_batch.as_mut(),
-                );
-                // process_file consumes Shutdown/disconnect from the channel.
-                // When it returns Interrupted (shutdown) or BrokenPipe
-                // (disconnect), the main loop must exit - no more messages
-                // will arrive.
-                let is_terminal = matches!(
-                    &result,
-                    Err(e) if matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::BrokenPipe)
-                );
-                if result_tx.send(result).is_err() || is_terminal {
-                    break;
-                }
+            FileMessage::Begin(_) if stopped => {
+                discard_file_messages(&file_rx, &buf_return_tx, discarded_after_fatal())
+            }
+            FileMessage::Begin(begin) => process_file(
+                &file_rx,
+                &buf_return_tx,
+                &config,
+                *begin,
+                &mut write_buf,
+                disk_batch.as_mut(),
+                iocp_batch.as_mut(),
+            ),
+            FileMessage::WholeFile { data, .. } if stopped => {
+                let _ = buf_return_tx.try_send(data);
+                Err(discarded_after_fatal())
             }
             FileMessage::WholeFile {
                 begin,
                 data,
                 expected_checksum,
-            } => {
-                let result = process_whole_file(
-                    &buf_return_tx,
-                    &config,
-                    *begin,
-                    data,
-                    expected_checksum,
-                    &mut write_buf,
-                    disk_batch.as_mut(),
-                    iocp_batch.as_mut(),
-                );
-                if result_tx.send(result).is_err() {
-                    break;
-                }
-            }
+            } => process_whole_file(
+                &buf_return_tx,
+                &config,
+                *begin,
+                data,
+                expected_checksum,
+                &mut write_buf,
+                disk_batch.as_mut(),
+                iocp_batch.as_mut(),
+            ),
             FileMessage::Chunk(_)
             | FileMessage::MatchedChunk(_)
             | FileMessage::SkipMatched(_)
             | FileMessage::Commit { .. }
-            | FileMessage::Abort { .. } => {
-                let err = io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "disk thread received message without preceding Begin",
+            | FileMessage::Abort { .. } => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "disk thread received message without preceding Begin",
+            )),
+        };
+        // process_file consumes Shutdown/disconnect from the channel. When it
+        // returns Interrupted (shutdown) or BrokenPipe (disconnect), the main
+        // loop must exit - no more messages will arrive.
+        let mut is_terminal = false;
+        if let Err(e) = &result {
+            is_terminal = reads_channel
+                && matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::BrokenPipe
                 );
-                if result_tx.send(Err(err)).is_err() {
-                    break;
-                }
-            }
+            stopped |= CommitDisposition::of(e).stops_run();
+        }
+        if result_tx.send(result).is_err() || is_terminal {
+            break;
+        }
+    }
+}
+
+/// Marker payload of the result sent for a file dropped after a fatal error.
+///
+/// It has no text: the receiver absorbs it silently, as upstream prints
+/// nothing for files it never reached after `exit_cleanup()`.
+#[derive(Debug)]
+struct DiscardedAfterFatal;
+
+impl std::fmt::Display for DiscardedAfterFatal {
+    fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Ok(())
+    }
+}
+
+impl std::error::Error for DiscardedAfterFatal {}
+
+/// The result for a file the disk thread drained unwritten because an earlier
+/// file already ended the run.
+fn discarded_after_fatal() -> io::Error {
+    io::Error::other(DiscardedAfterFatal)
+}
+
+/// Whether `error` is the result of a file dropped after a fatal commit error.
+///
+/// The receiver has already reported the fatal error that preceded it, so the
+/// marker carries no diagnostic of its own.
+pub(crate) fn is_discarded_after_fatal(error: &io::Error) -> bool {
+    matches!(error.get_ref(), Some(inner) if inner.is::<DiscardedAfterFatal>())
+}
+
+/// Test gate that parks the disk thread before it handles its next message,
+/// so a test can make the network side fail before any commit result exists.
+#[cfg(all(test, unix))]
+pub(crate) mod hold {
+    use std::sync::{Condvar, Mutex};
+
+    static HELD: Mutex<bool> = Mutex::new(false);
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Parks the disk thread at its next message until [`release`] runs.
+    pub(crate) fn engage() {
+        *HELD.lock().unwrap() = true;
+    }
+
+    /// Lets a parked disk thread go on.
+    pub(crate) fn release() {
+        *HELD.lock().unwrap() = false;
+        RELEASED.notify_all();
+    }
+
+    pub(super) fn wait_for_release() {
+        let mut held = HELD.lock().unwrap();
+        while *held {
+            held = RELEASED.wait(held).unwrap();
         }
     }
 }

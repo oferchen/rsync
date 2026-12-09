@@ -15,7 +15,9 @@ use crate::message::Role;
 use crate::rsync_error;
 
 use super::super::config::{ClientConfig, FilterRuleSpec, StrongChecksumAlgorithm};
-use super::super::error::{ClientError, cause_line_error, connection_unexpectedly_closed_error};
+use super::super::error::{
+    ClientError, cause_line_error, connection_unexpectedly_closed_error, local_abort_error,
+};
 use super::super::remote;
 use super::super::summary::ClientSummary;
 
@@ -423,6 +425,8 @@ fn replay_batch(
         )
     })?;
     let body = reader.into_body().map_err(map_batch_error)?;
+    #[cfg(test)]
+    let body = tests::tap_replay_body(body);
 
     let compat_flags = header
         .compat_flags
@@ -476,8 +480,13 @@ fn replay_batch(
 /// violation in the recorded delta - receiver.c:585-589 `Invalid block index`,
 /// say - ends on the receiver's own diagnostic with
 /// `exit_cleanup(RERR_PROTOCOL)` (exit 2). Every other failure keeps the
-/// generic replay-failure code.
+/// generic replay-failure code, except a shutdown signal, which ends the
+/// replay on the bare `RERR_SIGNAL` (20) trailer as rsync.c:874
+/// `exit_cleanup(RERR_SIGNAL)` does.
 fn map_replay_error(e: std::io::Error) -> ClientError {
+    if transfer::shared::is_signal_shutdown(&e) {
+        return local_abort_error(&e, crate::exit_code::ExitCode::Signal, Role::Client);
+    }
     if e.get_ref().is_some_and(
         <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
             protocol::ProtocolViolation,
@@ -636,6 +645,238 @@ mod tests {
     use super::*;
     use crate::client::DirMergeOptions;
     use engine::batch::BatchMode;
+    use std::cell::RefCell;
+    use std::io::Read;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    type BodyTap = Box<dyn FnOnce(Box<dyn Read>) -> Box<dyn Read>>;
+    type OnTemp = Box<dyn FnOnce(&Path) -> std::io::Result<()>>;
+
+    thread_local! {
+        /// Wraps the next replay's batch body, so a test can act while the
+        /// production replay is mid-file.
+        static BODY_TAP: RefCell<Option<BodyTap>> = const { RefCell::new(None) };
+    }
+
+    /// Hands the replay's batch body to the installed tap, if any.
+    pub(super) fn tap_replay_body<R: Read + 'static>(body: R) -> Box<dyn Read> {
+        let body: Box<dyn Read> = Box::new(body);
+        match BODY_TAP.with(|tap| tap.borrow_mut().take()) {
+            Some(tap) => tap(body),
+            None => body,
+        }
+    }
+
+    /// The replay's in-progress temp (`.name.XXXXXX`) directly under `dest`.
+    fn replay_temp_in(dest: &Path) -> Option<PathBuf> {
+        std::fs::read_dir(dest).ok()?.flatten().find_map(|entry| {
+            let name = entry.file_name();
+            (name.as_encoded_bytes().first() == Some(&b'.')).then(|| entry.path())
+        })
+    }
+
+    /// Runs `on_temp` once, on the first batch read after the replay opened
+    /// its temp in `dest`; the read itself then proceeds, or fails with the
+    /// error `on_temp` returns.
+    struct OnReplayTemp {
+        inner: Box<dyn Read>,
+        dest: PathBuf,
+        on_temp: Option<OnTemp>,
+    }
+
+    impl Read for OnReplayTemp {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.on_temp.is_some()
+                && let Some(temp) = replay_temp_in(&self.dest)
+                && let Some(on_temp) = self.on_temp.take()
+            {
+                on_temp(&temp)?;
+            }
+            self.inner.read(buf)
+        }
+    }
+
+    /// Installs `on_temp` for the next replay into `dest`.
+    fn on_replay_temp(dest: &Path, on_temp: impl FnOnce(&Path) -> std::io::Result<()> + 'static) {
+        let dest = dest.to_path_buf();
+        BODY_TAP.with(|tap| {
+            *tap.borrow_mut() = Some(Box::new(move |inner| {
+                Box::new(OnReplayTemp {
+                    inner,
+                    dest,
+                    on_temp: Some(Box::new(on_temp)),
+                })
+            }));
+        });
+    }
+
+    /// A recorded batch for one 4 MiB file `big`, large enough that the replay
+    /// keeps reading the batch after it opened the file's temp.
+    fn big_file_batch(root: &Path) -> PathBuf {
+        let source = root.join("src");
+        std::fs::create_dir_all(&source).unwrap();
+        let payload: Vec<u8> = (0..4u32 << 20).map(|i| (i % 251) as u8).collect();
+        std::fs::write(source.join("big"), payload).unwrap();
+        let batch_path = root.join("big.batch");
+        record_recurse_batch(&source, &batch_path, &root.join("write_dest"));
+        batch_path
+    }
+
+    /// Replays `batch_path` into `dest` the way `--read-batch` does.
+    fn replay_into(batch_path: &Path, dest: &Path) -> Result<ClientSummary, ClientError> {
+        let batch_cfg = BatchConfig::new(
+            BatchMode::Read,
+            batch_path.to_string_lossy().into_owned(),
+            32,
+        );
+        let config = ClientConfig::builder()
+            .compress(false)
+            .transfer_args([dest.to_string_lossy().to_string()])
+            .build();
+        handle_batch_read(&batch_cfg, &config).expect("read mode handled")
+    }
+
+    /// The second-signal abort removes the temp a running replay is writing.
+    ///
+    /// WHY: the abort runs the exit cleanup and then exits; a temp it does not
+    /// remove is left behind for good, since the guard that would unlink it
+    /// never runs. The check is made right after the abort, before the
+    /// replay's own guard could hide a missed sweep.
+    ///
+    /// upstream: receiver.c:1248-1251 cleanup_set() records the temp;
+    /// cleanup.c:201-202 _exit_cleanup() unlinks it.
+    #[test]
+    fn a_second_signal_abort_removes_the_replay_temp() {
+        let _registry = test_support::cleanup_registry_test_guard();
+        engine::CleanupManager::global().reset_for_testing();
+        let temp = test_support::create_tempdir();
+        let batch_path = big_file_batch(temp.path());
+        let dest = temp.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        let swept = Rc::new(RefCell::new(None));
+        let swept_in_tap = Rc::clone(&swept);
+
+        on_replay_temp(&dest, move |replay_temp| {
+            let code = crate::exit_code::abort(&crate::exit_code::ExitCodeLatch::new(), 20);
+            *swept_in_tap.borrow_mut() = Some((code, replay_temp.exists()));
+            Err(std::io::Error::other("stopped after the abort"))
+        });
+        let _ = replay_into(&batch_path, &dest);
+
+        let (code, temp_left) = swept.borrow_mut().take().expect("the replay opened a temp");
+        assert_eq!(code, Some(20));
+        assert!(!temp_left, "the abort must unlink the replay temp");
+        engine::CleanupManager::global().reset_for_testing();
+    }
+
+    /// The abort unlinks the replay temp through the directory the replay
+    /// opened it in. If that directory is renamed and a symlink to another
+    /// directory put in its place, a same-named file there survives.
+    ///
+    /// WHY: a path-based unlink re-resolves the destination name at abort
+    /// time, so a swapped-in symlink would delete a file outside the transfer.
+    ///
+    /// upstream: cleanup.c:201-202 do_unlink_at(cleanup_fname);
+    /// syscall.c:866-896 do_unlink_at() resolves the parent without
+    /// following a swapped-in symlink.
+    #[cfg(unix)]
+    #[test]
+    fn the_replay_temp_abort_unlink_does_not_follow_a_swapped_parent() {
+        let _registry = test_support::cleanup_registry_test_guard();
+        engine::CleanupManager::global().reset_for_testing();
+        let temp = test_support::create_tempdir();
+        let batch_path = big_file_batch(temp.path());
+        let dest = temp.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        let moved = temp.path().join("dest.moved");
+        let victim_dir = temp.path().join("victim");
+        let seen = Rc::new(RefCell::new(None));
+        let seen_in_tap = Rc::clone(&seen);
+        let (tap_dest, tap_moved, tap_victim) = (dest.clone(), moved, victim_dir);
+
+        on_replay_temp(&dest, move |replay_temp| {
+            let name = replay_temp.file_name().unwrap().to_owned();
+            std::fs::rename(&tap_dest, &tap_moved)?;
+            std::fs::create_dir(&tap_victim)?;
+            std::fs::write(tap_victim.join(&name), b"victim")?;
+            std::os::unix::fs::symlink(&tap_victim, &tap_dest)?;
+
+            crate::exit_code::abort(&crate::exit_code::ExitCodeLatch::new(), 20);
+            *seen_in_tap.borrow_mut() = Some((
+                tap_victim.join(&name).exists(),
+                tap_moved.join(&name).exists(),
+            ));
+            Err(std::io::Error::other("stopped after the abort"))
+        });
+        let _ = replay_into(&batch_path, &dest);
+
+        let (victim_kept, real_temp_left) =
+            seen.borrow_mut().take().expect("the replay opened a temp");
+        assert!(
+            victim_kept,
+            "the abort must not unlink through the swapped symlink"
+        );
+        assert!(!real_temp_left, "the abort must unlink the real temp");
+        engine::CleanupManager::global().reset_for_testing();
+    }
+
+    /// Once the abort sweep has run, the replay opens no new temp and stops
+    /// as the signal it is: a temp opened after the sweep would have nobody
+    /// left to remove it.
+    ///
+    /// upstream: cleanup.c:103 - `_exit_cleanup()` does not return, so
+    /// receiver.c:1248 never opens another temp after it.
+    #[test]
+    fn a_replay_after_the_abort_sweep_opens_no_temp() {
+        let _registry = test_support::cleanup_registry_test_guard();
+        engine::CleanupManager::global().reset_for_testing();
+        let temp = test_support::create_tempdir();
+        let batch_path = big_file_batch(temp.path());
+        let dest = temp.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        engine::CleanupManager::global().finalize_partials();
+        let result = replay_into(&batch_path, &dest);
+        engine::CleanupManager::global().reset_for_testing();
+
+        let error = result.expect_err("the swept replay must stop");
+        assert_eq!(error.exit_code(), 20);
+        assert_eq!(replay_temp_in(&dest), None, "no temp may be opened");
+        assert!(!dest.join("big").exists());
+    }
+
+    /// The first shutdown signal stops a `--read-batch` replay with exit 20,
+    /// leaving neither the file nor its temp.
+    ///
+    /// WHY: a client replaying a batch is neither a server nor a receiver
+    /// process, so upstream exits on the first signal; the replay has no
+    /// socket for the signal watcher to close, so without its own check it
+    /// would run to the end and exit 0.
+    ///
+    /// upstream: rsync.c:868-874 sig_int() - exit_cleanup(RERR_SIGNAL) when
+    /// !am_server && !am_receiver.
+    #[test]
+    fn the_first_signal_stops_a_replay_with_exit_20() {
+        let _registry = test_support::cleanup_registry_test_guard();
+        engine::CleanupManager::global().reset_for_testing();
+        let temp = test_support::create_tempdir();
+        let batch_path = big_file_batch(temp.path());
+        let dest = temp.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        on_replay_temp(&dest, |_| {
+            fast_io::signal::mark_shutdown();
+            Ok(())
+        });
+        let result = replay_into(&batch_path, &dest);
+        fast_io::signal::reset_shutdown_for_testing();
+
+        let error = result.expect_err("the signal must stop the replay");
+        assert_eq!(error.exit_code(), 20);
+        assert!(!dest.join("big").exists(), "the file must not be committed");
+        assert_eq!(replay_temp_in(&dest), None, "no temp may be left");
+    }
 
     fn read_batch_config(proto: i32) -> BatchConfig {
         BatchConfig::new(BatchMode::Read, "test_batch".to_owned(), proto)

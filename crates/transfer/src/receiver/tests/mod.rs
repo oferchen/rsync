@@ -45,6 +45,8 @@ mod incremental_flist_banner;
 mod mode_dispatch;
 #[cfg(unix)]
 mod munge_symlinks;
+#[cfg(unix)]
+mod network_failure_settles_disk_results;
 mod partial_resume;
 mod post_decision_name_emission;
 mod push_metadata_itemize;

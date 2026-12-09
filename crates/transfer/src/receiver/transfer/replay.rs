@@ -606,16 +606,24 @@ impl ReceiverContext {
                 )
                 .map(|file| (file, TempFileGuard::keep_dest(file_path.clone())))
             } else {
-                #[cfg(unix)]
-                let staged = open_tmpfile_sandboxed(
-                    &file_path,
-                    self.config.temp_dir.as_deref(),
-                    sandbox.as_ref(),
-                    Some(dest_dir.as_path()),
-                );
-                #[cfg(not(unix))]
-                let staged = open_tmpfile(&file_path, self.config.temp_dir.as_deref());
-                staged
+                // upstream: receiver.c:1248-1251 records the temp with
+                // cleanup_set() as it opens it; the abort sweep unlinks it
+                // (cleanup.c:201-202), and no temp is opened after the sweep.
+                CleanupManager::global().create_swept_temp(
+                    || {
+                        #[cfg(unix)]
+                        let staged = open_tmpfile_sandboxed(
+                            &file_path,
+                            self.config.temp_dir.as_deref(),
+                            sandbox.as_ref(),
+                            Some(dest_dir.as_path()),
+                        );
+                        #[cfg(not(unix))]
+                        let staged = open_tmpfile(&file_path, self.config.temp_dir.as_deref());
+                        staged
+                    },
+                    |(_, guard)| guard.swept_unlink(),
+                )
             };
 
             // upstream: receiver.c:1015-1022 - a failed open drains this
@@ -623,6 +631,9 @@ impl ReceiverContext {
             // full rationale).
             let (file, mut temp_guard) = match open_result {
                 Ok(pair) => pair,
+                Err(open_err) if crate::shared::is_signal_shutdown(&open_err) => {
+                    return Err(open_err);
+                }
                 Err(open_err) => {
                     token_reader.reset();
                     crate::delta_apply::discard_delta_stream(
@@ -640,7 +651,6 @@ impl ReceiverContext {
                 }
             };
             if !inplace {
-                CleanupManager::global().register_temp_file(temp_guard.path().to_path_buf());
                 temp_guard.mark_registered();
             }
 
@@ -1337,5 +1347,22 @@ fn open_inplace_dest(
     {
         let _ = (relative_path, dest_dir);
         fast_io::open_inplace_output(file_path, false, fast_io::InplaceResolution::Direct)
+    }
+}
+
+/// The batch stream of a `--read-batch` replay, stopped by the first shutdown
+/// signal.
+///
+/// upstream: rsync.c:868-874 `sig_int()` - a process that is neither
+/// `am_server` nor `am_receiver` calls `exit_cleanup(RERR_SIGNAL)` on the first
+/// signal, and a client replaying a batch runs its generator as that process.
+/// The replay has no socket for the signal watcher to close, so the check runs
+/// before each read of the batch.
+pub(in crate::receiver) struct StopOnSignal<R>(pub(in crate::receiver) R);
+
+impl<R: Read> Read for StopOnSignal<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        crate::shared::check_shutdown()?;
+        self.0.read(buf)
     }
 }

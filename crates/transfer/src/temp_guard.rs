@@ -355,7 +355,7 @@ fn fill_random_suffix(template: &Path) -> PathBuf {
 /// runs through `unlinkat(sandbox.current_dirfd(), leaf, 0)` against the
 /// same parent the create resolved against.
 #[cfg(unix)]
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct SandboxAnchor {
     sandbox: Arc<fast_io::DirSandbox>,
     dest_dir: PathBuf,
@@ -694,6 +694,44 @@ impl Drop for TempFileGuard {
 }
 
 impl TempFileGuard {
+    /// The removal the abort sweep runs for this temp, detached from the guard
+    /// so it can run on another thread while the guard's owner is mid-write.
+    ///
+    /// It unlinks through the guard's sandbox anchor when it has one, and
+    /// otherwise through the confined `do_unlink_at` route - never by plain
+    /// path, which a parent directory swapped for a symlink would redirect.
+    ///
+    /// upstream: cleanup.c:201-202 `do_unlink_at(cleanup_fname)`;
+    /// syscall.c:866-896 `do_unlink_at()`.
+    pub(crate) fn swept_unlink(&self) -> engine::TempUnlink {
+        let path = self.path.clone();
+        #[cfg(unix)]
+        let anchor = self.anchor.clone();
+        engine::TempUnlink::new(self.path.clone(), move || {
+            #[cfg(unix)]
+            {
+                let Some(leaf) = path.file_name() else {
+                    return;
+                };
+                let (sandbox, dest_dir) = match anchor.as_ref() {
+                    Some(anchor) => (Some(anchor.sandbox.as_ref()), anchor.dest_dir.as_path()),
+                    None => (None, path.parent().unwrap_or(Path::new(""))),
+                };
+                let _ = fast_io::unlink_via_sandbox_or_fallback(
+                    sandbox,
+                    dest_dir,
+                    Path::new(leaf),
+                    &path,
+                    fast_io::UnlinkFlags::File,
+                );
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = fs::remove_file(&path);
+            }
+        })
+    }
+
     /// Removes this guard's path from both global [`engine::CleanupManager`]
     /// registries when it was registered. Idempotent: `HashSet::remove` and
     /// `Vec::retain` are both no-ops for an absent key, so a double-unregister

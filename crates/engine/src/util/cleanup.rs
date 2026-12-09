@@ -18,11 +18,41 @@ static CLEANUP_MANAGER: OnceLock<Mutex<CleanupManagerState>> = OnceLock::new();
 /// and `partial_dest` is the destination the partial is moved to on interrupt
 /// (the real file for `--partial`, or the partial-dir entry for
 /// `--partial-dir`). `None` means "no partial kept" - just unlink the temp.
-#[derive(Clone, Debug)]
+/// `unlink`, when set, replaces the path-based finalisation with the owner's
+/// own anchored removal.
 struct PartialEntry {
     temp: PathBuf,
     partial_dest: Option<PathBuf>,
     tweak_mtime: bool,
+    unlink: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// How the abort sweep removes a temp registered through
+/// [`CleanupManager::create_swept_temp`].
+///
+/// The temp's path keys the registry entry; the owner's removal runs in
+/// place of the path-based [`finalize_partial`].
+pub struct TempUnlink {
+    temp: PathBuf,
+    unlink: Box<dyn FnOnce() + Send>,
+}
+
+impl TempUnlink {
+    /// Pairs the temp at `temp` with the removal the abort sweep runs for it.
+    pub fn new(temp: PathBuf, unlink: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            temp,
+            unlink: Box::new(unlink),
+        }
+    }
+}
+
+impl std::fmt::Debug for TempUnlink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TempUnlink")
+            .field("temp", &self.temp)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Creates a `--partial-dir` with upstream's private 0700 mode.
@@ -352,8 +382,52 @@ impl CleanupManager {
                 temp,
                 partial_dest,
                 tweak_mtime,
+                unlink: None,
             });
         }
+    }
+
+    /// Creates a temp with `create` and registers it for the abort sweep in one
+    /// step that the sweep cannot interleave with.
+    ///
+    /// The registry lock is held across `create`, so a temp either exists and
+    /// is registered before [`finalize_partials`](Self::finalize_partials)
+    /// takes the registry, or is never created: once the sweep has run, the
+    /// call returns the signal-shutdown error without calling `create`. The
+    /// lock is taken once per temp, never per write.
+    ///
+    /// upstream: `_exit_cleanup()` does not return (cleanup.c:103), and
+    /// `receiver.c:1248-1251` records the temp with `cleanup_set()` right
+    /// after `open_tmpfile()` in the same single thread, so no temp is created
+    /// after the exit cleanup and none escapes it.
+    ///
+    /// # Errors
+    ///
+    /// The signal-shutdown error once the sweep has run, or `create`'s error.
+    pub fn create_swept_temp<T>(
+        &self,
+        create: impl FnOnce() -> std::io::Result<T>,
+        unlink: impl FnOnce(&T) -> TempUnlink,
+    ) -> std::io::Result<T> {
+        let Some(state) = CLEANUP_MANAGER.get() else {
+            return create();
+        };
+        let Ok(mut state) = state.lock() else {
+            return create();
+        };
+        if state.swept {
+            return Err(fast_io::signal::shutdown_error());
+        }
+        let created = create()?;
+        let TempUnlink { temp, unlink } = unlink(&created);
+        state.partials.retain(|entry| entry.temp != temp);
+        state.partials.push(PartialEntry {
+            temp,
+            partial_dest: None,
+            tweak_mtime: false,
+            unlink: Some(unlink),
+        });
+        Ok(created)
     }
 
     /// Removes a temp file from the partial registry after its guard committed
@@ -370,6 +444,9 @@ impl CleanupManager {
     /// destination (or unlinks it), then clears the registry. Invoked from the
     /// abort path (a second interrupt signal) that cannot wait for graceful
     /// unwinding. upstream: `cleanup.c:_exit_cleanup()` on `RERR_SIGNAL`.
+    ///
+    /// The sweep is one-way: afterwards
+    /// [`create_swept_temp`](Self::create_swept_temp) creates nothing.
     pub fn finalize_partials(&self) {
         let entries = {
             let Some(state) = CLEANUP_MANAGER.get() else {
@@ -378,14 +455,18 @@ impl CleanupManager {
             let Ok(mut state) = state.lock() else {
                 return;
             };
+            state.swept = true;
             std::mem::take(&mut state.partials)
         };
         for entry in entries {
-            finalize_partial(
-                &entry.temp,
-                entry.partial_dest.as_deref(),
-                entry.tweak_mtime,
-            );
+            match entry.unlink {
+                Some(unlink) => unlink(),
+                None => finalize_partial(
+                    &entry.temp,
+                    entry.partial_dest.as_deref(),
+                    entry.tweak_mtime,
+                ),
+            }
         }
     }
 
@@ -400,6 +481,7 @@ impl CleanupManager {
             state.temp_files.clear();
             state.cleanup_callbacks.clear();
             state.partials.clear();
+            state.swept = false;
         }
     }
 }
@@ -412,6 +494,8 @@ struct CleanupManagerState {
     temp_files: HashSet<PathBuf>,
     cleanup_callbacks: Vec<Box<dyn FnOnce() + Send>>,
     partials: Vec<PartialEntry>,
+    /// Set by the abort sweep; no temp is created after it.
+    swept: bool,
 }
 
 impl CleanupManagerState {
@@ -420,6 +504,7 @@ impl CleanupManagerState {
             temp_files: HashSet::new(),
             cleanup_callbacks: Vec::new(),
             partials: Vec::new(),
+            swept: false,
         }
     }
 
@@ -449,6 +534,61 @@ mod tests {
 
     // Global lock to serialize tests that use the global CleanupManager
     static TEST_LOCK: StdMutex<()> = StdMutex::new(());
+
+    /// A temp created through `create_swept_temp` is removed by the sweep
+    /// with its owner's removal, not the path-based one.
+    #[test]
+    fn the_sweep_runs_a_swept_temps_own_removal() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let manager = CleanupManager::global();
+        manager.reset_for_testing();
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_in_unlink = Arc::clone(&ran);
+
+        manager
+            .create_swept_temp(
+                || Ok(()),
+                move |()| {
+                    TempUnlink::new(PathBuf::from("/nonexistent/.f.XXXXXX"), move || {
+                        ran_in_unlink.store(true, Ordering::SeqCst);
+                    })
+                },
+            )
+            .unwrap();
+        manager.finalize_partials();
+
+        assert!(ran.load(Ordering::SeqCst), "the sweep must run the removal");
+        manager.reset_for_testing();
+    }
+
+    /// Once the abort sweep has taken the registry, no temp is created: a
+    /// temp made after it would be registered with nobody left to remove it,
+    /// and would survive the exit.
+    ///
+    /// upstream: cleanup.c:103 - `_exit_cleanup()` does not return, so
+    /// receiver.c:1248-1251 never opens another temp after it.
+    #[test]
+    fn no_swept_temp_is_created_after_the_sweep() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let manager = CleanupManager::global();
+        manager.reset_for_testing();
+        let dir = tempdir().unwrap();
+        let temp = dir.path().join(".late.XXXXXX");
+
+        manager.finalize_partials();
+        let created = manager.create_swept_temp(
+            || fs::write(&temp, b"late"),
+            |()| TempUnlink::new(temp.clone(), || {}),
+        );
+
+        let error = created.expect_err("the sweep has run");
+        assert!(matches!(
+            error.get_ref(),
+            Some(inner) if inner.is::<fast_io::signal::SignalShutdown>()
+        ));
+        assert!(!temp.exists(), "no temp may be created after the sweep");
+        manager.reset_for_testing();
+    }
 
     #[test]
     fn register_and_unregister_temp_file() {
