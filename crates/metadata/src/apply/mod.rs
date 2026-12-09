@@ -94,9 +94,10 @@ impl<'a> ParentWalk<'a> {
 /// `link -> real`), aborting every directory, symlink and special-file
 /// metadata apply with `ENOTDIR`.
 ///
-/// - Below `root`: [`fast_io::open_dir_beneath_nofollow`] on the root's pinned
-///   descriptor (see [`crate::DestinationRoot`]) - the remainder refuses every
-///   symlink.
+/// - Below `root`: the root's pinned descriptor (see
+///   [`crate::DestinationRoot`]) - the remainder follows only a relative
+///   symlink that stays inside the tree, like upstream's
+///   `secure_relative_dirfd()`.
 /// - The root entry itself (a single-file root): its parent is opened the way
 ///   the root is entered, see [`crate::DestinationRoot::open_dir`].
 /// - No root, or a destination outside it: the strict

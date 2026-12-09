@@ -101,20 +101,40 @@ impl DestinationRoot {
         Ok(self.anchor.get_or_init(|| opened).as_fd())
     }
 
-    /// The directory `tail` names below the root, refusing every symlink and
-    /// `..` in `tail`, held across consecutive calls for the same `tail`.
+    /// The directory `tail` names below the root, following only a relative
+    /// symlink that stays inside the tree.
     ///
-    /// The resolver is [`fast_io::open_dir_beneath_nofollow`] on the pinned
-    /// root, exactly what each apply ran before; holding the result only
-    /// stops a run of files in one directory from resolving it once per
-    /// attribute per file. A directory swapped for a symlink after it was
-    /// resolved keeps resolving to the held inode, as upstream's held dirfd
-    /// does. upstream: syscall.c:3770-3788 and `dpc_dir_fd()` (syscall.c:3812).
+    /// A symlink-free `tail` is resolved by
+    /// [`fast_io::open_dir_beneath_nofollow`] on the pinned root and held
+    /// across consecutive calls for the same `tail`, so a run of files in one
+    /// directory resolves it once. A directory swapped for a symlink after it
+    /// was resolved keeps resolving to the held inode, as upstream's held
+    /// dirfd does. upstream: syscall.c:3770-3788 and `dpc_dir_fd()`
+    /// (syscall.c:3812).
+    ///
+    /// When that walk meets a symlink (`ELOOP` or `ENOTDIR`), `tail` is
+    /// resolved again with [`fast_io::open_dir_beneath`], which follows an
+    /// in-tree relative symlink and refuses an absolute target, a `..` above
+    /// the root and a hop overrun with `ELOOP`. That result is not held: the
+    /// slot is shared with the sandbox, whose callers rely on it never holding
+    /// a directory reached through a symlink. upstream: syscall.c:2657-2715
+    /// `do_utimensat_at()` and the chmod fallback resolve the parent with
+    /// `secure_relative_dirfd()`, whose `ds_descend()` (syscall.c:3103-3173)
+    /// follows exactly these symlinks.
     #[cfg(unix)]
     pub(crate) fn held_dir_beneath(&self, tail: &Path) -> std::io::Result<Arc<OwnedFd>> {
+        use fast_io::errno::{ELOOP, ENOTDIR};
+
         let anchor = self.anchor()?;
-        self.held
+        match self
+            .held
             .get_or_open(tail, || fast_io::open_dir_beneath_nofollow(anchor, tail))
+        {
+            Err(error) if matches!(error.raw_os_error(), Some(ELOOP | ENOTDIR)) => {
+                fast_io::open_dir_beneath(anchor, tail).map(Arc::new)
+            }
+            held => held,
+        }
     }
 
     /// Opens `dir`, the root or a single-file root's parent, the way upstream
@@ -191,5 +211,93 @@ mod tests {
             !Arc::ptr_eq(&from_sandbox, &separate),
             "control: an unshared root resolves the parent itself"
         );
+    }
+
+    fn inode(fd: &OwnedFd) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::File::from(fd.try_clone().expect("dup"))
+            .metadata()
+            .expect("fstat")
+            .ino()
+    }
+
+    fn root_with_link(target: &str) -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("dst");
+        std::fs::create_dir_all(root.join("real/b")).expect("tree");
+        std::fs::create_dir_all(temp.path().join("outside/b")).expect("outside");
+        std::os::unix::fs::symlink(target, root.join("a")).expect("symlink");
+        (temp, root)
+    }
+
+    /// `dst/a -> real` is followed to `real/b`, as upstream's
+    /// do_utimensat_at() resolves the parent through secure_relative_dirfd()
+    /// (syscall.c:2700, the ds_descend() rule): a relative in-tree symlink is
+    /// walked, so times and mode land on the file the operator sees.
+    #[test]
+    fn a_relative_in_tree_directory_symlink_is_followed() {
+        let (_keep, root) = root_with_link("real");
+        let dest = DestinationRoot::new(root.clone());
+        let held = dest
+            .held_dir_beneath(Path::new("a/b"))
+            .expect("in-tree link");
+        let want = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(root.join("real/b")).expect("stat").ino()
+        };
+        assert_eq!(inode(&held), want);
+    }
+
+    /// An absolute target and a `..` climb above the root are escapes:
+    /// ds_descend() refuses both with ELOOP (syscall.c:3165-3168, :3107-3110).
+    #[test]
+    fn an_escaping_directory_symlink_is_refused() {
+        for target in ["../outside", "real/../../outside"] {
+            let (_keep, root) = root_with_link(target);
+            let err = DestinationRoot::new(root)
+                .held_dir_beneath(Path::new("a/b"))
+                .expect_err(target);
+            assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP), "{target}");
+        }
+        let (keep, root) = root_with_link("/");
+        std::fs::remove_file(root.join("a")).expect("unlink");
+        std::os::unix::fs::symlink(keep.path().join("outside"), root.join("a")).expect("abs");
+        let err = DestinationRoot::new(root)
+            .held_dir_beneath(Path::new("a/b"))
+            .expect_err("absolute target");
+        assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP));
+    }
+
+    /// The receiver's sandbox shares this cache and trusts it never to hold a
+    /// directory reached through a symlink (`DirSandbox::held_parent`). A
+    /// followed in-tree link must therefore stay out of the shared slot.
+    #[test]
+    fn a_followed_symlink_never_enters_the_shared_cache() {
+        let (_keep, root) = root_with_link("real");
+        let sandbox = fast_io::DirSandbox::open_root(&root).expect("sandbox");
+        let shared = DestinationRoot::new(root).sharing_held(sandbox.held_dir());
+        shared.held_dir_beneath(Path::new("a/b")).expect("followed");
+        assert!(sandbox.held_parent(Path::new("a/b")).is_none());
+    }
+
+    /// A followed directory is not held, so `a` swapped for an escaping
+    /// symlink after one resolve is judged afresh by the next and refused,
+    /// never served from a cache; the first descriptor still names `real/b`.
+    #[test]
+    fn a_swap_after_the_resolve_is_refused_on_the_next_resolve() {
+        let (keep, root) = root_with_link("real");
+        let dest = DestinationRoot::new(root.clone());
+        let first = dest.held_dir_beneath(Path::new("a/b")).expect("followed");
+        std::fs::remove_file(root.join("a")).expect("unlink");
+        std::os::unix::fs::symlink(keep.path().join("outside"), root.join("a")).expect("swap");
+        let err = dest
+            .held_dir_beneath(Path::new("a/b"))
+            .expect_err("swapped to an absolute target");
+        assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP));
+        let real = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(root.join("real/b")).expect("stat").ino()
+        };
+        assert_eq!(inode(&first), real);
     }
 }
