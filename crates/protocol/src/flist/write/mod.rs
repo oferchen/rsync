@@ -156,6 +156,10 @@ pub struct FileListWriter {
     /// Xattr cache for sender-side deduplication across entries.
     /// upstream: xattrs.c - `find_matching_xattr()` + `rsync_xal_store()`
     xattr_cache: XattrCache,
+    /// The `xattr_cache` index of the list the last `write_entry` sent or
+    /// referenced, `None` when xattrs are not sent.
+    /// upstream: flist.c:2090 - `F_XATTR(file) = send_xattr(f, &sx)`.
+    written_xattr_index: Option<u32>,
     /// Checksum seed for xattr abbreviated value digests.
     /// upstream: xattrs.c - `sum_init(xattr_sum_nni, checksum_seed)`
     checksum_seed: i32,
@@ -188,6 +192,7 @@ impl FileListWriter {
             name_follows: false,
             id_sightings: IdSightings::default(),
             xattr_cache: XattrCache::new(),
+            written_xattr_index: None,
             checksum_seed: 0,
             rooted_name: Vec::new(),
         }
@@ -217,6 +222,7 @@ impl FileListWriter {
             name_follows: false,
             id_sightings: IdSightings::default(),
             xattr_cache: XattrCache::new(),
+            written_xattr_index: None,
             checksum_seed: 0,
             rooted_name: Vec::new(),
         }
@@ -388,14 +394,17 @@ impl FileListWriter {
         self.pending_owner_names.1.as_deref().or(entry.group_name())
     }
 
-    /// The index of the list this writer sent for an entry carrying `list`:
-    /// the one copy every entry with equal xattrs shares, as upstream's
-    /// `F_XATTR(file)` indexes `rsync_xal_l`.
+    /// The index of the xattr list the last [`Self::write_entry`] sent or
+    /// referenced: the one copy every entry with equal xattrs shares. The
+    /// sender keeps it on the entry, as upstream keeps `F_XATTR(file)`, so a
+    /// later request reaches the list without searching for it. `None` when
+    /// xattrs are not sent.
     ///
-    /// upstream: xattrs.c:658, xattrs.c:721 - `glst += F_XATTR(file)`.
+    /// upstream: flist.c:2090 - `F_XATTR(file) = send_xattr(f, &sx)`;
+    /// xattrs.c:721 - `glst += F_XATTR(file)`.
     #[must_use]
-    pub fn sent_xattr_index(&self, list: &XattrList) -> Option<u32> {
-        self.xattr_cache.find(list)
+    pub fn written_xattr_index(&self) -> Option<u32> {
+        self.written_xattr_index
     }
 
     /// The sent list at `index`. Its item states record which values the
@@ -558,6 +567,7 @@ impl FileListWriter {
     ///
     /// See `flist.c:send_file_entry()` lines 470-750 for the complete wire encoding.
     pub fn write_entry<W: Write>(&mut self, writer: &mut W, entry: &FileEntry) -> io::Result<()> {
+        self.written_xattr_index = None;
         // upstream: flist.c:2887-2888 - an absolute `--relative` operand's
         // names are sent with their leading slash (`fn = fbuf`), and
         // flist.c:3070 never strips it on the sender. The entry stores the
@@ -634,19 +644,22 @@ impl FileListWriter {
             // upstream: xattrs.c:send_xattr() - check cache for matching set
             let cached_index = self.xattr_cache.find(&list);
             send_xattr(writer, &list, cached_index, self.checksum_seed)?;
-            if cached_index.is_none() {
-                // upstream: xattrs.c:566 - rsync_xal_store() adds to cache.
-                // The stored copy is the one list every entry with these
-                // xattrs shares, so it carries the request state: a long
-                // value starts abbreviated (xattrs.c:329-331, rsync_xal_get).
-                let mut list = list;
-                for item in list.entries_mut() {
-                    if item.should_abbreviate() {
-                        item.set_state(crate::xattr::XattrState::Abbrev);
+            self.written_xattr_index = Some(match cached_index {
+                Some(index) => index,
+                None => {
+                    // upstream: xattrs.c:566 - rsync_xal_store() adds to cache.
+                    // The stored copy is the one list every entry with these
+                    // xattrs shares, so it carries the request state: a long
+                    // value starts abbreviated (xattrs.c:329-331, rsync_xal_get).
+                    let mut list = list;
+                    for item in list.entries_mut() {
+                        if item.should_abbreviate() {
+                            item.set_state(crate::xattr::XattrState::Abbrev);
+                        }
                     }
+                    self.xattr_cache.store(list)
                 }
-                let _ = self.xattr_cache.store(list);
-            }
+            });
         }
 
         // upstream: flist.c:send_file_entry() advances the mode, rdev_major,

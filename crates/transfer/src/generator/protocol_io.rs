@@ -265,11 +265,11 @@ impl GeneratorContext {
         // so an item asked for once stays answered for all of them.
         // upstream: xattrs.c:764 names the file by f_name(file, NULL), its
         // file-list name.
+        // upstream: xattrs.c:717-721 - the list is reached through the index
+        // the entry kept when it was sent (`F_XATTR(file)`), not searched for.
         let entry = self.file_list.get(ndx);
         let fname = entry.map_or_else(String::new, |entry| entry.path().display().to_string());
-        let list = entry
-            .and_then(|entry| entry.xattr_list())
-            .and_then(|list| lists.sent_xattr_index(list));
+        let list = entry.and_then(protocol::flist::FileEntry::xattr_ndx);
         let mut none = protocol::xattr::XattrList::new();
         let target = match list.and_then(|index| lists.sent_xattr_list_mut(index)) {
             Some(target) => target,
@@ -939,8 +939,8 @@ impl GeneratorContext {
         // upstream: flist.c:2999-3020 - entries go out in the order the walk made
         // them; the list is sorted only afterwards (flist.c:3059).
         for i in self.send_order(0..count) {
-            let entry = &self.file_list[i];
             self.send_flist_entry(i, &mut flist_writer, &mut probed)?;
+            let entry = &self.file_list[i];
             // upstream: flist.c:734-750,998-999 - send_file_entry() tallies the
             // per-type counts and total_size as each entry is written.
             self.flist_send_stats.record(entry);
@@ -1137,8 +1137,8 @@ impl GeneratorContext {
         self.fill_flist_checksums(segment.flist_start..end)?;
         let mut growth = FlistGrowth::default();
         for i in self.send_order(segment.flist_start..end) {
-            let entry = &self.file_list[i];
             self.send_flist_entry(i, flist_writer, writer)?;
+            let entry = &self.file_list[i];
             // upstream: flist.c:734-750,998-999 - send_file_entry() tallies the
             // per-type counts and total_size as each entry is written.
             self.flist_send_stats.record(entry);
@@ -1188,8 +1188,8 @@ impl GeneratorContext {
     ///
     /// upstream: flist.c:send_file_entry() - one entry, its owner names from
     /// `add_uid()`/`add_gid()` and its ACLs (`send_acl()`, flist.c:654).
-    fn send_flist_entry<W: Write>(
-        &self,
+    pub(super) fn send_flist_entry<W: Write>(
+        &mut self,
         index: usize,
         flist_writer: &mut protocol::flist::FileListWriter,
         out: &mut W,
@@ -1197,7 +1197,17 @@ impl GeneratorContext {
         let entry = &self.file_list[index];
         self.prepare_pending_acl(entry, index, flist_writer);
         self.prepare_pending_owner_names(entry, flist_writer)?;
-        flist_writer.write_entry(out, entry)
+        flist_writer.write_entry(out, entry)?;
+        // upstream: flist.c:2090 - `F_XATTR(file) = send_xattr(f, &sx)`. Only
+        // an entry that read xattrs can be asked for a value, and it already
+        // holds the extras the index lives in.
+        let entry = &mut self.file_list[index];
+        if let Some(xattr_index) = flist_writer.written_xattr_index()
+            && entry.xattr_list().is_some()
+        {
+            entry.set_xattr_ndx(xattr_index);
+        }
+        Ok(())
     }
 
     /// Looks up the owner names the writer will send inline for `entry`.

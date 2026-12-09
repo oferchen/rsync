@@ -8928,12 +8928,13 @@ mod xattr_request_reread {
     }
 
     /// The file-list writer after sending every entry, holding the shared
-    /// xattr lists a request is applied to.
-    fn sent_lists(ctx: &GeneratorContext) -> protocol::flist::FileListWriter {
+    /// xattr lists a request is applied to. Each entry is sent the way the
+    /// generator sends it, so it keeps the index of its list.
+    fn sent_lists(ctx: &mut GeneratorContext) -> protocol::flist::FileListWriter {
         let mut lists = ctx.build_flist_writer();
         let mut sink = Vec::new();
-        for entry in ctx.file_list() {
-            lists.write_entry(&mut sink, entry).unwrap();
+        for i in 0..ctx.file_list().len() {
+            ctx.send_flist_entry(i, &mut lists, &mut sink).unwrap();
         }
         lists
     }
@@ -9078,6 +9079,29 @@ mod xattr_request_reread {
         );
         assert!(!ctx.got_xfer_error());
         assert_eq!(data, response_for(num, &[b'b'; 50]));
+    }
+
+    /// A request reaches the list through the index the entry kept when it
+    /// was sent, as upstream reaches `rsync_xal_l` through `F_XATTR(file)`
+    /// (xattrs.c:717-721), not by searching the sent lists for the entry's
+    /// values: here the entry's values no longer equal any sent list, and the
+    /// request still applies to the one sent for it.
+    #[test]
+    fn a_request_reaches_the_list_by_the_index_kept_at_send_time() {
+        let (_dir, mut ctx, ndx) = fixture("f", false);
+        let num = num_of(&ctx, ndx);
+        let mut lists = sent_lists(&mut ctx);
+        assert!(
+            ctx.file_list()[ndx].xattr_ndx().is_some(),
+            "the sent entry keeps its index"
+        );
+        let mut changed = protocol::xattr::XattrList::new();
+        changed.push(protocol::xattr::XattrEntry::new(NAME, vec![b'z'; 40]));
+        ctx.file_list[ndx].set_xattr_list(changed);
+        let pending = request(&ctx, &mut lists, ndx, &[num]).unwrap();
+        let (data, frames) = respond(&mut ctx, &mut lists, pending, ndx, None);
+        assert!(frames.is_empty(), "{frames:?}");
+        assert_eq!(data, response_for(num, &[b'a'; 40]));
     }
 
     /// A directory carries xattrs too, and is re-read through the same open.
@@ -9409,7 +9433,7 @@ mod xattr_request_reread {
     #[test]
     fn a_value_answered_for_one_file_is_refused_for_another_sharing_the_list() {
         let (_dir, mut ctx, f1, f2) = shared_pair();
-        let mut lists = sent_lists(&ctx);
+        let mut lists = sent_lists(&mut ctx);
         let num = num_of(&ctx, f1);
         assert_eq!(num, num_of(&ctx, f2), "the two files share one list");
         let pending = request(&ctx, &mut lists, f1, &[num]).unwrap();
@@ -9429,7 +9453,7 @@ mod xattr_request_reread {
     #[test]
     fn a_repeat_request_after_the_answer_is_refused() {
         let (_dir, mut ctx, ndx) = fixture("f", false);
-        let mut lists = sent_lists(&ctx);
+        let mut lists = sent_lists(&mut ctx);
         let num = num_of(&ctx, ndx);
         let pending = request(&ctx, &mut lists, ndx, &[num]).unwrap();
         let _ = respond(&mut ctx, &mut lists, pending, ndx, None);
@@ -9470,7 +9494,7 @@ mod xattr_request_reread {
         assert_eq!(item.name(), NAME.as_bytes(), "sent under its wire name");
         let num = item.num();
         xattr::remove(&path, LOCAL).unwrap();
-        let mut lists = sent_lists(&ctx);
+        let mut lists = sent_lists(&mut ctx);
         let pending = request(&ctx, &mut lists, ndx, &[num]).unwrap();
         let (data, frames) = respond(&mut ctx, &mut lists, pending, ndx, None);
         assert_eq!(frames, failure_frames(&path, LOCAL, MISSING, "f"));
