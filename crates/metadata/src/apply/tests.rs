@@ -4073,3 +4073,59 @@ fn fake_super_stat_does_not_follow_a_leaf_symlink() {
     );
     assert_eq!(load_fake_super(&victim).expect("read victim %stat"), None);
 }
+
+/// A destination outside the transfer root - the temp file under an absolute
+/// `--temp-dir` - has no held dirfd, so upstream pins it through the ownership
+/// walk (`rsync.c:616-637` `op_pin`, set by `rsync.c:905-913`
+/// `finish_transfer()`): a directory symlink owned by root or the receiving
+/// user is followed, any other owner is refused with `ELOOP`.
+#[cfg(unix)]
+mod outside_root_parent {
+    use super::confined_parent;
+    use crate::DestinationRoot;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::PathBuf;
+
+    const LINK: &str = "tmp";
+
+    /// `<t>/dst` is the root; `<t>/tmp -> <t>/tmp-real` is the operator's
+    /// temp dir, outside it.
+    fn fixture() -> (tempfile::TempDir, DestinationRoot, PathBuf) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(temp.path().join("dst")).expect("dst");
+        std::fs::create_dir(temp.path().join("tmp-real")).expect("tmp-real");
+        std::os::unix::fs::symlink(temp.path().join("tmp-real"), temp.path().join(LINK))
+            .expect("symlink");
+        let root = DestinationRoot::new(temp.path().join("dst"));
+        let file = temp.path().join(LINK).join("f.T");
+        (temp, root, file)
+    }
+
+    fn foreign_uid() -> u32 {
+        let euid = rustix::process::geteuid().as_raw();
+        (1..=8u32)
+            .find(|candidate| *candidate != euid)
+            .expect("at least one of uids 1..=8 differs from the euid")
+    }
+
+    #[test]
+    fn a_temp_dir_behind_a_trusted_symlink_is_followed() {
+        let (temp, root, file) = fixture();
+        let parent = confined_parent(&file, Some(&root))
+            .expect("trusted-owner symlink is followed")
+            .expect("a parent");
+        let fd_ino = rustix::fs::fstat(&*parent).expect("fstat").st_ino;
+        let want = std::fs::metadata(temp.path().join("tmp-real"))
+            .expect("tmp-real")
+            .ino();
+        assert_eq!(fd_ino as u64, want, "parent must be the link's target");
+    }
+
+    #[test]
+    fn a_temp_dir_behind_a_foreign_owned_symlink_is_refused() {
+        let (_temp, root, file) = fixture();
+        let _owner = fast_io::test_seams::judge_symlink_owner(LINK, foreign_uid());
+        let error = confined_parent(&file, Some(&root)).expect_err("foreign-owned link");
+        assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
+    }
+}

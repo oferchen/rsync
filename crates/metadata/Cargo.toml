@@ -44,6 +44,7 @@ tempfile = { workspace = true }
 test-support = { path = "../test-support" }
 
 [target.'cfg(unix)'.dev-dependencies]
+fast_io = { path = "../fast_io", default-features = false, features = ["test-seams"] }
 rustix = { workspace = true, features = ["fs", "process"] }
 xattr = { workspace = true }
 
