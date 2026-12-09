@@ -1111,6 +1111,34 @@ fn queued_lines_follow_the_all_to_stderr_route() {
     );
     assert!(frames.is_empty(), "{frames:?}");
 }
+/// upstream: log.c rwrite() writes each line when it is produced. A line a
+/// worker thread queued must reach the server's stderr before a later line
+/// the session writes there itself, so the direct write sends the queue
+/// first.
+#[test]
+fn a_local_diagnostic_sends_the_lines_queued_before_it() {
+    let _log_context = logging::enter(logging::LogContext::new());
+    let _peer = super::peer_sink::PeerDiagnostics::install(None);
+    let outbox = super::peer_sink::session_outbox().expect("session outbox");
+    let mut buf = Vec::new();
+    let mut writer = ServerWriter::new_plain(&mut buf)
+        .activate_multiplex()
+        .unwrap();
+    writer.set_message_routing(
+        super::MessageRoute::ErrorsToStderr,
+        protocol::ProtocolVersion::V31,
+    );
+    logging::emit_line(logging::LogCode::Error, b"queued\n");
+    assert!(
+        outbox.has_pending(),
+        "the worker's line waits in the outbox"
+    );
+    writer.send_msg_error(b"direct\n").unwrap();
+    assert!(
+        !outbox.has_pending(),
+        "the queued line must be written before the direct one"
+    );
+}
 /// upstream: log.c:437-446 - framed queued lines keep their own codes at
 /// protocol 30 and later, and are remapped once, by the writer, for a pre-30
 /// peer.

@@ -134,6 +134,17 @@ fn run_daemon(root: &Path, kind: &str) -> CliOutput {
         .expect("daemon transfer run")
 }
 
+/// Gives `link` to `nobody` with `sudo -n chown -h`; false when the host
+/// grants no such privilege.
+fn chown_to_nobody(link: &Path) -> bool {
+    std::process::Command::new("sudo")
+        .args(["-n", "chown", "-h", "nobody"])
+        .arg(link)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
 fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("mkdir copy");
     for entry in fs::read_dir(from).expect("read_dir") {
@@ -283,4 +294,47 @@ fn an_empty_alt_dest_still_reports_the_stat_failure() {
             );
         }
     }
+}
+/// A `--link-dest` push below a destination symlink owned by another user.
+/// The server refuses to follow it and prints rsync 3.5.2's four lines in the
+/// order they are produced: the mkdir failure, the ownership refusal (sent
+/// through the session outbox), the failed copy's mkstemp, then the stat
+/// failure.
+///
+/// upstream: log.c rwrite() writes each line when it is produced.
+#[test]
+fn a_foreign_destination_symlink_reports_its_lines_in_production_order() {
+    require_binaries!("oc-rsync", LSH_STUB_BIN);
+    let eloop = errno_text(Errno::LOOP);
+    let tmp = create_tempdir();
+    fixture(tmp.path(), Alt::Same);
+    if !chown_to_nobody(&tmp.path().join("dest/a")) {
+        eprintln!("SKIP a_foreign_destination_symlink: sudo -n chown is not available");
+        return;
+    }
+    let out = transfer(tmp.path(), Leg::Push, "link");
+    out.assert_exit(23);
+    let expected: [&[&str]; 4] = [
+        &["recv_generator: mkdir \"", "/dest/a/b\"", &eloop],
+        &[fast_io::owner_walk::UNTRUSTED_SYMLINK_REFUSAL],
+        &[MKSTEMP_LINE, "/.f.", &eloop],
+        &[STAT_LINE, &eloop],
+    ];
+    let lines: Vec<usize> = expected
+        .iter()
+        .map(|needles| {
+            line_of(&out, needles).unwrap_or_else(|| {
+                panic!("no line with {needles:?}, stderr:\n{}", out.stderr_str())
+            })
+        })
+        .collect();
+    assert!(
+        lines.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "lines out of 3.5.2's order {lines:?}, stderr:\n{}",
+        out.stderr_str()
+    );
+    assert!(
+        !tmp.path().join("outside/b/f").exists(),
+        "nothing written through the symlink"
+    );
 }
