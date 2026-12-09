@@ -9081,6 +9081,41 @@ mod xattr_request_reread {
         assert_eq!(data, response_for(num, &[b'b'; 50]));
     }
 
+    /// A requested value is read with one call when it is still the length
+    /// the file list found, or shorter; one that grew costs upstream's size
+    /// query and read after the read that did not fit, and a removed one
+    /// fails at the query with upstream's two lines. Every value is sent as
+    /// the file holds it at the request.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_value_of_the_listed_length_or_shorter_is_read_once() {
+        fast_io::test_seams::for_each_xattr_arm(|arm| {
+            for (now, calls) in [(40, 1), (10, 1), (50, 3)] {
+                let (dir, mut ctx, ndx) = fixture("f", false);
+                let num = num_of(&ctx, ndx);
+                xattr::set(dir.path().join("f"), NAME, &vec![b'b'; now]).unwrap();
+                let before = fast_io::test_seams::xattr_calls();
+                let (data, frames) = answer(&mut ctx, ndx, ndx);
+                let made = fast_io::test_seams::xattr_calls() - before;
+                assert_eq!(made, calls, "{arm:?}, a {now}-byte value");
+                assert!(frames.is_empty(), "{arm:?}: {frames:?}");
+                assert_eq!(data, response_for(num, &vec![b'b'; now]), "{arm:?}");
+            }
+            let (dir, mut ctx, ndx) = fixture("f", false);
+            let num = num_of(&ctx, ndx);
+            xattr::remove(dir.path().join("f"), NAME).unwrap();
+            let before = fast_io::test_seams::xattr_calls();
+            let (data, frames) = answer(&mut ctx, ndx, ndx);
+            let made = fast_io::test_seams::xattr_calls() - before;
+            assert_eq!(made, 2, "{arm:?}, a removed value");
+            assert_eq!(
+                frames,
+                failure_frames(&dir.path().join("f"), NAME, MISSING, "f"),
+                "{arm:?}"
+            );
+            assert_eq!(data, response_for(num, &[]), "{arm:?}");
+        });
+    }
     /// A request reaches the list through the index the entry kept when it
     /// was sent, as upstream reaches `rsync_xal_l` through `F_XATTR(file)`
     /// (xattrs.c:717-721), not by searching the sent lists for the entry's

@@ -237,7 +237,12 @@ impl SourceOpen {
     /// `sys_lgetxattr(fname)`, which needs no read permission and reads the
     /// entry, never its target.
     #[cfg(all(target_os = "linux", feature = "xattr"))]
-    pub(crate) fn reread_xattr(&self, path: &Path, local_name: &[u8]) -> metadata::StagedRead {
+    pub(crate) fn reread_xattr(
+        &self,
+        path: &Path,
+        local_name: &[u8],
+        expected_len: usize,
+    ) -> metadata::StagedRead {
         use metadata::RereadSource;
         use std::os::fd::AsFd;
         #[cfg(test)]
@@ -245,9 +250,13 @@ impl SourceOpen {
             hook(path);
         }
         let beneath = |dir: std::os::fd::BorrowedFd<'_>, leaf: &std::ffi::OsStr| {
-            metadata::reread_xattr(RereadSource::Beneath { dir, leaf }, local_name)
+            metadata::reread_xattr(
+                RereadSource::Beneath { dir, leaf },
+                local_name,
+                expected_len,
+            )
         };
-        let by_path = || metadata::reread_xattr(RereadSource::Path(path), local_name);
+        let by_path = || metadata::reread_xattr(RereadSource::Path(path), local_name, expected_len);
         if !fast_io::xattr::fd_reads_supported() {
             return by_path();
         }
@@ -454,10 +463,10 @@ mod tests {
         for follow_symlinks in [false, true] {
             let open = SourceOpen::new(None, None, follow_symlinks, false);
             assert!(
-                matches!(open.reread_xattr(&target, b"user.t"), metadata::StagedRead::Value(v) if v == b"v"),
+                matches!(open.reread_xattr(&target, b"user.t", 1), metadata::StagedRead::Value(v) if v == b"v"),
                 "follow_symlinks={follow_symlinks}: the file's own value"
             );
-            match open.reread_xattr(&dir.path().join("link"), b"user.t") {
+            match open.reread_xattr(&dir.path().join("link"), b"user.t", 1) {
                 metadata::StagedRead::Query(error) => {
                     assert_eq!(error.raw_os_error(), Some(fast_io::errno::ENODATA));
                 }

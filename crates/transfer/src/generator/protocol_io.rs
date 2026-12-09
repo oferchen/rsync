@@ -393,7 +393,7 @@ impl GeneratorContext {
     ) -> io::Result<Option<std::borrow::Cow<'a, [u8]>>> {
         let source_path = self.reconstruct_source_path(ndx);
         let local = item.local_name();
-        let read = self.reread_entry_xattr(&source_path, held, local);
+        let read = self.reread_entry_xattr(&source_path, held, local, item.datum_len());
         if let metadata::StagedRead::Value(value) = read {
             return Ok(Some(value.into()));
         }
@@ -429,13 +429,18 @@ impl GeneratorContext {
         path: &std::path::Path,
         held: Option<super::context::SourceFd>,
         local_name: &[u8],
+        expected_len: usize,
     ) -> metadata::StagedRead {
         let open = self.source_open();
         match held {
             Some(fd) if !open.follows_symlinks() && fast_io::xattr::fd_reads_supported() => {
-                metadata::reread_xattr(metadata::RereadSource::Descriptor(fd), local_name)
+                metadata::reread_xattr(
+                    metadata::RereadSource::Descriptor(fd),
+                    local_name,
+                    expected_len,
+                )
             }
-            _ => open.reread_xattr(path, local_name),
+            _ => open.reread_xattr(path, local_name, expected_len),
         }
     }
 
@@ -447,8 +452,9 @@ impl GeneratorContext {
         path: &std::path::Path,
         _held: Option<super::context::SourceFd>,
         local_name: &[u8],
+        expected_len: usize,
     ) -> metadata::StagedRead {
-        metadata::reread_xattr(metadata::RereadSource::Path(path), local_name)
+        metadata::reread_xattr(metadata::RereadSource::Path(path), local_name, expected_len)
     }
 
     /// Without Unix xattr support the values come from a backend with no

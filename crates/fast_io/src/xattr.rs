@@ -218,19 +218,60 @@ mod at {
         Err(io::Error::from_raw_os_error(libc::ENOSYS))
     }
 }
-/// One size query and one read of attribute `name` through `getxattrat(2)`.
+/// Reads one attribute value with a single call when it can, else with
+/// upstream's size query and read.
+///
+/// The one call is a read into a buffer of `expected_len` bytes, the value's
+/// length when the file list read it. A value of that length, or one that
+/// shrank since, is what it returns. When it fails - `ERANGE` for a value
+/// that grew, or any other error - or when `expected_len` is 0, where a
+/// zero-size buffer would be a size query, the size query and read run
+/// instead, so every failure is reported at the stage and with the text
+/// those two calls give.
+///
+/// upstream: xattrs.c:197-240 `get_xattr_data()` always makes both calls;
+/// the calls made here differ by design, what is reported does not.
+fn sized_read(
+    expected_len: usize,
+    query: impl FnOnce() -> io::Result<usize>,
+    mut read: impl FnMut(&mut [u8]) -> io::Result<usize>,
+) -> crate::xattr_staged::StagedRead {
+    let mut counted = |buf: &mut [u8]| {
+        #[cfg(any(test, feature = "test-seams"))]
+        crate::test_seams::count_xattr_call();
+        read(buf)
+    };
+    if expected_len > 0 {
+        let mut buf = vec![0; expected_len];
+        if let Ok(got) = counted(&mut buf) {
+            buf.truncate(got);
+            return crate::xattr_staged::StagedRead::Value(buf);
+        }
+    }
+    crate::xattr_staged::staged(
+        || {
+            #[cfg(any(test, feature = "test-seams"))]
+            crate::test_seams::count_xattr_call();
+            query()
+        },
+        counted,
+    )
+}
+/// Attribute `name` read through `getxattrat(2)` as `sized_read` reads it.
 fn read_staged_getxattrat(
     dirfd: RawFd,
     path: &CStr,
     at_flags: c_int,
     name: &[u8],
+    expected_len: usize,
 ) -> crate::xattr_staged::StagedRead {
     let mut buf = [0; NAME_BUF];
     let name = match nul_terminated(&mut buf, name, libc::ERANGE) {
         Ok(name) => name,
         Err(error) => return crate::xattr_staged::StagedRead::Query(error),
     };
-    crate::xattr_staged::staged(
+    sized_read(
+        expected_len,
         || at::getxattrat(dirfd, path, at_flags, name, &mut []),
         |value| at::getxattrat(dirfd, path, at_flags, name, value),
     )
@@ -258,28 +299,33 @@ fn proc_fd_path<'a>(
     let len = PROC_FD_PATH_MAX - rest.len();
     CStr::from_bytes_with_nul(&buf[..len]).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
 }
-/// Reads attribute `name` of the entry open as descriptor `fd` with one size
-/// query and one read, never retrying.
+/// Reads attribute `name` of the entry open as descriptor `fd`: one read of
+/// `expected_len` bytes, or upstream's size query and read when that one
+/// cannot return the value (see `sized_read`), never retrying.
 ///
 /// The read is `getxattrat(2)` on the descriptor itself (`AT_EMPTY_PATH`),
 /// or, on a kernel without it, `getxattr(2)` on the descriptor's
 /// `/proc/self/fd/N` link, which the kernel resolves to the open entry
 /// without a path walk ([`descriptor_arm`]). Either way a held read
 /// descriptor is reused rather than reopened. `fd` must stay open for the
-/// call. A value that changes between the two calls is reported, as upstream
-/// reports it, rather than read again. Every failure is a
+/// call. A value that changes between the query and the read is reported, as
+/// upstream reports it, rather than read again. Every failure is a
 /// [`crate::xattr_staged::StagedRead`] stage; with no arm
 /// ([`fd_reads_supported`] false) the query stage is `Unsupported`.
-pub fn read_staged_fd(fd: RawFd, name: &[u8]) -> crate::xattr_staged::StagedRead {
+pub fn read_staged_fd(
+    fd: RawFd,
+    name: &[u8],
+    expected_len: usize,
+) -> crate::xattr_staged::StagedRead {
     use crate::xattr_staged::StagedRead;
     match descriptor_arm() {
         Some(DescriptorArm::Getxattrat) => {
-            read_staged_getxattrat(fd, c"", libc::AT_EMPTY_PATH, name)
+            read_staged_getxattrat(fd, c"", libc::AT_EMPTY_PATH, name, expected_len)
         }
         Some(DescriptorArm::Procfs) => {
             let mut buf = [0; PROC_FD_PATH_MAX];
             match proc_fd_path(&mut buf, fd, None) {
-                Ok(link) => read_staged_link(link, true, name),
+                Ok(link) => read_staged_link(link, true, name, expected_len),
                 Err(error) => StagedRead::Query(error),
             }
         }
@@ -288,14 +334,13 @@ pub fn read_staged_fd(fd: RawFd, name: &[u8]) -> crate::xattr_staged::StagedRead
 }
 
 /// Reads attribute `name` of the entry `leaf` names in the directory open as
-/// `dir`, never following a symlinked `leaf`, with one size query and one
-/// read.
+/// `dir`, never following a symlinked `leaf`, as [`read_staged_fd`] reads.
 ///
 /// The read is `getxattrat(2)` with `AT_SYMLINK_NOFOLLOW` on `dir` and
 /// `leaf`, or, on a kernel without it, `lgetxattr(2)` on
 /// `/proc/self/fd/<dir>/<leaf>` ([`descriptor_arm`]): the kernel looks
 /// `leaf` up in the held directory, so no parent is walked by path and
-/// nothing is opened - the two calls upstream's `get_xattr_data()` makes,
+/// nothing is opened - the reads upstream's `get_xattr_data()` makes,
 /// against a confined parent. A `leaf` with a `/` would walk further and is
 /// refused with `EINVAL` at the query. With no arm ([`fd_reads_supported`]
 /// false) the query stage is `Unsupported`.
@@ -305,6 +350,7 @@ pub fn read_staged_at(
     dir: BorrowedFd<'_>,
     leaf: &std::ffi::OsStr,
     name: &[u8],
+    expected_len: usize,
 ) -> crate::xattr_staged::StagedRead {
     use crate::xattr_staged::StagedRead;
     use std::os::fd::AsRawFd;
@@ -316,16 +362,20 @@ pub fn read_staged_at(
         Some(DescriptorArm::Getxattrat) => {
             let mut buf = [0; NAME_BUF];
             match nul_terminated(&mut buf, leaf.as_bytes(), libc::ENAMETOOLONG) {
-                Ok(leaf) => {
-                    read_staged_getxattrat(dir.as_raw_fd(), leaf, libc::AT_SYMLINK_NOFOLLOW, name)
-                }
+                Ok(leaf) => read_staged_getxattrat(
+                    dir.as_raw_fd(),
+                    leaf,
+                    libc::AT_SYMLINK_NOFOLLOW,
+                    name,
+                    expected_len,
+                ),
                 Err(error) => StagedRead::Query(error),
             }
         }
         Some(DescriptorArm::Procfs) => {
             let mut buf = [0; PROC_FD_PATH_MAX];
             match proc_fd_path(&mut buf, dir.as_raw_fd(), Some(leaf.as_bytes())) {
-                Ok(link) => read_staged_link(link, false, name),
+                Ok(link) => read_staged_link(link, false, name, expected_len),
                 Err(error) => StagedRead::Query(error),
             }
         }
@@ -334,9 +384,15 @@ pub fn read_staged_at(
 }
 /// [`read_staged`] by a NUL-terminated path, following a final symlink only
 /// when `follow` is set.
-fn read_staged_link(path: &CStr, follow: bool, name: &[u8]) -> crate::xattr_staged::StagedRead {
+fn read_staged_link(
+    path: &CStr,
+    follow: bool,
+    name: &[u8],
+    expected_len: usize,
+) -> crate::xattr_staged::StagedRead {
     use rustix::fs::{getxattr, getxattr_query, lgetxattr, lgetxattr_query};
-    crate::xattr_staged::staged(
+    sized_read(
+        expected_len,
         || {
             if follow {
                 getxattr_query(path, name)
@@ -360,8 +416,10 @@ fn read_staged_link(path: &CStr, follow: bool, name: &[u8]) -> crate::xattr_stag
 pub fn read_staged<N: rustix::path::Arg + Copy>(
     target: XattrTarget<'_>,
     name: N,
+    expected_len: usize,
 ) -> crate::xattr_staged::StagedRead {
-    crate::xattr_staged::staged(
+    sized_read(
+        expected_len,
         || query(target, name).map_err(io::Error::from),
         |buf| get(target, name, buf).map_err(io::Error::from),
     )
@@ -423,6 +481,8 @@ mod tests {
     use std::os::fd::{AsFd, AsRawFd};
 
     const NAME: &str = "user.oc_rsync_test";
+    /// The length of the value [`xattr_file`] sets.
+    const LEN: usize = b"probe".len();
 
     /// A file carrying `NAME = "probe"`. A temp filesystem that refuses user
     /// xattrs fails the test rather than letting it report a pass unrun.
@@ -438,7 +498,7 @@ mod tests {
     #[test]
     fn staged_read_returns_the_value_the_query_announced() {
         let (_dir, path) = xattr_file();
-        match read_staged(XattrTarget::NoFollow(&path), NAME) {
+        match read_staged(XattrTarget::NoFollow(&path), NAME, LEN) {
             StagedRead::Value(value) => assert_eq!(value, b"probe"),
             other => panic!("expected the value, got {other:?}"),
         }
@@ -447,7 +507,7 @@ mod tests {
     #[test]
     fn staged_read_of_a_missing_attribute_fails_at_the_query() {
         let (_dir, path) = xattr_file();
-        match read_staged(XattrTarget::NoFollow(&path), "user.oc_rsync_absent") {
+        match read_staged(XattrTarget::NoFollow(&path), "user.oc_rsync_absent", LEN) {
             StagedRead::Query(error) => {
                 assert_eq!(
                     error.raw_os_error(),
@@ -508,14 +568,15 @@ mod tests {
             let parent = File::open(dir.path()).expect("open the parent");
             let leaf = path.file_name().expect("leaf");
             assert_eq!(
-                outcome(read_staged_at(parent.as_fd(), leaf, NAME.as_bytes())),
+                outcome(read_staged_at(parent.as_fd(), leaf, NAME.as_bytes(), LEN)),
                 Ok(b"probe".to_vec())
             );
             assert_eq!(
                 outcome(read_staged_at(
                     parent.as_fd(),
                     "link".as_ref(),
-                    NAME.as_bytes()
+                    NAME.as_bytes(),
+                    LEN
                 )),
                 Err(Some(libc::ENODATA)),
                 "the link has no user xattr; its target's value must not be read"
@@ -548,16 +609,58 @@ mod tests {
         let err = proc_fd_path(&mut buf, 3, Some(b"a\0b")).expect_err("interior NUL");
         assert_eq!(err.raw_os_error(), Some(libc::EINVAL));
     }
-    /// A descriptor read reaches the open entry's value through its link.
+    /// A descriptor read reaches the open entry's value whether the length
+    /// the file list found still holds, is unknown, or is shorter or longer
+    /// than the value now.
     #[test]
     fn a_descriptor_read_returns_the_open_entrys_value() {
-        crate::test_seams::for_each_xattr_arm(|_| {
+        crate::test_seams::for_each_xattr_arm(|arm| {
             let (_dir, path) = xattr_file();
             let file = File::open(&path).expect("open");
-            assert_eq!(
-                outcome(read_staged_fd(file.as_raw_fd(), NAME.as_bytes())),
-                Ok(b"probe".to_vec())
-            );
+            for expected_len in [LEN, 0, 2, 40] {
+                assert_eq!(
+                    outcome(read_staged_fd(
+                        file.as_raw_fd(),
+                        NAME.as_bytes(),
+                        expected_len
+                    )),
+                    Ok(b"probe".to_vec()),
+                    "{arm:?}, expected_len {expected_len}"
+                );
+            }
+        });
+    }
+    /// One read answers a value still the length the file list found, or
+    /// shorter; a value that grew, vanished or has no known length costs
+    /// upstream's size query and read too, and a vanished one fails at the
+    /// query, where upstream reports it. A zero length is never passed as a
+    /// read buffer, which the kernel would take for a size query.
+    #[test]
+    fn a_value_of_the_listed_length_or_shorter_costs_one_call() {
+        crate::test_seams::for_each_xattr_arm(|arm| {
+            let (dir, path) = xattr_file();
+            let parent = File::open(dir.path()).expect("open the parent");
+            let leaf = path.file_name().expect("leaf");
+            let read = |expected_len| {
+                let before = crate::test_seams::xattr_calls();
+                let read = read_staged_at(parent.as_fd(), leaf, NAME.as_bytes(), expected_len);
+                let calls = crate::test_seams::xattr_calls() - before;
+                let read = match read {
+                    StagedRead::Query(error) => Err(error.raw_os_error()),
+                    other => outcome(other).map_err(|_| None),
+                };
+                (read, calls)
+            };
+            let probe = Ok(b"probe".to_vec());
+            assert_eq!(read(LEN), (probe.clone(), 1), "unchanged, {arm:?}");
+            assert_eq!(read(40), (probe.clone(), 1), "shrunk, {arm:?}");
+            assert_eq!(read(2), (probe.clone(), 3), "grown, {arm:?}");
+            assert_eq!(read(0), (probe, 2), "length unknown, {arm:?}");
+            set(XattrTarget::NoFollow(&path), NAME, b"").expect("set empty");
+            assert_eq!(read(LEN), (Ok(Vec::new()), 1), "emptied, {arm:?}");
+            assert_eq!(read(0), (Ok(Vec::new()), 1), "empty, {arm:?}");
+            remove(XattrTarget::NoFollow(&path), NAME).expect("remove");
+            assert_eq!(read(LEN), (Err(Some(libc::ENODATA)), 2), "removed, {arm:?}");
         });
     }
     /// Descriptor reads take `getxattrat(2)` on every kernel that has it
@@ -586,7 +689,7 @@ mod tests {
             let (dir, path) = xattr_file();
             let parent = File::open(dir.path()).expect("open the parent");
             let beneath = |leaf: &std::ffi::OsStr, name: &[u8]| {
-                outcome(read_staged_at(parent.as_fd(), leaf, name))
+                outcome(read_staged_at(parent.as_fd(), leaf, name, LEN))
             };
             let leaf = path.file_name().expect("leaf");
             let longest = "y".repeat(255);
@@ -630,7 +733,8 @@ mod tests {
                 outcome(read_staged_at(
                     parent.as_fd(),
                     "sub/f".as_ref(),
-                    NAME.as_bytes()
+                    NAME.as_bytes(),
+                    LEN
                 )),
                 Err(Some(libc::EINVAL))
             );
@@ -667,8 +771,8 @@ mod tests {
             let parent = File::open(dir.path()).expect("open the parent");
             let leaf = path.file_name().expect("leaf");
             assert_eq!(
-                outcome(read_staged_at(parent.as_fd(), leaf, NAME.as_bytes())),
-                outcome(read_staged(XattrTarget::NoFollow(&path), NAME)),
+                outcome(read_staged_at(parent.as_fd(), leaf, NAME.as_bytes(), LEN)),
+                outcome(read_staged(XattrTarget::NoFollow(&path), NAME, LEN)),
             );
         });
     }

@@ -344,10 +344,14 @@ pub enum RereadSource<'a> {
 }
 
 /// Re-reads attribute `local_name` - the name the file-list read found on
-/// the entry, as upstream's `rxa->name` - from `source`, with one size query
-/// and one read, reporting the stage that failed.
+/// the entry, as upstream's `rxa->name` - from `source`, reporting the stage
+/// that failed.
 ///
-/// On macOS the read continues a resource fork past the kernel's 64 MiB
+/// On Linux one read into a buffer of `expected_len` bytes - the value's
+/// length on the wire - returns a value of that length or shorter; a value
+/// that grew, a failed read and a length of 0 fall back to upstream's size
+/// query and read, so what is reported is unchanged. Elsewhere every read
+/// is that query and read. On macOS the read continues a resource fork past the kernel's 64 MiB
 /// single-call ceiling, as upstream's `sys_lgetxattr()` does. Other
 /// platforms without a staged reader report every failure at the query.
 ///
@@ -359,20 +363,29 @@ pub enum RereadSource<'a> {
 ///   `sys_lgetxattr`, the entry itself, in two calls
 #[cfg(unix)]
 #[must_use]
-pub fn reread_xattr(source: RereadSource<'_>, local_name: &[u8]) -> StagedRead {
+pub fn reread_xattr(
+    source: RereadSource<'_>,
+    local_name: &[u8],
+    expected_len: usize,
+) -> StagedRead {
     #[cfg(target_os = "linux")]
     use std::os::unix::ffi::OsStrExt;
+    #[cfg(not(target_os = "linux"))]
+    let _ = expected_len;
     match source {
         #[cfg(target_os = "linux")]
         RereadSource::Path(path) => fast_io::xattr::read_staged(
             fast_io::xattr::XattrTarget::NoFollow(path),
             std::ffi::OsStr::from_bytes(local_name),
+            expected_len,
         ),
         #[cfg(target_os = "linux")]
-        RereadSource::Descriptor(fd) => fast_io::xattr::read_staged_fd(fd, local_name),
+        RereadSource::Descriptor(fd) => {
+            fast_io::xattr::read_staged_fd(fd, local_name, expected_len)
+        }
         #[cfg(target_os = "linux")]
         RereadSource::Beneath { dir, leaf } => {
-            fast_io::xattr::read_staged_at(dir, leaf, local_name)
+            fast_io::xattr::read_staged_at(dir, leaf, local_name, expected_len)
         }
         #[cfg(target_os = "macos")]
         RereadSource::Path(path) => fast_io::xattr_macos::read_staged(path, local_name),
@@ -3178,11 +3191,15 @@ mod tests {
         require_xattrs(&path);
         let value = [b'v'; 40];
         write_attribute(&path, b"user.rsync.user.oc_hidden", &value, false).expect("set");
-        match reread_xattr(RereadSource::Path(&path), b"user.rsync.user.oc_hidden") {
+        match reread_xattr(
+            RereadSource::Path(&path),
+            b"user.rsync.user.oc_hidden",
+            value.len(),
+        ) {
             StagedRead::Value(got) => assert_eq!(got, value),
             other => panic!("the disguised value is found, got {other:?}"),
         }
-        match reread_xattr(RereadSource::Path(&path), b"user.oc_hidden") {
+        match reread_xattr(RereadSource::Path(&path), b"user.oc_hidden", value.len()) {
             StagedRead::Query(error) => {
                 assert_eq!(error.raw_os_error(), Some(fast_io::errno::ENODATA));
             }
@@ -3204,7 +3221,11 @@ mod tests {
         let value: Vec<u8> = (0..FETCH_LIMIT + 4096).map(|i| (i % 251) as u8).collect();
         xattr::set(&path, "com.apple.ResourceFork", &value)
             .expect("the temp filesystem must store a resource fork over 64 MiB");
-        let got = match reread_xattr(RereadSource::Path(&path), b"com.apple.ResourceFork") {
+        let got = match reread_xattr(
+            RereadSource::Path(&path),
+            b"com.apple.ResourceFork",
+            value.len(),
+        ) {
             StagedRead::Value(got) => got,
             other => panic!("the resource fork is re-read, got {other:?}"),
         };

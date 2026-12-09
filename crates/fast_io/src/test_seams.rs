@@ -14,9 +14,9 @@
 //! does it, so no external input can change what the walk decides.
 
 use std::ffi::{OsStr, OsString};
-#[cfg(target_os = "linux")]
-use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicU8, AtomicUsize};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Fast path for the walk: false whenever no override is armed, so an
@@ -147,6 +147,23 @@ pub fn force_xattr_arm(arm: crate::xattr::DescriptorArm) -> XattrArmGuard {
 pub(crate) fn forced_xattr_arm() -> Option<crate::xattr::DescriptorArm> {
     let code = XATTR_ARM.load(Ordering::Acquire);
     XATTR_ARMS.get(usize::from(code).checked_sub(1)?).copied()
+}
+
+/// Size queries and reads made by `fast_io::xattr`'s staged re-reads.
+#[cfg(target_os = "linux")]
+static XATTR_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many size queries and reads `fast_io::xattr`'s staged re-reads have
+/// made in this process, for a test to compare before and after one read.
+#[cfg(target_os = "linux")]
+pub fn xattr_calls() -> usize {
+    XATTR_CALLS.load(Ordering::Relaxed)
+}
+
+/// Counts one size query or read for [`xattr_calls`].
+#[cfg(target_os = "linux")]
+pub(crate) fn count_xattr_call() {
+    XATTR_CALLS.fetch_add(1, Ordering::Relaxed);
 }
 
 /// The running kernel's release, as `uname -r` prints it.

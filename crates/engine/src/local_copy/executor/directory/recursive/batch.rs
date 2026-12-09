@@ -430,7 +430,11 @@ fn answer_xattr_request<'e>(
 ) -> Option<std::borrow::Cow<'e, [u8]>> {
     use crate::local_copy::xattr_reread::{reread_failed_line, reread_failure_line};
     let local = item.local_name();
-    let read = ::metadata::reread_xattr(::metadata::RereadSource::Path(source), local);
+    let read = ::metadata::reread_xattr(
+        ::metadata::RereadSource::Path(source),
+        local,
+        item.datum_len(),
+    );
     if let ::metadata::StagedRead::Value(value) = read {
         return Some(value.into());
     }
