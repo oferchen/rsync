@@ -485,6 +485,98 @@ pub fn sync_xattrs(
     prune_unretained(&dest, screen, &retained, destination_filter)
 }
 
+/// The errno `fgetxattr` reports for a missing attribute.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const MISSING_XATTR_ERRNO: i32 = fast_io::errno::ENODATA;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const MISSING_XATTR_ERRNO: i32 = fast_io::errno::ENOATTR;
+
+/// Why [`copy_xattrs_at`] stopped.
+#[cfg(unix)]
+#[derive(Debug)]
+pub enum CopyXattrsError {
+    /// Listing the source's names failed (`get_xattr_names`).
+    List(io::Error),
+    /// Reading one source value failed (`get_xattr_data`).
+    Read {
+        /// The attribute name, as listed.
+        name: Vec<u8>,
+        /// The `fgetxattr` failure.
+        source: io::Error,
+    },
+    /// Setting one value on the destination failed.
+    Set {
+        /// The attribute name, as listed.
+        name: Vec<u8>,
+        /// The `fsetxattr` failure.
+        source: io::Error,
+    },
+}
+
+/// Copies the source file's extended attributes onto a freshly written
+/// destination, both held open, as the receiver's alternate-basis copy does.
+///
+/// Each listed name passes the `x`-modifier `filter` when one is given, and
+/// otherwise the receiver's namespace screen for `am_root`; the two are
+/// mutually exclusive. The rsync-internal `rsync.%*` names are copied like any
+/// other. The first failure stops the copy, leaving the names already set in
+/// place.
+///
+/// # Upstream Reference
+///
+/// - `xattrs.c:358-402` `copy_xattrs()` - `user_only = am_root <= 0`,
+///   `saw_xattr_filter` else the namespace test, `sys_fsetxattr` on `dest_fd`
+/// - `util1.c:510-515` - `copy_file()` calls it through the held `ifd`/`ofd`
+#[cfg(unix)]
+pub fn copy_xattrs_at(
+    source: &std::fs::File,
+    destination: &std::fs::File,
+    filter: Option<&dyn Fn(&str) -> bool>,
+    am_root: AmRoot,
+) -> Result<(), CopyXattrsError> {
+    let names = match backend::list_attributes_at(source) {
+        Ok(names) => names,
+        Err(error) if is_xattr_unsupported(&error) => return Ok(()),
+        Err(error) => return Err(CopyXattrsError::List(error)),
+    };
+    let screen = namespace_screen(filter.is_some(), receiver_user_only(am_root));
+    for name in names {
+        let name = backend::os_name_to_bytes(&name);
+        let admitted = match filter {
+            Some(filter) => filter(&String::from_utf8_lossy(&name)),
+            None => screen.admits(&name),
+        };
+        if !admitted {
+            continue;
+        }
+        let value = match backend::read_attribute_at(source, &name) {
+            Ok(Some(value)) => value,
+            // upstream: xattrs.c:203-208 - a name gone since the listing is
+            // reported and ends the copy; ENOTSUP ends it with no report.
+            Ok(None) => {
+                return Err(CopyXattrsError::Read {
+                    name,
+                    source: io::Error::from_raw_os_error(MISSING_XATTR_ERRNO),
+                });
+            }
+            Err(error) if is_xattr_unsupported(&error) => return Ok(()),
+            Err(error) => {
+                return Err(CopyXattrsError::Read {
+                    name,
+                    source: error,
+                });
+            }
+        };
+        if let Err(error) = backend::write_attribute_at(destination, &name, &value) {
+            return Err(CopyXattrsError::Set {
+                name,
+                source: error,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Applies the attribute list the sender half of a local copy read, without
 /// reading the source again.
 ///
@@ -3009,5 +3101,98 @@ mod tests {
             None,
             "without fake-super the %stat is an extraneous name like any other"
         );
+    }
+
+    /// Opens `src` and a fresh `dst` in `dir` for an fd-to-fd copy, or `None`
+    /// when the filesystem rejects user xattrs.
+    #[cfg(all(unix, feature = "xattr"))]
+    fn xattr_copy_pair(dir: &Path) -> Option<(std::fs::File, std::fs::File)> {
+        let src = dir.join("src");
+        let dst = dir.join("dst");
+        fs::write(&src, b"x").expect("write src");
+        fs::write(&dst, b"x").expect("write dst");
+        if !xattrs_supported(&src) {
+            return None;
+        }
+        let src = std::fs::File::open(&src).expect("open src");
+        let dst = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&dst)
+            .expect("open dst");
+        Some((src, dst))
+    }
+
+    // upstream: xattrs.c:358-402 copy_xattrs() has no rsync.%* skip, so the
+    // alternate-basis copy carries the basis's internal names with the data.
+    // A copy that filtered them like the wire path would drop a --fake-super
+    // %stat or %aacl the basis holds.
+    #[cfg(all(unix, feature = "xattr"))]
+    #[test]
+    fn copy_xattrs_at_carries_internal_names_with_the_data() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Some((src, dst)) = xattr_copy_pair(dir.path()) else {
+            return;
+        };
+        let plain = test_xattr_name("plain");
+        let internal = internal_xattr_name("aacl");
+        backend::write_attribute_at(&src, &plain, b"v1").expect("set plain");
+        if backend::write_attribute_at(&src, &internal, b"v2").is_err() {
+            return;
+        }
+        copy_xattrs_at(&src, &dst, None, AmRoot::Unprivileged).expect("copy");
+        assert_eq!(
+            backend::read_attribute_at(&dst, &plain).unwrap(),
+            Some(b"v1".to_vec())
+        );
+        assert_eq!(
+            backend::read_attribute_at(&dst, &internal).unwrap(),
+            Some(b"v2".to_vec())
+        );
+    }
+
+    // upstream: xattrs.c:375-379 - with an x-modifier filter in force the
+    // filter alone decides; the namespace screen is not applied on top.
+    #[cfg(all(unix, feature = "xattr"))]
+    #[test]
+    fn copy_xattrs_at_lets_the_filter_alone_decide() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Some((src, dst)) = xattr_copy_pair(dir.path()) else {
+            return;
+        };
+        let keep = test_xattr_name("keep");
+        let drop = test_xattr_name("drop");
+        backend::write_attribute_at(&src, &keep, b"k").expect("set keep");
+        backend::write_attribute_at(&src, &drop, b"d").expect("set drop");
+        let filter = |name: &str| !name.ends_with("drop");
+        copy_xattrs_at(&src, &dst, Some(&filter), AmRoot::Unprivileged).expect("copy");
+        assert_eq!(
+            backend::read_attribute_at(&dst, &keep).unwrap(),
+            Some(b"k".to_vec())
+        );
+        assert_eq!(backend::read_attribute_at(&dst, &drop).unwrap(), None);
+    }
+
+    // upstream: xattrs.c:386-394 - a failed set is reported with the name and
+    // ends the copy. A 0444 destination makes fsetxattr fail with EACCES for
+    // anyone but root, whatever the descriptor's open mode.
+    #[cfg(all(unix, feature = "xattr"))]
+    #[test]
+    fn copy_xattrs_at_reports_the_name_whose_set_failed() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::am_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Some((src, dst)) = xattr_copy_pair(dir.path()) else {
+            return;
+        };
+        let name = test_xattr_name("one");
+        backend::write_attribute_at(&src, &name, b"1").expect("set");
+        dst.set_permissions(fs::Permissions::from_mode(0o444))
+            .expect("chmod dst");
+        match copy_xattrs_at(&src, &dst, None, AmRoot::Unprivileged) {
+            Err(CopyXattrsError::Set { name: failed, .. }) => assert_eq!(failed, name),
+            other => panic!("expected a set failure, got {other:?}"),
+        }
     }
 }

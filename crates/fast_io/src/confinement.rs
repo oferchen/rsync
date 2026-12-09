@@ -601,6 +601,14 @@ pub fn session_optout_allowed() -> bool {
     SESSION_OPTOUT.load(Ordering::Relaxed)
 }
 
+/// Whether this session is a daemon module session.
+///
+/// upstream: `am_daemon` as tested by `generator.c:1167` (`op = !am_daemon`)
+/// and `syscall.c:130` `secure_relpath_active()`.
+#[must_use]
+pub fn session_is_daemon() -> bool {
+    SESSION_DAEMON.load(Ordering::Relaxed)
+}
 /// Whether this session runs inside a per-module `chroot()`.
 ///
 /// This is upstream's `am_chrooted`, and it is the one fact in

@@ -384,6 +384,9 @@ pub use xattr::{
     strip_source_xattrs, sync_xattrs, sync_xattrs_from_list, xattrs_match,
 };
 
+#[cfg(all(feature = "xattr", unix))]
+pub use xattr::{CopyXattrsError, copy_xattrs_at};
+
 #[cfg(not(all(feature = "xattr", any(unix, windows))))]
 pub use xattr_stub::{
     apply_xattrs_from_list, read_xattrs_for_wire, strip_source_internal_xattrs,

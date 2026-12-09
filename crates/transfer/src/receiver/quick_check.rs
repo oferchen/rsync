@@ -8,7 +8,6 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use logging::info_log;
 use protocol::flist::FileEntry;
 
 use crate::config::{ReferenceDirectory, ReferenceDirectoryKind};
@@ -19,6 +18,7 @@ use metadata::{
     AclIdMapper, MetadataOptions, ModifyWindow, apply_metadata_with_cached_stat, metadata_unchanged,
 };
 
+use super::altdest_copy::{AltDestTarget, XferErrors, copy_reference, link_reference};
 use super::apply_acls_from_receiver_cache;
 
 /// Returns true if this file entry is a hardlink follower that should be
@@ -216,11 +216,10 @@ fn mode_from_metadata(meta: &fs::Metadata) -> u32 {
 /// The strength of an alternate-basis match, mirroring upstream's `match_level`.
 ///
 /// Upstream `try_dests_reg` (generator.c:1110) tracks a `match_level` while
-/// scanning `basis_dir[]`. Levels 0 (nothing found) and 1 (a regular file that
-/// fails `quick_check_ok`, usable only as a delta basis) are not handled
-/// locally by oc, so this enum models only the two levels that produce a
-/// finished destination file:
+/// scanning `basis_dir[]`. Level 0 (nothing found) is the absence of a match:
 ///
+/// - [`MatchLevel::Basis`] = upstream match_level 1: a regular file that fails
+///   `quick_check_ok`, usable only as a delta basis.
 /// - [`MatchLevel::Content`] = upstream match_level 2: the basis passes
 ///   `quick_check_ok` (size + mtime, or checksum) but at least one preserved
 ///   attribute differs.
@@ -228,13 +227,15 @@ fn mode_from_metadata(meta: &fs::Metadata) -> u32 {
 ///   `quick_check_ok` *and* `unchanged_attrs()` - every preserved attribute
 ///   matches.
 ///
-/// `Exact > Content` so the scan can keep the strongest match.
+/// `Exact > Content > Basis` so the scan can keep the strongest match.
 ///
 /// # Upstream Reference
 ///
 /// - `generator.c:1082-1102` - the `match_level` state machine and `best_match`
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum MatchLevel {
+    /// upstream match_level 1: a regular file that fails the quick check.
+    Basis,
     /// upstream match_level 2: quick-check passes, preserved attrs differ.
     Content,
     /// upstream match_level 3: quick-check passes and `unchanged_attrs()`.
@@ -632,9 +633,11 @@ fn best_reference_match<'a>(
             _ => continue,
         };
 
-        // upstream: generator.c:1127 - a basis that fails quick_check_ok is at
-        // most match_level 1 (a delta basis), which oc does not consume locally.
-        if !quick_check_matches(
+        // upstream: generator.c:1121-1127 - a basis that fails quick_check_ok is
+        // match_level 1 (a delta basis). unchanged_attrs() then distinguishes
+        // level 3 (every preserved attr equal) from level 2 (content matches,
+        // attrs differ). `metadata_unchanged` is oc's `unchanged_attrs`.
+        let level = if !quick_check_matches(
             entry,
             &ref_path,
             &ref_meta,
@@ -643,13 +646,8 @@ fn best_reference_match<'a>(
             always_checksum,
             modify_window,
         ) {
-            continue;
-        }
-
-        // upstream: generator.c:1133 - unchanged_attrs() distinguishes level 3
-        // (every preserved attr equal) from level 2 (content matches, attrs
-        // differ). `metadata_unchanged` is oc's `unchanged_attrs` equivalent.
-        let level = if metadata_unchanged(entry, metadata_opts, &ref_meta, modify_window) {
+            MatchLevel::Basis
+        } else if metadata_unchanged(entry, metadata_opts, &ref_meta, modify_window) {
             MatchLevel::Exact
         } else {
             MatchLevel::Content
@@ -678,6 +676,9 @@ fn best_reference_match<'a>(
 pub(super) enum ReferenceOutcome {
     /// No reference file stands for the entry: it is transferred.
     Unmatched,
+    /// A reference file fails the quick check: the entry is transferred
+    /// against it as a delta basis (upstream `try_dests_reg() >= 0`).
+    Basis,
     /// An identical `--compare-dest` file stands for the entry, and the
     /// destination name stays absent.
     LeftInReference,
@@ -703,8 +704,8 @@ pub(super) enum ReferenceOutcome {
 /// - `--compare-dest`, [`MatchLevel::Content`]: copy the basis file in so the
 ///   destination reflects the source's attributes.
 ///
-/// Returns what was done for the entry; anything but
-/// [`ReferenceOutcome::Unmatched`] means it is not transferred.
+/// Returns what was done for the entry; [`ReferenceOutcome::Created`] and
+/// [`ReferenceOutcome::LeftInReference`] mean it is not transferred.
 ///
 /// # Upstream Reference
 ///
@@ -716,7 +717,7 @@ pub(super) enum ReferenceOutcome {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_reference_dest(
     entry: &FileEntry,
-    dest_dir: &Path,
+    target: &AltDestTarget<'_>,
     reference_directories: &[ReferenceDirectory],
     ignore_times: bool,
     size_only: bool,
@@ -727,6 +728,7 @@ pub(super) fn try_reference_dest(
     acl_cache: Option<&LiveAclCache>,
     acl_id_map: Option<&AclIdMapper>,
     trust: BasisTrust,
+    xfer_errors: &mut XferErrors,
 ) -> ReferenceOutcome {
     if reference_directories.is_empty() {
         return ReferenceOutcome::Unmatched;
@@ -746,8 +748,34 @@ pub(super) fn try_reference_dest(
     ) else {
         return ReferenceOutcome::Unmatched;
     };
+    // upstream: generator.c:1226 - a level-1 match is returned as a basis.
+    if best.level == MatchLevel::Basis {
+        return ReferenceOutcome::Basis;
+    }
 
-    let dest_path = dest_dir.join(relative_path);
+    let mut apply = |path: &Path, cached: Option<fast_io::EntryMetadata>| {
+        apply_altdest_metadata(
+            entry,
+            path,
+            cached,
+            metadata_opts,
+            metadata_errors,
+            acl_cache,
+            acl_id_map,
+        );
+    };
+    // upstream: rsync.c:905-918 - finish_transfer() runs set_file_attrs() on
+    // the temp with no prior stat, as for any newly received file.
+    let mut copy = |apply: &mut dyn FnMut(&Path, Option<fast_io::EntryMetadata>)| {
+        copy_reference(
+            target,
+            &best.ref_path,
+            relative_path,
+            entry.mode(),
+            &mut |path| apply(path, None),
+            xfer_errors,
+        )
+    };
     let created = match best.ref_dir.kind {
         ReferenceDirectoryKind::Compare => {
             // upstream: generator.c:1186-1192 - a COMPARE_DEST match at level 3 is
@@ -758,15 +786,7 @@ pub(super) fn try_reference_dest(
             if best.level == MatchLevel::Exact {
                 return ReferenceOutcome::LeftInReference;
             }
-            copy_reference_file(
-                entry,
-                &best.ref_path,
-                &dest_path,
-                metadata_opts,
-                metadata_errors,
-                acl_cache,
-                acl_id_map,
-            )
+            copy(&mut apply)
         }
         ReferenceDirectoryKind::Link => {
             // upstream: generator.c:1151-1183 - LINK_DEST hard-links only at
@@ -774,41 +794,24 @@ pub(super) fn try_reference_dest(
             // fails, copies instead (generator.c:1136-1137 `goto try_a_copy`),
             // leaving the read-only reference inode untouched.
             if best.level == MatchLevel::Exact
-                && link_reference_file(
-                    entry,
-                    &best.ref_path,
-                    &dest_path,
-                    metadata_opts,
-                    metadata_errors,
-                    acl_cache,
-                    acl_id_map,
-                )
+                && link_reference(target, &best.ref_path, relative_path)
             {
+                // The link's own stat is the shared reference inode's, so
+                // `dest_mode()` treats it as existing and never chmods it.
+                let dest_path = target.dest_dir.join(relative_path);
+                let cached = fs::symlink_metadata(&dest_path)
+                    .ok()
+                    .map(fast_io::EntryMetadata::from);
+                apply(&dest_path, cached);
                 true
             } else {
-                copy_reference_file(
-                    entry,
-                    &best.ref_path,
-                    &dest_path,
-                    metadata_opts,
-                    metadata_errors,
-                    acl_cache,
-                    acl_id_map,
-                )
+                copy(&mut apply)
             }
         }
         ReferenceDirectoryKind::Copy => {
             // upstream: generator.c:1151 (COPY_DEST bypasses the level-3 skip)
             // + 1161 - COPY_DEST copies the basis file at both level 2 and 3.
-            copy_reference_file(
-                entry,
-                &best.ref_path,
-                &dest_path,
-                metadata_opts,
-                metadata_errors,
-                acl_cache,
-                acl_id_map,
-            )
+            copy(&mut apply)
         }
     };
     if created {
@@ -927,6 +930,7 @@ fn nonregular_identity_matches(
 pub(super) fn try_reference_dest_non(
     entry: &FileEntry,
     dest_dir: &Path,
+    sandbox: Option<&fast_io::DirSandbox>,
     reference_directories: &[ReferenceDirectory],
     basis: &NonRegularBasis,
     metadata_opts: &MetadataOptions,
@@ -965,14 +969,23 @@ pub(super) fn try_reference_dest_non(
         return false;
     };
 
-    let dest_path = dest_dir.join(relative_path);
     match kind {
         // upstream: generator.c:1349 - a COMPARE_DEST level-3 match returns -2;
         // `if (alt_dest_type != COPY_DEST) goto cleanup` leaves the destination
         // absent because the file is already correct in the reference tree.
         ReferenceDirectoryKind::Compare => true,
         // upstream: generator.c:1298-1330 - LINK_DEST hard-links the basis node.
-        ReferenceDirectoryKind::Link => hard_link_reference_non(&ref_path, &dest_path),
+        ReferenceDirectoryKind::Link => {
+            let dest_path = dest_dir.join(relative_path);
+            fast_io::linkat_via_sandbox_or_fallback(
+                sandbox,
+                &ref_path,
+                dest_dir,
+                relative_path,
+                &dest_path,
+            )
+            .is_ok()
+        }
         // upstream: generator.c:2016/2065 - COPY_DEST (and any non-level-3 match)
         // falls through to atomic_create, which materialises the node from the
         // flist entry. There is no payload to copy for a non-regular file.
@@ -980,52 +993,24 @@ pub(super) fn try_reference_dest_non(
     }
 }
 
-/// Hard-links a non-regular basis node (`--link-dest`) into the destination.
-///
-/// Uses `linkat(..., 0)` semantics (no symlink follow), so a symlink basis is
-/// hard-linked as the link itself and a device/fifo/socket node is hard-linked
-/// directly. At match_level 3 every preserved attribute already matches, so -
-/// like upstream - no `set_file_attrs` runs afterwards. Returns `true` on a
-/// successful link and `false` on failure (the caller then creates the node).
-///
-/// upstream: generator.c:1306 - `do_link_at(cmpbuf, fname)` then `goto cleanup`
-#[cfg(unix)]
-fn hard_link_reference_non(ref_path: &Path, dest_path: &Path) -> bool {
-    if let Some(parent) = dest_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    // Try io_uring LINKAT on Linux 5.15+, fall back to std::fs::hard_link. Both
-    // use linkat flags 0, hard-linking the basis node itself rather than a
-    // symlink's target.
-    fast_io::hard_link(ref_path, dest_path).is_ok()
-}
-
 /// Applies the source entry's metadata and ACLs onto a freshly materialised
 /// destination (hard link or copy), recording any failures in `metadata_errors`.
 ///
-/// The freshly-materialised file's own stat is passed as the cached stat so the
-/// `!--perms` `dest_mode()` chmod-on-commit path treats this as an existing
-/// destination and never rewrites the mode. For a `--link-dest` hard link that
-/// stat is the SHARED reference inode's mode, so passing it (rather than `None`,
-/// which the receiver-commit paths use to signal a brand-new data file) keeps
-/// `dest_mode()` from chmod'ing the reference tree when the source and basis
-/// perms differ under `--no-perms`. Under `-p`/`--chmod` the stat also lets the
-/// permission-apply path skip a redundant chmod when the mode already matches.
+/// `cached` is the stat the `!--perms` `dest_mode()` path sees. A copy passes
+/// `None`, like every newly received file. A `--link-dest` hard link passes
+/// its own stat - the SHARED reference inode's - so `dest_mode()` treats it as
+/// existing and never chmods the reference tree when the source and basis
+/// perms differ under `--no-perms`.
 fn apply_altdest_metadata(
     entry: &FileEntry,
     dest_path: &Path,
+    cached: Option<fast_io::EntryMetadata>,
     metadata_opts: &MetadataOptions,
     metadata_errors: &mut Vec<(PathBuf, String)>,
     acl_cache: Option<&LiveAclCache>,
     acl_id_map: Option<&AclIdMapper>,
 ) {
-    let cached_meta = fs::symlink_metadata(dest_path).ok();
-    if let Err(e) = apply_metadata_with_cached_stat(
-        dest_path,
-        entry,
-        metadata_opts,
-        cached_meta.map(fast_io::EntryMetadata::from),
-    ) {
+    if let Err(e) = apply_metadata_with_cached_stat(dest_path, entry, metadata_opts, cached) {
         metadata_errors.push((dest_path.to_path_buf(), e.to_string()));
     }
     if let Err(e) = apply_acls_from_receiver_cache(
@@ -1038,92 +1023,6 @@ fn apply_altdest_metadata(
         metadata_opts.fake_super_enabled(),
     ) {
         metadata_errors.push((dest_path.to_path_buf(), e.to_string()));
-    }
-}
-
-/// Hard-links `ref_path` (a `--link-dest` basis) into `dest_path`, then applies
-/// the source entry's metadata. Returns `true` on a successful link.
-///
-/// Only called at [`MatchLevel::Exact`], where every preserved attribute
-/// already matches, so applying metadata onto the shared inode is a no-op that
-/// cannot corrupt the reference tree. A failed link returns `false` so the
-/// caller can fall back to copying (upstream `goto try_a_copy`).
-///
-/// upstream: generator.c:1170-1176 - `hard_link_one()` then `set_file_attrs()`
-fn link_reference_file(
-    entry: &FileEntry,
-    ref_path: &Path,
-    dest_path: &Path,
-    metadata_opts: &MetadataOptions,
-    metadata_errors: &mut Vec<(PathBuf, String)>,
-    acl_cache: Option<&LiveAclCache>,
-    acl_id_map: Option<&AclIdMapper>,
-) -> bool {
-    if let Some(parent) = dest_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    // Try io_uring LINKAT on Linux 5.15+, fall back to std::fs::hard_link.
-    if fast_io::hard_link(ref_path, dest_path).is_err() {
-        return false;
-    }
-    apply_altdest_metadata(
-        entry,
-        dest_path,
-        metadata_opts,
-        metadata_errors,
-        acl_cache,
-        acl_id_map,
-    );
-    true
-}
-
-/// Copies `ref_path` (an alternate-basis file) into `dest_path` and applies the
-/// source entry's metadata. Returns `true` when the copy succeeds.
-///
-/// On failure it emits the upstream `INFO_GTE(COPY, 1)` notice and returns
-/// `false` so the caller requests a normal transfer.
-///
-/// upstream: generator.c:954-990 - `copy_altdest_file()`
-fn copy_reference_file(
-    entry: &FileEntry,
-    ref_path: &Path,
-    dest_path: &Path,
-    metadata_opts: &MetadataOptions,
-    metadata_errors: &mut Vec<(PathBuf, String)>,
-    acl_cache: Option<&LiveAclCache>,
-    acl_id_map: Option<&AclIdMapper>,
-) -> bool {
-    if let Some(parent) = dest_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    match fs::copy(ref_path, dest_path) {
-        Ok(_) => {
-            apply_altdest_metadata(
-                entry,
-                dest_path,
-                metadata_opts,
-                metadata_errors,
-                acl_cache,
-                acl_id_map,
-            );
-            true
-        }
-        Err(error) => {
-            // upstream: generator.c:974 - rsyserr(FINFO, errno,
-            // "copy_file %s => %s", full_fname(src), copy_to) under
-            // INFO_GTE(COPY, 1). The flag is part of info_verbosity[1]
-            // (options.c:257) so this fires at `-v` or `--info=COPY`. Wording
-            // mirrors upstream's rsyserr format: `copy_file SRC => DST: ERRSTR (ERRNO)`.
-            info_log!(
-                Copy,
-                1,
-                "copy_file {} => {}: {}",
-                ref_path.display(),
-                dest_path.display(),
-                logging::upstream_errno_text(&error)
-            );
-            false
-        }
     }
 }
 
@@ -1249,59 +1148,78 @@ mod info_copy_emission_tests {
         let _ = drain_events();
     }
 
-    /// Verifies that when `--copy-dest` cannot write the destination,
-    /// `try_reference_dest` emits the upstream-format COPY notice via the
-    /// diagnostic queue.
-    #[test]
-    fn copy_dest_failure_emits_info_copy_notice() {
-        init_copy_level(1);
-
+    /// Runs `--copy-dest` for `name` with the basis at `basis_mode` and the
+    /// destination directory at `dest_mode`, returning whether it was handled
+    /// and the generator error lines it produced.
+    fn copy_dest_with_modes(name: &str, basis_mode: u32, dest_mode: u32) -> (bool, Vec<String>) {
         let temp = tempfile::tempdir().expect("tempdir");
         let ref_dir = temp.path().join("ref");
         fs::create_dir_all(&ref_dir).expect("create ref dir");
-
-        // Populate the alternate-base file the receiver wants to copy.
-        let relative = PathBuf::from("payload.bin");
+        let relative = PathBuf::from(name);
         let payload = b"alt-base contents";
-        fs::write(ref_dir.join(&relative), payload).expect("write ref file");
-
-        // Make the destination directory read-only so `fs::copy` fails.
+        let basis = ref_dir.join(&relative);
+        fs::write(&basis, payload).expect("write ref file");
+        fs::set_permissions(&basis, fs::Permissions::from_mode(basis_mode)).expect("chmod basis");
         let dest_dir = temp.path().join("dest");
         fs::create_dir_all(&dest_dir).expect("create dest dir");
-        let mut perms = fs::metadata(&dest_dir).expect("dest meta").permissions();
-        perms.set_mode(0o500);
-        fs::set_permissions(&dest_dir, perms).expect("chmod dest");
+        fs::set_permissions(&dest_dir, fs::Permissions::from_mode(dest_mode)).expect("chmod dest");
 
         let entry = FileEntry::new_file(relative, payload.len() as u64, 0o644);
         let reference = ReferenceDirectory::new(ReferenceDirectoryKind::Copy, ref_dir);
-        let metadata_opts = MetadataOptions::default();
         let mut metadata_errors = Vec::new();
-
+        let mut xfer_errors = Vec::new();
         let handled = try_reference_dest(
             &entry,
-            &dest_dir,
+            &crate::receiver::altdest_copy::plain_target(&dest_dir),
             std::slice::from_ref(&reference),
             false,
             true,
             None,
             ModifyWindow::from_secs(0),
-            &metadata_opts,
+            &MetadataOptions::default(),
             &mut metadata_errors,
             None,
             None,
             BasisTrust::LocalReceiver,
+            &mut xfer_errors,
         ) != crate::receiver::quick_check::ReferenceOutcome::Unmatched;
 
-        // Restore writable permissions so tempdir cleanup succeeds.
-        let mut restore = fs::metadata(&dest_dir).expect("dest meta").permissions();
-        restore.set_mode(0o700);
-        let _ = fs::set_permissions(&dest_dir, restore);
+        let _ = fs::set_permissions(&dest_dir, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(&basis, fs::Permissions::from_mode(0o600));
+        let names = fs::read_dir(&dest_dir)
+            .expect("read dest")
+            .map(|e| e.expect("entry").file_name())
+            .collect::<Vec<_>>();
+        assert!(
+            names.is_empty(),
+            "a failed copy leaves nothing behind: {names:?}"
+        );
+        (
+            handled,
+            xfer_errors.into_iter().map(|(what, _)| what).collect(),
+        )
+    }
 
+    /// An unreadable basis fails inside copy_file: the `open` error goes to
+    /// the peer and the COPY notice names the copy, as util1.c:441-444 and
+    /// generator.c:975-981 do.
+    #[test]
+    fn copy_dest_failure_emits_info_copy_notice() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        init_copy_level(1);
+        let (handled, errors) = copy_dest_with_modes("payload.bin", 0o000, 0o700);
         assert!(
             !handled,
             "expected failed alt-base copy to bubble up as unhandled"
         );
-
+        assert!(
+            errors.len() == 1
+                && errors[0].starts_with("open ")
+                && errors[0].ends_with("payload.bin"),
+            "expected the util1.c open error; got {errors:?}"
+        );
         let messages = copy_messages();
         assert!(
             messages.iter().any(|m| m.starts_with("copy_file ")
@@ -1311,57 +1229,44 @@ mod info_copy_emission_tests {
         );
     }
 
+    /// An unwritable destination fails at the temp file, before copy_file:
+    /// upstream reports `mkstemp ... failed` and prints no COPY notice
+    /// (generator.c:961-963).
+    #[test]
+    fn copy_dest_unwritable_dest_reports_mkstemp_without_copy_notice() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        init_copy_level(1);
+        let (handled, errors) = copy_dest_with_modes("blocked.bin", 0o644, 0o500);
+        assert!(!handled);
+        assert!(
+            errors.len() == 1
+                && errors[0].starts_with("mkstemp ")
+                && errors[0].ends_with(" failed"),
+            "expected the receiver.c mkstemp error; got {errors:?}"
+        );
+        assert!(
+            copy_messages().is_empty(),
+            "no copy_file notice before copy_file runs"
+        );
+    }
+
     /// Verifies that `--info=copy0` (level 0) suppresses the emission,
     /// mirroring upstream's `INFO_GTE(COPY, 1)` gate.
     #[test]
     fn nocopy_suppresses_info_copy_notice() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
         init_copy_level(0);
-
-        let temp = tempfile::tempdir().expect("tempdir");
-        let ref_dir = temp.path().join("ref");
-        fs::create_dir_all(&ref_dir).expect("create ref dir");
-        let relative = PathBuf::from("muted.bin");
-        let payload = b"silent payload";
-        fs::write(ref_dir.join(&relative), payload).expect("write ref file");
-
-        let dest_dir = temp.path().join("dest");
-        fs::create_dir_all(&dest_dir).expect("create dest dir");
-        let mut perms = fs::metadata(&dest_dir).expect("dest meta").permissions();
-        perms.set_mode(0o500);
-        fs::set_permissions(&dest_dir, perms).expect("chmod dest");
-
-        let entry = FileEntry::new_file(relative, payload.len() as u64, 0o644);
-        let reference = ReferenceDirectory::new(ReferenceDirectoryKind::Copy, ref_dir);
-        let metadata_opts = MetadataOptions::default();
-        let mut metadata_errors = Vec::new();
-
-        let _ = try_reference_dest(
-            &entry,
-            &dest_dir,
-            std::slice::from_ref(&reference),
-            false,
-            true,
-            None,
-            ModifyWindow::from_secs(0),
-            &metadata_opts,
-            &mut metadata_errors,
-            None,
-            None,
-            BasisTrust::LocalReceiver,
-        );
-
-        let mut restore = fs::metadata(&dest_dir).expect("dest meta").permissions();
-        restore.set_mode(0o700);
-        let _ = fs::set_permissions(&dest_dir, restore);
-
+        let (handled, _) = copy_dest_with_modes("muted.bin", 0o000, 0o700);
+        let messages = copy_messages();
         // Restore the default so later tests in this thread see the upstream baseline.
         init(VerbosityConfig::from_verbose_level(0));
         let _ = drain_events();
-
-        assert!(
-            copy_messages().is_empty(),
-            "COPY notice must be gated at level 1"
-        );
+        assert!(!handled);
+        assert!(messages.is_empty(), "COPY notice must be gated at level 1");
     }
 }
 
@@ -1441,7 +1346,7 @@ mod symlink_basis_tests {
 
         try_reference_dest(
             &entry,
-            dest_dir,
+            &crate::receiver::altdest_copy::plain_target(dest_dir),
             std::slice::from_ref(&reference),
             // ignore_times=false: exercise the real quick-check path; size_only
             // below short-circuits before the mtime gate regardless.
@@ -1454,6 +1359,7 @@ mod symlink_basis_tests {
             None,
             None,
             BasisTrust::LocalReceiver,
+            &mut Vec::new(),
         ) != crate::receiver::quick_check::ReferenceOutcome::Unmatched
     }
 
@@ -1535,8 +1441,9 @@ mod symlink_basis_tests {
         fs::create_dir_all(&ref_dir).expect("create basis dir");
         unix::fs::symlink("../outside", ref_dir.join("sub")).expect("create parent symlink");
 
+        // The directory pass creates `dest/sub` before any file in it.
         let dest_dir = temp.path().join("dest");
-        fs::create_dir_all(&dest_dir).expect("create dest dir");
+        fs::create_dir_all(dest_dir.join("sub")).expect("create dest dir");
 
         let handled = run_named(
             ReferenceDirectoryKind::Copy,
@@ -1563,8 +1470,9 @@ mod symlink_basis_tests {
         fs::create_dir_all(ref_dir.join("sub")).expect("create basis subdir");
         fs::write(ref_dir.join("sub/payload.bin"), b"escaped payload").expect("write basis file");
 
+        // The directory pass creates `dest/sub` before any file in it.
         let dest_dir = temp.path().join("dest");
-        fs::create_dir_all(&dest_dir).expect("create dest dir");
+        fs::create_dir_all(dest_dir.join("sub")).expect("create dest dir");
 
         let handled = run_named(
             ReferenceDirectoryKind::Copy,
@@ -1663,7 +1571,8 @@ mod daemon_module_confined_basis_tests {
         fs::create_dir_all(&module_root).expect("create module root");
         unix::fs::symlink("../outside", module_root.join("escape")).expect("create escape link");
 
-        let dest_dir = base.join("dest");
+        // A daemon receiver writes beneath its module.
+        let dest_dir = module_root.join("dest");
         fs::create_dir_all(&dest_dir).expect("create dest dir");
 
         install_daemon_session(ModuleState {
@@ -1690,7 +1599,7 @@ mod daemon_module_confined_basis_tests {
 
         try_reference_dest(
             &entry,
-            dest_dir,
+            &crate::receiver::altdest_copy::plain_target(dest_dir),
             std::slice::from_ref(&reference),
             false,
             true,
@@ -1701,6 +1610,7 @@ mod daemon_module_confined_basis_tests {
             None,
             None,
             trust,
+            &mut Vec::new(),
         ) != crate::receiver::quick_check::ReferenceOutcome::Unmatched
     }
 
@@ -2189,7 +2099,7 @@ mod alt_dest_match_level_tests {
         let mut errs = Vec::new();
         try_reference_dest(
             entry,
-            dest_dir,
+            &crate::receiver::altdest_copy::plain_target(dest_dir),
             refs,
             ignore_times,
             size_only,
@@ -2200,6 +2110,7 @@ mod alt_dest_match_level_tests {
             None,
             None,
             BasisTrust::LocalReceiver,
+            &mut Vec::new(),
         ) != crate::receiver::quick_check::ReferenceOutcome::Unmatched
     }
 
@@ -2319,7 +2230,7 @@ mod alt_dest_match_level_tests {
         let opts = MetadataOptions::default().preserve_atimes(true);
         let handled = try_reference_dest(
             &entry,
-            &dest_dir,
+            &crate::receiver::altdest_copy::plain_target(&dest_dir),
             &refs,
             false,
             false,
@@ -2330,6 +2241,7 @@ mod alt_dest_match_level_tests {
             None,
             None,
             BasisTrust::LocalReceiver,
+            &mut Vec::new(),
         ) != crate::receiver::quick_check::ReferenceOutcome::Unmatched;
 
         assert!(handled, "identical basis must be handled locally");
@@ -2531,6 +2443,7 @@ mod non_regular_alt_dest_tests {
         let handled = try_reference_dest_non(
             &entry,
             &dest,
+            None,
             &refs(ReferenceDirectoryKind::Compare, &basis),
             &NonRegularBasis::Symlink {
                 target: Path::new("target"),
@@ -2559,6 +2472,7 @@ mod non_regular_alt_dest_tests {
         let handled = try_reference_dest_non(
             &entry,
             &dest,
+            None,
             &refs(ReferenceDirectoryKind::Copy, &basis),
             &NonRegularBasis::Symlink {
                 target: Path::new("target"),
@@ -2587,6 +2501,7 @@ mod non_regular_alt_dest_tests {
         let handled = try_reference_dest_non(
             &entry,
             &dest,
+            None,
             &refs(ReferenceDirectoryKind::Link, &basis),
             &NonRegularBasis::Symlink {
                 target: Path::new("target"),
@@ -2625,6 +2540,7 @@ mod non_regular_alt_dest_tests {
         let handled = try_reference_dest_non(
             &entry,
             &dest,
+            None,
             &refs(ReferenceDirectoryKind::Link, &basis),
             &NonRegularBasis::Special { is_socket: false },
             &identity_only_opts(),
@@ -2653,6 +2569,7 @@ mod non_regular_alt_dest_tests {
         let handled = try_reference_dest_non(
             &entry,
             &dest,
+            None,
             &refs(ReferenceDirectoryKind::Compare, &basis),
             &NonRegularBasis::Symlink {
                 target: Path::new("target"),
@@ -2684,6 +2601,7 @@ mod non_regular_alt_dest_tests {
         let handled = try_reference_dest_non(
             &entry,
             &dest,
+            None,
             &refs(ReferenceDirectoryKind::Compare, &basis),
             &NonRegularBasis::Special { is_socket: true },
             &identity_only_opts(),
@@ -2718,6 +2636,7 @@ mod non_regular_alt_dest_tests {
         let handled = try_reference_dest_non(
             &entry,
             &dest,
+            None,
             &refs(ReferenceDirectoryKind::Compare, &basis),
             &NonRegularBasis::Symlink {
                 target: Path::new("target"),
@@ -2752,6 +2671,7 @@ mod non_regular_alt_dest_tests {
         let handled = try_reference_dest_non(
             &entry,
             &dest,
+            None,
             &refs(ReferenceDirectoryKind::Link, &basis),
             &NonRegularBasis::Device { rdev },
             &identity_only_opts(),
@@ -2773,6 +2693,7 @@ mod non_regular_alt_dest_tests {
         let handled2 = try_reference_dest_non(
             &entry2,
             &dest2,
+            None,
             &refs(ReferenceDirectoryKind::Compare, &basis2),
             &NonRegularBasis::Device {
                 rdev: metadata::device_word(1, 5),

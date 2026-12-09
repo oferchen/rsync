@@ -238,6 +238,7 @@ impl ReceiverContext {
                     if crate::receiver::quick_check::try_reference_dest_non(
                         entry,
                         dest_dir,
+                        sandbox,
                         &self.config.reference_directories,
                         &basis,
                         &compare_opts,

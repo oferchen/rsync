@@ -29,6 +29,7 @@
 //! - [`metadata::apply_metadata_from_file_entry`] - Metadata preservation
 //! - [`protocol::wire`] - Wire format for signatures and deltas
 
+mod altdest_copy;
 mod backup_dir;
 mod basis;
 mod context;

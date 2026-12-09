@@ -46,8 +46,9 @@ mod tests;
 
 pub use clone::{CloneAttempt, CloneFreshTimes, confined_clone_file};
 pub use create::{
-    confined_create_new, confined_link_anonymous, create_dir_all_via_sandbox_or_fallback,
-    create_dir_beneath, linkat, linkat_via_sandbox_or_fallback, make_path_beneath,
+    LinkDestArm, confined_create_new, confined_link_anonymous,
+    create_dir_all_via_sandbox_or_fallback, create_dir_beneath, link_dest_arm,
+    link_dest_via_sandbox_or_fallback, linkat, linkat_via_sandbox_or_fallback, make_path_beneath,
     make_path_beneath_cwd, mkdirat, mkdirat_via_sandbox_or_fallback, mkfifoat, mknodat,
     mknodat_via_sandbox_or_fallback, open_dir_beneath, symlinkat,
     symlinkat_via_sandbox_or_fallback,
@@ -64,9 +65,9 @@ pub use metadata_ops::{
 };
 pub use nested::nested_parent_anchoring_supported;
 pub use open::{
-    open_basis_via_sandbox_or_fallback, open_inplace_output_via_sandbox_or_fallback,
-    open_write_via_sandbox_or_fallback, openat, openat_via_sandbox_or_fallback, readlinkat,
-    readlinkat_via_sandbox_or_fallback,
+    create_new_via_sandbox_or_fallback, open_basis_via_sandbox_or_fallback,
+    open_inplace_output_via_sandbox_or_fallback, open_write_via_sandbox_or_fallback, openat,
+    openat_via_sandbox_or_fallback, readlinkat, readlinkat_via_sandbox_or_fallback,
 };
 pub(crate) use read_dir::list_dir_fd;
 pub use read_dir::{DirEntryView, EntryKind, ReadDirOutcome, read_dir_via_sandbox_or_fallback};
