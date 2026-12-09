@@ -29,9 +29,9 @@ const DEFAULT_BUFFER_LEN: usize = 128 * 1024;
 
 /// Literal flush threshold matching upstream rsync's `CHUNK_SIZE` (32 KiB).
 ///
-/// Pending literals are flushed in whole chunks of this size (see
-/// [`flush_whole_chunks`]), which bounds memory and keeps every literal piece
-/// on upstream's wire framing.
+/// The sequential scan flushes its literal backlog where upstream's early flush
+/// does ([`flush_literal_backlog`]); the consecutive-match scan flushes whole
+/// chunks ([`flush_whole_chunks`]). Both bound memory.
 ///
 /// upstream: rsync.h:159, match.c:408 `hash_search()`
 const CHUNK_SIZE: usize = 32 * 1024;
@@ -196,20 +196,49 @@ fn short_final_block_len(index: &DeltaSignatureIndex, block_len: usize) -> Optio
     (len > 0 && len < block_len).then_some(len)
 }
 
+/// Sends the literal backlog the way upstream's early flush does, returning
+/// the number of bytes moved into a new `Literal` token.
+///
+/// `pending` holds the bytes from the end of the previous match (upstream's
+/// `last_match`) up to `window_start`, the offset the scan is leaving. Once
+/// that backlog reaches `blength + CHUNK_SIZE` and more than `CHUNK_SIZE`
+/// offsets remain before `scan_end`, everything except the last `blength`
+/// bytes goes out as one literal run. The wire writer cuts the token at
+/// `CHUNK_SIZE` from its own start, as `simple_send_token()` does
+/// (token.c:316-330). On a plain literal run each flush is exactly one chunk;
+/// after a collision skip the backlog jumps by `blength - 1` bytes, so a flush
+/// can carry a chunk plus a short piece, as upstream's does.
+///
+/// `scan_end` is upstream's `end = len + 1 - s->sums[s->count-1].len`; `None`
+/// (no source length known) flushes whenever the backlog is large enough.
+///
+/// upstream: match.c:408-409 `hash_search()`
+fn flush_literal_backlog(
+    pending: &mut Vec<u8>,
+    tokens: &mut Vec<DeltaToken<'static>>,
+    block_len: usize,
+    window_start: u64,
+    scan_end: Option<u64>,
+) -> u64 {
+    if pending.len() < block_len + CHUNK_SIZE
+        || scan_end.is_some_and(|end| end.saturating_sub(window_start) <= CHUNK_SIZE as u64)
+    {
+        return 0;
+    }
+    let sent = pending.len() - block_len;
+    let mut rest = Vec::with_capacity(block_len + CHUNK_SIZE);
+    rest.extend_from_slice(&pending[sent..]);
+    pending.truncate(sent);
+    tokens.push(DeltaToken::Literal(std::mem::replace(pending, rest).into()));
+    sent as u64
+}
+
 /// Moves the whole `CHUNK_SIZE` chunks of `pending` into one `Literal` token,
 /// keeping the remainder pending, and returns the number of bytes moved.
 ///
-/// Upstream sends a literal run in `CHUNK_SIZE` pieces counted from the end of
-/// the previous match. Its early flush fires when the backlog reaches
-/// `blength + CHUNK_SIZE` and sends up to `offset - blength`, which is exactly
-/// one chunk (match.c:408-409), and `simple_send_token()` cuts every run at
-/// `CHUNK_SIZE` (token.c:316-330). The wire writer cuts each `Literal` token at
-/// `CHUNK_SIZE` from its own start, so a token that holds whole chunks keeps
-/// every piece on upstream's boundaries. This scan never revisits bytes that
-/// left its window, so it flushes a chunk as soon as it is complete instead of
-/// a block later; the pieces on the wire are the same. The parallel merge
-/// ([`push_split_literal_slice`]) splits its gap literals at `CHUNK_SIZE` too,
-/// so both paths frame literals identically.
+/// Used only by the opt-in consecutive-match scan, which has no upstream
+/// counterpart; it bounds that scan's memory. The upstream-mirroring scan
+/// uses [`flush_literal_backlog`].
 fn flush_whole_chunks(pending: &mut Vec<u8>, tokens: &mut Vec<DeltaToken<'static>>) -> u64 {
     let whole = pending.len() - pending.len() % CHUNK_SIZE;
     if whole == 0 {
@@ -414,14 +443,16 @@ impl DeltaGenerator {
         }
     }
 
-    /// Records the source length so the `--debug=deltasum` scan-start lines can
-    /// print upstream's `len=` field.
+    /// Records the source length for the `--debug=deltasum` scan-start lines
+    /// and for the scan's `end` bound.
     ///
-    /// Purely diagnostic: the scan itself never reads this value, so setting it
-    /// cannot change a token, a counter, or a wire byte.
+    /// The sequential scan stops flushing its literal backlog early once fewer
+    /// than `CHUNK_SIZE` offsets remain before `end`, which changes where a
+    /// literal run is cut after a collision skip. Without a length it flushes
+    /// whenever the backlog is large enough.
     ///
     /// upstream: match.c:182-184, :199-202 print `len` from `map_file()`'s
-    /// known source length.
+    /// known source length; match.c:199 derives `end` from it.
     #[must_use]
     pub const fn with_source_len(mut self, len: u64) -> Self {
         self.source_len = Some(len);
@@ -682,6 +713,12 @@ impl DeltaGenerator {
         // (match.c:367-381, :412), so a landing on the short final block's
         // offset leaves that block literal.
         let mut skip_landing: Option<u64> = None;
+        // upstream: match.c:199 `end = len + 1 - s->sums[s->count-1].len`, the
+        // bound the early literal flush tests against.
+        let scan_end = self
+            .source_len
+            .zip(index.block_count().checked_sub(1))
+            .map(|(len, last)| (len + 1).saturating_sub(index.block(last).len() as u64));
         // Chain entries upstream unlinked for the rest of this file under
         // `--inplace`; see `DeltaSignatureIndex::find_match_inplace`.
         let mut unlinked = vec![
@@ -722,17 +759,21 @@ impl DeltaGenerator {
                 rolling
                     .roll(outgoing_byte, byte)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                offset += 1;
                 if emit_literals {
+                    // upstream: match.c:408-409 - the early flush runs once per
+                    // offset, after a collision skip too, before `++offset`.
+                    let flushed = flush_literal_backlog(
+                        &mut pending_literals,
+                        &mut tokens,
+                        block_len,
+                        offset,
+                        scan_end,
+                    );
+                    literal_bytes += flushed;
+                    total_bytes += flushed;
                     pending_literals.push(outgoing_byte);
-
-                    // upstream: match.c:408-409 - flush early to bound memory growth
-                    if pending_literals.len() >= CHUNK_SIZE {
-                        let flushed = flush_whole_chunks(&mut pending_literals, &mut tokens);
-                        literal_bytes += flushed;
-                        total_bytes += flushed;
-                    }
                 }
+                offset += 1;
             } else {
                 rolling.update_byte(byte);
             }
@@ -846,11 +887,6 @@ impl DeltaGenerator {
                         pending_literals.extend_from_slice(&w1[..skip1]);
                         if !w2.is_empty() {
                             pending_literals.extend_from_slice(&w2[..w2.len() - 1]);
-                        }
-                        if pending_literals.len() >= CHUNK_SIZE {
-                            let flushed = flush_whole_chunks(&mut pending_literals, &mut tokens);
-                            literal_bytes += flushed;
-                            total_bytes += flushed;
                         }
                     }
                     window.clear();
@@ -2734,6 +2770,93 @@ mod tests {
         assert_eq!(reconstruct(&basis, &index, &striped), source);
     }
 
+    /// A source whose every window weak-matches a basis block but fails the
+    /// strong compare: each basis block is the all-`x` block with +1/-1 and
+    /// -1/+1 byte pairs, which keeps both rolling sums.
+    fn collision_fixture(len: usize, block_len: usize) -> (Vec<u8>, DeltaSignatureIndex) {
+        let mut block = vec![b'x'; block_len];
+        block[10] += 1;
+        block[11] -= 1;
+        block[20] -= 1;
+        block[21] += 1;
+        let basis: Vec<u8> = block.iter().copied().cycle().take(len).collect();
+        let index = build_index_fixed(&basis, block_len as u32);
+        (vec![b'x'; len], index)
+    }
+
+    /// After a collision skip the backlog jumps by `blength - 1` bytes, so
+    /// match.c:408-409's early flush sends a chunk plus a short piece. These
+    /// are the pieces rsync 3.5.2 wrote to a `--write-batch` file for this
+    /// exact source and basis (420,000 bytes, 700-byte blocks). Flushing whole
+    /// chunks instead sent 12 full chunks and one 26,784-byte piece.
+    #[test]
+    fn collision_skip_literals_follow_upstream_early_flush() {
+        const LEN: usize = 420_000;
+        let (source, index) = collision_fixture(LEN, 700);
+        let script = DeltaGenerator::new()
+            .with_source_len(LEN as u64)
+            .generate(Cursor::new(&source[..]), &index)
+            .expect("script");
+
+        let mut expected = vec![CHUNK_SIZE, 134];
+        for _ in 0..10 {
+            expected.extend([CHUNK_SIZE, 132]);
+        }
+        expected.extend([CHUNK_SIZE, 25_330]);
+        assert_eq!(wire_literal_runs(&script), vec![expected]);
+        assert_eq!(script.literal_bytes(), LEN as u64);
+    }
+
+    /// match.c:408-409 stops flushing early once `end - offset <= CHUNK_SIZE`
+    /// (`end = len + 1 - last block length`), so the final run carries the
+    /// rest. Without a source length the scan cannot see `end` and keeps
+    /// flushing, which moves the last cut.
+    #[test]
+    fn early_flush_stops_within_a_chunk_of_the_scan_end() {
+        const LEN: usize = 70_000;
+        let (source, index) = collision_fixture(LEN, 700);
+        let with_len = DeltaGenerator::new()
+            .with_source_len(LEN as u64)
+            .generate(Cursor::new(&source[..]), &index)
+            .expect("script");
+        let without_len = DeltaGenerator::new()
+            .generate(Cursor::new(&source[..]), &index)
+            .expect("script");
+
+        let pieces = wire_literal_runs(&with_len);
+        assert_eq!(pieces.concat().iter().sum::<usize>(), LEN);
+        assert_ne!(pieces, wire_literal_runs(&without_len));
+    }
+
+    #[test]
+    fn flush_literal_backlog_keeps_one_block() {
+        let block_len = 700;
+        let mut tokens = Vec::new();
+        let mut short = vec![1u8; block_len + CHUNK_SIZE - 1];
+        assert_eq!(
+            flush_literal_backlog(&mut short, &mut tokens, block_len, 0, None),
+            0
+        );
+        assert!(tokens.is_empty());
+
+        let mut pending = pseudo_random(block_len + CHUNK_SIZE + 132, 9);
+        let original = pending.clone();
+        let near_end = Some(CHUNK_SIZE as u64);
+        assert_eq!(
+            flush_literal_backlog(&mut pending, &mut tokens, block_len, 0, near_end),
+            0
+        );
+        let far_end = Some(CHUNK_SIZE as u64 + 1);
+        assert_eq!(
+            flush_literal_backlog(&mut pending, &mut tokens, block_len, 0, far_end),
+            (CHUNK_SIZE + 132) as u64
+        );
+        assert_eq!(pending, original[CHUNK_SIZE + 132..]);
+        assert!(
+            matches!(&tokens[..], [DeltaToken::Literal(bytes)] if bytes.as_ref() == &original[..CHUNK_SIZE + 132])
+        );
+    }
+
     #[test]
     fn flush_whole_chunks_keeps_the_partial_chunk_pending() {
         let mut pending = pseudo_random(2 * CHUNK_SIZE + 5, 7);
@@ -2842,12 +2965,11 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(48))]
 
-        /// The sequential scan flushes a literal chunk as soon as it is
-        /// complete, while match.c:408-409 waits for one more block; the
-        /// pieces on the wire are the same only because both cut at
-        /// `CHUNK_SIZE` from the previous match. This checks that claim: for
-        /// any block length, file shape and stripe count, the sequential and
-        /// striped scans send exactly 3.5.2's pieces and rebuild the file.
+        /// Without collision skips, match.c:408-409 flushes exactly one chunk
+        /// at a time, so every piece is cut at `CHUNK_SIZE` from the previous
+        /// match. For any block length, file shape and stripe count, the
+        /// sequential and striped scans send exactly those pieces and rebuild
+        /// the file.
         #[test]
         fn literal_pieces_follow_upstream_chunk_grid(
             (block_len, blocks, segments, seed, stripes) in literal_framing_case()
