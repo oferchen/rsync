@@ -130,9 +130,11 @@ jobs:
       # (iconv, zstd, lz4, io_uring, and incremental-flist via `transfer`'s
       # own defaults) is already on by default. The profile is unchanged, so
       # the binary lands in exactly the directory the resolver derives.
-      - name: Build oc-rsync (for subprocess integration tests)
+      # The `test-support` stubs (remote-shell stand-ins) are built with it:
+      # a test that finds its stub missing self-skips and reports green.
+      - name: Build oc-rsync and the test stubs (for subprocess integration tests)
         if: matrix.row.needs_bin
-        run: cargo build --locked -p bin --bin oc-rsync
+        run: cargo build --locked -p bin -p test-support --bins
 
       # Same per-process temp-dir runner as ci.yml's Windows cell: in a shared
       # %TEMP%, a temp-file create now and then fails with Access denied (5).
@@ -317,9 +319,9 @@ jobs:
         if: runner.os == 'Windows'
         uses: ./.github/actions/install-cargo-nextest-windows
 
-      - name: Build oc-rsync (for subprocess integration tests)
+      - name: Build oc-rsync and the test stubs (for subprocess integration tests)
         if: matrix.needs_bin
-        run: cargo build --locked -p bin --bin oc-rsync
+        run: cargo build --locked -p bin -p test-support --bins
 
       # The ssh_config differential oracle: the pinned OpenSSH, not the
       # image's ssh (ubuntu-24.04 ships 9.6p1, which accepts lines 10.0 refuses).

@@ -60,6 +60,13 @@ def workspace_crates() -> list[str]:
     return sorted(package["name"] for package in json.loads(out)["packages"])
 
 
+# Builds every binary a test spawns: `oc-rsync` (root `bin` package) and the
+# remote-shell stubs of `test-support`. They have to match the tree under test,
+# and a package-scoped nextest run builds neither: a test that finds its stub
+# missing prints a SKIP line and passes.
+TEST_BINARIES_BUILD = ("cargo", "build", "--locked", "-p", "bin", "-p", "test-support", "--bins")
+
+
 def no_default_features_clippy(crate: str) -> Gate:
     """Clippy on one crate alone with no default features, as the CI job runs it.
 
@@ -114,8 +121,7 @@ def build_gates(
             nextest.append("--workspace")
         if filter_expr:
             nextest += ["-E", filter_expr]
-        # Integration tests spawn the binary, so it has to match the tree under test.
-        gates.append(Gate("build-bin", ("cargo", "build", "--locked", "--bin", "oc-rsync", "--all-features")))
+        gates.append(Gate("build-bin", (*TEST_BINARIES_BUILD, "--all-features")))
         gates.append(Gate("nextest", tuple(nextest)))
     return gates
 
