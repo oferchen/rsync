@@ -3,8 +3,9 @@
 //! Safe wrappers over `fsetxattr`/`lsetxattr`, `fremovexattr`/`lremovexattr`
 //! and the size-query-then-read pair, for callers outside the I/O owner crate.
 
+use std::ffi::CStr;
 use std::io;
-use std::os::fd::BorrowedFd;
+use std::os::fd::{BorrowedFd, RawFd};
 use std::path::Path;
 
 /// Tries upstream allows when the value grows between the size query and the
@@ -72,6 +73,29 @@ pub fn fd_reads_supported() -> bool {
     static PROC_FD_MOUNTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *PROC_FD_MOUNTED.get_or_init(|| Path::new("/proc/self/fd").is_dir())
 }
+/// Room for `/proc/self/fd/<fd>/<leaf>` and its NUL: the prefix, the longest
+/// descriptor number and a `NAME_MAX` (255-byte) leaf.
+const PROC_FD_PATH_MAX: usize = "/proc/self/fd/".len() + 10 + 1 + 255 + 1;
+/// Writes `/proc/self/fd/<fd>`, then `/<leaf>` when a leaf is given, into
+/// `buf` as a NUL-terminated path without allocating, since a request re-reads
+/// one value per entry. A leaf longer than a directory entry can be is
+/// `ENAMETOOLONG`, as the lookup would report; one holding a NUL is `EINVAL`.
+fn proc_fd_path<'a>(
+    buf: &'a mut [u8; PROC_FD_PATH_MAX],
+    fd: RawFd,
+    leaf: Option<&[u8]>,
+) -> io::Result<&'a CStr> {
+    use std::io::Write;
+    let mut rest = &mut buf[..];
+    let fits = write!(rest, "/proc/self/fd/{fd}").is_ok()
+        && leaf.is_none_or(|leaf| rest.write_all(b"/").is_ok() && rest.write_all(leaf).is_ok())
+        && rest.write_all(&[0]).is_ok();
+    if !fits {
+        return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
+    }
+    let len = PROC_FD_PATH_MAX - rest.len();
+    CStr::from_bytes_with_nul(&buf[..len]).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
+}
 /// Reads attribute `name` of the entry open as descriptor `fd` with one size
 /// query and one read, never retrying.
 ///
@@ -83,20 +107,19 @@ pub fn fd_reads_supported() -> bool {
 /// failure is a [`crate::xattr_staged::StagedRead`] stage; without
 /// `/proc/self/fd` ([`fd_reads_supported`] false) the query stage is
 /// `Unsupported`.
-pub fn read_staged_fd(fd: std::os::fd::RawFd, name: &[u8]) -> crate::xattr_staged::StagedRead {
+pub fn read_staged_fd(fd: RawFd, name: &[u8]) -> crate::xattr_staged::StagedRead {
     use crate::xattr_staged::StagedRead;
-    use std::os::unix::ffi::OsStrExt;
     if !fd_reads_supported() {
         return StagedRead::Query(io::Error::new(
             io::ErrorKind::Unsupported,
             "/proc/self/fd is not mounted",
         ));
     }
-    let link = format!("/proc/self/fd/{fd}");
-    read_staged(
-        XattrTarget::Path(Path::new(&link)),
-        std::ffi::OsStr::from_bytes(name),
-    )
+    let mut buf = [0; PROC_FD_PATH_MAX];
+    match proc_fd_path(&mut buf, fd, None) {
+        Ok(link) => read_staged_link(link, true, name),
+        Err(error) => StagedRead::Query(error),
+    }
 }
 
 /// Reads attribute `name` of the entry `leaf` names in the directory open as
@@ -129,11 +152,33 @@ pub fn read_staged_at(
     if leaf.as_bytes().contains(&b'/') {
         return StagedRead::Query(io::Error::from_raw_os_error(libc::EINVAL));
     }
-    let mut link = std::ffi::OsString::from(format!("/proc/self/fd/{}/", dir.as_raw_fd()));
-    link.push(leaf);
-    read_staged(
-        XattrTarget::NoFollow(Path::new(&link)),
-        std::ffi::OsStr::from_bytes(name),
+    let mut buf = [0; PROC_FD_PATH_MAX];
+    match proc_fd_path(&mut buf, dir.as_raw_fd(), Some(leaf.as_bytes())) {
+        Ok(link) => read_staged_link(link, false, name),
+        Err(error) => StagedRead::Query(error),
+    }
+}
+/// [`read_staged`] by a NUL-terminated path, following a final symlink only
+/// when `follow` is set.
+fn read_staged_link(path: &CStr, follow: bool, name: &[u8]) -> crate::xattr_staged::StagedRead {
+    use rustix::fs::{getxattr, getxattr_query, lgetxattr, lgetxattr_query};
+    crate::xattr_staged::staged(
+        || {
+            if follow {
+                getxattr_query(path, name)
+            } else {
+                lgetxattr_query(path, name)
+            }
+            .map_err(io::Error::from)
+        },
+        |buf| {
+            if follow {
+                getxattr(path, name, buf)
+            } else {
+                lgetxattr(path, name, buf)
+            }
+            .map_err(io::Error::from)
+        },
     )
 }
 
@@ -201,7 +246,7 @@ mod tests {
     use super::*;
     use crate::xattr_staged::StagedRead;
     use std::fs::File;
-    use std::os::fd::AsFd;
+    use std::os::fd::{AsFd, AsRawFd};
 
     const NAME: &str = "user.oc_rsync_test";
 
@@ -302,6 +347,41 @@ mod tests {
         );
     }
 
+    /// The path built for a request fits every legal name: the longest
+    /// directory entry beneath the largest descriptor number, byte for byte.
+    #[test]
+    fn the_proc_fd_path_fits_the_longest_leaf_beneath_the_largest_descriptor() {
+        let leaf = [b'x'; 255];
+        let mut buf = [0; PROC_FD_PATH_MAX];
+        let path = proc_fd_path(&mut buf, RawFd::MAX, Some(&leaf)).expect("fits");
+        let mut expected = format!("/proc/self/fd/{}/", RawFd::MAX).into_bytes();
+        expected.extend_from_slice(&leaf);
+        assert_eq!(path.to_bytes(), &expected[..]);
+        let mut buf = [0; PROC_FD_PATH_MAX];
+        let link = proc_fd_path(&mut buf, 7, None).expect("fits");
+        assert_eq!(link.to_bytes(), b"/proc/self/fd/7");
+    }
+    /// A name no directory entry can have is refused with the errno the
+    /// lookup itself gives, not truncated into another name.
+    #[test]
+    fn a_leaf_no_directory_entry_can_hold_is_refused() {
+        let mut buf = [0; PROC_FD_PATH_MAX];
+        let err = proc_fd_path(&mut buf, RawFd::MAX, Some(&[b'x'; 256])).expect_err("too long");
+        assert_eq!(err.raw_os_error(), Some(libc::ENAMETOOLONG));
+        let mut buf = [0; PROC_FD_PATH_MAX];
+        let err = proc_fd_path(&mut buf, 3, Some(b"a\0b")).expect_err("interior NUL");
+        assert_eq!(err.raw_os_error(), Some(libc::EINVAL));
+    }
+    /// A descriptor read reaches the open entry's value through its link.
+    #[test]
+    fn a_descriptor_read_returns_the_open_entrys_value() {
+        let (_dir, path) = xattr_file();
+        let file = File::open(&path).expect("open");
+        assert_eq!(
+            outcome(read_staged_fd(file.as_raw_fd(), NAME.as_bytes())),
+            Ok(b"probe".to_vec())
+        );
+    }
     /// A leaf with a `/` would walk past the held parent, so it is refused
     /// before any lookup: an existing file one level down stays unread.
     #[test]
