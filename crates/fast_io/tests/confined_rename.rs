@@ -127,3 +127,24 @@ fn an_out_of_tree_source_behind_an_owned_symlink_still_commits() {
         "the staged temp must have moved out of the staging directory"
     );
 }
+
+/// `--temp-dir` inside the destination and an in-tree `a -> real` above the
+/// final name: each side is walked like ds_descend() (syscall.c:3153-3173),
+/// which follows a relative symlink that stays under the root, so the commit
+/// lands in `real/b`.
+#[test]
+fn an_in_tree_directory_symlink_above_the_final_name_is_followed() {
+    let base = test_support::create_tempdir();
+    let root = base.path().join("dst");
+    fs::create_dir_all(root.join("real/b")).expect("mkdir real/b");
+    fs::create_dir(root.join("tmpl")).expect("mkdir tmpl");
+    std::os::unix::fs::symlink("real", root.join("a")).expect("in-tree symlink");
+    let temp = write_file(&root.join("tmpl"), "f.T", "payload");
+
+    fast_io::confined_rename(&root, &temp, &root.join("a/b/f"), true).expect("commit");
+
+    assert_eq!(
+        fs::read_to_string(root.join("real/b/f")).unwrap(),
+        "payload"
+    );
+}
