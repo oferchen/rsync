@@ -527,7 +527,7 @@ impl DeltaSignatureIndex {
     /// upstream: match.c:336-349 `check_want_i` - the hint is consulted only
     /// after the capped chain walk confirmed a strong match, and replaces that
     /// match when the hinted block matches the same window. A walk that
-    /// reaches [`MAX_CHAIN_LEN`] matches nothing, even where the hint would.
+    /// reaches `MAX_CHAIN_LEN` matches nothing, even where the hint would.
     #[inline]
     pub fn find_match_slices_hinted(
         &self,
