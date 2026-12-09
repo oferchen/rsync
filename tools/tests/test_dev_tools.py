@@ -102,6 +102,36 @@ class NoDefaultFeaturesClippyTest(unittest.TestCase):
         self.assertEqual(sorted(listed.split()), gates.workspace_crates())
 
 
+class TestBinariesBuildTest(unittest.TestCase):
+    """A package-scoped test run must first build every binary its tests spawn.
+
+    `cargo nextest run -p transfer` builds neither `oc-rsync` nor the
+    `test-support` remote-shell stubs.  A test that finds its stub missing
+    prints a SKIP line and passes, so a build step that leaves the stubs out
+    reports the remote-shell tests green without running them.
+    """
+
+    WORKFLOW = gates.ROOT / ".github/workflows/_test-features.yml"
+
+    def test_the_build_covers_the_binary_and_the_test_support_stubs(self):
+        build = gates.TEST_BINARIES_BUILD
+        packages = {build[i + 1] for i, arg in enumerate(build) if arg == "-p"}
+        self.assertEqual(packages, {"bin", "test-support"})
+        self.assertIn("--bins", build)
+        self.assertNotIn("--bin", build, "naming one binary leaves the other stubs unbuilt")
+
+    def test_the_gate_runs_that_build_before_nextest(self):
+        built = gates.build_gates(["transfer"], None, False, Path("/"))
+        gate = next(g for g in built if g.name == "build-bin")
+        self.assertEqual(gate.argv[:len(gates.TEST_BINARIES_BUILD)], gates.TEST_BINARIES_BUILD)
+
+    def test_every_feature_matrix_build_step_runs_the_same_build(self):
+        steps = re.findall(r"if: matrix(?:\.row)?\.needs_bin\n\s+run: (.+)", self.WORKFLOW.read_text())
+        self.assertEqual(len(steps), 2, "expected the cross-OS and the Linux matrix build steps")
+        for command in steps:
+            self.assertEqual(tuple(command.split()), gates.TEST_BINARIES_BUILD)
+
+
 class GateRunTest(unittest.TestCase):
     def test_a_failure_does_not_stop_later_gates(self):
         ran = []

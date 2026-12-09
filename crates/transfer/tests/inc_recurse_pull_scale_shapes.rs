@@ -26,8 +26,25 @@ use test_support::{
 
 /// Above upstream's MAX_FILECNT_LOOKAHEAD of 10,000.
 const WIDE_FILES: usize = 12_000;
-/// The deepest chain whose paths stay under upstream's MAXPATHLEN (4096) here.
+/// The chain depth where the platform's path limit leaves room for it.
 const DEEP_LEVELS: usize = 1_000;
+/// upstream: rsync.h:777-779 - MAXPATHLEN is the system's value (4096 on
+/// Linux, 1024 on macOS and the BSDs); rsync supplies 1024 only without one.
+const MAX_PATH_LEN: usize = if cfg!(target_os = "linux") {
+    4096
+} else {
+    1024
+};
+/// Kept free below `MAX_PATH_LEN` for the `dest` root, the leaf name and the
+/// receiver's temporary file name.
+const PATH_RESERVE: usize = 64;
+
+/// The chain depth for trees under `root`: `DEEP_LEVELS`, or as many two-byte
+/// levels (`/d`) as fit below the platform's path limit.
+fn deep_levels(root: &Path) -> usize {
+    let free = MAX_PATH_LEN.saturating_sub(root.as_os_str().len() + PATH_RESERVE);
+    DEEP_LEVELS.min(free / 2)
+}
 
 fn pull(src: &Path, dest: &Path) {
     let stub = LshRunnerStub::locate().expect("lsh-stub located");
@@ -99,8 +116,9 @@ fn pull_of_a_deep_directory_chain_completes() {
     require_binaries!("oc-rsync", LSH_STUB_BIN);
     let tmp = create_tempdir();
     let (src, dest) = (tmp.path().join("src"), tmp.path().join("dest"));
+    let levels = deep_levels(tmp.path());
     let mut dir = src.clone();
-    for level in 0..DEEP_LEVELS {
+    for level in 0..levels {
         dir.push("d");
         fs::create_dir_all(&dir).expect("mkdir src");
         fs::write(dir.join("f"), level.to_string()).expect("write");
@@ -108,5 +126,5 @@ fn pull_of_a_deep_directory_chain_completes() {
 
     pull(&src, &dest);
 
-    assert_trees_match(&src, &dest, DEEP_LEVELS);
+    assert_trees_match(&src, &dest, levels);
 }
