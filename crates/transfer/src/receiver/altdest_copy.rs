@@ -624,6 +624,58 @@ mod tests {
         assert!(entries(&fx.outside).is_empty());
     }
 
+    /// Gives the symlink `link` to `nobody` with `sudo -n chown -h`; false when
+    /// the host grants no such privilege.
+    fn chown_to_nobody(link: &Path) -> bool {
+        std::process::Command::new("sudo")
+            .args(["-n", "chown", "-h", "nobody"])
+            .arg(link)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    /// A daemon resolves the new name's parent beneath the module and follows
+    /// an in-module directory symlink whoever owns it, so a parent symlink
+    /// owned by another user that stays inside the module still gets the
+    /// link. The ownership walk would refuse that symlink.
+    ///
+    /// upstream: generator.c:1159-1165 - a daemon keeps `do_link_at()`'s
+    /// module-anchored arm; syscall.c:1246-1260 `secure_relative_dirfd()`
+    /// follows in-tree symlinks (:3413-3417), where `owner_walk_parent()`
+    /// (:773) follows only uid 0 and euid symlinks.
+    #[test]
+    fn daemon_link_follows_a_foreign_parent_symlink_inside_the_module() {
+        let fx = fixture();
+        let module = fx.dest.parent().expect("module root").to_path_buf();
+        fast_io::confinement::install_daemon_session(fast_io::confinement::ModuleState {
+            root: Some(module),
+            chrooted: false,
+            selected: true,
+            insecure_links: fast_io::confinement::ModuleInsecureLinks::from_module_config(false),
+        });
+        fs::create_dir(fx.dest.join("real")).expect("mkdir real");
+        let link = fx.dest.join("sub");
+        symlink("real", &link).expect("plant in-module parent symlink");
+        if !chown_to_nobody(&link) {
+            eprintln!(
+                "SKIP daemon_link_follows_a_foreign_parent_symlink: sudo -n chown is not available"
+            );
+            return;
+        }
+        assert!(
+            link_reference(&sandboxed(&fx, false), &fx.basis, Path::new("sub/f")),
+            "the module-anchored link follows an in-module symlink of any owner"
+        );
+        assert_eq!(
+            fs::metadata(fx.dest.join("real/f"))
+                .expect("linked")
+                .nlink(),
+            2
+        );
+    }
+
     /// Under `--confine-root` the ownership walk judges where each parent
     /// lands, so a self-owned symlink that leaves the root is refused and the
     /// caller copies instead.
