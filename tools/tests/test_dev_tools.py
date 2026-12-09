@@ -175,18 +175,63 @@ class MutateTest(unittest.TestCase):
 
     def test_the_test_run_sees_the_mutation_and_the_source_is_restored(self):
         seen = []
-        results = quiet(mutate.run_mutants, self.mutant(), lambda args: seen.append(self.source.read_text()) or 100)
+        results = quiet(mutate.run_mutants, self.mutant(), lambda args, label: seen.append(self.source.read_text()) or 100)
         self.assertEqual(seen, ["fn f() -> u8 { 2 }\n"])
         self.assertEqual(results, {"m": "KILLED"})
         self.assertEqual(self.source.read_text(), "fn f() -> u8 { 1 }\n")
 
     def test_the_source_is_restored_when_the_runner_raises(self):
-        def boom(args):
+        def boom(args, label):
             raise KeyboardInterrupt
 
         with self.assertRaises(KeyboardInterrupt):
             quiet(mutate.run_mutants, self.mutant(), boom)
         self.assertEqual(self.source.read_text(), "fn f() -> u8 { 1 }\n")
+
+    def test_the_spawned_binaries_are_rebuilt_before_every_test_run(self):
+        """Nextest does not rebuild `oc-rsync` for a package-scoped run.
+
+        Without the build, a test that spawns the binary runs the unmutated
+        program, so a mutant in code linked into it survives or is "killed"
+        only by the stale-binary check - either way the verdict proves nothing.
+        """
+        ran = []
+        rc = mutate.build_then_test(["-p", "x"], lambda argv: ran.append(tuple(argv)) or 0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(ran[0], (*gates.TEST_BINARIES_BUILD, "--all-features"))
+        self.assertEqual(ran[1][:3], ("cargo", "nextest", "run"))
+        self.assertEqual(ran[1][-2:], ("-p", "x"))
+        self.assertEqual(len(ran), 2)
+
+    def test_a_failed_build_is_never_scored_by_tests_of_stale_binaries(self):
+        ran = []
+        rc = mutate.build_then_test(["-p", "x"], lambda argv: ran.append(argv) or 101)
+        self.assertEqual(mutate.verdict(rc), "BUILD-FAILED")
+        self.assertEqual(len(ran), 1)
+
+    def test_each_mutant_keeps_its_own_log_of_what_failed(self):
+        """A KILLED verdict must be traceable to the failing assertion."""
+        labels = []
+        mutants = self.spec('nextest = ["-p", "x"]\n'
+                            '[[mutant]]\nname = "same name"\nfile = "lib.rs"\nold = "{ 1 }"\nnew = "{ 2 }"\n'
+                            '[[mutant]]\nname = "same name"\nfile = "lib.rs"\nold = "u8"\nnew = "u16"\n')
+        quiet(mutate.run_mutants, mutants, lambda args, label: labels.append(label) or 100)
+        logs = [mutate.log_path(self.root, label) for label in labels]
+        self.assertEqual(len(set(logs)), 2)
+        self.assertEqual(logs[0].name, "01-same-name.log")
+
+        log = mutate.log_path(self.root, "probe")
+        say = [sys.executable, "-c", "import sys; print('assertion text'); sys.exit(100)"]
+        self.assertEqual(mutate.run_child(say, cwd=self.root, log=log), 100)
+        self.assertIn("assertion text", log.read_text().splitlines())
+        self.assertIn("== exit 100", log.read_text().splitlines())
+
+    def test_the_build_and_the_tests_of_one_mutant_share_its_log(self):
+        logs = []
+        check = mutate.logging_check(self.root / "logs", lambda argv, log: logs.append(log) or 0)
+        self.assertEqual(check(["-p", "x"], "01-m"), 0)
+        self.assertEqual(logs, [self.root / "logs/01-m.log"] * 2)
+        self.assertTrue(logs[0].is_file())
 
     def test_an_anchor_must_match_exactly_once(self):
         with self.assertRaisesRegex(mutate.SpecError, "matches 0 times"):
@@ -212,7 +257,7 @@ class MutateTest(unittest.TestCase):
         probe = "import sys, tiny; sys.exit(100 if tiny.VALUE == 2 else 0)"
         stamps = []
 
-        def run(args):
+        def run(args, label):
             stamps.append(module.stat().st_mtime_ns)
             return mutate.run_child([sys.executable, "-c", probe], cwd=self.root)
 

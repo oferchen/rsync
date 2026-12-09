@@ -28,8 +28,11 @@ library; tests for them live in `tests/` and run through
   `--no-default-features`, mirroring the CI job of that name;
   `--ndf-crate <crate>` (repeatable) limits it to the named crates. Output goes to `target/gates.log` (`--log PATH`).
 - `mutate.py SPEC.toml` - proves named tests fail when a fix is reverted. Each
-  mutant replaces one unique text anchor, runs nextest and restores the file's
-  original bytes. A baseline run must pass first (`--no-baseline` skips it when
+  mutant replaces one unique text anchor, builds `oc-rsync` and the test stub
+  binaries (nextest does not rebuild them for a package-scoped run), runs
+  nextest and restores the file's original bytes. Each run's output is kept in
+  `target/mutate/<NN>-<name>.log` (`--log-dir PATH`): read it to see which
+  assertion killed a mutant. A baseline run must pass first (`--no-baseline` skips it when
   the tree is known green). Exits 0 only when every
   mutant is killed. The spec format is in the script's docstring.
 
