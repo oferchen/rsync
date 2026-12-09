@@ -168,7 +168,7 @@ pub(crate) fn count_xattr_call() {
 
 /// The running kernel's release, as `uname -r` prints it.
 #[cfg(target_os = "linux")]
-fn kernel_release() -> String {
+pub(crate) fn kernel_release() -> String {
     rustix::system::uname()
         .release()
         .to_string_lossy()
@@ -196,26 +196,26 @@ pub fn kernel_has_getxattrat() -> bool {
 /// Runs `check` once per xattr descriptor arm, each forced through
 /// [`force_xattr_arm`].
 ///
-/// An arm this machine cannot take is not run and the reason is printed; `getxattrat(2)` missing from a kernel that should have
-/// it (6.13 or later, a seccomp filter returning `ENOSYS`) fails instead.
+/// An arm this process cannot take is not run and the reason is printed:
+/// the `getxattrat(2)` arm when the support probe did not pass (an older
+/// kernel, or a seccomp filter answering for it), the procfs arm when
+/// `/proc/self/fd` is not mounted.
 ///
 /// # Panics
 ///
-/// Panics when the kernel should have `getxattrat(2)` and the call is
-/// missing, and when `check` panics.
+/// Panics when `check` panics.
 #[cfg(target_os = "linux")]
 pub fn for_each_xattr_arm(mut check: impl FnMut(crate::xattr::DescriptorArm)) {
     use crate::xattr::DescriptorArm;
-    let release = kernel_release();
-    if crate::xattr::getxattrat_supported() {
+    let support = crate::xattr::getxattrat_support();
+    if support.is_supported() {
         let _arm = force_xattr_arm(DescriptorArm::Getxattrat);
         check(DescriptorArm::Getxattrat);
     } else {
-        assert!(
-            !kernel_has_getxattrat(),
-            "kernel {release} should have getxattrat(2) but it returns ENOSYS"
+        eprintln!(
+            "getxattrat arm NOT RUN: kernel {}, probe answered {support:?}",
+            kernel_release()
         );
-        eprintln!("getxattrat arm NOT RUN: kernel {release} predates getxattrat(2) (6.13)");
     }
     if crate::xattr::proc_fd_mounted() {
         let _arm = force_xattr_arm(DescriptorArm::Procfs);

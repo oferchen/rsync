@@ -77,23 +77,110 @@ pub enum DescriptorArm {
     /// `lgetxattr(2)` on the descriptor's `/proc/self/fd/N` link.
     Procfs,
 }
-/// The arm descriptor reads take: `getxattrat(2)` when the kernel has it,
-/// else the `/proc/self/fd` link when procfs is mounted, else `None`.
-/// Probed once per process.
+/// The arm descriptor reads take: `getxattrat(2)` when the probe found it
+/// ([`getxattrat_support`]), else the `/proc/self/fd` link when procfs is
+/// mounted, else `None`. Decided once per process.
 pub fn descriptor_arm() -> Option<DescriptorArm> {
     #[cfg(any(test, feature = "test-seams"))]
     if let Some(arm) = crate::test_seams::forced_xattr_arm() {
         return Some(arm);
     }
     static ARM: std::sync::OnceLock<Option<DescriptorArm>> = std::sync::OnceLock::new();
-    *ARM.get_or_init(|| {
-        if at::supported() {
-            Some(DescriptorArm::Getxattrat)
-        } else if proc_fd_mounted() {
-            Some(DescriptorArm::Procfs)
-        } else {
-            None
+    *ARM.get_or_init(|| arm_for(getxattrat_support(), proc_fd_mounted()))
+}
+/// The descriptor arm for a probe result and procfs presence.
+fn arm_for(support: GetxattratSupport, proc_mounted: bool) -> Option<DescriptorArm> {
+    if support.is_supported() {
+        Some(DescriptorArm::Getxattrat)
+    } else {
+        proc_mounted.then_some(DescriptorArm::Procfs)
+    }
+}
+/// What the once-per-process `getxattrat(2)` probe answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GetxattratSupport {
+    /// `EINVAL`: the one answer of a kernel that implements the call and
+    /// lets this process make it.
+    Supported,
+    /// Any other answer, so the call is never made in this process: the
+    /// errno, or `None` for a success no kernel gives.
+    Unsupported(Option<i32>),
+    /// No syscall number was checked for this architecture; no call is made.
+    NotBuilt,
+}
+impl GetxattratSupport {
+    /// Whether descriptor reads may use `getxattrat(2)`.
+    #[must_use]
+    pub const fn is_supported(self) -> bool {
+        matches!(self, Self::Supported)
+    }
+    /// The probe's raw answer, classified.
+    fn from_answer(answer: Result<usize, i32>) -> Self {
+        match answer {
+            Err(libc::EINVAL) => Self::Supported,
+            Err(errno) => Self::Unsupported(Some(errno)),
+            Ok(_) => Self::Unsupported(None),
         }
+    }
+    /// The line logged once per process when a built arm is switched off,
+    /// naming the probe's answer and where reads go instead.
+    fn notice(self, proc_mounted: bool) -> Option<String> {
+        let answer = match self {
+            Self::Supported | Self::NotBuilt => return None,
+            Self::Unsupported(None) => "success".to_owned(),
+            Self::Unsupported(Some(errno)) => {
+                format!("{} ({})", errno_name(errno), logging::strerror(errno))
+            }
+        };
+        let route = if proc_mounted {
+            "xattr reads go through /proc/self/fd"
+        } else {
+            "/proc/self/fd is not mounted, xattr reads go by path"
+        };
+        Some(format!(
+            "getxattrat(2) unavailable: probe returned {answer}; {route}"
+        ))
+    }
+}
+/// The symbolic name of the errnos a probe is expected to meet.
+fn errno_name(errno: i32) -> String {
+    match errno {
+        libc::ENOSYS => "ENOSYS".to_owned(),
+        libc::EPERM => "EPERM".to_owned(),
+        libc::EACCES => "EACCES".to_owned(),
+        _ => format!("errno {errno}"),
+    }
+}
+/// Whether this process may call `getxattrat(2)`, decided by one probe
+/// before first use and never revised: an error from a real read after a
+/// passing probe is that read's error.
+///
+/// The probe passes a `struct xattr_args` size of 0. A kernel with the call
+/// rejects that with `EINVAL` before it reads any argument or path
+/// (fs/xattr.c `getxattrat`, `usize < XATTR_ARGS_SIZE_VER0`: lines 872-873
+/// in Linux 6.13, 889-890 in 7.3), so the answer depends on no file. A
+/// kernel without the call answers `ENOSYS`, as does a seccomp filter such as
+/// podman's default profile; Docker's older default profile answers `EPERM`
+/// (its `defaultErrnoRet`). Anything but `EINVAL` switches the arm off for
+/// the process, logged once at `--debug=IO` level 1, the level of the
+/// io_uring probe's line.
+pub fn getxattrat_support() -> GetxattratSupport {
+    static SUPPORT: std::sync::OnceLock<GetxattratSupport> = std::sync::OnceLock::new();
+    probe_once(&SUPPORT, at::probe, proc_fd_mounted())
+}
+/// `cell`'s probe result, running `probe` and logging its notice the first
+/// time only.
+fn probe_once(
+    cell: &std::sync::OnceLock<GetxattratSupport>,
+    probe: impl FnOnce() -> Option<Result<usize, i32>>,
+    proc_mounted: bool,
+) -> GetxattratSupport {
+    *cell.get_or_init(|| {
+        let support = probe().map_or(GetxattratSupport::NotBuilt, GetxattratSupport::from_answer);
+        if let Some(line) = support.notice(proc_mounted) {
+            logging::debug_log!(Io, 1, "{line}");
+        }
+        support
     })
 }
 /// Whether descriptor reads ([`read_staged_fd`], [`read_staged_at`]) are
@@ -103,11 +190,6 @@ pub fn descriptor_arm() -> Option<DescriptorArm> {
 /// path instead, as upstream always does.
 pub fn fd_reads_supported() -> bool {
     descriptor_arm().is_some()
-}
-/// Whether the kernel has `getxattrat(2)`: a probe that cannot succeed
-/// fails with anything but `ENOSYS`. Probed once per process.
-pub fn getxattrat_supported() -> bool {
-    at::supported()
 }
 /// Whether `/proc/self/fd` is mounted.
 pub(crate) fn proc_fd_mounted() -> bool {
@@ -156,16 +238,17 @@ mod at {
         size: u32,
         flags: u32,
     }
-    pub(super) fn supported() -> bool {
-        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *SUPPORTED.get_or_init(|| {
-            getxattrat(-1, c"", 0, c"", &mut []).map_err(|error| error.raw_os_error())
-                != Err(Some(libc::ENOSYS))
-        })
+    /// The support probe's raw answer: the call with a `struct xattr_args`
+    /// size of 0, which a kernel with the call refuses with `EINVAL` before
+    /// it reads any other argument (see `super::getxattrat_support`).
+    pub(super) fn probe() -> Option<Result<usize, i32>> {
+        Some(
+            call(libc::AT_FDCWD, c"", 0, c"", &mut [], 0)
+                .map_err(|error| error.raw_os_error().unwrap_or(0)),
+        )
     }
     /// `getxattrat(dirfd, path, at_flags, name, {buf, buf.len(), 0})`: the
     /// value's length, or the size query when `buf` is empty.
-    #[allow(unsafe_code)]
     pub(super) fn getxattrat(
         dirfd: RawFd,
         path: &CStr,
@@ -173,17 +256,32 @@ mod at {
         name: &CStr,
         buf: &mut [u8],
     ) -> io::Result<usize> {
+        call(dirfd, path, at_flags, name, buf, size_of::<XattrArgs>())
+    }
+    /// The raw call, passing the first `args_len` bytes of the arguments
+    /// (at most the whole struct).
+    #[allow(unsafe_code)]
+    fn call(
+        dirfd: RawFd,
+        path: &CStr,
+        at_flags: c_int,
+        name: &CStr,
+        buf: &mut [u8],
+        args_len: usize,
+    ) -> io::Result<usize> {
         let mut args = XattrArgs {
             value: buf.as_mut_ptr().addr() as u64,
             size: u32::try_from(buf.len()).unwrap_or(u32::MAX),
             flags: 0,
         };
+        let args_len = args_len.min(size_of::<XattrArgs>());
         // SAFETY: rustix 1.1.6, nix 0.31.3 and libc 0.2.191 have no
         // getxattrat binding, so it is called raw. `path` and `name` are
         // NUL-terminated and outlive the call; `args` is a live, aligned
-        // `struct xattr_args` passed with its exact size; the kernel writes
-        // at most `args.size` bytes, never more than `buf.len()`, into
-        // `buf`, which is exclusively borrowed for the call.
+        // `struct xattr_args` and the kernel reads at most `args_len` bytes
+        // of it, never more than its size; the kernel writes at most
+        // `args.size` bytes, never more than `buf.len()`, into `buf`, which
+        // is exclusively borrowed for the call.
         let rc = unsafe {
             libc::syscall(
                 SYS_GETXATTRAT,
@@ -192,7 +290,7 @@ mod at {
                 at_flags,
                 name.as_ptr(),
                 &raw mut args,
-                size_of::<XattrArgs>(),
+                args_len,
             )
         };
         usize::try_from(rc).map_err(|_| io::Error::last_os_error())
@@ -205,8 +303,8 @@ mod at {
     use std::ffi::{CStr, c_int};
     use std::io;
     use std::os::fd::RawFd;
-    pub(super) fn supported() -> bool {
-        false
+    pub(super) fn probe() -> Option<Result<usize, i32>> {
+        None
     }
     pub(super) fn getxattrat(
         _dirfd: RawFd,
@@ -663,21 +761,165 @@ mod tests {
             assert_eq!(read(LEN), (Err(Some(libc::ENODATA)), 2), "removed, {arm:?}");
         });
     }
-    /// Descriptor reads take `getxattrat(2)` on every kernel that has it
-    /// (6.13 and later), and the `/proc/self/fd` link only without it.
+    /// The real probe: a kernel older than 6.13 answers `ENOSYS`; a 6.13 or
+    /// later kernel answers `EINVAL` unless a seccomp filter answers first,
+    /// in which case the arm is off and the reason is printed. Descriptor
+    /// reads then take the arm the probe chose.
     #[test]
     fn a_kernel_with_getxattrat_reads_through_it() {
-        assert_eq!(
-            getxattrat_supported(),
-            crate::test_seams::kernel_has_getxattrat(),
-            "the probe must match the running kernel"
-        );
-        let expected = if crate::test_seams::kernel_has_getxattrat() {
-            Some(DescriptorArm::Getxattrat)
+        let support = getxattrat_support();
+        let release = crate::test_seams::kernel_release();
+        eprintln!("getxattrat probe on kernel {release}: {support:?}");
+        if crate::test_seams::kernel_has_getxattrat() {
+            if !support.is_supported() {
+                eprintln!(
+                    "getxattrat arm NOT RUN: kernel {release} has the call but the probe got {support:?} (a seccomp filter)"
+                );
+            }
         } else {
-            proc_fd_mounted().then_some(DescriptorArm::Procfs)
-        };
-        assert_eq!(descriptor_arm(), expected);
+            assert_eq!(support, GetxattratSupport::Unsupported(Some(libc::ENOSYS)));
+        }
+        assert_eq!(descriptor_arm(), arm_for(support, proc_fd_mounted()));
+    }
+    /// Only `EINVAL` from the probe turns the arm on; `ENOSYS`, `EPERM`, any
+    /// other errno and a success all leave procfs (or nothing) in charge.
+    #[test]
+    fn only_einval_from_the_probe_turns_the_arm_on() {
+        let classify = GetxattratSupport::from_answer;
+        assert_eq!(classify(Err(libc::EINVAL)), GetxattratSupport::Supported);
+        for errno in [libc::ENOSYS, libc::EPERM, libc::EACCES, libc::EFAULT] {
+            let support = classify(Err(errno));
+            assert_eq!(support, GetxattratSupport::Unsupported(Some(errno)));
+            assert_eq!(arm_for(support, true), Some(DescriptorArm::Procfs));
+            assert_eq!(arm_for(support, false), None);
+        }
+        assert_eq!(classify(Ok(0)), GetxattratSupport::Unsupported(None));
+        assert_eq!(
+            arm_for(GetxattratSupport::Supported, false),
+            Some(DescriptorArm::Getxattrat)
+        );
+        assert_eq!(
+            arm_for(GetxattratSupport::NotBuilt, true),
+            Some(DescriptorArm::Procfs)
+        );
+    }
+    /// The probe runs once however often support is asked for, and an
+    /// unsupported answer logs exactly one `--debug=IO` line naming the
+    /// errno and its text; a passing probe logs nothing.
+    #[test]
+    fn an_unsupported_probe_is_logged_once_with_its_errno() {
+        let mut io = logging::VerbosityConfig::default();
+        io.debug.io = 1;
+        let cases = [
+            (
+                Some(Err(libc::ENOSYS)),
+                true,
+                Some(
+                    "getxattrat(2) unavailable: probe returned ENOSYS (Function not implemented); xattr reads go through /proc/self/fd",
+                ),
+            ),
+            (
+                Some(Err(libc::EPERM)),
+                true,
+                Some(
+                    "getxattrat(2) unavailable: probe returned EPERM (Operation not permitted); xattr reads go through /proc/self/fd",
+                ),
+            ),
+            (
+                Some(Err(libc::EBADF)),
+                false,
+                Some(
+                    "getxattrat(2) unavailable: probe returned errno 9 (Bad file descriptor); /proc/self/fd is not mounted, xattr reads go by path",
+                ),
+            ),
+            (
+                Some(Ok(0)),
+                true,
+                Some(
+                    "getxattrat(2) unavailable: probe returned success; xattr reads go through /proc/self/fd",
+                ),
+            ),
+            (Some(Err(libc::EINVAL)), true, None),
+            (None, true, None),
+        ];
+        for (answer, proc_mounted, line) in cases {
+            logging::init(io.clone());
+            logging::drain_events();
+            let cell = std::sync::OnceLock::new();
+            let probes = std::cell::Cell::new(0);
+            for _ in 0..50 {
+                probe_once(
+                    &cell,
+                    || {
+                        probes.set(probes.get() + 1);
+                        answer
+                    },
+                    proc_mounted,
+                );
+            }
+            assert_eq!(probes.get(), 1, "{answer:?}");
+            let lines: Vec<String> = logging::drain_events()
+                .into_iter()
+                .map(|event| match event {
+                    logging::DiagnosticEvent::Debug {
+                        flag: logging::DebugFlag::Io,
+                        level: 1,
+                        message,
+                        ..
+                    } => message,
+                    other => panic!("unexpected event {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                lines,
+                line.map(str::to_owned).into_iter().collect::<Vec<_>>(),
+                "{answer:?}"
+            );
+        }
+    }
+    /// At default verbosity the line is not printed: default output stays
+    /// rsync 3.5.2's.
+    #[test]
+    fn the_unsupported_line_is_silent_by_default() {
+        logging::init(logging::VerbosityConfig::default());
+        logging::drain_events();
+        probe_once(
+            &std::sync::OnceLock::new(),
+            || Some(Err(libc::ENOSYS)),
+            true,
+        );
+        assert!(logging::drain_events().is_empty());
+    }
+    /// After a passing probe a real read's error is that read's error: it is
+    /// reported as such and the arm stays on.
+    #[test]
+    fn a_read_error_after_a_passing_probe_keeps_the_arm() {
+        if !getxattrat_support().is_supported() {
+            eprintln!(
+                "NOT RUN: getxattrat(2) unsupported here ({:?})",
+                getxattrat_support()
+            );
+            return;
+        }
+        let read = sized_read(
+            LEN,
+            || Err(io::Error::from_raw_os_error(libc::EPERM)),
+            |_| Err(io::Error::from_raw_os_error(libc::EPERM)),
+        );
+        assert_eq!(outcome(read), Err(Some(libc::EPERM)));
+        let (dir, _) = xattr_file();
+        let parent = File::open(dir.path()).expect("open the parent");
+        assert_eq!(
+            outcome(read_staged_at(
+                parent.as_fd(),
+                "absent".as_ref(),
+                NAME.as_bytes(),
+                LEN
+            )),
+            Err(Some(libc::ENOENT))
+        );
+        assert_eq!(getxattrat_support(), GetxattratSupport::Supported);
+        assert_eq!(descriptor_arm(), Some(DescriptorArm::Getxattrat));
     }
     /// Both arms refuse a leaf or attribute name longer than the kernel
     /// accepts with the kernel's own errno, and one holding a NUL with
