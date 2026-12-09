@@ -17,6 +17,12 @@ Spec (TOML):
     new = 'outer'
     # nextest = [...]   optional per-mutant override
 
+Before every nextest run the tool builds `oc-rsync` and the test stub binaries:
+a package-scoped nextest run never rebuilds them, so a test that spawns the
+binary would otherwise run the unmutated program, or fail only on the stale
+binary check.  Each run's build and test output is kept in its own log file,
+so a KILLED verdict can be traced to the assertion that failed.
+
 Exit status 0 only when every mutant is KILLED.
 """
 
@@ -24,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -32,6 +39,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from tools.dev.gates import TEST_BINARIES_BUILD  # noqa: E402
 
 # cargo-nextest exit codes: 100 = a test failed, 101 = the build failed.
 NEXTEST_TEST_FAILED = 100
@@ -85,34 +96,69 @@ def verdict(rc: int) -> str:
     return f"ERROR(exit {rc})"
 
 
-def run_mutants(mutants: Sequence[Mutant], run: Callable[[Sequence[str]], int]) -> dict[str, str]:
-    """Apply, test and restore each mutant in turn; the source is restored even on error."""
+def run_mutants(mutants: Sequence[Mutant], run: Callable[[Sequence[str], str], int]) -> dict[str, str]:
+    """Apply, test and restore each mutant in turn; the source is restored even on error.
+
+    `run` gets the nextest arguments and a label that is unique per mutant.
+    """
     results = {}
-    for mutant in mutants:
+    for index, mutant in enumerate(mutants, 1):
         original = mutant.file.read_text()
         mutated = apply(mutant, original)
         try:
             mutant.file.write_text(mutated)
-            results[mutant.name] = verdict(run(mutant.nextest))
+            results[mutant.name] = verdict(run(mutant.nextest, f"{index:02}-{mutant.name}"))
         finally:
             mutant.file.write_text(original)
         print(f"{results[mutant.name]:12} {mutant.name}", flush=True)
     return results
 
 
-def run_child(argv: Sequence[str], cwd: Path = ROOT) -> int:
-    """Run one test command against the mutated tree, writing no Python bytecode.
+def run_child(argv: Sequence[str], cwd: Path = ROOT, log: Path | None = None) -> int:
+    """Run one command against the mutated tree, writing no Python bytecode.
+
+    Output is appended to `log`, or discarded without one.
 
     Python trusts a cached .pyc whose recorded source size and whole-second
     mtime still match. A same-length mutant restored within the same second
     would leave behind a .pyc of the mutant that every later normal run loads.
     """
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    return subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    if log is None:
+        return subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    with log.open("a") as out:
+        out.write(f"== {' '.join(argv)}\n")
+        out.flush()
+        rc = subprocess.run(argv, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
+        out.write(f"== exit {rc}\n")
+    return rc
 
 
-def nextest(args: Sequence[str]) -> int:
-    return run_child(["cargo", "nextest", "run", "--locked", "--all-features", "--no-fail-fast", *args])
+def build_then_test(args: Sequence[str], run: Callable[[Sequence[str]], int]) -> int:
+    """Build the binaries the tests spawn from the current tree, then run nextest.
+
+    A build that fails is reported as BUILD-FAILED and nextest is not run: its
+    tests would spawn the binaries of an earlier tree.
+    """
+    if run([*TEST_BINARIES_BUILD, "--all-features"]) != 0:
+        return NEXTEST_BUILD_FAILED
+    return run(["cargo", "nextest", "run", "--locked", "--all-features", "--no-fail-fast", *args])
+
+
+def log_path(log_dir: Path, label: str) -> Path:
+    return log_dir / (re.sub(r"[^A-Za-z0-9]+", "-", label).strip("-") + ".log")
+
+
+def logging_check(log_dir: Path, child: Callable[..., int] = run_child) -> Callable[[Sequence[str], str], int]:
+    """A `run_mutants` runner that writes one fresh log per label under `log_dir`."""
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    def check(args: Sequence[str], label: str) -> int:
+        log = log_path(log_dir, label)
+        log.write_text("")
+        return build_then_test(args, lambda argv: child(argv, log=log))
+
+    return check
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -120,6 +166,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("spec", type=Path, help="TOML mutant spec")
     parser.add_argument("--no-baseline", dest="baseline", action="store_false",
                         help="skip the unmutated run (only when it is known green)")
+    parser.add_argument("--log-dir", type=Path, default=ROOT / "target/mutate",
+                        help="directory for the per-run logs (default: target/mutate)")
     args = parser.parse_args(argv)
 
     try:
@@ -129,15 +177,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SpecError as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
+    check = logging_check(args.log_dir)
     if args.baseline:
-        for spec_args in dict.fromkeys(m.nextest for m in mutants):
-            rc = nextest(spec_args)
+        for index, spec_args in enumerate(dict.fromkeys(m.nextest for m in mutants), 1):
+            rc = check(spec_args, f"baseline-{index}")
             if rc != 0:
                 print(f"error: baseline {' '.join(spec_args)} exits {rc}; fix it first", file=sys.stderr)
                 return 2
-    results = run_mutants(mutants, nextest)
+    results = run_mutants(mutants, check)
     killed = sum(v == "KILLED" for v in results.values())
-    print(f"{killed}/{len(results)} killed")
+    print(f"{killed}/{len(results)} killed; logs in {args.log_dir}")
     return 0 if killed == len(results) else 1
 
 
