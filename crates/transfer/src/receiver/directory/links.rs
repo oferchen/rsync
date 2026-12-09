@@ -224,6 +224,12 @@ impl ReceiverContext {
             }
 
             let link_path = dest_dir.join(relative_path);
+            // Ensure parent directory exists for --relative paths, before the
+            // alternate-basis link below needs it.
+            // upstream: generator.c:1753-1763 - make_path() for relative_paths
+            if let Some(parent) = link_path.parent() {
+                let _ = super::dest_create_dir_all(sandbox, dest_dir, parent);
+            }
 
             // upstream: generator.c:2045-2049 - the post-create itemize keeps
             // `statret == 0` when the replaced destination was itself a
@@ -356,6 +362,7 @@ impl ReceiverContext {
                 if crate::receiver::quick_check::try_reference_dest_non(
                     entry,
                     dest_dir,
+                    sandbox,
                     &self.config.reference_directories,
                     &crate::receiver::quick_check::NonRegularBasis::Symlink { target },
                     &compare_opts,
@@ -363,12 +370,6 @@ impl ReceiverContext {
                 ) {
                     continue;
                 }
-            }
-
-            // Ensure parent directory exists for --relative paths.
-            // upstream: generator.c:1753-1763 - make_path() for relative_paths
-            if let Some(parent) = link_path.parent() {
-                let _ = super::dest_create_dir_all(sandbox, dest_dir, parent);
             }
 
             // upstream: generator.c:2043 - atomic_create() -> do_symlink()

@@ -24,6 +24,9 @@ use metadata::{
 };
 use protocol::flist::FileEntry;
 
+use crate::receiver::altdest_copy::AltDestTarget;
+#[cfg(unix)]
+use crate::receiver::altdest_copy::XattrCopy;
 use crate::receiver::directory::FailedDirectories;
 #[cfg(any(unix, windows))]
 use crate::receiver::directory::obstacle::MakeWayFor;
@@ -463,25 +466,20 @@ impl ReceiverContext {
                     continue;
                 }
                 let decision = 'decide: {
-                    // upstream: generator.c:2254-2265 - a stat that failed for any
+                    // upstream: generator.c:2196-2265 - a stat that failed for any
                     // reason but ENOENT is reported and the file skipped; only a
-                    // missing destination proceeds as new.
+                    // missing destination proceeds as new. With --*-dest the report
+                    // waits for try_dests_reg(), which runs for any failed stat.
+                    let mut stat_error = None;
                     let mut dest_meta = match stat_result {
                         Ok(meta) => Some(meta),
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(error) if has_reference_dirs => {
+                            stat_error = Some(error);
+                            None
+                        }
                         Err(error) => {
-                            let what = format!(
-                                "recv_generator: failed to stat {}",
-                                self.full_fname_in_dest(dest_dir, &file_path)
-                            );
-                            // upstream: syscall.c:2991-3002 - a confinement refusal
-                            // prints as ELOOP; EXDEV is oc's internal escape signal.
-                            let shown = fast_io::refusal_errno::reported_refusal(&error);
-                            let _ = self.emit_generator_error_xfer(
-                                writer,
-                                &what,
-                                shown.as_ref().unwrap_or(&error),
-                            );
+                            self.report_dest_stat_failure(writer, dest_dir, &file_path, &error);
                             break 'decide Decision::Skipped;
                         }
                     };
@@ -508,14 +506,17 @@ impl ReceiverContext {
                     // and before the first write: the connection's first poke is the
                     // per-entry check where records are written (receiver::loopchk).
                     let _ = writer.maybe_send_keepalive_once_written();
-                    if self.skip_regular_by_existence_gate(
-                        writer,
-                        entry,
-                        dest_dir,
-                        &file_path,
-                        dest_meta.as_ref(),
-                        metadata_opts,
-                    ) {
+                    // upstream: generator.c:1794 - only ENOENT counts as missing.
+                    if stat_error.is_none()
+                        && self.skip_regular_by_existence_gate(
+                            writer,
+                            entry,
+                            dest_dir,
+                            &file_path,
+                            dest_meta.as_ref(),
+                            metadata_opts,
+                        )
+                    {
                         break 'decide Decision::SkippedHardLink;
                     }
                     // upstream: generator.c:2159-2173 - the max/min-size skip is
@@ -598,9 +599,31 @@ impl ReceiverContext {
                             break 'decide Decision::SkippedHardLink;
                         }
                     } else if has_reference_dirs {
-                        match try_reference_dest(
-                            entry,
+                        let full_fname = |path: &Path| self.full_fname_in_dest(dest_dir, path);
+                        #[cfg(unix)]
+                        let xattr_filter = self.xattr_name_filter().map(|set| {
+                            move |name: &str| {
+                                set.xattr_name_allowed(name, filters::XattrSide::Receiver)
+                            }
+                        });
+                        let target = AltDestTarget {
                             dest_dir,
+                            #[cfg(unix)]
+                            sandbox,
+                            temp_dir: self.config.temp_dir.as_deref(),
+                            inplace: self.config.write.inplace,
+                            fsync: self.config.write.fsync,
+                            #[cfg(unix)]
+                            xattrs: self.config.flags.xattrs.then(|| XattrCopy {
+                                filter: xattr_filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
+                                am_root: self.config.am_root(),
+                            }),
+                            full_fname: &full_fname,
+                        };
+                        let mut xfer_errors = Vec::new();
+                        let outcome = try_reference_dest(
+                            entry,
+                            &target,
                             &self.config.reference_directories,
                             ignore_times,
                             size_only,
@@ -611,7 +634,14 @@ impl ReceiverContext {
                             acl_cache,
                             acl_id_map,
                             BasisTrust::for_connection(&self.config.connection),
-                        ) {
+                            &mut xfer_errors,
+                        );
+                        // upstream: generator.c:954-988 - copy_altdest_file()'s
+                        // FERROR_XFER lines come from the generator.
+                        for (what, error) in &xfer_errors {
+                            let _ = self.emit_generator_error_xfer(writer, what, error);
+                        }
+                        match outcome {
                             // upstream: generator.c:2197-2201 - try_dests_reg() == -2
                             ReferenceOutcome::Created => {
                                 self.send_generator_success(writer, idx, Settled::InPlace)?;
@@ -621,7 +651,19 @@ impl ReceiverContext {
                                 self.send_generator_success(writer, idx, Settled::InPlace)?;
                                 break 'decide Decision::LeftInReference;
                             }
-                            ReferenceOutcome::Unmatched => {}
+                            // upstream: generator.c:2202-2206 - j >= 0 transfers
+                            // against the alt basis with statret = 0.
+                            ReferenceOutcome::Basis => {}
+                            // upstream: generator.c:2254-2264 - j == -1 leaves the
+                            // failed stat to be reported.
+                            ReferenceOutcome::Unmatched => {
+                                if let Some(error) = stat_error {
+                                    self.report_dest_stat_failure(
+                                        writer, dest_dir, &file_path, &error,
+                                    );
+                                    break 'decide Decision::Skipped;
+                                }
+                            }
                         }
                     }
                     // upstream: generator.c:2189-2194 -
@@ -1642,6 +1684,27 @@ impl ReceiverContext {
                 always_checksum,
                 self.config.file_selection.modify_window,
             )
+    }
+
+    /// Reports a destination stat that failed for a reason other than ENOENT.
+    ///
+    /// upstream: generator.c:2263 `rsyserr(FERROR_XFER, stat_errno,
+    /// "recv_generator: failed to stat %s", full_fname(fname))`.
+    fn report_dest_stat_failure<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        dest_dir: &Path,
+        file_path: &Path,
+        error: &std::io::Error,
+    ) {
+        let what = format!(
+            "recv_generator: failed to stat {}",
+            self.full_fname_in_dest(dest_dir, file_path)
+        );
+        // upstream: syscall.c:2991-3002 - a confinement refusal prints as ELOOP;
+        // EXDEV is oc's internal escape signal.
+        let shown = fast_io::refusal_errno::reported_refusal(error);
+        let _ = self.emit_generator_error_xfer(writer, &what, shown.as_ref().unwrap_or(error));
     }
 
     /// Applies the `--existing` / `--ignore-existing` gate to a regular file and

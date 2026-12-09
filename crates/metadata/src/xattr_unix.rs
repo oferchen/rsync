@@ -101,6 +101,17 @@ pub fn write_attribute_at(file: &File, name: &[u8], value: &[u8]) -> io::Result<
     xattr::FileExt::set_xattr(file, OsStr::from_bytes(name), value)
 }
 
+/// Reads a single xattr value through a held fd (`fgetxattr`), or `Ok(None)`
+/// if it is missing.
+///
+/// # Upstream Reference
+///
+/// - `rsync-3.5.2/xattrs.c:196-238` `get_xattr_data()` - `sys_fgetxattr`
+///   when a held fd is supplied, `sys_lgetxattr` otherwise
+pub fn read_attribute_at(file: &File, name: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    xattr::FileExt::get_xattr(file, OsStr::from_bytes(name))
+}
+
 /// Lists xattr names through a held fd (`flistxattr`).
 ///
 /// # Upstream Reference

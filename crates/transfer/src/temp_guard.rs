@@ -211,6 +211,37 @@ fn open_tmpfile_inner(
     #[cfg(unix)] sandbox: Option<&Arc<fast_io::DirSandbox>>,
     #[cfg(unix)] dest_dir: Option<&Path>,
 ) -> io::Result<(fs::File, TempFileGuard)> {
+    let (file, path) = create_tmpfile(
+        dest,
+        temp_dir,
+        #[cfg(unix)]
+        sandbox.map(Arc::as_ref),
+        #[cfg(unix)]
+        dest_dir,
+    )?;
+    #[cfg(unix)]
+    let guard = TempFileGuard::with_anchor(path, sandbox, dest_dir);
+    #[cfg(not(unix))]
+    let guard = TempFileGuard::new(path);
+    Ok((file, guard))
+}
+
+/// Creates a uniquely named temp file for `dest` and returns it with its path,
+/// leaving its removal to the caller.
+///
+/// The create goes through the sandbox when the temp lands beneath
+/// `dest_dir`, exactly as [`open_tmpfile_sandboxed`] does; this form takes a
+/// borrowed sandbox for callers that hold no [`Arc`] and unlink the temp
+/// through the same sandbox themselves.
+///
+/// upstream: receiver.c:413-470 `open_tmpfile()` - `get_tmpname()` then
+/// `do_mkstemp()`, reporting `mkstemp %s failed` on any error.
+pub(crate) fn create_tmpfile(
+    dest: &Path,
+    temp_dir: Option<&Path>,
+    #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
+    #[cfg(unix)] dest_dir: Option<&Path>,
+) -> io::Result<(fs::File, PathBuf)> {
     let template = get_tmpname(dest, temp_dir)?;
 
     for _ in 0..MAX_OPEN_ATTEMPTS {
@@ -219,17 +250,13 @@ fn open_tmpfile_inner(
         match try_create_new(
             &concrete_path,
             #[cfg(unix)]
+            temp_dir.is_some(),
+            #[cfg(unix)]
             sandbox,
             #[cfg(unix)]
             dest_dir,
         ) {
-            Ok(file) => {
-                #[cfg(unix)]
-                let guard = TempFileGuard::with_anchor(concrete_path.clone(), sandbox, dest_dir);
-                #[cfg(not(unix))]
-                let guard = TempFileGuard::new(concrete_path);
-                return Ok((file, guard));
-            }
+            Ok(file) => return Ok((file, concrete_path)),
             Err(ref e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             // upstream: receiver.c:453-462 - the ENOENT-recovery that called
             // `make_path(fnametmp, ...)` before re-`do_mkstemp()` is compiled
@@ -259,78 +286,68 @@ fn open_tmpfile_inner(
     ))
 }
 
-/// Atomically creates `concrete_path` with `O_RDWR | O_CREAT | O_EXCL |
-/// O_NOFOLLOW` semantics, routing through the sandbox carrier when
-/// possible.
+/// Atomically creates `concrete_path` with `O_WRONLY | O_CREAT | O_EXCL |
+/// O_NOFOLLOW` semantics.
+///
+/// A temp beside its file (no `--temp-dir`) is a transfer path: its parent
+/// resolves beneath the destination - the root, the held directory or the
+/// anchored walk - so a parent swapped for a symlink is refused whoever owns
+/// it. An operator `--temp-dir` may legitimately point outside the tree and
+/// keeps the ownership walk.
+///
+/// upstream: receiver.c:434-451 `open_tmpfile()` - `held_dfd_for()` +
+/// `do_mkstemp_atfd()`, else `secure_mkstemp(..., tmpdir != NULL)`;
+/// syscall.c:3606-3660 picks `secure_relative_dirfd()` for a transfer path
+/// and `open_no_attacker_symlinks_dirfd()` for an operator path.
 fn try_create_new(
     concrete_path: &Path,
-    #[cfg(unix)] sandbox: Option<&Arc<fast_io::DirSandbox>>,
+    #[cfg(unix)] operator_temp_dir: bool,
+    #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
     #[cfg(unix)] dest_dir: Option<&Path>,
 ) -> io::Result<fs::File> {
     #[cfg(unix)]
     {
-        // A temp beneath the destination root - directly in it, or in a
-        // nested directory (the in-place temp of every file below the top
-        // level) - goes through the sandbox: the root's own descriptor, or the
-        // held descriptor of the directory the current run of files lives in.
-        // The helper falls back to the confined walk below for anything the
-        // sandbox cannot anchor.
-        if let (Some(sandbox), Some(dest_dir)) = (sandbox, dest_dir)
-            && let Ok(relative) = concrete_path.strip_prefix(dest_dir)
-            && relative.file_name().is_some()
-        {
-            // Mirror the fallback's `OpenOptions::new().write(true).create_new(true)`
-            // exactly: `O_WRONLY | O_CREAT | O_EXCL`, plus `O_NOFOLLOW` so a
-            // pre-planted symlink at the leaf path cannot redirect the create.
-            let flags = fast_io::open_flags::O_WRONLY
-                | fast_io::open_flags::O_CREAT
-                | fast_io::open_flags::O_EXCL
-                | fast_io::open_flags::O_NOFOLLOW;
-            return fast_io::openat_via_sandbox_or_fallback(
-                Some(sandbox.as_ref()),
-                dest_dir,
-                relative,
+        if operator_temp_dir {
+            return fast_io::ConfinedFallback::confined().open_at(
                 concrete_path,
-                flags,
+                fast_io::open_flags::O_WRONLY
+                    | fast_io::open_flags::O_CREAT
+                    | fast_io::open_flags::O_EXCL
+                    | fast_io::open_flags::O_NOFOLLOW,
                 0o600,
             );
         }
+        let beneath = dest_dir.and_then(|dir| {
+            let relative = concrete_path.strip_prefix(dir).ok()?;
+            relative.file_name().map(|_| (dir, relative))
+        });
+        let (sandbox, dest_dir, relative) = match beneath {
+            Some((dir, relative)) => (sandbox, dir, relative),
+            None => (None, Path::new(""), concrete_path),
+        };
+        fast_io::create_new_via_sandbox_or_fallback(
+            sandbox,
+            dest_dir,
+            relative,
+            concrete_path,
+            0o600,
+        )
     }
-    // Every other shape - no sandbox, no `dest_dir`, no file name, or a temp
-    // path whose parent is NOT the destination directory (an operator
-    // `--temp-dir` pointing elsewhere) - still has to resolve its parent
-    // chain. A plain path-based create resolves it with libc, so a symlink at
-    // any parent component redirects the create out of the tree; `O_EXCL`
-    // protects only the leaf. Route it through upstream's three-arm
-    // `do_open_at()` contract so the parent walk is the same one the sandbox
-    // branch gets.
-    //
-    // upstream: `rsync-3.5.2/syscall.c:3573` `do_mkstemp_atfd()` -
-    // `openat(dfd, filename, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, perms)`.
-    // `O_NOFOLLOW` is unconditional there, and `perms` is the mode the caller
-    // asks for; the replaced `OpenOptions` create could express neither, and
-    // defaulted to `0o666` where its sandbox sibling already used `0o600`.
-    #[cfg(unix)]
-    let opened = fast_io::ConfinedFallback::confined().open_at(
-        concrete_path,
-        fast_io::open_flags::O_WRONLY
-            | fast_io::open_flags::O_CREAT
-            | fast_io::open_flags::O_EXCL
-            | fast_io::open_flags::O_NOFOLLOW,
-        0o600,
-    );
     // Windows: create the temp file without following a reparse
     // point at the leaf - the analog of the Unix `O_EXCL | O_NOFOLLOW` open -
     // so a symlink/junction pre-planted at the temp name cannot redirect the
     // create outside the destination tree (CVE-2024-12747 residual).
     #[cfg(windows)]
-    let opened = fast_io::create_new_no_follow(concrete_path);
+    {
+        fast_io::create_new_no_follow(concrete_path)
+    }
     #[cfg(not(any(unix, windows)))]
-    let opened = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(concrete_path);
-    opened
+    {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(concrete_path)
+    }
 }
 
 /// Replaces the trailing `XXXXXX` of a template's file name with random
@@ -1526,7 +1543,7 @@ mod confined_temp_create {
         let module = fixture(&root);
         let escaping = module.join("esc/.oc-rsync-temp-victim");
 
-        try_create_new(&escaping, None, None)
+        try_create_new(&escaping, false, None, None)
             .expect_err("a temp path escaping the confinement root must be refused");
 
         let mut left: Vec<_> = std::fs::read_dir(root.join("outside"))
@@ -1550,8 +1567,113 @@ mod confined_temp_create {
         let module = fixture(&root);
         let inside = module.join(".oc-rsync-temp-ok");
 
-        try_create_new(&inside, None, None).expect("an in-root temp path must still be created");
+        try_create_new(&inside, false, None, None)
+            .expect("an in-root temp path must still be created");
         assert!(inside.exists(), "the in-root temp file must exist");
+    }
+
+    /// Clears the process-wide destination pin when a cell ends.
+    struct PinGuard;
+    impl Drop for PinGuard {
+        fn drop(&mut self) {
+            fast_io::confinement::clear_destination_root();
+        }
+    }
+
+    /// `dest/` pinned as the destination with a sandbox on it, `outside/` the
+    /// victim, and `dest/sub` a symlink to `outside` owned by this euid - the
+    /// swap an attacker with write access to the destination makes between
+    /// the directory pass and the temp create.
+    fn pinned_dest_with_swapped_parent(root: &Path) -> (PathBuf, fast_io::DirSandbox, PinGuard) {
+        let dest = root.join("dest");
+        std::fs::create_dir(&dest).expect("dest");
+        std::fs::create_dir(root.join("outside")).expect("outside");
+        symlink(root.join("outside"), dest.join("sub")).expect("swap");
+        let anchor = fast_io::operator_open_destination(&dest).expect("walk dest");
+        fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dest");
+        let sandbox = fast_io::DirSandbox::open_dest_anchor(&dest, Path::new("")).expect("sandbox");
+        (dest, sandbox, PinGuard)
+    }
+
+    fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .expect("readable")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The receiver's delta temp beside its file is a transfer path: a parent
+    /// swapped for a symlink is refused even though this euid owns it, and
+    /// nothing lands outside. The ownership walk used before followed it.
+    ///
+    /// upstream: receiver.c:448-449 - `secure_mkstemp(fnametmp` with no `--temp-dir` ->
+    /// `secure_relative_dirfd()`; 3.5.2 prints `mkstemp ... failed:
+    /// Too many levels of symbolic links (40)` for this shape.
+    #[test]
+    fn delta_temp_refuses_an_owned_parent_symlink_beneath_the_destination() {
+        let (_keep, root) = test_support::create_canonical_tempdir();
+        let (dest, sandbox, _pin) = pinned_dest_with_swapped_parent(&root);
+
+        let error = super::create_tmpfile(&dest.join("sub/f"), None, Some(&sandbox), Some(&dest))
+            .expect_err("a swapped parent must refuse the temp create");
+
+        assert!(
+            super::attempted_temp_path(&error).is_some(),
+            "tagged as mkstemp"
+        );
+        assert!(
+            entries(&root.join("outside")).is_empty(),
+            "nothing may land outside"
+        );
+    }
+
+    /// Non-vacuity companion: an operator `--temp-dir` keeps the ownership
+    /// walk, so a temp dir reached through a symlink this euid owns is still
+    /// used, as 3.5.2 does with `secure_mkstemp(..., 1)`.
+    #[test]
+    fn operator_temp_dir_through_an_owned_symlink_is_used() {
+        let (_keep, root) = test_support::create_canonical_tempdir();
+        let (dest, sandbox, _pin) = pinned_dest_with_swapped_parent(&root);
+        std::fs::create_dir(root.join("tmp-real")).expect("tmp-real");
+        symlink(root.join("tmp-real"), root.join("tmp")).expect("tmp link");
+
+        let (_file, path) = super::create_tmpfile(
+            &dest.join("f"),
+            Some(&root.join("tmp")),
+            Some(&sandbox),
+            Some(&dest),
+        )
+        .expect("an operator temp dir through an owned symlink is followed");
+
+        assert_eq!(path.parent(), Some(root.join("tmp").as_path()));
+        assert_eq!(entries(&root.join("tmp-real")).len(), 1);
+    }
+
+    /// An operator `--temp-dir` beneath the destination is still an operator
+    /// path: an owned symlink there is followed, where a transfer path through
+    /// the same symlink is refused.
+    ///
+    /// upstream: receiver.c:449 passes `tmpdir != NULL` as
+    /// `secure_mkstemp()`'s operator flag (syscall.c:3606-3660), whatever the
+    /// directory's position.
+    #[test]
+    fn operator_temp_dir_beneath_the_destination_keeps_the_ownership_walk() {
+        let (_keep, root) = test_support::create_canonical_tempdir();
+        let (dest, sandbox, _pin) = pinned_dest_with_swapped_parent(&root);
+        std::fs::create_dir(root.join("tmp-real")).expect("tmp-real");
+        symlink(root.join("tmp-real"), dest.join("tmp")).expect("tmp link");
+
+        super::create_tmpfile(
+            &dest.join("f"),
+            Some(&dest.join("tmp")),
+            Some(&sandbox),
+            Some(&dest),
+        )
+        .expect("an operator temp dir through an owned symlink is followed");
+
+        assert_eq!(entries(&root.join("tmp-real")).len(), 1);
     }
 
     /// A temp create under a missing parent is a `mkstemp` failure like any

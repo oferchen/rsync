@@ -176,6 +176,45 @@ pub fn open_write_via_sandbox_or_fallback(
     }
 }
 
+/// Create a new destination entry beneath the destination sandbox, refusing
+/// an existing name and a leaf symlink.
+///
+/// The parent resolves through the root, the held directory or the anchored
+/// walk the other `*_via_sandbox_or_fallback` helpers share, so a parent
+/// swapped for a symlink to an absolute path, or one climbing above the
+/// destination, is refused whoever owns it. Without a sandbox, or for a path
+/// outside `dest_dir`, the parent is resolved by
+/// [`ConfinedFallback::transfer_relative`](crate::ConfinedFallback::transfer_relative).
+///
+/// upstream: rsync-3.5.2/receiver.c:441-451 `open_tmpfile()` -
+/// `held_dfd_for()` + `do_mkstemp_atfd()`, else `secure_mkstemp()`, whose
+/// transfer-path arm takes the parent from `secure_relative_dirfd()`
+/// (syscall.c:3606-3660).
+///
+/// # Errors
+///
+/// `EEXIST` when the name exists, `ELOOP` or `EXDEV` when the walk refuses a
+/// component or the leaf is a symlink, otherwise the open error.
+pub fn create_new_via_sandbox_or_fallback(
+    sandbox: Option<&crate::dir_sandbox::DirSandbox>,
+    dest_dir: &Path,
+    relative_path: &Path,
+    full_path: &Path,
+    mode: u32,
+) -> io::Result<File> {
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    match super::nested::at_dest_leaf(
+        sandbox,
+        dest_dir,
+        relative_path,
+        full_path,
+        |dirfd, leaf| openat(dirfd, leaf, flags, mode),
+    )? {
+        Some(file) => Ok(file),
+        None => crate::ConfinedFallback::transfer_relative().open_at(full_path, flags, mode),
+    }
+}
+
 /// Open an in-place output beneath the destination sandbox.
 ///
 /// Every arm of the chain - the `O_CREAT` open, the `protected_regular` retry

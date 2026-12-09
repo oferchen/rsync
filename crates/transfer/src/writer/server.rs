@@ -175,13 +175,6 @@ impl<W: Write> ServerWriter<W> {
                 .is_none_or(|(route, _)| !route.writes_locally(MessageCode::Error))
     }
 
-    /// Delivers one diagnostic line the way upstream's `rwrite()` does on a
-    /// server: to this process's stderr when the route keeps it local, else as
-    /// a frame whose code is downgraded for a pre-30 peer. Nothing is sent in
-    /// plain mode.
-    ///
-    /// upstream: log.c:437-446; the local write escapes like log.c:499
-    /// `filtered_fwrite(f, buf, len, !allow_8bit_chars, 0, ..)`.
     /// Queues any pending outbox diagnostic lines into the multiplex message
     /// queue without flushing buffered data.
     pub(crate) fn drain_outbox(&mut self) -> io::Result<()> {
@@ -191,10 +184,19 @@ impl<W: Write> ServerWriter<W> {
         }
     }
 
+    /// Delivers one diagnostic line the way upstream's `rwrite()` does on a
+    /// server: to this process's stderr when the route keeps it local, else as
+    /// a frame whose code is downgraded for a pre-30 peer. Nothing is sent in
+    /// plain mode. Lines other threads queued earlier go first, local or
+    /// framed, so every line keeps the order it was produced in.
+    ///
+    /// upstream: log.c:437-446; the local write escapes like log.c:499
+    /// `filtered_fwrite(f, buf, len, !allow_8bit_chars, 0, ..)`.
     pub(crate) fn send_diagnostic(&mut self, code: MessageCode, line: &[u8]) -> io::Result<()> {
         if !self.is_multiplexed() {
             return Ok(());
         }
+        self.drain_outbox()?; // upstream: log.c rwrite()
         let Some((route, protocol)) = self.message_routing() else {
             return self.send_message(code, line);
         };

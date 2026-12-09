@@ -678,6 +678,94 @@ pub fn mknodat_via_sandbox_or_fallback(
     }
 }
 
+/// How a `--link-dest` hard link resolves its two parents, chosen the way
+/// rsync 3.5.2 chooses them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkDestArm {
+    /// A non-daemon receiver: both parents through the ownership walk, which
+    /// follows a symlink owned by uid 0 or the euid and refuses any other.
+    /// Under the opt-out the walk resolves nothing and the link is made by
+    /// path, as `do_link()`.
+    OwnerWalk,
+    /// A daemon receiver: the new name anchored beneath the module.
+    ModuleAnchored,
+}
+
+/// The arm [`link_dest_via_sandbox_or_fallback`] takes for this session.
+///
+/// upstream: generator.c:1167-1171 sets `operator_path_resolve` from `op = !am_daemon`
+/// around `hard_link_one()`; syscall.c:1168-1169 returns `do_link()` under the
+/// operator arm when `symlink_optout_allowed()`, which the ownership walk's
+/// resolver mirrors by resolving no parent.
+#[must_use]
+pub fn link_dest_arm() -> LinkDestArm {
+    if crate::confinement::session_is_daemon() {
+        LinkDestArm::ModuleAnchored
+    } else {
+        LinkDestArm::OwnerWalk
+    }
+}
+
+/// Hard-links the alternate-basis file `basis_path` to `new_path` beneath
+/// `dest_dir`, resolving both parents as rsync 3.5.2's `do_link_at()` does
+/// for the arm [`link_dest_arm`] picks.
+///
+/// upstream: syscall.c:1145-1200 `do_link_at()` - `owner_walk_parent()` on
+/// both sides under `operator_path_resolve`, else each parent through
+/// `secure_relative_open()`.
+///
+/// # Errors
+///
+/// The `linkat(2)` error, or the walk's refusal (`ELOOP` for a symlink the
+/// arm does not trust).
+pub fn link_dest_via_sandbox_or_fallback(
+    sandbox: Option<&crate::dir_sandbox::DirSandbox>,
+    basis_path: &Path,
+    dest_dir: &Path,
+    new_relative: &Path,
+    new_path: &Path,
+) -> io::Result<()> {
+    match link_dest_arm() {
+        LinkDestArm::OwnerWalk => {
+            link_between_parents(crate::ConfinedFallback::confined(), basis_path, new_path)
+        }
+        LinkDestArm::ModuleAnchored => match sandbox {
+            Some(_) => linkat_via_sandbox_or_fallback(
+                sandbox,
+                basis_path,
+                dest_dir,
+                new_relative,
+                new_path,
+            ),
+            None => link_between_parents(
+                crate::ConfinedFallback::transfer_relative(),
+                basis_path,
+                new_path,
+            ),
+        },
+    }
+}
+
+/// `linkat()` between the parents `walk` resolves for each side; a side the
+/// walk leaves unconfined is named from the working directory.
+fn link_between_parents(
+    walk: crate::ConfinedFallback,
+    old_path: &Path,
+    new_path: &Path,
+) -> io::Result<()> {
+    let old_parent = walk.parent_at(old_path)?;
+    let new_parent = walk.parent_at(new_path)?;
+    let (old_fd, old_name) = match &old_parent {
+        Some((fd, leaf)) => (fd.as_fd(), leaf.as_os_str()),
+        None => (rustix::fs::CWD, old_path.as_os_str()),
+    };
+    let (new_fd, new_name) = match &new_parent {
+        Some((fd, leaf)) => (fd.as_fd(), leaf.as_os_str()),
+        None => (rustix::fs::CWD, new_path.as_os_str()),
+    };
+    linkat(old_fd, old_name, new_fd, new_name)
+}
+
 /// Issue `linkat` against `new_path` when the `sandbox` root is the
 /// immediate parent of the new entry.
 ///
