@@ -486,7 +486,8 @@ impl DeltaSignatureIndex {
             return None;
         }
 
-        self.walk_chain_with(digest, window, &[], &mut |_| true).0
+        self.walk_chain_with(digest, window, &[], None, &mut |_| true)
+            .0
     }
 
     /// Attempts to locate a matching block for a possibly non-contiguous window
@@ -516,6 +517,24 @@ impl DeltaSignatureIndex {
         digest: RollingDigest,
         first: &[u8],
         second: &[u8],
+        allow: impl FnMut(usize) -> bool,
+    ) -> (Option<usize>, bool) {
+        self.find_match_slices_hinted(digest, first, second, None, allow)
+    }
+
+    /// Like [`Self::find_match_slices_with`], with upstream's `want_i` hint.
+    ///
+    /// upstream: match.c:336-349 `check_want_i` - the hint is consulted only
+    /// after the capped chain walk confirmed a strong match, and replaces that
+    /// match when the hinted block matches the same window. A walk that
+    /// reaches [`MAX_CHAIN_LEN`] matches nothing, even where the hint would.
+    #[inline]
+    pub fn find_match_slices_hinted(
+        &self,
+        digest: RollingDigest,
+        first: &[u8],
+        second: &[u8],
+        want: Option<usize>,
         mut allow: impl FnMut(usize) -> bool,
     ) -> (Option<usize>, bool) {
         if first.len() + second.len() != self.block_length {
@@ -530,18 +549,51 @@ impl DeltaSignatureIndex {
             return (None, false);
         }
 
-        self.walk_chain_with(digest, first, second, &mut allow)
+        self.walk_chain_with(digest, first, second, want, &mut allow)
+    }
+
+    /// The probe after a confirmed match of `last_match`: the chain walk with
+    /// its linked successor as the `want_i` hint.
+    ///
+    /// upstream: match.c:349 `want_i = i + 1`, then the next offset runs the
+    /// same capped walk as any other. The seq-match counters record one probe
+    /// per call that has a successor, and a hit when the successor is chosen.
+    #[inline]
+    pub fn find_successor_match(
+        &self,
+        last_match: usize,
+        digest: RollingDigest,
+        first: &[u8],
+        second: &[u8],
+        allow: impl FnMut(usize) -> bool,
+    ) -> (Option<usize>, bool) {
+        let want = self.next_match(last_match);
+        let found = self.find_match_slices_hinted(digest, first, second, want, allow);
+        #[cfg(any(test, feature = "bench-internal"))]
+        if let Some(want) = want {
+            use std::sync::atomic::Ordering::Relaxed;
+            self.seq_match_counters.probes.fetch_add(1, Relaxed);
+            let counter = if found.0 == Some(want) {
+                &self.seq_match_counters.hits
+            } else {
+                &self.seq_match_counters.misses
+            };
+            counter.fetch_add(1, Relaxed);
+        }
+        found
     }
 
     /// Walks the equal-weak-checksum chain for `digest`, skipping duplicate
     /// failed strong checksums (upstream 3.5.2 `last_false_sum2` optimization)
-    /// and returns `(match_index, had_weak_candidate)`.
+    /// and returns `(match_index, had_weak_candidate)`. A confirmed match
+    /// yields to `want` when that block matches the same window.
     #[inline]
     fn walk_chain_with(
         &self,
         digest: RollingDigest,
         first: &[u8],
         second: &[u8],
+        want: Option<usize>,
         allow: &mut impl FnMut(usize) -> bool,
     ) -> (Option<usize>, bool) {
         let mut strong: Option<[u8; 64]> = None;
@@ -578,8 +630,20 @@ impl DeltaSignatureIndex {
                 buf[..strong_len].copy_from_slice(computed.as_slice());
                 buf
             });
-            if &target_strong[..strong_len] == block.strong() {
-                return (Some(index), true);
+            let target_strong = &target_strong[..strong_len];
+            if target_strong == block.strong() {
+                // upstream: match.c:336-349 `check_want_i`, against the window's
+                // strong sum already computed for this walk.
+                let hinted = want.filter(|&want| {
+                    want != index
+                        && self.blocks.get(want).is_some_and(|hint| {
+                            hint.len() == self.block_length
+                                && hint.rolling() == digest
+                                && hint.strong() == target_strong
+                        })
+                        && allow(want)
+                });
+                return (Some(hinted.unwrap_or(index)), true);
             }
             last_false = Some(block.strong());
         }

@@ -699,8 +699,7 @@ impl DeltaGenerator {
         // the next match is most often at `index.next_match(i)`: zsync's
         // librcksum/rsum.c:262 maintains the same lookahead slot. Seeding
         // with `Some(0)` covers the start-of-file case where block 0 is the
-        // most likely first match. Probing the hint before the hash table
-        // lookup skips the probe entirely when data is sequential.
+        // most likely first match (upstream starts `want_i` at 0).
         let mut want_i: Option<usize> = Some(0);
         let mut same_offset = if self.updating_basis_file {
             vec![false; index.block_count()]
@@ -801,8 +800,8 @@ impl DeltaGenerator {
             // upstream: match.c:214-217
             trace_deltasum::trace_scan_offset(offset, digest.sum2(), digest.sum1());
 
-            // upstream: match.c:336-349 - probe the want_i hint first; it picks the
-            // same block `check_want_i` would prefer.
+            // upstream: match.c:336-349 - `check_want_i` runs only after the
+            // capped chain walk confirmed a match.
             let (first, second) = window.as_slices();
             if let Some(replay) = replay.as_mut() {
                 replay.probe_window(index, digest, offset, first, second);
@@ -828,13 +827,9 @@ impl DeltaGenerator {
                 });
                 (hint.or(chain), weak, hint)
             } else {
-                let hint = want_i
-                    .filter(|&hint| index.check_block_match_slices(hint, digest, first, second));
-                let (matched, weak) = match hint {
-                    Some(hint) => (Some(hint), true),
-                    None => index.find_match_slices_with(digest, first, second, inplace_ok),
-                };
-                (matched, weak, hint)
+                let (matched, weak) =
+                    index.find_match_slices_hinted(digest, first, second, want_i, inplace_ok);
+                (matched, weak, None)
             };
             let realign = self.inplace_choice(index, offset, digest, first, second, &mut matched);
             if let Some((block, skip)) = realign {
@@ -1046,9 +1041,8 @@ impl DeltaGenerator {
                         rolling.update(s2);
                     }
 
-                    // upstream: match.c:336-349 - try the want_i hint at the next
-                    // block boundary before falling back to a hash probe.
-                    // The probe uses the index's recorded
+                    // upstream: match.c:336-349 - the next block boundary runs the
+                    // same capped walk, hinted with the recorded
                     // [`DeltaSignatureIndex::next_match`] link so a stored
                     // successor that diverges from `last_matched + 1` is
                     // still followed.
@@ -1078,12 +1072,14 @@ impl DeltaGenerator {
                             .filter(|&idx| adj_inplace_ok(idx));
                         (hint.or(chain), weak, hint)
                     } else {
-                        let hint = index.try_next_match_slices(last_matched, adj_digest, f, s);
-                        let (matched, weak) = match hint {
-                            Some(idx) => (Some(idx), true),
-                            None => index.find_match_slices_with(adj_digest, f, s, adj_inplace_ok),
-                        };
-                        (matched, weak, hint)
+                        let (matched, weak) = index.find_successor_match(
+                            last_matched,
+                            adj_digest,
+                            f,
+                            s,
+                            adj_inplace_ok,
+                        );
+                        (matched, weak, None)
                     };
                     let adj_realign =
                         self.inplace_choice(index, offset, adj_digest, f, s, &mut adj_match);

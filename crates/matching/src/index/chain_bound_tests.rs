@@ -281,6 +281,89 @@ fn bound_is_inert_on_a_realistic_basis() {
     );
 }
 
+/// Literal bytes of the delta for `source` over `basis`, after checking that
+/// the delta rebuilds the source.
+fn literal_bytes_of(basis: &[u8], source: &[u8]) -> u64 {
+    let index = index_over(basis, BLOCK_LEN as u32);
+    let script = DeltaGenerator::new()
+        .generate(std::io::Cursor::new(source), &index)
+        .expect("generate");
+    let mut rebuilt = Vec::new();
+    apply_delta(std::io::Cursor::new(basis), &mut rebuilt, &index, &script).expect("apply");
+    assert_eq!(rebuilt, source, "the delta must reproduce the source");
+    script.literal_bytes()
+}
+
+/// CLASS TEST over chain length for the `want_i` hint at the start of a file.
+///
+/// upstream: match.c:178-180 starts `want_i` at 0, but `check_want_i`
+/// (:336-349) is reached only after the capped walk confirmed a match. A
+/// source that is exactly basis block 0 therefore matches only while block 0
+/// sits below the bound; past it, upstream sends the window as literal data
+/// even though the hint names the right block.
+#[test]
+fn want_i_hint_at_the_file_start_does_not_bypass_the_bound() {
+    for n_blocks in [MAX_CHAIN_LEN - 1, MAX_CHAIN_LEN, MAX_CHAIN_LEN + 1] {
+        let basis = hostile_basis(n_blocks);
+        let source = block_bytes(&basis, 0).to_vec();
+        let expected = if chain_rank(n_blocks, 0) < MAX_CHAIN_LEN {
+            0
+        } else {
+            BLOCK_LEN as u64
+        };
+        assert_eq!(
+            literal_bytes_of(&basis, &source),
+            expected,
+            "block 0 at chain rank {} of a {n_blocks}-block chain",
+            chain_rank(n_blocks, 0),
+        );
+    }
+}
+
+/// CLASS TEST over chain length for the hint after a match.
+///
+/// upstream: match.c:349 sets `want_i = i + 1` after matching block `i`, and
+/// the next offset runs the same capped walk. A unique leading block followed
+/// by the first crafted block matches the second block only while that block
+/// sits below the bound.
+#[test]
+fn want_i_hint_after_a_match_does_not_bypass_the_bound() {
+    for n_crafted in [MAX_CHAIN_LEN, MAX_CHAIN_LEN + 1, MAX_CHAIN_LEN + 2] {
+        let unique = vec![1u8; BLOCK_LEN];
+        let mut basis = unique.clone();
+        basis.extend_from_slice(&hostile_basis(n_crafted));
+        let mut source = unique;
+        source.extend_from_slice(block_bytes(&basis, 1));
+        // Basis block 1 is the first crafted block, walked last of the chain.
+        let rank = n_crafted - 1;
+        let expected = if rank < MAX_CHAIN_LEN {
+            0
+        } else {
+            BLOCK_LEN as u64
+        };
+        assert_eq!(
+            literal_bytes_of(&basis, &source),
+            expected,
+            "the hinted block at chain rank {rank} of a {n_crafted}-block chain",
+        );
+    }
+}
+
+/// upstream: match.c:339-344 `check_want_i` takes the hint only when its strong
+/// sum equals the window's. A hinted block that shares the weak sum but not
+/// the content must lose to the chain's strong match, or the copy rebuilds
+/// the wrong bytes.
+#[test]
+fn want_i_hint_with_a_weak_only_collision_is_not_taken() {
+    let unique = vec![1u8; BLOCK_LEN];
+    let mut basis = unique.clone();
+    basis.extend_from_slice(&hostile_basis(2));
+    // The hint after block 0 names block 1; the window is block 2's content.
+    let mut source = unique;
+    source.extend_from_slice(block_bytes(&basis, 2));
+    assert_eq!(literal_bytes_of(&basis, &source), 0);
+}
+
 /// Pins the cap to upstream's literal value. oc must not invent a different
 /// limit: a smaller one starts sending literals where upstream sends a Copy,
 /// a larger one leaves the DoS window open.
