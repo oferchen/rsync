@@ -6,7 +6,7 @@
 //! `MIN(k-1, end-1-offset)` bytes and resets the counter to 3. The window at the
 //! landing offset is never tested: the code falls through to `null_hash`, rolls
 //! one byte and `++offset` (match.c:412). The scan bound is
-//! `end = len + 1 - s->sums[s->count-1].len` (match.c:197), so the short final
+//! `end = len + 1 - s->sums[s->count-1].len` (match.c:199), so the short final
 //! block can only match at `end - 1`. When a skip lands exactly there, upstream
 //! sends the tail as literal data.
 //!
