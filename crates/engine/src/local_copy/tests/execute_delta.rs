@@ -202,7 +202,7 @@ fn delta_matches_the_basis_short_final_block_at_a_full_eof_window() {
     // `l = MIN(blength, len-offset); if (l != s->sums[i].len) continue;`
     // (match.c:270-270) - and only at the file's own end, because upstream's
     // scan is bounded by that block's length
-    // (`end = len + 1 - s->sums[s->count-1].len`, match.c:197) and its window
+    // (`end = len + 1 - s->sums[s->count-1].len`, match.c:199) and its window
     // shrinks to reach it (match.c:338,364).
     //
     // WHY THIS ASSERTION AND NOT BYTE-EQUALITY: reconstruction is byte-exact

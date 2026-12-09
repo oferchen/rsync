@@ -121,7 +121,7 @@ fn flush_seq_match_run(
 /// The signature layout only ever leaves the *last* block short (every earlier
 /// block spans a full `block_len`), which is why upstream derives its scan
 /// bound from that one block: `end = len + 1 - s->sums[s->count-1].len`
-/// (`match.c:197`). Returns `None` when the basis divides evenly into full
+/// (`match.c:199`). Returns `None` when the basis divides evenly into full
 /// blocks, in which case there is no short tail to match.
 /// Moves the scan window `skip` bytes forward onto a block boundary when the
 /// source there still matches `block`.
@@ -654,7 +654,7 @@ impl DeltaGenerator {
     ///
     /// `tail_match` states whether `reader`'s EOF is the source file's EOF. Only
     /// then may the short-final-block probe run: upstream reaches that block
-    /// solely at offset `len - s->sums[s->count-1].len` (`match.c:197`), so a
+    /// solely at offset `len - s->sums[s->count-1].len` (`match.c:199`), so a
     /// stripe that merely stops early must not claim it mid-file.
     fn scan_inner<R: Read>(
         &self,
@@ -1127,7 +1127,7 @@ impl DeltaGenerator {
         // EOF tail match, mirroring the three cooperating pieces of upstream's
         // `hash_search()`:
         //
-        // - `end = len + 1 - s->sums[s->count-1].len` (`match.c:197`) derives the
+        // - `end = len + 1 - s->sums[s->count-1].len` (`match.c:199`) derives the
         //   scan bound from the LAST block's length, not from `blength`, so the
         //   scan keeps going past `len - blength`.
         // - the rolling window shrinks byte by byte once there is nothing left to

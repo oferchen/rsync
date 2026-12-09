@@ -766,7 +766,7 @@ impl CopyContext<'_> {
         // `offset + k >= len` there is no next byte to add, so `more` is false
         // and `k` decrements on every step (`match.c:354`, `match.c:364`). Its
         // scan runs to `end = len + 1 - s->sums[s->count-1].len`
-        // (`match.c:197`) - bounded by the LAST block's length, not by
+        // (`match.c:199`) - bounded by the LAST block's length, not by
         // `blength` - so the window keeps narrowing until it is exactly as long
         // as that final short block. Only then does the candidate pass
         // `l = MIN(blength, len-offset); if (l != s->sums[i].len) continue;`
