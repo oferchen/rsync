@@ -327,8 +327,8 @@ pub use fast_io::xattr_staged::StagedRead;
 pub enum RereadSource<'a> {
     /// The entry by path, read without following a final symlink.
     Path(&'a Path),
-    /// The sender's own read descriptor, open on the entry, read through its
-    /// `/proc/self/fd` link, so nothing is reopened.
+    /// The sender's own read descriptor, open on the entry, read through it
+    /// so nothing is reopened.
     #[cfg(target_os = "linux")]
     Descriptor(std::os::fd::RawFd),
     /// The entry `leaf` names in the directory open as `dir`, a confined

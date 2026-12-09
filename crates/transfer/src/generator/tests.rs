@@ -9153,10 +9153,15 @@ mod xattr_request_reread {
     /// `lgetxattr(2)` reads every entry type and never follows the link.
     /// Linux keeps no `user.*` value on a symlink, so the value listed for
     /// it is gone at answer time and both lines print - a symlink answered
-    /// from the file-list value would print nothing.
+    /// from the file-list value would print nothing. Run through each
+    /// descriptor arm.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_symlink_is_reread_as_the_link_itself() {
+        fast_io::test_seams::for_each_xattr_arm(|_| symlink_is_reread_as_the_link_itself());
+    }
+    #[cfg(target_os = "linux")]
+    fn symlink_is_reread_as_the_link_itself() {
         let dir = TempDir::new().unwrap();
         let target = dir.path().join("target");
         fs::write(&target, b"data").unwrap();
@@ -9248,9 +9253,14 @@ mod xattr_request_reread {
     /// symlink's target is read: the re-read reaches the entry through the
     /// same confined walk the sender's open uses, so the request is answered
     /// with the error lines and length 0 instead of another file's value.
+    /// Run through each descriptor arm.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_parent_swapped_for_an_escaping_symlink_is_not_followed() {
+        fast_io::test_seams::for_each_xattr_arm(|_| parent_swapped_for_an_escaping_symlink());
+    }
+    #[cfg(target_os = "linux")]
+    fn parent_swapped_for_an_escaping_symlink() {
         let outside = OUTSIDE.get_or_init(|| {
             let dir = TempDir::new().unwrap().keep();
             let file = dir.join("f");

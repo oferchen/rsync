@@ -1,9 +1,10 @@
 //! Extended-attribute access by descriptor or path (Linux).
 //!
-//! Safe wrappers over `fsetxattr`/`lsetxattr`, `fremovexattr`/`lremovexattr`
-//! and the size-query-then-read pair, for callers outside the I/O owner crate.
+//! Safe wrappers over `fsetxattr`/`lsetxattr`, `fremovexattr`/`lremovexattr`,
+//! `getxattrat` and the size-query-then-read pair, for callers outside the
+//! I/O owner crate.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, c_int};
 use std::io;
 use std::os::fd::{BorrowedFd, RawFd};
 use std::path::Path;
@@ -66,12 +67,173 @@ pub fn read_full(target: XattrTarget<'_>, name: &str) -> io::Result<Option<Vec<u
     read_loop(target, name)
 }
 
+/// How [`read_staged_fd`] and [`read_staged_at`] reach an entry through a
+/// held descriptor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DescriptorArm {
+    /// `getxattrat(2)` (Linux 6.13): the kernel reads beneath the descriptor
+    /// itself, with no path to build or resolve.
+    Getxattrat,
+    /// `lgetxattr(2)` on the descriptor's `/proc/self/fd/N` link.
+    Procfs,
+}
+/// The arm descriptor reads take: `getxattrat(2)` when the kernel has it,
+/// else the `/proc/self/fd` link when procfs is mounted, else `None`.
+/// Probed once per process.
+pub fn descriptor_arm() -> Option<DescriptorArm> {
+    #[cfg(any(test, feature = "test-seams"))]
+    if let Some(arm) = crate::test_seams::forced_xattr_arm() {
+        return Some(arm);
+    }
+    static ARM: std::sync::OnceLock<Option<DescriptorArm>> = std::sync::OnceLock::new();
+    *ARM.get_or_init(|| {
+        if at::supported() {
+            Some(DescriptorArm::Getxattrat)
+        } else if proc_fd_mounted() {
+            Some(DescriptorArm::Procfs)
+        } else {
+            None
+        }
+    })
+}
 /// Whether descriptor reads ([`read_staged_fd`], [`read_staged_at`]) are
-/// available: `/proc/self/fd` is mounted. A chroot without `/proc` answers `false`, and the caller reads
-/// by path instead, as upstream always does.
+/// available ([`descriptor_arm`] is not `None`).
+///
+/// A chroot without `/proc` on a kernel without `getxattrat(2)` answers `false`, and the caller reads by
+/// path instead, as upstream always does.
 pub fn fd_reads_supported() -> bool {
-    static PROC_FD_MOUNTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *PROC_FD_MOUNTED.get_or_init(|| Path::new("/proc/self/fd").is_dir())
+    descriptor_arm().is_some()
+}
+/// Whether the kernel has `getxattrat(2)`: a probe that cannot succeed
+/// fails with anything but `ENOSYS`. Probed once per process.
+pub fn getxattrat_supported() -> bool {
+    at::supported()
+}
+/// Whether `/proc/self/fd` is mounted.
+pub(crate) fn proc_fd_mounted() -> bool {
+    Path::new("/proc/self/fd").is_dir()
+}
+/// The `Unsupported` query failure of a descriptor read with no arm.
+fn no_descriptor_arm() -> crate::xattr_staged::StagedRead {
+    crate::xattr_staged::StagedRead::Query(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "neither getxattrat(2) nor /proc/self/fd is available",
+    ))
+}
+/// Room for a `NAME_MAX` leaf or an `XATTR_NAME_MAX` name, both 255 bytes
+/// (linux/limits.h), and its NUL.
+const NAME_BUF: usize = 256;
+/// `bytes` NUL-terminated in `buf` without allocating. Longer than the
+/// kernel accepts is `too_long`, the errno the kernel itself gives; an
+/// interior NUL is `EINVAL`.
+fn nul_terminated<'a>(
+    buf: &'a mut [u8; NAME_BUF],
+    bytes: &[u8],
+    too_long: i32,
+) -> io::Result<&'a CStr> {
+    let Some(slot) = buf.get_mut(..=bytes.len()) else {
+        return Err(io::Error::from_raw_os_error(too_long));
+    };
+    slot[..bytes.len()].copy_from_slice(bytes);
+    slot[bytes.len()] = 0;
+    CStr::from_bytes_with_nul(slot).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
+}
+/// The raw `getxattrat(2)` call, on the architectures whose syscall number
+/// was checked against the kernel's uapi headers.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+mod at {
+    use std::ffi::{CStr, c_int, c_long};
+    use std::io;
+    use std::os::fd::RawFd;
+    /// `__NR_getxattrat`: /usr/include/asm/unistd_64.h:381 on x86_64, and
+    /// /usr/include/asm-generic/unistd.h:846, the table aarch64 uses.
+    const SYS_GETXATTRAT: c_long = 464;
+    /// `struct xattr_args`, /usr/include/linux/xattr.h:25-29: `value` is an
+    /// `__aligned_u64`, so the struct is 16 bytes, 8-aligned.
+    #[repr(C, align(8))]
+    struct XattrArgs {
+        value: u64,
+        size: u32,
+        flags: u32,
+    }
+    pub(super) fn supported() -> bool {
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SUPPORTED.get_or_init(|| {
+            getxattrat(-1, c"", 0, c"", &mut []).map_err(|error| error.raw_os_error())
+                != Err(Some(libc::ENOSYS))
+        })
+    }
+    /// `getxattrat(dirfd, path, at_flags, name, {buf, buf.len(), 0})`: the
+    /// value's length, or the size query when `buf` is empty.
+    #[allow(unsafe_code)]
+    pub(super) fn getxattrat(
+        dirfd: RawFd,
+        path: &CStr,
+        at_flags: c_int,
+        name: &CStr,
+        buf: &mut [u8],
+    ) -> io::Result<usize> {
+        let mut args = XattrArgs {
+            value: buf.as_mut_ptr().addr() as u64,
+            size: u32::try_from(buf.len()).unwrap_or(u32::MAX),
+            flags: 0,
+        };
+        // SAFETY: rustix 1.1.6, nix 0.31.3 and libc 0.2.191 have no
+        // getxattrat binding, so it is called raw. `path` and `name` are
+        // NUL-terminated and outlive the call; `args` is a live, aligned
+        // `struct xattr_args` passed with its exact size; the kernel writes
+        // at most `args.size` bytes, never more than `buf.len()`, into
+        // `buf`, which is exclusively borrowed for the call.
+        let rc = unsafe {
+            libc::syscall(
+                SYS_GETXATTRAT,
+                dirfd,
+                path.as_ptr(),
+                at_flags,
+                name.as_ptr(),
+                &raw mut args,
+                size_of::<XattrArgs>(),
+            )
+        };
+        usize::try_from(rc).map_err(|_| io::Error::last_os_error())
+    }
+}
+/// Without a checked syscall number the call is never made: descriptor
+/// reads take the `/proc/self/fd` arm.
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+mod at {
+    use std::ffi::{CStr, c_int};
+    use std::io;
+    use std::os::fd::RawFd;
+    pub(super) fn supported() -> bool {
+        false
+    }
+    pub(super) fn getxattrat(
+        _dirfd: RawFd,
+        _path: &CStr,
+        _at_flags: c_int,
+        _name: &CStr,
+        _buf: &mut [u8],
+    ) -> io::Result<usize> {
+        Err(io::Error::from_raw_os_error(libc::ENOSYS))
+    }
+}
+/// One size query and one read of attribute `name` through `getxattrat(2)`.
+fn read_staged_getxattrat(
+    dirfd: RawFd,
+    path: &CStr,
+    at_flags: c_int,
+    name: &[u8],
+) -> crate::xattr_staged::StagedRead {
+    let mut buf = [0; NAME_BUF];
+    let name = match nul_terminated(&mut buf, name, libc::ERANGE) {
+        Ok(name) => name,
+        Err(error) => return crate::xattr_staged::StagedRead::Query(error),
+    };
+    crate::xattr_staged::staged(
+        || at::getxattrat(dirfd, path, at_flags, name, &mut []),
+        |value| at::getxattrat(dirfd, path, at_flags, name, value),
+    )
 }
 /// Room for `/proc/self/fd/<fd>/<leaf>` and its NUL: the prefix, the longest
 /// descriptor number and a `NAME_MAX` (255-byte) leaf.
@@ -99,26 +261,29 @@ fn proc_fd_path<'a>(
 /// Reads attribute `name` of the entry open as descriptor `fd` with one size
 /// query and one read, never retrying.
 ///
-/// The read goes through the descriptor's `/proc/self/fd/N` link, which the
-/// kernel resolves to the open entry itself without a path walk, so a held
-/// read descriptor is reused rather than reopened. `fd` must stay open for
-/// the call; only its number is used. A value that changes between the two
-/// calls is reported, as upstream reports it, rather than read again. Every
-/// failure is a [`crate::xattr_staged::StagedRead`] stage; without
-/// `/proc/self/fd` ([`fd_reads_supported`] false) the query stage is
-/// `Unsupported`.
+/// The read is `getxattrat(2)` on the descriptor itself (`AT_EMPTY_PATH`),
+/// or, on a kernel without it, `getxattr(2)` on the descriptor's
+/// `/proc/self/fd/N` link, which the kernel resolves to the open entry
+/// without a path walk ([`descriptor_arm`]). Either way a held read
+/// descriptor is reused rather than reopened. `fd` must stay open for the
+/// call. A value that changes between the two calls is reported, as upstream
+/// reports it, rather than read again. Every failure is a
+/// [`crate::xattr_staged::StagedRead`] stage; with no arm
+/// ([`fd_reads_supported`] false) the query stage is `Unsupported`.
 pub fn read_staged_fd(fd: RawFd, name: &[u8]) -> crate::xattr_staged::StagedRead {
     use crate::xattr_staged::StagedRead;
-    if !fd_reads_supported() {
-        return StagedRead::Query(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "/proc/self/fd is not mounted",
-        ));
-    }
-    let mut buf = [0; PROC_FD_PATH_MAX];
-    match proc_fd_path(&mut buf, fd, None) {
-        Ok(link) => read_staged_link(link, true, name),
-        Err(error) => StagedRead::Query(error),
+    match descriptor_arm() {
+        Some(DescriptorArm::Getxattrat) => {
+            read_staged_getxattrat(fd, c"", libc::AT_EMPTY_PATH, name)
+        }
+        Some(DescriptorArm::Procfs) => {
+            let mut buf = [0; PROC_FD_PATH_MAX];
+            match proc_fd_path(&mut buf, fd, None) {
+                Ok(link) => read_staged_link(link, true, name),
+                Err(error) => StagedRead::Query(error),
+            }
+        }
+        None => no_descriptor_arm(),
     }
 }
 
@@ -126,13 +291,14 @@ pub fn read_staged_fd(fd: RawFd, name: &[u8]) -> crate::xattr_staged::StagedRead
 /// `dir`, never following a symlinked `leaf`, with one size query and one
 /// read.
 ///
-/// The read is `lgetxattr(2)` on `/proc/self/fd/<dir>/<leaf>`: the kernel
-/// resolves the descriptor link to the held directory and looks `leaf` up in
-/// it, so no parent is walked by path and nothing is opened - the two calls
-/// upstream's `get_xattr_data()` makes, against a confined parent. A `leaf`
-/// with a `/` would walk further and is refused with `EINVAL` at the query.
-/// Without `/proc/self/fd` ([`fd_reads_supported`] false) the query stage is
-/// `Unsupported`.
+/// The read is `getxattrat(2)` with `AT_SYMLINK_NOFOLLOW` on `dir` and
+/// `leaf`, or, on a kernel without it, `lgetxattr(2)` on
+/// `/proc/self/fd/<dir>/<leaf>` ([`descriptor_arm`]): the kernel looks
+/// `leaf` up in the held directory, so no parent is walked by path and
+/// nothing is opened - the two calls upstream's `get_xattr_data()` makes,
+/// against a confined parent. A `leaf` with a `/` would walk further and is
+/// refused with `EINVAL` at the query. With no arm ([`fd_reads_supported`]
+/// false) the query stage is `Unsupported`.
 ///
 /// upstream: xattrs.c:197-240 `get_xattr_data()` with fd -1.
 pub fn read_staged_at(
@@ -143,19 +309,27 @@ pub fn read_staged_at(
     use crate::xattr_staged::StagedRead;
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
-    if !fd_reads_supported() {
-        return StagedRead::Query(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "/proc/self/fd is not mounted",
-        ));
-    }
     if leaf.as_bytes().contains(&b'/') {
         return StagedRead::Query(io::Error::from_raw_os_error(libc::EINVAL));
     }
-    let mut buf = [0; PROC_FD_PATH_MAX];
-    match proc_fd_path(&mut buf, dir.as_raw_fd(), Some(leaf.as_bytes())) {
-        Ok(link) => read_staged_link(link, false, name),
-        Err(error) => StagedRead::Query(error),
+    match descriptor_arm() {
+        Some(DescriptorArm::Getxattrat) => {
+            let mut buf = [0; NAME_BUF];
+            match nul_terminated(&mut buf, leaf.as_bytes(), libc::ENAMETOOLONG) {
+                Ok(leaf) => {
+                    read_staged_getxattrat(dir.as_raw_fd(), leaf, libc::AT_SYMLINK_NOFOLLOW, name)
+                }
+                Err(error) => StagedRead::Query(error),
+            }
+        }
+        Some(DescriptorArm::Procfs) => {
+            let mut buf = [0; PROC_FD_PATH_MAX];
+            match proc_fd_path(&mut buf, dir.as_raw_fd(), Some(leaf.as_bytes())) {
+                Ok(link) => read_staged_link(link, false, name),
+                Err(error) => StagedRead::Query(error),
+            }
+        }
+        None => no_descriptor_arm(),
     }
 }
 /// [`read_staged`] by a NUL-terminated path, following a final symlink only
@@ -328,23 +502,25 @@ mod tests {
     /// never its target - through a symlink leaf.
     #[test]
     fn a_read_beneath_a_directory_never_follows_a_symlinked_leaf() {
-        let (dir, path) = xattr_file();
-        std::os::unix::fs::symlink(&path, dir.path().join("link")).expect("symlink");
-        let parent = File::open(dir.path()).expect("open the parent");
-        let leaf = path.file_name().expect("leaf");
-        assert_eq!(
-            outcome(read_staged_at(parent.as_fd(), leaf, NAME.as_bytes())),
-            Ok(b"probe".to_vec())
-        );
-        assert_eq!(
-            outcome(read_staged_at(
-                parent.as_fd(),
-                "link".as_ref(),
-                NAME.as_bytes()
-            )),
-            Err(Some(libc::ENODATA)),
-            "the link has no user xattr; its target's value must not be read"
-        );
+        crate::test_seams::for_each_xattr_arm(|_| {
+            let (dir, path) = xattr_file();
+            std::os::unix::fs::symlink(&path, dir.path().join("link")).expect("symlink");
+            let parent = File::open(dir.path()).expect("open the parent");
+            let leaf = path.file_name().expect("leaf");
+            assert_eq!(
+                outcome(read_staged_at(parent.as_fd(), leaf, NAME.as_bytes())),
+                Ok(b"probe".to_vec())
+            );
+            assert_eq!(
+                outcome(read_staged_at(
+                    parent.as_fd(),
+                    "link".as_ref(),
+                    NAME.as_bytes()
+                )),
+                Err(Some(libc::ENODATA)),
+                "the link has no user xattr; its target's value must not be read"
+            );
+        });
     }
 
     /// The path built for a request fits every legal name: the longest
@@ -375,31 +551,90 @@ mod tests {
     /// A descriptor read reaches the open entry's value through its link.
     #[test]
     fn a_descriptor_read_returns_the_open_entrys_value() {
-        let (_dir, path) = xattr_file();
-        let file = File::open(&path).expect("open");
+        crate::test_seams::for_each_xattr_arm(|_| {
+            let (_dir, path) = xattr_file();
+            let file = File::open(&path).expect("open");
+            assert_eq!(
+                outcome(read_staged_fd(file.as_raw_fd(), NAME.as_bytes())),
+                Ok(b"probe".to_vec())
+            );
+        });
+    }
+    /// Descriptor reads take `getxattrat(2)` on every kernel that has it
+    /// (6.13 and later), and the `/proc/self/fd` link only without it.
+    #[test]
+    fn a_kernel_with_getxattrat_reads_through_it() {
         assert_eq!(
-            outcome(read_staged_fd(file.as_raw_fd(), NAME.as_bytes())),
-            Ok(b"probe".to_vec())
+            getxattrat_supported(),
+            crate::test_seams::kernel_has_getxattrat(),
+            "the probe must match the running kernel"
         );
+        let expected = if crate::test_seams::kernel_has_getxattrat() {
+            Some(DescriptorArm::Getxattrat)
+        } else {
+            proc_fd_mounted().then_some(DescriptorArm::Procfs)
+        };
+        assert_eq!(descriptor_arm(), expected);
+    }
+    /// Both arms refuse a leaf or attribute name longer than the kernel
+    /// accepts with the kernel's own errno, and one holding a NUL with
+    /// `EINVAL`, never truncating it into another name; the longest legal
+    /// leaf is looked up.
+    #[test]
+    fn both_arms_refuse_overlong_and_nul_names_alike() {
+        crate::test_seams::for_each_xattr_arm(|arm| {
+            let (dir, path) = xattr_file();
+            let parent = File::open(dir.path()).expect("open the parent");
+            let beneath = |leaf: &std::ffi::OsStr, name: &[u8]| {
+                outcome(read_staged_at(parent.as_fd(), leaf, name))
+            };
+            let leaf = path.file_name().expect("leaf");
+            let longest = "y".repeat(255);
+            assert_eq!(
+                beneath(longest.as_ref(), NAME.as_bytes()),
+                Err(Some(libc::ENOENT)),
+                "{arm:?}"
+            );
+            let overlong = "y".repeat(256);
+            assert_eq!(
+                beneath(overlong.as_ref(), NAME.as_bytes()),
+                Err(Some(libc::ENAMETOOLONG)),
+                "{arm:?}"
+            );
+            let name = format!("user.{}", "x".repeat(251));
+            assert_eq!(
+                beneath(leaf, name.as_bytes()),
+                Err(Some(libc::ERANGE)),
+                "{arm:?}"
+            );
+            use std::os::unix::ffi::OsStrExt;
+            assert_eq!(
+                beneath(std::ffi::OsStr::from_bytes(b"f\0g"), NAME.as_bytes()),
+                Err(Some(libc::EINVAL)),
+                "{arm:?}"
+            );
+        });
     }
     /// A leaf with a `/` would walk past the held parent, so it is refused
     /// before any lookup: an existing file one level down stays unread.
     #[test]
     fn a_read_beneath_a_directory_refuses_a_multi_component_leaf() {
-        let (dir, path) = xattr_file();
-        let sub = dir.path().join("sub");
-        std::fs::create_dir(&sub).expect("mkdir");
-        let nested = sub.join("f");
-        std::fs::rename(&path, &nested).expect("move the file down");
-        let parent = File::open(dir.path()).expect("open the parent");
-        assert_eq!(
-            outcome(read_staged_at(
-                parent.as_fd(),
-                "sub/f".as_ref(),
-                NAME.as_bytes()
-            )),
-            Err(Some(libc::EINVAL))
-        );
+        crate::test_seams::for_each_xattr_arm(|_| {
+            let (dir, path) = xattr_file();
+            let sub = dir.path().join("sub");
+            std::fs::create_dir(&sub).expect("mkdir");
+            let nested = sub.join("f");
+            std::fs::rename(&path, &nested).expect("move the file down");
+            let parent = File::open(dir.path()).expect("open the parent");
+            assert_eq!(
+                outcome(read_staged_at(
+                    parent.as_fd(),
+                    "sub/f".as_ref(),
+                    NAME.as_bytes()
+                )),
+                Err(Some(libc::EINVAL))
+            );
+        });
     }
     /// The read stage never follows a symlinked leaf either, not only the
     /// size query before it: a leaf swapped for a symlink between the two
@@ -426,14 +661,16 @@ mod tests {
     #[test]
     fn a_read_beneath_a_directory_matches_a_path_read_without_read_permission() {
         use std::os::unix::fs::PermissionsExt;
-        let (dir, path) = xattr_file();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-        let parent = File::open(dir.path()).expect("open the parent");
-        let leaf = path.file_name().expect("leaf");
-        assert_eq!(
-            outcome(read_staged_at(parent.as_fd(), leaf, NAME.as_bytes())),
-            outcome(read_staged(XattrTarget::NoFollow(&path), NAME)),
-        );
+        crate::test_seams::for_each_xattr_arm(|_| {
+            let (dir, path) = xattr_file();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+            let parent = File::open(dir.path()).expect("open the parent");
+            let leaf = path.file_name().expect("leaf");
+            assert_eq!(
+                outcome(read_staged_at(parent.as_fd(), leaf, NAME.as_bytes())),
+                outcome(read_staged(XattrTarget::NoFollow(&path), NAME)),
+            );
+        });
     }
     #[test]
     fn an_empty_value_reads_back_empty_not_absent() {

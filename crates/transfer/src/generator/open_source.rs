@@ -230,7 +230,7 @@ impl SourceOpen {
     /// Re-reads attribute `local_name` of `path`'s entry itself, a final
     /// symlink never followed whatever the symlink mode: the parent through
     /// the same resolver [`Self::open`] uses, the leaf looked up in it, and
-    /// nothing of the entry opened. With no root, or without `/proc/self/fd`,
+    /// nothing of the entry opened. With no root, or with no descriptor read,
     /// the path itself is read. A refused parent is the query's error.
     ///
     /// upstream: `xattrs.c:199-200` - the request re-read is

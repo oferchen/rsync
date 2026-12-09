@@ -421,8 +421,8 @@ impl GeneratorContext {
 
     /// How [`Self::send_xattr_response`] reads one value: through the held
     /// descriptor when it is the entry itself, else through
-    /// [`super::open_source::SourceOpen::reread_xattr`]. Without
-    /// `/proc/self/fd` the path itself is read, as upstream always does.
+    /// [`super::open_source::SourceOpen::reread_xattr`]. Without a
+    /// descriptor read the path itself is read, as upstream always does.
     #[cfg(all(target_os = "linux", feature = "xattr"))]
     fn reread_entry_xattr(
         &self,

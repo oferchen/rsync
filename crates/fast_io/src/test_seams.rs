@@ -9,11 +9,13 @@
 //! A shipped build cannot reach it: the release and packaging builds name
 //! their features explicitly and never include `test-seams`. Even in a test
 //! build that compiles it in (for example `--all-features`), the only way to
-//! arm it is to call `judge_symlink_owner` from Rust. There is no
+//! arm it is to call `judge_symlink_owner` or `force_xattr_arm` from Rust. There is no
 //! environment variable, command-line flag, configuration key or file that
 //! does it, so no external input can change what the walk decides.
 
 use std::ffi::{OsStr, OsString};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -87,6 +89,125 @@ pub(crate) fn judged_owner(name: &OsStr) -> Option<u32> {
         .map(|(_, uid)| *uid)
 }
 
+/// The forced xattr descriptor arm: 0 for none, else 1 + the arm's index.
+#[cfg(target_os = "linux")]
+static XATTR_ARM: AtomicU8 = AtomicU8::new(0);
+
+#[cfg(target_os = "linux")]
+const XATTR_ARMS: [crate::xattr::DescriptorArm; 2] = [
+    crate::xattr::DescriptorArm::Getxattrat,
+    crate::xattr::DescriptorArm::Procfs,
+];
+
+/// Keeps an xattr descriptor arm forced; dropping it restores the probed arm.
+///
+/// Test-only. See the module documentation for why it is inert in shipped
+/// builds.
+#[cfg(target_os = "linux")]
+#[must_use = "the arm is released as soon as the guard is dropped"]
+#[derive(Debug)]
+pub struct XattrArmGuard {
+    _private: (),
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for XattrArmGuard {
+    fn drop(&mut self) {
+        XATTR_ARM.store(0, Ordering::Release);
+    }
+}
+
+/// Makes every descriptor xattr read take `arm`, whatever the kernel has,
+/// until the returned guard is dropped. Process-global, like
+/// [`judge_symlink_owner`].
+///
+/// Test-only. See the module documentation for why it is inert in shipped
+/// builds.
+///
+/// # Panics
+///
+/// Panics if an arm is already forced.
+#[cfg(target_os = "linux")]
+pub fn force_xattr_arm(arm: crate::xattr::DescriptorArm) -> XattrArmGuard {
+    let code = XATTR_ARMS
+        .iter()
+        .position(|a| *a == arm)
+        .map_or(0, |i| i as u8 + 1);
+    if XATTR_ARM
+        .compare_exchange(0, code, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        panic!("an xattr arm is already forced; drop its guard before forcing another");
+    }
+    XattrArmGuard { _private: () }
+}
+
+/// The forced xattr descriptor arm, if any.
+#[cfg(target_os = "linux")]
+pub(crate) fn forced_xattr_arm() -> Option<crate::xattr::DescriptorArm> {
+    let code = XATTR_ARM.load(Ordering::Acquire);
+    XATTR_ARMS.get(usize::from(code).checked_sub(1)?).copied()
+}
+
+/// The running kernel's release, as `uname -r` prints it.
+#[cfg(target_os = "linux")]
+fn kernel_release() -> String {
+    rustix::system::uname()
+        .release()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Whether the running kernel is 6.13 or later, the first with
+/// `getxattrat(2)`.
+///
+/// # Panics
+///
+/// Panics on a release with no `major.minor` prefix.
+#[cfg(target_os = "linux")]
+pub fn kernel_has_getxattrat() -> bool {
+    let release = kernel_release();
+    let mut numbers = release
+        .split(|c: char| !c.is_ascii_digit())
+        .map(str::parse::<u32>);
+    match (numbers.next(), numbers.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => (major, minor) >= (6, 13),
+        _ => panic!("kernel release {release:?} has no major.minor prefix"),
+    }
+}
+
+/// Runs `check` once per xattr descriptor arm, each forced through
+/// [`force_xattr_arm`].
+///
+/// An arm this machine cannot take is not run and the reason is printed; `getxattrat(2)` missing from a kernel that should have
+/// it (6.13 or later, a seccomp filter returning `ENOSYS`) fails instead.
+///
+/// # Panics
+///
+/// Panics when the kernel should have `getxattrat(2)` and the call is
+/// missing, and when `check` panics.
+#[cfg(target_os = "linux")]
+pub fn for_each_xattr_arm(mut check: impl FnMut(crate::xattr::DescriptorArm)) {
+    use crate::xattr::DescriptorArm;
+    let release = kernel_release();
+    if crate::xattr::getxattrat_supported() {
+        let _arm = force_xattr_arm(DescriptorArm::Getxattrat);
+        check(DescriptorArm::Getxattrat);
+    } else {
+        assert!(
+            !kernel_has_getxattrat(),
+            "kernel {release} should have getxattrat(2) but it returns ENOSYS"
+        );
+        eprintln!("getxattrat arm NOT RUN: kernel {release} predates getxattrat(2) (6.13)");
+    }
+    if crate::xattr::proc_fd_mounted() {
+        let _arm = force_xattr_arm(DescriptorArm::Procfs);
+        check(DescriptorArm::Procfs);
+    } else {
+        eprintln!("procfs arm NOT RUN: /proc/self/fd is not mounted");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{judge_symlink_owner, judged_owner};
@@ -148,6 +269,23 @@ mod tests {
 
         assert_eq!(judged_owner(OsStr::new("alt")), None);
         operator_open_basis_read(&through_link).expect("the operator's own link is followed again");
+    }
+
+    /// A forced arm wins over the probed one until its guard drops, and a
+    /// second force while one is live is refused.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_forced_xattr_arm_holds_until_its_guard_drops() {
+        use crate::xattr::{DescriptorArm, descriptor_arm};
+        let probed = descriptor_arm();
+        for arm in super::XATTR_ARMS {
+            let guard = super::force_xattr_arm(arm);
+            assert_eq!(descriptor_arm(), Some(arm));
+            let again = std::panic::catch_unwind(|| super::force_xattr_arm(DescriptorArm::Procfs));
+            assert!(again.is_err(), "a second force must panic");
+            drop(guard);
+            assert_eq!(descriptor_arm(), probed);
+        }
     }
 
     #[test]

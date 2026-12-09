@@ -18,7 +18,7 @@ them:
     fast_io itself, so a non-test caller in another crate would compile there.
     Every `.rs` file that names `test_seams` or `test-seams` must match one of
     ALLOWED_SOURCE_PATTERNS - test directories and test modules, plus the
-    three fast_io files that define and read the seam.
+    four fast_io files that define and read the seams.
 
 The gate is enforced by tools/tests/test_test_seam_gate.py, which runs it over
 the repository in the tools-tests CI job; `python3 tools/ci/test_seam_gate.py`
@@ -50,6 +50,8 @@ ALLOWED_SOURCE_PATTERNS: tuple[str, ...] = (
     "crates/fast_io/src/test_seams.rs",
     # The one place the walk reads it (`judged_symlink_owner`).
     "crates/fast_io/src/owner_walk.rs",
+    # The one place the xattr re-read reads its forced arm (`descriptor_arm`).
+    "crates/fast_io/src/xattr.rs",
     # Integration tests: the root package and every crate.
     "tests/*",
     "crates/*/tests/*",
