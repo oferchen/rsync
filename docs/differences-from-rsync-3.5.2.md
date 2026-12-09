@@ -97,6 +97,8 @@ parameter and ignores it:
 `SOCKOPT`, `IOCP`, `SECCOMP`, `LANDLOCK` and `PIPELINE`, plus `SANDBOX` as a
 short form for `SECCOMP` and `LANDLOCK`. `-v` and `-vv` print exactly what
 rsync prints. From `-vvv`, the `SECCOMP` and `LANDLOCK` lines are added.
+`--debug=IO` also prints one oc-only line when the `getxattrat(2)` probe
+fails (see `platform-io-fast-paths.md`).
 
 ### Sandboxing
 

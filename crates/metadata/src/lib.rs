@@ -287,7 +287,10 @@ pub fn sync_acls_confined(
 
 pub use acl_idmap::AclIdMapper;
 
-#[cfg(all(feature = "acl", target_os = "linux"))]
+#[cfg(all(
+    feature = "acl",
+    any(target_os = "linux", target_os = "macos", target_os = "freebsd")
+))]
 pub use acl_exacl::{AclReadError, LocalAcls};
 
 #[cfg(all(
@@ -386,6 +389,9 @@ pub use xattr::{
 
 #[cfg(all(feature = "xattr", unix))]
 pub use xattr::{CopyXattrsError, copy_xattrs_at};
+
+#[cfg(all(feature = "xattr", unix))]
+pub use xattr::{RereadSource, StagedRead, reread_query_is_silent, reread_xattr};
 
 #[cfg(not(all(feature = "xattr", any(unix, windows))))]
 pub use xattr_stub::{

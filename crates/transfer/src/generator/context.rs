@@ -38,6 +38,20 @@ pub(crate) type SourceFd = std::os::fd::RawFd;
 #[cfg(not(unix))]
 pub(crate) type SourceFd = ();
 
+/// The descriptor of an opened source file, so the xattr re-read can reach
+/// the same entry; `None` where descriptors are not used.
+pub(crate) fn source_fd_of(file: &std::fs::File) -> Option<SourceFd> {
+    #[cfg(unix)]
+    {
+        Some(std::os::fd::AsRawFd::as_raw_fd(file))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        None
+    }
+}
+
 /// Context for the generator role during a transfer.
 ///
 /// Holds protocol state, configuration, file list, and filter rules needed
@@ -289,6 +303,9 @@ pub struct GeneratorContext {
     /// so they flush in the order upstream logs them. Each row is
     /// `(transfer-relative name, file length, rendered %i string)`.
     pub(crate) daemon_log_rows: std::cell::RefCell<crate::progress::DaemonLogRows>,
+    /// Each distinct ACL pair the file-list build read, held once for the
+    /// run; entries keep only their slot.
+    pub(in crate::generator) sender_acl_table: std::cell::RefCell<super::file_list::SenderAclTable>,
     /// The confinement root every source open of this transfer shares, built
     /// on first use from [`Self::confine_root`]; `Some(None)` when the
     /// transfer is not confined. Sharing it is what lets the root be opened
@@ -450,6 +467,7 @@ impl GeneratorContext {
             daemon_logfile_format_has_i: false,
             daemon_log_sink: None,
             daemon_log_rows: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            sender_acl_table: std::cell::RefCell::default(),
             confined_source_root: std::sync::OnceLock::new(),
             source_roots: Arc::new(fast_io::SourceRoots::new()),
             #[cfg(unix)]

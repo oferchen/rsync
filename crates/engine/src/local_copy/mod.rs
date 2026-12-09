@@ -78,6 +78,8 @@ pub mod pipelined_state;
 mod plan;
 pub mod win_copy;
 mod wire_tally;
+#[cfg(all(unix, feature = "xattr"))]
+pub mod xattr_reread;
 
 pub use alt_basis::{anchored_basis_dir_warning, check_alt_basis_dir_at};
 pub use buffer_pool::{

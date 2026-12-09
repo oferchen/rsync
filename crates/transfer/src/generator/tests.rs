@@ -8884,3 +8884,665 @@ fn lazy_producer_applies_ancestor_dir_merge_rules() {
         "lazy producer must filter like the whole-tree walk"
     );
 }
+
+/// The sender answers an abbreviated-xattr request with the value it reads
+/// from the file at answer time, not the one it read for the file list.
+/// upstream: xattrs.c:686-697 send_xattr_request().
+#[cfg(all(unix, feature = "xattr"))]
+mod xattr_request_reread {
+    use super::*;
+    use crate::writer::ServerWriter;
+
+    const NAME: &str = "user.oc_reread";
+
+    /// A `-X` sender whose list holds `entry` carrying a 40-byte `NAME`
+    /// value. A temp filesystem that refuses user xattrs fails the test
+    /// rather than letting it report a pass unrun.
+    fn fixture(entry: &str, is_dir: bool) -> (TempDir, GeneratorContext, usize) {
+        fixture_with(entry, is_dir, test_config())
+    }
+
+    fn fixture_with(
+        entry: &str,
+        is_dir: bool,
+        mut config: crate::config::ServerConfig,
+    ) -> (TempDir, GeneratorContext, usize) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(entry);
+        if is_dir {
+            fs::create_dir(&path).unwrap();
+        } else {
+            fs::write(&path, b"data").unwrap();
+        }
+        xattr::set(&path, NAME, &[b'a'; 40]).expect("the temp filesystem must store user xattrs");
+        config.flags.xattrs = true;
+        config.flags.dirs = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        build_file_list_for_contents(&mut ctx, dir.path());
+        let ndx = ctx
+            .file_list()
+            .iter()
+            .position(|e| e.name() == entry)
+            .expect("entry is listed");
+        (dir, ctx, ndx)
+    }
+
+    /// The file-list writer after sending every entry, holding the shared
+    /// xattr lists a request is applied to. Each entry is sent the way the
+    /// generator sends it, so it keeps the index of its list.
+    fn sent_lists(ctx: &mut GeneratorContext) -> protocol::flist::FileListWriter {
+        let mut lists = ctx.build_flist_writer();
+        let mut sink = Vec::new();
+        for i in 0..ctx.file_list().len() {
+            ctx.send_flist_entry(i, &mut lists, &mut sink).unwrap();
+        }
+        lists
+    }
+
+    /// The wire `num` of `NAME` in the entry's list, found by the local name
+    /// the sender read it under.
+    fn num_of(ctx: &GeneratorContext, ndx: usize) -> u32 {
+        ctx.file_list()[ndx]
+            .xattr_list()
+            .and_then(|list| list.iter().find(|e| e.local_name() == NAME.as_bytes()))
+            .expect("the file-list read captured NAME")
+            .num()
+    }
+
+    /// Reads a generator request for `nums` of entry `ndx`'s list through
+    /// the sender's request reader.
+    fn request(
+        ctx: &GeneratorContext,
+        lists: &mut protocol::flist::FileListWriter,
+        ndx: usize,
+        nums: &[u32],
+    ) -> io::Result<Option<crate::generator::protocol_io::XattrRequest>> {
+        let mut wire = Vec::new();
+        let mut prior = 0;
+        for &num in nums {
+            protocol::write_varint(&mut wire, (num - prior) as i32).unwrap();
+            prior = num;
+        }
+        protocol::write_varint(&mut wire, 0).unwrap();
+        let iflags = ItemFlags::from_raw(ItemFlags::ITEM_REPORT_XATTR);
+        ctx.read_generator_xattr_request_if_any(&mut io::Cursor::new(wire), ndx, &iflags, lists)
+    }
+
+    /// Requests `NAME` of entry `request_ndx`'s list and answers it for entry
+    /// `ndx` with nothing open. Returns the response bytes and the
+    /// diagnostics framed.
+    fn answer(
+        ctx: &mut GeneratorContext,
+        request_ndx: usize,
+        ndx: usize,
+    ) -> (Vec<u8>, Vec<(protocol::MessageCode, Vec<u8>)>) {
+        answer_held(ctx, request_ndx, ndx, None)
+    }
+
+    /// As [`answer`], with the transfer's read descriptor `held`.
+    fn answer_held(
+        ctx: &mut GeneratorContext,
+        request_ndx: usize,
+        ndx: usize,
+        held: Option<crate::generator::context::SourceFd>,
+    ) -> (Vec<u8>, Vec<(protocol::MessageCode, Vec<u8>)>) {
+        let mut lists = sent_lists(ctx);
+        let num = num_of(ctx, request_ndx);
+        let pending = request(ctx, &mut lists, request_ndx, &[num]).unwrap();
+        respond(ctx, &mut lists, pending, ndx, held)
+    }
+
+    /// Writes the response to `pending` and splits the stream into the
+    /// response bytes and the diagnostic frames.
+    fn respond(
+        ctx: &mut GeneratorContext,
+        lists: &mut protocol::flist::FileListWriter,
+        pending: Option<crate::generator::protocol_io::XattrRequest>,
+        ndx: usize,
+        held: Option<crate::generator::context::SourceFd>,
+    ) -> (Vec<u8>, Vec<(protocol::MessageCode, Vec<u8>)>) {
+        let mut buf = Vec::new();
+        {
+            let mut writer = ServerWriter::new_plain(&mut buf)
+                .activate_multiplex()
+                .unwrap();
+            ctx.send_xattr_response(&mut writer, lists, pending, ndx, held)
+                .unwrap();
+            writer.flush().unwrap();
+        }
+        let (data, frames): (Vec<_>, Vec<_>) = decode_mux_frames(&buf)
+            .into_iter()
+            .partition(|(code, _)| *code == protocol::MessageCode::Data);
+        (
+            data.into_iter().flat_map(|(_, bytes)| bytes).collect(),
+            frames,
+        )
+    }
+
+    /// The response bytes for one requested item: num, length, value, end.
+    fn response_for(num: u32, value: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        protocol::write_varint(&mut out, num as i32).unwrap();
+        protocol::write_varint(&mut out, value.len() as i32).unwrap();
+        out.extend_from_slice(value);
+        protocol::write_varint(&mut out, 0).unwrap();
+        out
+    }
+
+    fn errno_text(errno: i32) -> String {
+        engine::local_copy::upstream_io_error(&io::Error::from_raw_os_error(errno))
+    }
+
+    /// upstream's two lines for a failed re-read of `local` from the entry at
+    /// `path`, listed as `fname`: `get_xattr_data()`'s rsyserr line naming
+    /// the entry as `full_fname()` quotes it (util1.c:1528-1559), then
+    /// `send_xattr_request()`'s line (xattrs.c:690-691), both FERROR_XFER.
+    fn failure_frames(
+        path: &std::path::Path,
+        local: &str,
+        errno: i32,
+        fname: &str,
+    ) -> Vec<(protocol::MessageCode, Vec<u8>)> {
+        vec![
+            (
+                protocol::MessageCode::ErrorXfer,
+                format!(
+                    "rsync: [sender] get_xattr_data: lgetxattr(\"{}\",\"{local}\",0) failed: {}\n",
+                    path.display(),
+                    errno_text(errno)
+                )
+                .into_bytes(),
+            ),
+            (
+                protocol::MessageCode::ErrorXfer,
+                format!("failed to re-read xattr {local} for {fname}\n").into_bytes(),
+            ),
+        ]
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const MISSING: i32 = fast_io::errno::ENODATA;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const MISSING: i32 = fast_io::errno::ENOATTR;
+
+    /// A value that changed after the file list was built reaches the
+    /// receiver as it is now, with its new length.
+    #[test]
+    fn a_changed_value_is_sent_as_the_file_holds_it_now() {
+        let (dir, mut ctx, ndx) = fixture("f", false);
+        let num = num_of(&ctx, ndx);
+        xattr::set(dir.path().join("f"), NAME, &[b'b'; 50]).unwrap();
+        let (data, frames) = answer(&mut ctx, ndx, ndx);
+        assert!(
+            frames.is_empty(),
+            "a successful re-read prints nothing: {frames:?}"
+        );
+        assert!(!ctx.got_xfer_error());
+        assert_eq!(data, response_for(num, &[b'b'; 50]));
+    }
+
+    /// A requested value is read with one call when it is still the length
+    /// the file list found, or shorter; one that grew costs upstream's size
+    /// query and read after the read that did not fit, and a removed one
+    /// fails at the query with upstream's two lines. Every value is sent as
+    /// the file holds it at the request.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_value_of_the_listed_length_or_shorter_is_read_once() {
+        fast_io::test_seams::for_each_xattr_arm(|arm| {
+            for (now, calls) in [(40, 1), (10, 1), (50, 3)] {
+                let (dir, mut ctx, ndx) = fixture("f", false);
+                let num = num_of(&ctx, ndx);
+                xattr::set(dir.path().join("f"), NAME, &vec![b'b'; now]).unwrap();
+                let before = fast_io::test_seams::xattr_calls();
+                let (data, frames) = answer(&mut ctx, ndx, ndx);
+                let made = fast_io::test_seams::xattr_calls() - before;
+                assert_eq!(made, calls, "{arm:?}, a {now}-byte value");
+                assert!(frames.is_empty(), "{arm:?}: {frames:?}");
+                assert_eq!(data, response_for(num, &vec![b'b'; now]), "{arm:?}");
+            }
+            let (dir, mut ctx, ndx) = fixture("f", false);
+            let num = num_of(&ctx, ndx);
+            xattr::remove(dir.path().join("f"), NAME).unwrap();
+            let before = fast_io::test_seams::xattr_calls();
+            let (data, frames) = answer(&mut ctx, ndx, ndx);
+            let made = fast_io::test_seams::xattr_calls() - before;
+            assert_eq!(made, 2, "{arm:?}, a removed value");
+            assert_eq!(
+                frames,
+                failure_frames(&dir.path().join("f"), NAME, MISSING, "f"),
+                "{arm:?}"
+            );
+            assert_eq!(data, response_for(num, &[]), "{arm:?}");
+        });
+    }
+    /// A request reaches the list through the index the entry kept when it
+    /// was sent, as upstream reaches `rsync_xal_l` through `F_XATTR(file)`
+    /// (xattrs.c:717-721), not by searching the sent lists for the entry's
+    /// values: here the entry's values no longer equal any sent list, and the
+    /// request still applies to the one sent for it.
+    #[test]
+    fn a_request_reaches_the_list_by_the_index_kept_at_send_time() {
+        let (_dir, mut ctx, ndx) = fixture("f", false);
+        let num = num_of(&ctx, ndx);
+        let mut lists = sent_lists(&mut ctx);
+        assert!(
+            ctx.file_list()[ndx].xattr_ndx().is_some(),
+            "the sent entry keeps its index"
+        );
+        let mut changed = protocol::xattr::XattrList::new();
+        changed.push(protocol::xattr::XattrEntry::new(NAME, vec![b'z'; 40]));
+        ctx.file_list[ndx].set_xattr_list(changed);
+        let pending = request(&ctx, &mut lists, ndx, &[num]).unwrap();
+        let (data, frames) = respond(&mut ctx, &mut lists, pending, ndx, None);
+        assert!(frames.is_empty(), "{frames:?}");
+        assert_eq!(data, response_for(num, &[b'a'; 40]));
+    }
+
+    /// A directory carries xattrs too, and is re-read through the same open.
+    #[test]
+    fn a_directory_value_is_reread() {
+        let (dir, mut ctx, ndx) = fixture("d", true);
+        let num = num_of(&ctx, ndx);
+        xattr::set(dir.path().join("d"), NAME, &[b'c'; 33]).unwrap();
+        let (data, frames) = answer(&mut ctx, ndx, ndx);
+        assert!(frames.is_empty(), "{frames:?}");
+        assert_eq!(data, response_for(num, &[b'c'; 33]));
+    }
+
+    /// A value removed since the file list is answered with length 0, after
+    /// upstream's two lines, and the run ends with exit 23.
+    #[test]
+    fn a_removed_value_sends_zero_length_and_reports_both_lines() {
+        let (dir, mut ctx, ndx) = fixture("f", false);
+        let num = num_of(&ctx, ndx);
+        xattr::remove(dir.path().join("f"), NAME).unwrap();
+        let (data, frames) = answer(&mut ctx, ndx, ndx);
+        assert_eq!(
+            frames,
+            failure_frames(&dir.path().join("f"), NAME, MISSING, "f")
+        );
+        assert!(
+            ctx.got_xfer_error(),
+            "FERROR_XFER sets got_xfer_error (exit 23)"
+        );
+        assert_eq!(data, response_for(num, &[]));
+    }
+
+    /// A file that vanished since the file list fails its open; the read
+    /// error is the open's errno, as upstream's path read would report.
+    #[test]
+    fn a_vanished_file_reports_the_open_errno() {
+        let (dir, mut ctx, ndx) = fixture("f", false);
+        let num = num_of(&ctx, ndx);
+        fs::remove_file(dir.path().join("f")).unwrap();
+        let (data, frames) = answer(&mut ctx, ndx, ndx);
+        assert_eq!(
+            frames,
+            failure_frames(&dir.path().join("f"), NAME, fast_io::errno::ENOENT, "f")
+        );
+        assert_eq!(data, response_for(num, &[]));
+    }
+
+    /// A symlink is re-read too, as the link itself: upstream's
+    /// `lgetxattr(2)` reads every entry type and never follows the link.
+    /// Linux keeps no `user.*` value on a symlink, so the value listed for
+    /// it is gone at answer time and both lines print - a symlink answered
+    /// from the file-list value would print nothing. Run through each
+    /// descriptor arm.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_symlink_is_reread_as_the_link_itself() {
+        fast_io::test_seams::for_each_xattr_arm(|_| symlink_is_reread_as_the_link_itself());
+    }
+    #[cfg(target_os = "linux")]
+    fn symlink_is_reread_as_the_link_itself() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("target");
+        fs::write(&target, b"data").unwrap();
+        xattr::set(&target, NAME, &[b'a'; 40]).expect("the temp filesystem must store user xattrs");
+        std::os::unix::fs::symlink("target", dir.path().join("link")).unwrap();
+        let mut config = test_config();
+        config.flags.xattrs = true;
+        config.flags.dirs = true;
+        config.flags.links = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        build_file_list_for_contents(&mut ctx, dir.path());
+        let position = |name: &str| {
+            ctx.file_list()
+                .iter()
+                .position(|e| e.name() == name)
+                .unwrap_or_else(|| {
+                    let names: Vec<&str> = ctx
+                        .file_list()
+                        .iter()
+                        .map(protocol::flist::FileEntry::name)
+                        .collect();
+                    panic!("{name} is not listed: {names:?}")
+                })
+        };
+        let (link_ndx, target_ndx) = (position("link"), position("target"));
+        // The target's list stands in for a request the receiver made of the
+        // link: the link itself has no value, which is the point.
+        let num = num_of(&ctx, target_ndx);
+        let (data, frames) = answer(&mut ctx, target_ndx, link_ndx);
+        assert_eq!(
+            frames,
+            failure_frames(&dir.path().join("link"), NAME, MISSING, "link")
+        );
+        assert_eq!(data, response_for(num, &[]));
+    }
+
+    /// A special file is re-read by path like any other entry, as 3.5.2's
+    /// `send_xattr_request()` does for every item it is asked about: a
+    /// `user.*` name Linux never stores on a socket reads as missing,
+    /// rather than being answered from another entry's value.
+    #[cfg(unix)]
+    #[test]
+    fn a_special_file_is_reread_not_answered_from_memory() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("target");
+        fs::write(&target, b"data").unwrap();
+        xattr::set(&target, NAME, &[b'a'; 40]).expect("the temp filesystem must store user xattrs");
+        let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("sock")).unwrap();
+        let mut config = test_config();
+        config.flags.xattrs = true;
+        config.flags.dirs = true;
+        config.flags.specials = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        build_file_list_for_contents(&mut ctx, dir.path());
+        let position = |name: &str| {
+            ctx.file_list()
+                .iter()
+                .position(|e| e.name() == name)
+                .unwrap_or_else(|| panic!("{name} is not listed"))
+        };
+        let (sock_ndx, target_ndx) = (position("sock"), position("target"));
+        let num = num_of(&ctx, target_ndx);
+        let (data, frames) = answer(&mut ctx, target_ndx, sock_ndx);
+        assert_eq!(
+            frames,
+            failure_frames(&dir.path().join("sock"), NAME, MISSING, "sock")
+        );
+        assert_eq!(data, response_for(num, &[]));
+    }
+
+    /// Where [`swap_parent_for_outside`] points the swapped parent.
+    #[cfg(target_os = "linux")]
+    static OUTSIDE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+    /// Replaces the entry's parent directory with a symlink to [`OUTSIDE`]
+    /// between the file-list read and the re-read.
+    #[cfg(target_os = "linux")]
+    fn swap_parent_for_outside(path: &std::path::Path) {
+        let parent = path.parent().expect("entry has a parent");
+        if parent.file_name() == Some(std::ffi::OsStr::new("sub")) {
+            fs::rename(parent, parent.with_extension("moved")).expect("move the parent away");
+            std::os::unix::fs::symlink(OUTSIDE.get().expect("outside set"), parent)
+                .expect("link the parent outside the source root");
+        }
+    }
+
+    /// A parent directory swapped for a symlink that leaves the source root
+    /// after the file list was built is refused, and nothing beneath the
+    /// symlink's target is read: the re-read reaches the entry through the
+    /// same confined walk the sender's open uses, so the request is answered
+    /// with the error lines and length 0 instead of another file's value.
+    /// Run through each descriptor arm.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_parent_swapped_for_an_escaping_symlink_is_not_followed() {
+        fast_io::test_seams::for_each_xattr_arm(|_| parent_swapped_for_an_escaping_symlink());
+    }
+    #[cfg(target_os = "linux")]
+    fn parent_swapped_for_an_escaping_symlink() {
+        let outside = OUTSIDE.get_or_init(|| {
+            let dir = TempDir::new().unwrap().keep();
+            let file = dir.join("f");
+            fs::write(&file, b"data").unwrap();
+            xattr::set(&file, NAME, &[b'z'; 41])
+                .expect("the temp filesystem must store user xattrs");
+            dir
+        });
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        let file = dir.path().join("sub/f");
+        fs::write(&file, b"data").unwrap();
+        xattr::set(&file, NAME, &[b'a'; 40]).expect("the temp filesystem must store user xattrs");
+        let mut config = test_config();
+        config.flags.xattrs = true;
+        config.flags.dirs = true;
+        config.flags.recursive = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        build_file_list_for_contents(&mut ctx, dir.path());
+        let ndx = ctx
+            .file_list()
+            .iter()
+            .position(|e| e.name() == "sub/f")
+            .expect("sub/f is listed");
+        let num = num_of(&ctx, ndx);
+        ctx.before_source_open = Some(swap_parent_for_outside);
+        let (data, frames) = answer(&mut ctx, ndx, ndx);
+        assert!(
+            fs::symlink_metadata(dir.path().join("sub"))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the hook swapped the parent"
+        );
+        assert_eq!(
+            frames,
+            failure_frames(&file, NAME, fast_io::errno::ELOOP, "sub/f")
+        );
+        assert_eq!(data, response_for(num, &[]));
+        assert_eq!(
+            xattr::get(outside.join("f"), NAME).unwrap(),
+            Some(vec![b'z'; 41]),
+            "the outside file is untouched"
+        );
+    }
+
+    /// Under `-L` a symlink is listed as its target's type, but its xattrs
+    /// are still read from the link itself: 3.5.2 lists them by path with
+    /// `llistxattr` (flist.c:2066, xattrs.c:161-162), so a followed link
+    /// carries none of its target's `user.*` values (Linux keeps none on a
+    /// symlink). A live `rsync -aXL` run of 3.5.2 lands the link without the
+    /// target's attribute.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn copy_links_lists_the_links_own_xattrs_not_the_targets() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("target");
+        fs::write(&target, b"data").unwrap();
+        xattr::set(&target, NAME, &[b'a'; 40]).expect("the temp filesystem must store user xattrs");
+        std::os::unix::fs::symlink("target", dir.path().join("link")).unwrap();
+        let mut config = test_config();
+        config.flags.xattrs = true;
+        config.flags.dirs = true;
+        config.flags.copy_links = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        build_file_list_for_contents(&mut ctx, dir.path());
+        let carries_name = |name: &str| {
+            let entry = ctx
+                .file_list()
+                .iter()
+                .find(|e| e.name() == name)
+                .expect("listed");
+            entry
+                .xattr_list()
+                .is_some_and(|list| list.find_index_by_name(NAME.as_bytes()).is_some())
+        };
+        assert!(carries_name("target"), "the target lists its own value");
+        assert!(
+            !carries_name("link"),
+            "a followed link must not list its target's value"
+        );
+    }
+
+    /// The transfer's own read descriptor is reused: the value comes from
+    /// the open file, not from a second open of the path. A descriptor on
+    /// another file proves which one was read.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_transfer_descriptor_is_reused() {
+        use std::os::fd::AsRawFd;
+        let (dir, mut ctx, ndx) = fixture("f", false);
+        let num = num_of(&ctx, ndx);
+        let other = dir.path().join("other");
+        fs::write(&other, b"x").unwrap();
+        xattr::set(&other, NAME, &[b'h'; 34]).unwrap();
+        let held = fs::File::open(&other).unwrap();
+        let (data, frames) = answer_held(&mut ctx, ndx, ndx, Some(held.as_raw_fd()));
+        assert!(frames.is_empty(), "{frames:?}");
+        assert_eq!(data, response_for(num, &[b'h'; 34]));
+    }
+
+    /// Under `-L` the transfer's descriptor may be a symlink's target, so it
+    /// is not reused; the entry itself is read, as upstream's `lgetxattr`
+    /// reads it whatever the symlink mode.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_followed_descriptor_is_not_reused_under_copy_links() {
+        use std::os::fd::AsRawFd;
+        let mut config = test_config();
+        config.flags.copy_links = true;
+        let (dir, mut ctx, ndx) = fixture_with("f", false, config);
+        let num = num_of(&ctx, ndx);
+        xattr::set(dir.path().join("f"), NAME, &[b'e'; 35]).unwrap();
+        let other = dir.path().join("other");
+        fs::write(&other, b"x").unwrap();
+        xattr::set(&other, NAME, &[b'h'; 34]).unwrap();
+        let held = fs::File::open(&other).unwrap();
+        let (data, frames) = answer_held(&mut ctx, ndx, ndx, Some(held.as_raw_fd()));
+        assert!(frames.is_empty(), "{frames:?}");
+        assert_eq!(data, response_for(num, &[b'e'; 35]));
+    }
+
+    /// The re-read needs no read permission of its own: a file the sender
+    /// cannot open has exactly the outcome a path `lgetxattr` has, which the
+    /// kernel's namespace rule decides (`EACCES` for `user.*` without read
+    /// access, the value for root).
+    #[test]
+    fn an_unreadable_file_reads_like_a_path_lgetxattr() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut ctx, ndx) = fixture("f", false);
+        let num = num_of(&ctx, ndx);
+        let path = dir.path().join("f");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        let expected = xattr::get(&path, NAME);
+        let (data, frames) = answer(&mut ctx, ndx, ndx);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        match expected {
+            Ok(Some(value)) => {
+                assert!(frames.is_empty(), "{frames:?}");
+                assert_eq!(data, response_for(num, &value));
+            }
+            Ok(None) => panic!("the fixture value is present"),
+            Err(error) => {
+                let errno = error.raw_os_error().unwrap();
+                assert_eq!(frames, failure_frames(&path, NAME, errno, "f"));
+                assert_eq!(data, response_for(num, &[]));
+            }
+        }
+    }
+
+    /// Two files with equal xattrs share one sent list, as upstream's
+    /// `F_XATTR()` indexes one `rsync_xal_l` entry for both.
+    fn shared_pair() -> (TempDir, GeneratorContext, usize, usize) {
+        let dir = TempDir::new().unwrap();
+        for name in ["f1", "f2"] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"data").unwrap();
+            xattr::set(&path, NAME, &[b'a'; 40])
+                .expect("the temp filesystem must store user xattrs");
+        }
+        let mut config = test_config();
+        config.flags.xattrs = true;
+        config.flags.dirs = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        build_file_list_for_contents(&mut ctx, dir.path());
+        let position = |name: &str| {
+            ctx.file_list()
+                .iter()
+                .position(|e| e.name() == name)
+                .expect("listed")
+        };
+        let (f1, f2) = (position("f1"), position("f2"));
+        (dir, ctx, f1, f2)
+    }
+
+    /// A value answered for one file is DONE on the list it shares with
+    /// another, so a request for it on the second file is fatal: upstream
+    /// keeps the state on the shared item (xattrs.c:681) and refuses any
+    /// item no longer XSTATE_ABBREV (xattrs.c:767-771).
+    #[test]
+    fn a_value_answered_for_one_file_is_refused_for_another_sharing_the_list() {
+        let (_dir, mut ctx, f1, f2) = shared_pair();
+        let mut lists = sent_lists(&mut ctx);
+        let num = num_of(&ctx, f1);
+        assert_eq!(num, num_of(&ctx, f2), "the two files share one list");
+        let pending = request(&ctx, &mut lists, f1, &[num]).unwrap();
+        let (data, frames) = respond(&mut ctx, &mut lists, pending, f1, None);
+        assert!(frames.is_empty(), "{frames:?}");
+        assert_eq!(data, response_for(num, &[b'a'; 40]));
+        let error = request(&ctx, &mut lists, f2, &[num]).expect_err("a DONE item is refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            error.get_ref().map(ToString::to_string).as_deref(),
+            Some(format!("[sender] internal abbrev error on f2 ({NAME}, len=40)!").as_str())
+        );
+    }
+
+    /// A second request for the same file after its answer is refused the
+    /// same way, not answered twice.
+    #[test]
+    fn a_repeat_request_after_the_answer_is_refused() {
+        let (_dir, mut ctx, ndx) = fixture("f", false);
+        let mut lists = sent_lists(&mut ctx);
+        let num = num_of(&ctx, ndx);
+        let pending = request(&ctx, &mut lists, ndx, &[num]).unwrap();
+        let _ = respond(&mut ctx, &mut lists, pending, ndx, None);
+        let error = request(&ctx, &mut lists, ndx, &[num]).expect_err("a DONE item is refused");
+        assert_eq!(
+            error.get_ref().map(ToString::to_string).as_deref(),
+            Some(format!("[sender] internal abbrev error on f ({NAME}, len=40)!").as_str())
+        );
+    }
+
+    /// Under `--fake-super` a disguised attribute is sent under its
+    /// undisguised wire name but re-read, and named in both lines, by the
+    /// local name upstream keeps in `rxa->name` (xattrs.c:686-692). Removing
+    /// it gives the lines with `user.rsync.` intact.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_removed_disguised_value_is_named_by_its_local_name() {
+        const LOCAL: &str = "user.rsync.user.oc_reread";
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, b"data").unwrap();
+        xattr::set(&path, LOCAL, &[b'a'; 40]).expect("the temp filesystem must store user xattrs");
+        let mut config = test_config();
+        config.flags.xattrs = true;
+        config.flags.dirs = true;
+        config.fake_super = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        build_file_list_for_contents(&mut ctx, dir.path());
+        let ndx = ctx
+            .file_list()
+            .iter()
+            .position(|e| e.name() == "f")
+            .expect("listed");
+        let item = ctx.file_list()[ndx]
+            .xattr_list()
+            .and_then(|list| list.iter().find(|e| e.local_name() == LOCAL.as_bytes()))
+            .expect("the file-list read captured the disguised value");
+        assert_eq!(item.name(), NAME.as_bytes(), "sent under its wire name");
+        let num = item.num();
+        xattr::remove(&path, LOCAL).unwrap();
+        let mut lists = sent_lists(&mut ctx);
+        let pending = request(&ctx, &mut lists, ndx, &[num]).unwrap();
+        let (data, frames) = respond(&mut ctx, &mut lists, pending, ndx, None);
+        assert_eq!(frames, failure_frames(&path, LOCAL, MISSING, "f"));
+        assert_eq!(data, response_for(num, &[]));
+    }
+}

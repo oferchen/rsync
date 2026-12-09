@@ -401,7 +401,8 @@ fn io_uring_status_detail_impl() -> String {
 ///
 /// - **Linux**: `copy_file_range`, `sendfile`, `splice` and `vmsplice`
 ///   (runtime-probed together), `FICLONE`, `O_TMPFILE`, `io_uring`
-///   (runtime-probed), `send_zc` (io_uring plus the `iouring-send-zc` feature)
+///   (runtime-probed), `send_zc` (io_uring plus the `iouring-send-zc` feature),
+///   `getxattrat` (runtime-probed, see `xattr::getxattrat_support`)
 /// - **macOS**: `clonefile`, `fcopyfile`, `F_NOCACHE`, `writev`
 /// - **Windows**: `CopyFileEx`, `ReFS reflink`, `IOCP` (runtime-probed)
 #[must_use]
@@ -437,6 +438,10 @@ pub fn platform_io_capabilities() -> Vec<&'static str> {
             if cfg!(feature = "iouring-send-zc") {
                 caps.push("send_zc");
             }
+        }
+
+        if crate::xattr::getxattrat_support().is_supported() {
+            caps.push("getxattrat");
         }
     }
 
@@ -572,6 +577,17 @@ mod tests {
             // Must contain either "enabled" or "disabled"
             assert!(reason.contains("enabled") || reason.contains("disabled"));
         }
+    }
+
+    /// `--version` lists `getxattrat` exactly when descriptor xattr reads
+    /// use it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn getxattrat_is_listed_when_the_probe_passes() {
+        assert_eq!(
+            platform_io_capabilities().contains(&"getxattrat"),
+            crate::xattr::getxattrat_support().is_supported()
+        );
     }
 
     #[test]

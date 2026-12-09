@@ -293,7 +293,9 @@ pub fn read_xattrs_for_wire(
             continue;
         };
 
-        entries.push(XattrEntry::new(wire_name, value));
+        let mut entry = XattrEntry::new(wire_name, value);
+        entry.set_local_name(name);
+        entries.push(entry);
     }
 
     // upstream: xattrs.c:309 - qsort by name
@@ -312,6 +314,101 @@ pub fn read_xattrs_for_wire(
     }
 
     Ok(XattrList::with_entries(entries))
+}
+
+#[cfg(unix)]
+pub use fast_io::xattr_staged::StagedRead;
+
+/// Where [`reread_xattr`] reads a requested value from. Every source is the
+/// entry itself: a final symlink is never followed, as upstream's
+/// `lgetxattr(2)` never follows it.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+pub enum RereadSource<'a> {
+    /// The entry by path, read without following a final symlink.
+    Path(&'a Path),
+    /// The sender's own read descriptor, open on the entry, read through it
+    /// so nothing is reopened.
+    #[cfg(target_os = "linux")]
+    Descriptor(std::os::fd::RawFd),
+    /// The entry `leaf` names in the directory open as `dir`, a confined
+    /// parent: nothing of the entry is opened and a symlinked `leaf` is not
+    /// followed.
+    #[cfg(target_os = "linux")]
+    Beneath {
+        /// The entry's parent directory.
+        dir: std::os::fd::BorrowedFd<'a>,
+        /// The entry's name in `dir`, one component.
+        leaf: &'a std::ffi::OsStr,
+    },
+}
+
+/// Re-reads attribute `local_name` - the name the file-list read found on
+/// the entry, as upstream's `rxa->name` - from `source`, reporting the stage
+/// that failed.
+///
+/// On Linux one read into a buffer of `expected_len` bytes - the value's
+/// length on the wire - returns a value of that length or shorter; a value
+/// that grew, a failed read and a length of 0 fall back to upstream's size
+/// query and read, so what is reported is unchanged. Elsewhere every read
+/// is that query and read. On macOS the read continues a resource fork past the kernel's 64 MiB
+/// single-call ceiling, as upstream's `sys_lgetxattr()` does. Other
+/// platforms without a staged reader report every failure at the query.
+///
+/// # Upstream Reference
+///
+/// - `xattrs.c:686-697` - `send_xattr_request()` re-reads the long datum
+///   with `get_xattr_data(fname, -1, rxa->name, &len, 0)`
+/// - `xattrs.c:199-240` - with fd -1, `get_xattr_data()` reads by path with
+///   `sys_lgetxattr`, the entry itself, in two calls
+#[cfg(unix)]
+#[must_use]
+pub fn reread_xattr(
+    source: RereadSource<'_>,
+    local_name: &[u8],
+    expected_len: usize,
+) -> StagedRead {
+    #[cfg(target_os = "linux")]
+    use std::os::unix::ffi::OsStrExt;
+    #[cfg(not(target_os = "linux"))]
+    let _ = expected_len;
+    match source {
+        #[cfg(target_os = "linux")]
+        RereadSource::Path(path) => fast_io::xattr::read_staged(
+            fast_io::xattr::XattrTarget::NoFollow(path),
+            std::ffi::OsStr::from_bytes(local_name),
+            expected_len,
+        ),
+        #[cfg(target_os = "linux")]
+        RereadSource::Descriptor(fd) => {
+            fast_io::xattr::read_staged_fd(fd, local_name, expected_len)
+        }
+        #[cfg(target_os = "linux")]
+        RereadSource::Beneath { dir, leaf } => {
+            fast_io::xattr::read_staged_at(dir, leaf, local_name, expected_len)
+        }
+        #[cfg(target_os = "macos")]
+        RereadSource::Path(path) => fast_io::xattr_macos::read_staged(path, local_name),
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        RereadSource::Path(path) => {
+            match crate::xattr_unix::read_attribute(path, local_name, false) {
+                Ok(Some(value)) => StagedRead::Value(value),
+                Ok(None) => {
+                    StagedRead::Query(io::Error::from_raw_os_error(fast_io::errno::ENOATTR))
+                }
+                Err(error) => StagedRead::Query(error),
+            }
+        }
+    }
+}
+
+/// Whether a failed size query is the silent one: upstream's
+/// `get_xattr_data()` returns without a message on `ENOTSUP`
+/// (`xattrs.c:205-206`). Only the query stage is silent.
+#[cfg(unix)]
+#[must_use]
+pub fn reread_query_is_silent(error: &io::Error) -> bool {
+    is_xattr_unsupported(error)
 }
 
 /// Removes from `destination` every extended attribute that also exists on
@@ -1014,15 +1111,13 @@ mod tests {
     use std::fs;
 
     /// Helper to check if xattrs are supported on the current filesystem.
-    fn xattrs_supported(path: &Path) -> bool {
+    /// Fails the test when `path`'s filesystem refuses user xattrs, so a
+    /// fixture without support reports a failure instead of a silent pass.
+    fn require_xattrs(path: &Path) {
         let test_name = test_xattr_name("test_support");
-        match write_attribute(path, &test_name, b"test", false) {
-            Ok(()) => {
-                let _ = remove_attribute(path, &test_name, false);
-                true
-            }
-            Err(_) => false,
-        }
+        write_attribute(path, &test_name, b"test", false)
+            .expect("the test filesystem must store user xattrs");
+        remove_attribute(path, &test_name, false).expect("remove the probe xattr");
     }
 
     /// Returns the local name of an `rsync.%<suffix>` internal attribute.
@@ -1073,10 +1168,7 @@ mod tests {
         let file = dir.path().join("test.txt");
         fs::write(&file, "test content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let attrs =
             list_attributes(&file, false, receiver_screen(euid_am_root())).expect("list attrs");
@@ -1094,10 +1186,7 @@ mod tests {
         let file = dir.path().join("test.txt");
         fs::write(&file, "test content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let attr_name = test_xattr_name("test_attr");
         let attr_value = b"test value 123";
@@ -1117,10 +1206,7 @@ mod tests {
         let file = dir.path().join("test.txt");
         fs::write(&file, "test content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let attr_name = test_xattr_name("nonexistent");
         let result = read_attribute(&file, &attr_name, false).expect("read attr");
@@ -1135,10 +1221,8 @@ mod tests {
         fs::write(&source, "src").expect("write source");
         fs::write(&dest, "dst").expect("write dest");
 
-        if !xattrs_supported(&source) || !xattrs_supported(&dest) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&source);
+        require_xattrs(&dest);
 
         // Model the clonefile scenario: the destination carries the source's
         // attribute (the clone copied it) plus one the filesystem applied on
@@ -1208,10 +1292,7 @@ mod tests {
         fs::write(&source, "src").expect("write source");
         fs::write(&dest, "dst").expect("write dest");
 
-        if !xattrs_supported(&dest) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&dest);
 
         let dest_only = test_xattr_name("keep_me");
         write_attribute(&dest, &dest_only, b"v", false).expect("write dest attr");
@@ -1237,10 +1318,8 @@ mod tests {
         fs::write(&source, "src").expect("write source");
         fs::write(&dest, "dst").expect("write dest");
 
-        if !xattrs_supported(&source) || !xattrs_supported(&dest) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&source);
+        require_xattrs(&dest);
 
         let internal = crate::FAKE_SUPER_XATTR.as_bytes().to_vec();
         let ordinary = test_xattr_name("ordinary");
@@ -1276,10 +1355,7 @@ mod tests {
         let file = dir.path().join("test.txt");
         fs::write(&file, "test content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let attr_name = test_xattr_name("to_remove");
         write_attribute(&file, &attr_name, b"value", false).expect("write attr");
@@ -1309,10 +1385,7 @@ mod tests {
         fs::write(&source, "source").expect("write source");
         fs::write(&destination, "dest").expect("write dest");
 
-        if !xattrs_supported(&source) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&source);
 
         let attr1 = test_xattr_name("attr1");
         let attr2 = test_xattr_name("attr2");
@@ -1352,10 +1425,7 @@ mod tests {
         fs::write(&a, "a").expect("write a");
         fs::write(&b, "b").expect("write b");
 
-        if !xattrs_supported(&a) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&a);
 
         let name = test_xattr_name("nice");
         write_attribute(&a, &name, b"this is nice, but different", false).expect("write a nice");
@@ -1388,10 +1458,7 @@ mod tests {
         fs::write(&source, "source").expect("write source");
         fs::write(&destination, "dest").expect("write dest");
 
-        if !xattrs_supported(&source) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&source);
 
         // Source has attr1, destination has attr1 and attr2
         let attr1 = test_xattr_name("attr1");
@@ -1437,10 +1504,7 @@ mod tests {
         fs::write(&source, "source").expect("write source");
         fs::write(&destination, "dest").expect("write dest");
 
-        if !xattrs_supported(&source) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&source);
 
         let stat_name: Vec<u8> = if cfg!(target_os = "linux") {
             b"user.rsync.%stat".to_vec()
@@ -1492,18 +1556,13 @@ mod tests {
         let file = dir.path().join("stored.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let stat_name = internal_xattr_name("stat");
         // A plausible fake-super payload: `MODE UID,GID MAJOR:MINOR`, the
         // format upstream's set_stat_xattr() writes.
-        if write_attribute(&file, &stat_name, b"100644 0,0 0:0", false).is_err() {
-            eprintln!("filesystem rejects rsync.% names, skipping test");
-            return;
-        }
+        write_attribute(&file, &stat_name, b"100644 0,0 0:0", false)
+            .expect("the test filesystem must store rsync.% names");
         let plain = test_xattr_name("keepme");
         write_attribute(&file, &plain, b"v", false).expect("write plain attr");
 
@@ -1554,16 +1613,11 @@ mod tests {
         let file = dir.path().join("faked.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let stat_name = internal_xattr_name("stat");
-        if write_attribute(&file, &stat_name, b"100644 0,0 0:0", false).is_err() {
-            eprintln!("filesystem rejects rsync.% names, skipping test");
-            return;
-        }
+        write_attribute(&file, &stat_name, b"100644 0,0 0:0", false)
+            .expect("the test filesystem must store rsync.% names");
         let aacl_name = internal_xattr_name("aacl");
         write_attribute(&file, &aacl_name, b"acl", false).expect("write %aacl");
         let dacl_name = internal_xattr_name("dacl");
@@ -1610,16 +1664,11 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let stat_name = internal_xattr_name("stat");
-        if write_attribute(&file, &stat_name, b"100644 0,0 0:0", false).is_err() {
-            eprintln!("filesystem rejects rsync.% names, skipping test");
-            return;
-        }
+        write_attribute(&file, &stat_name, b"100644 0,0 0:0", false)
+            .expect("the test filesystem must store rsync.% names");
 
         let generator = read_xattrs_for_wire(
             &file,
@@ -1702,10 +1751,7 @@ mod tests {
         let file = dir.path().join("filtered.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let dropped = test_xattr_name("foo");
         let kept = test_xattr_name("bar");
@@ -1748,10 +1794,7 @@ mod tests {
         let file = dir.path().join("ns.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         // system.* is writable only with privileges (and only on filesystems
         // that back it), so treat an unwritable name as "cannot exercise".
@@ -1801,10 +1844,7 @@ mod tests {
         let file = dir.path().join("multi.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         // Three attrs with distinct names so the sorted order is unambiguous.
         write_attribute(&file, &test_xattr_name("aaa"), b"a", false).expect("write aaa");
@@ -1844,10 +1884,7 @@ mod tests {
         fs::write(&source, "source").expect("write source");
         fs::write(&destination, "dest").expect("write dest");
 
-        if !xattrs_supported(&source) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&source);
 
         let allowed = test_xattr_name("allowed");
         let blocked = test_xattr_name("blocked");
@@ -2099,10 +2136,7 @@ mod tests {
         fs::write(&source, "source").expect("write source");
         fs::write(&destination, "dest").expect("write dest");
 
-        if !xattrs_supported(&source) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&source);
 
         let src_attr = test_xattr_name("from_source");
         let preserved = test_xattr_name("preserved");
@@ -2156,10 +2190,7 @@ mod tests {
         fs::write(&source, "source").expect("write source");
         fs::write(&destination, "dest").expect("write dest");
 
-        if !xattrs_supported(&source) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&source);
 
         let from_source = test_xattr_name("from_source");
         let dest_only = test_xattr_name("dest_only");
@@ -2272,10 +2303,7 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let mut list = XattrList::new();
         list.push(XattrEntry::new(
@@ -2330,10 +2358,7 @@ mod tests {
         fs::write(&file, "content").expect("write file");
 
         // Probe support while the file is still writable.
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).expect("chmod 0o444");
 
@@ -2390,10 +2415,7 @@ mod tests {
         // quietly do nothing and let the test pass without asserting.
         let probe = dir.path().join("probe");
         fs::write(&probe, "content").expect("write probe");
-        if !xattrs_supported(&probe) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&probe);
 
         // Each leg gets a fresh source/destination pair carrying `name`, left
         // at mode 0o444 so the mutation must acquire the write permission.
@@ -2478,10 +2500,7 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let mut list = XattrList::new();
         list.push(XattrEntry::new(test_xattr_name("keep"), b"kept".to_vec()));
@@ -2530,10 +2549,7 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         // Excluded pre-existing attr (not in the received list).
         let excluded = test_xattr_name("skipme");
@@ -2586,10 +2602,7 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         // Pre-set an xattr on the destination that is not in the source list
         let stale = test_xattr_name("stale");
@@ -2632,10 +2645,7 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let mut list = XattrList::new();
         // Abbreviated entry - only carries a checksum, not the full value.
@@ -2683,10 +2693,8 @@ mod tests {
         fs::write(&basis, "basis-content").expect("write basis");
         fs::write(&dest, "dest-content").expect("write dest");
 
-        if !xattrs_supported(&basis) || !xattrs_supported(&dest) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&basis);
+        require_xattrs(&dest);
 
         // A value longer than MAX_FULL_DATUM (32) is what upstream abbreviates.
         let name = test_xattr_name("large");
@@ -2732,10 +2740,8 @@ mod tests {
         fs::write(&basis, "basis-content").expect("write basis");
         fs::write(&dest, "dest-content").expect("write dest");
 
-        if !xattrs_supported(&basis) || !xattrs_supported(&dest) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&basis);
+        require_xattrs(&dest);
 
         let name = test_xattr_name("large");
         // The basis holds a value whose digest will NOT match the reference.
@@ -2767,10 +2773,7 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         // Pre-set xattrs on destination
         let attr = test_xattr_name("existing");
@@ -2790,10 +2793,7 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let attr = test_xattr_name("shared");
         write_attribute(&file, &attr, b"old_value", false).expect("write old");
@@ -2821,10 +2821,7 @@ mod tests {
         let file = dir.path().join("dest.txt");
         fs::write(&file, "content").expect("write file");
 
-        if !xattrs_supported(&file) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&file);
 
         let mut list = XattrList::new();
         list.push(XattrEntry::new(test_xattr_name("empty_val"), b"".to_vec()));
@@ -2974,10 +2971,7 @@ mod tests {
     #[test]
     fn a_pinned_batch_lists_the_held_inode_after_a_parent_swap() {
         let (_tmp, root, held, outside) = swapped_parent_tree();
-        if !xattrs_supported(&root.join("sub/target")) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&root.join("sub/target"));
         let stale = test_xattr_name("stale");
         let foreign = test_xattr_name("foreign");
         write_attribute(&root.join("sub/target"), &stale, b"s", false).expect("set stale");
@@ -3050,10 +3044,7 @@ mod tests {
         let outside = base.join("outside");
         std::fs::create_dir(&root).expect("mkdir root");
         std::fs::create_dir(&outside).expect("mkdir outside");
-        if !xattrs_supported(&root) {
-            eprintln!("xattrs not supported, skipping test");
-            return;
-        }
+        require_xattrs(&root);
         let marker = test_xattr_name("root_marker");
 
         let dest = DestinationXattrs::open(&root, false, Some(&root), euid_am_root());
@@ -3103,23 +3094,20 @@ mod tests {
         );
     }
 
-    /// Opens `src` and a fresh `dst` in `dir` for an fd-to-fd copy, or `None`
-    /// when the filesystem rejects user xattrs.
+    /// Opens `src` and a fresh `dst` in `dir` for an fd-to-fd copy.
     #[cfg(all(unix, feature = "xattr"))]
-    fn xattr_copy_pair(dir: &Path) -> Option<(std::fs::File, std::fs::File)> {
+    fn xattr_copy_pair(dir: &Path) -> (std::fs::File, std::fs::File) {
         let src = dir.join("src");
         let dst = dir.join("dst");
         fs::write(&src, b"x").expect("write src");
         fs::write(&dst, b"x").expect("write dst");
-        if !xattrs_supported(&src) {
-            return None;
-        }
+        require_xattrs(&src);
         let src = std::fs::File::open(&src).expect("open src");
         let dst = std::fs::OpenOptions::new()
             .write(true)
             .open(&dst)
             .expect("open dst");
-        Some((src, dst))
+        (src, dst)
     }
 
     // upstream: xattrs.c:358-402 copy_xattrs() has no rsync.%* skip, so the
@@ -3130,9 +3118,7 @@ mod tests {
     #[test]
     fn copy_xattrs_at_carries_internal_names_with_the_data() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let Some((src, dst)) = xattr_copy_pair(dir.path()) else {
-            return;
-        };
+        let (src, dst) = xattr_copy_pair(dir.path());
         let plain = test_xattr_name("plain");
         let internal = internal_xattr_name("aacl");
         backend::write_attribute_at(&src, &plain, b"v1").expect("set plain");
@@ -3156,9 +3142,7 @@ mod tests {
     #[test]
     fn copy_xattrs_at_lets_the_filter_alone_decide() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let Some((src, dst)) = xattr_copy_pair(dir.path()) else {
-            return;
-        };
+        let (src, dst) = xattr_copy_pair(dir.path());
         let keep = test_xattr_name("keep");
         let drop = test_xattr_name("drop");
         backend::write_attribute_at(&src, &keep, b"k").expect("set keep");
@@ -3183,9 +3167,7 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().expect("tempdir");
-        let Some((src, dst)) = xattr_copy_pair(dir.path()) else {
-            return;
-        };
+        let (src, dst) = xattr_copy_pair(dir.path());
         let name = test_xattr_name("one");
         backend::write_attribute_at(&src, &name, b"1").expect("set");
         dst.set_permissions(fs::Permissions::from_mode(0o444))
@@ -3194,5 +3176,67 @@ mod tests {
             Err(CopyXattrsError::Set { name: failed, .. }) => assert_eq!(failed, name),
             other => panic!("expected a set failure, got {other:?}"),
         }
+    }
+
+    /// Under `--fake-super` the sender strips the `user.rsync.` disguise
+    /// before sending, so a requested wire name differs from the local one.
+    /// The re-read must use the local name, as upstream reads the `rxa->name`
+    /// it listed (xattrs.c:692): the wire name names nothing on the file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fake_super_reread_reads_the_disguised_local_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("disguised");
+        fs::write(&path, b"data").expect("write");
+        require_xattrs(&path);
+        let value = [b'v'; 40];
+        write_attribute(&path, b"user.rsync.user.oc_hidden", &value, false).expect("set");
+        match reread_xattr(
+            RereadSource::Path(&path),
+            b"user.rsync.user.oc_hidden",
+            value.len(),
+        ) {
+            StagedRead::Value(got) => assert_eq!(got, value),
+            other => panic!("the disguised value is found, got {other:?}"),
+        }
+        match reread_xattr(RereadSource::Path(&path), b"user.oc_hidden", value.len()) {
+            StagedRead::Query(error) => {
+                assert_eq!(error.raw_os_error(), Some(fast_io::errno::ENODATA));
+            }
+            other => panic!("the wire name is not on the file, got {other:?}"),
+        }
+    }
+
+    /// A requested resource fork past the kernel's 64 MiB single-call
+    /// ceiling is re-read whole, as 3.5.2's `sys_lgetxattr` loops with a
+    /// rising position (lib/sysxattrs.c:75-95); one `getxattr(2)` would
+    /// return a truncated value.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reread_recovers_a_resource_fork_past_the_single_call_ceiling() {
+        const FETCH_LIMIT: usize = 64 * 1024 * 1024;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bigfork");
+        fs::write(&path, b"payload").expect("write");
+        let value: Vec<u8> = (0..FETCH_LIMIT + 4096).map(|i| (i % 251) as u8).collect();
+        xattr::set(&path, "com.apple.ResourceFork", &value)
+            .expect("the temp filesystem must store a resource fork over 64 MiB");
+        let got = match reread_xattr(
+            RereadSource::Path(&path),
+            b"com.apple.ResourceFork",
+            value.len(),
+        ) {
+            StagedRead::Value(got) => got,
+            other => panic!("the resource fork is re-read, got {other:?}"),
+        };
+        assert_eq!(
+            got.len(),
+            value.len(),
+            "the re-read stops at the 64 MiB ceiling"
+        );
+        assert!(
+            got == value,
+            "the re-read value differs from the resource fork"
+        );
     }
 }
