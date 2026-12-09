@@ -18,7 +18,7 @@ use metadata::{
     AclIdMapper, MetadataOptions, ModifyWindow, apply_metadata_with_cached_stat, metadata_unchanged,
 };
 
-use super::altdest_copy::{AltDestTarget, XferErrors, copy_reference, link_reference};
+use super::altdest_copy::{AltDestTarget, XferErrors, copy_reference, duplicate, link_reference};
 use super::apply_acls_from_receiver_cache;
 
 /// Returns true if this file entry is a hardlink follower that should be
@@ -753,27 +753,31 @@ pub(super) fn try_reference_dest(
         return ReferenceOutcome::Basis;
     }
 
-    let mut apply = |path: &Path, cached: Option<fast_io::EntryMetadata>| {
-        apply_altdest_metadata(
-            entry,
-            path,
-            cached,
-            metadata_opts,
-            metadata_errors,
-            acl_cache,
-            acl_id_map,
-        );
-    };
+    let mut apply =
+        |path: &Path, cached: Option<fast_io::EntryMetadata>, errors: &mut XferErrors| {
+            apply_altdest_metadata(
+                entry,
+                path,
+                cached,
+                target,
+                metadata_opts,
+                metadata_errors,
+                errors,
+                acl_cache,
+                acl_id_map,
+            );
+        };
     // upstream: rsync.c:905-918 - finish_transfer() runs set_file_attrs() on
     // the temp with no prior stat, as for any newly received file.
-    let mut copy = |apply: &mut dyn FnMut(&Path, Option<fast_io::EntryMetadata>)| {
+    let copy = |apply: &mut dyn FnMut(&Path, Option<fast_io::EntryMetadata>, &mut XferErrors),
+                errors: &mut XferErrors| {
         copy_reference(
             target,
             &best.ref_path,
             relative_path,
             entry.mode(),
-            &mut |path| apply(path, None),
-            xfer_errors,
+            &mut |path, errors| apply(path, None, errors),
+            errors,
         )
     };
     let created = match best.ref_dir.kind {
@@ -786,7 +790,7 @@ pub(super) fn try_reference_dest(
             if best.level == MatchLevel::Exact {
                 return ReferenceOutcome::LeftInReference;
             }
-            copy(&mut apply)
+            copy(&mut apply, xfer_errors)
         }
         ReferenceDirectoryKind::Link => {
             // upstream: generator.c:1151-1183 - LINK_DEST hard-links only at
@@ -802,16 +806,16 @@ pub(super) fn try_reference_dest(
                 let cached = fs::symlink_metadata(&dest_path)
                     .ok()
                     .map(fast_io::EntryMetadata::from);
-                apply(&dest_path, cached);
+                apply(&dest_path, cached, xfer_errors);
                 true
             } else {
-                copy(&mut apply)
+                copy(&mut apply, xfer_errors)
             }
         }
         ReferenceDirectoryKind::Copy => {
             // upstream: generator.c:1151 (COPY_DEST bypasses the level-3 skip)
             // + 1161 - COPY_DEST copies the basis file at both level 2 and 3.
-            copy(&mut apply)
+            copy(&mut apply, xfer_errors)
         }
     };
     if created {
@@ -994,24 +998,45 @@ pub(super) fn try_reference_dest_non(
 }
 
 /// Applies the source entry's metadata and ACLs onto a freshly materialised
-/// destination (hard link or copy), recording any failures in `metadata_errors`.
+/// destination (hard link or copy).
+///
+/// A failed `set_file_attrs()` step (chown, chgrp, times, permissions) goes to
+/// `xfer_errors` with upstream's wording, so the generator prints it as
+/// `FERROR_XFER`; other failures are recorded in `metadata_errors`.
 ///
 /// `cached` is the stat the `!--perms` `dest_mode()` path sees. A copy passes
 /// `None`, like every newly received file. A `--link-dest` hard link passes
 /// its own stat - the SHARED reference inode's - so `dest_mode()` treats it as
 /// existing and never chmods the reference tree when the source and basis
 /// perms differ under `--no-perms`.
+///
+/// The ACL is written beneath the destination root through the pinned arm,
+/// so a parent swapped for a symlink after the copy cannot carry it outside
+/// the tree.
+///
+/// # Upstream Reference
+///
+/// - `generator.c:984-987` - `finish_transfer()` on the copy
+/// - `rsync.c:685-687`, `:784`, `:814-816` - `set_file_attrs()`'s
+///   `rsyserr(FERROR_XFER, ...)` arms
+/// - `rsync.c:582-597`, `:800` - `set_acl()` runs off the held fd
+#[allow(clippy::too_many_arguments)]
 fn apply_altdest_metadata(
     entry: &FileEntry,
     dest_path: &Path,
     cached: Option<fast_io::EntryMetadata>,
+    target: &AltDestTarget<'_>,
     metadata_opts: &MetadataOptions,
     metadata_errors: &mut Vec<(PathBuf, String)>,
+    xfer_errors: &mut XferErrors,
     acl_cache: Option<&LiveAclCache>,
     acl_id_map: Option<&AclIdMapper>,
 ) {
     if let Err(e) = apply_metadata_with_cached_stat(dest_path, entry, metadata_opts, cached) {
-        metadata_errors.push((dest_path.to_path_buf(), e.to_string()));
+        match e.set_file_attrs_call(&(target.full_fname)(e.path())) {
+            Some((what, source)) => xfer_errors.push((what, duplicate(source))),
+            None => metadata_errors.push((dest_path.to_path_buf(), e.to_string())),
+        }
     }
     if let Err(e) = apply_acls_from_receiver_cache(
         dest_path,
@@ -1019,7 +1044,7 @@ fn apply_altdest_metadata(
         acl_cache,
         acl_id_map,
         !entry.is_symlink(),
-        None,
+        Some(target.dest_dir),
         metadata_opts.fake_super_enabled(),
     ) {
         metadata_errors.push((dest_path.to_path_buf(), e.to_string()));
@@ -2702,5 +2727,86 @@ mod non_regular_alt_dest_tests {
             metadata::ModifyWindow::from_secs(0),
         );
         assert!(!handled2, "a differing device rdev must not match");
+    }
+}
+
+#[cfg(all(feature = "acl", any(target_os = "linux", target_os = "macos")))]
+#[cfg(test)]
+mod altdest_acl_confinement_tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, RwLock};
+
+    use protocol::acl::{AclCache, IdAccess, RsyncAcl};
+    use protocol::flist::FileEntry;
+
+    use super::apply_altdest_metadata;
+    use crate::receiver::altdest_copy::plain_target;
+
+    /// Applies an alt-dest entry's ACL to `root/sub/victim` after `sub` was
+    /// swapped for a symlink to `outside`, the state a copy leaves when a peer
+    /// flips the parent between the copy and the attribute step. Returns
+    /// whether the outside file's ACL changed. `confine_root` is the root the
+    /// ACL is pinned beneath; the unconfined run passes an unrelated directory,
+    /// which `pin_destination` treats as "not beneath the root" (path-based).
+    fn acl_reaches_outside(confine: bool) -> bool {
+        let tmp = test_support::create_tempdir();
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = base.join("root");
+        let outside = base.join("outside");
+        let elsewhere = base.join("elsewhere");
+        for dir in [&root, &outside, &elsewhere] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let victim = outside.join("victim");
+        std::fs::write(&victim, b"outside").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("sub")).unwrap();
+        let before = metadata::get_rsync_acl(&victim, 0o644, false);
+
+        // A named-user entry, so the ACL is stored as a real ACL instead of
+        // being folded into the mode bits.
+        let mut acl = RsyncAcl::from_mode(0o640);
+        acl.names.push(IdAccess::user(54_321, 0x04));
+        let mut cache = AclCache::new();
+        let ndx = cache.store_access(acl);
+        let mut entry = FileEntry::new_file(PathBuf::from("sub/victim"), 7, 0o640);
+        entry.set_acl_ndx(ndx);
+
+        // ACLs alone, so a failing time or mode step cannot hide the ACL arm.
+        let opts = metadata::MetadataOptions::new()
+            .preserve_times(false)
+            .preserve_permissions(false);
+        let live = Arc::new(RwLock::new(cache));
+        let mut errors = Vec::new();
+        let mut xfer_errors = Vec::new();
+        let confine_root: &Path = if confine { &root } else { &elsewhere };
+        apply_altdest_metadata(
+            &entry,
+            &root.join("sub/victim"),
+            None,
+            &plain_target(confine_root),
+            &opts,
+            &mut errors,
+            &mut xfer_errors,
+            Some(&live),
+            None,
+        );
+        metadata::get_rsync_acl(&victim, 0o644, false) != before
+    }
+
+    /// The alt-dest copy and link arm sets the ACL beneath the destination
+    /// root, like every other receiver ACL site. The unconfined run is the
+    /// control: it proves the fixture redirects a path-based apply, so a
+    /// clean victim in the confined run is the pin refusing, not a no-op.
+    /// upstream: rsync.c:582-597,800 - `xattr_refuse` skips set_acl_fdat().
+    #[test]
+    fn altdest_acl_is_not_applied_through_a_swapped_parent() {
+        if !acl_reaches_outside(false) {
+            eprintln!("skipping: the temp filesystem does not store POSIX ACLs");
+            return;
+        }
+        assert!(
+            !acl_reaches_outside(true),
+            "the alt-dest arm applied the ACL outside the destination root through a swapped parent"
+        );
     }
 }

@@ -105,7 +105,8 @@ pub(super) fn link_reference(target: &AltDestTarget<'_>, ref_path: &Path, relati
 ///
 /// `apply_attrs` runs on the written file before it gets its final name (and
 /// again on the final name if a cross-filesystem rename had to copy it).
-/// `FERROR_XFER` diagnostics land in `errors`; a failed copy also prints the
+/// `FERROR_XFER` diagnostics, the attribute step's included, land in `errors`
+/// in the order upstream prints them; a failed copy also prints the
 /// `INFO_GTE(COPY, 1)` notice, and the caller then requests a transfer.
 ///
 /// upstream: generator.c:957-990 `copy_altdest_file()`
@@ -114,7 +115,7 @@ pub(super) fn copy_reference(
     ref_path: &Path,
     relative: &Path,
     mode: u32,
-    apply_attrs: &mut dyn FnMut(&Path),
+    apply_attrs: &mut dyn FnMut(&Path, &mut XferErrors),
     errors: &mut XferErrors,
 ) -> bool {
     let dest_path = target.dest_dir.join(relative);
@@ -149,14 +150,14 @@ pub(super) fn copy_reference(
         return false;
     }
     // upstream: rsync.c:905-918 - attributes before the rename
-    apply_attrs(&copy_to);
+    apply_attrs(&copy_to, errors);
     if target.inplace {
         return true;
     }
     match rename_into_place(target, &copy_to, &dest_path) {
         Ok(copied) => {
             if copied {
-                apply_attrs(&dest_path);
+                apply_attrs(&dest_path, errors);
             }
             true
         }
@@ -299,7 +300,7 @@ fn dest_relative<'p>(target: &AltDestTarget<'_>, path: &'p Path) -> &'p Path {
 }
 
 /// A copy of `error` for a diagnostic, keeping its errno.
-fn duplicate(error: &io::Error) -> io::Error {
+pub(super) fn duplicate(error: &io::Error) -> io::Error {
     match error.raw_os_error() {
         Some(code) => io::Error::from_raw_os_error(code),
         None => io::Error::new(error.kind(), error.to_string()),
@@ -514,7 +515,7 @@ mod tests {
             &fx.basis,
             Path::new("sub/f"),
             0o644,
-            &mut |_| {},
+            &mut |_, _| {},
             &mut errors,
         );
         assert!(!done, "the copy must not succeed through a swapped parent");
@@ -558,7 +559,7 @@ mod tests {
             &fx.basis,
             Path::new("f"),
             0o600,
-            &mut |_| {},
+            &mut |_, _| {},
             &mut errors
         ));
         assert!(errors.is_empty(), "{errors:?}");
@@ -741,7 +742,7 @@ mod tests {
             &fx.basis,
             Path::new("f"),
             0o644,
-            &mut |_| {},
+            &mut |_, _| {},
             &mut errors
         ));
         assert!(errors.is_empty(), "{errors:?}");
@@ -768,7 +769,7 @@ mod tests {
             &fx.basis,
             Path::new("sub/f"),
             0o644,
-            &mut |_| {},
+            &mut |_, _| {},
             &mut errors
         ));
         assert!(entries(&fx.outside).is_empty());
@@ -828,7 +829,7 @@ mod tests {
         fs::set_permissions(&fx.basis, fs::Permissions::from_mode(0o644)).expect("chmod basis");
         let final_path = fx.dest.join("f");
         let mut seen = Vec::new();
-        let mut apply = |path: &Path| {
+        let mut apply = |path: &Path, _: &mut super::XferErrors| {
             seen.push((
                 path.to_path_buf(),
                 final_path.symlink_metadata().is_ok(),
@@ -882,7 +883,7 @@ mod tests {
             &fx.basis,
             Path::new("absent/f"),
             0o644,
-            &mut |_| {},
+            &mut |_, _| {},
             &mut errors
         ));
         assert!(!fx.dest.join("absent").exists());
@@ -917,7 +918,7 @@ mod tests {
             &fx.basis,
             Path::new("f"),
             0o600,
-            &mut |_| {},
+            &mut |_, _| {},
             &mut errors
         ));
         assert!(errors.is_empty(), "{errors:?}");

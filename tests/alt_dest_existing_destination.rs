@@ -246,3 +246,115 @@ fn pull_replaces_a_symlink_to_an_identical_file() {
         );
     }
 }
+
+/// A non-root receiver cannot chown, so `--super --usermap=*:0` makes every
+/// `set_file_attrs()` chown fail; the euid check keeps the cell from passing
+/// vacuously as root, where the chown succeeds.
+fn running_as_root() -> bool {
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+}
+
+/// Runs one `--copy-dest` copy whose chown fails and returns the exit code,
+/// the output lines and the landed `dst/sub/f`. `leg` is `pull`, `push` or
+/// `daemon` (a daemon over the remote shell, module `mod` at `root/m`).
+fn copy_dest_with_failing_chown(root: &Path, leg: &str) -> (Option<i32>, Vec<String>, Vec<u8>) {
+    let binary = oc_rsync_binary();
+    for dir in ["src/sub", "m/dst", "m/alt/sub"] {
+        fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    write_file(&root.join("src/sub/f"), SRC, 0o644, MTIME);
+    write_file(&root.join("m/alt/sub/f"), SRC, 0o644, MTIME);
+    let shim = root.join("rsh.sh");
+    fs::write(&shim, "#!/bin/sh\nshift\nexec sh -c \"$*\"\n").expect("write rsh shim");
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("chmod shim");
+    let conf = root.join("d.conf");
+    fs::write(
+        &conf,
+        format!(
+            "use chroot = no\n[mod]\npath = {}\nread only = no\n",
+            root.join("m").display()
+        ),
+    )
+    .expect("write daemon conf");
+    let (src, dst) = (root.join("src"), root.join("m/dst"));
+    let alt = format!("--copy-dest={}", root.join("m/alt").display());
+    let rsync_path = format!("--rsync-path={}", binary.display());
+    let args: Vec<String> = match leg {
+        "pull" => vec![
+            alt,
+            rsync_path,
+            format!("localhost:{}/", src.display()),
+            format!("{}/", dst.display()),
+        ],
+        "push" => vec![
+            alt,
+            rsync_path,
+            format!("{}/", src.display()),
+            format!("localhost:{}/", dst.display()),
+        ],
+        _ => vec![
+            "--copy-dest=../alt".to_owned(),
+            format!("{rsync_path} --config={}", conf.display()),
+            format!("{}/", src.display()),
+            "localhost::mod/dst/".to_owned(),
+        ],
+    };
+    let output = Command::new(&binary)
+        .args(["-rt", "-o", "--super", "--usermap=*:0", "-e"])
+        .arg(&shim)
+        .args(&args)
+        .output()
+        .expect("spawn oc-rsync");
+    let lines = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .chain(String::from_utf8_lossy(&output.stderr).lines())
+        .map(str::to_owned)
+        .collect();
+    let landed = fs::read(root.join("m/dst/sub/f")).unwrap_or_default();
+    (output.status.code(), lines, landed)
+}
+
+/// WHY: the `--copy-dest` copy runs `finish_transfer()`, whose
+/// `set_file_attrs()` prints a failed chown as `FERROR_XFER` on the temp's
+/// name and makes the run exit 23 (generator.c:984-987, rsync.c:685-687,
+/// :905-913). oc recorded the failure without printing it, so the run exited
+/// 23 with no line naming the file.
+///
+/// Measured with 3.5.2 on this fixture (non-root, all three legs): exit 23,
+/// the chown lines for `dst/.` and `dst/sub`, then
+/// `rsync: [generator] chown "<dst>/sub/.f.XXXXXX" failed: Operation not
+/// permitted (1)` (daemon: `"/dst/sub/.f.XXXXXX" (in mod)`), and the copy lands.
+#[test]
+fn copy_dest_attrs_failure_prints_the_set_file_attrs_line() {
+    if running_as_root() {
+        eprintln!("skipping: root can chown, so no set_file_attrs line is printed");
+        return;
+    }
+    for leg in ["pull", "push", "daemon"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = fs::canonicalize(tmp.path()).expect("canonicalize tempdir");
+        let (code, lines, landed) = copy_dest_with_failing_chown(&root, leg);
+        let prefix = if leg == "daemon" {
+            "rsync: [generator] chown \"/dst/sub/.f.".to_owned()
+        } else {
+            format!(
+                "rsync: [generator] chown \"{}/sub/.f.",
+                root.join("m/dst").display()
+            )
+        };
+        let suffix = if leg == "daemon" {
+            "\" (in mod) failed: Operation not permitted (1)"
+        } else {
+            "\" failed: Operation not permitted (1)"
+        };
+        let temp_lines = lines
+            .iter()
+            .filter(|line| line.starts_with(&prefix) && line.ends_with(suffix))
+            .count();
+        assert_eq!((code, temp_lines), (Some(23), 1), "{leg}: {lines:#?}");
+        assert_eq!(landed, SRC, "{leg}: the copy must land");
+    }
+}
