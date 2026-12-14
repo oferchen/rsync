@@ -53,6 +53,10 @@ pub struct XattrEntry {
     /// Mirrors upstream rsync's `rsync_xa.num` field (`xattrs.c:85`), assigned in
     /// `receive_xattr()` (`xattrs.c:914`).
     num: u32,
+    /// The sender's local name when it differs from `name` (a non-Linux
+    /// `user.` prefix, a `--fake-super` disguise), so a re-read and its
+    /// messages use the name upstream keeps in `rxa->name`.
+    local_name: Option<Box<[u8]>>,
 }
 
 impl XattrEntry {
@@ -67,6 +71,7 @@ impl XattrEntry {
             datum_len,
             state: XattrState::Done,
             num: 0,
+            local_name: None,
         }
     }
 
@@ -81,7 +86,22 @@ impl XattrEntry {
             datum_len: original_len,
             state: XattrState::Abbrev,
             num: 0,
+            local_name: None,
         }
+    }
+
+    /// Records the sender's local name for this entry when it is not the
+    /// wire name.
+    pub fn set_local_name(&mut self, local_name: &[u8]) {
+        self.local_name = (local_name != self.name.as_slice()).then(|| local_name.into());
+    }
+
+    /// The name the sender read this attribute under: upstream's
+    /// `rxa->name`. The wire name unless [`Self::set_local_name`] recorded
+    /// another.
+    #[must_use]
+    pub fn local_name(&self) -> &[u8] {
+        self.local_name.as_deref().unwrap_or(&self.name)
     }
 
     /// Raw attribute name as bytes, preserving non-UTF-8 names.

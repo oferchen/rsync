@@ -255,6 +255,10 @@ pub mod zero_detect;
 #[cfg(target_os = "linux")]
 pub mod xattr;
 
+/// One extended-attribute value read as a size query and a read, by stage.
+#[cfg(unix)]
+pub mod xattr_staged;
+
 /// Positioned extended-attribute reads past the 64 MiB single-call limit (macOS).
 #[cfg(target_os = "macos")]
 pub mod xattr_macos;

@@ -89,6 +89,7 @@ impl<'a> CopyContext<'a> {
             unsupported_operation_skipped: false,
             sender_remove_error: false,
             make_way_error: false,
+            xattr_reread_error: false,
             skipped_deletes: 0,
             create_error: false,
             delete_io_error: false,
@@ -868,6 +869,21 @@ impl<'a> CopyContext<'a> {
     /// was copied.
     pub(super) const fn make_way_error_occurred(&self) -> bool {
         self.make_way_error
+    }
+
+    /// Records that a requested abbreviated xattr value could not be re-read
+    /// and went out empty; the run finishes `RERR_PARTIAL` (exit 23).
+    ///
+    /// upstream: `xattrs.c:690-691` prints `failed to re-read xattr` at
+    /// `FERROR_XFER`, which sets `got_xfer_error` (`log.c:337-338`).
+    #[cfg(all(unix, feature = "xattr"))]
+    pub(crate) fn record_xattr_reread_error(&mut self) {
+        self.xattr_reread_error = true;
+    }
+
+    /// Reports whether any requested xattr value could not be re-read.
+    pub(super) const fn xattr_reread_error_occurred(&self) -> bool {
+        self.xattr_reread_error
     }
     /// Adds deletions `--max-delete` refused to the run's tally.
     ///

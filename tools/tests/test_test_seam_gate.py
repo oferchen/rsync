@@ -192,6 +192,7 @@ class AllowListTests(unittest.TestCase):
                 "crates/fast_io/src/lib.rs",
                 "crates/fast_io/src/test_seams.rs",
                 "crates/fast_io/src/owner_walk.rs",
+                "crates/fast_io/src/xattr.rs",
                 "tests/*",
                 "crates/*/tests/*",
                 "crates/*/src/tests.rs",

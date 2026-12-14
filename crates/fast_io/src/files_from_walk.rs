@@ -175,6 +175,21 @@ impl FilesFromBase {
         crate::confined_open::open_source_leaf(parent.as_fd(), &leaf, noatime)
     }
 
+    /// Calls `reach` with a list entry's parent, reached through the walk,
+    /// and its leaf name; nothing of the entry itself is opened.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_read`], without the leaf-symlink refusal.
+    #[cfg(target_os = "linux")]
+    pub fn with_entry<R>(
+        &self,
+        path: &Path,
+        reach: impl FnOnce(std::os::fd::BorrowedFd<'_>, &std::ffi::OsStr) -> R,
+    ) -> io::Result<R> {
+        let (parent, leaf) = self.parent(self.entry(path))?;
+        Ok(reach(parent.as_fd(), &leaf))
+    }
     /// List a directory reached through a list entry.
     ///
     /// upstream: `rsync-3.5.2/flist.c:2273-2276` - `secure_opendir()` opens a

@@ -180,11 +180,8 @@ mod macos_tests {
         // positionless `setxattr`, matching upstream `sys_lsetxattr`.
         let value = patterned(FETCH_LIMIT + 4096);
         let name = OsStr::from_bytes(b"com.apple.ResourceFork");
-        if xattr::set(&path, name, &value).is_err() {
-            // Filesystem rejected a large resource fork; nothing to verify.
-            eprintln!("skipping: filesystem does not accept a >64 MiB resource fork");
-            return;
-        }
+        xattr::set(&path, name, &value)
+            .expect("the temp filesystem must store a resource fork over 64 MiB");
 
         let got = read_attribute(&path, b"com.apple.ResourceFork", false)
             .unwrap()

@@ -736,6 +736,18 @@ impl FileEntry {
     pub fn set_xattr_list(&mut self, list: crate::xattr::XattrList) {
         self.extras_mut().xattr_list = Some(list);
     }
+    /// Returns the sender's table slot for the ACLs it read for this entry
+    /// (the access ACL and, for a directory, the default ACL). `None` when
+    /// they are the ones its mode implies.
+    #[inline]
+    #[must_use]
+    pub fn sender_acl_slot(&self) -> Option<u32> {
+        self.extras.as_ref().and_then(|e| e.sender_acl_slot)
+    }
+    /// Records the sender's table slot for the ACLs read for this entry.
+    pub fn set_sender_acl_slot(&mut self, slot: u32) {
+        self.extras_mut().sender_acl_slot = Some(slot);
+    }
 
     /// Returns true if this entry is a block or character device.
     ///

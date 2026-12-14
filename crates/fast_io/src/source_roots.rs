@@ -135,20 +135,17 @@ impl SourceRoots {
             Err(error) => return Some(Err(error)),
         };
         let mut inner = self.lock();
-        let (index, root) = inner
+        let (index, root, relative) = inner
             .roots
             .iter()
             .enumerate()
-            .filter(|(_, root)| full.starts_with(&root.path))
-            .max_by_key(|(_, root)| root.path.as_os_str().len())?;
-        let root_path = root.path.clone();
-        let relative = full
-            .strip_prefix(&root_path)
-            .unwrap_or(Path::new(""))
-            .to_path_buf();
+            .filter_map(|(index, root)| Some((index, &root.path, beneath(&full, &root.path)?)))
+            .max_by_key(|(_, root, _)| root.as_os_str().len())?;
+        let root = root.clone();
+        let relative = relative.to_path_buf();
         Some(anchor(&mut inner, index).map(|anchor| HeldRoot {
             anchor,
-            root: root_path,
+            root,
             relative,
         }))
     }
@@ -251,6 +248,9 @@ fn directory_identity(_path: &Path) -> Option<(u64, u64)> {
 ///
 /// Fails when the current directory cannot be read to make `path` absolute.
 pub fn full_path(path: &Path) -> io::Result<PathBuf> {
+    if is_clean_absolute(path) {
+        return Ok(path.to_path_buf());
+    }
     let absolute = std::path::absolute(path)?;
     let mut full = PathBuf::new();
     for component in absolute.components() {
@@ -263,6 +263,48 @@ pub fn full_path(path: &Path) -> io::Result<PathBuf> {
         }
     }
     Ok(full)
+}
+
+/// Whether `path` is already what [`full_path`] makes of it: absolute, with
+/// no empty, `.` or `..` component and no trailing separator. A sender that
+/// reads every entry beneath one root then skips rebuilding it.
+#[cfg(unix)]
+fn is_clean_absolute(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(rest) = path.as_os_str().as_bytes().strip_prefix(b"/") else {
+        return false;
+    };
+    rest.is_empty()
+        || rest
+            .split(|&byte| byte == b'/')
+            .all(|component| !matches!(component, b"" | b"." | b".."))
+}
+
+#[cfg(not(unix))]
+fn is_clean_absolute(_path: &Path) -> bool {
+    false
+}
+
+/// `full` relative to `root` when `root` contains it, both as [`full_path`]
+/// returns them. Clean paths compare by bytes: `root` must be followed by a
+/// separator or the end, so `/src` never contains `/src2`.
+#[cfg(unix)]
+fn beneath<'a>(full: &'a Path, root: &Path) -> Option<&'a Path> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let root = root.as_os_str().as_bytes();
+    let rest = full.as_os_str().as_bytes().strip_prefix(root)?;
+    let rest = if rest.is_empty() || root.ends_with(b"/") {
+        rest
+    } else {
+        rest.strip_prefix(b"/")?
+    };
+    Some(Path::new(OsStr::from_bytes(rest)))
+}
+
+#[cfg(not(unix))]
+fn beneath<'a>(full: &'a Path, root: &Path) -> Option<&'a Path> {
+    full.strip_prefix(root).ok()
 }
 
 #[cfg(all(test, unix))]

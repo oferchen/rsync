@@ -181,6 +181,38 @@ impl ConfinedSourceRoot {
         imp::open_source_confined(&self.root, relative, leaf, noatime)
     }
 
+    /// Calls `reach` with the parent directory of the entry `relative` names
+    /// beneath the root and the entry's leaf name; the contract is
+    /// [`with_entry_beneath`]'s. A parent below the root is the held
+    /// directory [`open`](Self::open) uses, so a run of entries in one
+    /// directory resolves it once.
+    ///
+    /// # Errors
+    ///
+    /// As [`with_entry_beneath`], plus the error opening the root.
+    #[cfg(target_os = "linux")]
+    pub fn with_entry<R>(
+        &self,
+        relative: &Path,
+        reach: impl FnOnce(std::os::fd::BorrowedFd<'_>, &std::ffi::OsStr) -> R,
+    ) -> io::Result<R> {
+        use std::os::fd::AsFd;
+        let (dir, leaf) = entry_parts(relative)?;
+        let anchor = match self.anchor.get() {
+            Some(fd) => fd,
+            None => {
+                let opened = crate::secure_dir::open_trusted_dir(&self.root)?;
+                self.anchor.get_or_init(|| opened)
+            }
+        };
+        if dir.as_os_str().is_empty() {
+            return Ok(reach(anchor.as_fd(), leaf));
+        }
+        let parent = self.held.get_or_open(dir, || {
+            crate::dir_sandbox::walk_beneath(anchor.as_fd(), dir)
+        })?;
+        Ok(reach(parent.as_fd(), leaf))
+    }
     /// The held-directory fast path; `None` sends the caller to the full open.
     #[cfg(unix)]
     fn open_held(&self, relative: &Path, noatime: bool) -> Option<File> {
@@ -224,6 +256,56 @@ pub(crate) fn open_source_leaf(
     noatime: bool,
 ) -> io::Result<File> {
     imp::open_leaf(parent, leaf, noatime)
+}
+
+/// Calls `reach` with the parent directory and leaf name of the entry
+/// `relative` names beneath `anchor`.
+///
+/// Nothing of the entry itself is opened; the parents go through the
+/// confined walk the source open uses.
+///
+/// The leaf is a single component, so a lookup of it in the parent
+/// (`lgetxattr(2)` through the parent's `/proc/self/fd` link) reaches exactly
+/// the entry upstream's path read reaches, with the parents confined beneath
+/// `anchor`. A `relative` with no leaf (empty, or ending in `.`) names the
+/// directory itself, as the leaf `.`.
+///
+/// # Errors
+///
+/// `EINVAL` for an absolute `relative` or a `..` component, and the walk's
+/// refusals (`ELOOP` for a parent symlink leaving `anchor`).
+///
+/// # Upstream Reference
+///
+/// - `rsync-3.5.2/xattrs.c:686-697` `send_xattr_request()` re-reads with
+///   `get_xattr_data(fname, -1, ...)`, which reads through `sys_lgetxattr()`
+#[cfg(target_os = "linux")]
+pub fn with_entry_beneath<R>(
+    anchor: std::os::fd::BorrowedFd<'_>,
+    relative: &Path,
+    reach: impl FnOnce(std::os::fd::BorrowedFd<'_>, &std::ffi::OsStr) -> R,
+) -> io::Result<R> {
+    use std::os::fd::AsFd;
+    let (dir, leaf) = entry_parts(relative)?;
+    if dir.as_os_str().is_empty() {
+        return Ok(reach(anchor, leaf));
+    }
+    let parent = crate::dir_sandbox::walk_beneath(anchor, dir)?;
+    Ok(reach(parent.as_fd(), leaf))
+}
+
+/// The parent directory and leaf of `relative`, the leaf `.` when it names a
+/// directory itself.
+#[cfg(target_os = "linux")]
+fn entry_parts(relative: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {
+    validate_relative(relative)?;
+    match imp::split_leaf(relative) {
+        Ok((_, dir, leaf)) => Ok((dir, leaf)),
+        Err(error) if error.raw_os_error() == Some(libc::EISDIR) => {
+            Ok((relative, std::ffi::OsStr::new(".")))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// What [`pin_dest_leaf_confined`] holds for the destination leaf.
@@ -1161,6 +1243,63 @@ mod tests {
             code == Some(libc::EXDEV) || code == Some(libc::ELOOP),
             "expected EXDEV or ELOOP for an escape, got: {err}"
         );
+    }
+
+    /// The inode `reach` sees as `leaf` beneath `parent`, without following it.
+    #[cfg(target_os = "linux")]
+    fn leaf_ino(parent: std::os::fd::BorrowedFd<'_>, leaf: &std::ffi::OsStr) -> u64 {
+        rustix::fs::statat(parent, leaf, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+            .expect("statat")
+            .st_ino
+    }
+
+    /// Reaching an entry for an xattr re-read hands `reach` the entry's real
+    /// parent, and never a parent reached through a symlink leaving the root.
+    ///
+    /// WHY: the re-read is a path lookup of the leaf in that parent, so the
+    /// parent walk is the only confinement it has. Upstream re-resolves the
+    /// name beneath the transfer root for every request (xattrs.c:686-697);
+    /// an unconfined parent open would read a file outside the root.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reaching_an_entry_never_leaves_the_root_through_a_parent_symlink() {
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::MetadataExt;
+
+        let tmp = test_support::create_tempdir();
+        let base = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+        let root = base.join("module");
+        std::fs::create_dir_all(root.join("sub")).expect("mkdir sub");
+        std::fs::write(root.join("sub/data"), b"x").expect("write data");
+        std::fs::create_dir(base.join("outside")).expect("mkdir outside");
+        std::fs::write(base.join("outside/secret"), b"s").expect("write secret");
+        symlink(base.join("outside"), root.join("escape")).expect("symlink escape");
+        let data_ino = std::fs::metadata(root.join("sub/data"))
+            .expect("stat")
+            .ino();
+
+        let held = ConfinedSourceRoot::new(root.clone());
+        let anchor = File::open(&root).expect("open root");
+        let beneath =
+            |relative: &str| with_entry_beneath(anchor.as_fd(), Path::new(relative), leaf_ino);
+        assert_eq!(
+            held.with_entry(Path::new("sub/data"), leaf_ino)
+                .expect("held"),
+            data_ino
+        );
+        assert_eq!(beneath("sub/data").expect("beneath"), data_ino);
+
+        let refused = |result: io::Result<u64>| {
+            let code = result
+                .expect_err("an escaping parent must be refused")
+                .raw_os_error();
+            assert!(
+                code == Some(libc::EXDEV) || code == Some(libc::ELOOP),
+                "expected EXDEV or ELOOP for an escape, got {code:?}"
+            );
+        };
+        refused(held.with_entry(Path::new("escape/secret"), leaf_ino));
+        refused(beneath("escape/secret"));
     }
 
     #[test]

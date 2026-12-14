@@ -88,6 +88,16 @@ Each mechanism independently falls back on failure (e.g., NFS/FUSE mounts, old k
 
 **Fallback.** Non-Linux Unix uses standard library calls with grouping. Windows uses `filetime` crate for timestamps and readonly-attribute mapping for permissions.
 
+### getxattrat (descriptor xattr reads)
+
+**What it does.** `getxattrat(2)` (Linux 6.13) reads an extended attribute of an entry beneath a held directory descriptor, with no path to build or resolve.
+
+**When oc-rsync uses it.** For xattr reads through a held descriptor, when a once-per-process probe passes. The probe calls `getxattrat` with a `struct xattr_args` size of 0, which a kernel with the call rejects with `EINVAL` before it reads any other argument. Only `EINVAL` turns the arm on, and the `Platform I/O:` line of `--version` then lists `getxattrat`.
+
+**Expected perf impact.** One syscall per read instead of resolving a `/proc/self/fd/N` link.
+
+**Fallback.** Any other probe answer (`ENOSYS` on older kernels and under podman's default seccomp profile, `EPERM` under Docker's older default profile) keeps reads on the `/proc/self/fd` link for the whole process, or by path when `/proc` is not mounted. One line is logged at `--debug=IO` level 1 naming the probe's errno and where reads go, for example `getxattrat(2) unavailable: probe returned ENOSYS (Function not implemented); xattr reads go through /proc/self/fd`. Default and `-v` output are unchanged. After a passing probe, an error from a real read is reported as that read's error and the arm stays on.
+
 ---
 
 ## macOS

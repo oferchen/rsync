@@ -159,6 +159,7 @@ filetime = { workspace = true }
 test-support = { path = "../test-support", features = ["daemon"] }
 rustix = { workspace = true, features = ["fs", "process", "stdio"] }
 platform = { path = "../platform" }
+fast_io = { path = "../fast_io", default-features = false, features = ["test-seams"] }
 criterion = { workspace = true }
 proptest = { workspace = true }
 rand = { workspace = true }
