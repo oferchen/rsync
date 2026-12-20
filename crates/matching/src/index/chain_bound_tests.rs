@@ -63,11 +63,17 @@ fn hostile_basis(n_blocks: u32) -> Vec<u8> {
 }
 
 fn index_over(basis: &[u8], block_len: u32) -> DeltaSignatureIndex {
+    index_with_csum_length(basis, block_len, 16)
+}
+
+/// Index whose strong sums are sized for `csum_length` the way the
+/// generator sizes them (`SHORT_SUM_LENGTH` = 2 in the first pass).
+fn index_with_csum_length(basis: &[u8], block_len: u32, csum_length: u8) -> DeltaSignatureIndex {
     let params = SignatureLayoutParams::new(
         basis.len() as u64,
         Some(NonZeroU32::new(block_len).expect("non-zero block length")),
         ProtocolVersion::NEWEST,
-        NonZeroU8::new(16).expect("non-zero checksum length"),
+        NonZeroU8::new(csum_length).expect("non-zero checksum length"),
     );
     let layout = calculate_signature_layout(params).expect("layout");
     let signature =
@@ -279,6 +285,132 @@ fn bound_is_inert_on_a_realistic_basis() {
             .all(|token| matches!(token, DeltaToken::Copy { .. })),
         "an identical source must match every block",
     );
+}
+
+/// Literal bytes of the delta for `source` over `basis`, after checking that
+/// the delta rebuilds the source.
+fn literal_bytes_of(basis: &[u8], source: &[u8]) -> u64 {
+    let index = index_over(basis, BLOCK_LEN as u32);
+    let script = DeltaGenerator::new()
+        .generate(std::io::Cursor::new(source), &index)
+        .expect("generate");
+    let mut rebuilt = Vec::new();
+    apply_delta(std::io::Cursor::new(basis), &mut rebuilt, &index, &script).expect("apply");
+    assert_eq!(rebuilt, source, "the delta must reproduce the source");
+    script.literal_bytes()
+}
+
+/// CLASS TEST over chain length for the `want_i` hint at the start of a file.
+///
+/// upstream: match.c:178-180 starts `want_i` at 0, but `check_want_i`
+/// (:336-349) is reached only after the capped walk confirmed a match. A
+/// source that is exactly basis block 0 therefore matches only while block 0
+/// sits below the bound; past it, upstream sends the window as literal data
+/// even though the hint names the right block.
+#[test]
+fn want_i_hint_at_the_file_start_does_not_bypass_the_bound() {
+    for n_blocks in [MAX_CHAIN_LEN - 1, MAX_CHAIN_LEN, MAX_CHAIN_LEN + 1] {
+        let basis = hostile_basis(n_blocks);
+        let source = block_bytes(&basis, 0).to_vec();
+        let expected = if chain_rank(n_blocks, 0) < MAX_CHAIN_LEN {
+            0
+        } else {
+            BLOCK_LEN as u64
+        };
+        assert_eq!(
+            literal_bytes_of(&basis, &source),
+            expected,
+            "block 0 at chain rank {} of a {n_blocks}-block chain",
+            chain_rank(n_blocks, 0),
+        );
+    }
+}
+
+/// CLASS TEST over chain length for the hint after a match.
+///
+/// upstream: match.c:349 sets `want_i = i + 1` after matching block `i`, and
+/// the next offset runs the same capped walk. A unique leading block followed
+/// by the first crafted block matches the second block only while that block
+/// sits below the bound.
+#[test]
+fn want_i_hint_after_a_match_does_not_bypass_the_bound() {
+    for n_crafted in [MAX_CHAIN_LEN, MAX_CHAIN_LEN + 1, MAX_CHAIN_LEN + 2] {
+        let unique = vec![1u8; BLOCK_LEN];
+        let mut basis = unique.clone();
+        basis.extend_from_slice(&hostile_basis(n_crafted));
+        let mut source = unique;
+        source.extend_from_slice(block_bytes(&basis, 1));
+        // Basis block 1 is the first crafted block, walked last of the chain.
+        let rank = n_crafted - 1;
+        let expected = if rank < MAX_CHAIN_LEN {
+            0
+        } else {
+            BLOCK_LEN as u64
+        };
+        assert_eq!(
+            literal_bytes_of(&basis, &source),
+            expected,
+            "the hinted block at chain rank {rank} of a {n_crafted}-block chain",
+        );
+    }
+}
+
+/// upstream: match.c:339-344 `check_want_i` takes the hint only when its strong
+/// sum equals the window's. A hinted block that shares the weak sum but not
+/// the content must lose to the chain's strong match, or the copy rebuilds
+/// the wrong bytes.
+#[test]
+fn want_i_hint_with_a_weak_only_collision_is_not_taken() {
+    let unique = vec![1u8; BLOCK_LEN];
+    let mut basis = unique.clone();
+    basis.extend_from_slice(&hostile_basis(2));
+    // The hint after block 0 names block 1; the window is block 2's content.
+    let mut source = unique;
+    source.extend_from_slice(block_bytes(&basis, 2));
+    assert_eq!(literal_bytes_of(&basis, &source), 0);
+}
+
+/// upstream: match.c:341 `sum == s->sums[want_i].sum1` - `check_want_i`
+/// compares the weak sum as well as the first `s2length` bytes of the strong
+/// sum. In the first pass `s2length` is short (2 bytes for a small file), so
+/// a strong prefix alone does not prove equal content: a hinted block with
+/// another weak sum and a colliding 2-byte strong prefix must lose to the
+/// chain's match, or the copy rebuilds the hinted block's bytes.
+#[test]
+fn want_i_hint_with_a_short_strong_collision_is_not_taken() {
+    const LEN: usize = 256;
+    let unique = vec![1u8; LEN];
+    let target: Vec<u8> = (0..LEN).map(|i| (i * 7 + 3) as u8).collect();
+    let target_strong = SignatureAlgorithm::Md4.compute_truncated(&target, 2);
+    let hint = (1u32..1 << 22)
+        .map(|n| {
+            let mut block = target.clone();
+            block[..4].copy_from_slice(&n.to_le_bytes());
+            block
+        })
+        .find(|block| {
+            SignatureAlgorithm::Md4
+                .compute_truncated(block, 2)
+                .as_slice()
+                == target_strong.as_slice()
+        })
+        .expect("a 2-byte strong prefix collision within 2^22 candidates");
+
+    // Block 0 matches first, so the hint names block 1; the window is block 2.
+    let basis = [unique.as_slice(), &hint, &target].concat();
+    let index = index_with_csum_length(&basis, LEN as u32, 2);
+    assert_eq!(index.strong_length(), 2, "first-pass s2length");
+    assert_eq!(index.blocks[1].strong(), index.blocks[2].strong());
+    assert_ne!(index.blocks[1].rolling(), index.blocks[2].rolling());
+
+    let source = [unique.as_slice(), &target].concat();
+    let script = DeltaGenerator::new()
+        .generate(std::io::Cursor::new(&source), &index)
+        .expect("generate");
+    let mut rebuilt = Vec::new();
+    apply_delta(std::io::Cursor::new(&basis), &mut rebuilt, &index, &script).expect("apply");
+    assert_eq!(rebuilt, source, "the hinted block's bytes were copied");
+    assert_eq!(script.literal_bytes(), 0);
 }
 
 /// Pins the cap to upstream's literal value. oc must not invent a different

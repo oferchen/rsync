@@ -983,6 +983,22 @@ impl Default for ServerConfig {
 }
 
 impl ServerConfig {
+    /// The partial dir in effect on this receiver: `--partial-dir`, or the
+    /// `.~tmp~` that `--delay-updates` implies when none was given.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `options.c:2627-2628` - `--delay-updates` without `--partial-dir`
+    ///   sets `partial_dir = tmp_partialdir`
+    #[must_use]
+    pub fn partial_dir_in_effect(&self) -> Option<PathBuf> {
+        match (&self.partial_dir, self.write.delay_updates) {
+            (Some(dir), _) => Some(dir.clone()),
+            (None, true) => Some(PathBuf::from(crate::disk_commit::DELAY_UPDATES_PARTIAL_DIR)),
+            (None, false) => None,
+        }
+    }
+
     /// The rules a server consults: the module's own, then the client's argv
     /// rules, then the filter list it received.
     ///
@@ -1231,6 +1247,24 @@ mod tests {
         assert_eq!(config.am_root(), AmRoot::FakeSuper);
     }
 
+    /// options.c:2627-2628: `--delay-updates` without `--partial-dir` makes
+    /// `.~tmp~` the partial dir, so a sender's partial-dir basis names a file
+    /// there; an explicit `--partial-dir` wins, and without either there is
+    /// none.
+    #[test]
+    fn partial_dir_in_effect_includes_the_delay_updates_default() {
+        let mut config = ServerConfig::default();
+        assert_eq!(config.partial_dir_in_effect(), None);
+        config.write.delay_updates = true;
+        assert_eq!(
+            config.partial_dir_in_effect(),
+            Some(PathBuf::from(".~tmp~"))
+        );
+        config.partial_dir = Some(PathBuf::from("pd"));
+        assert_eq!(config.partial_dir_in_effect(), Some(PathBuf::from("pd")));
+        config.write.delay_updates = false;
+        assert_eq!(config.partial_dir_in_effect(), Some(PathBuf::from("pd")));
+    }
     /// main.c:315: after `--copy-as` switched user, am_root is the new euid's
     /// verdict alone. A root `--fake-super --copy-as=nobody` pull must store
     /// no `user.rsync.%stat`, as 3.5.2 stores none.

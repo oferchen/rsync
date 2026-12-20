@@ -587,3 +587,71 @@ fn delete_pass_refuses_an_incomplete_file_list() {
     assert!(err.to_string().contains("incomplete file list"), "{err}");
     assert!(dest.join("stale.txt").exists(), "nothing may be unlinked");
 }
+
+/// Listing mode never changes the destination: with `--list-only` (or the
+/// one-operand form, which implies it) the receiver only prints the file list,
+/// so no delete mode may unlink, back up or re-stamp anything there, in either
+/// delete-pass phase. The one-operand pull lists into the current directory,
+/// so a sweep here empties whatever directory the user ran the command in.
+///
+/// upstream: generator.c:405-407 `do_delete_pass()` returns at once when
+/// `list_only` is set; generator.c:2875 skips the per-directory
+/// `delete_in_dir()` under `list_only`; generator.c:1675-1681 lists each entry
+/// and returns before any destination work.
+#[test]
+fn listing_mode_never_changes_the_destination() {
+    use super::super::super::stats::TransferStats;
+    use super::super::super::transfer::DeletePassPhase;
+
+    let handshake = test_handshake();
+    // (delete_after, late_delete): during/before, --delete-delay, --delete-after.
+    for (delete_after, late_delete) in [(false, false), (false, true), (true, true)] {
+        for backup in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let dest = dir.path();
+            std::fs::write(dest.join("stale.txt"), b"extraneous").unwrap();
+            std::fs::create_dir(dest.join("olddir")).unwrap();
+            std::fs::write(dest.join("olddir").join("kf"), b"k").unwrap();
+
+            let mut config = test_config();
+            config.flags.list_only = true;
+            config.flags.delete = true;
+            config.deletion.delete_after = delete_after;
+            config.deletion.late_delete = late_delete;
+            config.flags.backup = backup;
+            config.args = vec![OsString::from(dest.to_str().unwrap())];
+            let mut ctx = ReceiverContext::new_for_test(&handshake, config);
+            ctx.file_list
+                .push(FileEntry::new_directory(".".into(), 0o755));
+            let mut stats = TransferStats::default();
+            let mut writer = TestDeletionWriter;
+
+            for phase in [DeletePassPhase::Early, DeletePassPhase::Late] {
+                ctx.run_receiver_delete_pass(
+                    phase,
+                    dest,
+                    #[cfg(unix)]
+                    None,
+                    &mut writer,
+                    &mut stats,
+                )
+                .unwrap();
+            }
+
+            let case =
+                format!("delete_after={delete_after} late_delete={late_delete} backup={backup}");
+            let mut names: Vec<_> = std::fs::read_dir(dest)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            assert_eq!(
+                names,
+                [OsString::from("olddir"), OsString::from("stale.txt")],
+                "listing must leave the destination untouched ({case})"
+            );
+            assert!(dest.join("olddir").join("kf").exists(), "{case}");
+            assert_eq!(stats.delete_stats, Default::default(), "{case}");
+        }
+    }
+}

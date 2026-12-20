@@ -115,13 +115,21 @@ pub struct RequestConfig {
     ///
     /// - `receiver.c:1197` - `dest_mode()` runs only `if (!preserve_perms)`
     pub preserve_perms: bool,
-    /// Whether a partial dir is in effect (`--partial-dir`, or the implied
-    /// `.~tmp~` of `--delay-updates`).
+    /// The partial dir in effect (`--partial-dir`, or the implied `.~tmp~` of
+    /// `--delay-updates`), or `None` when there is none.
     ///
     /// # Upstream Reference
     ///
+    /// - `receiver.c:1012`: `partialptr = partial_dir ? partial_dir_fname(fname) : fname`
     /// - `receiver.c:1153`: the `partial_dir` term of `one_inplace`.
-    pub partial_dir: bool,
+    pub partial_dir: Option<PathBuf>,
+    /// Whether this receiver serves a daemon module (upstream `am_daemon`).
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `receiver.c:1117-1121`: a daemon that negotiated in-place partial
+    ///   updates exits when the partial-dir basis does not open.
+    pub am_daemon: bool,
     /// Policy controlling io_uring usage for file I/O (`--io-uring` / `--no-io-uring`).
     pub io_uring_policy: fast_io::IoUringPolicy,
     /// Optional override for the io_uring submission queue depth (`--io-uring-depth=N`).
@@ -309,6 +317,26 @@ pub(crate) fn block_match_without_basis(file: &str) -> io::Error {
     protocol::protocol_violation(format!(
         "got a block match with no basis file for {file} [receiver]"
     ))
+}
+
+/// Upstream's fallback when the sender named the partial-dir file as the basis
+/// and it did not open: the destination name becomes the basis name, with no
+/// basis open. A daemon that negotiated in-place partial updates refuses the
+/// peer instead and exits with `RERR_PROTOCOL`.
+///
+/// upstream: receiver.c:1109-1123
+pub(crate) fn unopened_partial_basis_fallback(
+    config: &RequestConfig,
+    file_path: &std::path::Path,
+    fname: &std::path::Path,
+) -> io::Result<std::path::PathBuf> {
+    if config.am_daemon && config.inplace_partial {
+        return Err(protocol::protocol_violation(format!(
+            "rsync: refusing unconfined partial basis for {}",
+            fname.display()
+        )));
+    }
+    Ok(file_path.to_path_buf())
 }
 
 /// Upstream's `one_inplace`, less its `fd1 != -1` term: the negotiated
@@ -536,29 +564,41 @@ fn read_response_header<R: Read>(
 
     let (file_path, local_basis_path, signature, target_size) = pending.into_parts();
 
-    // upstream: receiver.c:1025-1062 - a fuzzy or alt-dest selector names the
-    // basis on the wire, and the receiver joins the sanitized xname to the
-    // operator's basedir rather than reusing its own choice. Every other basis
-    // type keeps the locally selected path.
-    let basis_path = match ctx.wire_basis.resolve(
-        sender_attrs.fnamecmp_type,
-        sender_attrs.xname.as_deref(),
-        &file_path,
-    )? {
-        Some(named) => usable_basis(&named).or(local_basis_path),
-        None => local_basis_path,
+    let partial_dir_basis = sender_attrs.fnamecmp_type == Some(protocol::FnameCmpType::PartialDir);
+    let basis_path = if partial_dir_basis {
+        // upstream: receiver.c:1012, :1019-1020 - the sender's selector names
+        // `partialptr` as the basis, whatever the local lookup chose. Without
+        // a partial dir `partialptr` is the destination itself.
+        match ctx.config.partial_dir.as_deref() {
+            Some(dir) => crate::temp_guard::partial_dir_fname(&file_path, dir),
+            None => Some(file_path.clone()),
+        }
+    } else {
+        // upstream: receiver.c:1025-1062 - a fuzzy or alt-dest selector names
+        // the basis on the wire, and the receiver joins the sanitized xname to
+        // the operator's basedir rather than reusing its own choice. The other
+        // basis types keep the locally selected path.
+        match ctx.wire_basis.resolve(
+            sender_attrs.fnamecmp_type,
+            sender_attrs.xname.as_deref(),
+            &file_path,
+        )? {
+            Some(named) => usable_basis(&named).or(local_basis_path),
+            None => local_basis_path,
+        }
     };
 
+    let has_partial_dir = ctx.config.partial_dir.is_some();
     let use_inplace = resolve_use_inplace(
         ctx.config.inplace,
         ctx.config.inplace_partial,
-        ctx.config.partial_dir,
+        has_partial_dir,
         sender_attrs.fnamecmp_type,
     );
     let one_inplace = basis_path.is_some()
         && is_one_inplace(
             ctx.config.inplace_partial,
-            ctx.config.partial_dir,
+            has_partial_dir,
             sender_attrs.fnamecmp_type,
         );
 
@@ -578,6 +618,7 @@ fn read_response_header<R: Read>(
         target_size,
         use_inplace,
         one_inplace,
+        partial_dir_basis,
         basis_is_backup: sender_attrs.fnamecmp_type == Some(protocol::FnameCmpType::Backup),
         append_offset,
         xattr_values: sender_attrs.xattr_values,
@@ -603,6 +644,9 @@ pub(crate) struct ResponseHeader {
     /// Whether upstream's `one_inplace` applies to the named basis, less the
     /// check that it opens ([`is_one_inplace`]).
     one_inplace: bool,
+    /// Whether the sender named the partial-dir file as the basis
+    /// (`FNAMECMP_PARTIAL_DIR`), so `basis_path` is upstream's `partialptr`.
+    partial_dir_basis: bool,
     /// Whether the basis is the `--inplace --backup` pre-image copy
     /// (`FNAMECMP_BACKUP`, generator.c:2371-2399).
     basis_is_backup: bool,
@@ -760,7 +804,8 @@ mod tests {
             inplace: false,
             inplace_partial: false,
             preserve_perms: false,
-            partial_dir: false,
+            partial_dir: None,
+            am_daemon: false,
             io_uring_policy: fast_io::IoUringPolicy::Auto,
             io_uring_depth: None,
             preserve_xattrs: false,
@@ -801,7 +846,8 @@ mod tests {
             inplace: false,
             inplace_partial: false,
             preserve_perms: false,
-            partial_dir: false,
+            partial_dir: None,
+            am_daemon: false,
             io_uring_policy: fast_io::IoUringPolicy::Auto,
             io_uring_depth: None,
             preserve_xattrs: false,
@@ -1114,10 +1160,24 @@ mod tests {
         wire: Vec<u8>,
         expected_ndx: i32,
     ) -> io::Result<ResponseHeader> {
+        let pending = crate::pipeline::PendingTransfer::new_full_transfer(
+            expected_ndx,
+            std::path::PathBuf::from("data.txt"),
+            0,
+        );
+        read_header_with(receiver, wire, pending, &iflags_request_config())
+    }
+
+    /// [`read_header_for`] with a caller-chosen request and receiver config.
+    fn read_header_with(
+        receiver: &mut crate::receiver::ReceiverContext,
+        wire: Vec<u8>,
+        pending: crate::pipeline::PendingTransfer,
+        config: &RequestConfig,
+    ) -> io::Result<ResponseHeader> {
         use protocol::codec::MonotonicNdxWriter;
-        let config = iflags_request_config();
         let ctx = ResponseContext {
-            config: &config,
+            config,
             #[cfg(unix)]
             sandbox: None,
             #[cfg(unix)]
@@ -1130,11 +1190,6 @@ mod tests {
         };
         let mut reader = crate::reader::ServerReader::new_plain(std::io::Cursor::new(wire));
         let mut ndx_codec = MonotonicNdxWriter::new(31);
-        let pending = crate::pipeline::PendingTransfer::new_full_transfer(
-            expected_ndx,
-            std::path::PathBuf::from("data.txt"),
-            0,
-        );
         match read_response_header(&mut reader, &mut ndx_codec, pending, &ctx, receiver)? {
             HeaderOutcome::Header(header) => Ok(header),
             HeaderOutcome::Declined { ndx, .. } => Err(io::Error::new(
@@ -1273,6 +1328,146 @@ mod tests {
             !text.contains("cleared file index"),
             "the ordering fault must not be reported as a cleared entry: {text}"
         );
+    }
+
+    /// One echo naming the partial-dir file as the basis: NDX, iflags
+    /// `ITEM_TRANSFER | ITEM_BASIS_TYPE_FOLLOWS`, `FNAMECMP_PARTIAL_DIR`, and
+    /// an all-zero `sum_head`.
+    fn partial_dir_echo(ndx: i32) -> Vec<u8> {
+        use protocol::codec::{MonotonicNdxWriter, NdxCodec};
+        let mut wire = Vec::new();
+        MonotonicNdxWriter::new(31)
+            .write_ndx(&mut wire, ndx)
+            .expect("ndx encodes");
+        wire.extend_from_slice(&0x8800u16.to_le_bytes());
+        wire.push(0x81);
+        crate::receiver::SumHead::new(0, 0, 0, 0)
+            .write(&mut wire)
+            .expect("sum_head encodes");
+        wire
+    }
+
+    fn partial_dir_config(partial_dir: Option<&str>) -> RequestConfig {
+        RequestConfig {
+            partial_dir: partial_dir.map(std::path::PathBuf::from),
+            ..iflags_request_config()
+        }
+    }
+
+    /// The sender's `FNAMECMP_PARTIAL_DIR` selector names `partialptr` as the
+    /// basis, whatever the receiver's own lookup chose.
+    ///
+    /// WHY: the sender built its delta against the file its selector names. A
+    /// receiver that keeps its local choice applies that delta to a different
+    /// file, and with in-place partial updates it would also rewrite the wrong
+    /// file.
+    ///
+    /// upstream: receiver.c:1012, :1019-1020
+    #[test]
+    fn partial_dir_selector_names_partialptr_over_the_local_choice() {
+        let mut receiver = receiver_with_file_list(&["data.txt"], None);
+        let pending = crate::pipeline::PendingTransfer::new_whole_file_against(
+            0,
+            std::path::PathBuf::from("dir/data.txt"),
+            std::path::PathBuf::from("alt/data.txt"),
+            0,
+        );
+        let header = read_header_with(
+            &mut receiver,
+            partial_dir_echo(0),
+            pending,
+            &partial_dir_config(Some(".~tmp~")),
+        )
+        .expect("header reads");
+        assert!(header.partial_dir_basis);
+        assert_eq!(
+            header.basis_path.as_deref(),
+            Some(std::path::Path::new("dir/.~tmp~/data.txt"))
+        );
+    }
+
+    /// Without a partial dir upstream's `partialptr` is the destination itself.
+    ///
+    /// upstream: receiver.c:1012 - `partial_dir ? partial_dir_fname(fname) : fname`
+    #[test]
+    fn partial_dir_selector_without_a_partial_dir_names_the_destination() {
+        let mut receiver = receiver_with_file_list(&["data.txt"], None);
+        let pending = crate::pipeline::PendingTransfer::new_whole_file_against(
+            0,
+            std::path::PathBuf::from("dir/data.txt"),
+            std::path::PathBuf::from("alt/data.txt"),
+            0,
+        );
+        let header = read_header_with(
+            &mut receiver,
+            partial_dir_echo(0),
+            pending,
+            &partial_dir_config(None),
+        )
+        .expect("header reads");
+        assert_eq!(
+            header.basis_path.as_deref(),
+            Some(std::path::Path::new("dir/data.txt"))
+        );
+        assert!(!header.one_inplace);
+    }
+
+    /// A daemon that negotiated in-place partial updates exits with
+    /// `RERR_PROTOCOL` and upstream's line when the partial basis does not
+    /// open.
+    ///
+    /// WHY: the peer claimed a partial-dir basis the confined open refused. A
+    /// daemon must not fall back silently - the in-place partial redirect is
+    /// the unsafe peer option upstream rejects.
+    ///
+    /// upstream: receiver.c:1116-1119
+    #[test]
+    fn daemon_with_inplace_partial_refuses_an_unopened_partial_basis() {
+        let config = RequestConfig {
+            am_daemon: true,
+            inplace_partial: true,
+            ..partial_dir_config(Some(".~tmp~"))
+        };
+        let err = unopened_partial_basis_fallback(
+            &config,
+            std::path::Path::new("/mod/dir/data.txt"),
+            std::path::Path::new("dir/data.txt"),
+        )
+        .expect_err("a daemon with in-place partial updates refuses");
+        let violation = err
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<protocol::ProtocolViolation>())
+            .expect("tagged RERR_PROTOCOL");
+        assert_eq!(
+            violation.cause_line(),
+            Some("rsync: refusing unconfined partial basis for dir/data.txt")
+        );
+    }
+
+    /// Every other receiver falls back to the destination name with no basis:
+    /// a pull client, and a daemon without in-place partial updates.
+    ///
+    /// upstream: receiver.c:1122-1123 - `fnamecmp = fname`, `fd1` stays -1
+    #[test]
+    fn other_receivers_fall_back_to_the_destination_name() {
+        let dest = std::path::Path::new("/dst/dir/data.txt");
+        for (am_daemon, inplace_partial) in [(false, true), (true, false), (false, false)] {
+            let config = RequestConfig {
+                inplace_partial,
+                am_daemon,
+                ..partial_dir_config(Some(".~tmp~"))
+            };
+            let fallback = unopened_partial_basis_fallback(
+                &config,
+                dest,
+                std::path::Path::new("dir/data.txt"),
+            )
+            .expect("no refusal");
+            assert_eq!(
+                fallback, dest,
+                "am_daemon={am_daemon} inplace_partial={inplace_partial}"
+            );
+        }
     }
 
     #[cfg(unix)]

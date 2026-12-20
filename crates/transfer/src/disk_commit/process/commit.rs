@@ -454,42 +454,20 @@ pub(super) fn retain_partial_file(
             if let Some(ref backup_config) = config.backup {
                 backup_notice = make_backup(dest_path, backup_config, config.backup_env())?;
             }
-            // upstream: cleanup.c:182-183 - finish_transfer() puts the temp at
-            // the destination. The incomplete content replaces any existing
-            // file at the destination path.
+            // upstream: cleanup.c:158-184 - with no partial_dir, the abort
+            // cleanup zeros the modtime and finish_transfer() sets it on the
+            // temp, through the temp's directory and without following a
+            // symlink, before robust_rename() puts the temp at the
+            // destination (rsync.c:905-918).
+            // The normal failed-verify keep (receiver.c:1326, ok_to_set_time=0
+            // -> ATTRS_SKIP_MTIME) keeps the temp's recent mtime, so the epoch
+            // is set only when `zero_mtime` is set (the interrupt paths).
             let temp_path = cleanup_guard.path().to_path_buf();
+            if zero_mtime {
+                stamp_abort_epoch(config, &temp_path);
+            }
             match rename_config_sandboxed(config, cleanup_guard.path(), dest_path) {
                 Ok(_) => {
-                    // upstream: cleanup.c:175-181 - the signal/abort cleanup
-                    // path stamps modtime=0 on the retained partial so it
-                    // stands out as unfinished in an ls and --update does not
-                    // skip it as "up to date". Only for plain --partial, not
-                    // --partial-dir (handle_partial_dir() leaves the mtime
-                    // alone). The normal failed-verify keep (receiver.c:1326,
-                    // ok_to_set_time=0 -> ATTRS_SKIP_MTIME) does NOT zero it,
-                    // preserving the recent temp-creation mtime - so zero only
-                    // when `zero_mtime` is set (the interrupt paths).
-                    //
-                    // Use from_unix_time(0, 0) rather than FileTime::zero()
-                    // because on Windows, zero() maps to the Windows epoch
-                    // (1601-01-01) which becomes an all-zero FILETIME -
-                    // SetFileTime treats that as "do not change", silently
-                    // skipping the stamp. from_unix_time(0, 0) maps to
-                    // 1970-01-01 which is a non-zero FILETIME that Windows
-                    // will actually apply.
-                    if zero_mtime {
-                        let epoch = filetime::FileTime::from_unix_time(0, 0);
-                        if let Err(e) = fast_io::set_path_times(dest_path, None, Some(epoch), true)
-                        {
-                            logging::debug_log!(
-                                Io,
-                                1,
-                                "failed to set mtime=0 on partial file {}: {}",
-                                dest_path.display(),
-                                e
-                            );
-                        }
-                    }
                     logging::debug_log!(Io, 1, "retained partial file: {}", dest_path.display());
                     CleanupManager::global().unregister_temp_file(&temp_path);
                     cleanup_guard.keep();
@@ -531,6 +509,69 @@ pub(super) fn retain_partial_file(
         }
     }
     Ok(backup_notice)
+}
+
+/// Sets mtime 0 on an aborted plain `--partial` temp before it is renamed.
+///
+/// The temp's directory is reached the way the commit rename reaches it: the
+/// held sandbox directory when the temp lies beneath the destination,
+/// otherwise its path. The leaf is never followed. A `--temp-dir` outside the
+/// destination therefore has its parents resolved by path, as the rename next
+/// to it does; 3.5.2 opens such a temp through the ownership walk instead
+/// (rsync.c:616-637, op_pin). A failure is logged and the
+/// partial is still kept, as upstream ignores `set_file_attrs()`'s result.
+///
+/// `from_unix_time(0, 0)`, not `FileTime::zero()`: on Windows `zero()` is the
+/// Windows epoch (1601-01-01), an all-zero FILETIME that `SetFileTime` treats
+/// as "do not change", so the stamp would be skipped silently.
+/// `from_unix_time(0, 0)` is 1970-01-01, a non-zero FILETIME Windows applies.
+///
+/// upstream: cleanup.c:158-184, rsync.c:905-918 finish_transfer()
+fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
+    let epoch = filetime::FileTime::from_unix_time(0, 0);
+    if let Err(e) = set_temp_mtime(config, temp_path, epoch) {
+        logging::debug_log!(
+            Io,
+            1,
+            "failed to set mtime=0 on partial file {}: {}",
+            temp_path.display(),
+            e
+        );
+    }
+}
+
+#[cfg(unix)]
+fn set_temp_mtime(
+    config: &DiskCommitConfig,
+    temp_path: &Path,
+    mtime: filetime::FileTime,
+) -> io::Result<()> {
+    let anchored = config
+        .dest_dir
+        .as_deref()
+        .and_then(|dest_dir| Some((dest_dir, temp_path.strip_prefix(dest_dir).ok()?)));
+    let (sandbox, dest_dir, relative) = match anchored {
+        Some((dest_dir, relative)) => (config.sandbox.as_deref(), dest_dir, relative),
+        None => (None, Path::new(""), temp_path),
+    };
+    fast_io::utimensat_via_sandbox_or_fallback(
+        sandbox,
+        dest_dir,
+        relative,
+        temp_path,
+        None,
+        Some(mtime),
+        false,
+    )
+}
+
+#[cfg(not(unix))]
+fn set_temp_mtime(
+    _config: &DiskCommitConfig,
+    temp_path: &Path,
+    mtime: filetime::FileTime,
+) -> io::Result<()> {
+    fast_io::set_path_times(temp_path, None, Some(mtime), false)
 }
 
 /// Renames a temp file to its final destination, trying io_uring first.

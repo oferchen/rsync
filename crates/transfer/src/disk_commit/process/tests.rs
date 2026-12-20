@@ -1742,3 +1742,127 @@ fn commit_file_backup_anchors_on_the_pinned_destination() {
         "the received file must be committed onto the pinned destination"
     );
 }
+
+/// Seconds of `path`'s own mtime, without following a symlink.
+#[cfg(unix)]
+fn own_mtime_secs(path: &Path) -> i64 {
+    std::os::unix::fs::MetadataExt::mtime(&fs::symlink_metadata(path).unwrap())
+}
+
+/// Sets `path`'s mtime to `secs` after the epoch.
+#[cfg(unix)]
+fn set_mtime_secs(path: &Path, secs: u64) {
+    let times = fs::FileTimes::new()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+}
+
+/// A plain `--partial` config anchored on a sandbox opened at `dest_dir`.
+#[cfg(unix)]
+fn abort_partial_config(dest_dir: &Path) -> DiskCommitConfig {
+    let sandbox = fast_io::DirSandbox::open_root(dest_dir).expect("open sandbox");
+    DiskCommitConfig {
+        sandbox: Some(std::sync::Arc::new(sandbox)),
+        dest_dir: Some(dest_dir.to_path_buf()),
+        partial_mode: crate::disk_commit::PartialMode::Partial,
+        ..DiskCommitConfig::default()
+    }
+}
+
+/// An aborted `--partial` keeps the temp with mtime 0 in the directory the
+/// receiver holds, and never stamps a file reached through a parent swapped
+/// for a symlink during the abort.
+///
+/// WHY: 3.5.2 sets the epoch on the temp through the held directory, without
+/// following, and only then renames it (`utimensat(fd, ".big.X", ...,
+/// AT_SYMLINK_NOFOLLOW)` then `renameat(fd, ".big.X", fd, "big")`). Setting it
+/// by path after the rename follows the swapped `d -> outside` and zeroes
+/// the mtime of `outside/payload.bin`, a file outside the destination.
+///
+/// The swap is staged in program order: the held directory is opened first,
+/// as the receiver holds it while writing the temp, then `d` is replaced.
+///
+/// upstream: cleanup.c:158-184, rsync.c:905-918 finish_transfer()
+#[cfg(unix)]
+#[test]
+fn abort_partial_epoch_is_set_on_the_held_temp_not_through_a_swapped_parent() {
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    let real_d = dest_dir.join("d");
+    fs::create_dir_all(&real_d).unwrap();
+    let temp_path = real_d.join(".payload.bin.tmp");
+    fs::write(&temp_path, b"partial").unwrap();
+    let final_path = real_d.join("payload.bin");
+
+    let outside = staging.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let victim = outside.join("payload.bin");
+    fs::write(&victim, b"outside").unwrap();
+    set_mtime_secs(&victim, 1_500_000_000);
+
+    let config = abort_partial_config(&dest_dir);
+    let sandbox = config.sandbox.as_ref().unwrap();
+    assert!(sandbox.held_parent(Path::new("d")).is_some());
+    let moved_d = dest_dir.join("d.real");
+    fs::rename(&real_d, &moved_d).unwrap();
+    std::os::unix::fs::symlink(&outside, &real_d).unwrap();
+
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path);
+    commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+
+    assert_eq!(
+        own_mtime_secs(&victim),
+        1_500_000_000,
+        "the epoch must not reach a file through the swapped parent"
+    );
+    assert_eq!(fs::read(&victim).unwrap(), b"outside");
+    let kept = moved_d.join("payload.bin");
+    assert_eq!(fs::read(&kept).unwrap(), b"partial");
+    assert_eq!(own_mtime_secs(&kept), 0, "the kept partial carries mtime 0");
+}
+
+/// The epoch is set on the temp without following it: a temp name swapped
+/// for a symlink during the abort gets the stamp on the link itself, and
+/// the file the link names keeps its mtime.
+///
+/// WHY: 3.5.2's `utimensat(..., AT_SYMLINK_NOFOLLOW)` on the temp. A
+/// following stamp, before or after the rename, reaches the link's target.
+///
+/// upstream: rsync.c:905-913 set_file_attrs(fnametmp, ...), syscall.c
+/// do_utimensat_at()
+#[cfg(unix)]
+#[test]
+fn abort_partial_epoch_does_not_follow_a_temp_swapped_for_a_symlink() {
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    fs::create_dir(&dest_dir).unwrap();
+    let outside = staging.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let victim = outside.join("victim");
+    fs::write(&victim, b"outside").unwrap();
+    set_mtime_secs(&victim, 1_500_000_000);
+
+    let temp_path = dest_dir.join(".payload.bin.tmp");
+    std::os::unix::fs::symlink(&victim, &temp_path).unwrap();
+    let final_path = dest_dir.join("payload.bin");
+
+    let config = abort_partial_config(&dest_dir);
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path);
+    commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+
+    assert_eq!(
+        own_mtime_secs(&victim),
+        1_500_000_000,
+        "the epoch must not follow the swapped temp"
+    );
+    assert_eq!(own_mtime_secs(&final_path), 0, "the link itself is stamped");
+}
