@@ -40,25 +40,59 @@ fn upstream() -> Option<PathBuf> {
 #[derive(Debug, PartialEq, Eq)]
 struct Served {
     status: Option<i32>,
-    /// Every file the pull delivered, sorted.
+    /// Every file the receiving side holds after the transfer, sorted.
     files: Vec<String>,
     /// The cause the daemon logged for a refused module, if any.
     cause: Option<String>,
 }
 
-/// Pulls module `m` from `daemon`, configured with `params` (one directive per
-/// line). `{RULES}` in a directive names a file outside the module holding
-/// `rules`.
-fn module_pull(daemon: &Path, params: &[&str], rules: &str) -> Served {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    let module = root.join("mod");
-    for name in MODULE_FILES {
-        let path = module.join(name);
+/// One transfer through module `m`.
+#[derive(Clone, Copy, Debug)]
+enum Transfer {
+    /// Pulls `path` of a module holding `files` into an empty directory.
+    Pull {
+        files: &'static [&'static str],
+        path: &'static str,
+    },
+    /// Pushes `files` into `path` of an empty, writable module.
+    Push {
+        files: &'static [&'static str],
+        path: &'static str,
+    },
+}
+/// The pull every older cell makes: the whole module of [`MODULE_FILES`].
+const ROOT_PULL: Transfer = Transfer::Pull {
+    files: MODULE_FILES,
+    path: "",
+};
+fn seed(dir: &Path, files: &[&str]) {
+    for name in files {
+        let path = dir.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, format!("{name}\n")).unwrap();
     }
-    fs::create_dir_all(root.join("dst")).unwrap();
+}
+/// Runs `transfer` against `daemon`, configured with `params` (one directive
+/// per line), with the 3.5.2 client. `{RULES}` in a directive names a file
+/// outside the module holding `rules`. `files` in the result is what the
+/// receiving side holds afterwards: the destination of a pull, the module
+/// after a push.
+fn module_transfer(daemon: &Path, params: &[&str], rules: &str, transfer: Transfer) -> Served {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let module = root.join("mod");
+    let (files, path, push) = match transfer {
+        Transfer::Pull { files, path } => (files, path, false),
+        Transfer::Push { files, path } => (files, path, true),
+    };
+    let (src, dst) = if push {
+        (root.join("src"), module.clone())
+    } else {
+        (module.clone(), root.join("dst"))
+    };
+    seed(&src, files);
+    fs::create_dir_all(module.join(path)).unwrap();
+    fs::create_dir_all(&dst).unwrap();
     let rules_path = root.join("rules");
     fs::write(&rules_path, rules).unwrap();
     let log = root.join("log");
@@ -67,6 +101,9 @@ fn module_pull(daemon: &Path, params: &[&str], rules: &str) -> Served {
         log.display(),
         module.display()
     );
+    if push {
+        config.push_str("    read only = no\n");
+    }
     for param in params {
         let param = param.replace("{RULES}", &rules_path.display().to_string());
         let _ = writeln!(config, "    {param}");
@@ -80,15 +117,18 @@ fn module_pull(daemon: &Path, params: &[&str], rules: &str) -> Served {
         .arg("--config")
         .arg(&config_path);
     let process = InetdServer::start(listener, command).expect("spawn daemon");
+    let url = format!("rsync://127.0.0.1:{}/m/{path}", process.port());
     let mut command = Command::new(upstream().unwrap());
-    command
-        .arg("-r")
-        .arg(format!("rsync://127.0.0.1:{}/m/", process.port()))
-        .arg(format!("{}/", root.join("dst").display()));
+    command.arg("-r");
+    if push {
+        command.arg(format!("{}/", src.display())).arg(url);
+    } else {
+        command.arg(url).arg(format!("{}/", dst.display()));
+    }
     let status = match run_deadlined(&mut command, BUDGET).unwrap() {
         Deadlined::Finished { status, .. } => status.code(),
         Deadlined::Expired { budget, stderr, .. } => panic!(
-            "TIMEOUT: module {params:?} on {} still running after {budget:?}: {}",
+            "TIMEOUT: {transfer:?} with {params:?} on {} still running after {budget:?}: {}",
             daemon.display(),
             String::from_utf8_lossy(&stderr)
         ),
@@ -96,7 +136,7 @@ fn module_pull(daemon: &Path, params: &[&str], rules: &str) -> Served {
     process.finish().expect("finish daemon");
     Served {
         status,
-        files: files_under(&root.join("dst")),
+        files: files_under(&dst),
         cause: logged_cause(&fs::read_to_string(&log).unwrap_or_default(), &root),
     }
 }
@@ -144,12 +184,16 @@ fn logged_cause(log: &str, root: &Path) -> Option<String> {
 
 /// Asserts both daemons serve `params` alike, returning what they agree on.
 fn assert_parity(params: &[&str], rules: &str) -> Option<Served> {
+    assert_transfer_parity(params, rules, ROOT_PULL)
+}
+/// Asserts both daemons end `transfer` alike under `params`.
+fn assert_transfer_parity(params: &[&str], rules: &str, transfer: Transfer) -> Option<Served> {
     let upstream = upstream()?;
-    let expected = module_pull(&upstream, params, rules);
-    let actual = module_pull(&oc_rsync(), params, rules);
+    let expected = module_transfer(&upstream, params, rules, transfer);
+    let actual = module_transfer(&oc_rsync(), params, rules, transfer);
     assert_eq!(
         actual, expected,
-        "oc vs upstream 3.5.2 for {params:?} / {rules:?}"
+        "oc vs upstream 3.5.2 for {params:?} / {rules:?} / {transfer:?}"
     );
     Some(actual)
 }
@@ -180,8 +224,9 @@ fn a_rule_naming_both_sides_is_kept_and_a_sender_rule_dropped() {
 }
 
 /// XFLG_ABS_IF_SLASH counts the slashes of the pattern without its trailing
-/// one (exclude.c:287-306), so `d/` is unanchored and hides `sub/d` too, while
-/// `sub/d/` is anchored. XFLG_DIR2WILD3 turns both into `.../***`.
+/// one (exclude.c:287-306), so `d/` is a name rule and hides `sub/d` too,
+/// while `sub/d/` is an absolute-path rule, still unanchored. XFLG_DIR2WILD3
+/// turns both into `.../***`.
 #[test]
 fn a_trailing_slash_does_not_anchor_a_module_rule() {
     for rule in ["exclude = d/", "exclude = sub/d/", "filter = - d/"] {
@@ -246,4 +291,80 @@ fn a_refused_directive_is_logged_and_sends_nothing() {
             assert!(served.cause.is_some(), "{params:?}: no logged cause");
         }
     }
+}
+/// The same name at the module root, one and two directories down.
+const DEPTHS: &[&str] = &["hid/f", "x/hid/f", "x/y/hid/f"];
+/// What `mod/x/` holds of [`DEPTHS`], for a transfer of that directory.
+const BELOW_X: &[&str] = &["hid/f", "y/hid/f"];
+/// Runs `params` over `transfer` on both daemons and asserts, beyond their
+/// parity, what the receiving side ends with.
+fn assert_served(params: &[&str], transfer: Transfer, files: &[&str]) {
+    if let Some(served) = assert_transfer_parity(params, "", transfer) {
+        assert_eq!(served.files, files, "{params:?} / {transfer:?}: {served:?}");
+    }
+}
+/// XFLG_ABS_IF_SLASH only sets FILTRULE_ABS_PATH on a rule with an interior
+/// slash (exclude.c:297-306); the rule stays unanchored and matches the last
+/// `slash_cnt + 1` elements of the module-relative path (exclude.c:1022-1027,
+/// :1046-1050). So `hid/f` hides and refuses `hid/f` at every depth, and an
+/// include of it beats a later, broader exclude at every depth.
+#[test]
+fn a_slashed_module_rule_matches_at_every_depth() {
+    let pull = Transfer::Pull {
+        files: DEPTHS,
+        path: "",
+    };
+    let push = Transfer::Push {
+        files: DEPTHS,
+        path: "",
+    };
+    for rule in [
+        "exclude = hid/f",
+        "exclude = hid/*",
+        "exclude = hid/**",
+        "filter = - hid/f",
+    ] {
+        assert_served(&[rule], pull, &[]);
+        assert_served(&[rule], push, &[]);
+    }
+    assert_served(&["exclude = y/hid/"], pull, &["hid/f", "x/hid/f"]);
+    assert_served(&["exclude = y/hid/"], push, &["hid/f", "x/hid/f"]);
+    assert_served(&["include = hid/f", "exclude = f"], pull, DEPTHS);
+}
+/// The rows that already matched 3.5.2: a leading `/` anchors at the module
+/// root (exclude.c:1041-1044), a slashless rule matches the name, `**/`
+/// matches at any depth and `x/hid/f` needs its three elements.
+#[test]
+fn anchored_and_slashless_module_rules_keep_their_reach() {
+    let pull = Transfer::Pull {
+        files: DEPTHS,
+        path: "",
+    };
+    assert_served(&["exclude = /hid/f"], pull, &["x/hid/f", "x/y/hid/f"]);
+    assert_served(&["exclude = x/hid/f"], pull, &["hid/f", "x/y/hid/f"]);
+    for rule in ["exclude = f", "exclude = **/hid/f", "exclude = hid/"] {
+        assert_served(&[rule], pull, &[]);
+    }
+}
+/// A transfer of `mod/x/` judges each name joined to `x`, the directory's
+/// module-relative path (exclude.c:1022-1027): `hid/f` still matches both
+/// files below it and `y/hid/f` the deeper one, while `/hid/f` names only the
+/// module root's file and `/x/hid/f` names `x/hid/f`.
+#[test]
+fn a_module_rule_judges_a_subdirectory_transfer_by_the_module_path() {
+    let pull = Transfer::Pull {
+        files: DEPTHS,
+        path: "x/",
+    };
+    let push = Transfer::Push {
+        files: BELOW_X,
+        path: "x/",
+    };
+    assert_served(&["exclude = hid/f"], pull, &[]);
+    assert_served(&["exclude = hid/f"], push, &[]);
+    assert_served(&["exclude = y/hid/f"], pull, &["hid/f"]);
+    assert_served(&["exclude = y/hid/f"], push, &["x/hid/f"]);
+    assert_served(&["exclude = /hid/f"], pull, BELOW_X);
+    assert_served(&["exclude = /x/hid/f"], pull, &["y/hid/f"]);
+    assert_served(&["exclude = /x/hid/f"], push, &["x/y/hid/f"]);
 }
