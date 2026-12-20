@@ -8,8 +8,10 @@
 //! move onto whatever file that link reaches.
 #![cfg(unix)]
 
+use engine::local_copy::DestinationWriteGuard;
 use engine::util::cleanup::finalize_partial;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -103,4 +105,43 @@ fn the_insecure_links_optout_follows_a_foreign_owned_link() {
     finalize_partial(&temp, Some(&partial_dest), true);
 
     assert_eq!(fs::read(&partial_dest).unwrap(), b"decoy");
+}
+
+/// A commit whose rename is refused unlinks the temp by its path, as rsync
+/// 3.5.2's finish_transfer() does (rsync.c:918-926: `rename %s -> "%s"`, then
+/// do_unlink_at(fnametmp), the plain unlink of syscall.c:895-899 because
+/// operator_path_resolve is off there). With an outside `--temp-dir` swapped
+/// for a foreign-owned symlink, the walk refuses the move into the
+/// destination, and the by-path unlink then removes the file the link
+/// reaches - it is neither moved nor kept. This pins behaviour the commit path
+/// already had before the abort-keep fix.
+#[test]
+fn a_refused_commit_from_a_foreign_owned_temp_dir_unlinks_the_temp_by_path() {
+    let root = tempfile::tempdir().unwrap();
+    let dest_dir = root.path().join("dest");
+    let tmpd = root.path().join("tmpd");
+    let outside = root.path().join("outside");
+    fs::create_dir(&dest_dir).unwrap();
+    fs::create_dir(&tmpd).unwrap();
+    let dest = dest_dir.join("f");
+    let (guard, mut file) =
+        DestinationWriteGuard::new_confined(&dest, true, None, Some(&tmpd), Some(&dest_dir))
+            .unwrap();
+    file.write_all(b"data").unwrap();
+    drop(file);
+    let temp_name = guard.staging_path().file_name().unwrap().to_owned();
+    fs::rename(&tmpd, &outside).unwrap();
+    symlink(&outside, &tmpd).unwrap();
+    let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+
+    assert!(
+        guard.commit().is_err(),
+        "the walk refuses the foreign-owned link"
+    );
+
+    assert!(!dest.exists(), "nothing is moved into the destination");
+    assert!(
+        !outside.join(&temp_name).exists(),
+        "rsync 3.5.2 unlinks the temp by path after the failed rename"
+    );
 }

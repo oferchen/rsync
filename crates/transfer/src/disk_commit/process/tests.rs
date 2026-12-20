@@ -2115,7 +2115,7 @@ fn abort_epoch_on_an_unopenable_outside_temp_falls_back_only_when_unprivileged()
             am_root,
             ..abort_partial_config(&dest_dir)
         };
-        let _ = commit::stamp_abort_epoch(&config, &temp_path);
+        commit::stamp_abort_epoch(&config, &temp_path);
 
         assert_eq!(own_mtime_secs(&temp_path), expected, "am_root {am_root:?}");
     }
