@@ -485,12 +485,16 @@ impl GeneratorContext {
             // upstream: options.c:2371-2372 - `if (files_from) { ... if
             // (xfer_dirs < 0) xfer_dirs = 1; }`. A --files-from run always
             // transfers directories, so the flist.c:2963 skip is inert here.
+            // upstream: flist.c:3003 - only a SLASH_ENDING_NAME / DOTDIR_NAME
+            // entry (`entry.recurse`) is listed with its contents when
+            // recursion is off.
             if !self.try_walk_source_entry_dedup(
                 &entry.base,
                 &entry.path,
                 Some(&scoped),
                 true,
                 operand_has_dotdir_marker(&entry.path),
+                self.config.flags.recursive || entry.recurse,
                 false,
             )? {
                 continue;

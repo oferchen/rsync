@@ -1436,3 +1436,61 @@ mod compressed_delta_tests {
         assert!(result.is_err(), "should fail without header");
     }
 }
+
+/// A protocol-29 batch has no content-dir bit; the replay infers it from the
+/// batch's recorded `recurse` flag (upstream flist.c:1486-1505
+/// `in_del_hier = recurse`). A `-d` batch must not mark a listed
+/// subdirectory as content, or `--delete` empties it on replay.
+mod legacy_content_dir {
+    use super::*;
+    use protocol::flist::{FileEntry as ProtocolFileEntry, FileListWriter};
+
+    fn replayed_sub_is_content_dir(recurse: bool) -> bool {
+        let temp_dir = test_support::create_tempdir();
+        let batch_path = temp_dir.path().join("dirs29.batch");
+        let write_config = BatchConfig::new(
+            BatchMode::Write,
+            batch_path.to_string_lossy().to_string(),
+            29,
+        );
+        let mut writer = BatchWriter::new(write_config).unwrap();
+        let flags = BatchFlags {
+            recurse,
+            ..Default::default()
+        };
+        writer.write_header(flags).unwrap();
+
+        let protocol = protocol::ProtocolVersion::try_from(29u8).unwrap();
+        let mut flist_writer = FileListWriter::new(protocol);
+        let mut root = ProtocolFileEntry::new_directory(".".into(), 0o755);
+        root.set_top_dir(true);
+        let sub = ProtocolFileEntry::new_directory("sub".into(), 0o755);
+        let mut buf = Vec::new();
+        flist_writer.write_entry(&mut buf, &root).unwrap();
+        flist_writer.write_entry(&mut buf, &sub).unwrap();
+        flist_writer.write_end(&mut buf, None).unwrap();
+        writer.write_data(&buf).unwrap();
+        writer.finalize().unwrap();
+
+        let read_config = BatchConfig::new(
+            BatchMode::Read,
+            batch_path.to_string_lossy().to_string(),
+            29,
+        );
+        let mut reader = BatchReader::new(read_config).unwrap();
+        reader.read_header().unwrap();
+        let entries = reader.read_protocol_flist().unwrap();
+        assert_eq!(entries[1].name(), "sub");
+        entries[1].content_dir()
+    }
+
+    #[test]
+    fn dirs_batch_replay_does_not_sweep_a_listed_subdirectory() {
+        assert!(!replayed_sub_is_content_dir(false));
+    }
+
+    #[test]
+    fn recursive_batch_replay_sweeps_subdirectories() {
+        assert!(replayed_sub_is_content_dir(true));
+    }
+}

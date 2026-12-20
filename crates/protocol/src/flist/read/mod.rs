@@ -125,6 +125,18 @@ pub struct FileListReader {
     /// are rejected. When true, leading slashes are stripped instead.
     /// upstream: flist.c:1081 `!relative_paths && *thisname == '/'`
     relative_paths: bool,
+    /// Whether `--recursive` (`-r`) is active - upstream `recurse`.
+    ///
+    /// Below protocol 30 it decides whether a top dir opens a delete
+    /// hierarchy whose subdirectories are content dirs.
+    /// upstream: flist.c:1490 `in_del_hier = recurse`
+    recurse: bool,
+    /// Whether the entries now arriving are below the last top dir.
+    /// upstream: flist.c:1024 `static int in_del_hier`
+    in_del_hier: bool,
+    /// Wire-name length of the top dir that opened the delete hierarchy.
+    /// upstream: flist.c:1023 `static unsigned int del_hier_name_len`
+    del_hier_name_len: usize,
     /// Wire NDX start of the current flist segment.
     ///
     /// Used to distinguish abbreviated vs unabbreviated hardlink followers.
@@ -210,6 +222,9 @@ impl FileListReader {
             iconv: None,
             symlink_iconv: false,
             relative_paths: false,
+            recurse: true,
+            in_del_hier: false,
+            del_hier_name_len: 0,
             ndx_start: 0,
             dirname_interner: PathInterner::new(),
             peer_io_error: 0,
@@ -251,6 +266,9 @@ impl FileListReader {
             iconv: None,
             symlink_iconv: false,
             relative_paths: false,
+            recurse: true,
+            in_del_hier: false,
+            del_hier_name_len: 0,
             ndx_start: 0,
             dirname_interner: PathInterner::new(),
             peer_io_error: 0,
@@ -437,6 +455,65 @@ impl FileListReader {
     pub const fn with_relative_paths(mut self, relative: bool) -> Self {
         self.relative_paths = relative;
         self
+    }
+
+    /// Sets whether `--recursive` (`-r`) is active. Defaults to true.
+    ///
+    /// Below protocol 30 the wire carries no content-dir bit, so the receiver
+    /// infers it: only a recursive transfer makes the directories below a top
+    /// dir content dirs, which `--delete` then sweeps.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:1486-1505`: `in_del_hier = recurse`
+    #[inline]
+    #[must_use]
+    pub const fn with_recurse(mut self, recurse: bool) -> Self {
+        self.recurse = recurse;
+        self
+    }
+
+    /// Infers a directory's content-dir flag below protocol 30, where the
+    /// wire carries only `XMIT_TOP_DIR`.
+    ///
+    /// A top dir is a content dir and, under `--recursive`, opens a delete
+    /// hierarchy: the directories after it are content dirs until a
+    /// `--relative` name leaves the top dir's path. Without `--recursive` no
+    /// other directory is a content dir, so `-d --delete` sweeps only the
+    /// operands the sender marked.
+    ///
+    /// `shared_len` is the wire name's prefix shared with the previous entry
+    /// (upstream `l1`); the wire name itself is the compression state's
+    /// current name (upstream `lastname`).
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:1486-1505` `recv_file_entry()`
+    fn legacy_content_dir(&mut self, top_dir: bool, is_root_dot: bool, shared_len: usize) -> bool {
+        let wire_name = self.state.prev_name();
+        if top_dir {
+            self.in_del_hier = self.recurse;
+            // upstream: flist.c:1491 - `F_DEPTH(file) == 0` only for `.`
+            let mut len = if is_root_dot { 0 } else { wire_name.len() };
+            if self.relative_paths && len > 2 && wire_name[..len].ends_with(b"/.") {
+                len -= 2;
+            }
+            self.del_hier_name_len = len;
+            return true;
+        }
+        if !self.in_del_hier {
+            return false;
+        }
+        let len = self.del_hier_name_len;
+        if !self.relative_paths
+            || len == 0
+            || (shared_len >= len && wire_name.get(len) == Some(&b'/'))
+        {
+            true
+        } else {
+            self.in_del_hier = false;
+            false
+        }
     }
 
     /// Returns the statistics collected during file list reading.
@@ -643,7 +720,7 @@ impl FileListReader {
         // is decoded, so a list past --max-alloc is refused at that entry.
         self.flist_growth.push(self.list_role())?;
 
-        let name = self.read_name(reader, flags)?;
+        let (name, shared_len) = self.read_name(reader, flags)?;
 
         // upstream: flist.c:2427 - sender rejects empty names; we enforce the
         // same invariant as defense-in-depth against a malicious sender.
@@ -893,7 +970,13 @@ impl FileListReader {
             entry.set_crtime(crtime);
         }
         if entry.is_dir() {
-            entry.set_content_dir(metadata.content_dir);
+            let content_dir = if self.protocol.as_u8() < 30 {
+                let is_root_dot = entry.path().as_os_str() == ".";
+                self.legacy_content_dir(flags.top_dir(), is_root_dot, shared_len)
+            } else {
+                metadata.content_dir
+            };
+            entry.set_content_dir(content_dir);
         }
         if let Some((dev, ino)) = hardlink_dev_ino {
             entry.set_hardlink_dev(dev);

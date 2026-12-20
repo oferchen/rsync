@@ -99,6 +99,9 @@ enum WalkStep {
         path: PathBuf,
         metadata: fast_io::EntryMetadata,
         is_top_level: bool,
+        /// Whether a directory at `path` is listed with its contents
+        /// (upstream `FLAG_CONTENT_DIR`).
+        content_dir: bool,
     },
     /// A directory child straight out of the batch stat.
     ///
@@ -337,6 +340,8 @@ impl GeneratorContext {
     /// # Upstream Reference
     ///
     /// - `flist.c:2491-2511` - `link_stat` + `missing_args` handling per source
+    /// - `flist.c:3003` - a directory operand is listed with its contents only
+    ///   under `recurse || (xfer_dirs && name_type != NORMAL_NAME)`
     pub(in crate::generator) fn try_walk_source_entry(
         &mut self,
         base: &Path,
@@ -352,7 +357,16 @@ impl GeneratorContext {
         // upstream: flist.c:2978 - only a non-daemon sender reading explicit
         // operands (never a --files-from list, `use_ff_fd`) pins source roots.
         let remember_root = !self.config.connection.is_daemon_connection;
-        self.try_walk_source_entry_dedup(base, path, None, xfer_dirs, is_dotdir, remember_root)
+        let content_dir = self.config.flags.recursive || is_dotdir;
+        self.try_walk_source_entry_dedup(
+            base,
+            path,
+            None,
+            xfer_dirs,
+            is_dotdir,
+            content_dir,
+            remember_root,
+        )
     }
 
     /// Reports a source operand whose DOTDIR `dir` half cannot be entered.
@@ -445,6 +459,10 @@ impl GeneratorContext {
     /// `remember_root` pins the operand's source root for the content open;
     /// it is false for a `--files-from` entry and for a daemon sender.
     ///
+    /// `content_dir` is upstream's `recurse || (xfer_dirs && name_type !=
+    /// NORMAL_NAME)` for this operand: whether a directory operand is listed
+    /// as `FLAG_TOP_DIR | FLAG_CONTENT_DIR` or with neither flag.
+    ///
     /// # Upstream Reference
     ///
     /// - `flist.c:1368` - `check_filter(&implied_filter_list, ...)` rejects
@@ -458,6 +476,7 @@ impl GeneratorContext {
         emitted_dirs: Option<&HashSet<PathBuf>>,
         xfer_dirs: bool,
         is_dotdir: bool,
+        content_dir: bool,
         remember_root: bool,
     ) -> io::Result<bool> {
         // Record the transfer root so per-directory merge files re-anchor their
@@ -555,7 +574,7 @@ impl GeneratorContext {
                     return Ok(false);
                 }
                 // Path exists - pass pre-resolved metadata directly.
-                self.walk_path_with_metadata(base, path.to_path_buf(), metadata, true)?;
+                self.walk_path_with_metadata(base, path.to_path_buf(), metadata, content_dir)?;
                 Ok(true)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -623,9 +642,10 @@ impl GeneratorContext {
 
     /// Walks a path with pre-resolved metadata, skipping the initial stat call.
     ///
-    /// `is_top_level` is `true` only for the direct source arguments; recursive
-    /// descents into directory children always pass `false`. The flag controls
-    /// whether the directory entry receives `XMIT_TOP_DIR` (upstream `FLAG_TOP_DIR`).
+    /// `path` is a direct source argument. `content_dir` says whether a
+    /// directory there is listed as `FLAG_TOP_DIR | FLAG_CONTENT_DIR`;
+    /// directories found below it carry `FLAG_CONTENT_DIR` only under
+    /// recursion (`flist.c:2762`).
     ///
     /// This is the inner implementation shared by `walk_path` (which resolves
     /// metadata itself) and the batched-stat path (which pre-resolves metadata
@@ -635,21 +655,22 @@ impl GeneratorContext {
         base: &Path,
         path: PathBuf,
         metadata: fast_io::EntryMetadata,
-        is_top_level: bool,
+        content_dir: bool,
     ) -> io::Result<()> {
         let mut stack = vec![WalkStep::Visit {
             path,
             metadata,
-            is_top_level,
+            is_top_level: true,
+            content_dir,
         }];
         // Under the lazy producer the top-level source is scanned one
         // level only - its subdirectories are emitted but not descended
         // (upstream send_directory with FLAG_DIVERT_DIRS). The diverted dirs
         // become the on-demand work list, seeded into the directory tree by the
         // partition seam. A diverted directory entry carries the identical wire
-        // bytes to a recursively-walked one (content_dir is set unconditionally
-        // in `new_directory`, independent of descent), so the initial segment is
-        // byte-identical to the eager path's top-level entries.
+        // bytes to a recursively-walked one (content_dir follows `recursive`,
+        // independent of descent), so the initial segment is byte-identical to
+        // the eager path's top-level entries.
         let scope = if self.lazy_producer_active {
             WalkScope::one_level(base)
         } else {
@@ -676,12 +697,20 @@ impl GeneratorContext {
                     path,
                     metadata,
                     is_top_level,
-                } => self.visit_walk_entry(scope, path, metadata, is_top_level)?,
+                    content_dir,
+                } => self.visit_walk_entry(scope, path, metadata, is_top_level, content_dir)?,
                 WalkStep::VisitChild(result) => {
                     match self.resolve_child_metadata(scope.base, result) {
-                        Some((path, metadata)) => {
-                            self.visit_walk_entry(scope, path, metadata, false)?
-                        }
+                        // upstream: flist.c:2762 - send_directory() hands every
+                        // child the walk's `flags`, which carry FLAG_CONTENT_DIR
+                        // only under recursion.
+                        Some((path, metadata)) => self.visit_walk_entry(
+                            scope,
+                            path,
+                            metadata,
+                            false,
+                            self.config.flags.recursive,
+                        )?,
                         None => None,
                     }
                 }
@@ -736,6 +765,7 @@ impl GeneratorContext {
         path: PathBuf,
         metadata: fast_io::EntryMetadata,
         is_top_level: bool,
+        content_dir: bool,
     ) -> io::Result<Option<PathBuf>> {
         let relative = path.strip_prefix(scope.base).unwrap_or(&path).to_path_buf();
 
@@ -819,20 +849,29 @@ impl GeneratorContext {
             }
         };
 
-        // upstream: flist.c:2538 - top-level source directories carry
-        // FLAG_TOP_DIR so delete_in_dir() can scope deletions. Under
-        // --relative the directory entry has a non-empty relative name (e.g.
-        // "tmp/dbg/src/usr/bin") instead of ".", but it still needs the flag.
-        if is_top_level && metadata.is_dir() {
-            entry.set_top_dir(true);
+        // upstream: flist.c:3003-3021 - a directory operand carries
+        // FLAG_TOP_DIR | FLAG_CONTENT_DIR so delete_in_dir() can scope
+        // deletions, but only when its contents are listed; otherwise it goes
+        // out with neither flag. Under --relative the entry has a non-empty
+        // relative name (e.g. "tmp/dbg/src/usr/bin") instead of ".". A
+        // directory below an operand has FLAG_CONTENT_DIR only under recursion
+        // (flist.c:2762), so without -r the receiver never sweeps it
+        // (generator.c:1961-1966, :417).
+        if metadata.is_dir() {
+            entry.set_top_dir(is_top_level && content_dir);
+            entry.set_content_dir(content_dir);
         }
 
         // Under `FLAG_DIVERT_DIRS` the entry is still emitted; only the descent
         // is withheld, so the directory becomes work for a later scan instead
         // of being expanded into this one.
-        let descend =
-            (metadata.is_dir() && self.config.flags.recursive && scope.descends_into_subdirs())
-                .then(|| path.clone());
+        // upstream: flist.c:3017-3018 - without -r, a content-dir operand
+        // (SLASH_ENDING_NAME / DOTDIR_NAME) is still expanded one level by
+        // send_if_directory(); its children carry no FLAG_CONTENT_DIR.
+        let descend = (metadata.is_dir()
+            && (self.config.flags.recursive || (is_top_level && content_dir))
+            && scope.descends_into_subdirs())
+        .then(|| path.clone());
         self.push_file_item(entry, path);
         Ok(descend)
     }

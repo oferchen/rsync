@@ -31,11 +31,13 @@ impl FileListReader {
     /// - If `XMIT_LONG_NAME`: read via codec (4-byte LE for proto < 30, varint for >= 30)
     /// - Read `suffix_len` bytes as the name suffix
     /// - Concatenate: `prev_name[..same_len] + suffix`
+    ///
+    /// Returns the name and `same_len` (upstream `l1`).
     pub(super) fn read_name<R: Read + ?Sized>(
         &mut self,
         reader: &mut R,
         flags: FileFlags,
-    ) -> io::Result<Vec<u8>> {
+    ) -> io::Result<(Vec<u8>, usize)> {
         let same_len = if flags.same_name() {
             let mut byte = [0u8; 1];
             reader.read_exact(&mut byte)?;
@@ -91,7 +93,7 @@ impl FileListReader {
 
         self.state.update_name(&name);
 
-        Ok(name)
+        Ok((name, same_len))
     }
 
     /// Applies iconv encoding conversion to a filename.

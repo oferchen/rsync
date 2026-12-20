@@ -8884,3 +8884,198 @@ fn lazy_producer_applies_ancestor_dir_merge_rules() {
         "lazy producer must filter like the whole-tree walk"
     );
 }
+
+/// Directory flags a sender puts on the wire, which decide what a receiver
+/// running `--delete` may sweep.
+///
+/// upstream: flist.c:2762 - `flags = recurse ? FLAG_CONTENT_DIR : 0`, and
+/// flist.c:3003-3021 - a top-level directory gets
+/// `FLAG_TOP_DIR | FLAG_CONTENT_DIR` only under `-r`, or under `-d` when its
+/// name ends in `/` or is `.` (`name_type != NORMAL_NAME`). flist.c:733-741
+/// writes a directory without `FLAG_CONTENT_DIR` as `XMIT_NO_CONTENT_DIR`
+/// (protocol 30+), and below protocol 30 only `XMIT_TOP_DIR` is sent, which
+/// the receiver turns into a content dir (flist.c:1486-1502). A receiver
+/// deletes extraneous files only inside content dirs (generator.c:1961-1966,
+/// :417), so a directory listed without its contents must never carry the
+/// content flag or every receiver empties it.
+mod dirs_content_dir_flags {
+    use super::*;
+    use protocol::flist::{FileEntry, FileFlags, FileListWriter};
+
+    /// Encodes `entry` as the first entry of a fresh list and returns the flag
+    /// bits a receiver reads back (flist.c send_file_entry / recv_file_entry).
+    fn wire_flags(entry: &FileEntry, protocol: u8) -> FileFlags {
+        let mut buf = Vec::new();
+        FileListWriter::new(ProtocolVersion::try_from(protocol).unwrap())
+            .write_entry(&mut buf, entry)
+            .unwrap();
+        let primary = FileFlags::new(buf[0], 0);
+        if primary.has_extended() {
+            FileFlags::new(buf[0], buf[1])
+        } else {
+            primary
+        }
+    }
+
+    /// Builds `src/{sub/keep, f}` and a generator listing it with `-d`
+    /// (`recursive == false`) or `-r`.
+    fn fixture(protocol: u8, recursive: bool) -> (TempDir, PathBuf, GeneratorContext) {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub").join("keep"), b"k").unwrap();
+        fs::write(src.join("f"), b"f").unwrap();
+        let handshake = test_handshake_with_protocol(protocol);
+        let mut config = test_config();
+        config.protocol = ProtocolVersion::try_from(protocol).unwrap();
+        config.args = vec![OsString::from(&src)];
+        config.flags.dirs = !recursive;
+        config.flags.recursive = recursive;
+        let ctx = GeneratorContext::new_for_test(&handshake, config);
+        (temp_dir, src, ctx)
+    }
+
+    /// Returns `(XMIT_TOP_DIR, XMIT_NO_CONTENT_DIR)` as sent for directory `name`.
+    fn dir_flags(ctx: &GeneratorContext, name: &str, protocol: u8) -> (bool, bool) {
+        let entry = ctx
+            .file_list()
+            .iter()
+            .find(|e| e.is_dir() && String::from_utf8_lossy(&e.name_bytes()) == name)
+            .unwrap_or_else(|| panic!("directory {name:?} must be listed"));
+        let flags = wire_flags(entry, protocol);
+        (flags.top_dir(), flags.no_content_dir())
+    }
+
+    fn names(ctx: &GeneratorContext) -> Vec<String> {
+        ctx.file_list()
+            .iter()
+            .map(|e| String::from_utf8_lossy(&e.name_bytes()).into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn dirs_slash_operand_child_dir_is_sent_without_content() {
+        // `-d --delete src/ dst/`: `.` is listed with its contents, `sub` is
+        // not. With the content flag on `sub` a receiver deletes dst/sub/keep
+        // although src/sub/keep exists (the data loss this pins).
+        let (_tmp, src, mut ctx) = fixture(32, false);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(
+            dir_flags(&ctx, ".", 32),
+            (true, false),
+            "slash operand `.` is FLAG_TOP_DIR | FLAG_CONTENT_DIR (flist.c:3003)"
+        );
+        assert_eq!(
+            dir_flags(&ctx, "sub", 32),
+            (false, true),
+            "a child dir under -d must go out as XMIT_NO_CONTENT_DIR (flist.c:2762, :740)"
+        );
+    }
+
+    #[test]
+    fn dirs_plain_operand_is_sent_without_content_or_top_dir() {
+        // `-d --delete src dst/`: a NORMAL_NAME operand is sent with `flags`
+        // alone - neither FLAG_TOP_DIR nor FLAG_CONTENT_DIR (flist.c:3003-3021) -
+        // so a receiver never sweeps dst/src.
+        let (_tmp, src, mut ctx) = fixture(32, false);
+        ctx.build_file_list(&[src]).unwrap();
+        assert_eq!(
+            names(&ctx),
+            ["src"],
+            "a NORMAL_NAME operand is listed alone"
+        );
+        assert_eq!(
+            dir_flags(&ctx, "src", 32),
+            (false, true),
+            "plain -d operand must go out as XMIT_NO_CONTENT_DIR without XMIT_TOP_DIR"
+        );
+    }
+
+    #[test]
+    fn dirs_below_protocol_30_marks_only_the_content_operand_top_dir() {
+        // Protocol 29 has no XMIT_NO_CONTENT_DIR: a receiver treats an
+        // XMIT_TOP_DIR entry as a content dir (flist.c:1486-1502), so only the
+        // slash operand may carry it.
+        let (_tmp, src, mut ctx) = fixture(29, false);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert!(
+            dir_flags(&ctx, ".", 29).0,
+            "slash operand keeps XMIT_TOP_DIR"
+        );
+        assert!(
+            !dir_flags(&ctx, "sub", 29).0,
+            "child dir has no XMIT_TOP_DIR"
+        );
+
+        let (_tmp, src, mut ctx) = fixture(29, false);
+        ctx.build_file_list(&[src]).unwrap();
+        assert!(
+            !dir_flags(&ctx, "src", 29).0,
+            "plain -d operand must not carry XMIT_TOP_DIR at protocol 29"
+        );
+    }
+
+    #[test]
+    fn recursive_listing_keeps_every_dir_a_content_dir() {
+        // Under -r every directory is FLAG_CONTENT_DIR (flist.c:2762): the
+        // -d fix must not drop the flag a recursive --delete depends on.
+        let (_tmp, src, mut ctx) = fixture(32, true);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(dir_flags(&ctx, ".", 32), (true, false));
+        assert_eq!(dir_flags(&ctx, "sub", 32), (false, false));
+
+        let (_tmp, src, mut ctx) = fixture(32, true);
+        ctx.build_file_list(&[src]).unwrap();
+        assert_eq!(dir_flags(&ctx, "src", 32), (true, false));
+    }
+
+    #[test]
+    fn files_from_dir_entry_is_content_dir_only_with_trailing_slash() {
+        // `--files-from` turns `-r` into xfer_dirs (options.c:2368-2384), so a
+        // listed directory follows the -d rule: `sub/` (SLASH_ENDING_NAME) is
+        // a content dir, `sub` (NORMAL_NAME) is not (flist.c:3003).
+        fn sub_flags(spelling: &[u8], trailing_slash: bool) -> (bool, bool) {
+            let (_tmp, src, mut ctx) = fixture(32, false);
+            ctx.config.flags.relative = true;
+            let entry =
+                super::super::filters::split_files_from_entry(&src, spelling, trailing_slash, true);
+            ctx.build_file_list_with_base(&src, &[entry]).unwrap();
+            dir_flags(&ctx, "sub", 32)
+        }
+        assert_eq!(
+            sub_flags(b"sub", false),
+            (false, true),
+            "files-from `sub` must go out as XMIT_NO_CONTENT_DIR"
+        );
+        assert_eq!(
+            sub_flags(b"sub/", true),
+            (true, false),
+            "files-from `sub/` is FLAG_TOP_DIR | FLAG_CONTENT_DIR"
+        );
+    }
+
+    #[test]
+    fn dirs_relative_slash_operand_lists_its_children_without_content() {
+        // `-dR ./src/`: `src` is SLASH_ENDING_NAME, so send_file_list()
+        // expands it one level with send_if_directory() (flist.c:3017-3018).
+        // Listing `src` as a content dir without its children makes every
+        // receiver empty dst/src.
+        let (tmp, _src, mut ctx) = fixture(32, false);
+        ctx.config.flags.relative = true;
+        let operand = PathBuf::from(format!("{}/./src/", tmp.path().display()));
+        ctx.build_file_list(&[operand]).unwrap();
+        let listed = names(&ctx);
+        for child in ["src/f", "src/sub"] {
+            assert!(
+                listed.iter().any(|n| n == child),
+                "{child} must be listed under -dR ./src/, got {listed:?}"
+            );
+        }
+        assert!(
+            !listed.iter().any(|n| n == "src/sub/keep"),
+            "a child dir is not expanded without -r, got {listed:?}"
+        );
+        assert_eq!(dir_flags(&ctx, "src", 32), (true, false));
+        assert_eq!(dir_flags(&ctx, "src/sub", 32), (false, true));
+    }
+}
