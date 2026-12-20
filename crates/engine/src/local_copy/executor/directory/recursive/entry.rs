@@ -66,7 +66,7 @@ pub(super) fn process_planned_entry(
                 Mount,
                 1,
                 "[sender] skipping mount-point dir {}",
-                planned.relative.display()
+                logging::slash_path(&planned.relative)
             );
             context.record_skipped_mount_point(record_relative);
             return Ok(false);

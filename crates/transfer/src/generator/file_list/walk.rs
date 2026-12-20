@@ -843,7 +843,10 @@ impl GeneratorContext {
             if logging::info_gte(logging::InfoFlag::Mount, 1) {
                 self.queue_flist_diagnostic(
                     SenderDiagnostic::Info,
-                    format!("[sender] skipping mount-point dir {}\n", relative.display()),
+                    format!(
+                        "[sender] skipping mount-point dir {}\n",
+                        logging::slash_path(&relative)
+                    ),
                 );
             }
             return Ok(None);
