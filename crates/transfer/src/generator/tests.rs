@@ -3756,6 +3756,208 @@ mod files_from {
         }
     }
 
+    /// What one `--files-from` build sent and reported: the sent names, the
+    /// queued diagnostic lines and the io_error flags.
+    #[cfg(unix)]
+    type FilesFromOutcome = (Vec<String>, Vec<String>, i32);
+
+    /// Builds the list for one `--files-from` line from `src` and returns what
+    /// it sent and reported. `module` makes `src` the root of daemon module
+    /// `mymod`, with `daemon_rules` as the module's filter rules.
+    #[cfg(unix)]
+    fn files_from_outcome(
+        src: &Path,
+        line: &[u8],
+        relative: bool,
+        module: bool,
+        daemon_rules: Vec<FilterRuleWireFormat>,
+    ) -> FilesFromOutcome {
+        let handshake = test_handshake();
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.flags.relative = relative;
+        config.flags.links = true;
+        if module {
+            config.connection.is_daemon_connection = true;
+            config.connection.daemon_module = Some("mymod".to_owned());
+            config.connection.daemon_module_root = Some(src.to_path_buf());
+            config.connection.served_root =
+                Some(crate::config::ServedRoot::new(src.to_path_buf(), false));
+        }
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        if !daemon_rules.is_empty() {
+            let (gate, _) = ctx.parse_received_filters(&daemon_rules).unwrap();
+            ctx.filter_chain.set_daemon_filter_gate(gate);
+            ctx.filter_chain.set_daemon_gate_root(src);
+        }
+        let mut wire = line.to_vec();
+        wire.extend_from_slice(b"\0\0");
+        let entries = ctx
+            .resolve_files_from_paths(&[src.to_path_buf()], &mut Cursor::new(wire))
+            .unwrap();
+        ctx.build_file_list_with_base(src, &entries).unwrap();
+        let names = ctx
+            .file_list()
+            .iter()
+            .map(|e| e.name().to_owned())
+            .collect();
+        let lines = ctx
+            .pending_flist_diagnostics
+            .iter()
+            .map(|(_, text)| text.clone())
+            .collect();
+        (names, lines, ctx.io_error)
+    }
+
+    /// The line rsync 3.5.2 prints when the sender cannot enter `dir`.
+    #[cfg(unix)]
+    fn change_dir_line(dir: &str, errno: i32) -> String {
+        format!(
+            "rsync: [sender] change_dir {dir} failed: {}\n",
+            engine::local_copy::upstream_io_error(&io::Error::from_raw_os_error(errno))
+        )
+    }
+
+    /// A daemon sender enters a `--files-from` line's directory part beneath
+    /// the module root, so a symlink in it that leaves the module fails the
+    /// line with ELOOP: rsync 3.5.2 prints `change_dir "ln_out" (in mymod)
+    /// failed`, sets the io error and sends nothing for the line
+    /// (flist.c:2927-2932, util1.c change_dir() through
+    /// secure_relative_dirfd()). Resolving the line by path instead listed the
+    /// directory outside the module and its contents.
+    #[cfg(unix)]
+    #[test]
+    fn daemon_line_through_an_escaping_dir_part_fails_like_rsync_352() {
+        let eloop = rustix::io::Errno::LOOP.raw_os_error();
+        let cases: [(&[u8], bool, &str); 6] = [
+            (b"ln_out/./x", true, "\"ln_out\" (in mymod)"),
+            (b"ln_out/./", true, "\"ln_out\" (in mymod)"),
+            (b"ln_out/./x/y", true, "\"ln_out\" (in mymod)"),
+            (b"ln_out/", false, "\"ln_out\" (in mymod)"),
+            (b"ln_out/x", false, "\"ln_out\" (in mymod)"),
+            (b"ln_out/x/y", false, "\"ln_out/x\" (in mymod)"),
+        ];
+        for (line, relative, dir) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let outside = temp_dir.path().join("outside");
+            std::fs::create_dir_all(outside.join("x")).unwrap();
+            std::fs::write(outside.join("x/y"), "secret").unwrap();
+            let module = temp_dir.path().join("mod");
+            std::fs::create_dir(&module).unwrap();
+            std::os::unix::fs::symlink("../outside", module.join("ln_out")).unwrap();
+
+            let label = format!("{:?} relative={relative}", String::from_utf8_lossy(line));
+            let (names, lines, io_error) =
+                files_from_outcome(&module, line, relative, true, Vec::new());
+            assert!(names.is_empty(), "{label}: sent {names:?}");
+            assert_eq!(lines, vec![change_dir_line(dir, eloop)], "{label}");
+            assert_ne!(
+                io_error & super::super::io_error_flags::IOERR_GENERAL,
+                0,
+                "{label}"
+            );
+        }
+    }
+
+    /// A directory part the daemon module hides fails the line as a missing
+    /// directory: change_pathname() runs `path_is_daemon_excluded(cpy, 0)`
+    /// on it before change_dir() and fails with ENOENT (flist.c:667-668), so
+    /// rsync 3.5.2 prints `change_dir "d" (in mymod) failed: No such file or
+    /// directory (2)` and sends nothing, not even the dot dir.
+    #[cfg(unix)]
+    #[test]
+    fn daemon_hidden_dir_part_fails_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let module = temp_dir.path().join("mod");
+        std::fs::create_dir_all(module.join("d")).unwrap();
+        std::fs::write(module.join("d/f"), "f").unwrap();
+
+        let (names, lines, io_error) = files_from_outcome(
+            &module,
+            b"d/./",
+            true,
+            true,
+            vec![FilterRuleWireFormat::exclude("/d".to_owned())],
+        );
+        assert!(names.is_empty(), "sent {names:?}");
+        assert_eq!(lines, vec![change_dir_line("\"d\" (in mymod)", 2)]);
+        assert_ne!(io_error & super::super::io_error_flags::IOERR_GENERAL, 0);
+    }
+
+    /// A directory part the sender cannot enter is reported as that
+    /// directory, not as the name inside it: rsync 3.5.2 prints
+    /// `change_dir "<src>/nodir" failed` for `nodir/./f` and `Not a
+    /// directory` for a regular file in the directory part
+    /// (flist.c:690-693), where a by-path stat printed `link_stat ...
+    /// failed` for the name.
+    #[cfg(unix)]
+    #[test]
+    fn unenterable_dir_part_reports_change_dir_like_rsync_352() {
+        let enotdir = rustix::io::Errno::NOTDIR.raw_os_error();
+        let cases: [(&[u8], &str, i32); 2] =
+            [(b"nodir/./f", "nodir", 2), (b"file/./f", "file", enotdir)];
+        for (line, dir, errno) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = temp_dir.path().join("src");
+            std::fs::create_dir(&src).unwrap();
+            std::fs::write(src.join("file"), "file").unwrap();
+
+            let label = String::from_utf8_lossy(line);
+            let (names, lines, io_error) = files_from_outcome(&src, line, true, false, Vec::new());
+            assert!(names.is_empty(), "{label}: sent {names:?}");
+            let dir = format!("\"{}\"", src.join(dir).display());
+            assert_eq!(lines, vec![change_dir_line(&dir, errno)], "{label}");
+            assert_ne!(
+                io_error & super::super::io_error_flags::IOERR_GENERAL,
+                0,
+                "{label}"
+            );
+        }
+    }
+
+    /// The implied `.` of a `d/./.../f` line is sent after the sender has
+    /// entered `d`, so it carries `d`'s attributes (flist.c:2940-2943), not
+    /// those of the transfer root. Sending the root's mode and mtime made the
+    /// receiver stamp them onto its destination root.
+    #[cfg(unix)]
+    #[test]
+    fn implied_dot_carries_the_dir_part_attributes_like_rsync_352() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        let d = src.join("d");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("f"), "f").unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::fs::File::open(&d)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000))
+            .unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let handshake = test_handshake();
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.flags.relative = true;
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        let entries = ctx
+            .resolve_files_from_paths(
+                std::slice::from_ref(&src),
+                &mut Cursor::new(b"d/././f\0\0".to_vec()),
+            )
+            .unwrap();
+        ctx.build_file_list_with_base(&src, &entries).unwrap();
+
+        let dot = ctx
+            .file_list()
+            .iter()
+            .find(|e| e.name() == ".")
+            .expect("the implied dot is sent");
+        assert_eq!(dot.permissions(), 0o750);
+        assert_eq!(dot.mtime(), 1_000_000);
+    }
+
     /// A plain `--files-from` line naming a symlink is a NORMAL_NAME: without
     /// `-k` it is sent as the link itself (flist.c:2948), never followed.
     #[cfg(unix)]

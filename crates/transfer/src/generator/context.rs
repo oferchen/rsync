@@ -316,6 +316,13 @@ pub struct GeneratorContext {
     /// [`Self::filesfrom_owner_walk_active`] does not hold.
     #[cfg(unix)]
     pub(crate) files_from_base: Option<Arc<fast_io::FilesFromBase>>,
+    /// Attributes of the `--files-from` directory just entered, handed to the
+    /// walk of a dot-dir line so `.` is answered from the opened directory
+    /// instead of a second resolution by path.
+    ///
+    /// upstream: flist.c:2927-2948 - change_pathname() enters the directory,
+    /// then the `.` name is stat'd inside it.
+    pub(crate) files_from_dir_metadata: Option<fast_io::EntryMetadata>,
     /// The last whole-file sum sent, which `%C` shows for a transfer
     /// (upstream's `sender_file_sum` global).
     pub(crate) sender_file_sum: std::cell::Cell<[u8; crate::progress::MAX_FILE_SUM_LEN]>,
@@ -469,6 +476,7 @@ impl GeneratorContext {
             source_roots: Arc::new(fast_io::SourceRoots::new()),
             #[cfg(unix)]
             files_from_base: None,
+            files_from_dir_metadata: None,
             sender_file_sum: std::cell::Cell::new([0; crate::progress::MAX_FILE_SUM_LEN]),
             daemon_log_byte_counts: std::cell::Cell::new((0, 0)),
         }

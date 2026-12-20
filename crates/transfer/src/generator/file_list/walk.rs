@@ -43,6 +43,23 @@ fn filter_chain_error(dir: &Path, error: filters::FilterChainError) -> io::Error
     }
 }
 
+/// The error `chdir()` reports for a path that is not a directory.
+fn not_a_directory() -> io::Error {
+    // ENOTDIR is 20 on every Unix; Windows reports ERROR_DIRECTORY (267).
+    #[cfg(unix)]
+    {
+        io::Error::from_raw_os_error(20)
+    }
+    #[cfg(windows)]
+    {
+        io::Error::from_raw_os_error(267)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        io::ErrorKind::NotADirectory.into()
+    }
+}
+
 /// Renders `dir` the way upstream names a filter directory in its FILTER
 /// traces: absolute, lexically cleaned, with a trailing slash.
 ///
@@ -385,6 +402,54 @@ impl GeneratorContext {
         self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
         self.add_io_error(io_error_flags::IOERR_GENERAL);
     }
+
+    /// Enters the directory part of a `--files-from` line and returns that
+    /// directory's attributes.
+    ///
+    /// A daemon module rule that hides the directory, or any directory above
+    /// it, fails it with `ENOENT`. Under a confinement root every component is
+    /// resolved beneath the root, so a symlink leading out of it fails with
+    /// `ELOOP`; otherwise the path is followed as a plain `chdir()` follows
+    /// it. The attributes come from the opened directory itself, which is what
+    /// upstream's later stat of `.` reads.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:661-702` `change_pathname()` - `path_is_daemon_excluded(cpy,
+    ///   0)`, then `change_dir(dir, CD_NORMAL)`
+    /// - `util1.c:1430-1446` `change_dir()` - a daemon resolves a relative
+    ///   directory through `secure_relative_dirfd()`; a sender otherwise
+    ///   calls plain `chdir()` (`util1.c:1394`)
+    pub(in crate::generator) fn enter_files_from_dir(
+        &self,
+        dir: &Path,
+    ) -> io::Result<fast_io::EntryMetadata> {
+        if self.filter_chain.daemon_hides_operand(dir, true, true) {
+            // ENOENT is 2 on every Unix this builds for, and raw 2 is
+            // ERROR_FILE_NOT_FOUND on Windows; both map to `NotFound`.
+            return Err(io::Error::from_raw_os_error(2));
+        }
+        #[cfg(unix)]
+        if let Some(root) = self.confine_root()
+            && let Ok(relative) = dir.strip_prefix(&root)
+            && !relative.as_os_str().is_empty()
+        {
+            let entered = fast_io::DirSandbox::open_dest_anchor_confined(
+                &root,
+                relative,
+                fast_io::dir_sandbox::ConfinePolicy::operator_trusted(),
+            )?;
+            return fast_io::fstatat_follow(entered.root_dirfd(), std::ffi::OsStr::new("."))
+                .map(fast_io::EntryMetadata::At);
+        }
+        let metadata = std::fs::metadata(dir)?;
+        if metadata.is_dir() {
+            Ok(metadata.into())
+        } else {
+            Err(not_a_directory())
+        }
+    }
+
     /// Upstream's `xfer_dirs` gate on a top-level directory argument.
     ///
     /// Without `-r`, `-d`, or a `--list-only`/`--files-from` equivalent,
@@ -489,8 +554,15 @@ impl GeneratorContext {
         // takes the missing-operand path below: `link_stat ... failed`, or the
         // --ignore/--delete-missing-args handling. A DOTDIR operand is exempt
         // (`name_type != DOTDIR_NAME`).
-        let resolved = self
-            .resolve_symlink_metadata(path, base, name_type.follows_symlink())
+        // upstream: flist.c:2940-2948 - a dot-dir line is stat'd as `.` inside
+        // the directory change_pathname() just entered, so the attributes
+        // taken while entering it are the answer.
+        let entered = self.files_from_dir_metadata.take();
+        let resolved = entered
+            .map_or_else(
+                || self.resolve_symlink_metadata(path, base, name_type.follows_symlink()),
+                Ok,
+            )
             .and_then(|metadata| {
                 if !name_type.is_dotdir()
                     && self.filter_chain.daemon_hides_operand(
@@ -1239,7 +1311,8 @@ impl GeneratorContext {
     /// stat re-walks the module's ancestors as the dropped uid and `EACCES`es
     /// on an unsearchable one.
     ///
-    /// `is_dotdir` is upstream's `name_type != NORMAL_NAME` for this operand,
+    /// `follow_dirlinks` is upstream's `name_type != NORMAL_NAME` disjunct of
+    /// `scan_link_stat()`'s `follow_dirlinks` argument for this operand,
     /// supplied by the caller. It cannot be re-derived from `path` here: the
     /// `--relative` operand split already normalised the marker out of the name
     /// (`flist.c:2891-2897`), which is precisely the step that keeps `name_type`
@@ -1254,7 +1327,7 @@ impl GeneratorContext {
         &self,
         path: &Path,
         base: &Path,
-        is_dotdir: bool,
+        follow_dirlinks: bool,
     ) -> io::Result<fast_io::EntryMetadata> {
         // upstream: flist.c:readlink_stat() operates on paths without the
         // DOTDIR marker. On Linux, lstat("path/") follows symlinks because the
@@ -1262,7 +1335,7 @@ impl GeneratorContext {
         // target directory - so the marker must be stripped before the stat to
         // get a decision that is the same on every platform. The marker itself
         // is not noise to discard: it is upstream's `name_type`, and the follow
-        // decision below depends on the `is_dotdir` the caller passed in.
+        // decision below depends on the `follow_dirlinks` the caller passed in.
         let normalized: PathBuf;
         let path = {
             let bytes = path.as_os_str().as_encoded_bytes();
@@ -1281,7 +1354,7 @@ impl GeneratorContext {
         #[cfg(unix)]
         if let Some(base) = self.files_from_base.as_deref() {
             return base
-                .symlink_metadata(path, is_dotdir)
+                .symlink_metadata(path, follow_dirlinks)
                 .map(fast_io::EntryMetadata::from);
         }
         if self.config.flags.copy_links {
@@ -1344,13 +1417,13 @@ impl GeneratorContext {
         // measured divergence is daemon-only, and a local
         // `oc-rsync -r <dir>/link/ dest/` already follows a foreign-owned
         // symlinked operand today.
-        let follow_dirlinks = dotdir_follow_allowed(
+        let follow = dotdir_follow_allowed(
             self.config.flags.copy_dirlinks,
-            is_dotdir,
+            follow_dirlinks,
             self.config.connection.daemon_insecure_links,
             symlink_target_is_operator_owned(&meta),
         );
-        if follow_dirlinks
+        if follow
             && meta.file_type().is_symlink()
             && let Ok(followed) = fast_io::pinned_root::metadata(path)
             && followed.file_type().is_dir()

@@ -288,17 +288,29 @@ impl GeneratorContext {
         // A leading-`./` entry never has `path == base` (a bare `.`/`./` DOTDIR
         // does, but carries `implied_dot == false`), so the two never collide
         // on a duplicate root `.`.
-        let emit_implied_root_dot =
-            self.config.flags.relative && entries.iter().any(|e| e.implied_dot);
-        if emit_implied_root_dot
-            && let Ok(meta) = std::fs::symlink_metadata(base_dir).map(EntryMetadata::from)
+        //
+        // upstream: flist.c:2927-2942 - the `.` is sent once the line's
+        // directory part has been entered, so it carries that directory's
+        // attributes, and a line whose directory cannot be entered resets
+        // `implied_dot_dir` for the next one (flist.c:2933-2938).
+        let (dir_failures, entered_dirs) = self.enter_files_from_dirs(base_dir, entries);
+        let implied_root = entries
+            .iter()
+            .enumerate()
+            .find(|(index, entry)| entry.implied_dot && !dir_failures.contains_key(index));
+        if self.config.flags.relative
+            && let Some((index, entry)) = implied_root
+            && let Ok(meta) = entered_dirs.get(&index).map_or_else(
+                || std::fs::symlink_metadata(base_dir).map(EntryMetadata::from),
+                |meta| Ok(meta.clone()),
+            )
             && meta.is_dir()
         {
             // upstream: flist.c:3007 - the implied dot dir is sent with
             // NO_FILTERS (0).
-            let mut dot_entry = self.create_entry(base_dir, PathBuf::from("."), &meta, 0)?;
+            let mut dot_entry = self.create_entry(&entry.base, PathBuf::from("."), &meta, 0)?;
             mark_implied_dir(&mut dot_entry);
-            self.push_file_item(dot_entry, base_dir.to_path_buf());
+            self.push_file_item(dot_entry, entry.base.clone());
         }
 
         // Every --files-from entry that is itself a directory. Used only to
@@ -313,7 +325,14 @@ impl GeneratorContext {
         // send_implied_dirs(), so it implies no parents. Decided here, on the
         // stat this loop already makes.
         let mut implies_no_parents = vec![false; entries.len()];
-        for (entry, skipped) in entries.iter().zip(implies_no_parents.iter_mut()) {
+        for (index, (entry, skipped)) in entries
+            .iter()
+            .zip(implies_no_parents.iter_mut())
+            .enumerate()
+        {
+            if dir_failures.contains_key(&index) {
+                continue;
+            }
             if let Ok(rel) = entry.path.strip_prefix(&entry.base)
                 && !rel.as_os_str().is_empty()
                 && let Ok(meta) = std::fs::symlink_metadata(&entry.path)
@@ -388,12 +407,13 @@ impl GeneratorContext {
         // `emitted_dirs` stays empty, so `implied_only_dirs` below is empty and
         // the explicit top-level walk is left untouched (dedup unchanged).
         if send_implied_dirs {
-            for ((entry, parents), skipped) in entries
+            for (index, ((entry, parents), skipped)) in entries
                 .iter()
                 .zip(implied.iter_mut())
                 .zip(&implies_no_parents)
+                .enumerate()
             {
-                if *skipped {
+                if *skipped || dir_failures.contains_key(&index) {
                     continue;
                 }
                 // upstream: flist.c:2948-2957 - an entry whose stat fails is
@@ -467,7 +487,13 @@ impl GeneratorContext {
         // wire-side relative name reflects the `/./` anchor split (e.g.
         // `from/./dir/subdir` transmits as `dir/subdir`, not
         // `from/dir/subdir`).
-        for (entry, parents) in entries.iter().zip(implied) {
+        for (index, (entry, parents)) in entries.iter().zip(implied).enumerate() {
+            // upstream: flist.c:2927-2932 - a line whose directory part
+            // cannot be entered goes to bad_path before its name is stat'd.
+            if let Some(error) = dir_failures.get(&index) {
+                self.report_change_dir_failure(&entry.base, error);
+                continue;
+            }
             // upstream: flist.c:2502-2522 - pre-stat each --files-from entry
             // and apply missing_args handling before walk_path. This separates
             // "source never existed" (ENOENT at flist time) from "source vanished
@@ -484,6 +510,9 @@ impl GeneratorContext {
                 .filter(|(b, _)| b == &entry.base)
                 .map(|(_, rel)| rel.clone())
                 .collect();
+            if entry.path == entry.base {
+                self.files_from_dir_metadata = entered_dirs.get(&index).cloned();
+            }
             // upstream: options.c:2371-2372 - `if (files_from) { ... if
             // (xfer_dirs < 0) xfer_dirs = 1; }`. A --files-from run always
             // transfers directories, so the flist.c:2963 skip is inert here.
@@ -520,6 +549,52 @@ impl GeneratorContext {
         self.collect_id_mappings()?;
 
         Ok(self.file_list.len())
+    }
+
+    /// Enters the directory part of every `--files-from` line that has one.
+    ///
+    /// Returns the lines whose directory could not be entered, with the
+    /// error, and the entered directory's attributes for each line that sends
+    /// that directory itself as `.`: a dot-dir name or the line that emits the
+    /// implied root `.`. A directory entered successfully is remembered for
+    /// the next line naming the same directory; a failure is retried, and
+    /// reported, for every line naming it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2927-2932` - `change_pathname(NULL, dir, -dirlen)` unless
+    ///   `dir` equals `lastdir`; failure goes to `bad_path`
+    /// - `flist.c:661-702` `change_pathname()`
+    fn enter_files_from_dirs(
+        &self,
+        base_dir: &Path,
+        entries: &[super::filters::FilesFromEntry],
+    ) -> (HashMap<usize, io::Error>, HashMap<usize, EntryMetadata>) {
+        let mut failures = HashMap::new();
+        let mut entered = HashMap::new();
+        let mut lastdir: Option<(&Path, EntryMetadata)> = None;
+        for (index, entry) in entries.iter().enumerate() {
+            if entry.base == base_dir {
+                continue;
+            }
+            let meta = match &lastdir {
+                Some((dir, meta)) if *dir == entry.base => meta.clone(),
+                _ => match self.enter_files_from_dir(&entry.base) {
+                    Ok(meta) => {
+                        lastdir = Some((&entry.base, meta.clone()));
+                        meta
+                    }
+                    Err(error) => {
+                        failures.insert(index, error);
+                        continue;
+                    }
+                },
+            };
+            if entry.path == entry.base || entry.implied_dot {
+                entered.insert(index, meta);
+            }
+        }
+        (failures, entered)
     }
 
     /// Sorts the built list into NDX order and, under INC_RECURSE, cleans it,
