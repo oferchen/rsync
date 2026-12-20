@@ -9055,6 +9055,29 @@ mod dirs_content_dir_flags {
     }
 
     #[test]
+    fn files_from_slash_dir_lists_each_child_once() {
+        // upstream: flist.c:3003-3018 - a SLASH_ENDING_NAME entry is sent with
+        // FLAG_CONTENT_DIR and send_if_directory() reads it once (one level
+        // without -r, the whole subtree with it). Listing a child twice puts a
+        // duplicate on the wire for a non-incremental receiver, and each extra
+        // pass costs a readdir and a stat per entry.
+        for recursive in [false, true] {
+            let (_tmp, src, mut ctx) = fixture(32, recursive);
+            ctx.config.flags.relative = true;
+            let entry = super::super::filters::split_files_from_entry(&src, b"sub/", true, true);
+            ctx.build_file_list_with_base(&src, &[entry]).unwrap();
+            let listed = names(&ctx);
+            for name in ["sub", "sub/keep"] {
+                assert_eq!(
+                    listed.iter().filter(|n| *n == name).count(),
+                    1,
+                    "{name} must be listed once (recursive={recursive}), got {listed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dirs_relative_slash_operand_lists_its_children_without_content() {
         // `-dR ./src/`: `src` is SLASH_ENDING_NAME, so send_file_list()
         // expands it one level with send_if_directory() (flist.c:3017-3018).

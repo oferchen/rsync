@@ -499,24 +499,6 @@ impl GeneratorContext {
             )? {
                 continue;
             }
-
-            // upstream: flist.c:2834 - SLASH_ENDING_NAME / DOTDIR_NAME entries
-            // recurse into their children even when global `-r` is off. Plain
-            // `try_walk_source_entry_dedup` honours the global `recursive` flag
-            // so the trailing-slash directories would otherwise stop at the
-            // entry itself. Re-scan the directory here so the receiver sees
-            // the listed dir's contents (`from/./dir/subdir/subsubdir2/` must
-            // emit `bin-lt-list`, etc.). DOTDIR entries (`from/./` and
-            // `from/.`) produce `entry.path == entry.base`; they still need
-            // the rescan because `flags.recursive` is cleared whenever
-            // `--files-from` is active (upstream `options.c:2519-2522`), so
-            // `walk_path_with_metadata` would emit only the root entry.
-            if entry.recurse
-                && let Ok(meta) = std::fs::symlink_metadata(&entry.path)
-                && meta.is_dir()
-            {
-                self.scan_files_from_marker_dir(&entry.base, &entry.path)?;
-            }
         }
 
         // upstream: flist.c:2068-2092 send_file1() - drop entries whose names
