@@ -1997,6 +1997,69 @@ fn abort_partial_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
     );
 }
 
+/// An aborted `--partial` whose temp leaf was swapped for a symlink, with
+/// its directory intact, prints rsync 3.5.2's set-times line, not a stat
+/// line, and leaves the file the symlink leads to alone.
+///
+/// WHY: 3.5.2's stat of the temp is an lstat through the walk, so it
+/// succeeds on the symlink itself (rsync.c:529-537). The O_NOFOLLOW leaf open
+/// is then refused (rsync.c:616-634) and the stamp reports
+/// `failed to set times on %s` with errno forced to ELOOP (rsync.c:776-777,
+/// :783-785). A stat line here would tell the operator the temp could not
+/// be found when it was the swapped leaf that was refused.
+#[cfg(unix)]
+#[test]
+fn abort_partial_leaf_swapped_for_a_symlink_prints_the_set_times_line_of_rsync_3_5_2() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    fs::create_dir(&dest_dir).unwrap();
+    let outside = staging.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let decoy = outside.join(".payload.bin.tmp");
+    fs::write(&decoy, b"decoy").unwrap();
+    set_mtime_secs(&decoy, 1_500_000_000);
+    let tmpd = staging.join("tmpd");
+    fs::create_dir(&tmpd).unwrap();
+    let temp_path = tmpd.join(".payload.bin.tmp");
+    std::os::unix::fs::symlink(&decoy, &temp_path).unwrap();
+    let final_path = dest_dir.join("payload.bin");
+
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let config = abort_partial_config(&dest_dir);
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+    let _ = commit::retain_partial_file(&config, &mut guard, &final_path, true);
+    let lines: Vec<(LogCode, String)> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info { code, message, .. } => Some((code, message)),
+            _ => None,
+        })
+        .collect();
+    drop(guard);
+
+    let quoted = format!("\"{}\"", temp_path.display());
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    assert_eq!(
+        lines,
+        vec![(
+            LogCode::ErrorXfer,
+            format!("rsync: [receiver] failed to set times on {quoted}: {eloop}"),
+        )],
+        "rsync 3.5.2 reports the refused leaf open as a set-times failure"
+    );
+    assert_eq!(
+        own_mtime_secs(&decoy),
+        1_500_000_000,
+        "the file the swapped leaf leads to is not stamped"
+    );
+    assert_eq!(fs::read(&decoy).unwrap(), b"decoy");
+}
+
 /// The receiving user's own symlink in an absolute `--temp-dir` is followed:
 /// the aborted partial is stamped and kept through it.
 ///
