@@ -202,6 +202,12 @@ impl GeneratorContext {
         // before opendir so an ENOENT is attributed here, mirroring the
         // generator's own vanish idiom at protocol_io.rs record_open_failure.
         match std::fs::symlink_metadata(dir_path) {
+            // upstream: flist.c:2584-2592 send1extra() - under -x each
+            // expanded directory sets the device its children are compared
+            // against (scan_link_stat follows a dirlink under -k).
+            Ok(_) if self.config.flags.one_file_system > 0 => {
+                self.filesystem_dev = self.boundary_device(dir_path, None);
+            }
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.add_io_error(io_error_flags::IOERR_VANISHED);

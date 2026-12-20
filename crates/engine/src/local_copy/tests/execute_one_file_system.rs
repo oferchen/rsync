@@ -64,8 +64,10 @@ fn one_file_system_traverses_same_filesystem_directories() {
 }
 
 #[test]
-fn one_file_system_skips_mount_point_directories() {
-    // Verify that mount points to other filesystems are not crossed
+fn one_file_system_copies_mount_point_directory_without_its_contents() {
+    // upstream: flist.c:1727-1730 - a single `-x` sends a mount point with
+    // FLAG_MOUNT_DIR and without FLAG_CONTENT_DIR: the directory is created
+    // empty, nothing below it crosses, and nothing is reported as skipped.
     let temp = tempdir().expect("tempdir");
     let source_root = temp.path().join("source");
     let same_fs_dir = source_root.join("same_fs");
@@ -109,7 +111,6 @@ fn one_file_system_skips_mount_point_directories() {
     )
     .expect("copy executes");
 
-    // Only the file from same filesystem should be copied
     assert!(
         dest_root
             .join("source")
@@ -117,25 +118,20 @@ fn one_file_system_skips_mount_point_directories() {
             .join("local.txt")
             .exists()
     );
-    assert!(!dest_root.join("source").join("mount_point").exists());
-    assert!(
-        !dest_root
-            .join("source")
-            .join("mount_point")
-            .join("mount_root.txt")
-            .exists()
+    let copied_mount = dest_root.join("source").join("mount_point");
+    assert!(copied_mount.is_dir(), "-x creates the mount-point dir");
+    assert_eq!(
+        fs::read_dir(&copied_mount).expect("read mount dir").count(),
+        0,
+        "-x copies nothing from inside the mount point"
     );
-
-    // Verify that mount point was recorded as skipped
-    let records = report.records();
-    let skipped_mount = records.iter().any(|record| {
-        record.action() == &LocalCopyAction::SkippedMountPoint
-            && record
-                .relative_path()
-                .to_string_lossy()
-                .contains("mount_point")
-    });
-    assert!(skipped_mount, "mount point should be recorded as skipped");
+    assert!(
+        !report
+            .records()
+            .iter()
+            .any(|record| record.action() == &LocalCopyAction::SkippedMountPoint),
+        "-x skips no entry"
+    );
 }
 
 #[test]
@@ -299,32 +295,25 @@ fn one_file_system_respects_flag_during_directory_walking() {
             .exists()
     );
 
-    // Files on other devices should be skipped
-    assert!(
-        !dest_root
-            .join("source")
-            .join("dir_a")
-            .join("mount1")
-            .join("mount1_file.txt")
-            .exists()
-    );
-    assert!(
-        !dest_root
-            .join("source")
-            .join("dir_b")
-            .join("mount2")
-            .join("mount2_file.txt")
-            .exists()
-    );
-
-    // Verify both mount points were skipped
-    let records = report.records();
-    let mount_skips = records
+    // Each nested mount point is created empty (flist.c:1727-1730).
+    for mount in [
+        dest_root.join("source").join("dir_a").join("mount1"),
+        dest_root.join("source").join("dir_b").join("mount2"),
+    ] {
+        assert!(mount.is_dir(), "{} must be created", mount.display());
+        assert_eq!(
+            fs::read_dir(&mount).expect("read mount dir").count(),
+            0,
+            "{} must be empty under -x",
+            mount.display()
+        );
+    }
+    let mount_skips = report
+        .records()
         .iter()
         .filter(|r| r.action() == &LocalCopyAction::SkippedMountPoint)
         .count();
-
-    assert_eq!(mount_skips, 2, "should have skipped exactly 2 mount points");
+    assert_eq!(mount_skips, 0, "-x skips no entry");
 }
 
 #[test]
@@ -463,29 +452,22 @@ fn one_file_system_handles_multiple_mount_points_in_single_directory() {
             .exists()
     );
 
-    // Mount point files should not be copied
-    assert!(
-        !dest_root
-            .join("source")
-            .join("mount1")
-            .join("m1.txt")
-            .exists()
-    );
-    assert!(
-        !dest_root
-            .join("source")
-            .join("mount2")
-            .join("m2.txt")
-            .exists()
-    );
-
-    // Verify skip events
-    let records = report.records();
-    let skip_count = records
+    // Sibling mount points are each created empty under -x.
+    for name in ["mount1", "mount2"] {
+        let mount = dest_root.join("source").join(name);
+        assert!(mount.is_dir(), "{name} must be created");
+        assert_eq!(
+            fs::read_dir(&mount).expect("read mount dir").count(),
+            0,
+            "{name} must be empty under -x"
+        );
+    }
+    let skip_count = report
+        .records()
         .iter()
         .filter(|r| r.action() == &LocalCopyAction::SkippedMountPoint)
         .count();
-    assert_eq!(skip_count, 2);
+    assert_eq!(skip_count, 0);
 }
 
 #[test]
@@ -540,8 +522,8 @@ fn one_file_system_with_empty_directories_on_same_fs() {
 }
 
 #[test]
-fn one_file_system_dry_run_reports_would_skip_mount() {
-    // Verify dry run mode properly reports mount point skipping
+fn double_one_file_system_dry_run_reports_would_skip_mount() {
+    // A dry run with `-xx` reports the mount point it would drop.
     let temp = tempdir().expect("tempdir");
     let source_root = temp.path().join("source");
     let same = source_root.join("same");
@@ -574,7 +556,7 @@ fn one_file_system_dry_run_reports_would_skip_mount() {
             plan.execute_with_report(
                 LocalCopyExecution::DryRun,
                 LocalCopyOptions::default()
-                    .one_file_system(true)
+                    .with_one_file_system_level(2)
                     .collect_events(true),
             )
         },
@@ -597,8 +579,10 @@ fn one_file_system_dry_run_reports_would_skip_mount() {
 }
 
 #[test]
-fn one_file_system_with_filters_skips_mount_first() {
-    // Verify that mount point checking happens before filter evaluation
+fn one_file_system_with_include_filter_sends_mount_point_without_contents() {
+    // An include rule matching the mount point's files does not pull them
+    // across under -x: the mount point is sent without FLAG_CONTENT_DIR
+    // (flist.c:1727-1730), so its contents are never listed.
     let temp = tempdir().expect("tempdir");
     let source_root = temp.path().join("source");
     let mount = source_root.join("mount");
@@ -641,16 +625,16 @@ fn one_file_system_with_filters_skips_mount_first() {
     )
     .expect("copy executes");
 
-    // Mount should be skipped before filter is evaluated
-    assert!(!dest_root.join("source").join("mount").exists());
+    let copied_mount = dest_root.join("source").join("mount");
+    assert!(copied_mount.is_dir(), "-x creates the mount-point dir");
+    assert!(!copied_mount.join("test.txt").exists());
     assert!(dest_root.join("source").join("local.txt").exists());
-
-    let records = report.records();
-    let mount_skipped = records.iter().any(|r| {
-        r.action() == &LocalCopyAction::SkippedMountPoint
-            && r.relative_path().to_string_lossy().contains("mount")
-    });
-    assert!(mount_skipped);
+    assert!(
+        !report
+            .records()
+            .iter()
+            .any(|r| r.action() == &LocalCopyAction::SkippedMountPoint)
+    );
 }
 
 #[cfg(unix)]
@@ -710,9 +694,11 @@ fn one_file_system_with_symlinks_follows_on_same_fs() {
 }
 
 #[test]
-fn double_one_file_system_skips_root_source_that_is_mount_point() {
-    // With -xx, if the source directory itself is a mount point (its device
-    // differs from its parent's device), the entire source should be skipped.
+fn double_one_file_system_never_skips_an_operand_that_is_a_mount_point() {
+    // upstream: flist.c:3000-3001 makes each operand the reference device, and
+    // make_file() skips its mount check for operands (`goto skip_filters`),
+    // so `-xx` copies a mount-point operand whole. Its child `sub` shares the
+    // operand's device and is kept.
     let temp = tempdir().expect("tempdir");
     let parent_dir = temp.path().join("parent");
     let source_root = parent_dir.join("mounted_src");
@@ -756,18 +742,18 @@ fn double_one_file_system_skips_root_source_that_is_mount_point() {
     )
     .expect("copy executes");
 
-    // With -xx, the source itself is a mount point, so nothing should be copied
-    assert!(!dest_root.join("file.txt").exists());
-    assert!(!dest_root.join("sub").exists());
-
-    // Verify mount point skip was recorded
-    let records = report.records();
-    let skipped = records
-        .iter()
-        .any(|r| r.action() == &LocalCopyAction::SkippedMountPoint);
+    let copied = dest_root.join("mounted_src");
+    assert!(copied.join("file.txt").is_file(), "operand contents copied");
     assert!(
-        skipped,
-        "root mount point should be recorded as skipped with -xx"
+        copied.join("sub").join("nested.txt").is_file(),
+        "same-device child of the operand copied"
+    );
+    assert!(
+        !report
+            .records()
+            .iter()
+            .any(|r| r.action() == &LocalCopyAction::SkippedMountPoint),
+        "an operand is never skipped as a mount point"
     );
 }
 
@@ -911,14 +897,8 @@ fn double_one_file_system_still_skips_subdirectory_mount_points() {
             .join("local.txt")
             .exists()
     );
-    // Mount point subdirectory should be skipped
-    assert!(
-        !dest_root
-            .join("source")
-            .join("mount_point")
-            .join("other.txt")
-            .exists()
-    );
+    // upstream: flist.c:1721-1726 - `-xx` drops the mount point itself.
+    assert!(!dest_root.join("source").join("mount_point").exists());
 
     // Verify skip was recorded
     let records = report.records();
@@ -981,43 +961,29 @@ fn level_zero_does_not_skip_any_mount_points() {
     );
 }
 
-/// Verifies that pruning a cross-device child directory emits the upstream
-/// `--info=MOUNT` notice through the diagnostic event queue.
-///
-/// Mirrors `flist.c:1722-1725` in upstream rsync 3.5.1:
-/// ```c
-/// if (INFO_GTE(MOUNT, 1)) {
-///     rprintf(FINFO, "[%s] skipping mount-point dir %s\n",
-///             who_am_i(), thisname);
-/// }
-/// ```
-/// The role prefix is added downstream by the renderer; the payload sent into
-/// the diagnostic queue carries the bare `skipping mount-point dir <path>`
-/// wording.
-#[test]
-fn one_file_system_emits_info_mount_notice() {
+/// Runs a local copy of `src/{local.txt, mount_point/mount_root.txt}`, with
+/// `mount_point` on device 2, at `--info=MOUNT` level 1 and the given `-x`
+/// count, and returns the MOUNT notices. `slash` spells the operand `src/`.
+fn mount_notices(level: u8, slash: bool) -> Vec<String> {
     use logging::{DiagnosticEvent, InfoFlag, VerbosityConfig, drain_events, init};
 
-    // Enable MOUNT at level 1 (upstream's --info=MOUNT threshold).
     let mut cfg = VerbosityConfig::from_verbose_level(0);
     cfg.info.mount = 1;
     init(cfg);
     let _ = drain_events();
 
     let temp = tempdir().expect("tempdir");
-    let source_root = temp.path().join("source");
+    let source_root = temp.path().join("src");
     let mount_point = source_root.join("mount_point");
-    let inside_mount = mount_point.join("subdir");
-
-    fs::create_dir_all(&inside_mount).expect("create inside_mount");
+    fs::create_dir_all(&mount_point).expect("create mount");
     fs::write(source_root.join("local.txt"), b"same fs").expect("write local");
     fs::write(mount_point.join("mount_root.txt"), b"other fs").expect("write mount_root");
 
-    let dest_root = temp.path().join("dest");
-    let operands = vec![
-        source_root.clone().into_os_string(),
-        dest_root.into_os_string(),
-    ];
+    let mut operand = source_root.into_os_string();
+    if slash {
+        operand.push("/");
+    }
+    let operands = vec![operand, temp.path().join("dest").into_os_string()];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
     with_device_id_override(
@@ -1034,13 +1000,13 @@ fn one_file_system_emits_info_mount_notice() {
         || {
             plan.execute_with_options(
                 LocalCopyExecution::Apply,
-                LocalCopyOptions::default().one_file_system(true),
+                LocalCopyOptions::default().with_one_file_system_level(level),
             )
         },
     )
     .expect("copy succeeds");
 
-    let messages: Vec<String> = drain_events()
+    drain_events()
         .into_iter()
         .filter_map(|event| match event {
             DiagnosticEvent::Info {
@@ -1050,17 +1016,30 @@ fn one_file_system_emits_info_mount_notice() {
             } => Some(message),
             _ => None,
         })
-        .collect();
+        .collect()
+}
 
-    let expected = format!(
-        "skipping mount-point dir {}",
-        source_root.join("mount_point").display()
+/// upstream: flist.c:1722-1724 - under `-xx` the dropped mount point is named
+/// with `rprintf(FINFO, "[%s] skipping mount-point dir %s\n", who_am_i(),
+/// thisname)`, where `thisname` is the file-list name: `mount_point` for the
+/// operand `src/`, `src/mount_point` for `src`.
+#[test]
+fn double_one_file_system_info_mount_notice_names_the_file_list_entry() {
+    assert_eq!(
+        mount_notices(2, true),
+        ["[sender] skipping mount-point dir mount_point"]
     );
+    assert_eq!(
+        mount_notices(2, false),
+        ["[sender] skipping mount-point dir src/mount_point"]
+    );
+}
 
-    assert!(
-        messages.iter().any(|m| m == &expected),
-        "expected upstream-format MOUNT,1 notice {expected:?}; got {messages:?}"
-    );
+/// A single `-x` sends the mount point without its contents and prints no
+/// notice: the FINFO line sits only on the `-xx` drop path (flist.c:1721-1725).
+#[test]
+fn single_x_prints_no_info_mount_notice() {
+    assert!(mount_notices(1, true).is_empty());
 }
 
 /// Verifies that the default verbosity configuration (no `--info=MOUNT`)
@@ -1100,7 +1079,7 @@ fn one_file_system_default_verbosity_suppresses_info_mount_notice() {
         || {
             plan.execute_with_options(
                 LocalCopyExecution::Apply,
-                LocalCopyOptions::default().one_file_system(true),
+                LocalCopyOptions::default().with_one_file_system_level(2),
             )
         },
     )
@@ -1366,5 +1345,68 @@ fn one_file_system_make_room_keeps_a_mount_inside_the_obstacle() {
             .iter()
             .any(|record| record.relative_path() == std::path::Path::new("source/obst/plain")),
         "the peeled child is itemized like upstream's `deleting obst/plain`"
+    );
+}
+
+#[test]
+fn double_one_file_system_does_not_apply_to_a_dirs_listing() {
+    // upstream: flist.c:1716-1718 checks the device only for an entry with
+    // FLAG_CONTENT_DIR, which a child gets only under `-r` (flist.c:2762).
+    // `-d -xx src/` therefore lists a child on another device like any other
+    // directory: created, without its contents, and never reported skipped.
+    let temp = tempdir().expect("tempdir");
+    let source_root = temp.path().join("source");
+    let mount_point = source_root.join("mount_point");
+    fs::create_dir_all(&mount_point).expect("create mount_point");
+    fs::write(source_root.join("top.txt"), b"top").expect("write top");
+    fs::write(mount_point.join("inner.txt"), b"inner").expect("write inner");
+
+    let dest_root = temp.path().join("dest");
+    let mut source_operand = source_root.into_os_string();
+    source_operand.push("/");
+    let operands = vec![source_operand, dest_root.clone().into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+
+    let report = with_device_id_override(
+        |path, _metadata| {
+            if path
+                .components()
+                .any(|c| c.as_os_str() == std::ffi::OsStr::new("mount_point"))
+            {
+                Some(2)
+            } else {
+                Some(1)
+            }
+        },
+        || {
+            plan.execute_with_report(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default()
+                    .recursive(false)
+                    .dirs(true)
+                    .with_one_file_system_level(2)
+                    .collect_events(true),
+            )
+        },
+    )
+    .expect("copy executes");
+
+    assert!(dest_root.join("top.txt").is_file());
+    let copied = dest_root.join("mount_point");
+    assert!(
+        copied.is_dir(),
+        "-d lists the child dir even across devices"
+    );
+    assert_eq!(
+        fs::read_dir(&copied).expect("read child dir").count(),
+        0,
+        "-d never lists a child dir's contents"
+    );
+    assert!(
+        report
+            .records()
+            .iter()
+            .all(|record| record.action() != &LocalCopyAction::SkippedMountPoint),
+        "no mount-point check runs without -r"
     );
 }

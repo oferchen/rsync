@@ -573,6 +573,11 @@ impl GeneratorContext {
                 ) {
                     return Ok(false);
                 }
+                // upstream: flist.c:3000-3001 - each operand sets the device
+                // that -x compares its recursed directories against.
+                if self.config.flags.one_file_system > 0 {
+                    self.filesystem_dev = self.boundary_device(path, Some(&metadata));
+                }
                 // Path exists - pass pre-resolved metadata directly.
                 self.walk_path_with_metadata(base, path.to_path_buf(), metadata, content_dir)?;
                 Ok(true)
@@ -757,6 +762,30 @@ impl GeneratorContext {
         Ok(())
     }
 
+    /// The device `-x` compares, for `path` with its walk metadata when the
+    /// walk holds it.
+    ///
+    /// Unix reads `st_dev` from the metadata. Native Windows has no `st_dev`
+    /// and uses the volume serial number, the same identity the local copy's
+    /// `-x` uses.
+    pub(in crate::generator) fn boundary_device(
+        &self,
+        path: &Path,
+        metadata: Option<&fast_io::EntryMetadata>,
+    ) -> Option<u64> {
+        #[cfg(test)]
+        if let Some(dev) = self.device_override.and_then(|device_of| device_of(path)) {
+            return Some(dev);
+        }
+        #[cfg(unix)]
+        if let Some(metadata) = metadata {
+            return Some(metadata.dev());
+        }
+        #[cfg(not(unix))]
+        let _ = metadata;
+        fast_io::same_fs::volume_id(path)
+    }
+
     /// Emits one path's entry, returning the path when it is a directory the
     /// walk descends into.
     fn visit_walk_entry(
@@ -796,6 +825,30 @@ impl GeneratorContext {
             self.push_file_item(dot_entry, path.clone());
             return Ok(Some(path));
         }
+
+        // upstream: flist.c:1716-1731 - a recursed content directory on
+        // another device is a mount point. `-xx` drops it; `-x` sends it
+        // without content and does not descend. The check precedes the
+        // filters, so `-xx` reports even an excluded mount point. An operand
+        // is never checked: it is sent with NO_FILTERS and FLAG_TOP_DIR.
+        let mount_dir = !is_top_level
+            && content_dir
+            && metadata.is_dir()
+            && self.config.flags.one_file_system > 0
+            && matches!(
+                (self.boundary_device(&path, Some(&metadata)), self.filesystem_dev),
+                (Some(dev), Some(reference)) if dev != reference
+            );
+        if mount_dir && self.config.flags.one_file_system > 1 {
+            if logging::info_gte(logging::InfoFlag::Mount, 1) {
+                self.queue_flist_diagnostic(
+                    SenderDiagnostic::Info,
+                    format!("[sender] skipping mount-point dir {}\n", relative.display()),
+                );
+            }
+            return Ok(None);
+        }
+        let content_dir = content_dir && !mount_dir;
 
         // upstream: flist.c:make_file() sends a device, FIFO or socket whether
         // or not --devices/--specials is set; only the rdev field depends on
@@ -868,8 +921,11 @@ impl GeneratorContext {
         // upstream: flist.c:3017-3018 - without -r, a content-dir operand
         // (SLASH_ENDING_NAME / DOTDIR_NAME) is still expanded one level by
         // send_if_directory(); its children carry no FLAG_CONTENT_DIR.
+        // upstream: flist.c:2111-2112 - send_if_directory() also skips a
+        // FLAG_MOUNT_DIR directory.
         let descend = (metadata.is_dir()
             && (self.config.flags.recursive || (is_top_level && content_dir))
+            && !mount_dir
             && scope.descends_into_subdirs())
         .then(|| path.clone());
         self.push_file_item(entry, path);

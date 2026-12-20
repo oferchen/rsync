@@ -328,7 +328,7 @@ fn execute_copies_devices_as_regular_files_when_requested() {
 }
 
 #[test]
-fn execute_with_one_file_system_skips_mount_points() {
+fn execute_with_one_file_system_sends_mount_point_without_contents() {
     let temp = create_tempdir();
     let source_root = temp.path().join("source");
     let mount_dir = source_root.join("mount");
@@ -376,11 +376,17 @@ fn execute_with_one_file_system_skips_mount_points() {
             .join("file.txt")
             .exists()
     );
-    assert!(!destination.join("source").join("mount").exists());
-    assert!(report.records().iter().any(|record| {
-        record.action() == &LocalCopyAction::SkippedMountPoint
-            && record.relative_path().to_string_lossy().contains("mount")
-    }));
+    // upstream: flist.c:1727-1728 - a single -x sends the mount point as an
+    // empty directory (FLAG_MOUNT_DIR, no FLAG_CONTENT_DIR).
+    let mount = destination.join("source").join("mount");
+    assert!(mount.is_dir());
+    assert_eq!(fs::read_dir(&mount).expect("read mount").count(), 0);
+    assert!(
+        report
+            .records()
+            .iter()
+            .all(|record| record.action() != &LocalCopyAction::SkippedMountPoint)
+    );
 }
 
 #[test]

@@ -197,6 +197,18 @@ pub struct GeneratorContext {
     /// deterministically. `None` by default.
     #[cfg(test)]
     pub(crate) before_source_open: Option<fn(&std::path::Path)>,
+    /// The device `-x` compares a recursed directory against: the device of
+    /// the operand being listed, or of the directory an incremental sub-list
+    /// expands.
+    ///
+    /// upstream: flist.c:107 `filesystem_dev`, set at flist.c:3000-3001 and
+    /// :2591.
+    pub(crate) filesystem_dev: Option<u64>,
+    /// Test-only device override for the `-x` boundary check: returns the
+    /// device to use for a path, or `None` to keep the real one. Lets a test
+    /// place a directory on "another filesystem" without a mount.
+    #[cfg(test)]
+    pub(crate) device_override: Option<fn(&std::path::Path) -> Option<u64>>,
     /// Accumulated deletion statistics received via NDX_DEL_STATS messages.
     /// (upstream: main.c:238-247 `read_del_stats()`)
     pub(crate) delete_stats: DeleteStats,
@@ -436,6 +448,9 @@ impl GeneratorContext {
             lazy_flist_override: None,
             #[cfg(test)]
             before_source_open: None,
+            filesystem_dev: None,
+            #[cfg(test)]
+            device_override: None,
             delete_stats: DeleteStats::new(),
             del_stats_echo: None,
             flist_send_stats: super::FlistSendStats::default(),

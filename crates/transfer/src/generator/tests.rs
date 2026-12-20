@@ -9079,3 +9079,167 @@ mod dirs_content_dir_flags {
         assert_eq!(dir_flags(&ctx, "src/sub", 32), (false, true));
     }
 }
+
+/// `-x` / `-xx` on the sender's file-list walk.
+///
+/// upstream: flist.c:1716-1731 make_file() - a recursed content directory
+/// (FLAG_CONTENT_DIR set, FLAG_TOP_DIR clear) whose `st_dev` differs from
+/// `filesystem_dev` is a mount point. `-xx` drops it, printing
+/// `[sender] skipping mount-point dir NAME` at `--info=mount`; `-x` sends it
+/// without FLAG_CONTENT_DIR, so a receiver creates it empty and never sweeps
+/// it, and send_if_directory() (flist.c:2111-2112) does not descend. The
+/// reference device is the operand's (flist.c:3000-3001), or the expanded
+/// directory's on an incremental sub-list (flist.c:2584-2592). The tests place
+/// any path with a `mnt` component on device 2 through the device seam.
+mod one_file_system_mount_points {
+    use super::super::protocol_io::SenderDiagnostic;
+    use super::*;
+    use protocol::flist::{FileFlags, FileListWriter};
+
+    fn mnt_on_device_two(path: &Path) -> Option<u64> {
+        Some(if path.components().any(|c| c.as_os_str() == "mnt") {
+            2
+        } else {
+            1
+        })
+    }
+
+    /// Builds `src/{a/x, f, mnt/s, mnt/d/t}` and a generator with `-x` repeated
+    /// `level` times.
+    fn fixture(level: u8, recursive: bool) -> (TempDir, PathBuf, GeneratorContext) {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        fs::create_dir_all(src.join("a")).unwrap();
+        fs::create_dir_all(src.join("mnt").join("d")).unwrap();
+        fs::write(src.join("a").join("x"), b"x").unwrap();
+        fs::write(src.join("f"), b"f").unwrap();
+        fs::write(src.join("mnt").join("s"), b"s").unwrap();
+        fs::write(src.join("mnt").join("d").join("t"), b"t").unwrap();
+        let handshake = test_handshake_with_protocol(32);
+        let mut config = test_config();
+        config.args = vec![OsString::from(&src)];
+        config.flags.recursive = recursive;
+        config.flags.dirs = !recursive;
+        config.flags.one_file_system = level;
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        ctx.device_override = Some(mnt_on_device_two);
+        (temp_dir, src, ctx)
+    }
+
+    fn sorted_names(ctx: &GeneratorContext) -> Vec<String> {
+        let mut names: Vec<String> = ctx
+            .file_list()
+            .iter()
+            .map(|e| String::from_utf8_lossy(&e.name_bytes()).replace('\\', "/"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn sent_without_content(ctx: &GeneratorContext, name: &str) -> bool {
+        let entry = ctx
+            .file_list()
+            .iter()
+            .find(|e| e.is_dir() && String::from_utf8_lossy(&e.name_bytes()) == name)
+            .unwrap_or_else(|| panic!("directory {name:?} must be listed"));
+        let mut buf = Vec::new();
+        FileListWriter::new(ProtocolVersion::try_from(32).unwrap())
+            .write_entry(&mut buf, entry)
+            .unwrap();
+        let primary = FileFlags::new(buf[0], 0);
+        primary.has_extended() && FileFlags::new(buf[0], buf[1]).no_content_dir()
+    }
+
+    fn mount_notices(ctx: &GeneratorContext) -> Vec<String> {
+        ctx.pending_flist_diagnostics
+            .iter()
+            .filter(|(_, text)| text.contains("mount-point"))
+            .map(|(kind, text)| {
+                assert_eq!(*kind, SenderDiagnostic::Info, "the notice is FINFO");
+                text.clone()
+            })
+            .collect()
+    }
+
+    fn info_mount(level: u8) {
+        let mut cfg = logging::VerbosityConfig::from_verbose_level(0);
+        cfg.info.mount = level;
+        logging::init(cfg);
+    }
+
+    #[test]
+    fn single_x_sends_the_mount_point_without_its_contents() {
+        // A receiver creates `mnt` empty and, without FLAG_CONTENT_DIR, never
+        // deletes inside it; nothing below it is listed.
+        let (_tmp, src, mut ctx) = fixture(1, true);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(sorted_names(&ctx), [".", "a", "a/x", "f", "mnt"]);
+        assert!(
+            sent_without_content(&ctx, "mnt"),
+            "a -x mount point goes out as XMIT_NO_CONTENT_DIR (flist.c:1729-1730)"
+        );
+        assert!(
+            !sent_without_content(&ctx, "a"),
+            "a same-device directory stays a content dir"
+        );
+    }
+
+    #[test]
+    fn double_x_drops_the_mount_point_and_names_it_at_info_mount() {
+        info_mount(1);
+        let (_tmp, src, mut ctx) = fixture(2, true);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(sorted_names(&ctx), [".", "a", "a/x", "f"]);
+        assert_eq!(
+            mount_notices(&ctx),
+            ["[sender] skipping mount-point dir mnt\n"],
+            "upstream's FINFO text, named as on the wire (flist.c:1722-1724)"
+        );
+    }
+
+    #[test]
+    fn double_x_notice_is_silent_without_info_mount() {
+        info_mount(0);
+        let (_tmp, src, mut ctx) = fixture(2, true);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert!(!sorted_names(&ctx).contains(&"mnt".to_owned()));
+        assert!(
+            mount_notices(&ctx).is_empty(),
+            "INFO_GTE(MOUNT, 1) gates it"
+        );
+    }
+
+    #[test]
+    fn double_x_never_skips_an_operand_and_each_operand_is_the_reference() {
+        // `src/mnt` is an operand on device 2: it is sent whole, and its own
+        // subdirectory `d` is compared against device 2, not against the
+        // device of the operand listed before it.
+        let (_tmp, src, mut ctx) = fixture(2, true);
+        ctx.build_file_list(&[src.join("a"), src.join("mnt")])
+            .unwrap();
+        assert_eq!(
+            sorted_names(&ctx),
+            ["a", "a/x", "mnt", "mnt/d", "mnt/d/t", "mnt/s"]
+        );
+    }
+
+    #[test]
+    fn dirs_without_recursion_lists_a_child_on_another_device() {
+        // Under -d a child is not a content dir (flist.c:2762), so -x has
+        // nothing to act on: `mnt` is listed as any other child.
+        let (_tmp, src, mut ctx) = fixture(2, false);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(sorted_names(&ctx), [".", "a", "f", "mnt"]);
+    }
+
+    #[test]
+    fn incremental_sub_list_takes_its_reference_from_the_expanded_directory() {
+        // send1extra() re-stats each expanded directory under -x and makes
+        // it the reference, so `mnt/d` on the same device as `mnt` is kept.
+        let (_tmp, src, mut ctx) = fixture(2, true);
+        ctx.filesystem_dev = Some(1);
+        ctx.scan_extra_segment(&src, &src.join("mnt"), 0, 0)
+            .unwrap();
+        assert_eq!(sorted_names(&ctx), ["mnt/d", "mnt/s"]);
+    }
+}
