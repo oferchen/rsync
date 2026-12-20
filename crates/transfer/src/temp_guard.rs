@@ -542,6 +542,11 @@ impl TempFileGuard {
         if let Some(parent) = partial_path.parent() {
             engine::create_partial_dir(parent)?;
         }
+        // upstream: cleanup.c:180-181 finish_transfer() then renames through
+        // do_rename_at(), which refuses a `..` partial dir (syscall.c:2090-2091,
+        // :3377-3381); the temp is unlinked (rsync.c:919-925) when this guard
+        // drops unkept.
+        engine::refuse_partial_dir_move(partial_dir)?;
 
         // Rename temp file to the partial path, with cross-device fallback.
         match partial_dir_rename(self.path(), &partial_path) {
@@ -1363,6 +1368,44 @@ mod tests {
         );
         assert!(partial_path.exists());
         assert_eq!(fs::read(&partial_path).unwrap(), b"relative partial");
+    }
+
+    /// WHY: upstream keeps an aborted file by renaming it to
+    /// `partial_dir_fname(fname)` once the partial dir exists. With
+    /// `--partial-dir=../out` the dir is made (the ownership walk takes `..`,
+    /// util1.c:1609-1628) but the rename fails `EINVAL`: it resolves the
+    /// relative name through the secure open, which refuses any `..`
+    /// component (syscall.c:2965-2981, :3377-3381). Nothing is kept outside
+    /// the destination.
+    #[test]
+    fn rename_to_partial_dir_refuses_a_climbing_relative_dir() {
+        let dir = tempdir().expect("create temp dir");
+        let dest_dir = dir.path().join("dest");
+        fs::create_dir(&dest_dir).unwrap();
+        let temp_path = dest_dir.join(".file.dat.XXXXXX");
+        fs::write(&temp_path, b"aborted").unwrap();
+
+        let mut guard = TempFileGuard::new(temp_path.clone());
+        let error = guard
+            .rename_to_partial_dir(&dest_dir.join("file.dat"), Path::new("../out"), false)
+            .expect_err("a climbing partial dir is refused");
+
+        #[cfg(unix)]
+        assert_eq!(
+            error.raw_os_error(),
+            Some(fast_io::errno::EINVAL),
+            "{error}"
+        );
+        #[cfg(not(unix))]
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+        assert!(
+            dir.path().join("out").is_dir(),
+            "the partial dir is still made"
+        );
+        assert!(!dir.path().join("out/file.dat").exists());
+        assert!(!guard.keep_on_drop);
+        drop(guard);
+        assert!(!temp_path.exists(), "the refused temp is discarded");
     }
 
     #[test]

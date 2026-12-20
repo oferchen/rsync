@@ -313,3 +313,66 @@ fn whole_file_sum_of_another_length_fails_verification() {
         "a digest differing in its last byte must not verify"
     );
 }
+
+/// WHY: the abort sweep (a second signal) keeps a temp by moving it to
+/// `partial_dir_fname(fname)`. Upstream makes the partial dir first
+/// (cleanup.c:169-170) and its rename of a relative name with a `..`
+/// component then fails `EINVAL` (syscall.c:2090-2091, :3377-3381), so the
+/// sweep must be told to make the dir and refuse the move, not to keep the
+/// file outside the destination.
+#[test]
+fn abort_sweep_refuses_the_move_into_a_climbing_partial_dir() {
+    use super::{PartialMode, partial_destination};
+
+    let mut config = DiskCommitConfig {
+        partial_mode: PartialMode::PartialDir(PathBuf::from("../out")),
+        ..DiskCommitConfig::default()
+    };
+    let dest = Path::new("/dst/f");
+    let (partial, tweak, refusal) = partial_destination(&config, dest);
+    assert_eq!(
+        (partial, tweak),
+        (Some(PathBuf::from("/dst/../out/f")), false)
+    );
+    assert!(refusal.is_some(), "the move into ../out is refused");
+
+    config.partial_mode = PartialMode::PartialDir(PathBuf::from("pd"));
+    let (partial, tweak, refusal) = partial_destination(&config, dest);
+    assert_eq!((partial, tweak), (Some(PathBuf::from("/dst/pd/f")), false));
+    assert!(
+        refusal.is_none(),
+        "an in-tree partial dir still receives the aborted file"
+    );
+}
+
+/// WHY: on a pull abort 3.5.2 prints the refused move before unlinking the
+/// temp - `rsync: [receiver] rename "<dest>/.f.XXXXXX" -> "../out/f":
+/// Invalid argument (22)` (cleanup.c:183-184 -> rsync.c:919-921). The temp is
+/// named through full_fname and the partial path relative to the
+/// destination, exactly as the receiver spelled it.
+#[cfg(unix)]
+#[test]
+fn refused_abort_move_prints_upstreams_rename_line() {
+    use super::{PartialMode, partial_destination, refused_move_line};
+
+    let config = DiskCommitConfig {
+        partial_mode: PartialMode::PartialDir(PathBuf::from("../out")),
+        dest_dir: Some(PathBuf::from("/c/dst")),
+        ..DiskCommitConfig::default()
+    };
+    let dest = Path::new("/c/dst/f");
+    let (partial, _, refusal) = partial_destination(&config, dest);
+    let line = refused_move_line(
+        &config,
+        Path::new("/c/dst/.f.XXXXXX"),
+        &partial.expect("partial path"),
+        &refusal.expect("refused"),
+    );
+    assert_eq!(
+        line.as_deref(),
+        Some(
+            "rsync: [receiver] rename \"/c/dst/.f.XXXXXX\" -> \"../out/f\": \
+             Invalid argument (22)"
+        )
+    );
+}

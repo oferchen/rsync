@@ -1009,6 +1009,7 @@ include!("execute_max_delete.rs");
 include!("itemize_changes.rs");
 include!("list_only.rs");
 include!("partial_dir.rs");
+include!("partial_dir_dotdot.rs");
 include!("partial_transfers.rs");
 include!("partial_modtime_zero_update.rs");
 include!("partial_interrupt_literal_gate.rs");

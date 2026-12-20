@@ -33,11 +33,14 @@ enum PartialKind {
     /// entry `file`. On success, when that entry was the transfer's basis
     /// (`basis`), it is removed and, for a relative dir, the now-empty
     /// `remove_dir` is rmdir'd. upstream: `receiver.c:1307-1316` gates both on
-    /// `fnamecmp == partialptr`, then `handle_partial_dir()`.
+    /// `fnamecmp == partialptr`, then `handle_partial_dir()`. `refuse_move` is
+    /// `refuse_partial_dir_move()`'s verdict: the dir is made, the move into
+    /// it fails `EINVAL` (syscall.c:2090-2091, :3377-3381).
     Dir {
         file: PathBuf,
         remove_dir: Option<PathBuf>,
         basis: bool,
+        refuse_move: bool,
     },
     /// upstream's `one_inplace`: the reconstruction was written straight into
     /// the `--partial-dir` entry, so that entry IS the staging file and there is
@@ -72,6 +75,17 @@ impl PartialKind {
     const fn tweak_mtime(&self) -> bool {
         matches!(self, Self::Keep)
     }
+
+    /// Whether a move into the partial dir is refused after the dir is made.
+    const fn refuse_move(&self) -> bool {
+        matches!(
+            self,
+            Self::Dir {
+                refuse_move: true,
+                ..
+            }
+        )
+    }
 }
 
 /// The abort-path registration a `--partial`/`--partial-dir` temp earns once
@@ -85,11 +99,17 @@ pub(crate) struct PartialPromotion {
     temp: PathBuf,
     dest: PathBuf,
     tweak_mtime: bool,
+    refuse_move: bool,
 }
 
 impl PartialPromotion {
     fn register(self) {
-        CleanupManager::global().register_partial(self.temp, Some(self.dest), self.tweak_mtime);
+        CleanupManager::global().register_partial(
+            self.temp,
+            Some(self.dest),
+            self.tweak_mtime,
+            self.refuse_move,
+        );
     }
 }
 
@@ -575,6 +595,7 @@ impl DestinationWriteGuard {
                         file,
                         remove_dir,
                         basis: false,
+                        refuse_move: crate::refuse_partial_dir_move(dir).is_err(),
                     }
                 }
                 None => PartialKind::Keep,
@@ -597,7 +618,12 @@ impl DestinationWriteGuard {
                     // temp holds no literal data yet, so the abort path may only
                     // unlink it; the `LiteralLatch` upgrades the entry once data
                     // lands.
-                    CleanupManager::global().register_partial(temp_path.clone(), None, false);
+                    CleanupManager::global().register_partial(
+                        temp_path.clone(),
+                        None,
+                        false,
+                        false,
+                    );
                     return Ok((
                         Self {
                             final_path,
@@ -682,7 +708,12 @@ impl DestinationWriteGuard {
             None
         };
         let staging = partial_file.to_path_buf();
-        CleanupManager::global().register_partial(staging.clone(), Some(staging.clone()), false);
+        CleanupManager::global().register_partial(
+            staging.clone(),
+            Some(staging.clone()),
+            false,
+            false,
+        );
 
         Ok((
             Self {
@@ -799,7 +830,10 @@ impl DestinationWriteGuard {
         if let PartialKind::OneInplace { file, .. } = partial {
             return Ok(Some(file.clone()));
         }
-        let PartialKind::Dir { file, .. } = partial else {
+        let PartialKind::Dir {
+            file, refuse_move, ..
+        } = partial
+        else {
             return Ok(None);
         };
         let staged = file.clone();
@@ -815,6 +849,18 @@ impl DestinationWriteGuard {
                 );
                 LocalCopyError::io("create partial dir", parent, error)
             })?;
+        }
+        // upstream: receiver.c:1328 finish_transfer(partialptr, ...) renames
+        // through do_rename_at(), which refuses a `..` partial dir after the
+        // mkdir above (syscall.c:2090-2091, :3377-3381); the temp is unlinked
+        // (rsync.c:919-925) when this guard drops.
+        if *refuse_move {
+            #[cfg(unix)]
+            let error = std::io::Error::from_raw_os_error(fast_io::errno::EINVAL);
+            #[cfg(not(unix))]
+            let error = std::io::Error::from(std::io::ErrorKind::InvalidInput);
+            let error = attach_commit_op_between(CommitOp::Rename, temp_path, Some(&staged), error);
+            return Err(LocalCopyError::io("stage delayed update", &staged, error));
         }
         hardened_rename(temp_path, &staged, self.dest_root.as_deref())
             .map_err(|error| LocalCopyError::io("stage delayed update", &staged, error))?;
@@ -917,6 +963,7 @@ impl DestinationWriteGuard {
                         file,
                         remove_dir,
                         basis,
+                        ..
                     }) => {
                         CleanupManager::global().unregister_partial(&temp_path);
                         // A relative partial dir (`remove_dir` is set) lies
@@ -1186,6 +1233,7 @@ impl DestinationWriteGuard {
             temp: temp_path.clone(),
             dest: dest.to_path_buf(),
             tweak_mtime: partial.tweak_mtime(),
+            refuse_move: partial.refuse_move(),
         })
     }
 
@@ -1208,7 +1256,12 @@ impl DestinationWriteGuard {
             } else {
                 None
             };
-            crate::finalize_partial(temp_path, partial_dest, partial.tweak_mtime());
+            crate::finalize_partial(
+                temp_path,
+                partial_dest,
+                partial.tweak_mtime(),
+                partial.refuse_move(),
+            );
             CleanupManager::global().unregister_partial(temp_path);
         }
     }

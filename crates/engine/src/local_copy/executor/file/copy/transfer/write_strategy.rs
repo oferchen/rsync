@@ -43,6 +43,12 @@ pub(in crate::local_copy) fn one_inplace_partial_file(
     destination: &Path,
 ) -> Option<PathBuf> {
     let dir = context.partial_directory_path()?;
+    // upstream: receiver.c:1082-1086 opens a relative partial-dir basis with
+    // secure_relative_open(), which refuses a `..` component
+    // (syscall.c:3377-3381); receiver.c:1109-1123 then drops it as the basis.
+    if crate::partial_dir_climbs(dir) {
+        return None;
+    }
     let candidate = partial_dir_fname(destination, dir);
     // upstream: generator.c:2215 `link_stat()` resolves a relative partial dir
     // with the secure walk (syscall.c:2471 `do_lstat_at()`), so a partial dir

@@ -231,15 +231,23 @@ pub(super) fn commit_file(
             create_dir_all_sandboxed(config.backup_env(), parent, 0o700)
                 .map_err(tag_partial_dir)?;
         }
-        let result =
-            stage_into_partial_dir(config, cleanup_guard.path(), &staging_path).map_err(|e| {
-                crate::temp_guard::attach_commit_op_between(
-                    crate::temp_guard::CommitOp::Rename,
-                    cleanup_guard.path(),
-                    Some(&staging_path),
-                    e,
-                )
-            })?;
+        let tag_rename = |e| {
+            crate::temp_guard::attach_commit_op_between(
+                crate::temp_guard::CommitOp::Rename,
+                cleanup_guard.path(),
+                Some(&staging_path),
+                e,
+            )
+        };
+        // upstream: receiver.c:1328 finish_transfer(partialptr, ...) renames
+        // through do_rename_at(), which refuses a `..` partial dir
+        // (syscall.c:2090-2091, :3377-3381) after the dir was made above; the
+        // temp is then unlinked (rsync.c:919-925) when the guard drops.
+        if let Some(dir) = configured_partial_dir(config) {
+            engine::refuse_partial_dir_move(dir).map_err(tag_rename)?;
+        }
+        let result = stage_into_partial_dir(config, cleanup_guard.path(), &staging_path)
+            .map_err(tag_rename)?;
         CleanupManager::global().unregister_temp_file(cleanup_guard.path());
         cleanup_guard.keep();
         return Ok(CommitOutcome {
@@ -299,9 +307,9 @@ pub(super) fn commit_file(
     cleanup_guard.keep();
     // upstream: receiver.c:1308-1316 - once the file is committed, a basis that
     // came from the partial directory (FNAMECMP_PARTIAL_DIR) is unlinked and the
-    // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE). The
-    // removal is unconditional for --partial-dir successes: when no partial
-    // basis existed the unlink is a harmless no-op.
+    // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE). A
+    // partial file that was not the basis is a harmless no-op here, except in
+    // a partial dir the basis lookup refuses, which is skipped below.
     remove_partial_dir_basis(config, &begin.file_path);
     Ok(CommitOutcome {
         was_copy,
@@ -322,6 +330,12 @@ fn remove_partial_dir_basis(config: &DiskCommitConfig, dest_path: &Path) {
     let PartialMode::PartialDir(ref dir) = config.partial_mode else {
         return;
     };
+    // upstream: receiver.c:1307 unlinks only `fnamecmp == partialptr`. A
+    // climbing partial dir is never the basis (receiver.c:1082-1086,
+    // :1109-1123), so the file there is not this transfer's to remove.
+    if engine::partial_dir_climbs(dir) {
+        return;
+    }
     let Some(partial) = crate::temp_guard::partial_dir_fname(dest_path, dir) else {
         return;
     };
@@ -497,6 +511,14 @@ pub(super) fn retain_partial_file(
                     );
                 }
                 Err(e) => {
+                    // upstream: rsync.c:919-921 - the refused move prints
+                    // `rename ... -> "<partial>"` before the temp is unlinked.
+                    if is_move_refusal(dir, &e)
+                        && let Some(notice) =
+                            CleanupManager::global().take_refusal_notice(&temp_path)
+                    {
+                        eprintln!("{notice}");
+                    }
                     logging::debug_log!(
                         Io,
                         1,
@@ -509,6 +531,17 @@ pub(super) fn retain_partial_file(
         }
     }
     Ok(backup_notice)
+}
+
+/// Whether `error` is [`engine::refuse_partial_dir_move`]'s refusal of `dir`
+/// rather than a failure to create the partial dir, after which upstream
+/// never reaches the rename (util1.c:1596-1636 returns 0 first).
+fn is_move_refusal(dir: &Path, error: &io::Error) -> bool {
+    engine::refuse_partial_dir_move(dir)
+        .err()
+        .is_some_and(|refusal| {
+            refusal.kind() == error.kind() && refusal.raw_os_error() == error.raw_os_error()
+        })
 }
 
 /// Sets mtime 0 on an aborted plain `--partial` temp before it is renamed.

@@ -52,13 +52,46 @@ fn register_temp_with_cleanup(
 ) {
     let temp = guard.path().to_path_buf();
     CleanupManager::global().register_temp_file(temp.clone());
-    let (partial_dest, tweak_mtime) = if got_literal {
+    let (partial_dest, tweak_mtime, refusal) = if got_literal {
         partial_destination(config, dest_path)
     } else {
-        (None, false)
+        (None, false, None)
     };
-    CleanupManager::global().register_partial(temp, partial_dest, tweak_mtime);
+    match (partial_dest, refusal) {
+        (Some(dest), Some(error)) => {
+            let notice = refused_move_line(config, &temp, &dest, &error);
+            CleanupManager::global().register_refused_partial(temp, dest, notice);
+        }
+        (partial_dest, _) => {
+            CleanupManager::global().register_partial(temp, partial_dest, tweak_mtime, false);
+        }
+    }
     guard.mark_registered();
+}
+
+/// The line upstream prints when the abort sweep's move into the partial dir
+/// is refused.
+///
+/// upstream: rsync.c:919-921 - `rsyserr(FERROR_XFER, errno, "%s %s -> \"%s\"",
+/// "rename", full_fname(fnametmp), fname)`, where `fname` is the partial path
+/// as the receiver spelled it, relative to the destination it runs in.
+fn refused_move_line(
+    config: &DiskCommitConfig,
+    temp: &std::path::Path,
+    partial: &std::path::Path,
+    error: &io::Error,
+) -> Option<String> {
+    let target = config
+        .dest_dir
+        .as_deref()
+        .and_then(|root| partial.strip_prefix(root).ok())
+        .unwrap_or(partial);
+    CommitOp::Rename.failure_line(
+        &crate::full_fname::full_fname_path(temp, config.full_fname_paths()),
+        Some(target),
+        &logging::upstream_errno_text(error),
+        None,
+    )
 }
 
 /// Resolves where an interrupted temp file should be moved, mirroring the
@@ -66,17 +99,21 @@ fn register_temp_with_cleanup(
 ///
 /// `--partial` renames onto the destination itself and stamps mtime 0 so
 /// `--update` will not skip the stub (`cleanup.c:174-178`); `--partial-dir`
-/// moves into the partial dir and leaves the mtime alone.
+/// moves into the partial dir and leaves the mtime alone. The third value is
+/// [`engine::refuse_partial_dir_move`]'s refusal, if any: the dir is still
+/// made, but the move is refused and the temp unlinked.
 fn partial_destination(
     config: &DiskCommitConfig,
     dest_path: &std::path::Path,
-) -> (Option<std::path::PathBuf>, bool) {
+) -> (Option<std::path::PathBuf>, bool, Option<io::Error>) {
     match &config.partial_mode {
-        PartialMode::None => (None, false),
-        PartialMode::Partial => (Some(dest_path.to_path_buf()), true),
-        PartialMode::PartialDir(dir) => {
-            (crate::temp_guard::partial_dir_fname(dest_path, dir), false)
-        }
+        PartialMode::None => (None, false, None),
+        PartialMode::Partial => (Some(dest_path.to_path_buf()), true, None),
+        PartialMode::PartialDir(dir) => (
+            crate::temp_guard::partial_dir_fname(dest_path, dir),
+            false,
+            engine::refuse_partial_dir_move(dir).err(),
+        ),
     }
 }
 

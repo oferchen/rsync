@@ -856,6 +856,13 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
 /// (syscall.c:2471 `do_lstat_at()`), and a refusal leaves `partialptr` NULL.
 fn try_partial_basis(config: &BasisFileConfig<'_>) -> Option<(fs::File, u64, PathBuf)> {
     let dir = config.partial_dir?;
+    // upstream: receiver.c:1082-1086 opens a relative partial-dir basis with
+    // secure_relative_open(), which refuses a `..` component
+    // (syscall.c:3377-3381) whatever the symlink opt-out; receiver.c:1109-1123
+    // then drops it as the basis.
+    if engine::partial_dir_climbs(dir) {
+        return None;
+    }
     let partial = crate::temp_guard::partial_dir_fname(config.file_path, dir)?;
     if dir.is_absolute() {
         return try_open_file(&partial);
@@ -1678,6 +1685,94 @@ mod tests {
             protocol::FnameCmpType::PartialDir,
             "the basis must be tagged FNAMECMP_PARTIAL_DIR so 0x81 is sent on the wire"
         );
+    }
+
+    /// WHY: upstream's lookup of `partial_dir_fname(fname)` is
+    /// `link_stat()` through the secure relative walk, which refuses a name
+    /// with a `..` component with `EINVAL` before any syscall
+    /// (syscall.c:2965-2981, :3377-3381). `--partial-dir=../out` therefore
+    /// never makes a file outside the destination the basis; the transfer
+    /// runs as if no partial file existed.
+    #[test]
+    fn climbing_partial_dir_is_never_the_basis() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let result = find_basis_with_climbing_partial_dir(tmp.path(), |_| {});
+        assert_ne!(result.fnamecmp_type, protocol::FnameCmpType::PartialDir);
+        assert!(
+            result.signature.is_none(),
+            "a file outside the destination was signed"
+        );
+        assert!(result.basis_path.is_none(), "{:?}", result.basis_path);
+    }
+
+    /// WHY: upstream refuses the `..` name before any syscall
+    /// (syscall.c:3377-3381), so the file outside the destination is never
+    /// opened at all. Refusing it only after the open still reaches it - a
+    /// FIFO gains a reader, a device runs its open handler - which is exactly
+    /// what the check exists to prevent. inotify reports any open of `out/`'s
+    /// entries synchronously, so an empty queue after the lookup proves none.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn climbing_partial_dir_is_refused_before_any_open() {
+        use rustix::fs::inotify;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inot = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)
+            .expect("inotify init");
+        find_basis_with_climbing_partial_dir(tmp.path(), |out| {
+            inotify::add_watch(&inot, out, inotify::WatchFlags::OPEN).expect("watch out/");
+        });
+
+        let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
+        let mut events = inotify::Reader::new(&inot, &mut buf);
+        match events.next() {
+            Err(error) if error == rustix::io::Errno::AGAIN => {}
+            Ok(event) => panic!(
+                "a file outside the destination was opened: {:?}",
+                event.file_name()
+            ),
+            Err(error) => panic!("inotify read: {error}"),
+        }
+    }
+
+    /// Runs the basis lookup for `dst/file.bin` with `--partial-dir=../out`
+    /// and an `out/file.bin` planted outside the destination. `watch` sees
+    /// `out/` after the plant and before the lookup.
+    fn find_basis_with_climbing_partial_dir(
+        root: &std::path::Path,
+        watch: impl FnOnce(&std::path::Path),
+    ) -> BasisFileResult {
+        let dest_dir = root.join("dst");
+        fs::create_dir(&dest_dir).expect("mkdir dst");
+        let out = root.join("out");
+        fs::create_dir(&out).expect("mkdir out");
+        let data: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
+        fs::write(out.join("file.bin"), &data).expect("plant outside file");
+        watch(&out);
+
+        let dest_file = dest_dir.join("file.bin");
+        let config = BasisFileConfig {
+            #[cfg(unix)]
+            sandbox: None,
+            ndx: 0,
+            file_path: &dest_file,
+            dest_dir: &dest_dir,
+            relative_path: std::path::Path::new("file.bin"),
+            target_size: data.len() as u64,
+            target_mtime: 0,
+            fuzzy_level: 0,
+            reference_directories: &[],
+            partial_dir: Some(std::path::Path::new("../out")),
+            protocol: ProtocolVersion::NEWEST,
+            checksum_length: NonZeroU8::new(16).unwrap(),
+            checksum_algorithm: SignatureAlgorithm::Md4,
+            whole_file: false,
+            compat_flags: None,
+            block_size: None,
+            inplace_backup: None,
+        };
+
+        find_basis_file_with_config(&config)
     }
 
     // WHY: upstream makes a regular --partial-dir file the basis at

@@ -1866,3 +1866,46 @@ fn abort_partial_epoch_does_not_follow_a_temp_swapped_for_a_symlink() {
     );
     assert_eq!(own_mtime_secs(&final_path), 0, "the link itself is stamped");
 }
+
+/// An interrupted temp whose `../out` partial dir refuses the move hands its
+/// refusal line over when the disk thread's own keep is refused.
+///
+/// WHY: upstream prints `rename <temp> -> "../out/f"` from `finish_transfer()`
+/// (rsync.c:919-921) whichever path keeps the temp. The disk thread's guard
+/// unregisters the temp when it drops, so a line left in the registry for the
+/// abort sweep is never printed on a pull (measured: 3.5.2 prints it, oc did
+/// not). Taking it here is what makes the disk thread print it, exactly once.
+#[test]
+fn refused_disk_thread_keep_takes_the_refusal_line() {
+    let _registry = test_support::cleanup_registry_test_guard();
+    let manager = engine::CleanupManager::global();
+    manager.reset_for_testing();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dest_dir = tmp.path().join("dst");
+    fs::create_dir(&dest_dir).unwrap();
+    let temp_path = dest_dir.join(".f.XXXXXX");
+    fs::write(&temp_path, b"interrupted").unwrap();
+    let final_path = dest_dir.join("f");
+    manager.register_refused_partial(
+        temp_path.clone(),
+        tmp.path().join("out/f"),
+        Some("the refusal line".to_owned()),
+    );
+    let config = DiskCommitConfig {
+        partial_mode: crate::disk_commit::PartialMode::PartialDir(PathBuf::from("../out")),
+        ..DiskCommitConfig::default()
+    };
+
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+    commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+
+    assert_eq!(
+        manager.take_refusal_notice(&temp_path),
+        None,
+        "the disk thread must take (and print) the refusal line itself"
+    );
+    assert!(
+        !tmp.path().join("out/f").exists(),
+        "kept outside the destination"
+    );
+}

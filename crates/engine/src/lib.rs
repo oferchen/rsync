@@ -244,7 +244,8 @@ pub use util::cleanup::{CleanupManager, TempUnlink};
 /// unlinks it when no partial is kept). Shared by the transfer guard and the
 /// signal-driven abort path so both finalise identically.
 pub use util::cleanup::{
-    clear_partial_dir_obstruction, create_partial_dir, finalize_partial, remove_partial_dir,
+    clear_partial_dir_obstruction, create_partial_dir, finalize_partial, partial_dir_climbs,
+    refuse_partial_dir_move, remove_partial_dir,
 };
 
 /// Async I/O operations (available with `async` feature).
