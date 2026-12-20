@@ -254,6 +254,10 @@ pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: b
 /// upstream: cleanup.c:182-183 finish_transfer() -> robust_rename() ->
 /// syscall.c:2128-2141 do_rename_at()
 fn promote_partial(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(all(test, unix))]
+    if tests::FORCE_EXDEV.with(std::cell::Cell::get) {
+        return Err(std::io::Error::from_raw_os_error(fast_io::errno::EXDEV));
+    }
     #[cfg(unix)]
     {
         fast_io::ConfinedFallback::transfer_relative().rename_at(temp, dest, true)
@@ -578,6 +582,61 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex as StdMutex};
     use tempfile::tempdir;
+
+    // Test-only fault injection: makes `promote_partial` report `EXDEV`, so the
+    // cross-device arm runs without a second filesystem.
+    #[cfg(unix)]
+    thread_local! {
+        pub(super) static FORCE_EXDEV: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(unix)]
+    struct ForceExdev;
+
+    #[cfg(unix)]
+    impl ForceExdev {
+        fn new() -> Self {
+            FORCE_EXDEV.with(|c| c.set(true));
+            Self
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for ForceExdev {
+        fn drop(&mut self) {
+            FORCE_EXDEV.with(|c| c.set(false));
+        }
+    }
+
+    /// A kept `--partial` whose temp dir is on another filesystem is copied
+    /// into place, not deleted: rsync 3.5.2's robust_rename() copies across
+    /// filesystems and unlinks the source (util1.c:634-660), and
+    /// finish_transfer() then sets the copy's attributes, mtime 0 included
+    /// (rsync.c:932-937). Only a failed copy reaches the unlink of
+    /// rsync.c:923-925.
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_device_abort_keep_copies_the_partial_and_stamps_the_epoch() {
+        let root = tempdir().unwrap();
+        let tmpd = root.path().join("tmpd");
+        let dest_dir = root.path().join("dest");
+        fs::create_dir(&tmpd).unwrap();
+        fs::create_dir(&dest_dir).unwrap();
+        let temp = tmpd.join(".f.tmp");
+        fs::write(&temp, b"partial").unwrap();
+        let dest = dest_dir.join("f");
+        let _exdev = ForceExdev::new();
+
+        finalize_partial(&temp, Some(&dest), true);
+
+        assert_eq!(fs::read(&dest).expect("the partial is kept"), b"partial");
+        assert!(!temp.exists(), "the copy unlinks its source");
+        assert_eq!(
+            fs::metadata(&dest).unwrap().modified().unwrap(),
+            std::time::SystemTime::UNIX_EPOCH,
+            "the copied partial is stamped to the epoch"
+        );
+    }
 
     // Global lock to serialize tests that use the global CleanupManager
     static TEST_LOCK: StdMutex<()> = StdMutex::new(());
