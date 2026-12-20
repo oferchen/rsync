@@ -1902,23 +1902,8 @@ impl ReceiverContext {
             let _ = self.emit_generator_attrs_failure(writer, dest_dir, &e);
         }
 
-        // upstream: rsync.c:set_file_attrs() -> set_acl() for ACL preservation
-        if has_acls
-            && let Err(e) = apply_acls_from_receiver_cache(
-                file_path,
-                entry,
-                acl_cache,
-                acl_id_map,
-                !entry.is_symlink(),
-                Some(dest_dir),
-                self.config.fake_super,
-            )
-        {
-            metadata_errors.push((file_path.to_path_buf(), e.to_string()));
-            return;
-        }
-
-        // upstream: xattrs.c:set_xattr() - apply xattrs after metadata
+        // upstream: rsync.c:716 set_xattr() runs before set_acl_fdat()
+        // (rsync.c:801); see the disk commit's metadata apply.
         if has_xattrs && let Some(ref xattr_list) = self.resolve_xattr_list(entry) {
             let filter = self.xattr_name_filter().map(|set| {
                 move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
@@ -1937,6 +1922,22 @@ impl ReceiverContext {
             ) {
                 metadata_errors.push((file_path.to_path_buf(), e.to_string()));
             }
+        }
+
+        // upstream: rsync.c:set_file_attrs() -> set_acl() for ACL preservation
+        if has_acls
+            && let Err(e) = apply_acls_from_receiver_cache(
+                file_path,
+                entry,
+                acl_cache,
+                acl_id_map,
+                !entry.is_symlink(),
+                Some(dest_dir),
+                self.config.fake_super,
+            )
+        {
+            metadata_errors.push((file_path.to_path_buf(), e.to_string()));
+            return;
         }
 
         // upstream: rsync.c:824-829 set_file_attrs() - at INFO_GTE(NAME, 2)
