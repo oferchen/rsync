@@ -796,10 +796,12 @@ impl ReceiverContext {
                     sandbox.as_deref(),
                 )?;
 
-                // Commit: rename the temp file over the destination. Mirrors the
-                // SEC-1.j routing of sync.rs (the sandbox-anchored renameat with
-                // the io_uring fast path first). A `--temp-dir` on another
-                // filesystem takes robust_rename's copy fallback (util1.c:599).
+                // Commit: rename the temp file over the destination through
+                // directory descriptors, never by path: the destination side is
+                // anchored on the sandbox and an absolute `--temp-dir` side takes
+                // the ownership walk (syscall.c:2128-2141 do_rename_at()). A
+                // `--temp-dir` on another filesystem takes robust_rename's copy
+                // fallback (util1.c:599).
                 #[cfg(unix)]
                 crate::robust_rename::robust_rename(
                     crate::robust_rename::CommitAnchor {
@@ -811,9 +813,6 @@ impl ReceiverContext {
                     &file_path,
                     None,
                     |old, new| {
-                        if let Some(result) = fast_io::try_rename_via_io_uring(old, new) {
-                            return result;
-                        }
                         let old_rel = old.strip_prefix(dest_dir).unwrap_or(old);
                         fast_io::renameat_via_sandbox_or_fallback(
                             sandbox.as_deref(),

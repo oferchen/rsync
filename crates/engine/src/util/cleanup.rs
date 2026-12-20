@@ -227,17 +227,57 @@ pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: b
             }
             // Best-effort: an already-committed transfer leaves no temp, so a
             // failed rename here is expected and harmless.
-            if std::fs::rename(temp, dest).is_ok() && tweak_mtime {
-                let epoch = std::time::SystemTime::UNIX_EPOCH;
-                let times = std::fs::FileTimes::new().set_modified(epoch);
-                if let Ok(file) = std::fs::File::options().write(true).open(dest) {
-                    let _ = file.set_times(times);
-                }
+            if promote_partial(temp, dest).is_ok() && tweak_mtime {
+                stamp_partial_epoch(dest);
             }
         }
         None => {
             let _ = std::fs::remove_file(temp);
         }
+    }
+}
+
+/// Renames an interrupted temp onto its partial destination without following
+/// a symlink another user planted in either path.
+///
+/// An absolute `--temp-dir` side has its parent resolved by the ownership walk
+/// and the destination side beneath the pinned destination, each on its own;
+/// `--insecure-links` restores the plain rename.
+///
+/// upstream: cleanup.c:182-183 finish_transfer() -> robust_rename() ->
+/// syscall.c:2128-2141 do_rename_at()
+fn promote_partial(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fast_io::ConfinedFallback::transfer_relative().rename_at(temp, dest, true)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::rename(temp, dest)
+    }
+}
+
+/// Sets the kept partial's mtime to the epoch through a descriptor opened by
+/// the same resolution as [`promote_partial`], never by a path re-resolved
+/// after the rename. Best-effort, like upstream's unchecked result.
+///
+/// upstream: cleanup.c:174-178 (`cleanup_file->modtime = 0`), rsync.c:772-777
+/// (`do_futimens(op_leaf_fd)` on the pinned leaf)
+fn stamp_partial_epoch(dest: &Path) {
+    let times = std::fs::FileTimes::new().set_modified(std::time::SystemTime::UNIX_EPOCH);
+    #[cfg(unix)]
+    let file = {
+        use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NONBLOCK, O_RDONLY};
+        fast_io::ConfinedFallback::transfer_relative().open_at(
+            dest,
+            O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
+            0,
+        )
+    };
+    #[cfg(not(unix))]
+    let file = std::fs::File::options().write(true).open(dest);
+    if let Ok(file) = file {
+        let _ = file.set_times(times);
     }
 }
 

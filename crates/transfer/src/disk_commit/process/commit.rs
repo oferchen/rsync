@@ -514,12 +514,10 @@ pub(super) fn retain_partial_file(
 /// Sets mtime 0 on an aborted plain `--partial` temp before it is renamed.
 ///
 /// The temp's directory is reached the way the commit rename reaches it: the
-/// held sandbox directory when the temp lies beneath the destination,
-/// otherwise its path. The leaf is never followed. A `--temp-dir` outside the
-/// destination therefore has its parents resolved by path, as the rename next
-/// to it does; 3.5.2 opens such a temp through the ownership walk instead
-/// (rsync.c:616-637, op_pin). A failure is logged and the
-/// partial is still kept, as upstream ignores `set_file_attrs()`'s result.
+/// held sandbox directory when the temp lies beneath the destination, and the
+/// ownership walk for a `--temp-dir` outside it (see [`stamp_operator_temp`]).
+/// The leaf is never followed. A failure is logged and the partial is still
+/// kept, as upstream ignores `set_file_attrs()`'s result.
 ///
 /// `from_unix_time(0, 0)`, not `FileTime::zero()`: on Windows `zero()` is the
 /// Windows epoch (1601-01-01), an all-zero FILETIME that `SetFileTime` treats
@@ -527,7 +525,7 @@ pub(super) fn retain_partial_file(
 /// `from_unix_time(0, 0)` is 1970-01-01, a non-zero FILETIME Windows applies.
 ///
 /// upstream: cleanup.c:158-184, rsync.c:905-918 finish_transfer()
-fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
+pub(super) fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
     let epoch = filetime::FileTime::from_unix_time(0, 0);
     if let Err(e) = set_temp_mtime(config, temp_path, epoch) {
         logging::debug_log!(
@@ -550,12 +548,11 @@ fn set_temp_mtime(
         .dest_dir
         .as_deref()
         .and_then(|dest_dir| Some((dest_dir, temp_path.strip_prefix(dest_dir).ok()?)));
-    let (sandbox, dest_dir, relative) = match anchored {
-        Some((dest_dir, relative)) => (config.sandbox.as_deref(), dest_dir, relative),
-        None => (None, Path::new(""), temp_path),
+    let Some((dest_dir, relative)) = anchored else {
+        return stamp_operator_temp(config.am_root, temp_path, mtime);
     };
     fast_io::utimensat_via_sandbox_or_fallback(
-        sandbox,
+        config.sandbox.as_deref(),
         dest_dir,
         relative,
         temp_path,
@@ -563,6 +560,47 @@ fn set_temp_mtime(
         Some(mtime),
         false,
     )
+}
+
+/// Sets `mtime` on a temp outside the destination (an absolute `--temp-dir`)
+/// through a descriptor opened by the ownership walk.
+///
+/// The walk follows a symlink owned by root or the receiving user and refuses
+/// one owned by anyone else with `ELOOP`; the leaf itself is never followed.
+/// A refusal refuses the stamp, as does any open failure when running as
+/// root. An unprivileged receiver whose open fails for another reason falls
+/// back to the path-based stamp, as upstream does. `--insecure-links` restores
+/// the plain open inside [`fast_io::ConfinedFallback`].
+///
+/// upstream: rsync.c:616-637 (op_pin: `operator_path_resolve` with no held
+/// directory opens the leaf through `do_open_at()`, syscall.c:1722-1733),
+/// rsync.c:772-777 (`do_futimens(op_leaf_fd)`, or `ELOOP` when refused)
+#[cfg(unix)]
+fn stamp_operator_temp(
+    am_root: protocol::AmRoot,
+    temp_path: &Path,
+    mtime: filetime::FileTime,
+) -> io::Result<()> {
+    use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NONBLOCK, O_RDONLY};
+    use std::os::fd::AsFd;
+
+    match fast_io::ConfinedFallback::confined().open_at(
+        temp_path,
+        O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
+        0,
+    ) {
+        Ok(leaf) => fast_io::set_fd_times(leaf.as_fd(), None, Some(mtime)),
+        Err(e) if am_root.is_set() || e.raw_os_error() == Some(fast_io::errno::ELOOP) => Err(e),
+        Err(_) => fast_io::utimensat_via_sandbox_or_fallback(
+            None,
+            Path::new(""),
+            temp_path,
+            temp_path,
+            None,
+            Some(mtime),
+            false,
+        ),
+    }
 }
 
 #[cfg(not(unix))]
@@ -735,6 +773,18 @@ fn rename_sandboxed_once(
             new_path,
             true,
         );
+    }
+    // A temp outside the destination (an absolute `--temp-dir`) has its
+    // parent resolved by the ownership walk and the destination side stays
+    // confined beneath the root, each side on its own.
+    // upstream: syscall.c:2128-2141 do_rename_at() - "An *absolute* side is an
+    // operator path [...] resolve its parent via the ownership walk"; the
+    // opt-out keeps the plain rename (syscall.c:2091-2092, :2136).
+    if let Some(dest_dir) = config.dest_dir.as_deref()
+        && old_path.strip_prefix(dest_dir).is_err()
+        && !fast_io::confinement::session_optout_allowed()
+    {
+        return fast_io::confined_rename(dest_dir, old_path, new_path, true);
     }
     rename_with_io_uring_fallback(old_path, new_path)
 }
