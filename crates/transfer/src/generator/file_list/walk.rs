@@ -23,9 +23,8 @@ use crate::role_trailer::error_location;
 use super::super::GeneratorContext;
 use super::super::io_error_flags;
 use super::super::protocol_io::SenderDiagnostic;
+use super::NameType;
 use super::batch_stat::{StatResult, batch_stat_dir_entries};
-#[cfg(unix)]
-use super::operand_has_dotdir_marker;
 
 /// The error a failed per-directory filter scope ends the walk with.
 ///
@@ -191,15 +190,16 @@ impl GeneratorContext {
         &self,
         path: &Path,
         base: &Path,
+        name_type: NameType,
     ) -> Option<io::Error> {
         #[cfg(unix)]
         if self.files_from_base.is_some() {
             return self
-                .resolve_symlink_metadata(path, base, operand_has_dotdir_marker(path))
+                .resolve_symlink_metadata(path, base, name_type.follows_symlink())
                 .err()
                 .filter(|error| error.kind() != io::ErrorKind::NotFound);
         }
-        let _ = (path, base);
+        let _ = (path, base, name_type);
         None
     }
 
@@ -332,10 +332,10 @@ impl GeneratorContext {
     /// (upstream `link_stat ... failed`, exit 23), while a missing recursive
     /// child is "vanished during walk" (upstream `file has vanished`, exit 24).
     ///
-    /// `is_dotdir` is upstream's `name_type != NORMAL_NAME` for this operand.
-    /// It is a caller-supplied fact rather than something re-derived from
-    /// `path`, because `--relative` strips the marker out of the transmitted
-    /// name (`flist.c:2891-2897`) while keeping its effect on the follow.
+    /// `name_type` is upstream's `name_type` for this operand. It is a
+    /// caller-supplied fact rather than something re-derived from `path`,
+    /// because `--relative` strips the marker out of the transmitted name
+    /// (`flist.c:2891-2897`) while keeping its effect on the follow.
     ///
     /// # Upstream Reference
     ///
@@ -346,7 +346,7 @@ impl GeneratorContext {
         &mut self,
         base: &Path,
         path: &Path,
-        is_dotdir: bool,
+        name_type: NameType,
     ) -> io::Result<bool> {
         // upstream: options.c:2378-2384 - `xfer_dirs` resolves to `-d`, or `-r`
         // (`else if (recurse) xfer_dirs = 1`), or `list_only` when neither was
@@ -357,16 +357,7 @@ impl GeneratorContext {
         // upstream: flist.c:2978 - only a non-daemon sender reading explicit
         // operands (never a --files-from list, `use_ff_fd`) pins source roots.
         let remember_root = !self.config.connection.is_daemon_connection;
-        let content_dir = self.config.flags.recursive || is_dotdir;
-        self.try_walk_source_entry_dedup(
-            base,
-            path,
-            None,
-            xfer_dirs,
-            is_dotdir,
-            content_dir,
-            remember_root,
-        )
+        self.try_walk_source_entry_dedup(base, path, None, xfer_dirs, name_type, remember_root)
     }
 
     /// Reports a source operand whose DOTDIR `dir` half cannot be entered.
@@ -459,9 +450,11 @@ impl GeneratorContext {
     /// `remember_root` pins the operand's source root for the content open;
     /// it is false for a `--files-from` entry and for a daemon sender.
     ///
-    /// `content_dir` is upstream's `recurse || (xfer_dirs && name_type !=
-    /// NORMAL_NAME)` for this operand: whether a directory operand is listed
-    /// as `FLAG_TOP_DIR | FLAG_CONTENT_DIR` or with neither flag.
+    /// `name_type` is the operand's upstream `name_type`: it decides the leaf
+    /// symlink follow (`flist.c:2948`), the `DOTDIR_NAME` exemptions from the
+    /// daemon hide and the exclude check (`flist.c:2949`, `:2969-2972`), and
+    /// whether a directory operand is listed as `FLAG_TOP_DIR |
+    /// FLAG_CONTENT_DIR` or with neither flag (`flist.c:3003`).
     ///
     /// # Upstream Reference
     ///
@@ -475,8 +468,7 @@ impl GeneratorContext {
         path: &Path,
         emitted_dirs: Option<&HashSet<PathBuf>>,
         xfer_dirs: bool,
-        is_dotdir: bool,
-        content_dir: bool,
+        name_type: NameType,
         remember_root: bool,
     ) -> io::Result<bool> {
         // Record the transfer root so per-directory merge files re-anchor their
@@ -498,9 +490,9 @@ impl GeneratorContext {
         // --ignore/--delete-missing-args handling. A DOTDIR operand is exempt
         // (`name_type != DOTDIR_NAME`).
         let resolved = self
-            .resolve_symlink_metadata(path, base, is_dotdir)
+            .resolve_symlink_metadata(path, base, name_type.follows_symlink())
             .and_then(|metadata| {
-                if !is_dotdir
+                if !name_type.is_dotdir()
                     && self.filter_chain.daemon_hides_operand(
                         path,
                         metadata.is_dir(),
@@ -567,7 +559,7 @@ impl GeneratorContext {
                 // contributes neither its implied parents nor itself.
                 let relative = path.strip_prefix(base).unwrap_or(path);
                 if engine::local_copy::excluded_operand_is_skipped(
-                    is_dotdir || relative.as_os_str().is_empty(),
+                    name_type.is_dotdir() || relative.as_os_str().is_empty(),
                     true,
                     !self.filter_chain.allows(relative, metadata.is_dir()),
                 ) {
@@ -578,6 +570,9 @@ impl GeneratorContext {
                 if self.config.flags.one_file_system > 0 {
                     self.filesystem_dev = self.boundary_device(path, Some(&metadata));
                 }
+                // upstream: flist.c:3003 - `recurse || (xfer_dirs && name_type
+                // != NORMAL_NAME)` lists a directory operand with its contents.
+                let content_dir = self.config.flags.recursive || name_type.lists_contents();
                 // Path exists - pass pre-resolved metadata directly.
                 self.walk_path_with_metadata(base, path.to_path_buf(), metadata, content_dir)?;
                 Ok(true)

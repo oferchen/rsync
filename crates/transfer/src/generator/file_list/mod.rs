@@ -155,7 +155,7 @@ impl GeneratorContext {
             // Read it from the raw operand for exactly that reason.
             //
             // The trailing-`..` DOTDIR spelling (flist.c:2835-2842) is
-            // deliberately NOT folded in here. `is_dotdir` feeds exactly one
+            // deliberately NOT folded in here. `name_type` feeds exactly one
             // thing, `resolve_symlink_metadata`'s follow disjunct, and that
             // disjunct only fires when the operand itself lstat()s as a
             // symlink. `lstat("X/..")` never can: `..` is resolved by the
@@ -165,7 +165,7 @@ impl GeneratorContext {
             // reverted it killed no test - so it is left out rather than
             // carried as a second, unexercised spelling of the same rule.
             // `non_relative_walk_base` is where the spelling does its work.
-            let operand_is_dotdir = operand_has_dotdir_marker(base_path);
+            let name_type = NameType::from_operand(base_path);
             // upstream: flist.c:2939-2943 - the first operand whose relative
             // name begins with a bare `./` sends the synthetic `.` once its
             // containing directory is entered, ahead of the operand's own
@@ -179,7 +179,7 @@ impl GeneratorContext {
             // upstream: flist.c:2502-2522 - pre-stat each top-level source and
             // apply missing_args handling. Separates "source never existed" from
             // "source vanished during recursive walk".
-            if !self.try_walk_source_entry(&base, &path, operand_is_dotdir)? {
+            if !self.try_walk_source_entry(&base, &path, name_type)? {
                 continue;
             }
             let walked = self.file_list.len() - operand_start;
@@ -324,7 +324,7 @@ impl GeneratorContext {
                 if send_implied_dirs {
                     self.filter_chain.set_transfer_root(entry.base.clone());
                     *skipped = engine::local_copy::excluded_operand_is_skipped(
-                        operand_has_dotdir_marker(&entry.path),
+                        entry.name_type.is_dotdir(),
                         true,
                         !self.filter_chain.allows(rel, meta.is_dir()),
                     );
@@ -399,7 +399,9 @@ impl GeneratorContext {
                 // upstream: flist.c:2948-2957 - an entry whose stat fails is
                 // dropped before flist.c:2983 sends its implied parents, so a
                 // parent the ownership walk refuses is never listed either.
-                if let Some(error) = self.files_from_walk_refusal(&entry.path, &entry.base) {
+                if let Some(error) =
+                    self.files_from_walk_refusal(&entry.path, &entry.base, entry.name_type)
+                {
                     refused.insert(entry.path.clone(), error);
                     continue;
                 }
@@ -485,16 +487,12 @@ impl GeneratorContext {
             // upstream: options.c:2371-2372 - `if (files_from) { ... if
             // (xfer_dirs < 0) xfer_dirs = 1; }`. A --files-from run always
             // transfers directories, so the flist.c:2963 skip is inert here.
-            // upstream: flist.c:3003 - only a SLASH_ENDING_NAME / DOTDIR_NAME
-            // entry (`entry.recurse`) is listed with its contents when
-            // recursion is off.
             if !self.try_walk_source_entry_dedup(
                 &entry.base,
                 &entry.path,
                 Some(&scoped),
                 true,
-                operand_has_dotdir_marker(&entry.path),
-                self.config.flags.recursive || entry.recurse,
+                entry.name_type,
                 false,
             )? {
                 continue;
@@ -698,6 +696,54 @@ impl GeneratorContext {
 pub(super) fn operand_has_dotdir_marker(path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
     bytes == b"." || bytes.ends_with(b"/") || bytes.ends_with(b"/.")
+}
+
+/// Upstream's `name_type` for a source operand or `--files-from` line
+/// (`flist.c:117-119`).
+///
+/// It is decided once from the name as given and kept after the transmitted
+/// name has lost its marker, so the walk never re-derives it from a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameType {
+    /// `NORMAL_NAME`.
+    Normal,
+    /// `SLASH_ENDING_NAME`: a `--relative` name that ended in `/`
+    /// (`flist.c:2903-2908`).
+    SlashEnding,
+    /// `DOTDIR_NAME`: `.`, or a name ending in `/` or `/.`
+    /// (`flist.c:2835-2856`, `:2896-2906`).
+    DotDir,
+}
+
+impl NameType {
+    /// Classifies a command-line operand from its spelling: `.`, a trailing
+    /// `/` or a trailing `/.` is a `DOTDIR_NAME`.
+    pub(super) fn from_operand(path: &Path) -> Self {
+        if operand_has_dotdir_marker(path) {
+            Self::DotDir
+        } else {
+            Self::Normal
+        }
+    }
+
+    /// Whether a leaf symlink is followed when the name is stat'd: upstream's
+    /// `copy_dirlinks || name_type != NORMAL_NAME` (`flist.c:2948`).
+    pub fn follows_symlink(self) -> bool {
+        self != Self::Normal
+    }
+
+    /// Whether a directory is listed with its contents without `-r`:
+    /// upstream's `xfer_dirs && name_type != NORMAL_NAME` (`flist.c:3003`).
+    pub fn lists_contents(self) -> bool {
+        self != Self::Normal
+    }
+
+    /// Whether the name is exempt from the exclude checks: upstream's
+    /// `name_type != DOTDIR_NAME` guards at `flist.c:2949` and `:2969-2972`
+    /// ("A dot-dir should not be excluded!").
+    pub fn is_dotdir(self) -> bool {
+        self == Self::DotDir
+    }
 }
 
 /// Is this operand's last path component `..`?

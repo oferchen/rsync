@@ -27,6 +27,7 @@ use crate::role::ServerRole;
 use crate::role_trailer::error_location;
 
 use super::GeneratorContext;
+use super::file_list::NameType;
 use ::filters::{FilterAction, FilterRule};
 
 /// A resolved `--files-from` entry split into a walk base and a full path.
@@ -52,12 +53,12 @@ pub struct FilesFromEntry {
     /// Full filesystem path of the entry, i.e. `base` joined with the
     /// transmitted relative name.
     pub path: PathBuf,
-    /// True when the original `--files-from` line ended with `/` or with the
-    /// `/./` DOTDIR anchor. Upstream `flist.c:2834` flags these as
-    /// `SLASH_ENDING_NAME`/`DOTDIR_NAME`, which causes the sender to recurse
-    /// into the directory's children even when global `-r` is disabled
-    /// (`options.c:2313-2316` clears `recurse` whenever `--files-from` is active).
-    pub recurse: bool,
+    /// Upstream's `name_type` for the line (`flist.c:2833-2908`), decided
+    /// before the marker that set it is cleaned off the name. The walk uses
+    /// it to follow a leaf symlink, list directory contents although
+    /// `--files-from` clears `-r` (`flist.c:2948`, `:3003`,
+    /// `options.c:2368-2373`) and exempt a `DOTDIR_NAME` from exclusion.
+    pub name_type: NameType,
     /// True when the transmitted relative name (after any `/./` split) begins
     /// with a leading `./` anchor followed by more path, mirroring upstream's
     /// `implied_dot_dir` trigger (`flist.c:2880`:
@@ -123,77 +124,110 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Splits a sanitized `--files-from` entry on its first `/./` anchor.
+/// Drops the `.` components and redundant slashes of a `--files-from` name.
 ///
-/// Mirrors upstream `flist.c:2874-2887`: anything before the anchor becomes
-/// part of the per-entry walk base; anything after is the transmitted
-/// relative name. Entries without an anchor inherit `base_dir` unchanged.
+/// The cleaning upstream applies to the transmitted half of a `--relative`
+/// line, `clean_fname(fn, CFN_KEEP_TRAILING_SLASH | CFN_DROP_TRAILING_DOT_DIR)`:
+/// every `./` component is skipped, a final `.` is dropped together with
+/// nothing else, so the slash before it survives (`d/.` becomes `d/`), and a
+/// trailing slash is kept. An empty result is `.`. `..` is copied through;
+/// a sanitized line never holds one.
 ///
-/// `raw_trailing_slash` records whether the original `--files-from` line
-/// (before sanitisation) ended with `/`, including the `/./` DOTDIR form.
-/// Upstream `flist.c:2834` flags those lines as `SLASH_ENDING_NAME` /
-/// `DOTDIR_NAME` and recurses into their children even when global `-r` is
-/// off (`options.c:2313-2316` clears `recurse` whenever `--files-from` is
-/// active), so we propagate the flag onto [`FilesFromEntry::recurse`] for
-/// `build_file_list_with_base` to honour.
+/// # Upstream Reference
 ///
-/// A trailing `/.` is treated as an anchor with an empty suffix because
-/// [`sanitize_path_keep_dot_dirs`](crate::sanitize_path::sanitize_path_keep_dot_dirs)
-/// collapses the trailing slash that upstream's `sanitize_path` preserves
-/// (`from/./` → `from/.`). Without this, `from/./` would never match the
-/// `/./` substring search and would emit a stray `from/` directory entry
-/// instead of promoting `from` to the per-entry walk base.
+/// - `util1.c:1134-1212` - `clean_fname()`
+fn clean_files_from_name(name: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(name.len());
+    let mut rest = name;
+    while let Some((&first, tail)) = rest.split_first() {
+        if first == b'/' {
+            rest = tail;
+            continue;
+        }
+        if first == b'.' {
+            match tail.first() {
+                // upstream: util1.c:1166-1169 - discard an interior "." dir.
+                Some(b'/') => {
+                    rest = &tail[1..];
+                    continue;
+                }
+                // upstream: util1.c:1170-1171 - CFN_DROP_TRAILING_DOT_DIR.
+                None => break,
+                Some(_) => {}
+            }
+        }
+        // upstream: util1.c:1197 - copy one component through its slash.
+        let end = rest
+            .iter()
+            .position(|&b| b == b'/')
+            .map_or(rest.len(), |i| i + 1);
+        out.extend_from_slice(&rest[..end]);
+        rest = &rest[end..];
+    }
+    if out.is_empty() {
+        out.push(b'.');
+    }
+    out
+}
+
+/// Splits one sanitized `--files-from` line into its walk base, its path and
+/// its name type.
 ///
-/// `relative_paths` selects the upstream split branch. In relative mode
-/// (`flist.c:2863-2876`) the entry is split on its first `/./` anchor as
-/// above. Under `--no-relative` (`relative_paths == 0`, `flist.c:2850-2861`)
-/// upstream instead splits on the entry's LAST `/`: the parent becomes the
-/// chdir target (walk base) and only the basename is transmitted, so nested
-/// entries FLATTEN (`sub/file` transmits as `file`, no implied `sub` dir).
-/// The `/./` anchor is relative-only and is not honoured under `--no-relative`.
+/// Mirrors upstream `send_file_list()` for a line read from the list, in
+/// upstream's order. The line has already been through `sanitize_path(fbuf,
+/// fbuf, "", 0, SP_KEEP_DOT_DIRS)` (`flist.c:2822`), which keeps `.`
+/// components only under `--relative` (`util1.c:1238`), keeps a trailing
+/// slash and removes every `..` (`util1.c:1283-1295`).
+///
+/// - Without `--relative` (`flist.c:2833-2872`): a trailing `/` makes the line
+///   `X/.`, and it or a bare `.` is a `DOTDIR_NAME`; the line then splits at its LAST `/`, the head
+///   naming the directory the sender changes into and the tail the
+///   transmitted name, so nested names flatten.
+/// - With `--relative` (`flist.c:2874-2908`): the line splits at its FIRST
+///   `/./`; the tail is cleaned with
+///   `clean_fname(fn, CFN_KEEP_TRAILING_SLASH | CFN_DROP_TRAILING_DOT_DIR)`.
+///   A bare `.` is a `DOTDIR_NAME`; a name left ending in `/` loses it and is
+///   a `SLASH_ENDING_NAME`. So `d/.` sends `d` with its contents, and only
+///   `d/./` makes `d` the base.
+///
+/// The name type travels in [`FilesFromEntry::name_type`] because the
+/// cleaned path no longer shows it: `d/.` and `d/` both reach the walk as `d`.
+///
+/// A sanitized line holds no `..`: at depth 0 `sanitize_path()` drops every
+/// `..` component (`util1.c:1281-1292`). So the `found ".." dir in relative
+/// path` refusal (`flist.c:2909-2916`) fires only for command-line operands,
+/// and it and the `..`-ending and leading-`/` branches have no counterpart
+/// here.
 pub(super) fn split_files_from_entry(
     base_dir: &Path,
-    sanitized: &[u8],
-    raw_trailing_slash: bool,
+    fbuf: &[u8],
     relative_paths: bool,
 ) -> FilesFromEntry {
-    // upstream: flist.c:2861-2872 - `if (!relative_paths) { p = strrchr(fbuf,
-    // '/'); ... dir = fbuf; fn = p + 1; }`. Non-relative mode drops every
-    // leading path component: the walk base absorbs the parent directory and
-    // the transmitted name is the trailing basename. No implied parent dirs.
     if !relative_paths {
-        let trimmed = trim_end_slashes(sanitized);
-        if raw_trailing_slash {
-            // upstream: flist.c:2834-2856 - a trailing `/` turns `X/` into the
-            // DOTDIR `X/.`; the strrchr split then makes the WHOLE directory the
-            // chdir target (`dir = X`, `fn = "."`) and recurses, so the entry's
-            // contents flatten into the transfer root (`sub/` sends `file`,
-            // `deep`, `deep/x` - not `sub/...`). Recursion is forced regardless
-            // of the global `-r` flag (SLASH_ENDING_NAME / DOTDIR_NAME).
-            let base = if trimmed.is_empty() {
-                base_dir.to_path_buf()
-            } else {
-                join_bytes(base_dir, trimmed)
-            };
-            return FilesFromEntry {
-                base: base.clone(),
-                path: base,
-                recurse: true,
-                // upstream: flist.c:2891-2892 - `implied_dot_dir` is set only in the
-                // relative-mode branch; non-relative entries never trip it.
-                implied_dot: false,
-            };
-        }
-        let (head, fname) = match trimmed.iter().rposition(|&b| b == b'/') {
-            Some(i) => (&trimmed[..i], &trimmed[i + 1..]),
-            None => (b"".as_slice(), trimmed),
+        // upstream: flist.c:2833-2856 - outside --relative the sanitizer has
+        // dropped every `.` component, so only a trailing `/` or a bare `.`
+        // makes a DOTDIR_NAME.
+        let mut name = fbuf.to_vec();
+        let name_type = if name.last() == Some(&b'/') {
+            name.push(b'.');
+            NameType::DotDir
+        } else if name == b"." {
+            NameType::DotDir
+        } else {
+            NameType::Normal
         };
-        let base = if head.is_empty() {
+        // upstream: flist.c:2861-2872 - `p = strrchr(fbuf, '/'); dir = fbuf;
+        // fn = p + 1;`
+        let (dir, fname) = match name.iter().rposition(|&b| b == b'/') {
+            Some(i) => (&name[..i], &name[i + 1..]),
+            None => (&b""[..], &name[..]),
+        };
+        let base = if dir.is_empty() {
             base_dir.to_path_buf()
         } else {
-            join_bytes(base_dir, head)
+            join_bytes(base_dir, dir)
         };
-        let path = if fname.is_empty() {
+        let path = if fname == b"." {
             base.clone()
         } else {
             join_bytes(&base, fname)
@@ -201,65 +235,47 @@ pub(super) fn split_files_from_entry(
         return FilesFromEntry {
             base,
             path,
-            recurse: false,
-            // upstream: flist.c:2891-2892 - `implied_dot_dir` is relative-mode only.
+            name_type,
+            // upstream: flist.c:2891-2892 - `implied_dot_dir` is relative-only.
             implied_dot: false,
         };
     }
 
-    // Anchored form: prefix `/./` suffix.
-    if let Some(anchor) = find_subslice(sanitized, b"/./") {
-        let (head, tail) = sanitized.split_at(anchor);
-        // upstream: flist.c:2874-2887 - skip the `/./` separator and any redundant
-        // leading slashes on the suffix so `dir/./subdir` and `dir/././subdir`
-        // both collapse to a relative name of `subdir`.
-        let rest = trim_start_slashes(&tail[3..]);
-        let base = if head.is_empty() {
-            base_dir.to_path_buf()
-        } else {
-            join_bytes(base_dir, head)
-        };
-        let path = if rest.is_empty() {
-            base.clone()
-        } else {
-            join_bytes(&base, rest)
-        };
-        // An empty suffix (e.g. `from/./`) is upstream's DOTDIR_NAME case,
-        // which always recurses. Otherwise honour the raw trailing slash.
-        let recurse = rest.is_empty() || raw_trailing_slash;
-        // upstream: flist.c:2610-2619 - after the `/./` split, `fn` is `rest`;
-        // a further leading `./` on it still trips `implied_dot_dir`.
-        let implied_dot = has_leading_dot_anchor(rest);
-        return FilesFromEntry {
-            base,
-            path,
-            recurse,
-            implied_dot,
-        };
-    }
-
-    // Trailing-anchor form: prefix `/.` (sanitize stripped the trailing slash
-    // upstream would have left). Treat it identically to `prefix/./`.
-    if let Some(head) = sanitized.strip_suffix(b"/.")
-        && !head.is_empty()
-    {
-        let base = join_bytes(base_dir, head);
-        return FilesFromEntry {
-            base: base.clone(),
-            path: base,
-            // Upstream DOTDIR_NAME always recurses.
-            recurse: true,
-            // The transmitted name is a bare `.`, so no implied root dir.
-            implied_dot: false,
-        };
-    }
-
+    // upstream: flist.c:2874-2887 - split at the first `/./`; the head is
+    // cleaned with clean_fname(dir, 0), the tail skips extra slashes.
+    let (base, fname) = match find_subslice(fbuf, b"/./") {
+        Some(anchor) => {
+            let dir = clean_files_from_name(&fbuf[..anchor]);
+            let base = if dir == b"." {
+                base_dir.to_path_buf()
+            } else {
+                join_bytes(base_dir, trim_end_slashes(&dir))
+            };
+            (base, trim_start_slashes(&fbuf[anchor + 3..]))
+        }
+        None => (base_dir.to_path_buf(), fbuf),
+    };
+    // upstream: flist.c:2890-2892 - a leading `./` on the name sets
+    // implied_dot_dir before clean_fname() removes it.
+    let implied_dot = has_leading_dot_anchor(fname);
+    // upstream: flist.c:2893-2908 - DOTDIR_NAME for `.`, SLASH_ENDING_NAME
+    // for a name that still ends in `/`, NORMAL_NAME otherwise.
+    let cleaned = clean_files_from_name(fname);
+    let (name, name_type) = match cleaned.strip_suffix(b"/") {
+        Some(head) => (head, NameType::SlashEnding),
+        None if cleaned == b"." => (&cleaned[..], NameType::DotDir),
+        None => (&cleaned[..], NameType::Normal),
+    };
+    let path = if name == b"." {
+        base.clone()
+    } else {
+        join_bytes(&base, name)
+    };
     FilesFromEntry {
-        base: base_dir.to_path_buf(),
-        path: join_bytes(base_dir, sanitized),
-        recurse: raw_trailing_slash,
-        // No `/./` split: the whole sanitized name is the transmitted `fn`.
-        implied_dot: has_leading_dot_anchor(sanitized),
+        base,
+        path,
+        name_type,
+        implied_dot,
     }
 }
 
@@ -428,22 +444,17 @@ impl GeneratorContext {
             // upstream: flist.c:2822 - sanitize_path(fbuf, fbuf, "", 0, SP_KEEP_DOT_DIRS)
             // Always sanitize files_from entries to prevent directory traversal.
             // This collapses ".." components and strips leading "/" to confine
-            // paths within the transfer root. `SP_KEEP_DOT_DIRS` preserves the
-            // `/./` anchor so the split below mirrors upstream exactly. The
-            // byte variant keeps non-UTF-8 names intact (upstream carries the
-            // name as raw `char*`).
-            let sanitized = crate::sanitize_path::sanitize_path_keep_dot_dirs_bytes(name);
-            // upstream: flist.c:2834 - a raw trailing slash flags the entry
-            // as SLASH_ENDING_NAME, which forces recursion even when global
-            // `-r` is off. Capture it from the original (pre-sanitisation)
-            // line so the split can propagate the flag.
-            let raw_trailing_slash = name.last() == Some(&b'/');
-            resolved.push(split_files_from_entry(
-                &base_dir,
-                &sanitized,
-                raw_trailing_slash,
-                self.config.flags.relative,
-            ));
+            // paths within the transfer root. `SP_KEEP_DOT_DIRS` keeps `.`
+            // components only under --relative (util1.c:1238), so the `/./`
+            // anchor survives there and nowhere else. The byte variants keep
+            // non-UTF-8 names intact (upstream carries the name as raw `char*`).
+            let relative = self.config.flags.relative;
+            let sanitized = if relative {
+                crate::sanitize_path::sanitize_path_keep_dot_dirs_bytes(name)
+            } else {
+                crate::sanitize_path::sanitize_path_bytes_default(name, 0)
+            };
+            resolved.push(split_files_from_entry(&base_dir, &sanitized, relative));
         }
 
         info_log!(
@@ -1072,10 +1083,10 @@ mod tests {
     #[test]
     fn split_files_from_entry_without_anchor_inherits_base() {
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"dir/file.txt", false, true);
+        let split = split_files_from_entry(&base, b"dir/file.txt", true);
         assert_eq!(split.base, PathBuf::from("/src"));
         assert_eq!(split.path, PathBuf::from("/src/dir/file.txt"));
-        assert!(!split.recurse);
+        assert_eq!(split.name_type, NameType::Normal);
     }
 
     #[test]
@@ -1087,17 +1098,17 @@ mod tests {
         // no implied `sub` directory. An upstream receiver rejects an
         // unrequested intermediate `sub` with exit 4.
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"sub/file", false, false);
+        let split = split_files_from_entry(&base, b"sub/file", false);
         assert_eq!(split.base, PathBuf::from("/src/sub"));
         assert_eq!(split.path, PathBuf::from("/src/sub/file"));
         assert_eq!(
             split.path.strip_prefix(&split.base).unwrap(),
             Path::new("file")
         );
-        assert!(!split.recurse);
+        assert_eq!(split.name_type, NameType::Normal);
 
         // Deeper nesting still flattens to the trailing basename (last `/`).
-        let deep = split_files_from_entry(&base, b"a/b/c/file", false, false);
+        let deep = split_files_from_entry(&base, b"a/b/c/file", false);
         assert_eq!(deep.base, PathBuf::from("/src/a/b/c"));
         assert_eq!(
             deep.path.strip_prefix(&deep.base).unwrap(),
@@ -1105,33 +1116,24 @@ mod tests {
         );
 
         // A top-level entry keeps the source argument as its base.
-        let top = split_files_from_entry(&base, b"file", false, false);
+        let top = split_files_from_entry(&base, b"file", false);
         assert_eq!(top.base, PathBuf::from("/src"));
         assert_eq!(top.path, PathBuf::from("/src/file"));
 
-        // The `/./` anchor is relative-only; under --no-relative it is a
-        // literal component and the split still takes the last `/`.
-        let anchored = split_files_from_entry(&base, b"from/./dir/file", false, false);
-        assert_eq!(anchored.base, PathBuf::from("/src/from/./dir"));
-        assert_eq!(
-            anchored.path.strip_prefix(&anchored.base).unwrap(),
-            Path::new("file")
-        );
-
         // A trailing slash names a directory whose contents flatten into the
         // transfer root: base is the whole dir, path == base (transmit `.`),
-        // and recursion is forced (upstream DOTDIR / SLASH_ENDING_NAME).
-        let dir = split_files_from_entry(&base, b"sub", true, false);
+        // and it is a DOTDIR_NAME, so its contents are sent (flist.c:2835-2846).
+        let dir = split_files_from_entry(&base, b"sub/", false);
         assert_eq!(dir.base, PathBuf::from("/src/sub"));
         assert_eq!(dir.path, PathBuf::from("/src/sub"));
-        assert!(dir.recurse);
+        assert_eq!(dir.name_type, NameType::DotDir);
 
         // A plain directory entry (no trailing slash) keeps the parent as base,
-        // transmits the basename, and is NOT recursed (files-from clears `-r`).
-        let plain_dir = split_files_from_entry(&base, b"sub", false, false);
+        // transmits the basename, and is a NORMAL_NAME (files-from clears `-r`).
+        let plain_dir = split_files_from_entry(&base, b"sub", false);
         assert_eq!(plain_dir.base, PathBuf::from("/src"));
         assert_eq!(plain_dir.path, PathBuf::from("/src/sub"));
-        assert!(!plain_dir.recurse);
+        assert_eq!(plain_dir.name_type, NameType::Normal);
     }
 
     #[test]
@@ -1141,10 +1143,10 @@ mod tests {
         // `dir/subdir`. Otherwise upstream's `implied_filter_list` check
         // (flist.c:1368) rejects `from/dir/subdir` as "unrequested".
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"from/./dir/subdir", false, true);
+        let split = split_files_from_entry(&base, b"from/./dir/subdir", true);
         assert_eq!(split.base, PathBuf::from("/src/from"));
         assert_eq!(split.path, PathBuf::from("/src/from/dir/subdir"));
-        assert!(!split.recurse);
+        assert_eq!(split.name_type, NameType::Normal);
         let rel = split.path.strip_prefix(&split.base).unwrap();
         assert_eq!(rel, std::path::Path::new("dir/subdir"));
     }
@@ -1155,36 +1157,10 @@ mod tests {
         // anchor directory itself, with the relative name collapsing to `.`,
         // and is always recursed into.
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"from/./", true, true);
+        let split = split_files_from_entry(&base, b"from/./", true);
         assert_eq!(split.base, PathBuf::from("/src/from"));
         assert_eq!(split.path, PathBuf::from("/src/from"));
-        assert!(split.recurse);
-    }
-
-    #[test]
-    fn split_files_from_entry_with_trailing_dot_after_sanitize_keeps_base_as_path() {
-        // A `from/.` line - written without the trailing slash - sanitizes to
-        // `from/.`, so the split must still promote `from` to the walk base
-        // rather than emitting a `from/` directory entry.
-        //
-        // This case used to be reached from `from/./` as well, because the
-        // sanitizer stripped the trailing slash that upstream preserves. That
-        // strip is gone (see `filters::sanitize_path`), so `from/./` now keeps
-        // its slash and is covered by
-        // `split_files_from_entry_with_trailing_anchor_keeps_base_as_path`;
-        // the trailing-dot branch stays reachable through this spelling.
-        let sanitized = crate::sanitize_path::sanitize_path_keep_dot_dirs_bytes(b"from/.");
-        assert_eq!(sanitized, b"from/.");
-        assert_eq!(
-            crate::sanitize_path::sanitize_path_keep_dot_dirs_bytes(b"from/./"),
-            b"from/./",
-            "the trailing slash must survive sanitising, as it does upstream"
-        );
-        let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, &sanitized, true, true);
-        assert_eq!(split.base, PathBuf::from("/src/from"));
-        assert_eq!(split.path, PathBuf::from("/src/from"));
-        assert!(split.recurse);
+        assert_eq!(split.name_type, NameType::DotDir);
     }
 
     #[test]
@@ -1194,21 +1170,20 @@ mod tests {
         // the named directory even though `--files-from` clears the global
         // `-r` flag.
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"from/./dir/subdir/subsubdir2", true, true);
+        let split = split_files_from_entry(&base, b"from/./dir/subdir/subsubdir2/", true);
         assert_eq!(split.base, PathBuf::from("/src/from"));
         assert_eq!(split.path, PathBuf::from("/src/from/dir/subdir/subsubdir2"));
-        assert!(split.recurse);
+        assert_eq!(split.name_type, NameType::SlashEnding);
     }
 
     #[test]
     fn split_files_from_entry_collapses_redundant_separator_slashes() {
         // `dir/././sub` should behave like `dir/./sub`: head is `dir`, rest is `sub`.
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"dir/././sub", false, true);
+        let split = split_files_from_entry(&base, b"dir/././sub", true);
         assert_eq!(split.base, PathBuf::from("/src/dir"));
-        // The second `./` is part of `rest` and joins as `./sub`; PathBuf
-        // join keeps it as a no-op fs component.
-        assert_eq!(split.path, PathBuf::from("/src/dir/./sub"));
+        // upstream: flist.c:2893 - clean_fname() drops the second `./`.
+        assert_eq!(split.path, PathBuf::from("/src/dir/sub"));
         // The wire-relative name is computed via `Path::components` which
         // normalizes the leading `.`, so the receiver sees `sub`.
         let rel = split.path.strip_prefix(&split.base).unwrap();
@@ -1227,7 +1202,7 @@ mod tests {
         // upstream: flist.c:2891 - `implied_dot_dir` only trips on a leading
         // `./`; a plain relative name never emits the transfer-root `.`.
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"dir/file.txt", false, true);
+        let split = split_files_from_entry(&base, b"dir/file.txt", true);
         assert!(!split.implied_dot);
     }
 
@@ -1237,7 +1212,7 @@ mod tests {
         // leading `./foo` files-from line (no embedded `/./`) marks the entry
         // so `--relative` mode emits a single FLAG_IMPLIED_DIR root `.`.
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"./foo/bar", false, true);
+        let split = split_files_from_entry(&base, b"./foo/bar", true);
         assert!(split.implied_dot);
     }
 
@@ -1245,8 +1220,8 @@ mod tests {
     fn split_files_from_entry_bare_dot_forms_are_not_implied_dot() {
         // A bare `.` or `./` (upstream `fn[2]` is NUL) never sets the flag.
         let base = PathBuf::from("/src");
-        assert!(!split_files_from_entry(&base, b".", false, true).implied_dot);
-        assert!(!split_files_from_entry(&base, b"./", true, true).implied_dot);
+        assert!(!split_files_from_entry(&base, b".", true).implied_dot);
+        assert!(!split_files_from_entry(&base, b"./", true).implied_dot);
     }
 
     #[test]
@@ -1255,7 +1230,7 @@ mod tests {
         // suffix; `dir/././sub` leaves `rest == "./sub"`, which still trips
         // `implied_dot_dir`.
         let base = PathBuf::from("/src");
-        let split = split_files_from_entry(&base, b"dir/././sub", false, true);
+        let split = split_files_from_entry(&base, b"dir/././sub", true);
         assert!(split.implied_dot);
     }
 
@@ -1268,16 +1243,16 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let base = PathBuf::from("/src");
 
-        let split = split_files_from_entry(&base, b"foo\xffbar.txt", false, true);
+        let split = split_files_from_entry(&base, b"foo\xffbar.txt", true);
         assert_eq!(split.path.as_os_str().as_bytes(), b"/src/foo\xffbar.txt");
         assert_eq!(split.base.as_os_str().as_bytes(), b"/src");
 
-        let bs = split_files_from_entry(&base, b"back\\slash.txt", false, true);
+        let bs = split_files_from_entry(&base, b"back\\slash.txt", true);
         assert_eq!(bs.path.as_os_str().as_bytes(), b"/src/back\\slash.txt");
 
         // Non-UTF-8 bytes inside an anchored entry: `dir\xff/./file\xfe`
         // promotes `dir\xff` to the base and transmits `file\xfe`.
-        let anchored = split_files_from_entry(&base, b"dir\xff/./file\xfe", false, true);
+        let anchored = split_files_from_entry(&base, b"dir\xff/./file\xfe", true);
         assert_eq!(anchored.base.as_os_str().as_bytes(), b"/src/dir\xff");
         assert_eq!(
             anchored.path.as_os_str().as_bytes(),
