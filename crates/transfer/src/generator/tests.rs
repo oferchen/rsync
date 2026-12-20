@@ -3772,6 +3772,21 @@ mod files_from {
         module: bool,
         daemon_rules: Vec<FilterRuleWireFormat>,
     ) -> FilesFromOutcome {
+        files_from_outcome_with(src, line, relative, module, daemon_rules, |_| {})
+    }
+
+    /// [`files_from_outcome`] with `configure` applied to the sender's
+    /// context (options, client filter rules) before the module's rules.
+    /// `lines` may hold several NUL-separated lines.
+    #[cfg(unix)]
+    fn files_from_outcome_with(
+        src: &Path,
+        lines: &[u8],
+        relative: bool,
+        module: bool,
+        daemon_rules: Vec<FilterRuleWireFormat>,
+        configure: impl FnOnce(&mut GeneratorContext),
+    ) -> FilesFromOutcome {
         let handshake = test_handshake();
         let mut config = test_config();
         config.file_selection.files_from_path = Some("-".to_owned());
@@ -3785,12 +3800,13 @@ mod files_from {
                 Some(crate::config::ServedRoot::new(src.to_path_buf(), false));
         }
         let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        configure(&mut ctx);
         if !daemon_rules.is_empty() {
             let (gate, _) = ctx.parse_received_filters(&daemon_rules).unwrap();
             ctx.filter_chain.set_daemon_filter_gate(gate);
             ctx.filter_chain.set_daemon_gate_root(src);
         }
-        let mut wire = line.to_vec();
+        let mut wire = lines.to_vec();
         wire.extend_from_slice(b"\0\0");
         let entries = ctx
             .resolve_files_from_paths(&[src.to_path_buf()], &mut Cursor::new(wire))
@@ -3956,6 +3972,158 @@ mod files_from {
             .expect("the implied dot is sent");
         assert_eq!(dot.permissions(), 0o750);
         assert_eq!(dot.mtime(), 1_000_000);
+    }
+
+    /// The line rsync 3.5.2 prints when the sender cannot lstat `name`.
+    #[cfg(unix)]
+    fn link_stat_line(name: &str, errno: i32) -> String {
+        format!(
+            "rsync: [sender] link_stat {name} failed: {}\n",
+            engine::local_copy::upstream_io_error(&io::Error::from_raw_os_error(errno))
+        )
+    }
+
+    /// Builds the `-R` source tree the implied-parent tests share: `d` mode
+    /// 0750 holding `f` and `sub/g`, plus `a/b/f`.
+    #[cfg(unix)]
+    fn implied_parent_tree(temp_dir: &TempDir) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let src = temp_dir.path().join("src");
+        std::fs::create_dir_all(src.join("d/sub")).unwrap();
+        std::fs::create_dir_all(src.join("a/b")).unwrap();
+        std::fs::write(src.join("d/f"), "f").unwrap();
+        std::fs::write(src.join("d/sub/g"), "g").unwrap();
+        std::fs::write(src.join("a/b/f"), "f").unwrap();
+        std::fs::set_permissions(src.join("d"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        src
+    }
+
+    /// A `-R` line whose lstat fails sends no implied parent: rsync 3.5.2
+    /// drops the line at flist.c:2948-2957 (`link_stat ... failed`, then
+    /// `continue`) before send_implied_dirs() runs at :2982-2998. Sending
+    /// the parents anyway gave the receiver directories, with their mode and
+    /// mtime, that no listed name needed.
+    #[cfg(unix)]
+    #[test]
+    fn failed_lstat_line_sends_no_implied_parents_like_rsync_352() {
+        for module in [false, true] {
+            for line in ["d/nofile", "d/x/nofile"] {
+                let temp_dir = TempDir::new().unwrap();
+                let src = implied_parent_tree(&temp_dir);
+                let label = format!("{line} module={module}");
+                let (names, lines, _) =
+                    files_from_outcome(&src, line.as_bytes(), true, module, Vec::new());
+                assert!(names.is_empty(), "{label}: sent {names:?}");
+                let shown = if module {
+                    format!("\"{line}\" (in mymod)")
+                } else {
+                    format!("\"{}\"", src.join(line).display())
+                };
+                assert_eq!(lines, vec![link_stat_line(&shown, 2)], "{label}");
+            }
+        }
+    }
+
+    /// `--ignore-missing-args` drops a missing `-R` line silently and whole:
+    /// missing_args 1 `continue`s at flist.c:2951-2955, before any implied
+    /// parent. rsync 3.5.2 sends nothing and exits 0; sending `d/` made the
+    /// receiver create or re-stamp a directory the run never asked for.
+    #[cfg(unix)]
+    #[test]
+    fn ignored_missing_line_sends_no_implied_parents_like_rsync_352() {
+        for line in ["d/nofile", "d/x/nofile"] {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let (names, lines, io_error) =
+                files_from_outcome_with(&src, line.as_bytes(), true, false, Vec::new(), |ctx| {
+                    ctx.config.file_selection.ignore_missing_args = true;
+                });
+            assert!(names.is_empty(), "{line}: sent {names:?}");
+            assert!(lines.is_empty(), "{line}: {lines:?}");
+            assert_eq!(io_error, 0, "{line}");
+        }
+    }
+
+    /// `--delete-missing-args` keeps a missing `-R` line as a mode-0 entry
+    /// (flist.c:2962-2966), so the line passes and its existing parents are
+    /// sent with it: the receiver needs `d` to place the deletion. Guards
+    /// that gating the parents on a passing line keeps this case.
+    #[cfg(unix)]
+    #[test]
+    fn deleted_missing_line_keeps_its_implied_parents_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = implied_parent_tree(&temp_dir);
+        let (names, _, _) =
+            files_from_outcome_with(&src, b"d/x/nofile", true, false, Vec::new(), |ctx| {
+                ctx.config.file_selection.delete_missing_args = true;
+            });
+        assert!(names.contains(&"d".to_owned()), "sent {names:?}");
+        assert!(names.contains(&"d/x/nofile".to_owned()), "sent {names:?}");
+    }
+
+    /// A line beneath a directory the daemon module hides is a missing
+    /// line: `path_is_daemon_excluded(fbuf, 1)` fails it at flist.c:2948-2950
+    /// with ENOENT, so rsync 3.5.2 prints `link_stat "d/f" (in mymod)
+    /// failed` and sends nothing. Sending the implied parents leaked the
+    /// hidden directory's name, mode and mtime to the client.
+    #[cfg(unix)]
+    #[test]
+    fn line_under_a_daemon_hidden_dir_sends_no_implied_parents_like_rsync_352() {
+        let cases: [(&str, &str, &str); 3] = [
+            ("d/f", "/d", "d/f"),
+            ("a/b/f", "/a", "a/b/f"),
+            ("a/b/.", "/a", "a/b"),
+        ];
+        for (line, rule, shown) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let (names, lines, _) = files_from_outcome(
+                &src,
+                line.as_bytes(),
+                true,
+                true,
+                vec![FilterRuleWireFormat::exclude(rule.to_owned())],
+            );
+            assert!(names.is_empty(), "{line}: sent {names:?}");
+            assert_eq!(
+                lines,
+                vec![link_stat_line(&format!("\"{shown}\" (in mymod)"), 2)],
+                "{line}"
+            );
+        }
+    }
+
+    /// A line the client's filter excludes is dropped at flist.c:2969-2972,
+    /// before send_implied_dirs(), so rsync 3.5.2 sends neither the name nor
+    /// its parents.
+    #[cfg(unix)]
+    #[test]
+    fn client_excluded_line_sends_no_implied_parents_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = implied_parent_tree(&temp_dir);
+        let (names, lines, _) =
+            files_from_outcome_with(&src, b"d/f", true, false, Vec::new(), |ctx| {
+                apply_filters(ctx, vec![FilterRuleWireFormat::exclude("f".to_owned())]);
+            });
+        assert!(names.is_empty(), "sent {names:?}");
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    /// Only a line that passed may claim an implied parent: send_implied_dirs()
+    /// runs per passing line (flist.c:2982-2998), so a failed `d/nofile`
+    /// before `d/f` must not mark `d` as already sent. rsync 3.5.2 sends `d`
+    /// with `d/f`.
+    #[cfg(unix)]
+    #[test]
+    fn failed_line_does_not_claim_a_later_lines_parent_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = implied_parent_tree(&temp_dir);
+        let (names, _, _) =
+            files_from_outcome_with(&src, b"d/nofile\0d/f", true, false, Vec::new(), |ctx| {
+                ctx.config.file_selection.ignore_missing_args = true;
+            });
+        assert_eq!(names, vec!["d".to_owned(), "d/f".to_owned()]);
     }
 
     /// A plain `--files-from` line naming a symlink is a NORMAL_NAME: without
