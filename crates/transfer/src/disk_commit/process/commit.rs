@@ -473,13 +473,18 @@ pub(super) fn retain_partial_file(
                     cleanup_guard.keep();
                 }
                 Err(e) => {
-                    logging::debug_log!(
-                        Io,
-                        1,
-                        "failed to retain partial file {}: {}",
-                        dest_path.display(),
-                        e
+                    // upstream: rsync.c:919-922 finish_transfer() - the
+                    // failed rename is reported; cleanup.c:182-183 ignores
+                    // the result and the run goes on.
+                    let line = crate::temp_guard::CommitOp::Rename.failure_line(
+                        &crate::full_fname::full_fname_path(&temp_path, config.full_fname_paths()),
+                        Some(dest_relative(config, dest_path)),
+                        &logging::upstream_errno_text(&e),
+                        None,
                     );
+                    if let Some(line) = line {
+                        report_abort_step(line);
+                    }
                 }
             }
         }
@@ -538,6 +543,17 @@ pub(super) fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
     }
 }
 
+/// Reports a refused step of the abort keep on the error channel, as
+/// upstream's `rsyserr(FERROR_XFER, ...)` does.
+fn report_abort_step(line: String) {
+    logging::emit_info_coded(
+        logging::InfoFlag::Misc,
+        0,
+        logging::LogCode::ErrorXfer,
+        line,
+    );
+}
+
 #[cfg(unix)]
 fn set_temp_mtime(
     config: &DiskCommitConfig,
@@ -549,7 +565,7 @@ fn set_temp_mtime(
         .as_deref()
         .and_then(|dest_dir| Some((dest_dir, temp_path.strip_prefix(dest_dir).ok()?)));
     let Some((dest_dir, relative)) = anchored else {
-        return stamp_operator_temp(config.am_root, temp_path, mtime);
+        return stamp_operator_temp(config, temp_path, mtime);
     };
     fast_io::utimensat_via_sandbox_or_fallback(
         config.sandbox.as_deref(),
@@ -577,7 +593,7 @@ fn set_temp_mtime(
 /// rsync.c:772-777 (`do_futimens(op_leaf_fd)`, or `ELOOP` when refused)
 #[cfg(unix)]
 fn stamp_operator_temp(
-    am_root: protocol::AmRoot,
+    config: &DiskCommitConfig,
     temp_path: &Path,
     mtime: filetime::FileTime,
 ) -> io::Result<()> {
@@ -590,7 +606,16 @@ fn stamp_operator_temp(
         0,
     ) {
         Ok(leaf) => fast_io::set_fd_times(leaf.as_fd(), None, Some(mtime)),
-        Err(e) if am_root.is_set() || e.raw_os_error() == Some(fast_io::errno::ELOOP) => Err(e),
+        Err(e) if config.am_root.is_set() || e.raw_os_error() == Some(fast_io::errno::ELOOP) => {
+            // upstream: rsync.c:533-536 set_file_attrs() - the stat that
+            // precedes the stamp fails and is reported.
+            report_abort_step(format!(
+                "rsync: [receiver] stat {} failed: {}",
+                crate::full_fname::full_fname_path(temp_path, config.full_fname_paths()),
+                logging::upstream_errno_text(&e)
+            ));
+            Err(e)
+        }
         Err(_) => fast_io::utimensat_via_sandbox_or_fallback(
             None,
             Path::new(""),
