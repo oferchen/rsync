@@ -1,7 +1,8 @@
 """Unit tests for tools/ci/apt_update.sh.
 
-The script reclassifies exactly one `apt-get update` failure - index files that
-apt itself reports as ignored - as non-fatal, and leaves every other failure
+The script reclassifies exactly two `apt-get update` failures as non-fatal -
+index files that apt itself reports as ignored, and a repository apt skips
+after the fetch of its own InRelease failed - and leaves every other failure
 fatal. Both halves have to be tested, and the second half is the one that keeps
 the first half honest: a script that simply swallowed exit 100 would pass every
 test about the Chrome hash-sum case and quietly hide a lock conflict.
@@ -76,6 +77,70 @@ NO_DIAGNOSTIC = """\
 Reading package lists...
 """
 
+MICROSOFT_RELEASE = "https://packages.microsoft.com/ubuntu/26.04/prod/dists/resolute/InRelease"
+CHROME_PACKAGES = (
+    "https://dl.google.com/linux/chrome-stable/deb/dists/stable/main/binary-amd64/Packages.gz"
+)
+
+# Transcript captured verbatim from job 156366267657 of run 50674622589
+# (2026-12-20), which failed `interop with upstream rsync` on master. Microsoft's
+# repository answered 403 for its InRelease; two other jobs of the same run had
+# fetched that file about 30 seconds earlier. The Ubuntu archive indexes fetched.
+UNSIGNED_AFTER_FETCH_FAILURE = """\
+Get:5 http://us-west-2.ec2.archive.ubuntu.com/ubuntu resolute-security InRelease [137 kB]
+Err:6 https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease
+  403  Forbidden [IP: 13.107.246.70 443]
+Get:7 http://us-west-2.ec2.archive.ubuntu.com/ubuntu resolute-updates/main amd64v3 Packages [1021 kB]
+Reading package lists...
+E: Failed to fetch https://packages.microsoft.com/ubuntu/26.04/prod/dists/resolute/InRelease  403  Forbidden [IP: 13.107.246.70 443]
+E: The repository 'https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease' is no longer signed.
+"""
+
+# Constructed. No failed fetch names this repository, so nothing shows that it
+# merely stopped answering.
+UNSIGNED_WITHOUT_FETCH_FAILURE = """\
+Reading package lists...
+E: The repository 'https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease' is no longer signed.
+"""
+
+# Constructed. The InRelease that failed belongs to one repository and the lost
+# signature to another. The summary covers the download; it does not explain
+# the signature.
+UNSIGNED_BESIDE_ANOTHER_REPOSITORY = """\
+Reading package lists...
+E: Failed to fetch https://dl.google.com/linux/chrome-stable/deb/dists/stable/InRelease  403  Forbidden
+E: The repository 'https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease' is no longer signed.
+E: Some index files failed to download. They have been ignored, or old ones used instead.
+"""
+
+# Constructed. A different complaint about the repository beside the failed
+# fetch of its InRelease. Only the measured "no longer signed" wording is
+# reclassified; a source with no Release file is a broken source.
+NO_RELEASE_FILE = """\
+Reading package lists...
+E: Failed to fetch https://packages.microsoft.com/ubuntu/26.04/prod/dists/resolute/InRelease  404  Not Found
+E: The repository 'https://packages.microsoft.com/ubuntu/26.04/prod resolute Release' does not have a Release file.
+"""
+
+SKIPPED_PLUS_LOCK = (
+    UNSIGNED_AFTER_FETCH_FAILURE
+    + "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242\n"
+)
+
+# A second download failed and apt printed no summary for it, so apt never
+# declared that one ignorable.
+SKIPPED_PLUS_UNCOVERED_DOWNLOAD = (
+    UNSIGNED_AFTER_FETCH_FAILURE
+    + f"E: Failed to fetch {CHROME_PACKAGES}  Hash Sum mismatch\n"
+)
+
+# Both measured failures in one run.
+SKIPPED_AND_IGNORED = (
+    UNSIGNED_AFTER_FETCH_FAILURE
+    + f"E: Failed to fetch {CHROME_PACKAGES}  Hash Sum mismatch\n"
+    + "E: Some index files failed to download. They have been ignored, or old ones used instead.\n"
+)
+
 
 class AptUpdateTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -114,6 +179,19 @@ class AptUpdateTests(unittest.TestCase):
             check=False,
         )
 
+    @staticmethod
+    def _warnings(result: subprocess.CompletedProcess[str]) -> list[str]:
+        return [line for line in result.stdout.splitlines() if line.startswith("::warning::")]
+
+    @staticmethod
+    def _error(result: subprocess.CompletedProcess[str]) -> str:
+        """The error annotation and what the script lists under it.
+
+        apt's transcript is echoed before it, so only this part shows what the
+        script itself held against the run.
+        """
+        return result.stdout.partition("::error::")[2]
+
     def test_clean_update_succeeds_silently(self) -> None:
         self._stub_sudo(CLEAN, 0)
 
@@ -132,10 +210,82 @@ class AptUpdateTests(unittest.TestCase):
         result = self._run()
 
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("::warning::", result.stdout)
-        self.assertIn("ignored 1 unreachable index file(s)", result.stdout)
-        self.assertIn("dl.google.com", result.stdout)
+        (warning,) = self._warnings(result)
+        self.assertIn("ignored 1 unreachable index file(s)", warning)
+        # On the annotation itself: the echoed transcript names the URL too,
+        # but the annotation is what the run summary shows.
+        self.assertIn(CHROME_PACKAGES, warning)
         self.assertNotIn("::error::", result.stdout)
+
+    def test_repository_skipped_after_its_release_fetch_failed_is_not_fatal(self) -> None:
+        # The second measured case. apt names the one repository it could not
+        # refresh and the fetch that failed; every other index was refreshed,
+        # and the caller's `apt-get install` still decides whether its packages
+        # are resolvable.
+        self._stub_sudo(UNSIGNED_AFTER_FETCH_FAILURE, 100)
+
+        result = self._run()
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        (warning,) = self._warnings(result)
+        self.assertIn("ignored 1 unreachable index file(s)", warning)
+        self.assertIn(MICROSOFT_RELEASE, warning)
+        self.assertNotIn("::error::", result.stdout)
+
+    def test_skipped_repository_and_ignored_index_are_both_announced(self) -> None:
+        self._stub_sudo(SKIPPED_AND_IGNORED, 100)
+
+        result = self._run()
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        (warning,) = self._warnings(result)
+        self.assertIn("ignored 2 unreachable index file(s)", warning)
+        self.assertIn(MICROSOFT_RELEASE, warning)
+        self.assertIn(CHROME_PACKAGES, warning)
+
+    def test_unsigned_repository_without_a_failed_fetch_stays_fatal(self) -> None:
+        # The failed fetch is the whole excuse. Without it the script would
+        # wave through a repository that dropped its signature.
+        self._stub_sudo(UNSIGNED_WITHOUT_FETCH_FAILURE, 100)
+
+        result = self._run()
+
+        self.assertEqual(result.returncode, 100)
+        self.assertIn("did not report the failure as ignorable", self._error(result))
+
+    def test_another_repository_failing_does_not_explain_an_unsigned_one(self) -> None:
+        self._stub_sudo(UNSIGNED_BESIDE_ANOTHER_REPOSITORY, 100)
+
+        result = self._run()
+
+        self.assertEqual(result.returncode, 100)
+        self.assertIn("is no longer signed", self._error(result))
+
+    def test_a_repository_without_a_release_file_stays_fatal(self) -> None:
+        self._stub_sudo(NO_RELEASE_FILE, 100)
+
+        result = self._run()
+
+        self.assertEqual(result.returncode, 100)
+        self.assertIn("did not report the failure as ignorable", self._error(result))
+
+    def test_a_real_error_alongside_a_skipped_repository_stays_fatal(self) -> None:
+        self._stub_sudo(SKIPPED_PLUS_LOCK, 100)
+
+        result = self._run()
+
+        self.assertEqual(result.returncode, 100)
+        self.assertIn("Could not get lock", self._error(result))
+
+    def test_a_download_apt_did_not_declare_ignored_stays_fatal(self) -> None:
+        # A skipped repository explains its own InRelease and nothing else.
+        self._stub_sudo(SKIPPED_PLUS_UNCOVERED_DOWNLOAD, 100)
+
+        result = self._run()
+
+        self.assertEqual(result.returncode, 100)
+        self.assertIn(CHROME_PACKAGES, self._error(result))
+        self.assertNotIn(MICROSOFT_RELEASE, self._error(result))
 
     def test_lock_conflict_stays_fatal(self) -> None:
         self._stub_sudo(LOCK_CONFLICT, 100)
