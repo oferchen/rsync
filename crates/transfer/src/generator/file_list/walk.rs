@@ -200,40 +200,6 @@ impl<'a> WalkScope<'a> {
 }
 
 impl GeneratorContext {
-    /// The error with which the `--files-from` ownership walk refuses the list
-    /// entry `path`, as opposed to finding nothing there; `None` when the walk
-    /// is inactive.
-    pub(in crate::generator) fn files_from_walk_refusal(
-        &self,
-        path: &Path,
-        base: &Path,
-        name_type: NameType,
-    ) -> Option<io::Error> {
-        #[cfg(unix)]
-        if self.files_from_base.is_some() {
-            return self
-                .resolve_symlink_metadata(path, base, name_type.follows_symlink())
-                .err()
-                .filter(|error| error.kind() != io::ErrorKind::NotFound);
-        }
-        let _ = (path, base, name_type);
-        None
-    }
-
-    /// Reports a list entry the ownership walk refused, as the entry's own
-    /// stat failure.
-    ///
-    /// upstream: `flist.c:2951-2957` - `rsyserr(FERROR_XFER, errno, "link_stat
-    /// %s failed", ...)` with `io_error |= IOERR_GENERAL`.
-    pub(in crate::generator) fn report_files_from_refusal(
-        &mut self,
-        path: &Path,
-        error: &io::Error,
-    ) {
-        self.log_stat_error(path, error);
-        self.record_io_error(error);
-    }
-
     /// Enumerates a source directory, confined beneath this transfer's root
     /// when it has one.
     ///
@@ -611,8 +577,8 @@ impl GeneratorContext {
                 }
                 #[cfg(not(unix))]
                 let _ = remember_root;
-                // If a prior pass already emitted this directory (e.g. the
-                // implied-parent loop in build_file_list_with_base), skip the
+                // If an earlier line already emitted this directory as an
+                // implied parent (build_file_list_with_base), skip the
                 // top-level walk so we do not produce a duplicate file-list
                 // entry. The directory's contents will be reached by the
                 // explicit child entries from --files-from. Files are never
