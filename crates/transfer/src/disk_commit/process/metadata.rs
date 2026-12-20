@@ -186,7 +186,7 @@ fn apply_metadata_acls_and_xattrs(
         // upstream: rsync_xal_set(fname, ..., fnamecmp) resolves an abbreviated
         // value against the basis file - the pre-transfer destination, which
         // still holds its old attributes while we stage the temp file.
-        if let Err(e) = metadata::apply_xattrs_from_list(
+        if let Err(e) = crate::receiver::apply_xattr_list(
             file_path,
             xattr_list,
             true,
