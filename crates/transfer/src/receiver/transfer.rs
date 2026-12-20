@@ -530,8 +530,12 @@ impl ReceiverContext {
     /// `--one-file-system` boundary is applied as each remembered entry is
     /// removed (delete.c:217, delete.c:144), not while it is remembered.
     ///
+    /// Under `--list-only` no phase does anything: listing never changes the
+    /// destination.
+    ///
     /// # Upstream Reference
     ///
+    /// - `generator.c:405-407` - `do_delete_pass()` returns under `list_only`
     /// - `generator.c:358` - `do_delete_pass()` tree sweep (before/after)
     /// - `generator.c:279` - `delete_in_dir()` per-directory candidate check
     /// - `generator.c:157` - `remember_delete()` records a delay victim
@@ -548,6 +552,13 @@ impl ReceiverContext {
     where
         W: Write + crate::writer::MsgInfoSender + ?Sized,
     {
+        // upstream: generator.c:405-407 do_delete_pass() returns at once under
+        // list_only - a listing only prints the file list, and the one-operand
+        // form lists into the current directory, which a sweep would empty.
+        if self.config.flags.list_only {
+            return Ok(());
+        }
+
         // Every phase but the `--delete-delay` execution builds its keep-set
         // from the whole `file_list`, so sweeping before every segment has
         // landed - or after one was reclaimed - would delete files a later or
