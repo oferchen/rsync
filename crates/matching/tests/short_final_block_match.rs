@@ -2,7 +2,7 @@
 //!
 //! Upstream reaches that block through three cooperating pieces of
 //! `hash_search()`: the scan bound comes from the LAST block's length
-//! (`end = len + 1 - s->sums[s->count-1].len`, `match.c:197`), the rolling
+//! (`end = len + 1 - s->sums[s->count-1].len`, `match.c:199`), the rolling
 //! window shrinks once there is nothing left to feed it (`--k` when `!more`,
 //! `match.c:354-364`), and a candidate is accepted only when
 //! `l = MIN(blength, len-offset)` equals `s->sums[i].len`
