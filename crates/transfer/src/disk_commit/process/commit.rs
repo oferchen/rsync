@@ -583,38 +583,68 @@ fn set_temp_mtime(
 ///
 /// The walk follows a symlink owned by root or the receiving user and refuses
 /// one owned by anyone else with `ELOOP`; the leaf itself is never followed.
-/// A refusal refuses the stamp, as does any open failure when running as
-/// root. An unprivileged receiver whose open fails for another reason falls
-/// back to the path-based stamp, as upstream does. `--insecure-links` restores
-/// the plain open inside [`fast_io::ConfinedFallback`].
+/// The temp is first lstat'ed beneath the walked directory: a refused walk or
+/// a failed stat is reported as `stat %s failed` with its own errno. The leaf
+/// is then opened without following it. A refused open (`ELOOP`, or any open
+/// failure when running as root) is reported as `failed to set times on %s`
+/// with errno `ELOOP`. An unprivileged receiver whose open fails for another
+/// reason falls back to the path-based stamp, as upstream does.
+/// `--insecure-links` restores the plain stat and open inside
+/// [`fast_io::ConfinedFallback`].
 ///
-/// upstream: rsync.c:616-637 (op_pin: `operator_path_resolve` with no held
-/// directory opens the leaf through `do_open_at()`, syscall.c:1722-1733),
-/// rsync.c:772-777 (`do_futimens(op_leaf_fd)`, or `ELOOP` when refused)
+/// upstream: rsync.c:529-537 (`link_stat()` before any attribute), rsync.c:616-634
+/// (op_pin: `operator_path_resolve` with no held directory opens the leaf
+/// through `do_open_at()`, syscall.c:1722-1733), rsync.c:772-786
+/// (`do_futimens(op_leaf_fd)`, or `ELOOP` forced when refused)
 #[cfg(unix)]
 fn stamp_operator_temp(
     config: &DiskCommitConfig,
     temp_path: &Path,
     mtime: filetime::FileTime,
 ) -> io::Result<()> {
-    use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NONBLOCK, O_RDONLY};
+    use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
     use std::os::fd::AsFd;
 
-    match fast_io::ConfinedFallback::confined().open_at(
-        temp_path,
-        O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
-        0,
-    ) {
-        Ok(leaf) => fast_io::set_fd_times(leaf.as_fd(), None, Some(mtime)),
-        Err(e) if config.am_root.is_set() || e.raw_os_error() == Some(fast_io::errno::ELOOP) => {
-            // upstream: rsync.c:533-536 set_file_attrs() - the stat that
-            // precedes the stamp fails and is reported.
+    let confined = fast_io::ConfinedFallback::confined();
+    let full_fname = || crate::full_fname::full_fname_path(temp_path, config.full_fname_paths());
+    // upstream: rsync.c:529-537 set_file_attrs() - link_stat() resolves the
+    // temp's directory through the walk and lstats the leaf; a failure is
+    // reported with its own errno before any attribute is touched.
+    let parent = confined.parent_at(temp_path).and_then(|parent| {
+        match &parent {
+            Some((dir, leaf)) => fast_io::fstatat_nofollow(dir.as_fd(), leaf).map(drop),
+            None => fs::symlink_metadata(temp_path).map(drop),
+        }?;
+        Ok(parent)
+    });
+    let parent = match parent {
+        Ok(parent) => parent,
+        Err(e) => {
             report_abort_step(format!(
                 "rsync: [receiver] stat {} failed: {}",
-                crate::full_fname::full_fname_path(temp_path, config.full_fname_paths()),
+                full_fname(),
                 logging::upstream_errno_text(&e)
             ));
-            Err(e)
+            return Err(e);
+        }
+    };
+    let flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
+    let opened = match &parent {
+        Some((dir, leaf)) => fast_io::openat(dir.as_fd(), leaf, flags | O_NOFOLLOW, 0),
+        None => confined.open_at(temp_path, flags, 0),
+    };
+    match opened {
+        Ok(leaf) => fast_io::set_fd_times(leaf.as_fd(), None, Some(mtime)),
+        Err(e) if config.am_root.is_set() || e.raw_os_error() == Some(fast_io::errno::ELOOP) => {
+            // upstream: rsync.c:633-634 sets op_refuse, and rsync.c:776-777
+            // forces errno to ELOOP for the set-times report at :783-785.
+            let refused = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
+            report_abort_step(format!(
+                "rsync: [receiver] failed to set times on {}: {}",
+                full_fname(),
+                logging::upstream_errno_text(&refused)
+            ));
+            Err(refused)
         }
         Err(_) => fast_io::utimensat_via_sandbox_or_fallback(
             None,
