@@ -225,14 +225,21 @@ pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: b
                 let _ = std::fs::remove_file(temp);
                 return;
             }
-            match promote_partial(temp, dest) {
+            let moved = match promote_partial(temp, dest) {
+                // upstream: util1.c:634-660 robust_rename() - across
+                // filesystems the temp is copied into place, then unlinked.
+                Err(error) if fast_io::is_cross_device(&error) => cross_device_promote(temp, dest),
+                moved => moved,
+            };
+            match moved {
                 Ok(()) if tweak_mtime => stamp_partial_epoch(dest),
                 Ok(()) => {}
-                // upstream: rsync.c:924-925 finish_transfer() - a failed
-                // rename unlinks the temp by its plain path (do_unlink_at;
-                // operator_path_resolve is off there, syscall.c:895-899),
-                // including after the ownership walk refused the rename. An
-                // already-committed transfer leaves no temp to remove.
+                // upstream: rsync.c:923-925 finish_transfer() - a failed
+                // rename or copy unlinks the temp by its plain path
+                // (do_unlink_at; operator_path_resolve is off there,
+                // syscall.c:895-899), including after the ownership walk
+                // refused the rename. An already-committed transfer leaves no
+                // temp to remove.
                 Err(_) => {
                     let _ = std::fs::remove_file(temp);
                 }
@@ -265,6 +272,26 @@ fn promote_partial(temp: &Path, dest: &Path) -> std::io::Result<()> {
     #[cfg(not(unix))]
     {
         std::fs::rename(temp, dest)
+    }
+}
+
+/// Copies an interrupted temp onto its partial destination when the rename
+/// crossed filesystems, then unlinks the temp.
+///
+/// An absolute side is resolved by the ownership walk, as 3.5.2 sets
+/// `operator_path_resolve` around the copy and the unlink.
+///
+/// upstream: util1.c:634-660 robust_rename() `EXDEV` arm
+fn cross_device_promote(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fast_io::confined_copy_then_unlink(None, temp, dest, false)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::copy(temp, dest)?;
+        let _ = std::fs::remove_file(temp);
+        Ok(())
     }
 }
 
