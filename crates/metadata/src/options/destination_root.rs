@@ -136,7 +136,7 @@ impl DestinationRoot {
     /// `NOFOLLOW_HIT_SYMLINK()` errno and `ENOTDIR` alike as a possible
     /// symlink (syscall.c:3135), follows an
     /// in-tree one (syscall.c:3173) and holds the directory it reached
-    /// (syscall.c:3874).
+    /// (syscall.c:3873-3880).
     #[cfg(unix)]
     pub(crate) fn held_dir_beneath(&self, tail: &Path) -> std::io::Result<Arc<OwnedFd>> {
         if let Some(followed) = self.followed.get(tail) {
@@ -313,7 +313,7 @@ mod tests {
     }
 
     /// `a` re-pointed outside the tree after the walk: upstream keeps using
-    /// the held directory (syscall.c:3874), so the next file of the run still
+    /// the held directory (syscall.c:3873-3880), so the next file of the run still
     /// lands in `real/b` and nothing outside is touched. Once a symlink-free
     /// tail has been resolved the slot is released, and the escaping link is
     /// judged afresh and refused with ELOOP.
