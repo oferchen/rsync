@@ -19,7 +19,9 @@ const DECOY_MTIME: u64 = 1_500_000_000;
 /// A uid that is not ours, for the ownership seam.
 fn foreign_uid() -> u32 {
     let euid = rustix::process::geteuid().as_raw();
-    (1..=8).find(|uid| *uid != euid).expect("a uid other than ours")
+    (1..=8)
+        .find(|uid| *uid != euid)
+        .expect("a uid other than ours")
 }
 
 /// `staging/tmpd -> outside`, where `outside/.f.tmp` is a decoy standing at
@@ -47,7 +49,9 @@ fn mtime_secs(path: &Path) -> u64 {
 }
 
 /// rsync 3.5.2 refuses the foreign-owned link with ELOOP, so the decoy is
-/// neither moved into the destination nor stamped with the epoch.
+/// not moved into the destination. finish_transfer() then unlinks the temp
+/// by its plain path (rsync.c:924-925, syscall.c:895-899), which removes the
+/// decoy the link reaches; it is never kept as a partial.
 #[test]
 fn a_foreign_owned_temp_dir_symlink_is_not_followed() {
     let root = tempfile::tempdir().unwrap();
@@ -56,9 +60,14 @@ fn a_foreign_owned_temp_dir_symlink_is_not_followed() {
 
     finalize_partial(&temp, Some(&partial_dest), true);
 
-    assert!(!partial_dest.exists(), "the decoy must not be moved into the destination");
-    assert_eq!(fs::read(&decoy).unwrap(), b"decoy");
-    assert_eq!(mtime_secs(&decoy), DECOY_MTIME, "the decoy must not be stamped");
+    assert!(
+        !partial_dest.exists(),
+        "the decoy must not be moved into the destination"
+    );
+    assert!(
+        !decoy.exists(),
+        "the refused temp is unlinked by path, as in rsync 3.5.2"
+    );
 }
 
 /// The receiver's own symlink is trusted by the walk and followed, as in
@@ -72,7 +81,11 @@ fn the_receivers_own_temp_dir_symlink_is_followed() {
 
     assert!(!decoy.exists());
     assert_eq!(fs::read(&partial_dest).unwrap(), b"decoy");
-    assert_eq!(mtime_secs(&partial_dest), 0, "a kept --partial file is stamped to the epoch");
+    assert_eq!(
+        mtime_secs(&partial_dest),
+        0,
+        "a kept --partial file is stamped to the epoch"
+    );
 }
 
 /// `--insecure-links` restores the plain path rename (syscall.c:2091-2092),

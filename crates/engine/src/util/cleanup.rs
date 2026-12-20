@@ -225,10 +225,17 @@ pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: b
                 let _ = std::fs::remove_file(temp);
                 return;
             }
-            // Best-effort: an already-committed transfer leaves no temp, so a
-            // failed rename here is expected and harmless.
-            if promote_partial(temp, dest).is_ok() && tweak_mtime {
-                stamp_partial_epoch(dest);
+            match promote_partial(temp, dest) {
+                Ok(()) if tweak_mtime => stamp_partial_epoch(dest),
+                Ok(()) => {}
+                // upstream: rsync.c:924-925 finish_transfer() - a failed
+                // rename unlinks the temp by its plain path (do_unlink_at;
+                // operator_path_resolve is off there, syscall.c:895-899),
+                // including after the ownership walk refused the rename. An
+                // already-committed transfer leaves no temp to remove.
+                Err(_) => {
+                    let _ = std::fs::remove_file(temp);
+                }
             }
         }
         None => {

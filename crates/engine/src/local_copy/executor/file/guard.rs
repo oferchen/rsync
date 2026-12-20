@@ -1333,6 +1333,53 @@ mod tests {
         assert_eq!(fs::read(&dest).expect("read"), b"partial");
     }
 
+    /// A commit whose rename is refused unlinks the temp by its path, as
+    /// rsync 3.5.2's finish_transfer() does (rsync.c:918-926: `rename %s ->
+    /// "%s"`, then do_unlink_at(fnametmp), which takes the plain unlink of
+    /// syscall.c:895-899 because operator_path_resolve is off there). With an
+    /// outside `--temp-dir` swapped for a foreign-owned symlink, the walk
+    /// refuses the move into the destination, and the by-path unlink then
+    /// removes the file the link reaches - it is neither moved nor kept.
+    #[cfg(unix)]
+    #[test]
+    fn refused_commit_from_a_foreign_owned_temp_dir_unlinks_the_temp_by_path() {
+        let root = tempdir().expect("tempdir");
+        let dest_dir = root.path().join("dest");
+        let tmpd = root.path().join("tmpd");
+        let outside = root.path().join("outside");
+        fs::create_dir(&dest_dir).expect("dest dir");
+        fs::create_dir(&tmpd).expect("temp dir");
+        let dest = dest_dir.join("f");
+        let (mut guard, mut file) =
+            DestinationWriteGuard::new_confined(&dest, true, None, Some(&tmpd), Some(&dest_dir))
+                .expect("guard");
+        file.write_all(b"data").expect("write");
+        drop(file);
+        guard.note_literal();
+        let temp_name = guard
+            .staging_path()
+            .file_name()
+            .expect("temp name")
+            .to_owned();
+        fs::rename(&tmpd, &outside).expect("move temp dir aside");
+        std::os::unix::fs::symlink(&outside, &tmpd).expect("swap temp dir for a link");
+        let foreign = (1..=8)
+            .find(|uid| *uid != rustix::process::geteuid().as_raw())
+            .expect("a uid other than ours");
+        let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign);
+
+        assert!(
+            guard.commit().is_err(),
+            "the walk refuses the foreign-owned link"
+        );
+
+        assert!(!dest.exists(), "nothing is moved into the destination");
+        assert!(
+            !outside.join(&temp_name).exists(),
+            "rsync 3.5.2 unlinks the temp by path after the failed rename"
+        );
+    }
+
     // upstream: receiver.c:1318-1333 - a completed-but-failed transfer keeps
     // its partial whether or not literal data arrived.
     #[test]
