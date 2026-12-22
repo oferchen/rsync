@@ -61,7 +61,8 @@ fn bytes_to_build(lines: usize) -> u64 {
     let mut ctx = GeneratorContext::new(&handshake, config, pipeline);
     let entries = ctx
         .resolve_files_from_paths(std::slice::from_ref(&src), &mut Cursor::new(Vec::new()))
-        .expect("resolve lines");
+        .expect("resolve lines")
+        .expect("the list is active");
     assert_eq!(entries.len(), lines);
 
     let before = dhat::HeapStats::get().total_bytes;
