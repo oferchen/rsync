@@ -1437,4 +1437,48 @@ mod tests {
             "both entries stay active"
         );
     }
+
+    /// Every pairing of the four directory states the wire can carry, merged
+    /// as flist.c:3628-3632 does: the survivor is an implied parent only when
+    /// both copies were. A directory named on its own `--files-from` line and
+    /// also implied by another line is a requested directory, so
+    /// `--no-implied-dirs` must still set its attributes (generator.c:1848).
+    #[test]
+    fn duplicate_directory_stays_implied_only_if_both_copies_were() {
+        // (top_dir, content_dir); implied is a top directory without content.
+        const IMPLIED: (bool, bool) = (true, false);
+        const PLAIN: (bool, bool) = (false, false);
+        const CONTENT: (bool, bool) = (false, true);
+        const TOP: (bool, bool) = (true, true);
+        let cases = [
+            (IMPLIED, IMPLIED, IMPLIED),
+            (IMPLIED, PLAIN, PLAIN),
+            (IMPLIED, CONTENT, CONTENT),
+            (IMPLIED, TOP, TOP),
+            (PLAIN, PLAIN, PLAIN),
+            (PLAIN, CONTENT, CONTENT),
+            (PLAIN, TOP, TOP),
+            (CONTENT, CONTENT, CONTENT),
+            (CONTENT, TOP, TOP),
+            (TOP, TOP, TOP),
+        ];
+        let dir = |(top, content)| {
+            let mut entry = FileEntry::new_directory("d".into(), 0o755);
+            entry.set_top_dir(top);
+            entry.set_content_dir(content);
+            entry
+        };
+        for (a, b, want) in cases {
+            for (first, second) in [(a, b), (b, a)] {
+                let (list, _) = flist_clean(vec![dir(first), dir(second)]);
+                let kept: Vec<_> = list.iter().filter(|e| e.is_active()).collect();
+                assert_eq!(kept.len(), 1, "{first:?} + {second:?}");
+                assert_eq!(
+                    (kept[0].top_dir(), kept[0].content_dir()),
+                    want,
+                    "{first:?} + {second:?}"
+                );
+            }
+        }
+    }
 }
