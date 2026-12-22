@@ -38,8 +38,12 @@ enum Kind {
     File,
     /// A directory that holds one file.
     Directory,
-    /// A file, and `QZ` with other contents, which sorts after it.
-    FileBeforeAnother,
+    /// A file, and `RZ` with other contents, which sorts after both the
+    /// placeholder and `R:`. The sender writes names in directory read order,
+    /// which on some filesystems follows creation, so a test runs both orders.
+    FileBeforeAnother {
+        other_created_first: bool,
+    },
     /// A file that the destination already holds in an older version, sent with
     /// `--delete --existing`: if the sweep takes the old one, none is left.
     FileToUpdate,
@@ -140,9 +144,19 @@ fn send(receiver: Receiver, kind: Kind, hostile: HostileName<'_>) -> Outcome {
             fs::write(&source, "planted").expect("write source file");
             fs::write(fx.root.join("dest").join(stored(&name)), "old").expect("write old file");
         }
-        Kind::FileBeforeAnother => {
-            fs::write(&source, "planted").expect("write source file");
-            fs::write(fx.root.join("src/QZ"), "the other file").expect("write second file");
+        Kind::FileBeforeAnother {
+            other_created_first,
+        } => {
+            let mut files = [
+                (source, "planted"),
+                (fx.root.join("src/RZ"), "the other file"),
+            ];
+            if other_created_first {
+                files.reverse();
+            }
+            for (path, contents) in files {
+                fs::write(path, contents).expect("write source file");
+            }
         }
         #[cfg(windows)]
         Kind::TreeBelowRoot => {
@@ -354,16 +368,19 @@ fn a_colon_name_becomes_a_visible_file() {
 #[test]
 fn a_colon_name_keeps_its_place_in_the_file_list() {
     for receiver in RECEIVERS {
-        let out = send(receiver, Kind::FileBeforeAnother, &|_| {
-            format!("Q:{PLANTED}")
-        });
-        assert_eq!(out.code, 0, "{receiver:?}: {}", out.stderr);
-        let expected = BTreeMap::from([
-            ("QZ".to_owned(), b"the other file".to_vec()),
-            (stored(&format!("Q:{PLANTED}")), b"planted".to_vec()),
-            ("keep".to_owned(), b"keep".to_vec()),
-        ]);
-        assert_eq!(out.inside, expected, "{receiver:?}");
+        for other_created_first in [false, true] {
+            let kind = Kind::FileBeforeAnother {
+                other_created_first,
+            };
+            let out = send(receiver, kind, &|_| format!("R:{PLANTED}"));
+            assert_eq!(out.code, 0, "{receiver:?} {kind:?}: {}", out.stderr);
+            let expected = BTreeMap::from([
+                ("RZ".to_owned(), b"the other file".to_vec()),
+                (stored(&format!("R:{PLANTED}")), b"planted".to_vec()),
+                ("keep".to_owned(), b"keep".to_vec()),
+            ]);
+            assert_eq!(out.inside, expected, "{receiver:?} {kind:?}");
+        }
     }
 }
 
