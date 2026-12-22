@@ -84,6 +84,15 @@ pub enum FileMessage {
         /// Sender's trailing whole-file checksum for pre-commit verification.
         expected_checksum: ExpectedChecksum,
     },
+    /// Asks whether the current file is still being written.
+    ///
+    /// The disk thread sends `()` while it writes the file and drops the sender
+    /// while it discards the file's data, so the network thread sees a closed
+    /// channel. Only sent for a block match with no basis, where upstream ends
+    /// the run or absorbs the token depending on whether an output is open.
+    ///
+    /// upstream: receiver.c:616-624 receive_data() - `if (fd != -1)`
+    ConfirmOutput(std::sync::mpsc::SyncSender<()>),
     /// Abort the current file due to an error.
     Abort {
         /// Human-readable reason for the abort.

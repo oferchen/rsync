@@ -68,6 +68,16 @@ pub(super) fn literal_to_buf<R: Read>(
     }
 }
 
+/// Whether the disk thread is writing the current file, rather than discarding
+/// its data because the output could not be opened.
+///
+/// Waits until the disk thread has handled every message queued before this
+/// one, so it is asked only on the way to a protocol error.
+fn output_is_open(file_tx: &spsc::Sender<FileMessage>) -> bool {
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    file_tx.send(FileMessage::ConfirmOutput(reply)).is_ok() && answer.recv().is_ok()
+}
+
 /// Processes remaining delta tokens after the initial coalescing check.
 ///
 /// If `pending_delta` is `Some`, it is processed first without reading from
@@ -95,6 +105,7 @@ pub(super) fn process_remaining_tokens<R: Read>(
     let mut literal_bytes: u64 = initial_literal_bytes;
     let mut matched_bytes: u64 = 0;
     let mut next_delta = pending_delta;
+    let mut discarding = false;
 
     loop {
         let delta = match next_delta.take() {
@@ -178,6 +189,16 @@ pub(super) fn process_remaining_tokens<R: Read>(
                     crate::delta_apply::block_span(sum_head.layout(), block_idx)
                         .inspect_err(|error| send_abort(file_tx, error.to_string()))?;
                 let Some(basis_map) = basis_map.as_mut() else {
+                    // upstream: receiver.c:596-624 - with no output open
+                    // (discard_receive_data()) the match is ordinary protocol:
+                    // count it and keep draining, so the open failure stays a
+                    // per-file error.
+                    discarding = discarding || !output_is_open(file_tx);
+                    if discarding {
+                        total_bytes += bytes_to_copy as u64;
+                        matched_bytes += bytes_to_copy as u64;
+                        continue;
+                    }
                     let error = super::block_match_without_basis(&describe_file());
                     send_abort(file_tx, error.to_string());
                     return Err(error);
@@ -255,6 +276,16 @@ mod tests {
         let (_buf_tx, buf_return_rx) = spsc::channel(4);
         let mut verifier = ChecksumVerifier::for_algorithm(protocol::ChecksumAlgorithm::MD5);
         let mut token_reader = TokenReader::new(None, 31).expect("plain token reader");
+        // Stands in for a disk thread that is writing the file.
+        let disk = std::thread::spawn(move || {
+            loop {
+                match file_rx.recv() {
+                    Ok(FileMessage::ConfirmOutput(reply)) => reply.send(()).unwrap(),
+                    Ok(FileMessage::Abort { .. }) => return true,
+                    _ => return false,
+                }
+            }
+        });
         let Err(err) = process_remaining_tokens(
             &mut reader,
             &file_tx,
@@ -272,8 +303,9 @@ mod tests {
         ) else {
             panic!("block {block_idx} must be refused");
         };
+        drop(file_tx);
         assert!(
-            matches!(file_rx.try_recv(), Ok(FileMessage::Abort { .. })),
+            disk.join().unwrap(),
             "the disk thread must be told to abort so no partial temp survives"
         );
         assert!(
@@ -299,6 +331,105 @@ mod tests {
             err.to_string(),
             "got a block match with no basis file for \"/dest/f\" [receiver]"
         );
+    }
+
+    /// Runs a delta of two block matches and a literal, with no basis mapped,
+    /// against a real disk thread writing `file_path`. Returns the network
+    /// side's result and the disk thread's result for the file.
+    fn matches_without_basis(
+        file_path: std::path::PathBuf,
+    ) -> (io::Result<StreamingResult>, io::Error) {
+        // Plain tokens: match block 0, match block 0, 3 literal bytes, end.
+        let mut wire = Vec::new();
+        for token in [-1i32, -1, 3] {
+            wire.extend_from_slice(&token.to_le_bytes());
+        }
+        wire.extend_from_slice(b"abc");
+        wire.extend_from_slice(&0i32.to_le_bytes());
+        wire.extend_from_slice(&[0; 16]);
+
+        let mut reader = ServerReader::new_plain(std::io::Cursor::new(wire));
+        let mut verifier = ChecksumVerifier::for_algorithm(protocol::ChecksumAlgorithm::MD5);
+        let mut token_reader = TokenReader::new(None, 31).expect("plain token reader");
+        let disk = crate::disk_commit::spawn_disk_thread(Default::default()).unwrap();
+        disk.file_tx
+            .send(FileMessage::Begin(Box::new(
+                crate::pipeline::messages::BeginMessage {
+                    file_path,
+                    target_size: 1403,
+                    file_entry_index: 0,
+                    checksum_verifier: None,
+                    is_device_target: false,
+                    is_inplace: false,
+                    one_inplace_target: None,
+                    append_offset: 0,
+                    xattr_list: None,
+                    xattr_basis: None,
+                    dest_mode_basis: None,
+                    file_entry: None,
+                    log_name: None,
+                },
+            )))
+            .unwrap();
+        let network = process_remaining_tokens(
+            &mut reader,
+            &disk.file_tx,
+            &disk.buf_return_rx,
+            &mut verifier,
+            &ONE_BLOCK,
+            &mut None,
+            0,
+            None,
+            &mut token_reader,
+            0,
+            false,
+            false,
+            &|| "\"/dest/f\"".to_owned(),
+        );
+        let Err(file_error) = disk.result_rx.recv().unwrap() else {
+            panic!("the file must not be committed");
+        };
+        disk.file_tx.send(FileMessage::Shutdown).unwrap();
+        disk.join_handle.join().unwrap();
+        (network, file_error)
+    }
+
+    /// When the output cannot be opened, upstream discards the file's delta and
+    /// absorbs its block matches, so the open failure is the only error and the
+    /// next file still arrives (receiver.c:604-624, :1254-1261). Ending the run
+    /// on the match instead hides the cause and leaves the peer waiting.
+    #[test]
+    fn a_match_without_basis_is_absorbed_when_the_output_did_not_open() {
+        let _registry_lock = test_support::cleanup_registry_test_guard();
+        let dir = test_support::create_tempdir();
+        let (network, file_error) = matches_without_basis(dir.path().join("missing/f"));
+        let result = network.expect("the delta is drained");
+        assert_eq!(
+            (
+                result.matched_bytes,
+                result.literal_bytes,
+                result.total_bytes
+            ),
+            (1400, 3, 1403)
+        );
+        assert_eq!(file_error.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// With the output open, the same delta would leave a hole in the file, so
+    /// it ends the run and nothing is left at the destination.
+    #[test]
+    fn a_match_without_basis_ends_the_run_when_the_output_is_open() {
+        let _registry_lock = test_support::cleanup_registry_test_guard();
+        let dir = test_support::create_tempdir();
+        let (network, _) = matches_without_basis(dir.path().join("f"));
+        let Err(error) = network else {
+            panic!("the match must be refused");
+        };
+        assert_eq!(
+            error.to_string(),
+            "got a block match with no basis file for \"/dest/f\" [receiver]"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     /// The index is bounded before the basis is consulted (receiver.c:585-589

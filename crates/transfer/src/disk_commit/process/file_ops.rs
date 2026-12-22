@@ -463,6 +463,10 @@ pub(in crate::disk_commit) fn process_file(
                 bytes_written += data.len() as u64;
                 let _ = buf_return_tx.try_send(data);
             }
+            FileMessage::ConfirmOutput(reply) => {
+                // A failed send means the network thread stopped waiting.
+                let _ = reply.send(());
+            }
             FileMessage::Commit { expected_checksum } => {
                 // upstream: fileio.c:47 sparse_end() - flush the trailing hole
                 // and hand the logical length + in-basis hole ranges to the
@@ -853,6 +857,9 @@ pub(in crate::disk_commit) fn discard_file_messages(
                 // Recycle the buffer for the network thread; drop the bytes.
                 let _ = buf_return_tx.try_send(data);
             }
+            // Dropping the reply sender tells the network thread that this
+            // file has no output.
+            Ok(FileMessage::ConfirmOutput(_)) => {}
             Ok(FileMessage::Commit { .. }) => {
                 return Err(err);
             }
