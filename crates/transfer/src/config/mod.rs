@@ -1037,25 +1037,7 @@ impl ServerConfig {
         received: Vec<FilterRuleWireFormat>,
     ) -> Vec<FilterRuleWireFormat> {
         let mut rules = self.daemon_filter_rules.clone();
-        rules.extend(self.client_filter_rules(received));
-        rules
-    }
-
-    /// The client-controlled rules alone: argv rules, then the received list.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `flist.c:1615-1620` - the received-name re-check consults
-    ///   `filter_list`, which holds exactly these.
-    #[must_use]
-    pub fn client_filter_rules(
-        &self,
-        received: Vec<FilterRuleWireFormat>,
-    ) -> Vec<FilterRuleWireFormat> {
-        if self.argv_filter_rules.is_empty() {
-            return received;
-        }
-        let mut rules = self.argv_filter_rules.clone();
+        rules.extend_from_slice(&self.argv_filter_rules);
         rules.extend(received);
         rules
     }
