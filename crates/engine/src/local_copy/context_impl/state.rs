@@ -107,6 +107,8 @@ impl<'a> CopyContext<'a> {
             #[cfg(unix)]
             delete_pass_replay: None,
             #[cfg(unix)]
+            delete_pass_stop: None,
+            #[cfg(unix)]
             operands_out_of_list_order: false,
             claimed_destinations: HashSet::new(),
             backup_dir_cache: BackupDirCache::default(),
@@ -1070,7 +1072,7 @@ impl<'a> CopyContext<'a> {
         self.delete_blocked_unless(allowed)
     }
 
-    fn delete_blocked_unless(&mut self, allowed: bool) -> bool {
+    pub(super) fn delete_blocked_unless(&mut self, allowed: bool) -> bool {
         if allowed {
             return false;
         }

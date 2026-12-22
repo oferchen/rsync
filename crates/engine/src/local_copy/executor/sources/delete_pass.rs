@@ -1,129 +1,215 @@
 //! The directories upstream's delete pass visits, listed ahead of the walk.
 
-use std::fs;
+use std::fs::{self, FileType, Metadata};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::local_copy::overrides::device_identifier;
-use crate::local_copy::{CopyContext, DeletePassDir};
+use crate::local_copy::{
+    CopyContext, DeletePassDir, DeleteTiming, LocalCopyError, LocalCopyPlan,
+    operand_change_dir_failure, operand_parent_change_dir_failure,
+};
 
-use super::super::transcode_filename_component;
+use super::super::{
+    follow_symlink_metadata, name_is_convertible, symlink_target_is_safe,
+    transcode_filename_component,
+};
 use super::file_total::{ListedOperand, walk_lists};
-use super::metadata::resolve_effective_metadata;
+use super::metadata::{operand_link_stat, operand_stat_path, resolve_effective_metadata};
 
-/// Tells `context` which directories the delete pass visits, where the walk
-/// cannot know the filesystem that pass is on. Must be called before anything
-/// is transferred.
+/// Tells `context` which directories the delete pass visits under `-x`, and
+/// where a source read error ends it, as far as the walk cannot know in time.
+/// Must be called before anything is transferred.
 ///
-/// Only a command-line directory opens a filesystem to the pass, so the
-/// directories below the operands are read only when the operands are not all
-/// on the same one.
-pub(super) fn note_delete_pass_dirs(context: &mut CopyContext, operands: &[ListedOperand]) {
-    if !context.replays_delete_pass() {
+/// Only a command-line directory opens a filesystem to the pass, so nothing is
+/// read unless one is on another filesystem than the destination root.
+pub(super) fn note_delete_pass_dirs(
+    context: &mut CopyContext,
+    plan: &LocalCopyPlan,
+    operands: &[ListedOperand],
+) {
+    if !context.one_file_system_enabled()
+        || !matches!(
+            context.options().delete_timing(),
+            Some(DeleteTiming::Before | DeleteTiming::During | DeleteTiming::Delay)
+        )
+    {
         return;
     }
     let root = context.destination_root().to_path_buf();
     let root_device = context.delete_dir_device(&root);
-    let mut dirs = Vec::new();
-    for operand in operands.iter().filter(|operand| operand.expands) {
-        let name: PathBuf = operand
-            .listed
-            .iter()
-            .flat_map(|listed| listed.components())
-            .filter(|part| matches!(part, Component::Normal(_)))
-            .map(|part| {
-                transcode_filename_component(part.as_os_str(), context.options().iconv())
-                    .into_owned()
-            })
-            .collect();
-        dirs.push(DeletePassDir {
-            device: context.delete_dir_device(&root.join(&name)),
-            name,
-            top_dir: true,
-        });
-    }
-    let mut devices = dirs.iter().map(|dir| dir.device.or(root_device));
-    let first = devices.next();
-    if context.recursive_enabled() && devices.any(|device| Some(device) != first) {
-        let operands = operands.iter().filter(|operand| operand.expands);
-        for (index, operand) in operands.enumerate() {
-            if dirs[index].device.is_none() {
-                continue;
+    let expanded: Vec<_> = operands.iter().filter(|operand| operand.expands).collect();
+    let mut dirs: Vec<_> = expanded
+        .iter()
+        .map(|operand| {
+            let name: PathBuf = operand
+                .listed
+                .iter()
+                .flat_map(|listed| listed.components())
+                .filter(|part| matches!(part, Component::Normal(_)))
+                .map(|part| {
+                    transcode_filename_component(part.as_os_str(), context.options().iconv())
+                        .into_owned()
+                })
+                .collect();
+            DeletePassDir {
+                device: context.pass_dir_device(&root.join(&name)),
+                name,
+                top_dir: true,
+                read_error: false,
             }
+        })
+        .collect();
+    if dirs
+        .iter()
+        .all(|dir| dir.device.is_none() || dir.device == root_device)
+    {
+        return;
+    }
+    if context.replays_delete_pass() || context.delete_pass_knows_read_errors() {
+        for (own, operand) in expanded.iter().enumerate() {
             let source_device = fs::metadata(&operand.path)
                 .ok()
                 .and_then(|metadata| device_identifier(&operand.path, &metadata));
-            let name = dirs[index].name.clone();
             list_below(
                 context,
                 &operand.path,
                 operand.listed.as_deref(),
-                &name,
+                own,
                 source_device,
                 &mut dirs,
             );
         }
     }
-    context.set_delete_pass_dirs(dirs);
+    let operand_error = operand_read_error(context, plan, operands);
+    context.set_delete_pass_dirs(dirs, operand_error);
 }
 
-/// Adds the directories below `source` that the walk lists and the destination
-/// holds. Below a missing one there is nothing the pass could visit.
+/// Whether an operand that lists nothing failed for another reason than being
+/// absent.
+///
+/// upstream: flist.c:686-694 and flist.c:2948-2956 set IOERR_GENERAL.
+fn operand_read_error(
+    context: &CopyContext,
+    plan: &LocalCopyPlan,
+    operands: &[ListedOperand],
+) -> bool {
+    plan.sources().iter().enumerate().any(|(index, source)| {
+        if operands.iter().any(|operand| operand.index == index) {
+            return false;
+        }
+        if !context.sender_options().relative_paths_enabled()
+            && (operand_change_dir_failure(source.path()).is_some()
+                || operand_parent_change_dir_failure(source.path()).is_some())
+        {
+            return true;
+        }
+        let path = operand_stat_path(context, source);
+        operand_link_stat(context, source, &path)
+            .and_then(|metadata| {
+                if context.copy_links_enabled() {
+                    fs::metadata(&path)
+                } else {
+                    Ok(metadata)
+                }
+            })
+            .is_err_and(|error| error.kind() != io::ErrorKind::NotFound)
+    })
+}
+
+/// Adds the directories below `source` that the walk lists with contents, and
+/// marks `dirs[own]`, the entry of `source` itself, when it cannot be read in
+/// full. The walk reports the error.
 fn list_below(
     context: &CopyContext,
     source: &Path,
     relative: Option<&Path>,
-    name: &Path,
+    own: usize,
     source_device: Option<u64>,
     dirs: &mut Vec<DeletePassDir>,
 ) {
-    // The walk reports a merge file or a directory it cannot read.
     let Ok(_rules) = context.enter_directory(source, relative) else {
+        dirs[own].read_error = true;
         return;
     };
-    let Ok(entries) = fs::read_dir(source) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_dir() && !file_type.is_symlink() {
-            continue;
+    let entries = match fs::read_dir(source) {
+        Ok(entries) => entries,
+        Err(error) => {
+            dirs[own].read_error = error.kind() != io::ErrorKind::NotFound;
+            return;
         }
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            dirs[own].read_error = true;
+            return;
+        };
         let path = entry.path();
-        let Ok(metadata) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        let Ok((metadata, file_type)) =
-            resolve_effective_metadata(context, &path, &metadata, metadata.file_type())
-        else {
-            continue;
-        };
-        // upstream: flist.c:1719-1733 lists a mount point without contents.
-        if !file_type.is_dir() || device_identifier(&path, &metadata) != source_device {
-            continue;
-        }
         let file_name = entry.file_name();
         let relative = relative.map_or_else(
             || PathBuf::from(&file_name),
             |relative| relative.join(&file_name),
         );
-        if !walk_lists(context, &relative, true) {
+        // upstream: flist.c:1656-1701 - a vanished entry is no general error,
+        // and one the filters exclude as a file or a directory is none at all.
+        let read = match fs::symlink_metadata(&path) {
+            Ok(metadata) => listed_metadata(context, &path, &relative, &metadata).ok(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => None,
+        };
+        let Some((metadata, file_type)) = read else {
+            dirs[own].read_error |=
+                context.allows(&relative, false) && context.allows(&relative, true);
+            continue;
+        };
+        let is_dir = file_type.is_dir();
+        let convertible = name_is_convertible(&file_name, context.options().iconv());
+        if !is_dir && convertible || !walk_lists(context, &relative, is_dir) {
             continue;
         }
-        let name = name.join(&*transcode_filename_component(
+        if !convertible {
+            // upstream: flist.c:2000-2023.
+            dirs[own].read_error = true;
+            continue;
+        }
+        // upstream: flist.c:1719-1733 lists a mount point without contents.
+        if !context.recursive_enabled() || device_identifier(&path, &metadata) != source_device {
+            continue;
+        }
+        let name = dirs[own].name.join(&*transcode_filename_component(
             &file_name,
             context.options().iconv(),
         ));
-        let device = context.delete_dir_device(&context.destination_root().join(&name));
-        if device.is_none() {
-            continue;
-        }
+        let device = context.pass_dir_device(&context.destination_root().join(&name));
         dirs.push(DeletePassDir {
-            name: name.clone(),
+            name,
             top_dir: false,
             device,
+            read_error: false,
         });
-        list_below(context, &path, Some(&relative), &name, source_device, dirs);
+        let child = dirs.len() - 1;
+        list_below(context, &path, Some(&relative), child, source_device, dirs);
     }
+}
+
+/// What the walk lists `path` as, following a symlink where the options do.
+///
+/// upstream: flist.c:480-507 `readlink_stat()`.
+fn listed_metadata(
+    context: &CopyContext,
+    path: &Path,
+    relative: &Path,
+    metadata: &Metadata,
+) -> Result<(Metadata, FileType), LocalCopyError> {
+    if metadata.file_type().is_symlink()
+        && context.copy_unsafe_links_enabled()
+        && !fs::read_link(path).is_ok_and(|target| {
+            symlink_target_is_safe(&target, context.strip_safety_prefix(relative))
+        })
+    {
+        let metadata = follow_symlink_metadata(path)?;
+        let file_type = metadata.file_type();
+        return Ok((metadata, file_type));
+    }
+    resolve_effective_metadata(context, path, metadata, metadata.file_type())
 }

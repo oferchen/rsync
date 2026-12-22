@@ -12,8 +12,10 @@ pub(super) struct DeletePassDir {
     pub(super) name: PathBuf,
     /// Upstream's `FLAG_TOP_DIR`: a command-line directory.
     pub(super) top_dir: bool,
-    /// The device of the destination directory, `None` if there is none.
+    /// Its device in the destination, see `pass_dir_device`.
     pub(super) device: Option<u64>,
+    /// Upstream's `IOERR_GENERAL` while listing it in the source.
+    pub(super) read_error: bool,
 }
 
 /// The `--one-file-system` rule of the delete pass.
@@ -90,20 +92,45 @@ impl CopyContext<'_> {
             }
     }
 
+    /// Whether a source read error anywhere is known before the first deletion:
+    /// the whole file list is, unless incremental recursion sends it in parts
+    /// and the pass runs during the walk.
+    #[cfg(unix)]
+    pub(super) fn delete_pass_knows_read_errors(&self) -> bool {
+        self.options.delete_timing() == Some(DeleteTiming::Before) || !self.inc_recurse_enabled()
+    }
+
     /// Replays the delete pass over `dirs`, every directory the operands list
     /// with contents, and keeps the device it is on after each. Must be called
     /// before anything is transferred.
+    ///
+    /// A read error ends the pass, and the boundary stays where it is. One
+    /// known from the start, as `operand_error` always is, leaves nothing to
+    /// replay: no directory is entered. Another is received with the contents
+    /// of its directory, just before the pass reaches that directory.
+    ///
+    /// upstream: generator.c:339-347 returns before generator.c:351-361 moves
+    /// `filesystem_dev`.
     ///
     /// upstream: generator.c:2839-2840 runs do_delete_pass() over the whole
     /// sorted list; generator.c:1961-1964 and :2877-2886 visit the same
     /// directories in the same order during the transfer. flist.c:3631 merges
     /// the flags of a directory listed twice.
     #[cfg(unix)]
-    pub(super) fn set_delete_pass_dirs(&mut self, dirs: Vec<DeletePassDir>) {
+    pub(super) fn set_delete_pass_dirs(&mut self, dirs: Vec<DeletePassDir>, operand_error: bool) {
         let Some(root) = self.delete_dir_device(self.destination_root()) else {
             return;
         };
-        let before = self.options.delete_timing() == Some(DeleteTiming::Before);
+        let errors_count = !self.options.ignore_errors_enabled();
+        let known_first =
+            self.delete_pass_knows_read_errors() && dirs.iter().any(|dir| dir.read_error);
+        if errors_count && (operand_error || known_first) {
+            self.record_delete_listing_error();
+            return;
+        }
+        if !self.replays_delete_pass() {
+            return;
+        }
         let mut dirs: Vec<_> = dirs
             .into_iter()
             .map(|dir| (delete_order_key(non_empty_path(&dir.name)), dir))
@@ -112,30 +139,47 @@ impl CopyContext<'_> {
         dirs.dedup_by(|(_, later), (_, first)| {
             let same = later.name == first.name;
             first.top_dir |= same && later.top_dir;
+            first.read_error |= same && later.read_error;
             same
         });
+        // upstream: generator.c:425 finds no such directory before the
+        // transfer; generator.c:1961-1962 and :2878-2879 skip FLAG_MISSING_DIR.
+        let skips_missing =
+            self.mode.is_dry_run() || self.options.delete_timing() == Some(DeleteTiming::Before);
         let mut devices = crate::delete::DeleteDevices::new(root);
         let mut order = Vec::with_capacity(dirs.len());
         for (key, dir) in dirs {
-            // upstream: generator.c:425 skips a directory not there yet;
-            // generator.c:1952-1953 gives one it creates the current device.
-            if dir.device.is_none() && before {
+            if errors_count && dir.read_error {
+                self.delete_pass_stop = Some(key);
+                break;
+            }
+            if dir.device.is_none() && skips_missing {
                 continue;
             }
-            let parent_device = || {
-                let path = self.destination_root().join(&dir.name);
-                path.ancestors()
-                    .skip(1)
-                    .find_map(|parent| self.delete_dir_device(parent))
-            };
-            let device = dir
-                .device
-                .or_else(|| self.makes_dirs_on_earlier_visit().then(parent_device).flatten())
-                .unwrap_or_else(|| devices.current());
+            // upstream: generator.c:1952-1953 gives a directory it creates the
+            // current device.
+            let device = dir.device.unwrap_or_else(|| devices.current());
             devices.admits(dir.top_dir, device);
             order.push((key, devices.current()));
         }
         self.delete_pass_replay = Some(order);
+    }
+
+    /// The device of the directory at `path` when the delete pass reaches it:
+    /// its own, or that of its nearest parent when this run makes it on an
+    /// earlier visit. `None` for one that is still missing then.
+    #[cfg(unix)]
+    pub(super) fn pass_dir_device(&self, path: &Path) -> Option<u64> {
+        let device = self.delete_dir_device(path);
+        let made_before = self.makes_dirs_on_earlier_visit()
+            && !self.mode.is_dry_run()
+            && self.options.delete_timing() != Some(DeleteTiming::Before);
+        if device.is_some() || !made_before {
+            return device;
+        }
+        path.ancestors()
+            .skip(1)
+            .find_map(|parent| self.delete_dir_device(parent))
     }
 
     /// The device the replayed pass is on when it reaches `path`, or `None`
@@ -162,6 +206,15 @@ impl CopyContext<'_> {
     /// upstream: generator.c:351-361 `delete_in_dir()`.
     #[cfg(unix)]
     pub(super) fn enter_delete_dir(&mut self, destination: &Path) -> bool {
+        let stopped = self.delete_pass_stop.as_ref().is_some_and(|stop| {
+            let name = destination.strip_prefix(self.destination_root()).ok();
+            let key = delete_order_key(name.and_then(non_empty_path));
+            protocol::flist::compare_file_entries(&key, stop).is_ge()
+        });
+        if stopped {
+            self.delete_blocked_unless(false);
+            return false;
+        }
         let mut devices = self.delete_devices.take();
         let admitted = self.admit_delete_dir(&mut devices, destination);
         self.delete_devices = devices;
@@ -174,11 +227,14 @@ impl CopyContext<'_> {
 
     /// Records that a `--delete-during` or `--delete-delay` walk reached
     /// `destination`, the point at which upstream lists it whether or not this
-    /// run puts its deletions off.
+    /// run puts its deletions off. After a read error upstream lists nothing.
     ///
-    /// upstream: generator.c:1961-1964, generator.c:2877-2886.
+    /// upstream: generator.c:1961-1964, generator.c:2877-2886; generator.c:339-347.
     #[cfg(unix)]
     pub(super) fn advance_delete_walk(&mut self, destination: &Path) {
+        if !self.deletions_allowed() {
+            return;
+        }
         let mut devices = self.delete_walk_devices.take();
         self.admit_delete_dir(&mut devices, destination);
         self.delete_walk_devices = devices;

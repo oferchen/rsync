@@ -481,6 +481,126 @@ mod delete_one_file_system {
         }
     }
 
+    /// Under `--copy-links` a dangling symlink is a read error of the directory
+    /// that holds it, for root too.
+    fn dangle(fixture: &Fixture, name: &str) {
+        let link = fixture.temp.path().join("s").join(name);
+        std::os::unix::fs::symlink("nowhere", link).expect("symlink");
+    }
+
+    /// `a/u` cannot be read in full. Where that is known before the first
+    /// deletion, `a` is not entered: its extra file stays, and `a/m`, in the
+    /// way of a file, is judged on the root's filesystem. With incremental
+    /// recursion a pass during the walk is in `a` first.
+    ///
+    /// upstream: generator.c:339-347 against generator.c:351-361.
+    #[test]
+    fn a_read_error_known_first_opens_no_filesystem() {
+        for timing in [Timing::Before, Timing::During, Timing::Delay] {
+            for inc_recurse in [false, true] {
+                for ignore_errors in [false, true] {
+                    let fixture = Fixture::new(
+                        &["a/k", "a/m", "a/u/f"],
+                        &["a/m/sub/v", "a/extra"],
+                        &[("a", MOUNT)],
+                    );
+                    dangle(&fixture, "a/u/gone");
+                    let _ = fixture.try_run(
+                        &["a"],
+                        LocalCopyExecution::Apply,
+                        options(timing)
+                            .force_replacements(true)
+                            .copy_links(true)
+                            .inc_recurse(inc_recurse)
+                            .ignore_errors(ignore_errors),
+                    );
+                    let cell = (timing, inc_recurse, ignore_errors);
+                    let entered = ignore_errors || inc_recurse && timing != Timing::Before;
+                    if entered {
+                        fixture.check(&["a/m"], &["a/m/sub", "a/extra"], cell);
+                    } else {
+                        fixture.check(&["a/m/sub/v", "a/extra"], &[], cell);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `p/q/u` cannot be read in full and sorts ahead of `z`, which the walk
+    /// reaches first. The pass ends at `p/q/u`, so nothing in `z` is deleted.
+    ///
+    /// upstream: generator.c:339-347; the error arrives with the contents of
+    /// `p/q/u`.
+    #[test]
+    fn a_read_error_ends_the_pass_for_every_later_directory() {
+        for timing in [Timing::Before, Timing::During, Timing::Delay] {
+            for inc_recurse in [false, true] {
+                let fixture = Fixture::new(
+                    &["p/q/k", "p/q/u/f", "z/m"],
+                    &["p/q/k", "z/m/sub/v", "z/extra"],
+                    &[("z", MOUNT)],
+                );
+                dangle(&fixture, "p/q/u/gone");
+                let _ = fixture.try_run(
+                    &["z", "p/q"],
+                    LocalCopyExecution::Apply,
+                    options(timing)
+                        .relative_paths(true)
+                        .force_replacements(true)
+                        .copy_links(true)
+                        .inc_recurse(inc_recurse),
+                );
+                let cell = (timing, inc_recurse);
+                fixture.check(&["z/m/sub/v", "z/extra"], &[], cell);
+            }
+        }
+    }
+
+    /// The same with the contents of `p` as an operand: the walk sweeps `z`
+    /// before it meets the error in `u`, which sorts ahead of `z`.
+    #[test]
+    fn a_read_error_in_copied_contents_ends_the_pass_for_an_earlier_operand() {
+        for timing in [Timing::Before, Timing::During, Timing::Delay] {
+            for inc_recurse in [false, true] {
+                let fixture = Fixture::new(&["p/u/f", "z/k"], &["z/extra"], &[("z", MOUNT)]);
+                dangle(&fixture, "p/u/gone");
+                let _ = fixture.try_run(
+                    &["z", "p/"],
+                    LocalCopyExecution::Apply,
+                    options(timing).copy_links(true).inc_recurse(inc_recurse),
+                );
+                fixture.check(&["z/extra"], &[], (timing, inc_recurse));
+            }
+        }
+    }
+
+    /// A dry run makes no directory, so it never visits `a/q`, whose parent is
+    /// mounted, and `z/k` is judged on the root's filesystem.
+    ///
+    /// upstream: generator.c:1886-1890 and :2877-2879.
+    #[test]
+    fn a_dry_run_opens_no_filesystem_for_a_missing_directory() {
+        for dry_run in [false, true] {
+            let fixture = Fixture::new(&["a/q/k", "z/k"], &["a/old", "z/k/sub/v"], &[("a", MOUNT)]);
+            let mode = if dry_run {
+                LocalCopyExecution::DryRun
+            } else {
+                LocalCopyExecution::Apply
+            };
+            let result = fixture.try_run(
+                &["a/q", "z/k"],
+                mode,
+                options(Timing::During)
+                    .relative_paths(true)
+                    .force_replacements(true)
+                    .times(true)
+                    .inc_recurse(true),
+            );
+            fixture.check(&["z/k/sub/v"], &[], dry_run);
+            assert_eq!(result.is_ok(), dry_run, "{dry_run}");
+        }
+    }
+
     /// `zz` is gone from the source and sorts ahead of the directory `top`.
     /// Only `--delete-before` has been in `top` by then, which makes `zz/sub`,
     /// on the root's filesystem, a mount point.

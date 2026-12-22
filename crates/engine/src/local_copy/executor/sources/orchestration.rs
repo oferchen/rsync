@@ -832,7 +832,7 @@ pub(crate) fn copy_sources(
                 };
 
             #[cfg(unix)]
-            note_delete_pass_dirs(context, &operands);
+            note_delete_pass_dirs(context, plan, &operands);
 
             let mut first_io_error: Option<LocalCopyError> = None;
             for source in &worklist {

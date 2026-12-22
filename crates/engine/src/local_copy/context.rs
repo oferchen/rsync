@@ -372,6 +372,10 @@ pub(crate) struct CopyContext<'a> {
     /// device the pass is on after it. See `set_delete_pass_dirs`.
     #[cfg(unix)]
     delete_pass_replay: Option<Vec<(protocol::flist::FileEntry, u64)>>,
+    /// The directory a source read error ends the replayed pass at. See
+    /// `set_delete_pass_dirs`.
+    #[cfg(unix)]
+    delete_pass_stop: Option<protocol::flist::FileEntry>,
     /// `true` when the operands are not walked in file-list order. An operand
     /// then opens its filesystem to its own directories only, so that the
     /// order can never make the pass delete more than upstream does.
