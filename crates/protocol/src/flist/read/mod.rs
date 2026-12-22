@@ -10,6 +10,7 @@
 
 #[cfg(feature = "tokio-transfer")]
 mod async_read;
+mod del_hier;
 mod extras;
 mod flags;
 mod metadata;
@@ -39,6 +40,7 @@ use super::growth::{FLIST_START_LARGE, FlistGrowth};
 use super::intern::PathInterner;
 use super::state::{FileListCompressionState, FileListStats};
 use super::trace::ProcessRole;
+use del_hier::DeletionHierarchy;
 
 pub use flags::FlagsResult;
 pub(crate) use metadata::MetadataResult;
@@ -125,18 +127,13 @@ pub struct FileListReader {
     /// are rejected. When true, leading slashes are stripped instead.
     /// upstream: flist.c:1081 `!relative_paths && *thisname == '/'`
     relative_paths: bool,
-    /// Whether `--recursive` (`-r`) is active - upstream `recurse`.
+    /// Whether the transfer is recursive (`-r`).
     ///
-    /// Below protocol 30 it decides whether a top dir opens a delete
-    /// hierarchy whose subdirectories are content dirs.
-    /// upstream: flist.c:1490 `in_del_hier = recurse`
+    /// Below protocol 30 this decides whether the directories under a top
+    /// directory are content directories too. upstream: flist.c:1490
     recurse: bool,
-    /// Whether the entries now arriving are below the last top dir.
-    /// upstream: flist.c:1024 `static int in_del_hier`
-    in_del_hier: bool,
-    /// Wire-name length of the top dir that opened the delete hierarchy.
-    /// upstream: flist.c:1023 `static unsigned int del_hier_name_len`
-    del_hier_name_len: usize,
+    /// Deletion hierarchy of the entries received below protocol 30.
+    del_hier: DeletionHierarchy,
     /// Wire NDX start of the current flist segment.
     ///
     /// Used to distinguish abbreviated vs unabbreviated hardlink followers.
@@ -222,9 +219,8 @@ impl FileListReader {
             iconv: None,
             symlink_iconv: false,
             relative_paths: false,
-            recurse: true,
-            in_del_hier: false,
-            del_hier_name_len: 0,
+            recurse: false,
+            del_hier: DeletionHierarchy::default(),
             ndx_start: 0,
             dirname_interner: PathInterner::new(),
             peer_io_error: 0,
@@ -266,9 +262,8 @@ impl FileListReader {
             iconv: None,
             symlink_iconv: false,
             relative_paths: false,
-            recurse: true,
-            in_del_hier: false,
-            del_hier_name_len: 0,
+            recurse: false,
+            del_hier: DeletionHierarchy::default(),
             ndx_start: 0,
             dirname_interner: PathInterner::new(),
             peer_io_error: 0,
@@ -457,63 +452,20 @@ impl FileListReader {
         self
     }
 
-    /// Sets whether `--recursive` (`-r`) is active. Defaults to true.
+    /// Sets whether the transfer is recursive (`-r`).
     ///
-    /// Below protocol 30 the wire carries no content-dir bit, so the receiver
-    /// infers it: only a recursive transfer makes the directories below a top
-    /// dir content dirs, which `--delete` then sweeps.
+    /// Only protocols below 30 need it: their file list does not say which
+    /// directories were sent with their contents. When unset, only the top
+    /// directories count as content directories.
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1486-1505`: `in_del_hier = recurse`
+    /// - `flist.c:1490`: `in_del_hier = recurse`
     #[inline]
     #[must_use]
     pub const fn with_recurse(mut self, recurse: bool) -> Self {
         self.recurse = recurse;
         self
-    }
-
-    /// Infers a directory's content-dir flag below protocol 30, where the
-    /// wire carries only `XMIT_TOP_DIR`.
-    ///
-    /// A top dir is a content dir and, under `--recursive`, opens a delete
-    /// hierarchy: the directories after it are content dirs until a
-    /// `--relative` name leaves the top dir's path. Without `--recursive` no
-    /// other directory is a content dir, so `-d --delete` sweeps only the
-    /// operands the sender marked.
-    ///
-    /// `shared_len` is the wire name's prefix shared with the previous entry
-    /// (upstream `l1`); the wire name itself is the compression state's
-    /// current name (upstream `lastname`).
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `flist.c:1486-1505` `recv_file_entry()`
-    fn legacy_content_dir(&mut self, top_dir: bool, is_root_dot: bool, shared_len: usize) -> bool {
-        let wire_name = self.state.prev_name();
-        if top_dir {
-            self.in_del_hier = self.recurse;
-            // upstream: flist.c:1491 - `F_DEPTH(file) == 0` only for `.`
-            let mut len = if is_root_dot { 0 } else { wire_name.len() };
-            if self.relative_paths && len > 2 && wire_name[..len].ends_with(b"/.") {
-                len -= 2;
-            }
-            self.del_hier_name_len = len;
-            return true;
-        }
-        if !self.in_del_hier {
-            return false;
-        }
-        let len = self.del_hier_name_len;
-        if !self.relative_paths
-            || len == 0
-            || (shared_len >= len && wire_name.get(len) == Some(&b'/'))
-        {
-            true
-        } else {
-            self.in_del_hier = false;
-            false
-        }
     }
 
     /// Returns the statistics collected during file list reading.
@@ -720,7 +672,7 @@ impl FileListReader {
         // is decoded, so a list past --max-alloc is refused at that entry.
         self.flist_growth.push(self.list_role())?;
 
-        let (name, shared_len) = self.read_name(reader, flags)?;
+        let (name, same_len) = self.read_name(reader, flags)?;
 
         // upstream: flist.c:2427 - sender rejects empty names; we enforce the
         // same invariant as defense-in-depth against a malicious sender.
@@ -970,11 +922,11 @@ impl FileListReader {
             entry.set_crtime(crtime);
         }
         if entry.is_dir() {
-            let content_dir = if self.protocol.as_u8() < 30 {
-                let is_root_dot = entry.path().as_os_str() == ".";
-                self.legacy_content_dir(flags.top_dir(), is_root_dot, shared_len)
-            } else {
+            let content_dir = if self.protocol.as_u8() >= 30 {
                 metadata.content_dir
+            } else {
+                let is_transfer_root = entry.path().as_os_str() == ".";
+                self.pre30_content_dir(flags.top_dir(), is_transfer_root, same_len)
             };
             entry.set_content_dir(content_dir);
         }

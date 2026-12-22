@@ -3536,101 +3536,144 @@ fn hlink_leader_flags_survive_decode_with_preserve_hard_links() {
     assert_eq!(cursor.position() as usize, data.len());
 }
 
-/// Below protocol 30 the wire has no content-dir bit; the receiver infers it
-/// from `XMIT_TOP_DIR` and `--recursive`. `--delete` sweeps only content dirs,
-/// so a `-d` transfer that marked every directory as content would empty
-/// directories the sender listed without their contents.
-///
-/// upstream: flist.c:1486-1505 recv_file_entry() `in_del_hier`
-mod legacy_content_dir {
-    use super::*;
+/// Decodes `dirs` - `(wire name, XMIT_TOP_DIR)` pairs as a pre-30 sender lists
+/// them - and returns the names marked as content directories, the ones
+/// `--delete` sweeps.
+fn pre30_content_dirs(
+    protocol: u8,
+    recurse: bool,
+    relative: bool,
+    dirs: &[(&str, bool)],
+) -> Vec<String> {
     use crate::flist::write::FileListWriter;
 
-    fn dir(name: &str, top: bool) -> FileEntry {
+    let protocol = ProtocolVersion::try_from(protocol).unwrap();
+    let mut data = Vec::new();
+    let mut writer = FileListWriter::new(protocol);
+    for &(name, top_dir) in dirs {
         let mut entry = FileEntry::new_directory(name.into(), 0o040755);
         entry.set_mtime(1_700_000_000, 0);
-        entry.set_top_dir(top);
-        entry
+        entry.set_top_dir(top_dir);
+        writer.write_entry(&mut data, &entry).unwrap();
     }
 
-    /// Sends `entries` at protocol 29 and returns each name with the
-    /// content-dir flag the receiver assigns.
-    fn received(entries: &[FileEntry], recurse: bool, relative: bool) -> Vec<(String, bool)> {
-        let protocol = ProtocolVersion::try_from(29u8).unwrap();
-        let mut data = Vec::new();
-        let mut writer = FileListWriter::new(protocol);
-        for entry in entries {
-            writer.write_entry(&mut data, entry).unwrap();
-        }
-        writer.write_end(&mut data, None).unwrap();
-        let mut reader = FileListReader::new(protocol)
-            .with_recurse(recurse)
-            .with_relative_paths(relative);
-        let mut cursor = Cursor::new(&data[..]);
-        let mut out = Vec::new();
-        while let Some(entry) = reader.read_entry(&mut cursor).unwrap() {
-            out.push((entry.name().to_string(), entry.content_dir()));
-        }
-        out
-    }
+    let mut cursor = Cursor::new(&data[..]);
+    let mut reader = FileListReader::new(protocol)
+        .with_relative_paths(relative)
+        .with_recurse(recurse);
+    dirs.iter()
+        .map(|_| reader.read_entry(&mut cursor).unwrap().unwrap())
+        .filter(FileEntry::content_dir)
+        .map(|entry| entry.name().to_owned())
+        .collect()
+}
 
-    #[test]
-    fn without_recurse_only_the_top_dir_is_a_content_dir() {
-        // `-d --delete src/` from a protocol-29 sender: `.` carries
-        // XMIT_TOP_DIR, `sub` does not. `in_del_hier = recurse` stays off, so
-        // the receiver must not sweep dst/sub.
-        let list = [dir(".", true), dir("sub", false), dir("sub/deep", false)];
+/// `-rR a/b a/bc/d`: `a` and `a/bc` are listed only as parents of an operand,
+/// so the sender never read them. Sweeping one deletes destination files the
+/// sender knows nothing about.
+///
+/// upstream: flist.c:1486-1505
+#[test]
+fn pre30_implied_parent_is_not_a_content_dir() {
+    for protocol in [28, 29] {
         assert_eq!(
-            received(&list, false, false),
-            [
-                (".".to_string(), true),
-                ("sub".to_string(), false),
-                ("sub/deep".to_string(), false)
-            ]
+            pre30_content_dirs(
+                protocol,
+                true,
+                true,
+                &[
+                    ("a", false),
+                    ("a/b", true),
+                    ("a/b/sub", false),
+                    ("a/bc", false),
+                    ("a/bc/d", true),
+                    ("a/bc/d/sub", false),
+                ],
+            ),
+            ["a/b", "a/b/sub", "a/bc/d", "a/bc/d/sub"],
+            "protocol {protocol}: an implied parent must keep its unlisted files"
         );
     }
+}
 
-    #[test]
-    fn with_recurse_dirs_below_a_top_dir_are_content_dirs() {
-        // `-r --delete src/`: every directory after the top dir is swept.
-        let list = [dir(".", true), dir("sub", false), dir("sub/deep", false)];
-        assert!(
-            received(&list, true, false)
-                .iter()
-                .all(|(_, content)| *content)
-        );
-    }
-
-    #[test]
-    fn relative_dot_top_dir_covers_every_later_dir() {
-        // `-rR ./`: the top dir is `.` (F_DEPTH 0), so del_hier_name_len is
-        // 0 and no later name can leave the hierarchy (flist.c:1491, :1499).
-        let list = [dir(".", true), dir("sub", false), dir("sub/deep", false)];
-        assert!(
-            received(&list, true, true)
-                .iter()
-                .all(|(_, content)| *content)
-        );
-    }
-
-    #[test]
-    fn relative_name_leaving_the_top_dir_ends_the_hierarchy() {
-        // `-rR a c`: `c` is not under the top dir `a`, so it and everything
-        // after it are no longer content dirs until the next top dir.
-        let list = [
-            dir("a", true),
-            dir("a/b", false),
-            dir("c", false),
-            dir("c/d", false),
-        ];
+/// `-d a/b/`: the sender lists `a/b/sub` without reading it, so its
+/// destination files are not extraneous.
+///
+/// upstream: flist.c:1490 `in_del_hier = recurse`
+#[test]
+fn pre30_directory_listed_by_dirs_is_not_a_content_dir() {
+    for relative in [false, true] {
         assert_eq!(
-            received(&list, true, true),
-            [
-                ("a".to_string(), true),
-                ("a/b".to_string(), true),
-                ("c".to_string(), false),
-                ("c/d".to_string(), false)
-            ]
+            pre30_content_dirs(29, false, relative, &[("a/b", true), ("a/b/sub", false)]),
+            ["a/b"],
+            "relative={relative}: -d never read a/b/sub"
         );
     }
+}
+
+/// The transfer root's hierarchy has no name to compare, and without `-R` a
+/// hierarchy ends only at the next top directory. A recursive transfer must
+/// keep sweeping every directory it read.
+///
+/// upstream: flist.c:1491, flist.c:1499
+#[test]
+fn pre30_recursive_transfer_sweeps_every_directory() {
+    for relative in [false, true] {
+        assert_eq!(
+            pre30_content_dirs(
+                29,
+                true,
+                relative,
+                &[(".", true), ("a", false), ("a/b", false), ("c", false)],
+            ),
+            [".", "a", "a/b", "c"],
+            "relative={relative}"
+        );
+    }
+    assert_eq!(
+        pre30_content_dirs(
+            29,
+            true,
+            false,
+            &[("x", true), ("x/y", false), ("z", false)]
+        ),
+        ["x", "x/y", "z"],
+        "without -R no name closes the hierarchy"
+    );
+}
+
+/// With `-R` a top directory may arrive as `a/.`; the hierarchy it opens is
+/// that of `a`.
+///
+/// upstream: flist.c:1492-1495
+#[test]
+fn pre30_trailing_dot_top_dir_covers_its_subdirectories() {
+    assert_eq!(
+        pre30_content_dirs(29, true, true, &[("a/.", true), ("a/sub", false)]),
+        ["a", "a/sub"]
+    );
+}
+
+/// Only the bytes shared with the previous name prove that a directory lies
+/// below the top directory, and a hierarchy that closed stays closed until the
+/// next top directory. Reopening it would sweep a directory rsync 3.5.2 keeps.
+///
+/// upstream: flist.c:1498-1505
+#[test]
+fn pre30_closed_hierarchy_stays_closed() {
+    assert_eq!(
+        pre30_content_dirs(29, true, true, &[("a/b", true), ("a/c/d", false)]),
+        ["a/b"],
+        "a/c/d is not below a/b"
+    );
+    assert_eq!(
+        pre30_content_dirs(
+            29,
+            true,
+            true,
+            &[("a/b", true), ("a/bc", false), ("a/b/sub", false)],
+        ),
+        ["a/b"],
+        "a/bc closed the hierarchy of a/b"
+    );
 }

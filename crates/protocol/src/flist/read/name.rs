@@ -32,7 +32,7 @@ impl FileListReader {
     /// - Read `suffix_len` bytes as the name suffix
     /// - Concatenate: `prev_name[..same_len] + suffix`
     ///
-    /// Returns the name and `same_len` (upstream `l1`).
+    /// Returns the name and its `same_len`.
     pub(super) fn read_name<R: Read + ?Sized>(
         &mut self,
         reader: &mut R,
