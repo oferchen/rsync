@@ -72,6 +72,38 @@ fn a_foreign_owned_temp_dir_symlink_is_not_followed() {
     );
 }
 
+/// The epoch goes on the temp before the rename (rsync.c:910-918), so it takes
+/// the same walk: a file behind a foreign-owned temp-dir symlink is not
+/// re-timed. A second name for the decoy outlives the by-path unlink.
+#[test]
+fn a_file_behind_a_foreign_owned_temp_dir_symlink_keeps_its_mtime() {
+    let root = tempfile::tempdir().unwrap();
+    let (temp, partial_dest, decoy) = temp_dir_swapped_for_a_symlink(root.path());
+    let second_name = root.path().join("second-name");
+    fs::hard_link(&decoy, &second_name).unwrap();
+    let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+
+    finalize_partial(&temp, Some(&partial_dest), true);
+
+    assert_eq!(mtime_secs(&second_name), DECOY_MTIME);
+}
+
+/// A symlink standing at the temp's own name is moved as a link and never
+/// followed by the stamp (op_pin opens the leaf `O_NOFOLLOW`,
+/// rsync.c:616-619), so the file it leads to keeps its time.
+#[test]
+fn a_symlink_at_the_temp_name_is_not_followed_by_the_stamp() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, partial_dest, decoy) = temp_dir_swapped_for_a_symlink(root.path());
+    let temp = root.path().join("leaf");
+    symlink(&decoy, &temp).unwrap();
+
+    finalize_partial(&temp, Some(&partial_dest), true);
+
+    assert_eq!(fs::read_link(&partial_dest).unwrap(), decoy);
+    assert_eq!(mtime_secs(&decoy), DECOY_MTIME);
+}
+
 /// The receiver's own symlink is trusted by the walk and followed, as in
 /// rsync 3.5.2: the file it reaches becomes the partial, stamped to 0.
 #[test]

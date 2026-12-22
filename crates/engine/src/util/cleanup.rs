@@ -225,14 +225,28 @@ pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: b
                 let _ = std::fs::remove_file(temp);
                 return;
             }
-            let moved = match promote_partial(temp, dest) {
+            // upstream: rsync.c:910-918 finish_transfer() - the temp gets its
+            // attributes before the rename, so the partial never stands at the
+            // destination with a current mtime. A temp whose directory the
+            // walk refuses is not renamed either: the rename takes that walk.
+            let stamped = if tweak_mtime {
+                stamp_partial_epoch(temp)
+            } else {
+                Ok(())
+            };
+            let moved = match stamped.and_then(|()| promote_partial(temp, dest)) {
                 // upstream: util1.c:634-660 robust_rename() - across
-                // filesystems the temp is copied into place, then unlinked.
-                Err(error) if fast_io::is_cross_device(&error) => cross_device_promote(temp, dest),
+                // filesystems the temp is copied into place, then unlinked;
+                // rsync.c:932-937 then sets the copy's attributes.
+                Err(error) if fast_io::is_cross_device(&error) => cross_device_promote(temp, dest)
+                    .map(|()| {
+                        if tweak_mtime {
+                            let _ = stamp_partial_epoch(dest);
+                        }
+                    }),
                 moved => moved,
             };
             match moved {
-                Ok(()) if tweak_mtime => stamp_partial_epoch(dest),
                 Ok(()) => {}
                 // upstream: rsync.c:923-925 finish_transfer() - a failed
                 // rename or copy unlinks the temp by its plain path
@@ -295,28 +309,35 @@ fn cross_device_promote(temp: &Path, dest: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Sets the kept partial's mtime to the epoch through a descriptor opened by
-/// the same resolution as [`promote_partial`], never by a path re-resolved
-/// after the rename. Best-effort, like upstream's unchecked result.
+/// Sets the mtime of a kept partial to the epoch through a descriptor opened
+/// beneath the directory [`promote_partial`] resolves. The leaf is never
+/// followed: a symlink standing at the name keeps its target's time.
 ///
-/// upstream: cleanup.c:174-178 (`cleanup_file->modtime = 0`), rsync.c:772-777
-/// (`do_futimens(op_leaf_fd)` on the pinned leaf)
-fn stamp_partial_epoch(dest: &Path) {
+/// Only a directory that cannot be resolved is an error. Failing to open or
+/// stamp the file itself is ignored, like upstream's unchecked result.
+///
+/// upstream: cleanup.c:174-178 (`cleanup_file->modtime = 0`), rsync.c:616-619
+/// (op_pin opens the leaf `O_NOFOLLOW`), rsync.c:772-777
+/// (`do_futimens(op_leaf_fd)`)
+fn stamp_partial_epoch(path: &Path) -> std::io::Result<()> {
     let times = std::fs::FileTimes::new().set_modified(std::time::SystemTime::UNIX_EPOCH);
     #[cfg(unix)]
     let file = {
-        use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NONBLOCK, O_RDONLY};
-        fast_io::ConfinedFallback::transfer_relative().open_at(
-            dest,
-            O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
-            0,
-        )
+        use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
+        use std::os::fd::AsFd;
+        let flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
+        let confined = fast_io::ConfinedFallback::transfer_relative();
+        match confined.parent_at(path)? {
+            Some((dir, leaf)) => fast_io::openat(dir.as_fd(), &leaf, flags | O_NOFOLLOW, 0),
+            None => confined.open_at(path, flags, 0),
+        }
     };
     #[cfg(not(unix))]
-    let file = std::fs::File::options().write(true).open(dest);
+    let file = std::fs::File::options().write(true).open(path);
     if let Ok(file) = file {
         let _ = file.set_times(times);
     }
+    Ok(())
 }
 
 /// Cleanup manager for tracking and cleaning up temporary resources.
