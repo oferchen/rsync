@@ -1,5 +1,4 @@
 /// Directory entry a delete pass visits `relative` as, for `f_name_cmp` order.
-#[cfg(unix)]
 fn delete_order_key(relative: Option<&Path>) -> protocol::flist::FileEntry {
     let name = relative.unwrap_or_else(|| Path::new("."));
     protocol::flist::FileEntry::new_directory(name.to_path_buf(), 0o755)
@@ -95,9 +94,25 @@ impl CopyContext<'_> {
     /// Whether a source read error anywhere is known before the first deletion:
     /// the whole file list is, unless incremental recursion sends it in parts
     /// and the pass runs during the walk.
-    #[cfg(unix)]
     pub(super) fn delete_pass_knows_read_errors(&self) -> bool {
         self.options.delete_timing() == Some(DeleteTiming::Before) || !self.inc_recurse_enabled()
+    }
+
+    /// Ends the delete pass at the directory `name`, below the destination
+    /// root, unless it ends at an earlier one already. Used for a source read
+    /// error that upstream meets no later than the pass reaches `name`, but the
+    /// walk only after it.
+    ///
+    /// upstream: generator.c:339-347.
+    pub(super) fn stop_delete_pass_at(&mut self, name: &Path) {
+        let key = delete_order_key(non_empty_path(name));
+        let earlier = self
+            .delete_pass_stop
+            .as_ref()
+            .is_none_or(|stop| protocol::flist::compare_file_entries(&key, stop).is_lt());
+        if earlier {
+            self.delete_pass_stop = Some(key);
+        }
     }
 
     /// Replays the delete pass over `dirs`, every directory the operands list
@@ -105,8 +120,7 @@ impl CopyContext<'_> {
     /// before anything is transferred.
     ///
     /// A read error ends the pass, and the boundary stays where it is. One
-    /// known from the start, as `operand_error` always is, leaves nothing to
-    /// replay: no directory is entered. Another is received with the contents
+    /// known from the start leaves nothing to replay: no directory is entered. Another is received with the contents
     /// of its directory, just before the pass reaches that directory.
     ///
     /// upstream: generator.c:339-347 returns before generator.c:351-361 moves
@@ -117,15 +131,17 @@ impl CopyContext<'_> {
     /// directories in the same order during the transfer. flist.c:3631 merges
     /// the flags of a directory listed twice.
     #[cfg(unix)]
-    pub(super) fn set_delete_pass_dirs(&mut self, dirs: Vec<DeletePassDir>, operand_error: bool) {
+    pub(super) fn set_delete_pass_dirs(&mut self, dirs: Vec<DeletePassDir>) {
         let Some(root) = self.delete_dir_device(self.destination_root()) else {
             return;
         };
         let errors_count = !self.options.ignore_errors_enabled();
         let known_first =
             self.delete_pass_knows_read_errors() && dirs.iter().any(|dir| dir.read_error);
-        if errors_count && (operand_error || known_first) {
+        if errors_count && known_first {
             self.record_delete_listing_error();
+        }
+        if !self.deletions_allowed() {
             return;
         }
         let mut dirs: Vec<_> = dirs
@@ -147,7 +163,7 @@ impl CopyContext<'_> {
         let mut order = Vec::with_capacity(dirs.len());
         for (key, dir) in dirs {
             if errors_count && dir.read_error {
-                self.delete_pass_stop = Some(key);
+                self.stop_delete_pass_at(&dir.name);
                 break;
             }
             if dir.device.is_none() && skips_missing {
@@ -203,7 +219,6 @@ impl CopyContext<'_> {
     /// leaves out a directory whose merge file cannot be opened.
     ///
     /// upstream: generator.c:339-347.
-    #[cfg(unix)]
     fn delete_pass_stops_before(&self, destination: &Path) -> bool {
         self.delete_pass_stop.as_ref().is_some_and(|stop| {
             let name = destination.strip_prefix(self.destination_root()).ok();
@@ -303,10 +318,11 @@ impl CopyContext<'_> {
         devices.admits(top_dir.is_some(), device)
     }
 
-    /// No device ids to compare: every directory is admitted.
+    /// No device ids to compare: every directory before a read error is
+    /// admitted.
     #[cfg(not(unix))]
-    pub(super) fn enter_delete_dir(&mut self, _destination: &Path) -> bool {
-        true
+    pub(super) fn enter_delete_dir(&mut self, destination: &Path) -> bool {
+        !self.delete_blocked_unless(!self.delete_pass_stops_before(destination))
     }
 
     /// The device an entry must be on to be deleted under `-x`: that of the

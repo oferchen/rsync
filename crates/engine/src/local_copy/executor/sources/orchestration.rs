@@ -28,6 +28,7 @@ use super::super::{
 };
 #[cfg(unix)]
 use super::delete_pass::note_delete_pass_dirs;
+use super::delete_pass::note_operand_read_errors;
 use super::destination::{
     created_destination_entry, ensure_destination_directory, enter_destination,
     make_single_entry_parent, query_destination_state,
@@ -794,6 +795,8 @@ pub(crate) fn copy_sources(
                 }
             }
 
+            note_operand_read_errors(context, plan, &operands);
+
             // Build the ordered work list. Upstream accumulates every source into
             // ONE file list and sorts it globally (flist.c:3059
             // flist_sort_and_clean) before the generator itemizes it, so the
@@ -832,7 +835,7 @@ pub(crate) fn copy_sources(
                 };
 
             #[cfg(unix)]
-            note_delete_pass_dirs(context, plan, &operands)?;
+            note_delete_pass_dirs(context, &operands)?;
 
             let mut first_io_error: Option<LocalCopyError> = None;
             for source in &worklist {

@@ -106,7 +106,6 @@ impl<'a> CopyContext<'a> {
             delete_walk_devices: None,
             #[cfg(unix)]
             delete_pass_replay: None,
-            #[cfg(unix)]
             delete_pass_stop: None,
             #[cfg(unix)]
             operands_out_of_list_order: false,

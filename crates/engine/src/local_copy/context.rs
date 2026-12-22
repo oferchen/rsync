@@ -28,7 +28,6 @@ use super::sync_xattrs_if_requested;
 #[cfg(all(any(unix, windows), feature = "acl"))]
 use super::{apply_source_acls_if_requested, sync_acls_if_requested};
 
-#[cfg(unix)]
 use super::executor::non_empty_path;
 use super::{
     BackupCopyError, BackupCopyStep, BackupDirCache, BackupFailure, CopyComparison, DeleteTiming,
@@ -372,9 +371,8 @@ pub(crate) struct CopyContext<'a> {
     /// device the pass is on after it. See `set_delete_pass_dirs`.
     #[cfg(unix)]
     delete_pass_replay: Option<Vec<(protocol::flist::FileEntry, u64)>>,
-    /// The directory a source read error ends the replayed pass at. See
-    /// `set_delete_pass_dirs`.
-    #[cfg(unix)]
+    /// The directory a source read error ends the delete pass at. See
+    /// `stop_delete_pass_at`.
     delete_pass_stop: Option<protocol::flist::FileEntry>,
     /// `true` when the operands are not walked in file-list order. An operand
     /// then opens its filesystem to its own directories only, so that the

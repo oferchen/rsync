@@ -10,7 +10,6 @@
 //! - `handlers` - File-type-specific copy handlers (directory, symlink, FIFO, device).
 //! - `orchestration` - Top-level source iteration, deferred operations, error rollback.
 
-#[cfg(unix)]
 mod delete_pass;
 mod destination;
 mod file_total;
