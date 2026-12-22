@@ -919,6 +919,7 @@ pub struct ServerConfig {
     /// # Upstream Reference
     ///
     /// - `clientserver.c:1071-1072` - `if (module_dirlen) sanitize_paths = 1`.
+    /// - `flist.c:1086-1087` - a received name is sanitized, so an empty one is `.`.
     /// - `flist.c:1557-1558` - `if (sanitize_paths && !munge_symlinks && *bp)
     ///   sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`.
     pub sanitize_paths: bool,
@@ -1037,25 +1038,7 @@ impl ServerConfig {
         received: Vec<FilterRuleWireFormat>,
     ) -> Vec<FilterRuleWireFormat> {
         let mut rules = self.daemon_filter_rules.clone();
-        rules.extend(self.client_filter_rules(received));
-        rules
-    }
-
-    /// The client-controlled rules alone: argv rules, then the received list.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `flist.c:1615-1620` - the received-name re-check consults
-    ///   `filter_list`, which holds exactly these.
-    #[must_use]
-    pub fn client_filter_rules(
-        &self,
-        received: Vec<FilterRuleWireFormat>,
-    ) -> Vec<FilterRuleWireFormat> {
-        if self.argv_filter_rules.is_empty() {
-            return received;
-        }
-        let mut rules = self.argv_filter_rules.clone();
+        rules.extend_from_slice(&self.argv_filter_rules);
         rules.extend(received);
         rules
     }

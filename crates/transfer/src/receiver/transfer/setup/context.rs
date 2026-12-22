@@ -862,6 +862,9 @@ impl ReceiverContext {
         // SEC-1.{e..s} symlink-race defences continue to apply at the
         // same dirfd they always did.
         let dest_dir = self.apply_single_file_rename(dest_dir, file_count, trailing_slash);
+        // get_local_name() above still reads the lone entry's mode
+        // (main.c:791); every pass after it must see an unnamed entry as cleared.
+        self.clear_unnamed_entries_from(0);
         // upstream: log.c `case 'f'` - a daemon receiver prefixes each logged
         // name with its `curr_dir` below the module root, the directory
         // get_local_name() left it in (main.c:744-858).
@@ -970,6 +973,13 @@ impl ReceiverContext {
         };
         let metadata_opts = metadata_opts.with_destination_root(Some(Arc::new(destination_root)));
 
+        if self.config.connection.iconv.is_some() {
+            let names = self.wire_names(Some(&dest_dir));
+            if let Some(reader) = &mut self.flist_reader_cache {
+                reader.set_full_fname(names);
+            }
+        }
+
         let acl_cache = if self.config.flags.acls {
             self.flist_reader_cache
                 .as_ref()
@@ -1022,24 +1032,6 @@ impl ReceiverContext {
         &mut self,
         wire_rules: Vec<FilterRuleWireFormat>,
     ) -> io::Result<()> {
-        let daemon_rules = &self.config.daemon_filter_rules;
-        // upstream: flist.c:1619-1624 - the received-name re-check runs
-        // `check_server_filter(&filter_list, ...)` against the CLIENT's rules
-        // only; `daemon_filter_list` never joins that list and is enforced by
-        // its own consumers (`generator.c:1662-1670` refuses the one file at
-        // FERROR_XFER, `exclude.c:1111` screens deletions). oc prepends the
-        // daemon rules to the same chain, so the re-check's client-only view
-        // must be captured BEFORE the merge - re-checking the merged chain
-        // aborted the whole session with RERR_UNSUPPORTED for any pushed name
-        // a daemon rule excludes, where upstream refuses that file alone and
-        // exits 23.
-        self.recheck_client_filter = if daemon_rules.is_empty() {
-            None
-        } else {
-            let client_rules = self.config.client_filter_rules(wire_rules.clone());
-            let (client_set, _merge_configs) = parse_wire_filters_for_receiver(&client_rules)?;
-            Some(client_set)
-        };
         // upstream: options.c:1647-1683 - rules the client passed in the
         // server argv (via `-M`) sit in `filter_list` ahead of these.
         let combined = self.config.server_filter_rules(wire_rules);
@@ -1362,7 +1354,9 @@ impl ReceiverContext {
         if basename_path.components().count() != 1 {
             return dest_dir;
         }
-        if let Some(entry) = self.file_list.first_mut() {
+        // An entry whose name was emptied stays inactive (generator.c:2892), so
+        // it is not given the operand's name.
+        if let Some(entry) = self.file_list.first_mut().filter(|entry| entry.is_active()) {
             self.single_file_renamed_from = Some(entry.path().clone());
             entry.set_name(PathBuf::from(&target_basename));
         }
