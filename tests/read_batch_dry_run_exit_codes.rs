@@ -176,18 +176,8 @@ fn compare(
     differences: &mut Vec<String>,
 ) -> Outcome {
     let before = tree(dest);
-    let mut theirs = run(upstream, cwd, args);
+    let theirs = run(upstream, cwd, args);
     assert_eq!(before, tree(dest), "{what}: rsync 3.5.2 wrote");
-    // Protocol 28 has no item flags on the wire. 3.5.2 marks them unknown
-    // (rsync.c:385, log.c:853-857); oc-rsync prints them as unchanged in every
-    // transfer (#9234). Nothing else in the row may differ.
-    if args.contains(&"--protocol=28") {
-        for line in &mut theirs.stdout {
-            if let Some(name) = line.strip_prefix(">f????????? ") {
-                *line = format!(">f......... {name}");
-            }
-        }
-    }
     let ours = run(&oc_rsync(), cwd, args);
     assert_eq!(before, tree(dest), "{what}: oc-rsync wrote");
     let signal_won = args.contains(&"--protocol=30")

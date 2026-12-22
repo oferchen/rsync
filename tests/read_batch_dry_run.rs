@@ -445,3 +445,85 @@ fn a_replay_that_transfers_nothing_matches_upstream() {
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+/// Replays, in a fresh destination, a batch that updates `changed` and creates
+/// `new`; `attr` differs in its mode alone.
+fn replay_small_batch(bin: &Path, root: &Path, protocol: &str, flags: &[&str]) -> Vec<String> {
+    let dest = root.join("dest");
+    if dest.exists() {
+        fs::remove_dir_all(&dest).expect("clear destination");
+    }
+    small_dest(&dest);
+    let out = Command::new(bin)
+        .current_dir(root)
+        .env("TZ", "UTC")
+        .args(["-rlpt", protocol])
+        .args(flags)
+        .args(["--read-batch=batch", "dest/"])
+        .output()
+        .expect("spawn replayer");
+    assert!(
+        out.status.success(),
+        "{} {protocol} {flags:?}: {}",
+        bin.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    rows(&out.stdout)
+}
+
+fn small_dest(dest: &Path) {
+    write(&dest.join("changed"), b"old\n", OLD_MTIME);
+    write(&dest.join("attr"), b"same\n", SRC_MTIME);
+    fs::set_permissions(dest.join("attr"), fs::Permissions::from_mode(0o644)).expect("chmod");
+    stamp(dest, SRC_MTIME);
+}
+
+/// A batch older than protocol 29 holds no item flags, so nobody knows what
+/// changed in a file: rsync prints `?` for it (rsync.c:384-385, log.c:853-857).
+/// A `.` would claim that nothing did. From protocol 29 the flags are recorded.
+///
+/// `--log-file` is not compared: oc-rsync writes no file rows there for a
+/// replay, at any protocol (#9215). Nor is `--list-only` with a format of the
+/// user's own at protocol 29, where the rows of #9188 are missing.
+#[test]
+fn a_replay_marks_item_flags_the_batch_does_not_hold_as_unknown() {
+    let Some(upstream) = upstream_rsync() else {
+        return;
+    };
+    let root = tempfile::TempDir::new().expect("temp dir");
+    let root = root.path();
+    let src = root.join("src");
+    write(&src.join("new"), b"new\n", SRC_MTIME);
+    write(&src.join("changed"), b"changed data\n", SRC_MTIME);
+    write(&src.join("attr"), b"same\n", SRC_MTIME);
+    fs::set_permissions(src.join("attr"), fs::Permissions::from_mode(0o600)).expect("chmod");
+    stamp(&src, SRC_MTIME);
+    small_dest(&root.join("recorded"));
+
+    for protocol in ["--protocol=28", "--protocol=29"] {
+        let recorded = Command::new(&upstream)
+            .current_dir(root)
+            .args(["-rlpt", protocol, "--only-write-batch=batch"])
+            .args(["src/", "recorded/"])
+            .status()
+            .expect("spawn recorder");
+        assert!(recorded.success(), "record at {protocol}");
+        for mode in [&[][..], &["-n"], &["--list-only"]] {
+            for format in ["-i", "--out-format=%i", "--out-format=%i %n"] {
+                if protocol == "--protocol=29" && mode == ["--list-only"] && format != "-i" {
+                    continue;
+                }
+                let flags = [mode, &[format]].concat();
+                let theirs = replay_small_batch(&upstream, root, protocol, &flags);
+                let ours = replay_small_batch(&oc_rsync(), root, protocol, &flags);
+                assert_eq!(ours, theirs, "{protocol} {flags:?}");
+                let unknown = theirs.iter().any(|row| row.starts_with(">f?????????"));
+                assert_eq!(
+                    unknown,
+                    protocol == "--protocol=28" && mode != ["--list-only"],
+                    "{protocol} {flags:?}: rsync 3.5.2 printed {theirs:#?}"
+                );
+            }
+        }
+    }
+}

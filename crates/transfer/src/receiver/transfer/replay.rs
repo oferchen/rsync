@@ -1287,7 +1287,8 @@ impl ReceiverContext {
     /// :998 for a dry run - every transferred row is logged locally, regardless
     /// of read_batch (generator.c:602's `!read_batch` guards only the wire
     /// itemize header). The recorded iflags carry the generator's itemize
-    /// decision. rsync.c:824-829 names the file under `-v`.
+    /// decision, unless the batch is older than protocol 29 and has none.
+    /// rsync.c:824-829 names the file under `-v`.
     fn log_replayed_transfer<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
@@ -1295,7 +1296,7 @@ impl ReceiverContext {
         attrs: &SenderAttrs,
         entry: &protocol::flist::FileEntry,
     ) -> io::Result<()> {
-        let iflags = crate::generator::ItemFlags::from_raw(u32::from(attrs.iflags));
+        let iflags = attrs.log_flags(self.protocol);
         self.emit_or_record_itemize(writer, flat_idx, &iflags, entry)?;
         if self.config.flags.verbose
             && self.config.connection.client_mode

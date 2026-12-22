@@ -16,6 +16,8 @@ use protocol::wire::MAX_STRONG_SUM_LEN;
 use protocol::xattr::{MAX_XATTR_VALUE_BYTES, XattrList};
 use signature::SignatureLayout;
 
+use crate::generator::ItemFlags;
+
 /// The longest xname vstring that fits upstream's `MAXPATHLEN` buffer
 /// (`rsync.c:409` - `read_vstring(f_in, buf, MAXPATHLEN)`, whose
 /// `len >= bufsize` test leaves room for the terminator).
@@ -425,6 +427,21 @@ impl SenderAttrs {
     /// forms the protocol-29 keep-alive frame (`rsync.c:387-392`).
     pub const ITEM_IS_NEW: u16 = 1 << 13; // 0x2000
 
+    /// The item flags to log this row with.
+    ///
+    /// Below protocol 29 a row carries no item flags, so what changed is
+    /// unknown and the itemize columns after the type read `?`.
+    ///
+    /// upstream: rsync.c:384-385, log.c:853-857
+    pub(crate) fn log_flags(&self, protocol: protocol::ProtocolVersion) -> ItemFlags {
+        let unknown = if protocol.supports_iflags() {
+            0
+        } else {
+            ItemFlags::ITEM_MISSING_DATA
+        };
+        ItemFlags::from_raw(u32::from(self.iflags) | unknown)
+    }
+
     /// Reads sender attributes from the wire using an NDX codec.
     ///
     /// The sender echoes back NDX + iflags after receiving a file request.
@@ -522,11 +539,9 @@ impl SenderAttrs {
         } else {
             // upstream: rsync.c:384-385 - `ITEM_TRANSFER | ITEM_MISSING_DATA`.
             // ITEM_MISSING_DATA is `1<<16` (rsync.h:261), a log-only bit that
-            // does not fit this u16 framing word. It is deliberately omitted:
-            // this value only selects which trailing wire fields to parse and
-            // is echoed back, never rendered, so the display bit would be dead
-            // state here. Upstream likewise masks `iflags &= 0xffff` before the
-            // wire (generator.c:587).
+            // does not fit this u16 framing word; `log_flags()` adds it for the
+            // log. Upstream likewise masks `iflags &= 0xffff` before the wire
+            // (generator.c:587).
             Self::ITEM_TRANSFER
         })
     }
@@ -623,11 +638,9 @@ impl SenderAttrs {
         } else {
             // upstream: rsync.c:384-385 - `ITEM_TRANSFER | ITEM_MISSING_DATA`.
             // ITEM_MISSING_DATA is `1<<16` (rsync.h:261), a log-only bit that
-            // does not fit this u16 framing word. It is deliberately omitted:
-            // this value only selects which trailing wire fields to parse and
-            // is echoed back, never rendered, so the display bit would be dead
-            // state here. Upstream likewise masks `iflags &= 0xffff` before the
-            // wire (generator.c:587).
+            // does not fit this u16 framing word; `log_flags()` adds it for the
+            // log. Upstream likewise masks `iflags &= 0xffff` before the wire
+            // (generator.c:587).
             Self::ITEM_TRANSFER
         };
 
