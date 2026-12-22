@@ -202,22 +202,24 @@ pub fn remove_partial_dir(partial_dir: Option<&Path>, staged_file: &Path) {
 }
 /// Whether `partial_dir` is a `--partial-dir` rsync 3.5.2's receiver cannot
 /// reach through its secure relative open: a relative path with a `..`
-/// component, outside a daemon module.
+/// component, unless a daemon re-anchors it at its module root.
 ///
 /// A file in such a partial dir is never the transfer's basis, so a commit
 /// never consumes it, and while confinement is active a move into it fails
 /// (see [`refuse_partial_dir_move`]). A daemon re-anchors a `..` path at the
-/// module root instead and lets the walk judge it, so a daemon session is
-/// never refused here.
+/// module root and lets the walk judge it, so it is not refused here - except
+/// in a module chrooted to its own root, where upstream does not re-anchor.
 ///
-/// upstream: syscall.c:3342-3368 (daemon re-anchor), syscall.c:3377-3381
+/// upstream: syscall.c:3356 `am_daemon && (!am_chrooted || module_dirlen)`
+/// (daemon re-anchor), syscall.c:3377-3381
 /// (`EINVAL` for a `..` component), receiver.c:1082-1086 (a relative
 /// partial-dir basis is opened through `secure_relative_open`) and
 /// receiver.c:1109-1123 (a basis that fails that open is dropped).
 #[must_use]
 pub fn partial_dir_climbs(partial_dir: &Path) -> bool {
     partial_dir.is_relative()
-        && !fast_io::confinement::session_is_daemon()
+        && (!fast_io::confinement::session_is_daemon()
+            || fast_io::confinement::session_is_plain_chroot())
         && partial_dir
             .components()
             .any(|component| component == std::path::Component::ParentDir)
@@ -229,7 +231,8 @@ pub fn partial_dir_climbs(partial_dir: &Path) -> bool {
 /// `handle_partial_dir(PDIR_CREATE)` resolves through the ownership walk,
 /// which accepts `..`. The rename that follows resolves its relative side
 /// through `secure_relative_open` and fails `EINVAL` for a `..` component.
-/// `--insecure-links` turns that secure rename off, and the move proceeds.
+/// `--insecure-links` turns that secure rename off, and so does a daemon
+/// module chrooted to its own root: the move proceeds.
 ///
 /// # Errors
 ///
@@ -239,7 +242,10 @@ pub fn partial_dir_climbs(partial_dir: &Path) -> bool {
 /// upstream: syscall.c:2090-2091 `do_rename_at()` takes a plain rename unless
 /// `secure_relpath_active()` (syscall.c:117-130), then syscall.c:3377-3381.
 pub fn refuse_partial_dir_move(partial_dir: &Path) -> std::io::Result<()> {
-    if partial_dir_climbs(partial_dir) && !fast_io::confinement::session_optout_allowed() {
+    if partial_dir_climbs(partial_dir)
+        && !fast_io::confinement::session_optout_allowed()
+        && !fast_io::confinement::session_is_plain_chroot()
+    {
         #[cfg(unix)]
         return Err(std::io::Error::from_raw_os_error(fast_io::errno::EINVAL));
         #[cfg(not(unix))]
@@ -951,6 +957,33 @@ mod tests {
         assert!(!partial_dir_climbs(Path::new("..pd")));
         #[cfg(unix)]
         assert!(!partial_dir_climbs(Path::new("/srv/../out")));
+    }
+
+    /// WHY: 3.5.2 re-anchors `..` at the module root only for
+    /// `!am_chrooted || module_dirlen` (syscall.c:3356). In a plain chroot it
+    /// refuses the open (EINVAL) but not the rename, which
+    /// secure_relpath_active() leaves alone there (syscall.c:117-131).
+    #[cfg(unix)]
+    #[test]
+    fn a_daemon_partial_dir_climbs_only_in_a_plain_chroot() {
+        use fast_io::confinement::{ModuleState, install_daemon_session};
+        for (root, chrooted, climbs) in [
+            ("/srv/m", false, false),
+            ("/inner", true, false),
+            ("/", true, true),
+        ] {
+            install_daemon_session(ModuleState {
+                root: Some(PathBuf::from(root)),
+                chrooted,
+                selected: true,
+                ..ModuleState::default()
+            });
+            assert_eq!(partial_dir_climbs(Path::new("../out")), climbs, "{root}");
+            assert!(
+                refuse_partial_dir_move(Path::new("../out")).is_ok(),
+                "{root}"
+            );
+        }
     }
 
     /// WHY: the rename into a climbing partial dir fails EINVAL in 3.5.2

@@ -623,6 +623,21 @@ pub fn session_is_chrooted() -> bool {
     SESSION_CHROOTED.load(Ordering::Relaxed)
 }
 
+/// Whether this session is a daemon module chrooted to its own root, with no
+/// inner module boundary below it.
+///
+/// The chroot is then the only confinement: upstream turns its secure relative
+/// opens' module re-anchor off, and `secure_relpath_active()` is 0. A module
+/// path holding `/./` keeps an inner boundary and answers `false`.
+///
+/// upstream: `clientserver.c:917` leaves `module_dirlen` 0 there;
+/// `syscall.c:3356` and `syscall.c:117-131` test `!am_chrooted || module_dirlen`.
+#[must_use]
+pub fn session_is_plain_chroot() -> bool {
+    session_is_chrooted()
+        && session_confinement_root().is_none_or(|root| root.as_path() == Path::new("/"))
+}
+
 /// Which end of the transfer this process is.
 ///
 /// Upstream spells this `am_sender`. The generator is part of the receiving
@@ -895,6 +910,27 @@ mod tests {
             selected: true,
             insecure_links: ModuleInsecureLinks::default(),
         }
+    }
+
+    /// WHY: only a module chrooted to its own root lets the chroot stand in for
+    /// the module boundary. Counting an inner `/./` module as plain would drop
+    /// its boundary; counting an unchrooted one would drop confinement.
+    #[test]
+    fn a_plain_chroot_has_no_inner_module_boundary() {
+        for (root, chrooted, plain) in [
+            ("/", true, true),
+            ("/inner", true, false),
+            ("/", false, false),
+        ] {
+            let module = ModuleState {
+                chrooted,
+                ..module_at(root)
+            };
+            install_session(&daemon(Role::Receiver, module));
+            assert_eq!(session_is_plain_chroot(), plain, "{root} {chrooted}");
+        }
+        install_session(&not_daemon(Role::Receiver));
+        assert!(!session_is_plain_chroot());
     }
 
     /// [`install_session`] must publish `am_chrooted`, not merely accept it.
