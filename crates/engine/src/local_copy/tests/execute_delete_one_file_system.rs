@@ -523,4 +523,188 @@ mod delete_one_file_system {
         );
         assert_eq!(summary.items_deleted(), 1);
     }
+    /// Runs `action` with the MOUNT notices on and returns the mount-point and
+    /// non-empty-directory lines it printed.
+    fn notices(action: impl FnOnce()) -> Vec<String> {
+        let mut verbosity = logging::VerbosityConfig::default();
+        verbosity.apply_info_flag("mount1").expect("info flag");
+        verbosity.apply_info_flag("nonreg1").expect("info flag");
+        logging::init(verbosity);
+        logging::drain_events();
+        action();
+        logging::drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                logging::DiagnosticEvent::Info { message, .. } => Some(message),
+                _ => None,
+            })
+            .filter(|line| line.contains("mount") || line.contains("non-empty"))
+            .collect()
+    }
+
+    /// Under `-xx` a mount point is not in the listing, so it does not pin its
+    /// parent: the real rmdir meets it. The parent is named once, not twice as
+    /// under a single `-x`, and the mount is never entered or removed.
+    ///
+    /// upstream: flist.c:1719-1727, delete.c:113-115 and :259-263.
+    #[test]
+    fn a_doubled_x_leaves_the_parent_of_a_mount_point_to_its_rmdir() {
+        for (level, expected) in [
+            (
+                1,
+                vec![
+                    "cannot delete non-empty directory: top/gone/sub",
+                    "cannot delete non-empty directory: top/gone/sub",
+                    "cannot delete non-empty directory: top/gone",
+                ],
+            ),
+            (
+                2,
+                vec![
+                    "[generator] skipping mount-point dir top/gone/sub/m",
+                    "cannot delete non-empty directory: top/gone/sub",
+                    "cannot delete non-empty directory: top/gone",
+                ],
+            ),
+        ] {
+            for timing in TIMINGS {
+                let fixture = Fixture::new(
+                    &["top/f"],
+                    &["top/gone/sub/m/in/f", "top/gone/sub/old"],
+                    &[("top/gone/sub/m", OTHER)],
+                );
+                let lines = notices(|| {
+                    let options = options(timing).with_one_file_system_level(level);
+                    let summary = fixture.run(&["top"], LocalCopyExecution::Apply, options);
+                    assert_eq!(summary.items_deleted(), 1, "-x level {level}, {timing:?}");
+                });
+                assert_eq!(lines, expected, "{timing:?}");
+                fixture.check(&["top/gone/sub/m/in/f"], &["top/gone/sub/old"], timing);
+            }
+        }
+    }
+
+    /// A dry run's rmdir reports success, so under `-xx` every directory above
+    /// the mount point counts as deleted, and nothing is touched.
+    ///
+    /// upstream: syscall.c:1598-1600.
+    #[test]
+    fn a_doubled_x_dry_run_counts_the_directories_above_a_mount_point() {
+        let fixture = Fixture::new(
+            &["top/f"],
+            &["top/gone/sub/m/f"],
+            &[("top/gone/sub/m", OTHER)],
+        );
+        let options = options(Timing::During).with_one_file_system_level(2);
+        let summary = fixture.run(&["top"], LocalCopyExecution::DryRun, options);
+        assert_eq!(summary.items_deleted(), 2);
+        fixture.check(&["top/gone/sub/m/f"], &[], Timing::During);
+    }
+
+    /// A mount point at the top of a swept directory is passed over with the
+    /// listing's own line, whether or not the source has the name.
+    ///
+    /// upstream: flist.c:1722-1725 against generator.c:372-377.
+    #[test]
+    fn a_doubled_x_names_a_mount_point_as_skipped_from_the_listing() {
+        for (level, expected) in [
+            (1, vec!["cannot delete mount point: top/m"]),
+            (
+                2,
+                vec![
+                    "[generator] skipping mount-point dir top/kept",
+                    "[generator] skipping mount-point dir top/m",
+                ],
+            ),
+        ] {
+            let fixture = Fixture::new(
+                &["top/kept/f"],
+                &["top/kept/extra", "top/m/f", "top/stale"],
+                &[("top/kept", OTHER), ("top/m", OTHER)],
+            );
+            let mut lines = notices(|| {
+                let options = options(Timing::During).with_one_file_system_level(level);
+                fixture.run(&["top"], LocalCopyExecution::Apply, options);
+            });
+            lines.sort();
+            assert_eq!(lines, expected);
+            fixture.check(&["top/kept/extra", "top/m/f"], &["top/stale"], level);
+        }
+    }
+
+    /// A directory in the way that holds only a mount point has an empty
+    /// listing under `-xx`, with or without leave to empty it: the dry run
+    /// succeeds and the real rmdir refuses. A single `-x` lists the mount point
+    /// and refuses both.
+    ///
+    /// upstream: delete.c:109-118 with flist.c:1719-1727.
+    #[test]
+    fn a_doubled_x_dry_run_replaces_a_directory_that_holds_only_a_mount_point() {
+        for recurse in [false, true] {
+            for level in [1, 2] {
+                let options = || {
+                    LocalCopyOptions::default()
+                        .force_replacements(recurse)
+                        .with_one_file_system_level(level)
+                };
+                let cell = (recurse, level);
+                let fixture = Fixture::new(&["top/x"], &["top/x/m/in/f"], &[("top/x/m", OTHER)]);
+                let dry = fixture.try_run(&["top"], LocalCopyExecution::DryRun, options());
+                assert_eq!(dry.is_ok(), level == 2, "{cell:?}");
+                let real = fixture.try_run(&["top"], LocalCopyExecution::Apply, options());
+                assert!(real.is_err(), "x cannot be replaced: {cell:?}");
+                fixture.check(&["top/x/m/in/f"], &[], cell);
+            }
+        }
+    }
+
+    /// A listed entry beside the mount point still refuses the directory when
+    /// nothing allows emptying it.
+    #[test]
+    fn a_doubled_x_still_refuses_a_directory_that_lists_something() {
+        let fixture = Fixture::new(
+            &["top/x"],
+            &["top/x/m/f", "top/x/file"],
+            &[("top/x/m", OTHER)],
+        );
+        let options = LocalCopyOptions::default().with_one_file_system_level(2);
+        let dry = fixture.try_run(&["top"], LocalCopyExecution::DryRun, options);
+        assert!(dry.is_err());
+    }
+
+    /// The mount point is dropped before any filter sees it, so a rule that
+    /// protects its name does not keep the directory either.
+    ///
+    /// upstream: flist.c:1719-1727 returns ahead of is_excluded() at :1734.
+    #[test]
+    fn a_doubled_x_drops_a_mount_point_before_the_filters() {
+        let fixture = Fixture::new(&["top/f"], &["top/gone/m/f"], &[("top/gone/m", OTHER)]);
+        let filters = FilterSet::from_rules([filters::FilterRule::exclude("m")]).expect("filters");
+        let options = options(Timing::During)
+            .filters(Some(filters))
+            .with_one_file_system_level(2);
+        let summary = fixture.run(&["top"], LocalCopyExecution::DryRun, options);
+        assert_eq!(summary.items_deleted(), 1);
+    }
+
+    /// A missing operand that holds only a mount point: the dry run deletes it,
+    /// the real run keeps it and still succeeds.
+    ///
+    /// upstream: generator.c:1786-1792.
+    #[test]
+    fn a_doubled_x_missing_operand_is_left_to_its_rmdir() {
+        for (level, deleted) in [(1, 0), (2, 1)] {
+            let fixture = Fixture::new(&["top/f"], &["gone/m/f"], &[("gone/m", OTHER)]);
+            let options = || {
+                LocalCopyOptions::default()
+                    .delete_missing_args(true)
+                    .with_one_file_system_level(level)
+            };
+            let dry = fixture.run(&["top", "gone"], LocalCopyExecution::DryRun, options());
+            assert_eq!(dry.items_deleted(), deleted, "level {level}");
+            let real = fixture.run(&["top", "gone"], LocalCopyExecution::Apply, options());
+            assert_eq!(real.items_deleted(), 0, "level {level}");
+            fixture.check(&["gone/m/f"], &[], level);
+        }
+    }
 }

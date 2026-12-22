@@ -647,3 +647,134 @@ fn a_dry_run_counts_a_nested_directory_that_a_mount_point_pins() {
 
     assert_eq!(stats.delete_stats.dirs, 1);
 }
+
+/// Runs `action` with the MOUNT notices on and returns the mount-point lines.
+fn mount_notices(action: impl FnOnce()) -> Vec<String> {
+    let mut verbosity = logging::VerbosityConfig::default();
+    verbosity.apply_info_flag("mount1").unwrap();
+    logging::init(verbosity);
+    logging::drain_events();
+    action();
+    logging::drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            logging::DiagnosticEvent::Info { message, .. } => Some(message),
+            _ => None,
+        })
+        .filter(|line| line.contains("mount"))
+        .collect()
+}
+
+/// Under `-xx` a mount point is not in the listing, so it does not pin its
+/// parent: the rmdir decides. A dry run's rmdir reports success and counts both
+/// directories; the real one meets the mount point, which is never entered.
+///
+/// upstream: flist.c:1719-1727, delete.c:113-115, syscall.c:1598-1600.
+#[test]
+fn a_doubled_x_leaves_the_parent_of_a_mount_point_to_its_rmdir() {
+    for (level, dirs_in_dry_run) in [(1, 1), (2, 2)] {
+        for dry_run in [true, false] {
+            for timing in TIMINGS {
+                let tmp = tempfile::tempdir().unwrap();
+                let dest = tmp.path();
+                populate(dest, &["top/gone/sub/m/in/f", "top/gone/sub/old"]);
+                let mut config = config(dest, timing);
+                config.flags.one_file_system = level;
+                config.flags.dry_run = dry_run;
+                let mut ctx = receiver(config, vec![top("top")]);
+                mount(&mut ctx, dest, &[("top/gone/sub/m", OTHER)]);
+
+                let stats = sweep(&mut ctx, dest, timing);
+
+                let cell = (level, dry_run, timing);
+                let dirs = if dry_run { dirs_in_dry_run } else { 0 };
+                assert_eq!(stats.delete_stats.dirs, dirs, "{cell:?}");
+                assert_eq!(stats.delete_stats.files, 1, "{cell:?}");
+                assert_eq!(exists(dest, "top/gone/sub/old"), dry_run, "{cell:?}");
+                assert!(exists(dest, "top/gone/sub/m/in/f"), "{cell:?}");
+            }
+        }
+    }
+}
+
+/// The listing names the mount points it leaves out, also those the source
+/// has; a single `-x` names only an extraneous one, as not deletable.
+///
+/// upstream: flist.c:1722-1725 against generator.c:372-377.
+#[test]
+fn a_doubled_x_names_a_mount_point_as_skipped_from_the_listing() {
+    for (level, expected) in [
+        (1, vec!["cannot delete mount point: top/m"]),
+        (
+            2,
+            vec![
+                "[generator] skipping mount-point dir top/kept",
+                "[generator] skipping mount-point dir top/m",
+            ],
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["top/kept/extra", "top/m/f", "top/stale"]);
+        let mut config = config(dest, Timing::During);
+        config.flags.one_file_system = level;
+        let mut ctx = receiver(config, vec![top("top"), dir("top/kept")]);
+        mount(&mut ctx, dest, &[("top/kept", OTHER), ("top/m", OTHER)]);
+
+        let mut lines = mount_notices(|| {
+            sweep(&mut ctx, dest, Timing::During);
+        });
+
+        lines.sort();
+        assert_eq!(lines, expected);
+        assert!(!exists(dest, "top/stale"), "level {level}");
+        assert!(exists(dest, "top/kept/extra"), "level {level}");
+        assert!(exists(dest, "top/m/f"), "level {level}");
+    }
+}
+
+/// A directory in the way keeps the mount inside it under `-xx` too.
+#[test]
+fn a_doubled_x_keeps_the_mount_inside_a_directory_in_the_way() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    populate(dest, &["top/x/stale", "top/x/m/in/f"]);
+    let mut config = config(dest, Timing::During);
+    config.flags.one_file_system = 2;
+    let mut ctx = receiver(config, vec![top("top"), file("top/x")]);
+    mount(&mut ctx, dest, &[("top/x/m", OTHER)]);
+
+    assert!(!make_room(&ctx, dest, "top/x"));
+    assert!(!exists(dest, "top/x/stale"));
+    assert!(exists(dest, "top/x/m/in/f"));
+}
+
+/// `--delete-missing-args` without `--delete` only asks whether the directory
+/// lists anything. Under `-xx` a mount point inside does not count, so the dry
+/// run deletes the directory and the real rmdir keeps it.
+///
+/// upstream: delete.c:113-118.
+#[test]
+fn a_doubled_x_missing_operand_is_left_to_its_rmdir() {
+    for (level, dry_run, deleted) in [(1, true, 0), (2, true, 1), (2, false, 0)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["zz/m/f", "top/f"]);
+        let mut missing = file("zz");
+        missing.set_mode(0);
+        let mut config = config(dest, Timing::During);
+        config.flags.delete = false;
+        config.flags.dry_run = dry_run;
+        config.flags.one_file_system = level;
+        config.file_selection.delete_missing_args = true;
+        let mut ctx = receiver(config, vec![missing, top("top"), file("top/f")]);
+        mount(&mut ctx, dest, &[("zz/m", OTHER)]);
+
+        ctx.process_missing_args_sentinels(dest, None, &mut TestDeletionWriter)
+            .unwrap();
+
+        let cell = (level, dry_run);
+        assert_eq!(ctx.effective_del_stats().dirs, deleted, "{cell:?}");
+        assert!(exists(dest, "zz/m/f"), "{cell:?}");
+    }
+}

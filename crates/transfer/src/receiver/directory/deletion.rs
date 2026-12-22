@@ -2838,9 +2838,43 @@ struct CappedDeleteState<'w, W: ?Sized> {
 
 impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// Lists the immediate children of `target_path` as
-    /// `(name, is_dir, is_symlink)`, routing through the sandbox helper on
-    /// Unix so the listing is anchored the same way as the parallel worker.
+    /// `(name, is_dir, is_symlink)`. Under `-xx` a mount point is left out, so
+    /// it is neither entered nor removed and does not mark `target_path` as
+    /// non-empty: the `rmdir` of `target_path` meets it.
+    ///
+    /// upstream: flist.c:1719-1727 - `make_file()` drops it before it looks at
+    /// any filter; a single `-x` lists it with `FLAG_MOUNT_DIR`.
     fn scan_dir(
+        &self,
+        relative: &Path,
+        target_path: &Path,
+    ) -> io::Result<Vec<(std::ffi::OsString, bool, bool)>> {
+        let mut entries = self.read_entries(relative, target_path)?;
+        if self.omits_mount_points() {
+            entries.retain(|(name, is_dir, is_symlink)| {
+                let mounted = self.is_mount_point(&target_path.join(name), *is_dir, *is_symlink);
+                if mounted {
+                    info_log!(
+                        Mount,
+                        1,
+                        "[generator] skipping mount-point dir {}",
+                        relative.join(name).display()
+                    );
+                }
+                !mounted
+            });
+        }
+        Ok(entries)
+    }
+
+    /// Whether [`Self::scan_dir`] leaves out the mount points it meets.
+    fn omits_mount_points(&self) -> bool {
+        self.receiver.config.flags.one_file_system >= 2
+    }
+
+    /// Reads the children of `target_path`, routing through the sandbox helper
+    /// on Unix so the listing is anchored the same way as the parallel worker.
+    fn read_entries(
         &self,
         relative: &Path,
         target_path: &Path,
@@ -3010,6 +3044,11 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// True when the directory at `path` lists at least one entry. A directory
     /// that cannot be read counts as empty: the `rmdir` that follows reports it.
     fn dir_has_entries(&self, rel: &Path, path: &Path) -> bool {
+        if self.omits_mount_points() {
+            return self
+                .scan_dir(rel, path)
+                .is_ok_and(|entries| !entries.is_empty());
+        }
         #[cfg(unix)]
         {
             fast_io::read_dir_via_sandbox_or_fallback(self.sandbox, self.dest_dir, rel, path)

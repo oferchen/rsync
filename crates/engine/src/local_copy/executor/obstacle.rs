@@ -72,6 +72,7 @@ use std::path::{Path, PathBuf};
 
 use super::cleanup::{
     HeldDir, clear_make_room_contents_capped, grant_owner_write_before_delete, is_dir_not_empty,
+    is_unlisted_mount_point, listing_omits_mount_points, note_unlisted_mount_point,
     owner_write_grant,
 };
 use crate::local_copy::{CopyContext, LocalCopyError};
@@ -207,7 +208,11 @@ fn peel_or_probe(
         );
     }
     if !recurse {
-        return directory_is_empty(destination);
+        let listing = probe_directory(context, destination, relative)?;
+        for name in &listing.unlisted_mount_points {
+            note_unlisted_mount_point(name);
+        }
+        return Ok(listing.is_empty);
     }
 
     // upstream: delete.c:217 - each child is capped like a delete-pass victim,
@@ -244,30 +249,77 @@ fn peel_or_probe(
 /// - `delete.c:115-118` - without `DEL_RECURSE`, any entry is `DR_NOT_EMPTY`
 /// - `delete.c:178-181` - the notice, with no error and no exit-code change
 pub(crate) fn refuse_populated_directory(
+    context: &CopyContext,
     directory: &Path,
     relative: Option<&Path>,
     recurse: bool,
 ) -> Result<bool, LocalCopyError> {
-    if recurse || directory_is_empty(directory)? {
+    if recurse {
         return Ok(false);
+    }
+    let listing = probe_directory(context, directory, relative)?;
+    if listing.is_empty {
+        // The caller's removal lists the directory again and names them then.
+        return Ok(false);
+    }
+    for name in &listing.unlisted_mount_points {
+        note_unlisted_mount_point(name);
     }
     report_not_empty(directory, relative);
     Ok(true)
 }
-/// Reports whether `directory` holds no entries at all.
+/// What [`probe_directory`] found.
+struct Probe {
+    /// Nothing is listed; a mount point left out does not count.
+    is_empty: bool,
+    /// Transfer-relative names of the mount points left out under `-xx`.
+    unlisted_mount_points: Vec<PathBuf>,
+}
+
+/// Lists `directory` to see whether it holds anything.
 ///
 /// A directory that vanished counts as empty: upstream maps the `ENOENT` that
 /// follows to `DR_SUCCESS` (`delete.c:267`).
-fn directory_is_empty(directory: &Path) -> Result<bool, LocalCopyError> {
-    match fs::read_dir(directory) {
-        Ok(mut entries) => match entries.next() {
-            None => Ok(true),
-            Some(Ok(_)) => Ok(false),
-            Some(Err(error)) => Err(LocalCopyError::io("read directory", directory, error)),
-        },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(LocalCopyError::io("read directory", directory, error)),
+///
+/// upstream: delete.c:110-118 tests `dirlist->used`, which has no entry for a
+/// mount point under `-xx` (flist.c:1719-1727).
+fn probe_directory(
+    context: &CopyContext,
+    directory: &Path,
+    relative: Option<&Path>,
+) -> Result<Probe, LocalCopyError> {
+    let mut probe = Probe {
+        is_empty: true,
+        unlisted_mount_points: Vec::new(),
+    };
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(probe),
+        Err(error) => return Err(LocalCopyError::io("read directory", directory, error)),
+    };
+    let omits_mount_points = listing_omits_mount_points(context);
+    let boundary_dev = context.make_room_device();
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| LocalCopyError::io("read directory", directory, error))?;
+        if omits_mount_points
+            && let Ok(file_type) = entry.file_type()
+            && is_unlisted_mount_point(context, boundary_dev, &entry.path(), file_type)
+        {
+            let base = relative.unwrap_or_else(|| {
+                Path::new(directory.file_name().unwrap_or(directory.as_os_str()))
+            });
+            probe
+                .unlisted_mount_points
+                .push(base.join(entry.file_name()));
+            continue;
+        }
+        probe.is_empty = false;
+        if !omits_mount_points {
+            break;
+        }
     }
+    Ok(probe)
 }
 
 /// Emits `cannot delete non-empty directory: %s`.

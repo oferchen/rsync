@@ -94,6 +94,39 @@ fn is_delete_mount_point(
     false
 }
 
+/// Whether the delete pass's listing leaves out the mount points it meets.
+///
+/// upstream: flist.c:1719-1727 - under `-xx`, `make_file()` drops a directory on
+/// another filesystem before it looks at any filter; a single `-x` lists it with
+/// `FLAG_MOUNT_DIR`.
+pub(super) fn listing_omits_mount_points(context: &CopyContext) -> bool {
+    context.options().one_file_system_level() >= 2
+}
+
+/// Whether `path` is a mount point that the listing leaves out.
+///
+/// Such a directory is neither entered nor removed, and it does not mark its
+/// parent as non-empty: the parent's own `rmdir` meets it.
+pub(super) fn is_unlisted_mount_point(
+    context: &CopyContext,
+    boundary_dev: Option<u64>,
+    path: &Path,
+    file_type: fs::FileType,
+) -> bool {
+    listing_omits_mount_points(context) && is_delete_mount_point(boundary_dev, path, file_type)
+}
+
+/// upstream: flist.c:1722-1725 - `[%s] skipping mount-point dir %s`; the
+/// generator lists what it deletes.
+pub(super) fn note_unlisted_mount_point(name: &Path) {
+    info_log!(
+        Mount,
+        1,
+        "[generator] skipping mount-point dir {}",
+        name.display()
+    );
+}
+
 /// Deletes entries in `destination` that are not in `source_entries`.
 ///
 /// The `source_entries` parameter accepts any slice of types convertible to `&OsStr`,
@@ -800,7 +833,8 @@ fn remove_entry_capped(
     // top-level victim was checked when its directory was listed: upstream's
     // delete_item() does not look again, and a --delete-delay replay runs under
     // another boundary than the listing did. A missing argument was never
-    // listed, and generator.c:1786-1790 does not check it either.
+    // listed, and generator.c:1786-1790 does not check it either. Under -xx the
+    // listing left the mount point out, so none arrives here.
     if reach == Reach::Nested && is_delete_mount_point(boundary_dev, path, file_type) {
         // upstream: delete.c:144-149 - inside delete_dir_contents() the mount
         // point is only a DEBUG_GTE(DEL, 1) note.
@@ -1094,7 +1128,18 @@ fn remove_children_capped(
     let mut children = Vec::new();
     // A child that could not be stat'ed is reported and left out; the rmdir
     // finds it still there.
-    let _complete = stat_children(context, path, read_dir, |_, child| children.push(child))?;
+    let _complete = stat_children(context, path, read_dir, |context, child| {
+        if is_unlisted_mount_point(
+            context,
+            boundary_dev,
+            &path.join(&child.name),
+            child.file_type,
+        ) {
+            note_unlisted_mount_point(&entry_relative.join(&child.name));
+        } else {
+            children.push(child);
+        }
+    })?;
     // upstream: delete.c:105 - push_local_filters() loads this directory's
     // own merge files before its children are judged; the guard pops them.
     let _merge_rules = context.enter_destination_for_deletion(path, Some(entry_relative))?;
@@ -1370,6 +1415,7 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
 
     // `None` unless `-x` is active, so the common delete pass is unaffected.
     let boundary_dev = context.delete_pass_device();
+    let omits_mount_points = listing_omits_mount_points(context);
 
     // Phase A (serial): scan the destination in readdir order and collect the
     // candidates that survive the cheap keep / partial-dir filters. The filter
@@ -1384,6 +1430,13 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
         let name = entry.file_name();
         let normalized_name = normalize_filename_for_compare(&name);
 
+        if omits_mount_points
+            && let Ok(file_type) = entry.file_type()
+            && is_unlisted_mount_point(context, boundary_dev, &entry.path(), file_type)
+        {
+            note_unlisted_mount_point(&relative.unwrap_or(Path::new("")).join(&name));
+            continue;
+        }
         if keep.contains(&normalized_name) {
             continue;
         }

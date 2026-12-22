@@ -1841,7 +1841,8 @@ pub(super) fn delete_missing_source_entry(
     // `DEL_RECURSE` only for `delete_mode || force_delete` (generator.c:1629).
     // Without it a populated directory is kept, even under `--dry-run`.
     let recurse = context.force_replacements_enabled() || context.options().delete_extraneous();
-    if file_type.is_dir() && refuse_populated_directory(&target, Some(relative.as_path()), recurse)?
+    if file_type.is_dir()
+        && refuse_populated_directory(context, &target, Some(relative.as_path()), recurse)?
     {
         return Ok(());
     }
