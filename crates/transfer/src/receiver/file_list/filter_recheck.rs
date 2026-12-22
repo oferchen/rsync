@@ -372,8 +372,12 @@ impl ReceiverContext {
             return Ok(());
         };
 
+        // upstream: flist.c:1466-1479 - from protocol 30 a directory missing
+        // either flag is downgraded, so one listed under a name the client did
+        // not ask for (`d/../e` arrives as `e`) is an implied parent too.
+        let any_flag_missing = self.protocol.as_u8() >= 30;
         for entry in &mut self.file_list[flat_start..] {
-            if !entry.is_dir() || !entry.content_dir() {
+            if !entry.is_dir() || !(entry.content_dir() || any_flag_missing) {
                 continue;
             }
             if implied.is_parent_only_name(entry.wire_name()) {

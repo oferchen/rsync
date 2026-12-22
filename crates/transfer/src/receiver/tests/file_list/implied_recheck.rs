@@ -320,6 +320,40 @@ fn implied_parent_dir_is_downgraded_whatever_the_sender_sent() {
     );
 }
 
+/// A directory that arrives with neither flag, under a name the client only
+/// asked for as a parent, is an implied parent as well. The list `e/k`,
+/// `d/../e` asks for `e` only through `e/k`: a sender lists the second line as
+/// `e`, and `--no-implied-dirs` must then leave the attributes of `e` alone.
+/// A line that names `e` itself keeps it a requested directory.
+///
+/// upstream: `flist.c:1468-1479` tests `!(xflags & XMIT_NO_CONTENT_DIR) ||
+/// !(xflags & XMIT_TOP_DIR)`.
+#[test]
+fn a_directory_without_either_flag_is_downgraded_when_only_a_parent() {
+    for (second, implied) in [(&b"d/../e"[..], true), (&b"e"[..], false)] {
+        let mut config = test_config();
+        config.flags.relative = true;
+        config.flags.dirs = true;
+        config.connection.implied_source_args = vec![b"e/k".to_vec(), second.to_vec()];
+        let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
+
+        let mut dir = FileEntry::new_directory("e".into(), 0o711);
+        dir.set_top_dir(false);
+        dir.set_content_dir(false);
+        ctx.file_list.push(dir);
+
+        ctx.downgrade_implied_parent_dirs()
+            .expect("downgrade never fails on a well-formed list");
+
+        assert_eq!(
+            (ctx.file_list[0].top_dir(), ctx.file_list[0].content_dir()),
+            (implied, false),
+            "second line {}",
+            String::from_utf8_lossy(second)
+        );
+    }
+}
+
 /// Non-vacuity companion: a directory the client *requested* keeps its content
 /// flag, so the downgrade cannot be passing the test above by clearing the flag
 /// on everything.
