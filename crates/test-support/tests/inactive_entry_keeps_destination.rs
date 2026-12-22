@@ -1079,7 +1079,9 @@ fn an_unnamed_symlink_in_a_sub_list_keeps_the_existing_entry() {
                     .output()
                     .expect("run push");
                 let kept = match existing {
-                    Kind::Symlink => fs::read_link(&entry).map(|target| target == "precious"),
+                    Kind::Symlink => {
+                        fs::read_link(&entry).map(|target| target == Path::new("precious"))
+                    }
                     Kind::Directory => fs::read(entry.join("x")).map(|data| data == b"precious"),
                     _ => fs::read(&entry).map(|data| data == b"precious"),
                 };
