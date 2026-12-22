@@ -8,9 +8,14 @@
 //! on (io.c:1854-1863); an oc receiver took it for the end of the read, exited
 //! with code 11 and left the destination without that file and all after it.
 //!
+//! Protocols 28 and 29 are not covered: below protocol 30 the sender skips such
+//! a file without a message (sender.c:732), which is another defect (#9274).
+//!
 //! Every cell puts oc on the receiving side, with an oc sender and, when a
 //! 3.5.2 binary is available, with that as the sender. MEASURED with rsync
-//! 3.5.2 on both ends: each cell exits 23 and copies every readable file.
+//! 3.5.2 on both ends: each cell exits 23 and copies every readable file. A
+//! file that vanishes after it was listed is declined in the same way and makes
+//! the exit code 24.
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -29,6 +34,10 @@ const BUDGET: Duration = Duration::from_secs(120);
 
 /// upstream: errcode.h `RERR_PARTIAL`.
 const RERR_PARTIAL: i32 = 23;
+
+/// upstream: errcode.h `RERR_VANISHED`.
+#[cfg(target_os = "linux")]
+const RERR_VANISHED: i32 = 24;
 
 /// Larger than any buffer between the sender's file read and the socket, so
 /// that part of the file is still on its way when the next open fails.
@@ -53,6 +62,12 @@ const LAYOUTS: &[&[Source]] = &[
         ("e", SMALL, true),
     ],
     &[
+        ("a", SMALL, true),
+        ("b", SMALL, false),
+        ("c", SMALL, true),
+        ("d", SMALL, false),
+    ],
+    &[
         ("a", LARGE, true),
         ("b", SMALL, false),
         ("c", LARGE, true),
@@ -68,6 +83,7 @@ const OPTIONS: &[&[&str]] = &[
     &["-z"],
     &["-vv"],
     &["--no-inc-recursive"],
+    &["--protocol=31"],
     &["--protocol=30"],
     &["--remove-source-files"],
 ];
@@ -123,6 +139,13 @@ fn fixture(sources: &[Source]) -> Option<TempDir> {
     Some(temp)
 }
 
+/// Writes the remote shell `root/rsh`, which runs the server under `wrapper`.
+fn write_rsh(root: &Path, wrapper: &str) {
+    let rsh = root.join("rsh");
+    fs::write(&rsh, format!("#!/bin/sh\nshift\nexec {wrapper} \"$@\"\n")).expect("write rsh");
+    fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
+}
+
 /// Runs one transfer from `src/` to `dst/` with oc receiving, and returns the
 /// exit code and the client's stderr.
 fn transfer(root: &Path, sender: &Path, leg: Leg, options: &[&str]) -> (i32, String) {
@@ -136,8 +159,9 @@ fn transfer(root: &Path, sender: &Path, leg: Leg, options: &[&str]) -> (i32, Str
     let remote = match leg {
         Leg::ShellPush | Leg::ShellPull => {
             let rsh = root.join("rsh");
-            fs::write(&rsh, "#!/bin/sh\nshift\nexec \"$@\"\n").expect("write rsh");
-            fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
+            if !rsh.exists() {
+                write_rsh(root, "");
+            }
             command
                 .arg("-e")
                 .arg(&rsh)
@@ -169,13 +193,18 @@ fn transfer(root: &Path, sender: &Path, leg: Leg, options: &[&str]) -> (i32, Str
             command.arg(format!("{remote}/src/")).arg("dst/");
         }
     }
-    match run_deadlined(&mut command, BUDGET).expect("spawn client") {
+    finish(&mut command, &format!("{leg:?} {options:?}"))
+}
+
+/// Runs `command` to its end and returns the exit code and stderr.
+fn finish(command: &mut Command, label: &str) -> (i32, String) {
+    match run_deadlined(command, BUDGET).expect("spawn client") {
         Deadlined::Finished { status, stderr, .. } => (
             status.code().expect("exit code"),
             String::from_utf8_lossy(&stderr).into_owned(),
         ),
         Deadlined::Expired { budget, stderr, .. } => panic!(
-            "{leg:?} {options:?} did not finish within {budget:?}: {}",
+            "{label} did not finish within {budget:?}: {}",
             String::from_utf8_lossy(&stderr)
         ),
     }
@@ -253,5 +282,137 @@ fn options_do_not_change_what_is_skipped_from_a_3_5_2_sender() {
     };
     for options in OPTIONS {
         check(upstream.binary(), MIDDLE, options);
+    }
+}
+
+/// The batch of such a pull holds every file that was sent, and nothing for the
+/// declined one. MEASURED with rsync 3.5.2 for the pull and the replay: both
+/// exit 23, and the replay names the file it has no data for.
+#[test]
+fn a_batch_recorded_around_a_declined_file_replays_the_others() {
+    let mut replayers = vec![oc()];
+    if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
+        replayers.push(upstream.binary().to_path_buf());
+    }
+    for protocol in ["--protocol=33", "--protocol=30"] {
+        let Some(temp) = fixture(MIDDLE) else {
+            return;
+        };
+        let root = temp.path();
+        let options = [protocol, "--write-batch=batch"];
+        let (code, stderr) = transfer(root, &oc(), Leg::ShellPull, &options);
+        assert_eq!(code, RERR_PARTIAL, "{protocol} pull: {stderr}");
+
+        for (index, replayer) in replayers.iter().enumerate() {
+            let label = format!("{protocol} replayed by {}", replayer.display());
+            let replayed = root.join(format!("replayed{index}"));
+            fs::create_dir(&replayed).expect("create the replay destination");
+            let mut command = Command::new(replayer);
+            command
+                .args(["-a", protocol, "--read-batch=batch"])
+                .arg(&replayed)
+                .current_dir(root);
+            let (code, stderr) = finish(&mut command, &label);
+            assert_eq!(code, RERR_PARTIAL, "{label}: {stderr}");
+            assert!(
+                stderr.contains("(No batched update for \"b\")"),
+                "{label}: {stderr}"
+            );
+            assert_eq!(files(&replayed), files(&root.join("dst")), "{label}");
+            for (name, size) in [("a", LARGE), ("c", SMALL)] {
+                assert!(
+                    fs::read(replayed.join(name)).expect("read replay") == content(name, size),
+                    "{label}: {name} differs"
+                );
+            }
+        }
+    }
+}
+
+/// Relays the server's stdio and removes a file once it is listed. argv: the
+/// sender's direction (`up` is client to server), the file, then the server
+/// command. The file goes before the first bytes to the sender that follow its
+/// name, `vanishing`, in the file list, so no timing is involved. The client may
+/// leave the relay's stdio non-blocking.
+#[cfg(target_os = "linux")]
+const RELAY: &str = r"import os, subprocess, sys, threading
+sender, gone = sys.argv[1:3]
+os.set_blocking(0, True)
+os.set_blocking(1, True)
+p = subprocess.Popen(sys.argv[3:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+listed = threading.Event()
+def pump(src, dst, name):
+    tail, done = b'', False
+    try:
+        while True:
+            b = os.read(src, 65536)
+            if not b:
+                break
+            if name == sender:
+                tail = tail[-16:] + b
+                if b'vanishing' in tail:
+                    listed.set()
+            elif listed.is_set() and not done:
+                os.unlink(gone)
+                done = True
+            view = memoryview(b)
+            while view:
+                view = view[os.write(dst, view):]
+    except BrokenPipeError:
+        pass
+def up():
+    pump(0, p.stdin.fileno(), 'up')
+    p.stdin.close()
+threading.Thread(target=up, daemon=True).start()
+pump(p.stdout.fileno(), 1, 'down')
+sys.exit(p.wait())
+";
+
+/// upstream: sender.c:720-724 - a file that is gone is reported as vanished and
+/// declined, so the transfer goes on and exits 24. MEASURED with rsync 3.5.2 on
+/// both ends at protocols 30 and 33, push and pull.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_vanishes_behind_a_large_one_costs_only_itself() {
+    let mut senders = vec![oc()];
+    if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
+        senders.push(upstream.binary().to_path_buf());
+    }
+    let sources: &[Source] = &[
+        ("a", LARGE, true),
+        ("b-vanishing", SMALL, true),
+        ("c", SMALL, true),
+    ];
+    for sender in &senders {
+        for (leg, direction) in [(Leg::ShellPush, "up"), (Leg::ShellPull, "down")] {
+            for protocol in ["--protocol=33", "--protocol=31", "--protocol=30"] {
+                let label = format!("{leg:?} {protocol} from {}", sender.display());
+                let temp = fixture(sources).expect("every file is readable");
+                let root = temp.path();
+                fs::write(root.join("relay.py"), RELAY).expect("write relay");
+                let gone = root.join("src/b-vanishing");
+                write_rsh(
+                    root,
+                    &format!(
+                        "python3 -I '{}/relay.py' {direction} '{}'",
+                        root.display(),
+                        gone.display()
+                    ),
+                );
+                let (code, stderr) = transfer(root, sender, leg, &[protocol]);
+                assert!(!gone.exists(), "{label}: the file never vanished: {stderr}");
+                assert_eq!(code, RERR_VANISHED, "{label}: {stderr}");
+                assert!(stderr.contains("file has vanished: "), "{label}: {stderr}");
+                let dst = root.join("dst");
+                let copied = BTreeMap::from([("a".to_owned(), LARGE), ("c".to_owned(), SMALL)]);
+                assert_eq!(files(&dst), copied, "{label}: {stderr}");
+                for (name, size) in copied {
+                    assert!(
+                        fs::read(dst.join(&name)).expect("read copy") == content(&name, size),
+                        "{label}: {name} differs"
+                    );
+                }
+            }
+        }
     }
 }
