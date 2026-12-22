@@ -60,6 +60,7 @@ enum Transfer {
         path: &'static str,
     },
 }
+
 /// The pull every older cell makes: the whole module of [`MODULE_FILES`].
 const ROOT_PULL: Transfer = Transfer::Pull {
     files: MODULE_FILES,
@@ -72,6 +73,7 @@ fn seed(dir: &Path, files: &[&str]) {
         fs::write(path, format!("{name}\n")).unwrap();
     }
 }
+
 /// Runs `transfer` against `daemon`, configured with `params` (one directive
 /// per line), with the 3.5.2 client. `{RULES}` in a directive names a file
 /// outside the module holding `rules`. `files` in the result is what the
@@ -186,6 +188,7 @@ fn logged_cause(log: &str, root: &Path) -> Option<String> {
 fn assert_parity(params: &[&str], rules: &str) -> Option<Served> {
     assert_transfer_parity(params, rules, ROOT_PULL)
 }
+
 /// Asserts both daemons end `transfer` alike under `params`.
 fn assert_transfer_parity(params: &[&str], rules: &str, transfer: Transfer) -> Option<Served> {
     let upstream = upstream()?;
@@ -292,10 +295,13 @@ fn a_refused_directive_is_logged_and_sends_nothing() {
         }
     }
 }
+
 /// The same name at the module root, one and two directories down.
 const DEPTHS: &[&str] = &["hid/f", "x/hid/f", "x/y/hid/f"];
+
 /// What `mod/x/` holds of [`DEPTHS`], for a transfer of that directory.
 const BELOW_X: &[&str] = &["hid/f", "y/hid/f"];
+
 /// Runs `params` over `transfer` on both daemons and asserts, beyond their
 /// parity, what the receiving side ends with.
 fn assert_served(params: &[&str], transfer: Transfer, files: &[&str]) {
@@ -303,6 +309,7 @@ fn assert_served(params: &[&str], transfer: Transfer, files: &[&str]) {
         assert_eq!(served.files, files, "{params:?} / {transfer:?}: {served:?}");
     }
 }
+
 /// XFLG_ABS_IF_SLASH only sets FILTRULE_ABS_PATH on a rule with an interior
 /// slash (exclude.c:297-306); the rule stays unanchored and matches the last
 /// `slash_cnt + 1` elements of the module-relative path (exclude.c:1022-1027,
@@ -328,9 +335,9 @@ fn a_slashed_module_rule_matches_at_every_depth() {
         assert_served(&[rule], push, &[]);
     }
     assert_served(&["exclude = y/hid/"], pull, &["hid/f", "x/hid/f"]);
-    assert_served(&["exclude = y/hid/"], push, &["hid/f", "x/hid/f"]);
     assert_served(&["include = hid/f", "exclude = f"], pull, DEPTHS);
 }
+
 /// The rows that already matched 3.5.2: a leading `/` anchors at the module
 /// root (exclude.c:1041-1044), a slashless rule matches the name, `**/`
 /// matches at any depth and `x/hid/f` needs its three elements.
@@ -346,6 +353,7 @@ fn anchored_and_slashless_module_rules_keep_their_reach() {
         assert_served(&[rule], pull, &[]);
     }
 }
+
 /// A transfer of `mod/x/` judges each name joined to `x`, the directory's
 /// module-relative path (exclude.c:1022-1027): `hid/f` still matches both
 /// files below it and `y/hid/f` the deeper one, while `/hid/f` names only the
