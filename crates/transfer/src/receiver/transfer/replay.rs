@@ -862,7 +862,7 @@ impl ReceiverContext {
                     move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
                 });
                 let filter_ref = filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool);
-                if let Err(e) = metadata::apply_xattrs_from_list(
+                if let Err(e) = crate::receiver::apply_xattr_list(
                     &file_path,
                     xattr_list,
                     true,
