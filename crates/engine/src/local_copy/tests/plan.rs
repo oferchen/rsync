@@ -207,3 +207,53 @@ fn local_copy_stop_at_enforced() {
         "destination should not exist on stop-at"
     );
 }
+
+/// The base of an empty `--files-from` list is not a source: a tree in it stays
+/// uncopied even with recursion on.
+#[test]
+fn an_empty_file_list_plan_transfers_nothing() {
+    let temp = create_tempdir();
+    let base = temp.path().join("src");
+    fs::create_dir(&base).expect("create source");
+    fs::write(base.join("f"), b"f").expect("write source file");
+    let destination = temp.path().join("dst");
+    fs::create_dir(&destination).expect("create destination");
+
+    let plan = LocalCopyPlan::from_empty_file_list(
+        base.as_os_str(),
+        &destination.clone().into_os_string(),
+    )
+    .expect("plan");
+    let summary = plan
+        .execute_with_options(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().recursive(true),
+        )
+        .expect("an empty list is no error");
+
+    assert_eq!(summary.files_copied(), 0);
+    assert_eq!(fs::read_dir(&destination).expect("read dst").count(), 0);
+    assert!(base.join("f").exists());
+}
+
+/// upstream: flist.c:2799-2803 - the sender's `change_dir()` fails before the
+/// receiver looks at the destination.
+#[test]
+fn an_empty_file_list_plan_enters_its_base_first() {
+    let temp = create_tempdir();
+    let mut destination = temp.path().join("new").into_os_string();
+    destination.push("/");
+    let base = temp.path().join("gone");
+
+    let error = LocalCopyPlan::from_empty_file_list(base.as_os_str(), &destination)
+        .expect("plan")
+        .execute()
+        .expect_err("the base is missing");
+
+    assert!(matches!(
+        error.kind(),
+        LocalCopyErrorKind::FilesFromBaseFailed { path, .. } if *path == base
+    ));
+    assert_eq!(error.exit_code(), 3);
+    assert!(!temp.path().join("new").exists());
+}

@@ -40,3 +40,24 @@ impl std::error::Error for FilesFromBaseError {
         Some(&self.source)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Any errno ends the run with RERR_FILESELECT, not with the code its kind
+    /// would give.
+    #[test]
+    fn a_base_failure_is_exit_3_with_upstreams_line() {
+        let source = io::Error::from(io::ErrorKind::NotADirectory);
+        let error = FilesFromBaseError::into_io("\"/x/f\"".to_owned(), source);
+        assert_eq!(crate::error::rerr_for_io_error(&error), 3);
+        let failed = FilesFromBaseError::of(&error).expect("carried");
+        assert!(
+            failed
+                .to_string()
+                .starts_with("change_dir \"/x/f\" failed: Not a directory ("),
+            "{failed}"
+        );
+    }
+}
