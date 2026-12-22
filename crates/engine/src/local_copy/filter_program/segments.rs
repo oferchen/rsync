@@ -51,27 +51,6 @@ impl FilterSegment {
         self.include_exclude.is_empty() && self.protect_risk.is_empty()
     }
 
-    /// Checks whether a directory path is excluded by a non-directory-specific
-    /// sender-side rule in this segment.
-    ///
-    /// Returns `Some(true)` if excluded by a non-dir-only rule, `Some(false)` if
-    /// excluded by a dir-only rule or included, and `None` if no rule matched.
-    pub(crate) fn excluded_dir_by_non_dir_rule(
-        &self,
-        path: &Path,
-        abs_root: Option<&Path>,
-    ) -> Option<bool> {
-        for rule in &self.include_exclude {
-            if rule.applies_to_sender() && rule.matcher.matches(path, true, abs_root) {
-                if matches!(rule.action(), FilterAction::Exclude) {
-                    return Some(!rule.matcher.is_directory_only());
-                }
-                return Some(false);
-            }
-        }
-        None
-    }
-
     ///
     /// `abs_root` is the side's directory for absolute-path rules, as
     /// [`FilterProgram::abs_root`](super::FilterProgram::abs_root) gives it.
