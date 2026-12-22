@@ -1462,6 +1462,34 @@ mod tests {
         assert!(latch.take());
     }
 
+    // upstream: cleanup.c:183-184, rsync.c:919-925 - the abort path refuses a
+    // `..` partial dir as the copy itself does, so the unrelated file that
+    // stands there is not replaced.
+    #[test]
+    fn literal_latch_keeps_the_refusal_of_a_climbing_partial_dir() {
+        let temp = tempdir().expect("tempdir");
+        let dest = temp.path().join("dst").join("f");
+        let unrelated = temp.path().join("out").join("f");
+        for file in [&dest, &unrelated] {
+            fs::create_dir(file.parent().expect("parent")).expect("mkdir");
+        }
+        fs::write(&unrelated, b"unrelated").expect("write");
+        let (guard, mut file) =
+            DestinationWriteGuard::new(&dest, true, Some(Path::new("../out")), None)
+                .expect("guard");
+        let staging = guard.staging_path().to_path_buf();
+        let mut latch = LiteralLatch::default();
+        latch.arm(guard.pending_promotion());
+        latch.note();
+        file.write_all(b"partial").expect("write");
+        drop(file);
+
+        CleanupManager::global().finalize_partials();
+
+        assert_eq!(fs::read(&unrelated).expect("read"), b"unrelated");
+        assert!(!staging.exists(), "the refused temp is unlinked");
+    }
+
     #[test]
     fn remove_existing_destination_removes_file() {
         let temp = tempdir().expect("tempdir");

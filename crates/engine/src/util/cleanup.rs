@@ -1215,4 +1215,46 @@ mod tests {
         assert_eq!(fs::read(&dest).unwrap(), b"partial");
         assert!(!temp.exists());
     }
+
+    /// WHY: `--insecure-links` turns the secure rename off, so 3.5.2 moves the
+    /// file into a `..` partial dir (syscall.c:2090-2091).
+    #[cfg(unix)]
+    #[test]
+    fn insecure_links_allow_the_move_into_a_climbing_partial_dir() {
+        use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+        assert!(refuse_partial_dir_move(Path::new("../out")).is_err());
+
+        install_local_session(LocalInsecureLinks::from_local_flag(true), None);
+
+        assert!(refuse_partial_dir_move(Path::new("../out")).is_ok());
+    }
+
+    /// WHY: at an abort the sweep, not the receiver, handles the registered
+    /// temp. A refusal must hold there too, or the file outside the destination
+    /// is overwritten (cleanup.c:183-184, rsync.c:919-925).
+    #[test]
+    fn the_abort_sweep_keeps_the_file_a_refused_partial_would_replace() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let manager = CleanupManager::global();
+        for with_notice in [false, true] {
+            let dir = tempdir().unwrap();
+            let temp = dir.path().join(".f.XXXXXX");
+            fs::write(&temp, b"partial").unwrap();
+            let dest = dir.path().join("out").join("f");
+            fs::create_dir(dest.parent().unwrap()).unwrap();
+            fs::write(&dest, b"unrelated").unwrap();
+
+            manager.reset_for_testing();
+            if with_notice {
+                manager.register_refused_partial(temp.clone(), dest.clone(), None);
+            } else {
+                manager.register_partial(temp.clone(), Some(dest.clone()), false, true);
+            }
+            manager.finalize_partials();
+
+            assert_eq!(fs::read(&dest).unwrap(), b"unrelated", "{with_notice}");
+            assert!(!temp.exists(), "the temp is unlinked, {with_notice}");
+        }
+        manager.reset_for_testing();
+    }
 }
