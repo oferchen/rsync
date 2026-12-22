@@ -5,16 +5,13 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use crate::local_copy::overrides::device_identifier;
-use crate::local_copy::{
-    CopyContext, DeletePassDir, DeleteTiming, LocalCopyError, LocalCopyPlan,
-    operand_change_dir_failure, operand_parent_change_dir_failure,
-};
+use crate::local_copy::{CopyContext, DeletePassDir, DeleteTiming, LocalCopyError, LocalCopyPlan};
 
 use super::super::{
     follow_symlink_metadata, name_is_convertible, symlink_target_is_safe,
     transcode_filename_component,
 };
-use super::file_total::{ListedOperand, walk_lists};
+use super::file_total::{ListedOperand, operand_dir_fails, walk_lists};
 use super::metadata::{operand_link_stat, operand_stat_path, resolve_effective_metadata};
 
 /// Tells `context` which directories the delete pass visits under `-x`, and
@@ -106,10 +103,7 @@ fn operand_read_error(
         if operands.iter().any(|operand| operand.index == index) {
             return false;
         }
-        if !context.sender_options().relative_paths_enabled()
-            && (operand_change_dir_failure(source.path()).is_some()
-                || operand_parent_change_dir_failure(source.path()).is_some())
-        {
+        if operand_dir_fails(context, source) {
             return true;
         }
         let path = operand_stat_path(context, source);

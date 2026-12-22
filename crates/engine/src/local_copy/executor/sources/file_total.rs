@@ -1,9 +1,13 @@
 //! The destination-directory decision of upstream's `get_local_name()`.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyPlan};
+use crate::local_copy::{
+    CopyContext, LocalCopyError, LocalCopyPlan, SourceSpec, operand_change_dir_failure,
+    operand_parent_change_dir_failure,
+};
 
 use super::metadata::{
     compute_relative_paths, operand_link_stat, operand_stat_path, resolve_effective_metadata,
@@ -32,7 +36,8 @@ pub(super) struct ListedOperand {
 /// The operands of upstream's first file list (flist.c:2948-2966), in order:
 /// every operand `link_stat()` can read, minus those the filter rules or the
 /// `skipping directory` gate drop. A missing operand is listed only under
-/// `--delete-missing-args`, as a mode-0 entry (flist.c:2952-2955).
+/// `--delete-missing-args`, as a mode-0 entry (flist.c:2952-2966); one that
+/// cannot be reached for another reason is a read error.
 pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Vec<ListedOperand> {
     let mut operands = Vec::new();
     for (index, (source, &occurrences)) in plan
@@ -51,7 +56,13 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
                     Err(_) => continue,
                 }
             }
-            Err(_) if context.delete_missing_args_enabled() => None,
+            Err(error)
+                if context.delete_missing_args_enabled()
+                    && error.kind() == io::ErrorKind::NotFound
+                    && !operand_dir_fails(context, source) =>
+            {
+                None
+            }
             Err(_) => continue,
         };
         let is_dir = file_type.is_some_and(|file_type| file_type.is_dir());
@@ -86,6 +97,16 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
         });
     }
     operands
+}
+
+/// Whether upstream fails to enter the directory it stats `source` from, which
+/// is an error under every `--missing-args` mode (flist.c:2927-2938,
+/// change_pathname() at :661).
+/// `--relative` stats the operand by its whole name instead.
+pub(super) fn operand_dir_fails(context: &CopyContext, source: &SourceSpec) -> bool {
+    !context.sender_options().relative_paths_enabled()
+        && (operand_change_dir_failure(source.path()).is_some()
+            || operand_parent_change_dir_failure(source.path()).is_some())
 }
 
 /// The part of upstream's `file_total` that `get_local_name()` acts on.

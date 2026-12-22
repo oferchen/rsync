@@ -526,6 +526,41 @@ mod delete_one_file_system {
         }
     }
 
+    /// Only an operand that does not exist is a missing argument. One that
+    /// cannot be reached, or whose directory does not exist, is a read error
+    /// under `--delete-missing-args` too, so nothing in `c` is deleted.
+    ///
+    /// upstream: flist.c:2927-2938 and :2952-2966.
+    #[test]
+    fn an_operand_that_cannot_be_reached_is_not_a_missing_one() {
+        for timing in [Timing::Before, Timing::During] {
+            for (relative, operand, reached) in [
+                (false, "gone", true),
+                (false, "nowhere/b/", false),
+                (false, "loop/b/", false),
+                (true, "loop/b", false),
+            ] {
+                let fixture = Fixture::new(&["c/k"], &["c/extra"], &[("c", MOUNT)]);
+                let link = fixture.temp.path().join("s/loop");
+                std::os::unix::fs::symlink("loop", link).expect("symlink");
+                let result = fixture.try_run(
+                    &["c", operand],
+                    LocalCopyExecution::Apply,
+                    options(timing)
+                        .relative_paths(relative)
+                        .delete_missing_args(true),
+                );
+                let cell = (timing, relative, operand);
+                assert_eq!(result.is_ok(), reached, "{cell:?}");
+                if reached {
+                    fixture.check(&["c/k"], &["c/extra"], cell);
+                } else {
+                    fixture.check(&["c/k", "c/extra"], &[], cell);
+                }
+            }
+        }
+    }
+
     /// `p/q/u` cannot be read in full and sorts ahead of `z`, which the walk
     /// reaches first. The pass ends at `p/q/u`, so nothing in `z` is deleted.
     ///
