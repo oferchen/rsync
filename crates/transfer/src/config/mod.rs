@@ -504,7 +504,14 @@ pub struct FileSelectionConfig {
     /// `generator.c:quick_check_ok()`.
     pub modify_window: ModifyWindow,
     /// Path for `--files-from` when the server reads the file list directly.
+    ///
+    /// `-` is the protocol stream, unless [`Self::files_from_stdin`] is set.
     pub files_from_path: Option<String>,
+    /// The list is this process's own standard input: a pushing client was given
+    /// `--files-from=-`. It is read like a local file, not from the peer.
+    ///
+    /// upstream: `options.c:2678-2679` - `filesfrom_fd = 0`.
+    pub files_from_stdin: bool,
     /// Use NUL bytes as delimiters for `--files-from` input (`--from0`).
     pub from0: bool,
     /// Silently skip source entries that do not exist (`--ignore-missing-args`).

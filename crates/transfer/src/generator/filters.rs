@@ -406,7 +406,12 @@ impl GeneratorContext {
             .cloned()
             .unwrap_or_else(|| PathBuf::from("."));
 
-        let filenames = if files_from_path == "-" {
+        let filenames = if self.config.file_selection.files_from_stdin {
+            // upstream: options.c:2678-2679 - the pushing client's own stdin,
+            // read with the local-file rules (flist.c:2790 leaves
+            // `reading_remotely` false).
+            read_local_files_from(io::stdin().lock(), self.config.file_selection.from0)?
+        } else if files_from_path == "-" {
             // Read from protocol stream (stdin). The client forwards the file
             // list as NUL-separated entries with a double-NUL terminator.
             // upstream: main.c:694 - filesfrom_fd = STDIN_FILENO
@@ -863,8 +868,12 @@ pub(super) fn read_files_from_local_path(
     am_daemon: bool,
 ) -> io::Result<Vec<Vec<u8>>> {
     let file = open_files_from(Path::new(path), am_daemon)?;
-    let mut reader = io::BufReader::new(file);
+    read_local_files_from(io::BufReader::new(file), from0)
+}
 
+/// Parses a `--files-from` list this process reads itself: one name per line,
+/// or per NUL with `from0`, without the comment lines.
+fn read_local_files_from(mut reader: impl io::BufRead, from0: bool) -> io::Result<Vec<Vec<u8>>> {
     if from0 {
         // NUL-delimited: use the wire format reader which handles NUL separators.
         // The local file is already in the server's local charset; upstream
