@@ -1034,24 +1034,6 @@ impl ReceiverContext {
         &mut self,
         wire_rules: Vec<FilterRuleWireFormat>,
     ) -> io::Result<()> {
-        let daemon_rules = &self.config.daemon_filter_rules;
-        // upstream: flist.c:1619-1624 - the received-name re-check runs
-        // `check_server_filter(&filter_list, ...)` against the CLIENT's rules
-        // only; `daemon_filter_list` never joins that list and is enforced by
-        // its own consumers (`generator.c:1662-1670` refuses the one file at
-        // FERROR_XFER, `exclude.c:1111` screens deletions). oc prepends the
-        // daemon rules to the same chain, so the re-check's client-only view
-        // must be captured BEFORE the merge - re-checking the merged chain
-        // aborted the whole session with RERR_UNSUPPORTED for any pushed name
-        // a daemon rule excludes, where upstream refuses that file alone and
-        // exits 23.
-        self.recheck_client_filter = if daemon_rules.is_empty() {
-            None
-        } else {
-            let client_rules = self.config.client_filter_rules(wire_rules.clone());
-            let (client_set, _merge_configs) = parse_wire_filters_for_receiver(&client_rules)?;
-            Some(client_set)
-        };
         // upstream: options.c:1647-1683 - rules the client passed in the
         // server argv (via `-M`) sit in `filter_list` ahead of these.
         let combined = self.config.server_filter_rules(wire_rules);
