@@ -720,14 +720,13 @@ fn process_approved_module(
     // immediately followed by `rwrite(FERROR, ...)`.
     if let Some(refused) = refused_client_arg(module, &client_args) {
         let host_owned = ctx.host_display().to_owned();
-        let result =
-            handle_refused_option_post_handshake(
-                ctx,
-                module,
-                &refused,
-                negotiated_protocol,
-                &client_args,
-            );
+        let result = handle_refused_option_post_handshake(
+            ctx,
+            module,
+            &refused,
+            negotiated_protocol,
+            &client_args,
+        );
         // upstream: clientserver.c:1164-1170 - parse_arguments() rejecting a
         // refused option runs after the post-xfer-exec fork point and exits
         // via exit_cleanup(RERR_UNSUPPORTED), which the waiting parent
