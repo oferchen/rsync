@@ -408,20 +408,19 @@ pub(super) fn resolve_duplicate(
         (false, true) => true,
         // Keep the directory (write) over the plain file (read).
         (true, false) => false,
-        // Both directories - keep the first, merge the survivor's vital dir
-        // flags from the dropped duplicate. upstream: flist.c:3628-3632
-        // (!am_sender) `fp->flags |= file->flags & (FLAG_TOP_DIR|FLAG_CONTENT_DIR)`.
-        // TOP_DIR scopes --delete, so a surviving duplicate that lost it could
-        // wrongly become delete-eligible. (oc collapses upstream's separate
-        // FLAG_IMPLIED_DIR into the top_dir/content_dir state at read time, so
-        // only these two flags are represented here.)
+        // Both directories - keep the first and merge the vital flags into it.
+        // upstream: flist.c:3628-3632 (!am_sender) `fp->flags |= file->flags &
+        // (FLAG_TOP_DIR|FLAG_CONTENT_DIR); fp->flags &= file->flags |
+        // ~FLAG_IMPLIED_DIR;`. oc holds FLAG_IMPLIED_DIR as a top directory
+        // without content, so the survivor is implied only if both were, and
+        // an implied copy contributes no FLAG_TOP_DIR.
         (true, true) => {
-            if read.top_dir() {
-                write.set_top_dir(true);
-            }
-            if read.content_dir() {
-                write.set_content_dir(true);
-            }
+            let implied = |e: &FileEntry| e.top_dir() && !e.content_dir();
+            let top = |e: &FileEntry| e.top_dir() && e.content_dir();
+            let merged_top = top(write) || top(read) || (implied(write) && implied(read));
+            let merged_content = write.content_dir() || read.content_dir();
+            write.set_top_dir(merged_top);
+            write.set_content_dir(merged_content);
             stats.flags_merged += 1;
             false
         }
