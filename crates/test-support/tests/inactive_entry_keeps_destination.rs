@@ -1049,6 +1049,95 @@ fn batch_replay_keeps_the_destination() {
     }
 }
 
+/// A name below a directory cannot be emptied inside a sub-list: both receivers
+/// stop with exit 4. An unconvertible symlink target can, because it leaves the
+/// directory part of the name (flist.c:1549-1550), so a sub-list needs the same
+/// protection as the first list.
+#[test]
+fn an_unnamed_symlink_in_a_sub_list_keeps_the_existing_entry() {
+    for existing in [Kind::File, Kind::Symlink, Kind::Directory] {
+        let mut tree = [KEPT_AND_COPIED, &["a/l"]].concat();
+        if matches!(existing, Kind::Directory) {
+            tree.push("a/l/x");
+        }
+        tree.sort_unstable();
+        for options in [&["-rl"][..], &["-rl", "--force"], &["-rl", "--delete"]] {
+            let cell = format!("sub-list {existing:?} {options:?}");
+            // The directory in the message depends on when the sub-list is read.
+            check_outcome(&cell, 23, &tree, |fixture, sender, receiver| {
+                symlink(UNCONVERTIBLE, fixture.path("src/a/l")).expect("symlink");
+                let entry = fixture.path("dst/a/l");
+                existing.create(&entry, "precious");
+                if matches!(existing, Kind::Directory) {
+                    fs::write(entry.join("x"), "precious").expect("write dst/a/l/x");
+                }
+                let output = fixture
+                    .over_rsh(sender, receiver)
+                    .args(options)
+                    .args(["--iconv=UTF-8,ISO-8859-1", "a"])
+                    .arg(fixture.dst_operand())
+                    .output()
+                    .expect("run push");
+                let kept = match existing {
+                    Kind::Symlink => fs::read_link(&entry).map(|target| target == "precious"),
+                    Kind::Directory => fs::read(entry.join("x")).map(|data| data == b"precious"),
+                    _ => fs::read(&entry).map(|data| data == b"precious"),
+                };
+                assert!(kept.is_ok_and(|kept| kept), "{cell}: {output:?}");
+                output
+            });
+        }
+    }
+}
+
+/// An unnamed entry is no reason to keep the empty directory in front of it:
+/// upstream's walk starts at `flist->low`, above it (flist.c:3587-3594).
+#[test]
+fn an_unnamed_entry_does_not_keep_an_empty_directory() {
+    for kind in [Kind::File, Kind::Symlink] {
+        for parent in ["src", "src/empty"] {
+            let cell = format!("-m, {kind:?} in {parent}");
+            check(&cell, 23, KEPT_AND_COPIED, |fixture, sender, receiver| {
+                fs::create_dir(fixture.path("src/empty")).expect("mkdir");
+                kind.create(&fixture.path(parent).join(UNCONVERTIBLE), "a/f");
+                let mut command = fixture.over_rsh(sender, receiver);
+                command.args(["-rlm", "--iconv=UTF-8,ISO-8859-1", "a", "empty"]);
+                if parent == "src" {
+                    command.arg(UNCONVERTIBLE);
+                }
+                command
+                    .arg(fixture.dst_operand())
+                    .output()
+                    .expect("run push")
+            });
+        }
+    }
+}
+
+/// A listing has no row for an entry without a name.
+#[test]
+fn a_listing_leaves_out_the_unnamed_entry() {
+    for kind in [Kind::File, Kind::EmptyFile, Kind::Symlink, Kind::Fifo] {
+        let cell = format!("--list-only {kind:?}");
+        check(&cell, 23, KEPT, |fixture, sender, receiver| {
+            kind.create(&fixture.path("src").join(UNCONVERTIBLE), "a/f");
+            for name in ["src/a/f", "src/a", "src"] {
+                fs::File::open(fixture.path(name))
+                    .and_then(|file| file.set_modified(std::time::UNIX_EPOCH))
+                    .expect("set mtime");
+            }
+            let output = trusting_pull(fixture, receiver, sender, "dst")
+                .arg("--list-only")
+                .output()
+                .expect("run listing");
+            let rows = String::from_utf8_lossy(&output.stdout);
+            let names: Vec<_> = rows.lines().map(|row| row.rsplit(' ').next()).collect();
+            assert_eq!(names, [Some("."), Some("a"), Some("a/f")], "{cell}: {rows}");
+            output
+        });
+    }
+}
+
 /// Pushes `one/x` and `two/x`, two entries of one name, beside `a`.
 fn push_duplicates(kind: Kind, options: &[&str]) -> impl Fn(&Fixture, &Path, &Path) -> Output {
     move |fixture, sender, receiver| {
