@@ -583,33 +583,47 @@ mod delete_with_a_failing_operand {
         /// With incremental recursion the error arrives with the contents of
         /// `b`, so `a`, which sorts ahead of it, is swept and `z` is not, in
         /// whatever order the operands are given. Known from the start, it
-        /// stops every deletion.
+        /// stops every deletion. With hard links to keep, upstream reads more
+        /// lists ahead and nothing is deleted in a tree as small as this one.
         ///
-        /// Upstream sweeps `a` with `--relative` too. Those operands are not
-        /// walked in list order here, so the error counts as known from the
-        /// start and `a/old` is kept.
-        ///
-        /// upstream: generator.c:2839-2840 and generator.c:2877-2886.
+        /// upstream: generator.c:2839-2840, :2858-2864 and :2877-2886.
         #[test]
         fn a_read_error_ends_the_pass_at_its_directory() {
-            for (timing, inc_recurse, relative, expected) in [
-                (Timing::During, true, false, vec![".", "b", "z"]),
-                (Timing::During, true, true, vec![".", "a", "b", "z"]),
-                (Timing::During, false, true, vec![".", "a", "b", "z"]),
-                (Timing::Before, true, false, vec![".", "a", "b", "z"]),
-                (Timing::Before, true, true, vec![".", "a", "b", "z"]),
+            let all = vec![".", "a", "b", "z"];
+            let from_b = vec![".", "b", "z"];
+            for (timing, inc_recurse, relative, hard_links, expected) in [
+                (Timing::During, true, false, false, &from_b),
+                (Timing::During, true, true, false, &from_b),
+                (Timing::Delay, true, false, false, &from_b),
+                (Timing::Delay, true, true, false, &from_b),
+                (Timing::During, true, true, true, &all),
+                (Timing::Delay, true, false, true, &all),
+                (Timing::Delay, true, true, true, &all),
+                (Timing::During, false, true, false, &all),
+                (Timing::Delay, false, true, false, &all),
+                (Timing::Before, true, false, false, &all),
+                (Timing::Before, true, true, false, &all),
+                (Timing::After, true, true, false, &all),
             ] {
-                for operands in [["a", "z", "b"], ["z", "b", "a"], ["b", "z", "a"]] {
+                for operands in [
+                    ["a", "b", "z"],
+                    ["a", "z", "b"],
+                    ["b", "a", "z"],
+                    ["b", "z", "a"],
+                    ["z", "a", "b"],
+                    ["z", "b", "a"],
+                ] {
                     let temp = fixture();
                     dangle(&temp, "b");
                     let options = options(timing)
                         .relative_paths(relative)
+                        .hard_links(hard_links)
                         .copy_links(true)
                         .inc_recurse(inc_recurse);
                     assert_eq!(
-                        left(&temp, &operands, options),
+                        &left(&temp, &operands, options),
                         expected,
-                        "{operands:?} {timing:?} {inc_recurse} {relative}"
+                        "{operands:?} {timing:?} {inc_recurse} {relative} {hard_links}"
                     );
                 }
             }

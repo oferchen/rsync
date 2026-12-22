@@ -321,7 +321,7 @@ fn copy_directory_recursive_inner(
                 logging::escape::eprint_terminal_fmt(format_args!(
                     "rsync: [sender] opendir {name} failed: {detail}"
                 ));
-                context.record_io_error();
+                context.listing_source_dir(destination, CopyContext::record_io_error);
             }
             first_entry_io_error = Some(error);
             enumeration_failed = true;
@@ -331,7 +331,10 @@ fn copy_directory_recursive_inner(
     for (path, error) in unstatable {
         let name = path.file_name().map_or(path.as_path(), Path::new);
         let entry_relative = relative.map_or_else(|| name.to_path_buf(), |dir| dir.join(name));
-        if let Some(vanished) = report_unstatable_entry(context, &path, &entry_relative, error)
+        let vanished = context.listing_source_dir(destination, |context| {
+            report_unstatable_entry(context, &path, &entry_relative, error)
+        });
+        if let Some(vanished) = vanished
             && first_entry_io_error.is_none()
         {
             first_entry_io_error = Some(vanished);
@@ -657,7 +660,9 @@ fn copy_directory_recursive_inner(
         ensure_directory(context)?;
     }
 
-    let mut plan = plan_directory_entries(context, &entries, relative, root_device)?;
+    let mut plan = context.listing_source_dir(destination, |context| {
+        plan_directory_entries(context, &entries, relative, root_device)
+    })?;
     context.set_batch_listing_dir(None);
     // upstream: hlink.c:match_gnums / generator.c:2255-2257 - the last name-sorted
     // member of a hard-link cohort is the transferred data-holder; earlier members

@@ -118,13 +118,46 @@ impl CopyContext<'_> {
         }
     }
 
+    /// Runs `list`, which reads the source directory copied to `destination`.
+    /// A general I/O error in it ends the delete pass at that directory where
+    /// the error arrives with its contents: the directories that sort ahead of
+    /// it are still swept, even if the walk comes to them later.
+    ///
+    /// With hard links to keep, upstream reads further lists before it sweeps,
+    /// so there the error stops every later deletion.
+    ///
+    /// upstream: flist.c:3079-3081 sends `io_error` with each file list;
+    /// generator.c:339-347 tests it for each directory; generator.c:2858-2864.
+    pub(super) fn listing_source_dir<T>(
+        &mut self,
+        destination: &Path,
+        list: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let failed_before = std::mem::replace(&mut self.walk_io_error, false);
+        let listed = list(self);
+        let arrives_in_order =
+            !self.delete_pass_knows_read_errors() && !self.options.hard_links_enabled();
+        if self.walk_io_error
+            && arrives_in_order
+            && !self.options.ignore_errors_enabled()
+            && let Ok(name) = destination.strip_prefix(self.destination_root())
+        {
+            let name = name.to_path_buf();
+            self.stop_delete_pass_at(&name);
+            self.walk_io_error = false;
+        }
+        self.walk_io_error |= failed_before;
+        listed
+    }
+
     /// Replays the delete pass over `dirs`, every directory the operands list
     /// with contents, and keeps the device it is on after each. Must be called
     /// before anything is transferred.
     ///
     /// A read error ends the pass, and the boundary stays where it is. One
-    /// known from the start leaves nothing to replay: no directory is entered. Another is received with the contents
-    /// of its directory, just before the pass reaches that directory.
+    /// known from the start leaves nothing to replay: no directory is entered.
+    /// Another is received with the contents of its directory, just before the
+    /// pass reaches that directory.
     ///
     /// upstream: generator.c:339-347 returns before generator.c:351-361 moves
     /// `filesystem_dev`.
