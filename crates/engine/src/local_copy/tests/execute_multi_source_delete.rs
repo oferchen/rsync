@@ -497,6 +497,25 @@ mod delete_with_a_failing_operand {
             .collect()
     }
 
+    /// upstream: flist.c:2951-2955 - ENOENT is a transfer error only.
+    #[test]
+    fn a_missing_operand_stops_no_deletion() {
+        for timing in TIMINGS {
+            for inc_recurse in [false, true] {
+                for (operands, expected) in [
+                    (["b", "nosuch"], vec![".", "a", "z"]),
+                    (["nosuch", "b"], vec![".", "a", "z"]),
+                    (["b/", "nosuch"], vec![]),
+                ] {
+                    let temp = fixture();
+                    let left = left(&temp, &operands, options(timing).inc_recurse(inc_recurse));
+                    // `b/` names its contents: `a`, `b` and `z` are extra.
+                    assert_eq!(left, expected, "{operands:?} {timing:?} {inc_recurse}");
+                }
+            }
+        }
+    }
+
     #[cfg(unix)]
     mod read_errors {
         use super::*;

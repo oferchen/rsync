@@ -886,16 +886,20 @@ pub(crate) fn copy_sources(
                         }
                     } else if error.is_link_stat_failed() || error.is_change_dir_failed() {
                         // upstream: flist.c send_file_list() - a missing source
-                        // argument prints `link_stat "%s" failed: %s` to stderr,
-                        // sets IOERR_GENERAL (exit 23), and the transfer
-                        // continues with the remaining sources. log.c:476 /
+                        // argument prints `link_stat "%s" failed: %s` to stderr
+                        // as a transfer error (exit 23), and the transfer
+                        // continues with the remaining sources. Only an error
+                        // other than ENOENT sets IOERR_GENERAL and with it stops
+                        // the deletions (flist.c:2951-2955). log.c:476 /
                         // log.c:499 escape the name like any other line. A
                         // `skipping directory` notice of an earlier operand is
                         // still buffered and upstream has written it by now
                         // (flist.c:2975, log.c:499-501), so it goes out first.
                         logging::flush_buffered();
                         logging::escape::eprint_terminal_fmt(format_args!("{error}"));
-                        context.record_io_error();
+                        if !error.is_missing_operand() {
+                            context.record_io_error();
+                        }
                         if first_io_error.is_none() {
                             first_io_error = Some(error);
                         }

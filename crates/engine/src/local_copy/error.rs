@@ -515,6 +515,14 @@ impl LocalCopyError {
     pub const fn is_link_stat_failed(&self) -> bool {
         matches!(self.kind, LocalCopyErrorKind::LinkStatFailed { .. })
     }
+    /// Reports whether a source argument does not exist, which stops no
+    /// deletion, unlike one that cannot be examined.
+    ///
+    /// upstream: flist.c:2951-2955.
+    pub(crate) fn is_missing_operand(&self) -> bool {
+        matches!(&self.kind, LocalCopyErrorKind::LinkStatFailed { source, .. }
+            if source.kind() == io::ErrorKind::NotFound)
+    }
     /// Reports whether a source argument's directory could not be entered
     /// (upstream `change_dir ... failed`). Handled like a failed `link_stat`.
     #[must_use]
