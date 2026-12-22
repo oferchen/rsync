@@ -497,13 +497,16 @@ fn a_second_source_entered_again_keeps_the_files_of_its_replacement() {
 
 /// A file that took a name before the name was opened is the file copied, so
 /// it is the file removed, as in 3.5.2: the record follows the open and not
-/// only the listing.
-#[test]
-fn a_file_renamed_over_before_it_is_sent_is_copied_and_removed() {
+/// only the listing. `old` is what the destination holds as `b`: it decides
+/// which of the sender's three opens serves the file.
+fn renamed_over_file_is_copied_and_removed(old: Option<&[u8]>, extra: &[&str]) {
     for push in [true, false] {
-        let cell = format!("renamed over, push={push}");
+        let cell = format!("renamed over, push={push} {extra:?}");
         let fixture = Fixture::new(Shape::RenamedOver, false);
-        let (code, stderr) = fixture.run(Shape::RenamedOver, push, &[], &["op"]);
+        if let Some(old) = old {
+            fs::write(fixture.root().join("dst/b"), old).expect("write the old copy");
+        }
+        let (code, stderr) = fixture.run(Shape::RenamedOver, push, extra, &["op"]);
         assert_eq!((code, stderr.as_str()), (0, ""), "{cell}");
         assert_eq!(
             fs::read(fixture.root().join("dst/b")).expect("the copy"),
@@ -517,4 +520,19 @@ fn a_file_renamed_over_before_it_is_sent_is_copied_and_removed() {
             );
         }
     }
+}
+
+#[test]
+fn a_file_renamed_over_before_it_is_sent_whole_is_copied_and_removed() {
+    renamed_over_file_is_copied_and_removed(None, &[]);
+}
+
+#[test]
+fn a_file_renamed_over_before_it_is_sent_as_a_delta_is_copied_and_removed() {
+    renamed_over_file_is_copied_and_removed(Some(b"stale!"), &["--no-whole-file"]);
+}
+
+#[test]
+fn a_file_renamed_over_before_its_tail_is_appended_is_copied_and_removed() {
+    renamed_over_file_is_copied_and_removed(Some(b"uns"), &["--append"]);
 }
