@@ -682,7 +682,7 @@ impl GeneratorContext {
                 // when `--iconv` is active (`need_unsorted_flist = 1`), both sides
                 // address `flist->files[]` in wire send order rather than sorted
                 // order because converted names may sort differently on the peer.
-                if self.config.connection.iconv.is_some() {
+                if self.config.connection.needs_unsorted_flist() {
                     let range = map.segment_range_for_flat(flat, self.file_list.len());
                     let wire_offset = flat - range.start;
                     Ok(self.send_order(range)[wire_offset])

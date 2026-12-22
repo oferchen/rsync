@@ -92,13 +92,8 @@ pub(super) fn handle_directory_contents_copy(
     let recursion_enabled = context.recursive_enabled();
     let dirs_enabled = context.dirs_enabled();
 
-    // upstream: flist.c:flist_sort_and_clean() - when -m is active,
-    // directories excluded by non-dir-specific rules are still
-    // traversed so file-level include rules can rescue contents.
     if let Some(root) = relative_root
-        && !(context.allows(root.as_path(), true)
-            || context.prune_empty_dirs_enabled()
-                && context.excluded_dir_by_non_dir_rule(root.as_path()))
+        && !context.allows(root.as_path(), true)
     {
         return Ok(true);
     }
@@ -196,13 +191,7 @@ pub(super) fn handle_directory_copy(
         .unwrap_or_else(|| PathBuf::from(Path::new(name)));
 
     if !context.allows(&relative, true) {
-        // upstream: flist.c:flist_sort_and_clean() - when -m is active,
-        // directories excluded by non-dir-specific rules are still
-        // traversed so file-level include rules can rescue their contents.
-        if !(context.prune_empty_dirs_enabled() && context.excluded_dir_by_non_dir_rule(&relative))
-        {
-            return Ok(());
-        }
+        return Ok(());
     }
 
     if !recursion_enabled && !dirs_enabled {
@@ -443,15 +432,7 @@ pub(super) fn handle_non_directory_source(
         resolve_effective_metadata(context, source_path, metadata, file_type)?;
 
     if !context.allows(&relative, effective_type.is_dir()) {
-        // upstream: flist.c:flist_sort_and_clean() - when -m is active,
-        // directories excluded by non-dir-specific rules are still
-        // traversed so file-level include rules can rescue contents.
-        if !(effective_type.is_dir()
-            && context.prune_empty_dirs_enabled()
-            && context.excluded_dir_by_non_dir_rule(&relative))
-        {
-            return Ok(());
-        }
+        return Ok(());
     }
 
     if !read_operand_attrs(context, source_path, &effective_metadata, &relative) {

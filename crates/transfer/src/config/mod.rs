@@ -300,6 +300,19 @@ pub struct ConnectionConfig {
     pub cvs_session: filters::CvsSession,
     /// Optional filename encoding converter for `--iconv` support.
     pub iconv: Option<FilenameConverter>,
+    /// Whether both sides number files in the order they were sent, when that
+    /// is not simply "a converter is configured".
+    ///
+    /// A server sets it from the client's first argument pass: under `-s` the
+    /// second pass can still add or clear `--iconv`, which changes the
+    /// conversion but no longer the numbering. `None` follows
+    /// [`iconv`](Self::iconv).
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `options.c:2232-2237` - `need_unsorted_flist` is set only while
+    ///   `protect_args != 2`, that is, in the first pass
+    pub unsorted_flist: Option<bool>,
     /// Whether the session runs under `--protect-args` / `--secluded-args`
     /// (upstream `protect_args`). A server learns it from the client's `-s`;
     /// a client takes it from its own resolved option.
@@ -458,6 +471,17 @@ impl ConnectionConfig {
         } else {
             None
         }
+    }
+
+    /// Reports whether file numbers address the list in send order: upstream's
+    /// `need_unsorted_flist`.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:3054-3057` - "both sides will use the unsorted index number"
+    #[must_use]
+    pub fn needs_unsorted_flist(&self) -> bool {
+        self.unsorted_flist.unwrap_or(self.iconv.is_some())
     }
 
     /// The converter that transcodes a `--files-from` list carried over the
@@ -1013,25 +1037,7 @@ impl ServerConfig {
         received: Vec<FilterRuleWireFormat>,
     ) -> Vec<FilterRuleWireFormat> {
         let mut rules = self.daemon_filter_rules.clone();
-        rules.extend(self.client_filter_rules(received));
-        rules
-    }
-
-    /// The client-controlled rules alone: argv rules, then the received list.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `flist.c:1615-1620` - the received-name re-check consults
-    ///   `filter_list`, which holds exactly these.
-    #[must_use]
-    pub fn client_filter_rules(
-        &self,
-        received: Vec<FilterRuleWireFormat>,
-    ) -> Vec<FilterRuleWireFormat> {
-        if self.argv_filter_rules.is_empty() {
-            return received;
-        }
-        let mut rules = self.argv_filter_rules.clone();
+        rules.extend_from_slice(&self.argv_filter_rules);
         rules.extend(received);
         rules
     }

@@ -1866,3 +1866,780 @@ fn abort_partial_epoch_does_not_follow_a_temp_swapped_for_a_symlink() {
     );
     assert_eq!(own_mtime_secs(&final_path), 0, "the link itself is stamped");
 }
+
+/// A uid other than the euid, for the owner-walk seam.
+#[cfg(unix)]
+fn foreign_uid() -> u32 {
+    let euid = rustix::process::geteuid().as_raw();
+    (1..=8u32)
+        .find(|candidate| *candidate != euid)
+        .expect("at least one of uids 1..=8 differs from the euid")
+}
+
+/// An absolute `--temp-dir` outside the destination whose last component
+/// `tmpd` has been swapped for a symlink to `outside`, where a decoy with
+/// the temp's name waits. Returns `(dest_dir, decoy, temp_path)`.
+#[cfg(unix)]
+fn outside_temp_dir_swapped_for_a_symlink(staging: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let dest_dir = staging.join("dest");
+    fs::create_dir(&dest_dir).unwrap();
+    let outside = staging.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let decoy = outside.join(".payload.bin.tmp");
+    fs::write(&decoy, b"decoy").unwrap();
+    set_mtime_secs(&decoy, 1_500_000_000);
+    std::os::unix::fs::symlink(&outside, staging.join("tmpd")).unwrap();
+    let temp_path = staging.join("tmpd").join(".payload.bin.tmp");
+    (dest_dir, decoy, temp_path)
+}
+
+/// An aborted `--partial` whose absolute `--temp-dir` became another user's
+/// symlink neither stamps nor moves the file the symlink leads to.
+///
+/// WHY: a temp outside the destination is an operator path. 3.5.2 opens it
+/// through the ownership walk, which refuses a symlink owned by neither root
+/// nor the receiving user with ELOOP, so the epoch is refused
+/// (rsync.c:616-634, :772-777); the rename resolves that side through the
+/// same walk and is refused too (syscall.c:2126-2141). A path stamp or rename
+/// follows the link and zeroes, then moves, a file outside the transfer.
+#[cfg(unix)]
+#[test]
+fn abort_partial_refuses_a_foreign_owned_outside_temp_dir_symlink() {
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let final_path = dest_dir.join("payload.bin");
+
+    let config = abort_partial_config(&dest_dir);
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path);
+    let result = {
+        let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+        commit::retain_partial_file(&config, &mut guard, &final_path, true)
+    };
+
+    // The abort keep logs a refused rename and carries on, as
+    // cleanup.c:182-183 ignores finish_transfer()'s result.
+    result.expect("the abort keep does not fail the run");
+    assert_eq!(
+        own_mtime_secs(&decoy),
+        1_500_000_000,
+        "the epoch must not reach the decoy through another user's symlink"
+    );
+    assert_eq!(fs::read(&decoy).unwrap(), b"decoy");
+    assert!(
+        fs::symlink_metadata(&final_path).is_err(),
+        "the decoy must not be moved into the destination"
+    );
+    // The guard's drop then unlinks the unkept temp by path, which 3.5.2's
+    // do_unlink() of the temp does too (rsync.c:925, syscall.c:866-898).
+    drop(guard);
+}
+
+/// An aborted `--partial` refused at a foreign-owned `--temp-dir` symlink
+/// reports both refused steps with rsync 3.5.2's lines, in its order.
+///
+/// WHY: 3.5.2's abort keep runs finish_transfer(), whose set_file_attrs()
+/// stats the temp through the ownership walk and, when the walk refuses,
+/// prints `stat %s failed` (rsync.c:533-536); the rename is refused by the
+/// same walk and prints `rename %s -> "%s"` (rsync.c:919-922). Each line
+/// follows the walk's own refusal. Logging only at debug level hides from
+/// the operator that the partial file was not kept.
+#[cfg(unix)]
+#[test]
+fn abort_partial_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, _decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let final_path = dest_dir.join("payload.bin");
+
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let config = abort_partial_config(&dest_dir);
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+    {
+        let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+        commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+    }
+    let lines: Vec<(LogCode, String)> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info { code, message, .. } => Some((code, message)),
+            _ => None,
+        })
+        .collect();
+    drop(guard);
+
+    let refusal = (
+        LogCode::Error,
+        fast_io::owner_walk::UNTRUSTED_SYMLINK_REFUSAL.to_owned(),
+    );
+    let quoted = format!("\"{}\"", temp_path.display());
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    assert_eq!(
+        lines,
+        vec![
+            refusal.clone(),
+            (
+                LogCode::ErrorXfer,
+                format!("rsync: [receiver] stat {quoted} failed: {eloop}"),
+            ),
+            refusal,
+            (
+                LogCode::ErrorXfer,
+                format!("rsync: [receiver] rename {quoted} -> \"payload.bin\": {eloop}"),
+            ),
+        ],
+        "rsync 3.5.2 prints each refusal followed by the step it refused"
+    );
+}
+
+/// An aborted `--partial-dir` keep refused at a foreign-owned `--temp-dir`
+/// symlink prints the same two steps, naming the partial-dir file as target.
+///
+/// WHY: 3.5.2 keeps through the same finish_transfer() whether or not a
+/// partial dir is named (cleanup.c:170-184), so the operator is told either
+/// way that no partial was kept.
+#[cfg(unix)]
+#[test]
+fn abort_partial_dir_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, _decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let final_path = dest_dir.join("payload.bin");
+
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let mut config = abort_partial_config(&dest_dir);
+    config.partial_mode = crate::disk_commit::PartialMode::PartialDir(PathBuf::from(".pd"));
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+    {
+        let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+        commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+    }
+    let steps: Vec<String> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info {
+                code: LogCode::ErrorXfer,
+                message,
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .collect();
+    drop(guard);
+
+    let quoted = format!("\"{}\"", temp_path.display());
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    assert_eq!(
+        steps,
+        [
+            format!("rsync: [receiver] stat {quoted} failed: {eloop}"),
+            format!("rsync: [receiver] rename {quoted} -> \".pd/payload.bin\": {eloop}"),
+        ]
+    );
+    assert!(!dest_dir.join(".pd/payload.bin").exists());
+}
+
+/// An aborted keep whose outside temp is gone reports the failed stat and the
+/// failed rename, each with ENOENT, and creates nothing.
+///
+/// WHY: set_file_attrs() reports a temp it cannot stat before it touches any
+/// attribute (rsync.c:529-537) and robust_rename() then fails the same way
+/// (rsync.c:919-922). Without the stat line the operator is not told that
+/// something removed the temp while the transfer ran.
+#[cfg(unix)]
+#[test]
+fn abort_partial_of_a_missing_outside_temp_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
+    use crate::disk_commit::PartialMode;
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    init(VerbosityConfig::default());
+    for (mode, target) in [
+        (PartialMode::Partial, "payload.bin"),
+        (
+            PartialMode::PartialDir(PathBuf::from(".pd")),
+            ".pd/payload.bin",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staging = fs::canonicalize(tmp.path()).expect("canon");
+        let dest_dir = staging.join("dest");
+        fs::create_dir(&dest_dir).expect("mkdir dest");
+        fs::create_dir(staging.join("tmpd")).expect("mkdir tmpd");
+        let temp_path = staging.join("tmpd").join(".payload.bin.tmp");
+        let config = DiskCommitConfig {
+            partial_mode: mode,
+            ..abort_partial_config(&dest_dir)
+        };
+
+        let _ = drain_events();
+        let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+        let final_path = dest_dir.join("payload.bin");
+        commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+        let steps: Vec<String> = drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                DiagnosticEvent::Info {
+                    code: LogCode::ErrorXfer,
+                    message,
+                    ..
+                } => Some(message),
+                _ => None,
+            })
+            .collect();
+        drop(guard);
+
+        let quoted = format!("\"{}\"", temp_path.display());
+        let enoent =
+            logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ENOENT));
+        assert_eq!(
+            steps,
+            [
+                format!("rsync: [receiver] stat {quoted} failed: {enoent}"),
+                format!("rsync: [receiver] rename {quoted} -> \"{target}\": {enoent}"),
+            ]
+        );
+        assert!(fs::symlink_metadata(dest_dir.join(target)).is_err());
+    }
+}
+
+/// An aborted `--partial-dir` keep whose partial dir cannot be created stops
+/// there: no `stat` or `rename` step is tried or reported.
+///
+/// WHY: 3.5.2 calls finish_transfer() only when handle_partial_dir() returned
+/// true (cleanup.c:170-171), so a partial dir behind another user's symlink
+/// must not lead to an attempt, or a line, for a rename that upstream never
+/// makes.
+#[cfg(unix)]
+#[test]
+fn abort_partial_dir_that_cannot_be_created_tries_no_rename() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    let temp_dir = staging.join("tmpd");
+    let elsewhere = staging.join("elsewhere");
+    for dir in [&dest_dir, &temp_dir, &elsewhere] {
+        fs::create_dir(dir).expect("mkdir");
+    }
+    let temp_path = temp_dir.join("payload.bin.abc123");
+    fs::write(&temp_path, b"partial").expect("temp");
+    std::os::unix::fs::symlink(&elsewhere, staging.join("pdlink")).expect("symlink");
+    let final_path = dest_dir.join("payload.bin");
+
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let mut config = abort_partial_config(&dest_dir);
+    config.partial_mode =
+        crate::disk_commit::PartialMode::PartialDir(staging.join("pdlink").join("pd"));
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path);
+    {
+        let _owner = fast_io::test_seams::judge_symlink_owner("pdlink", foreign_uid());
+        commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+    }
+    let steps: Vec<String> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info {
+                code: LogCode::ErrorXfer,
+                message,
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .collect();
+    drop(guard);
+
+    assert_eq!(
+        steps,
+        Vec::<String>::new(),
+        "no step follows the refused mkdir"
+    );
+    assert_eq!(fs::read_dir(&elsewhere).expect("read_dir").count(), 0);
+}
+
+/// An aborted `--partial` whose temp leaf was swapped for a symlink, with
+/// its directory intact, prints rsync 3.5.2's set-times line, not a stat
+/// line, and leaves the file the symlink leads to alone.
+///
+/// WHY: 3.5.2's stat of the temp is an lstat through the walk, so it
+/// succeeds on the symlink itself (rsync.c:529-537). The O_NOFOLLOW leaf open
+/// is then refused (rsync.c:616-634) and the stamp reports
+/// `failed to set times on %s` with errno forced to ELOOP (rsync.c:776-777,
+/// :783-785). A stat line here would tell the operator the temp could not
+/// be found when it was the swapped leaf that was refused.
+#[cfg(unix)]
+#[test]
+fn abort_partial_leaf_swapped_for_a_symlink_prints_the_set_times_line_of_rsync_3_5_2() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    fs::create_dir(&dest_dir).unwrap();
+    let outside = staging.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let decoy = outside.join(".payload.bin.tmp");
+    fs::write(&decoy, b"decoy").unwrap();
+    set_mtime_secs(&decoy, 1_500_000_000);
+    let tmpd = staging.join("tmpd");
+    fs::create_dir(&tmpd).unwrap();
+    let temp_path = tmpd.join(".payload.bin.tmp");
+    std::os::unix::fs::symlink(&decoy, &temp_path).unwrap();
+    let final_path = dest_dir.join("payload.bin");
+
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let config = abort_partial_config(&dest_dir);
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+    let _ = commit::retain_partial_file(&config, &mut guard, &final_path, true);
+    let lines: Vec<(LogCode, String)> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info { code, message, .. } => Some((code, message)),
+            _ => None,
+        })
+        .collect();
+    drop(guard);
+
+    let quoted = format!("\"{}\"", temp_path.display());
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    assert_eq!(
+        lines,
+        vec![(
+            LogCode::ErrorXfer,
+            format!("rsync: [receiver] failed to set times on {quoted}: {eloop}"),
+        )],
+        "rsync 3.5.2 reports the refused leaf open as a set-times failure"
+    );
+    assert_eq!(
+        own_mtime_secs(&decoy),
+        1_500_000_000,
+        "the file the swapped leaf leads to is not stamped"
+    );
+    assert_eq!(fs::read(&decoy).unwrap(), b"decoy");
+}
+
+/// The receiving user's own symlink in an absolute `--temp-dir` is followed:
+/// the aborted partial is stamped and kept through it.
+///
+/// WHY: 3.5.2's ownership walk trusts root's and the euid's symlinks
+/// (syscall.c:773 owner_walk_parent); refusing them would be stricter than
+/// upstream and break a temp dir reached through the operator's own link.
+#[cfg(unix)]
+#[test]
+fn abort_partial_follows_the_receivers_own_outside_temp_dir_symlink() {
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let final_path = dest_dir.join("payload.bin");
+
+    let config = abort_partial_config(&dest_dir);
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path);
+    commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+
+    assert!(fs::symlink_metadata(&decoy).is_err(), "the temp was moved");
+    assert_eq!(fs::read(&final_path).unwrap(), b"decoy");
+    assert_eq!(
+        own_mtime_secs(&final_path),
+        0,
+        "the kept partial carries mtime 0"
+    );
+}
+
+/// A completed file's commit rename from an absolute `--temp-dir` that became
+/// another user's symlink is refused; nothing outside is moved into place.
+///
+/// WHY: syscall.c:2126-2141 do_rename_at() resolves an absolute side through
+/// the ownership walk. A path rename follows the link and installs a file the
+/// sender never sent.
+#[cfg(unix)]
+#[test]
+fn commit_rename_refuses_a_foreign_owned_outside_temp_dir_symlink() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let final_path = dest_dir.join("payload.bin");
+
+    let config = abort_partial_config(&dest_dir);
+    let result = {
+        let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+        commit::rename_config_sandboxed(&config, &temp_path, &final_path)
+    };
+
+    let error = result.expect_err("the rename through another user's symlink is refused");
+    assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
+    assert_eq!(fs::read(&decoy).unwrap(), b"decoy");
+    assert!(fs::symlink_metadata(&final_path).is_err());
+}
+
+/// With `--insecure-links` the commit rename from an absolute `--temp-dir`
+/// is the plain path rename again, following another user's symlink.
+///
+/// WHY: 3.5.2's opt-out (symlink_optout_allowed()) skips the ownership walk
+/// in do_rename_at() (syscall.c:2091-2092, :2136); oc must not be stricter.
+#[cfg(unix)]
+#[test]
+fn commit_rename_follows_an_outside_temp_dir_symlink_under_the_optout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let final_path = dest_dir.join("payload.bin");
+
+    // Process-global; nextest runs each test in its own process.
+    fast_io::confinement::install_local_session(
+        fast_io::confinement::LocalInsecureLinks::from_local_flag(true),
+        None,
+    );
+    let config = abort_partial_config(&dest_dir);
+    let result = {
+        let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+        commit::rename_config_sandboxed(&config, &temp_path, &final_path)
+    };
+
+    result.expect("the opt-out keeps upstream's plain rename");
+    assert!(fs::symlink_metadata(&decoy).is_err());
+    assert_eq!(fs::read(&final_path).unwrap(), b"decoy");
+}
+
+/// Stamps a socket standing at the outside temp's name, last modified at
+/// 1500000000. Returns its mtime afterwards and the error lines, with the
+/// temp's path shortened to `t.sock`.
+///
+/// Opening a socket fails with neither ELOOP nor a permission error, for root
+/// and for any other user, so both `am_root` arms run whoever runs the test.
+#[cfg(unix)]
+fn stamp_an_unopenable_outside_temp(am_root: bool) -> (i64, Vec<String>) {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    fs::create_dir(&dest_dir).unwrap();
+    let temp_path = staging.join("t.sock");
+    let _socket = std::os::unix::net::UnixListener::bind(&temp_path).expect("bind");
+    fast_io::set_path_times(
+        &temp_path,
+        None,
+        Some(filetime::FileTime::from_unix_time(1_500_000_000, 0)),
+        false,
+    )
+    .expect("backdate");
+    let refused = fs::File::open(&temp_path).expect_err("a socket cannot be opened");
+    assert_ne!(refused.raw_os_error(), Some(fast_io::errno::ELOOP));
+
+    let config = DiskCommitConfig {
+        am_root: protocol::AmRoot::resolve(Some(am_root), false, false),
+        ..abort_partial_config(&dest_dir)
+    };
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    commit::stamp_abort_epoch(&config, &temp_path);
+    let shown = temp_path.display().to_string();
+    let lines = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info {
+                code: LogCode::ErrorXfer,
+                message,
+                ..
+            } => Some(message.replace(&shown, "t.sock")),
+            _ => None,
+        })
+        .collect();
+    (own_mtime_secs(&temp_path), lines)
+}
+
+/// An unprivileged receiver that cannot open its outside temp for a reason
+/// other than a refused symlink still stamps it by path.
+///
+/// WHY: op_pin refuses only when `am_root != 0 || errno == ELOOP`
+/// (rsync.c:633); otherwise set_file_attrs() falls back to the path call.
+#[cfg(unix)]
+#[test]
+fn abort_epoch_on_an_unopenable_outside_temp_falls_back_when_unprivileged() {
+    assert_eq!(stamp_an_unopenable_outside_temp(false), (0, Vec::new()));
+}
+
+/// A privileged receiver treats any failed open of its outside temp as a race
+/// and leaves the file alone, and reports it with ELOOP, not the open's errno.
+///
+/// WHY: root can open every file it staged, so 3.5.2 takes any failure for a
+/// swapped leaf and refuses (rsync.c:620-634). It then forces errno to ELOOP
+/// for the set-times line (rsync.c:776-785); the errno of the open would tell
+/// the operator about a device or a missing file instead of the refusal.
+#[cfg(unix)]
+#[test]
+fn abort_epoch_on_an_unopenable_outside_temp_is_refused_when_privileged() {
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    assert_eq!(
+        stamp_an_unopenable_outside_temp(true),
+        (
+            1_500_000_000,
+            vec![format!(
+                "rsync: [receiver] failed to set times on \"t.sock\": {eloop}"
+            )]
+        )
+    );
+}
+
+/// An outside temp `staging/tmpd/t` and a destination directory `dest/d` that
+/// is a symlink to `link_target`. Returns `(dest_dir, temp_path)`.
+#[cfg(unix)]
+fn destination_directory_is_a_symlink(staging: &Path, link_target: &Path) -> (PathBuf, PathBuf) {
+    let dest_dir = staging.join("dest");
+    for dir in [&dest_dir, &dest_dir.join("real"), &staging.join("outside")] {
+        fs::create_dir(dir).unwrap();
+    }
+    fs::create_dir(staging.join("tmpd")).unwrap();
+    std::os::unix::fs::symlink(link_target, dest_dir.join("d")).unwrap();
+    let temp_path = staging.join("tmpd").join("t");
+    fs::write(&temp_path, b"received").unwrap();
+    (dest_dir, temp_path)
+}
+
+/// An outside temp does not loosen the destination side of its rename: a
+/// destination directory that became a symlink leaving the tree is refused,
+/// even when the receiving user owns the symlink.
+///
+/// WHY: do_rename_at() confines each side on its own, so "an absolute source
+/// never disables confinement of a relative destination" (syscall.c:2126-2133,
+/// :2179-2191). The ownership walk used for the temp side would follow this
+/// symlink and publish the file outside the destination.
+#[cfg(unix)]
+#[test]
+fn commit_rename_from_an_outside_temp_refuses_a_destination_symlink_leaving_the_tree() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let outside = staging.join("outside");
+    let (dest_dir, temp_path) = destination_directory_is_a_symlink(&staging, &outside);
+
+    let config = abort_partial_config(&dest_dir);
+    let error = commit::rename_config_sandboxed(&config, &temp_path, &dest_dir.join("d/f"))
+        .expect_err("the destination side stays confined");
+
+    assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    assert_eq!(fs::read(&temp_path).unwrap(), b"received");
+}
+
+/// A destination directory symlink that stays inside the tree is followed by
+/// the rename from an outside temp.
+///
+/// WHY: secure_relative_dirfd() follows a relative in-tree symlink
+/// (syscall.c:2179-2191); refusing it would lose the file.
+#[cfg(unix)]
+#[test]
+fn commit_rename_from_an_outside_temp_follows_an_in_tree_destination_symlink() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, temp_path) = destination_directory_is_a_symlink(&staging, Path::new("real"));
+
+    let config = abort_partial_config(&dest_dir);
+    commit::rename_config_sandboxed(&config, &temp_path, &dest_dir.join("d/f")).expect("rename");
+
+    assert_eq!(fs::read(dest_dir.join("real/f")).unwrap(), b"received");
+}
+
+/// With `--insecure-links` the destination side of that rename follows a
+/// symlink leaving the tree too.
+///
+/// WHY: under the opt-out do_rename_at() is do_rename() for both sides
+/// (syscall.c:2091-2092), and only the plain rename reaches this target: the
+/// confined rename refuses it whatever the opt-out says.
+#[cfg(unix)]
+#[test]
+fn commit_rename_follows_a_destination_symlink_leaving_the_tree_under_the_optout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let outside = staging.join("outside");
+    let (dest_dir, temp_path) = destination_directory_is_a_symlink(&staging, &outside);
+
+    // Process-global; nextest runs each test in its own process.
+    fast_io::confinement::install_local_session(
+        fast_io::confinement::LocalInsecureLinks::from_local_flag(true),
+        None,
+    );
+    let config = abort_partial_config(&dest_dir);
+    commit::rename_config_sandboxed(&config, &temp_path, &dest_dir.join("d/f"))
+        .expect("the opt-out keeps upstream's plain rename");
+
+    assert_eq!(fs::read(outside.join("f")).unwrap(), b"received");
+}
+
+/// A `--perms --times` config for `dest_dir`, optionally with
+/// `--keep-dirlinks`, and the begin message of a 0640 file stamped 1600000000.
+#[cfg(unix)]
+fn success_attributes(dest_dir: &Path, keep_dirlinks: bool) -> (DiskCommitConfig, BeginMessage) {
+    let root = ::metadata::DestinationRoot::new(dest_dir.to_path_buf());
+    let config = DiskCommitConfig {
+        metadata_opts: Some(
+            ::metadata::MetadataOptions::new()
+                .preserve_permissions(true)
+                .preserve_times(true)
+                .with_keep_dirlinks(keep_dirlinks)
+                .with_destination_root(Some(std::sync::Arc::new(root))),
+        ),
+        ..abort_partial_config(dest_dir)
+    };
+    let mut entry = protocol::flist::FileEntry::new_file(PathBuf::from("payload.bin"), 5, 0o640);
+    entry.set_mtime(1_600_000_000, 0);
+    let mut begin = begin_with_append_offset(&dest_dir.join("payload.bin"), 0);
+    begin.is_inplace = false;
+    begin.file_entry = Some(entry);
+    (config, begin)
+}
+
+/// The permission bits and mtime seconds of `path`.
+#[cfg(unix)]
+fn mode_and_mtime(path: &Path) -> (u32, i64) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::symlink_metadata(path).unwrap().permissions().mode();
+    (mode & 0o7777, own_mtime_secs(path))
+}
+
+/// A completed file gets its attributes when the absolute `--temp-dir` is
+/// reached through the receiving user's own symlink.
+///
+/// WHY: finish_transfer() sets them through the ownership walk
+/// (rsync.c:905-913), which trusts that symlink. Refusing it leaves the file
+/// at mode 0600 with the current time and exits 23.
+#[cfg(unix)]
+#[test]
+fn attributes_reach_an_outside_temp_through_the_receivers_own_symlink() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, target, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let (config, begin) = success_attributes(&dest_dir, false);
+
+    let failure = metadata::apply_file_metadata(&temp_path, &begin, &config, true);
+
+    assert_eq!(failure, None);
+    assert_eq!(mode_and_mtime(&target), (0o640, 1_600_000_000));
+}
+
+/// No attribute is set through another user's symlink in the `--temp-dir`
+/// path, with or without `--keep-dirlinks`, and the failure is rsync 3.5.2's
+/// stat line.
+///
+/// WHY: set_file_attrs() stats the temp through the ownership walk first and
+/// returns when that fails (rsync.c:529-537); `--keep-dirlinks` covers
+/// destination directories, not an operator's path.
+#[cfg(unix)]
+#[test]
+fn attributes_do_not_reach_an_outside_temp_through_another_users_symlink() {
+    for keep_dirlinks in [false, true] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staging = fs::canonicalize(tmp.path()).expect("canon");
+        let (dest_dir, decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+        let (config, begin) = success_attributes(&dest_dir, keep_dirlinks);
+        let before = mode_and_mtime(&decoy);
+
+        let failure = {
+            let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+            metadata::apply_file_metadata(&temp_path, &begin, &config, true)
+        };
+
+        let eloop =
+            logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+        let line = format!("stat \"{}\" failed: {eloop}", temp_path.display());
+        assert_eq!(failure, Some((temp_path, line)));
+        assert_eq!(mode_and_mtime(&decoy), before, "-K {keep_dirlinks}");
+    }
+}
+
+/// A received file whose `--temp-dir` becomes another user's symlink before
+/// the commit prints the failed stat, then fails its rename.
+///
+/// WHY: finish_transfer() reports the attribute step before it tries the
+/// rename (rsync.c:911-922), and a refused rename returns only its own error.
+/// The swap waits for the chunk buffer to come back, which happens once
+/// the temp exists and its data was written.
+#[cfg(unix)]
+#[test]
+fn a_refused_commit_reports_the_failed_attribute_step_before_the_rename() {
+    use crate::pipeline::messages::{ExpectedChecksum, FileMessage};
+    use logging::{DiagnosticEvent, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    let tmpd = staging.join("tmpd");
+    fs::create_dir(&dest_dir).unwrap();
+    fs::create_dir(&tmpd).unwrap();
+    let (mut config, begin) = success_attributes(&dest_dir, false);
+    config.temp_dir = Some(tmpd.clone());
+
+    let (file_tx, file_rx) = crate::pipeline::spsc::channel(4);
+    let (buf_tx, buf_rx) = crate::pipeline::spsc::channel(4);
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let (result, (temp_path, _owner)) = std::thread::scope(|scope| {
+        let swap = scope.spawn(|| {
+            // Owned here, so a failed step ends the transfer instead of stalling it.
+            let file_tx = file_tx;
+            assert!(file_tx.send(FileMessage::Chunk(b"bytes".to_vec())).is_ok());
+            buf_rx.recv().expect("the written chunk's buffer");
+            let name = fs::read_dir(&tmpd)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name();
+            let real = staging.join("real");
+            fs::rename(&tmpd, &real).unwrap();
+            std::os::unix::fs::symlink(&real, &tmpd).unwrap();
+            let owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+            let expected_checksum = ExpectedChecksum::default();
+            assert!(
+                file_tx
+                    .send(FileMessage::Commit { expected_checksum })
+                    .is_ok()
+            );
+            (tmpd.join(name), owner)
+        });
+        let mut write_buf = Vec::new();
+        let result = file_ops::process_file(
+            &file_rx,
+            &buf_tx,
+            &config,
+            begin,
+            &mut write_buf,
+            None,
+            None,
+        );
+        (result, swap.join().expect("swap thread"))
+    });
+    let lines: Vec<String> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info { message, .. } => Some(message),
+            _ => None,
+        })
+        .collect();
+
+    assert!(result.is_err(), "the rename is refused");
+    let refusal = fast_io::owner_walk::UNTRUSTED_SYMLINK_REFUSAL.to_owned();
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    let stat = format!(
+        "rsync: [receiver] stat \"{}\" failed: {eloop}",
+        temp_path.display()
+    );
+    // The rename error itself travels back to the session, which prints it.
+    assert_eq!(lines, [refusal.clone(), stat, refusal]);
+    assert!(!dest_dir.join("payload.bin").exists());
+}

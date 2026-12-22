@@ -16,7 +16,7 @@ use super::super::{
     follow_symlink_metadata, name_is_convertible, symlink_target_is_safe,
     transcode_filename_component,
 };
-use super::file_total::{ListedOperand, walk_lists};
+use super::file_total::ListedOperand;
 use super::metadata::{
     operand_dir_failure, operand_link_stat, operand_stat_path, resolve_effective_metadata,
 };
@@ -232,7 +232,7 @@ fn listed_subdirectory(
     let convertible = path
         .file_name()
         .is_none_or(|name| name_is_convertible(name, context.options().iconv()));
-    if !is_dir && convertible || !walk_lists(context, relative, is_dir) {
+    if !is_dir && convertible || !context.allows(relative, is_dir) {
         return Ok(None);
     }
     // upstream: flist.c:2000-2023.

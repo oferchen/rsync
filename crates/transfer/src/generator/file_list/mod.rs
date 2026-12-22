@@ -51,8 +51,9 @@ pub(super) use self::entry::rdev_to_major_minor;
 /// a dir with FLAG_IMPLIED_DIR and no FLAG_CONTENT_DIR serializes as
 /// `XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR`, which the receiver decodes back to
 /// FLAG_IMPLIED_DIR (flist.c:1481-1484) - never FLAG_CONTENT_DIR. In oc's flat
-/// encoding that wire pair is `top_dir = true` + `content_dir = false`
-/// (write/xflags.rs:93,284). A real content dir keeps `content_dir = true`.
+/// encoding that wire pair is `top_dir = true` + `content_dir = false`. Below
+/// protocol 30 the writer sends neither bit for it (`calculate_basic_flags()`
+/// in write/xflags.rs). A real content dir keeps `content_dir = true`.
 ///
 /// Marking implied parents as content dirs (the old default) makes a real
 /// upstream receiver scan them for `--delete` and over-delete stale files
