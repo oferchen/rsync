@@ -3978,6 +3978,56 @@ mod files_from {
         assert_eq!(dot.mtime(), 1_000_000);
     }
 
+    /// The implied `.` is sent at the line that needs it, so a `.` an earlier
+    /// line named stays ahead of it and the receiver keeps that one
+    /// (flist.c:2940-2943, :3617-3637). Sending the implied `.` before the
+    /// first line gave a destination root listed as the private `d` the mode
+    /// of the readable source root.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_dot_stays_ahead_of_a_later_implied_dot_like_rsync_352() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for (list, modes) in [
+            (&b"d/./\0./.\0\0"[..], &[0o700, 0o755, 0o755][..]),
+            (b"d/./\0./f2\0\0", &[0o700, 0o755]),
+            (b"./f2\0d/./\0\0", &[0o755, 0o700]),
+            (b"nodir/././x\0d/././f\0./f2\0\0", &[0o700]),
+        ] {
+            let temp_dir = TempDir::new().unwrap();
+            let src = temp_dir.path().join("src");
+            std::fs::create_dir_all(src.join("d")).unwrap();
+            std::fs::write(src.join("d/f"), "f").unwrap();
+            std::fs::write(src.join("f2"), "x").unwrap();
+            mode(&src.join("d"), 0o700);
+            mode(&src, 0o755);
+
+            let handshake = test_handshake();
+            let mut config = test_config();
+            config.file_selection.files_from_path = Some("-".to_owned());
+            config.flags.relative = true;
+            let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+            let entries = ctx
+                .resolve_files_from_paths(
+                    std::slice::from_ref(&src),
+                    &mut Cursor::new(list.to_vec()),
+                )
+                .unwrap();
+            ctx.build_file_list_with_base(&src, &entries).unwrap();
+
+            let sent: Vec<_> = ctx
+                .file_list()
+                .iter()
+                .filter(|e| e.name() == ".")
+                .map(protocol::flist::FileEntry::permissions)
+                .collect();
+            assert_eq!(sent, modes, "{}", String::from_utf8_lossy(list));
+        }
+    }
+
     /// The line rsync 3.5.2 prints when the sender cannot lstat `name`.
     #[cfg(unix)]
     fn link_stat_line(name: &str, errno: i32) -> String {

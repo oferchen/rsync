@@ -267,55 +267,7 @@ impl GeneratorContext {
         self.file_list.reserve(FLIST_START);
         self.source_bases.reserve(FLIST_START);
 
-        // upstream: flist.c:2619-2670 - the transfer-root `.` entry is emitted
-        // ONLY in `--relative` mode and ONLY when some `--files-from` entry has
-        // a leading `./` anchor (`implied_dot_dir`). Upstream emits it via
-        // `send_file_name(".", ..., (flags | FLAG_IMPLIED_DIR) & ~FLAG_CONTENT_DIR, ...)`
-        // (flist.c:2659): FLAG_IMPLIED_DIR set, FLAG_TOP_DIR NOT set,
-        // FLAG_CONTENT_DIR cleared. Such an entry does NOT scope `--delete` over
-        // the destination root. A plain list with no `./` anchor emits NO `.`
-        // entry at all.
-        //
-        // Emitting an unconditional `.` here (the old behaviour) produced a
-        // spurious `.d ./` itemize row on the receiver and, worse, with
-        // `--delete` its TOP_DIR + CONTENT_DIR flags scoped deletion over the
-        // destination root, deleting stale root-level files that upstream
-        // preserves (data loss).
-        //
-        // Wire encoding: FLAG_IMPLIED_DIR with FLAG_CONTENT_DIR cleared
-        // serializes as XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR (flist.c:735-737);
-        // the receiver decodes that pair back to FLAG_IMPLIED_DIR
-        // (flist.c:1481-1484), never FLAG_TOP_DIR/FLAG_CONTENT_DIR. In oc's flat
-        // encoding that is `set_top_dir(true)` + `set_content_dir(false)`
-        // (`calculate_basic_flags`/`calculate_directory_flags`).
-        //
-        // A leading-`./` entry never has `path == base` (a bare `.`/`./` DOTDIR
-        // does, but carries `implied_dot == false`), so the two never collide
-        // on a duplicate root `.`.
-        //
-        // upstream: flist.c:2927-2942 - the `.` is sent once the line's
-        // directory part has been entered, so it carries that directory's
-        // attributes, and a line whose directory cannot be entered resets
-        // `implied_dot_dir` for the next one (flist.c:2933-2938).
         let (dir_failures, entered_dirs) = self.enter_files_from_dirs(base_dir, entries);
-        let implied_root = entries
-            .iter()
-            .enumerate()
-            .find(|(index, entry)| entry.implied_dot && !dir_failures.contains_key(index));
-        if self.config.flags.relative
-            && let Some((index, entry)) = implied_root
-            && let Ok(meta) = entered_dirs.get(&index).map_or_else(
-                || std::fs::symlink_metadata(base_dir).map(EntryMetadata::from),
-                |meta| Ok(meta.clone()),
-            )
-            && meta.is_dir()
-        {
-            // upstream: flist.c:3007 - the implied dot dir is sent with
-            // NO_FILTERS (0).
-            let mut dot_entry = self.create_entry(&entry.base, PathBuf::from("."), &meta, 0)?;
-            mark_implied_dir(&mut dot_entry);
-            self.push_file_item(dot_entry, entry.base.clone());
-        }
 
         // upstream: flist.c:2982-2998 - send_implied_dirs() runs once the line
         // has passed every check at :2948-2977 and been remembered at
@@ -338,6 +290,7 @@ impl GeneratorContext {
         let send_implied_dirs = self.config.flags.relative
             && (!self.config.flags.no_implied_dirs || self.protocol.as_u8() >= 30);
         let mut last_parent = None;
+        let mut implied_dot_dir = false;
 
         // Walk each listed file using its own per-entry base so that the
         // wire-side relative name reflects the `/./` anchor split (e.g.
@@ -349,6 +302,15 @@ impl GeneratorContext {
             if let Some(error) = dir_failures.get(&index) {
                 self.report_change_dir_failure(&entry.base, error);
                 continue;
+            }
+            // upstream: flist.c:2891-2892, :2940-2943 - the first
+            // `--relative` name with a leading `./` whose directory can be
+            // entered sends the transfer-root `.`, with that directory's
+            // attributes and ahead of its own entry. A `.` an earlier line
+            // sent stays first, and the receiver keeps the first of the two.
+            if self.config.flags.relative && entry.implied_dot && !implied_dot_dir {
+                implied_dot_dir = true;
+                self.emit_files_from_implied_dot(&entry.base, entered_dirs.get(&index))?;
             }
             // upstream: flist.c:3003-3018 - every line that passes is sent,
             // with its contents when it asks for them, whether or not an
@@ -395,6 +357,39 @@ impl GeneratorContext {
         self.collect_id_mappings()?;
 
         Ok(self.file_list.len())
+    }
+
+    /// Sends the transfer-root `.` that a `--files-from` name with a leading
+    /// `./` implies.
+    ///
+    /// `dir` is the directory the name is relative to and `entered` its
+    /// attributes when the line has a directory part of its own. The entry is
+    /// an implied parent: FLAG_IMPLIED_DIR without FLAG_CONTENT_DIR, which oc
+    /// holds as a top directory without content, so it does not scope
+    /// `--delete` over the destination root. A list without such a name sends
+    /// no `.` at all.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2940-2943` - `send_file_name(f, flist, ".", NULL, (flags |
+    ///   FLAG_IMPLIED_DIR) & ~FLAG_CONTENT_DIR, ALL_FILTERS)`
+    fn emit_files_from_implied_dot(
+        &mut self,
+        dir: &Path,
+        entered: Option<&EntryMetadata>,
+    ) -> io::Result<()> {
+        let metadata = entered.map_or_else(
+            || std::fs::symlink_metadata(dir).map(EntryMetadata::from),
+            |metadata| Ok(metadata.clone()),
+        );
+        if let Ok(metadata) = metadata
+            && metadata.is_dir()
+        {
+            let mut dot_entry = self.create_entry(dir, PathBuf::from("."), &metadata, 0)?;
+            mark_implied_dir(&mut dot_entry);
+            self.push_file_item(dot_entry, dir.to_path_buf());
+        }
+        Ok(())
     }
 
     /// Enters the directory part of every `--files-from` line that has one.
