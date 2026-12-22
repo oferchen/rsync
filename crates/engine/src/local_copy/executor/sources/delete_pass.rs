@@ -145,6 +145,7 @@ fn list_below(
         }
     };
     for entry in entries {
+        context.check_shutdown()?;
         let Ok(entry) = entry else {
             dirs[own].read_error = true;
             return Ok(());

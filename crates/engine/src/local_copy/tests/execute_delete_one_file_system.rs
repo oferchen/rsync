@@ -732,6 +732,33 @@ mod delete_one_file_system {
         }
     }
 
+    /// A signal that arrives during the advance listing ends the run there. The
+    /// listing can be long: a tree with links to its own parents has a new path
+    /// for every way through them.
+    #[test]
+    fn a_signal_during_the_advance_listing_ends_the_run_before_a_deletion() {
+        for timing in [Timing::Before, Timing::During, Timing::Delay] {
+            let fixture = Fixture::new(
+                &["a/f", "z/f"],
+                &["a/f", "a/old", "z/f", "z/old"],
+                &[("z", MOUNT)],
+            );
+            fast_io::signal::mark_shutdown();
+            let result = fixture.try_run(
+                &["a", "z"],
+                LocalCopyExecution::Apply,
+                options(timing).inc_recurse(false),
+            );
+            fast_io::signal::reset_shutdown_for_testing();
+            assert_eq!(
+                result.expect_err("interrupted").exit_code(),
+                20,
+                "{timing:?}"
+            );
+            fixture.check(&["a/old", "z/old"], &[], timing);
+        }
+    }
+
     /// A dry run makes no directory, so it never visits `a/q`, whose parent is
     /// mounted, and `z/k` is judged on the root's filesystem.
     ///

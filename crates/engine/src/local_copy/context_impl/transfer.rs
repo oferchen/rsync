@@ -44,7 +44,7 @@ impl CopyContext<'_> {
     /// The abort is reported as [`LocalCopyError::interrupted`] (exit code 20,
     /// `RERR_SIGNAL`), not a per-file `RERR_PARTIAL`, so the single diagnostic
     /// matches upstream's `received SIGINT, SIGTERM, or SIGHUP (code 20)` line.
-    fn check_shutdown(&self) -> Result<(), LocalCopyError> {
+    pub(super) fn check_shutdown(&self) -> Result<(), LocalCopyError> {
         if fast_io::signal::shutdown_requested() {
             return Err(LocalCopyError::interrupted());
         }
@@ -90,6 +90,7 @@ impl CopyContext<'_> {
     ///
     /// upstream: exclude.c:1703-1721 `parse_filter_file()` returns without an
     /// error unless a rule file named it.
+    #[cfg(unix)]
     pub(super) fn enter_directory_for_listing(
         &self,
         source: &Path,
