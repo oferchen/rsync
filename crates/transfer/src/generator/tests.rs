@@ -4126,6 +4126,146 @@ mod files_from {
         assert_eq!(names, vec!["d".to_owned(), "d/f".to_owned()]);
     }
 
+    /// A line that lists a directory is walked even though an earlier line
+    /// already sent that directory as an implied parent: rsync 3.5.2 sends
+    /// every line that passes (flist.c:3003-3018) and lets the receiver merge
+    /// the duplicate directory. Taking `link/` for the implied `link` of
+    /// `link/f` left out every other name below it, with exit 0.
+    #[cfg(unix)]
+    #[test]
+    fn line_naming_an_implied_parent_still_sends_its_contents_like_rsync_352() {
+        type Configure = fn(&mut GeneratorContext);
+        let cases: [(&[u8], &str, Configure); 4] = [
+            (b"link/f\0link/", "no options", |_| {}),
+            (b"link/f\0link", "-rL", |ctx| {
+                ctx.config.flags.recursive = true;
+                ctx.config.flags.copy_links = true;
+            }),
+            (b"link/f\0link", "-rk", |ctx| {
+                ctx.config.flags.recursive = true;
+                ctx.config.flags.copy_dirlinks = true;
+            }),
+            (b"d/f\0d/", "no options", |_| {}),
+        ];
+        for (lines, options, configure) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            std::os::unix::fs::symlink("d", src.join("link")).unwrap();
+            std::fs::write(src.join("d/other"), "o").unwrap();
+
+            let label = format!("{:?} {options}", String::from_utf8_lossy(lines));
+            let (names, diagnostics, io_error) =
+                files_from_outcome_with(&src, lines, true, false, Vec::new(), configure);
+            let top = lines.split(|&b| b == b'/').next().unwrap();
+            let top = std::str::from_utf8(top).unwrap();
+            for name in ["f", "other", "sub"] {
+                let want = format!("{top}/{name}");
+                assert!(names.contains(&want), "{label}: no {want} in {names:?}");
+            }
+            assert!(diagnostics.is_empty(), "{label}: {diagnostics:?}");
+            assert_eq!(io_error, 0, "{label}");
+        }
+    }
+
+    /// The one stat of a line decides its filter check, its implied parents
+    /// and its send (flist.c:2948, :2969-2972, :2982-2998). `d/le/` follows
+    /// the link, so `--include=*/ --exclude=*` keeps it as a directory and
+    /// `d` goes out with it. Filtering the parents on the link's own type
+    /// sent `d/le` without `d`, and rsync 3.5.2 aborts on that with `invalid
+    /// path from sender`.
+    #[cfg(unix)]
+    #[test]
+    fn followed_symlink_line_keeps_its_parents_under_a_dir_only_filter_like_rsync_352() {
+        type Configure = fn(&mut GeneratorContext);
+        let cases: [(&[u8], &str, Configure); 3] = [
+            (b"d/le/", "no options", |_| {}),
+            (b"d/le", "-L", |ctx| ctx.config.flags.copy_links = true),
+            (b"d/le", "-k", |ctx| ctx.config.flags.copy_dirlinks = true),
+        ];
+        for (line, options, configure) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            std::os::unix::fs::symlink("../a", src.join("d/le")).unwrap();
+
+            let (names, _, _) =
+                files_from_outcome_with(&src, line, true, false, Vec::new(), |ctx| {
+                    configure(ctx);
+                    apply_filters(
+                        ctx,
+                        vec![
+                            FilterRuleWireFormat::include("*/".to_owned()),
+                            FilterRuleWireFormat::exclude("*".to_owned()),
+                        ],
+                    );
+                });
+            let label = format!("{:?} {options}", String::from_utf8_lossy(line));
+            assert_eq!(names.first().map(String::as_str), Some("d"), "{label}");
+            assert_eq!(names.get(1).map(String::as_str), Some("d/le"), "{label}");
+        }
+    }
+
+    /// change_dir() is a real chdir() (flist.c:690), so a directory part
+    /// without search permission fails its line, and the next line is sent as
+    /// if it had stood alone. Counting the directory as entered sent its mode
+    /// as the destination root's, and the receiver could then not create
+    /// `d/f`. Root may search any directory, so for root both lines go out.
+    #[cfg(unix)]
+    #[test]
+    fn unsearchable_dir_part_fails_only_its_line_like_rsync_352() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for line in ["nox/././f", "nox/./"] {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let nox = src.join("nox");
+            std::fs::create_dir(&nox).unwrap();
+            std::fs::set_permissions(&nox, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+            let lines = format!("{line}\0d/f");
+            let (names, diagnostics, io_error) =
+                files_from_outcome(&src, lines.as_bytes(), true, false, Vec::new());
+            if rustix::process::geteuid().is_root() {
+                assert_eq!(names.first().map(String::as_str), Some("."), "{line}");
+                assert!(names.contains(&"d/f".to_owned()), "{line}: {names:?}");
+                continue;
+            }
+            assert_eq!(names, vec!["d".to_owned(), "d/f".to_owned()], "{line}");
+            let shown = format!("\"{}\"", nox.display());
+            let eacces = rustix::io::Errno::ACCESS.raw_os_error();
+            assert_eq!(diagnostics, vec![change_dir_line(&shown, eacces)], "{line}");
+            assert_ne!(
+                io_error & super::super::io_error_flags::IOERR_GENERAL,
+                0,
+                "{line}"
+            );
+        }
+    }
+
+    /// send_implied_dirs() leaves out only the parents shared with the line
+    /// before (`lastpath`, flist.c:2477-2494), so a parent goes out again
+    /// once another line intervened, and `d` goes out again for `d/sub`
+    /// because `lastpath` ended there. The number of entries is what
+    /// `--stats` prints and what every later index counts from.
+    #[cfg(unix)]
+    #[test]
+    fn implied_parent_is_sent_again_after_another_line_like_rsync_352() {
+        let cases: [(&[u8], &[&str]); 4] = [
+            (b"d/f\0d/f", &["d", "d/f", "d/f"]),
+            (
+                b"d/f\0a/b/f\0d/f",
+                &["a", "a/b", "a/b/f", "d", "d", "d/f", "d/f"],
+            ),
+            (b"d/f\0d/sub/g", &["d", "d", "d/f", "d/sub", "d/sub/g"]),
+            (b"d/sub/g\0d/f", &["d", "d/f", "d/sub", "d/sub/g"]),
+        ];
+        for (lines, want) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let (names, _, _) = files_from_outcome(&src, lines, true, false, Vec::new());
+            assert_eq!(names, want, "{:?}", String::from_utf8_lossy(lines));
+        }
+    }
+
     /// A plain `--files-from` line naming a symlink is a NORMAL_NAME: without
     /// `-k` it is sent as the link itself (flist.c:2948), never followed.
     #[cfg(unix)]

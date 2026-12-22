@@ -10,7 +10,6 @@
 //! - `flist.c:send_file_list()` - recursive directory scanning
 //! - `flist.c:readlink_stat()` - symlink resolution modes
 
-use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -340,7 +339,7 @@ impl GeneratorContext {
         // upstream: flist.c:2978 - only a non-daemon sender reading explicit
         // operands (never a --files-from list, `use_ff_fd`) pins source roots.
         let remember_root = !self.config.connection.is_daemon_connection;
-        self.try_walk_source_entry_dedup(base, path, None, xfer_dirs, name_type, remember_root)
+        self.walk_source_entry(base, path, xfer_dirs, name_type, remember_root)
     }
 
     /// Reports a source operand whose DOTDIR `dir` half cannot be entered.
@@ -408,7 +407,9 @@ impl GeneratorContext {
             return fast_io::fstatat_follow(entered.root_dirfd(), std::ffi::OsStr::new("."))
                 .map(fast_io::EntryMetadata::At);
         }
-        let metadata = std::fs::metadata(dir)?;
+        // `dir/.` resolves only when `dir` may be searched, which is what
+        // `chdir()` requires; a stat of `dir` itself does not ask for it.
+        let metadata = std::fs::metadata(dir.join("."))?;
         if metadata.is_dir() {
             Ok(metadata.into())
         } else {
@@ -461,22 +462,11 @@ impl GeneratorContext {
         );
     }
 
-    /// Like `try_walk_source_entry`, but consults `emitted_dirs` to skip
-    /// re-emitting a directory entry that was already pushed by an earlier
-    /// pass (e.g. the implied-parent loop in `build_file_list_with_base`).
+    /// The body of [`Self::try_walk_source_entry`] with the per-list facts
+    /// supplied by the caller. A `--files-from` line calls it directly.
     ///
-    /// When the source path is a directory whose relative name is already in
-    /// `emitted_dirs`, the function returns `Ok(true)` without re-emitting or
-    /// recursing. Subsequent `--files-from` entries that explicitly name
-    /// children of the same directory still reach the receiver via their own
-    /// top-level walks, and re-walking here would produce a duplicate parent
-    /// entry that upstream's `implied_filter_list` check rejects with
-    /// "rejecting unrequested file-list name" (flist.c:1368).
-    ///
-    /// `emitted_dirs` is `Some` only from `build_file_list_with_base`, which
-    /// passes the set of directories already emitted by its implied-parent
-    /// loop. All other callers (single-source `build_file_list`) pass `None`
-    /// and retain the original walk-everything behaviour.
+    /// Returns whether the operand passed its checks, so its implied parents
+    /// go out with it.
     ///
     /// `remember_root` pins the operand's source root for the content open;
     /// it is false for a `--files-from` entry and for a daemon sender.
@@ -489,15 +479,11 @@ impl GeneratorContext {
     ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1368` - `check_filter(&implied_filter_list, ...)` rejects
-    ///   second occurrences as "unrequested file-list name".
-    /// - `flist.c:2166` - `send_implied_dirs()` is upstream's equivalent
-    ///   single emission point for the same logical directory.
-    pub(in crate::generator) fn try_walk_source_entry_dedup(
+    /// - `flist.c:2948-3021` - the per-operand checks, then the send
+    pub(in crate::generator) fn walk_source_entry(
         &mut self,
         base: &Path,
         path: &Path,
-        emitted_dirs: Option<&HashSet<PathBuf>>,
         xfer_dirs: bool,
         name_type: NameType,
         remember_root: bool,
@@ -577,21 +563,6 @@ impl GeneratorContext {
                 }
                 #[cfg(not(unix))]
                 let _ = remember_root;
-                // If an earlier line already emitted this directory as an
-                // implied parent (build_file_list_with_base), skip the
-                // top-level walk so we do not produce a duplicate file-list
-                // entry. The directory's contents will be reached by the
-                // explicit child entries from --files-from. Files are never
-                // deduped through this path; only directories at the top
-                // level can collide with the implied-parent loop's output.
-                if metadata.is_dir()
-                    && let Some(seen) = emitted_dirs
-                {
-                    let relative = path.strip_prefix(base).unwrap_or(path);
-                    if !relative.as_os_str().is_empty() && seen.contains(relative) {
-                        return Ok(true);
-                    }
-                }
                 // upstream: flist.c:2969-2972 - an excluded operand is skipped
                 // before send_implied_dirs() and send_file_name(), so it
                 // contributes neither its implied parents nor itself.

@@ -313,66 +313,27 @@ impl GeneratorContext {
             self.push_file_item(dot_entry, entry.base.clone());
         }
 
-        // Every --files-from entry that is itself a directory. Used only to
-        // tell the implied-only parents, whose line is not walked again, from
-        // the explicit directories in the main loop below. Keys are the
-        // (base, wire-relative) pair so two entries that resolve to the same
-        // filesystem path but through different `/./` anchors do not collide.
-        let send_implied_dirs = self.config.flags.relative
-            && (!self.config.flags.no_implied_dirs || self.protocol.as_u8() >= 30);
-        let mut explicit_dirs: HashSet<(PathBuf, PathBuf)> = HashSet::new();
-        // upstream: flist.c:2969-2972 - an excluded entry is skipped before
-        // send_implied_dirs(), so it implies no parents. Decided here, on the
-        // stat this loop already makes.
-        let mut implies_no_parents = vec![false; entries.len()];
-        for (index, (entry, skipped)) in entries
-            .iter()
-            .zip(implies_no_parents.iter_mut())
-            .enumerate()
-        {
-            if dir_failures.contains_key(&index) {
-                continue;
-            }
-            if let Ok(rel) = entry.path.strip_prefix(&entry.base)
-                && !rel.as_os_str().is_empty()
-                && let Ok(meta) = std::fs::symlink_metadata(&entry.path)
-            {
-                if meta.is_dir() {
-                    explicit_dirs.insert((entry.base.clone(), rel.to_path_buf()));
-                }
-                if send_implied_dirs {
-                    self.filter_chain.set_transfer_root(entry.base.clone());
-                    *skipped = engine::local_copy::excluded_operand_is_skipped(
-                        entry.name_type.is_dotdir(),
-                        true,
-                        !self.filter_chain.allows(rel, meta.is_dir()),
-                    );
-                }
-            }
-        }
-
         // upstream: flist.c:2982-2998 - send_implied_dirs() runs once the line
         // has passed every check at :2948-2977 and been remembered at
         // :2978-2980, so a line that is missing, hidden by the daemon or
-        // excluded sends no parent, and only a sent parent counts as sent for
-        // the lines after it. The line is stat'd before its parents, which is
-        // why they are emitted after its walk and rotated ahead of it.
+        // excluded sends no parent. The line is stat'd before its parents,
+        // which is why they are emitted after its walk and rotated ahead of
+        // it.
         //
         // upstream: flist.c:2468 - `filter_list.head = filter_list.tail = NULL;
         // /* Don't filter implied dirs. */`. The parents are stat'd and pushed
-        // here directly, never through the filter chain. An ancestor that is
-        // ALSO an explicit --files-from line is still emitted here, so an
-        // `--exclude` matching it cannot drop it and orphan its child (a real
-        // upstream receiver aborts with "ABORTING due to invalid path from
-        // sender", flist.c:3228 exit 4 under inc-recurse, generator.c:1715
-        // exit 2 without it); the duplicate rides the wire as upstream sends
-        // it and the receiver merges the pair in `flist_sort_and_clean()`
-        // (flist.c:3559-3562, oc: `flist::sort::resolve_duplicate`).
+        // here directly, never through the filter chain, so an `--exclude`
+        // matching one cannot drop it and orphan its child (a real upstream
+        // receiver aborts with "ABORTING due to invalid path from sender",
+        // flist.c:3228 exit 4 under inc-recurse, generator.c:1715 exit 2
+        // without it).
         //
         // upstream: options.c:2252-2253 - `if (!relative_paths) implied_dirs
         // = 0;`, and flist.c:2780 forces implied dirs at protocol >= 30, so
-        // `send_implied_dirs` above is the same gate as the positional path's.
-        let mut emitted_dirs: HashSet<(PathBuf, PathBuf)> = HashSet::new();
+        // this is the same gate as the positional path's.
+        let send_implied_dirs = self.config.flags.relative
+            && (!self.config.flags.no_implied_dirs || self.protocol.as_u8() >= 30);
+        let mut last_parent = None;
 
         // Walk each listed file using its own per-entry base so that the
         // wire-side relative name reflects the `/./` anchor split (e.g.
@@ -385,18 +346,11 @@ impl GeneratorContext {
                 self.report_change_dir_failure(&entry.base, error);
                 continue;
             }
-            // Directories sent purely as implied parents of earlier lines.
-            // upstream only ever walks the lines themselves (flist.c:2716
-            // `send_if_directory()` is reached from the line loop);
-            // `send_implied_dirs()` sends an ancestor as a bare entry and
-            // never recurses into it, so a line naming one is not walked
-            // again. Explicit --files-from dirs stay walkable so their
-            // recursive contents continue to flow normally.
-            let scoped: HashSet<PathBuf> = emitted_dirs
-                .iter()
-                .filter(|key| key.0 == entry.base && !explicit_dirs.contains(*key))
-                .map(|(_, rel)| rel.clone())
-                .collect();
+            // upstream: flist.c:3003-3018 - every line that passes is sent,
+            // with its contents when it asks for them, whether or not an
+            // earlier line already sent the same directory. The receiver
+            // merges the duplicates in `flist_sort_and_clean()`
+            // (flist.c:3559-3562, oc: `flist::sort::resolve_duplicate`).
             if entry.path == entry.base {
                 self.files_from_dir_metadata = entered_dirs.get(&index).cloned();
             }
@@ -406,19 +360,12 @@ impl GeneratorContext {
             // (xfer_dirs < 0) xfer_dirs = 1; }`: a --files-from run always
             // transfers directories, so the flist.c:2974-2977 skip is inert
             // here.
-            if !self.try_walk_source_entry_dedup(
-                &entry.base,
-                &entry.path,
-                Some(&scoped),
-                true,
-                entry.name_type,
-                false,
-            )? {
+            if !self.walk_source_entry(&entry.base, &entry.path, true, entry.name_type, false)? {
                 continue;
             }
-            if send_implied_dirs && !implies_no_parents[index] {
+            if send_implied_dirs {
                 let walked = self.file_list.len() - line_start;
-                self.emit_files_from_parents(entry, &mut emitted_dirs)?;
+                self.emit_files_from_parents(entry, &mut last_parent)?;
                 self.move_tail_ahead_of(line_start, walked);
             }
         }
@@ -526,13 +473,12 @@ impl GeneratorContext {
     }
 
     /// Sends the implied parent directories of a `--files-from` line that
-    /// passed its checks, each once per base across the whole list.
+    /// passed its checks, except those shared with the previous line that
+    /// sent any.
     ///
-    /// A parent is stat'd only when it has not been sent yet, and is recorded
-    /// as sent only once it is pushed, so a parent that is missing or not a
-    /// directory is retried for a later line. rsync 3.5.2 skips only the
-    /// parents the previous line shared (`lastpath`) and sends the rest again;
-    /// the receiver merges such duplicates in `flist_sort_and_clean()`.
+    /// `last_parent` is that previous line's base and parent directory. A
+    /// parent sent for an older line goes out again, and the receiver merges
+    /// the duplicates in `flist_sort_and_clean()`.
     ///
     /// # Upstream Reference
     ///
@@ -544,16 +490,26 @@ impl GeneratorContext {
     fn emit_files_from_parents(
         &mut self,
         entry: &super::filters::FilesFromEntry,
-        emitted_dirs: &mut HashSet<(PathBuf, PathBuf)>,
+        last_parent: &mut Option<(PathBuf, PathBuf)>,
     ) -> io::Result<()> {
-        let Ok(rel) = entry.path.strip_prefix(&entry.base) else {
+        let Some(parent) = entry
+            .path
+            .strip_prefix(&entry.base)
+            .ok()
+            .and_then(Path::parent)
+            .filter(|parent| !parent.as_os_str().is_empty())
+        else {
             return Ok(());
         };
+        let Some(shared) = self.shared_parent_depth(last_parent.as_ref(), &entry.base, parent)
+        else {
+            return Ok(());
+        };
+        *last_parent = Some((entry.base.clone(), parent.to_path_buf()));
         let mut ancestor = PathBuf::new();
-        for component in rel.parent().into_iter().flat_map(Path::components) {
+        for (depth, component) in parent.components().enumerate() {
             ancestor.push(component);
-            let key = (entry.base.clone(), ancestor.clone());
-            if emitted_dirs.contains(&key) {
+            if depth < shared {
                 continue;
             }
             let full = entry.base.join(&ancestor);
@@ -573,9 +529,44 @@ impl GeneratorContext {
             // a real upstream receiver does not scan them for --delete.
             mark_implied_dir(&mut file_entry);
             self.push_file_item(file_entry, full);
-            emitted_dirs.insert(key);
         }
         Ok(())
+    }
+
+    /// How many leading components of `parent` the previous line's parent
+    /// directory already covers, or `None` when it covers all of them.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2470-2476` - under INC_RECURSE a parent is reused only from
+    ///   the same `pathname`
+    /// - `flist.c:2477-2494` - otherwise names alone are compared, and a
+    ///   component counts as shared only when both paths go on below it, so
+    ///   `d/sub` after `d` sends `d` again
+    fn shared_parent_depth(
+        &self,
+        last: Option<&(PathBuf, PathBuf)>,
+        base: &Path,
+        parent: &Path,
+    ) -> Option<usize> {
+        let Some((last_base, last_parent)) = last else {
+            return Some(0);
+        };
+        if self.inc_recurse() && last_base != base {
+            return Some(0);
+        }
+        let common = parent
+            .components()
+            .zip(last_parent.components())
+            .take_while(|(a, b)| a == b)
+            .count();
+        if common == parent.components().count() {
+            return None;
+        }
+        if self.inc_recurse() {
+            return Some(common);
+        }
+        Some(common.min(last_parent.components().count() - 1))
     }
 
     /// Moves the last `tail` entries ahead of the `len` entries before them,
