@@ -66,6 +66,8 @@ struct Outcome {
 
 const SOURCE: [&str; 4] = ["a=a", "d/", "d/f=f", "z=z"];
 const DESTINATION: [&str; 2] = ["d/", "d/extra=extra"];
+/// `DESTINATION` after the file `a` was copied into it.
+const ONE_COPIED: [&str; 3] = ["a=a", "d/", "d/extra=extra"];
 
 fn expected(destination: &[&str]) -> Outcome {
     let owned = |names: &[&str]| names.iter().map(ToString::to_string).collect();
@@ -281,14 +283,19 @@ fn an_empty_list_lists_nothing() {
 }
 
 /// The control: the same runs with one name copy that file and nothing else.
-/// A pushing client must read a list on stdin from its own standard input;
-/// reading it from the connection waited forever.
 #[test]
 fn a_one_line_list_copies_that_file() {
-    let copied = ["a=a", "d/", "d/extra=extra"];
-    check(&["-r"], List::File(b"a\n"), &copied);
-    check(&["-r"], List::Stdin(b"# note\na\n"), &copied);
-    check(&["-r"], List::From0(b"a\0"), &copied);
+    check(&["-r"], List::File(b"a\n"), &ONE_COPIED);
+    check(&["-r"], List::From0(b"a\0"), &ONE_COPIED);
+}
+
+/// A pushing client reads a list on stdin from its own standard input. Reading
+/// it from the connection waited forever.
+///
+/// upstream: options.c:2678-2679 - `--files-from=-` is descriptor 0.
+#[test]
+fn a_list_on_standard_input_is_read_by_the_client() {
+    check(&["-r"], List::Stdin(b"# note\na\n"), &ONE_COPIED);
 }
 
 /// The server sends or receives; the client names a list on the other host.
