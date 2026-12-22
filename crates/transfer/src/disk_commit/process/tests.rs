@@ -2048,6 +2048,127 @@ fn abort_partial_dir_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
     assert!(!dest_dir.join(".pd/payload.bin").exists());
 }
 
+/// An aborted keep whose outside temp is gone reports the failed stat and the
+/// failed rename, each with ENOENT, and creates nothing.
+///
+/// WHY: set_file_attrs() reports a temp it cannot stat before it touches any
+/// attribute (rsync.c:529-537) and robust_rename() then fails the same way
+/// (rsync.c:919-922). Without the stat line the operator is not told that
+/// something removed the temp while the transfer ran.
+#[cfg(unix)]
+#[test]
+fn abort_partial_of_a_missing_outside_temp_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
+    use crate::disk_commit::PartialMode;
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    init(VerbosityConfig::default());
+    for (mode, target) in [
+        (PartialMode::Partial, "payload.bin"),
+        (
+            PartialMode::PartialDir(PathBuf::from(".pd")),
+            ".pd/payload.bin",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staging = fs::canonicalize(tmp.path()).expect("canon");
+        let dest_dir = staging.join("dest");
+        fs::create_dir(&dest_dir).expect("mkdir dest");
+        fs::create_dir(staging.join("tmpd")).expect("mkdir tmpd");
+        let temp_path = staging.join("tmpd").join(".payload.bin.tmp");
+        let config = DiskCommitConfig {
+            partial_mode: mode,
+            ..abort_partial_config(&dest_dir)
+        };
+
+        let _ = drain_events();
+        let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+        let final_path = dest_dir.join("payload.bin");
+        commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+        let steps: Vec<String> = drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                DiagnosticEvent::Info {
+                    code: LogCode::ErrorXfer,
+                    message,
+                    ..
+                } => Some(message),
+                _ => None,
+            })
+            .collect();
+        drop(guard);
+
+        let quoted = format!("\"{}\"", temp_path.display());
+        let enoent =
+            logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ENOENT));
+        assert_eq!(
+            steps,
+            [
+                format!("rsync: [receiver] stat {quoted} failed: {enoent}"),
+                format!("rsync: [receiver] rename {quoted} -> \"{target}\": {enoent}"),
+            ]
+        );
+        assert!(fs::symlink_metadata(dest_dir.join(target)).is_err());
+    }
+}
+
+/// An aborted `--partial-dir` keep whose partial dir cannot be created stops
+/// there: no `stat` or `rename` step is tried or reported.
+///
+/// WHY: 3.5.2 calls finish_transfer() only when handle_partial_dir() returned
+/// true (cleanup.c:170-171), so a partial dir behind another user's symlink
+/// must not lead to an attempt, or a line, for a rename that upstream never
+/// makes.
+#[cfg(unix)]
+#[test]
+fn abort_partial_dir_that_cannot_be_created_tries_no_rename() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    let temp_dir = staging.join("tmpd");
+    let elsewhere = staging.join("elsewhere");
+    for dir in [&dest_dir, &temp_dir, &elsewhere] {
+        fs::create_dir(dir).expect("mkdir");
+    }
+    let temp_path = temp_dir.join("payload.bin.abc123");
+    fs::write(&temp_path, b"partial").expect("temp");
+    std::os::unix::fs::symlink(&elsewhere, staging.join("pdlink")).expect("symlink");
+    let final_path = dest_dir.join("payload.bin");
+
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let mut config = abort_partial_config(&dest_dir);
+    config.partial_mode =
+        crate::disk_commit::PartialMode::PartialDir(staging.join("pdlink").join("pd"));
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path);
+    {
+        let _owner = fast_io::test_seams::judge_symlink_owner("pdlink", foreign_uid());
+        commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+    }
+    let steps: Vec<String> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info {
+                code: LogCode::ErrorXfer,
+                message,
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .collect();
+    drop(guard);
+
+    assert_eq!(
+        steps,
+        Vec::<String>::new(),
+        "no step follows the refused mkdir"
+    );
+    assert_eq!(fs::read_dir(&elsewhere).expect("read_dir").count(), 0);
+}
+
 /// An aborted `--partial` whose temp leaf was swapped for a symlink, with
 /// its directory intact, prints rsync 3.5.2's set-times line, not a stat
 /// line, and leaves the file the symlink leads to alone.
@@ -2194,12 +2315,16 @@ fn commit_rename_follows_an_outside_temp_dir_symlink_under_the_optout() {
     assert_eq!(fs::read(&final_path).unwrap(), b"decoy");
 }
 
-/// A socket standing at the outside temp's name, stamped 1500000000.
+/// Stamps a socket standing at the outside temp's name, last modified at
+/// 1500000000. Returns its mtime afterwards and the error lines, with the
+/// temp's path shortened to `t.sock`.
 ///
 /// Opening a socket fails with neither ELOOP nor a permission error, for root
 /// and for any other user, so both `am_root` arms run whoever runs the test.
 #[cfg(unix)]
-fn stamp_an_unopenable_outside_temp(am_root: bool) -> i64 {
+fn stamp_an_unopenable_outside_temp(am_root: bool) -> (i64, Vec<String>) {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
     let tmp = tempfile::tempdir().expect("tempdir");
     let staging = fs::canonicalize(tmp.path()).expect("canon");
     let dest_dir = staging.join("dest");
@@ -2220,8 +2345,22 @@ fn stamp_an_unopenable_outside_temp(am_root: bool) -> i64 {
         am_root: protocol::AmRoot::resolve(Some(am_root), false, false),
         ..abort_partial_config(&dest_dir)
     };
+    init(VerbosityConfig::default());
+    let _ = drain_events();
     commit::stamp_abort_epoch(&config, &temp_path);
-    own_mtime_secs(&temp_path)
+    let shown = temp_path.display().to_string();
+    let lines = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info {
+                code: LogCode::ErrorXfer,
+                message,
+                ..
+            } => Some(message.replace(&shown, "t.sock")),
+            _ => None,
+        })
+        .collect();
+    (own_mtime_secs(&temp_path), lines)
 }
 
 /// An unprivileged receiver that cannot open its outside temp for a reason
@@ -2232,18 +2371,29 @@ fn stamp_an_unopenable_outside_temp(am_root: bool) -> i64 {
 #[cfg(unix)]
 #[test]
 fn abort_epoch_on_an_unopenable_outside_temp_falls_back_when_unprivileged() {
-    assert_eq!(stamp_an_unopenable_outside_temp(false), 0);
+    assert_eq!(stamp_an_unopenable_outside_temp(false), (0, Vec::new()));
 }
 
 /// A privileged receiver treats any failed open of its outside temp as a race
-/// and leaves the file alone.
+/// and leaves the file alone, and reports it with ELOOP, not the open's errno.
 ///
 /// WHY: root can open every file it staged, so 3.5.2 takes any failure for a
-/// swapped leaf and refuses (rsync.c:620-634).
+/// swapped leaf and refuses (rsync.c:620-634). It then forces errno to ELOOP
+/// for the set-times line (rsync.c:776-785); the errno of the open would tell
+/// the operator about a device or a missing file instead of the refusal.
 #[cfg(unix)]
 #[test]
 fn abort_epoch_on_an_unopenable_outside_temp_is_refused_when_privileged() {
-    assert_eq!(stamp_an_unopenable_outside_temp(true), 1_500_000_000);
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    assert_eq!(
+        stamp_an_unopenable_outside_temp(true),
+        (
+            1_500_000_000,
+            vec![format!(
+                "rsync: [receiver] failed to set times on \"t.sock\": {eloop}"
+            )]
+        )
+    );
 }
 
 /// An outside temp `staging/tmpd/t` and a destination directory `dest/d` that

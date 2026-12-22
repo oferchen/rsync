@@ -6,6 +6,10 @@
 //! syscall.c:2126-2141 do_rename_at() walks an absolute side). A temp-dir
 //! component swapped for a symlink another user owns must not redirect the
 //! move onto whatever file that link reaches.
+//!
+//! The destination side of the rename is confined as well: a directory beneath
+//! the destination swapped for a symlink that leaves it must not receive the
+//! partial.
 #![cfg(unix)]
 
 use engine::local_copy::DestinationWriteGuard;
@@ -137,6 +141,68 @@ fn the_insecure_links_optout_follows_a_foreign_owned_link() {
     finalize_partial(&temp, Some(&partial_dest), true);
 
     assert_eq!(fs::read(&partial_dest).unwrap(), b"decoy");
+}
+
+/// `dest/d`, the directory the kept file goes to, swapped for a symlink to
+/// `target` while the temp waits in a real `--temp-dir`. `dest` is held open,
+/// as a local copy holds it for the length of its run. Everything is on one
+/// filesystem, so a plain rename would succeed. Returns `(temp, partial_dest)`.
+fn destination_dir_swapped_for_a_symlink(root: &Path, target: &Path) -> (PathBuf, PathBuf) {
+    let tmpd = root.join("tmpd");
+    let dest = root.join("dest");
+    fs::create_dir(&tmpd).unwrap();
+    fs::create_dir_all(dest.join("e")).unwrap();
+    fs::create_dir(root.join("outside")).unwrap();
+    symlink(target, dest.join("d")).unwrap();
+    let held = fs::File::open(&dest).unwrap();
+    fast_io::confinement::pin_destination_root(&dest, held.into()).unwrap();
+    let temp = tmpd.join(".f.tmp");
+    fs::write(&temp, b"partial").unwrap();
+    (temp, dest.join("d").join("f"))
+}
+
+/// The rename resolves the destination's parent as well as the temp's
+/// (syscall.c:2126-2190 do_rename_at() confines each side on its own). The
+/// kept file is named relative to the destination, so a directory swapped for
+/// a symlink that leaves it is refused whoever owns the link, and
+/// finish_transfer() then unlinks the temp (rsync.c:918-926).
+#[test]
+fn a_destination_dir_symlink_that_leaves_the_destination_is_not_followed() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = root.path().join("outside");
+    let (temp, partial_dest) = destination_dir_swapped_for_a_symlink(root.path(), &outside);
+    let same_inode = root.path().join("same-inode");
+    fs::hard_link(&temp, &same_inode).unwrap();
+
+    finalize_partial(&temp, Some(&partial_dest), true);
+
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "the partial must not land behind the symlink"
+    );
+    assert!(
+        !temp.exists(),
+        "the refused temp is unlinked, as in rsync 3.5.2"
+    );
+    // upstream: rsync.c:905-917 finish_transfer() sets the times before it
+    // renames, so a refused rename still leaves the inode stamped.
+    assert_eq!(mtime_secs(&same_inode), 0, "stamped before the rename");
+}
+
+/// The counterpart: a relative symlink that stays inside the destination is
+/// followed, so the partial is kept in the directory it leads to.
+#[test]
+fn a_destination_dir_symlink_inside_the_destination_is_followed() {
+    let root = tempfile::tempdir().unwrap();
+    let (temp, partial_dest) = destination_dir_swapped_for_a_symlink(root.path(), Path::new("e"));
+
+    finalize_partial(&temp, Some(&partial_dest), true);
+
+    let kept = root.path().join("dest").join("e").join("f");
+    assert_eq!(fs::read(&kept).unwrap(), b"partial");
+    assert_eq!(mtime_secs(&kept), 0);
+    assert!(!temp.exists());
 }
 
 /// A commit whose rename is refused unlinks the temp by its path, as rsync

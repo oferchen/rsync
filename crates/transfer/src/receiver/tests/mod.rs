@@ -54,6 +54,8 @@ mod push_metadata_itemize;
 mod ranged_post_passes;
 mod replay_basis;
 #[cfg(unix)]
+mod replay_commit_dir_swap;
+#[cfg(unix)]
 mod sanitize_symlink_targets;
 mod sender_stats;
 #[cfg(unix)]
