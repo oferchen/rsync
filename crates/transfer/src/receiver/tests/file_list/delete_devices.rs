@@ -605,3 +605,45 @@ fn make_room_follows_the_segment_being_walked() {
     assert!(exists(dest, "top/x/m/extra"));
     assert!(!exists(dest, "top/x/sub"));
 }
+
+/// A nested directory that could not be emptied, or not even listed, still gets
+/// its rmdir: upstream takes the kernel's answer instead of assuming one. An
+/// unreadable empty directory therefore goes, and its parent with it. A busy
+/// mount point takes the same path and fails the run.
+///
+/// upstream: delete.c:109-113 and :158-163.
+#[cfg(unix)]
+#[test]
+fn a_nested_directory_that_cannot_be_listed_still_gets_its_rmdir() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    let locked = dest.join("top/gone/locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+    let mut ctx = receiver(config(dest, Timing::During), vec![top("top")]);
+    mount(&mut ctx, dest, &[]);
+
+    sweep(&mut ctx, dest, Timing::During);
+
+    assert!(!exists(dest, "top/gone"));
+}
+
+/// A dry run's rmdir reports success, so a doomed directory's subdirectory is
+/// counted although a mount point inside pins it; the top one is not.
+///
+/// upstream: delete.c:158-163, syscall.c:1598-1600.
+#[test]
+fn a_dry_run_counts_a_nested_directory_that_a_mount_point_pins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    populate(dest, &["top/gone/sub/m/f"]);
+    let mut config = config(dest, Timing::During);
+    config.flags.dry_run = true;
+    let mut ctx = receiver(config, vec![top("top")]);
+    mount(&mut ctx, dest, &[("top/gone/sub/m", OTHER)]);
+
+    let stats = sweep(&mut ctx, dest, Timing::During);
+
+    assert_eq!(stats.delete_stats.dirs, 1);
+}

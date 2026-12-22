@@ -2919,9 +2919,12 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     ) -> io::Result<bool> {
         let mut children = match self.scan_dir(rel, path) {
             Ok(children) => children,
+            // upstream: delete.c:109-113 - a directory that cannot be listed
+            // counts as empty, so its own rmdir comes next and reports what it
+            // meets.
             Err(error) => {
                 self.report_list_failure(path, error);
-                return Ok(false);
+                return Ok(true);
             }
         };
         sort_reverse_dirlist_by(&mut children, |child| (Path::new(&child.0), child.1));
@@ -2957,50 +2960,17 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                 self.report_non_empty_dir(&child_rel);
                 all_removed = false;
             }
-            if !self.delete_child(
-                &child_rel,
-                &child_path,
-                child_is_dir,
-                child_is_symlink,
-                emptied,
-            )? {
+            // upstream: delete.c:162-163 - `DEL_DIR_IS_EMPTY` skips
+            // delete_item()'s own content check, so the rmdir is tried even on
+            // a subdirectory that kept an entry: ENOTEMPTY names it a second
+            // time (delete.c:259-263), any other error, such as EBUSY for a
+            // mount point, fails the run.
+            if !self.delete_entry(&child_rel, &child_path, child_is_dir, child_is_symlink)? {
                 all_removed = false;
             }
         }
         filter.leave(guard);
         Ok(all_removed)
-    }
-
-    /// Removes one child of a directory being emptied. Returns `true` when the
-    /// child is gone.
-    ///
-    /// Upstream removes the child whatever the recursion into it returned: the
-    /// `DEL_DIR_IS_EMPTY` flag skips `delete_item()`'s own content check, so a
-    /// subdirectory that kept an entry is still counted against the cap, and
-    /// below the cap its `rmdir` fails `ENOTEMPTY` and names it a second time.
-    /// That `rmdir` is not issued here: its outcome is known. Under
-    /// `--dry-run` upstream's `do_rmdir()` reports success without looking, so
-    /// the subdirectory is logged as deleted.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `delete.c:126-127`, `delete.c:162-163` - `delete_item()` with
-    ///   `DEL_DIR_IS_EMPTY` after `delete_dir_contents()`
-    /// - `delete.c:259-263` - the `ENOTEMPTY` report
-    /// - `syscall.c:1598-1600` - `do_rmdir()` under `dry_run`
-    fn delete_child(
-        &mut self,
-        rel: &Path,
-        path: &Path,
-        is_dir: bool,
-        is_symlink: bool,
-        emptied: bool,
-    ) -> io::Result<bool> {
-        if emptied || self.dry_run || self.deleted >= self.limit {
-            return self.delete_emptied(rel, path, is_dir, is_symlink);
-        }
-        self.report_non_empty_dir(rel);
-        Ok(false)
     }
 
     /// Removes one entry, dealing with a directory's contents first. Returns
@@ -3034,7 +3004,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                 return Ok(false);
             }
         }
-        self.delete_emptied(rel, path, is_dir, is_symlink)
+        self.delete_entry(rel, path, is_dir, is_symlink)
     }
 
     /// True when the directory at `path` lists at least one entry. A directory
@@ -3052,11 +3022,11 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         }
     }
 
-    /// Removes a non-directory or an emptied directory under the cap.
+    /// Removes one entry under the cap, without looking into a directory.
     ///
     /// upstream: delete.c:217-220 - guard before delete, `skipped_deletes++`
     /// once the limit is reached.
-    fn delete_emptied(
+    fn delete_entry(
         &mut self,
         rel: &Path,
         path: &Path,

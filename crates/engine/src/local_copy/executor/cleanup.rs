@@ -839,25 +839,21 @@ fn remove_entry_capped(
                 "cannot delete non-empty directory: {}",
                 entry_relative.display().to_string().replace('\\', "/")
             );
-            // A NESTED non-empty directory is still reached by upstream's
-            // `delete_item(..., DEL_DIR_IS_EMPTY)` (delete.c:162): with
-            // DEL_DIR_IS_EMPTY set, delete.c:205 is skipped and control falls
-            // straight to the max_delete guard (delete.c:217), which does
-            // `skipped_deletes++` because the cap is saturated. The TOP-LEVEL
-            // directory instead enters `delete_item` WITHOUT DEL_DIR_IS_EMPTY,
-            // so its survived contents take the `goto check_ret` path
-            // (delete.c:212-213) and it is never counted. Count the nested case
-            // to match upstream's skipped total exactly.
-            //
-            // Only count it when the cap is the reason the contents survived. A
-            // directory that survived solely because it pins a `--one-file-system`
-            // mount point is upstream's DR_NOT_EMPTY (delete.c:150-151), which does
-            // not touch `skipped_deletes`; counting it would falsely trip
-            // RERR_DEL_LIMIT. `cap_reached` is true exactly when a cap skip
-            // occurred, so it distinguishes the two without changing the
-            // no-mount behaviour.
-            if reach == Reach::Nested && cap_reached(context) {
+            // upstream: delete.c:205-213 - a top-level directory that kept
+            // something goes to check_ret: no rmdir, and no count against the
+            // cap.
+            if reach != Reach::Nested {
+                return Ok(false);
+            }
+            // upstream: delete.c:158-163 - a nested one still reaches
+            // delete_item() with DEL_DIR_IS_EMPTY. That counts it once the cap
+            // is spent and otherwise tries the rmdir, which names it again on
+            // ENOTEMPTY and fails the run on any other error, such as EBUSY for
+            // a mount point. The parent stays non-empty whatever comes back.
+            if cap_reached(context) {
                 *skipped = skipped.saturating_add(1);
+            } else {
+                delete_leaf(context, held, path, entry_relative, file_type)?;
             }
             return Ok(false);
         }
@@ -1088,16 +1084,17 @@ fn remove_children_capped(
     // order before considering the directory itself.
     let read_dir = match fs::read_dir(path) {
         Ok(read_dir) => read_dir,
-        // An unlisted directory keeps its contents, so it and its parents
-        // stay as non-empty directories.
+        // upstream: delete.c:109-113 - a directory that cannot be listed counts
+        // as empty, so its own rmdir comes next and reports what it meets.
         Err(error) => {
             let reported = report_unlistable_dir(context, path, &error);
-            return Ok(reported.then_some(!failed_listing_keeps_dir(context)));
+            return Ok(reported.then_some(true));
         }
     };
     let mut children = Vec::new();
-    let complete = stat_children(context, path, read_dir, |_, child| children.push(child))?
-        || !failed_listing_keeps_dir(context);
+    // A child that could not be stat'ed is reported and left out; the rmdir
+    // finds it still there.
+    let _complete = stat_children(context, path, read_dir, |_, child| children.push(child))?;
     // upstream: delete.c:105 - push_local_filters() loads this directory's
     // own merge files before its children are judged; the guard pops them.
     let _merge_rules = context.enter_destination_for_deletion(path, Some(entry_relative))?;
@@ -1118,7 +1115,7 @@ fn remove_children_capped(
         HeldDir::open(path)
     };
 
-    let mut all_children_removed = complete;
+    let mut all_children_removed = true;
     for child in children {
         let child_path = path.join(&child.name);
         let child_relative = entry_relative.join(&child.name);
@@ -1259,7 +1256,8 @@ fn delete_leaf(
                         "cannot delete non-empty directory: {}",
                         entry_relative.display().to_string().replace('\\', "/")
                     );
-                    return Ok(true);
+                    // upstream: delete.c:259-263 - DR_NOT_EMPTY keeps the parent.
+                    return Ok(false);
                 }
                 Err(error) => {
                     return Ok(step_over_delete_failure(

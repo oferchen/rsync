@@ -503,4 +503,43 @@ mod delete_one_file_system {
         );
         fixture.check(&["gone/in/f"], &["gone/r"], Timing::During);
     }
+
+    /// A nested directory that cannot be listed still gets its rmdir, as a busy
+    /// mount point does, so an unreadable empty one goes with its parent.
+    ///
+    /// upstream: delete.c:109-113 and :158-163.
+    #[test]
+    fn a_nested_directory_that_cannot_be_listed_still_gets_its_rmdir() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = Fixture::new(&["top/f"], &["top/gone/f"], &[]);
+        let locked = fixture.temp.path().join("d/top/gone/locked");
+        fs::create_dir(&locked).expect("mkdir");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0)).expect("chmod");
+        // The failed listing is an I/O error, except for root, who can list it.
+        let _ = fixture.try_run(
+            &["top"],
+            LocalCopyExecution::Apply,
+            options(Timing::During),
+        );
+        fixture.check(&["top/f"], &["top/gone"], Timing::During);
+    }
+
+    /// A dry run's rmdir reports success, so a doomed directory's subdirectory
+    /// is counted although a mount point inside pins it; the top one is not.
+    ///
+    /// upstream: delete.c:158-163, syscall.c:1598-1600.
+    #[test]
+    fn a_dry_run_counts_a_nested_directory_that_a_mount_point_pins() {
+        let fixture = Fixture::new(
+            &["top/f"],
+            &["top/gone/sub/m/f"],
+            &[("top/gone/sub/m", OTHER)],
+        );
+        let summary = fixture.run(
+            &["top"],
+            LocalCopyExecution::DryRun,
+            options(Timing::During),
+        );
+        assert_eq!(summary.items_deleted(), 1);
+    }
 }
