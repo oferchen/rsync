@@ -1123,23 +1123,118 @@ fn a_listing_leaves_out_the_unnamed_entry() {
         let cell = format!("--list-only {kind:?}");
         check(&cell, 23, KEPT, |fixture, sender, receiver| {
             kind.create(&fixture.path("src").join(UNCONVERTIBLE), "a/f");
-            // The rows show the time, and each run builds its own fixture.
-            let listed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
-            for name in ["src/a/f", "src/a", "src"] {
-                fs::File::open(fixture.path(name))
-                    .and_then(|file| file.set_modified(listed))
-                    .expect("set mtime");
-            }
+            set_listed_times(fixture, &["a/f", "a", "."]);
             let output = trusting_pull(fixture, receiver, sender, "dst")
                 .arg("--list-only")
                 .output()
                 .expect("run listing");
-            let rows = String::from_utf8_lossy(&output.stdout);
-            let names: Vec<_> = rows.lines().map(|row| row.rsplit(' ').next()).collect();
-            assert_eq!(names, [Some("."), Some("a"), Some("a/f")], "{cell}: {rows}");
+            assert_eq!(listed_names(&output), [".", "a", "a/f"], "{cell}");
             output
         });
     }
+}
+
+/// Gives source entries one ordinary time: a listing shows it, and each run
+/// builds its own fixture.
+fn set_listed_times(fixture: &Fixture, names: &[&str]) {
+    let listed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    for name in names {
+        fs::File::open(fixture.path("src").join(name))
+            .and_then(|file| file.set_modified(listed))
+            .expect("set mtime");
+    }
+}
+
+/// The names of a listing, in the order they were printed.
+fn listed_names(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|row| row.rsplit(' ').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Lists `operands` of `src` with an oc receiver on the client side (a pull)
+/// and on the server side (a push), and asserts the order of the rows.
+fn check_listing(
+    code: i32,
+    options: &[&str],
+    [pull_iconv, push_iconv]: [&[&str]; 2],
+    operands: &[&str],
+    expected: &[&str],
+    prepare: impl Fn(&Fixture),
+) {
+    for pull in [true, false] {
+        let direction = if pull { "pull" } else { "push" };
+        let cell = format!("{direction} --list-only {options:?} {operands:?}");
+        check(&cell, code, KEPT, |fixture, sender, receiver| {
+            prepare(fixture);
+            let mut command = if pull {
+                let mut command = fixture.over_rsh(receiver, sender);
+                command.args(pull_iconv).args(operands.iter().map(|name| {
+                    // `/./` marks where the names of a relative transfer start.
+                    format!("localhost:{}/./{name}", fixture.path("src").display())
+                }));
+                command.arg(format!("{}/", fixture.path("dst").display()));
+                command
+            } else {
+                let mut command = fixture.over_rsh(sender, receiver);
+                command.args(push_iconv).args(operands);
+                command.arg(fixture.dst_operand());
+                command
+            };
+            let output = command
+                .args(options)
+                .arg("--list-only")
+                .output()
+                .expect("run listing");
+            assert_eq!(listed_names(&output), expected, "{cell}: {output:?}");
+            output
+        });
+    }
+}
+
+/// The entry left out comes first, so every later entry follows a gap. The
+/// operands fix the order; a directory read could put the gap last.
+#[test]
+fn a_listing_keeps_its_order_after_an_unnamed_entry() {
+    check_listing(
+        23,
+        &["-r"],
+        [
+            &["--trust-sender", "--iconv=ISO-8859-1,UTF-8"],
+            &["--iconv=UTF-8,ISO-8859-1"],
+        ],
+        &[UNCONVERTIBLE, "a", "z"],
+        &["a", "a/f", "z", "z/f"],
+        |fixture| {
+            Kind::File.create(&fixture.path("src").join(UNCONVERTIBLE), "bad");
+            fs::create_dir(fixture.path("src/z")).expect("mkdir z");
+            fs::write(fixture.path("src/z/f"), "new\n").expect("write z/f");
+            set_listed_times(fixture, &["a/f", "a", "z/f", "z"]);
+        },
+    );
+}
+
+/// `--no-implied-dirs` leaves the parent `p` out of the listing
+/// (generator.c:1677), which must not move the rows after it.
+#[test]
+fn a_listing_keeps_its_order_after_a_skipped_implied_parent() {
+    check_listing(
+        0,
+        &["-rR", "--no-implied-dirs"],
+        [&[], &[]],
+        &["p/d", "p/e"],
+        &["p/d", "p/d/f", "p/e", "p/e/f"],
+        |fixture| {
+            for dir in ["p/d", "p/e"] {
+                let dir = fixture.path("src").join(dir);
+                fs::create_dir_all(&dir).expect("mkdir operand");
+                fs::write(dir.join("f"), "new\n").expect("write f");
+            }
+            set_listed_times(fixture, &["p/d/f", "p/d", "p/e/f", "p/e"]);
+        },
+    );
 }
 
 /// Pushes `one/x` and `two/x`, two entries of one name, beside `a`.

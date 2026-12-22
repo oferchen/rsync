@@ -421,6 +421,10 @@ pub struct ReceiverContext {
     /// redo re-itemizing an entry. `RefCell` suffices: every emit site runs on
     /// the main driver thread (rayon workers never touch this).
     pub(in crate::receiver) itemize_rows: RefCell<BTreeMap<usize, Vec<String>>>,
+    /// `--list-only` rows with the flat index of their entry, collected per
+    /// sub-list and drained by [`Self::publish_list_only_entries`]. The index is
+    /// kept because entries that are not listed leave gaps.
+    pub(in crate::receiver) list_only_rows: Vec<(usize, super::ListOnlyEntry)>,
     /// Metadata-bearing itemize rows keyed by flist index, collected instead of
     /// [`Self::itemize_rows`] when a custom `--out-format` is active on a pulling
     /// client (`info_flags.out_format_active` and `client_mode`). Drained in
@@ -866,6 +870,7 @@ impl ReceiverContext {
             defer_itemize: false,
             itemize_followers_per_segment: false,
             itemize_rows: RefCell::new(BTreeMap::new()),
+            list_only_rows: Vec::new(),
             event_rows: RefCell::new(BTreeMap::new()),
             interleave_names: false,
             name_rows: RefCell::new(BTreeMap::new()),

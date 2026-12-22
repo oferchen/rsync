@@ -158,18 +158,20 @@ impl ReceiverContext {
     ///
     /// Covers the flat-index range `range`, for the per-segment INC_RECURSE
     /// walk; concatenating the ranges in order yields the whole-list listing.
+    /// Each entry comes with its flat index, which the walk order is keyed on.
     pub(in crate::receiver) fn collect_list_only_entries_in_range(
         &self,
         range: std::ops::Range<usize>,
-    ) -> Vec<ListOnlyEntry> {
-        self.file_list[range]
-            .iter()
+    ) -> Vec<(usize, ListOnlyEntry)> {
+        range
+            .clone()
+            .zip(self.file_list[range].iter())
             // upstream: generator.c:1677 - implied parents are not listed.
             // upstream: generator.c:2892 - nor are inactive slots.
-            .filter(|entry| entry.is_active() && !self.skips_implied_dir(entry))
-            .map(|entry| {
+            .filter(|(_, entry)| entry.is_active() && !self.skips_implied_dir(entry))
+            .map(|(idx, entry)| {
                 let is_symlink = entry.is_symlink();
-                ListOnlyEntry {
+                let row = ListOnlyEntry {
                     path: entry.path().clone(),
                     mode: entry.mode(),
                     size: entry.size(),
@@ -193,7 +195,8 @@ impl ReceiverContext {
                         None
                     },
                     is_symlink,
-                }
+                };
+                (idx, row)
             })
             .collect()
     }
