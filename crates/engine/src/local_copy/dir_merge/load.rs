@@ -5,7 +5,7 @@ use crate::local_copy::filter_program::{
 };
 use filters::{FilterRule, RuleSource};
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// How the merge file being parsed was NAMED.
@@ -108,14 +108,14 @@ fn name_too_long(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_FILENAME_EXCED_RANGE)
 }
 
-/// Probes `candidate` for a per-directory merge file, reporting whether there
-/// is one to load.
+/// Probes `candidate` for a per-directory merge file, reporting whether
+/// anything stands under that name. What it is, is decided on the opened
+/// descriptor by [`filters::read_per_dir_merge_file`].
 ///
-/// Returns `false` for every reason upstream has to skip a per-dir merge
-/// without failing the transfer: the file is absent, it is not a regular file,
-/// or the composed `<scanned directory>/<pattern>` name overflows the
-/// platform's path limit. The last case is announced first, at `FERROR`, with
-/// `pattern` routed through the provenance funnel; the other two are silent.
+/// Returns `false` when the file is absent, or when the composed
+/// `<scanned directory>/<pattern>` name overflows the platform's path limit.
+/// The second case is announced first, at `FERROR`, with `pattern` routed
+/// through the provenance funnel; the first is silent.
 ///
 /// upstream: exclude.c:739-744 `parse_merge_name` prints
 /// `merge-file name overflows: %s` and returns NULL, and the caller drops the
@@ -131,9 +131,9 @@ pub(crate) fn dir_merge_file_present(
     pattern: &Path,
     source: filters::RuleSource<'_>,
 ) -> Result<bool, LocalCopyError> {
-    let metadata = match fs::metadata(candidate) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+    match fs::metadata(candidate) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) if name_too_long(&error) => {
             let spelled = pattern.to_string_lossy();
             logging::emit_info_coded(
@@ -142,18 +142,14 @@ pub(crate) fn dir_merge_file_present(
                 logging::LogCode::Error,
                 filters::merge_name_overflows(&source.rule_text(&spelled)),
             );
-            return Ok(false);
+            Ok(false)
         }
-        Err(error) => {
-            return Err(LocalCopyError::io(
-                "inspect filter file",
-                candidate.to_path_buf(),
-                error,
-            ));
-        }
-    };
-
-    Ok(metadata.is_file())
+        Err(error) => Err(LocalCopyError::io(
+            "inspect filter file",
+            candidate.to_path_buf(),
+            error,
+        )),
+    }
 }
 
 /// Applies the per-directory merge `options` to `rule` as defaults.
@@ -447,6 +443,7 @@ pub(crate) fn load_dir_merge_rules_recursive(
         return Ok(DirMergeEntries::default());
     }
 
+    let per_directory = visited.is_empty();
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     visited.push(canonical);
 
@@ -456,8 +453,9 @@ pub(crate) fn load_dir_merge_rules_recursive(
     //
     // upstream: exclude.c:1683 parse_filter_file() -> syscall.c:744
     // open_no_attacker_symlinks(); trust rule at syscall.c:499.
-    let file = match open_merge_file(path) {
-        Ok(file) => file,
+    let contents = match read_merge_file(path, per_directory) {
+        Ok(Some(contents)) => contents,
+        Ok(None) => return Ok(DirMergeEntries::default()),
         // The refusal is NOT fatal. Upstream calls parse_filter_file() with
         // XFLG_ANCHORED2ABS and *not* XFLG_FATAL_ERRORS, so a merge file it
         // cannot open is silently skipped: no rule is added and the transfer
@@ -480,11 +478,6 @@ pub(crate) fn load_dir_merge_rules_recursive(
     let src_name = filters::per_dir_merge_report_name(path)
         .display()
         .to_string();
-
-    let mut contents = String::new();
-    io::BufReader::new(file)
-        .read_to_string(&mut contents)
-        .map_err(|error| LocalCopyError::io("read filter file", path, error))?;
 
     match options.parser() {
         DirMergeParser::Whitespace { enforce_kind } => {
@@ -738,12 +731,18 @@ pub(crate) fn load_dir_merge_rules_recursive(
     Ok(entries)
 }
 
-/// Open a per-directory merge file, refusing an attacker-owned symlink.
+/// Read a merge file, refusing an attacker-owned symlink. `None` adds no rules.
+///
+/// Only the `per_directory` file itself must not be a FIFO; a file that a `.`
+/// rule names may be a pipe.
 ///
 /// The platform seam lives here rather than at the call site. On non-Unix
 /// targets the ownership walk has no `st_uid` to trust and this degrades to a
-/// plain open.
-fn open_merge_file(path: &std::path::Path) -> io::Result<fs::File> {
+/// plain read.
+fn read_merge_file(path: &Path, per_directory: bool) -> io::Result<Option<String>> {
+    if per_directory {
+        return filters::read_per_dir_merge_file(path);
+    }
     #[cfg(unix)]
     {
         // Confined as well as ownership-walked: a per-directory merge file is
@@ -754,11 +753,11 @@ fn open_merge_file(path: &std::path::Path) -> io::Result<fs::File> {
         // symlink is root-owned, which the walk trusts by design.
         //
         // upstream: `rsync-3.5.2/exclude.c:1668-1684` `parse_filter_file()`.
-        fast_io::operator_open_read_confined(path)
+        fast_io::operator_read_to_string_confined(path).map(Some)
     }
     #[cfg(not(unix))]
     {
-        fs::File::open(path)
+        fs::read_to_string(path).map(Some)
     }
 }
 

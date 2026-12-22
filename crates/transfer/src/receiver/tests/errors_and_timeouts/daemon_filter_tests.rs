@@ -35,12 +35,16 @@ fn daemon_filter_set_built_from_config_rules() {
 
     let filters = filters.unwrap();
     assert!(
-        !filters.allows(std::path::Path::new("test.tmp"), false),
+        !filters
+            .allows(std::path::Path::new("test.tmp"), false)
+            .unwrap(),
         "*.tmp should be excluded by daemon filter"
     );
     // *.txt should be allowed (no matching rule)
     assert!(
-        filters.allows(std::path::Path::new("test.txt"), false),
+        filters
+            .allows(std::path::Path::new("test.txt"), false)
+            .unwrap(),
         "*.txt should be allowed through daemon filter"
     );
 }
@@ -68,12 +72,16 @@ fn daemon_filter_set_include_and_exclude() {
     let filters = ctx.daemon_filter_set().unwrap();
     // *.rs should be included (explicit include before wildcard exclude)
     assert!(
-        filters.allows(std::path::Path::new("main.rs"), false),
+        filters
+            .allows(std::path::Path::new("main.rs"), false)
+            .unwrap(),
         "*.rs should be included by daemon filter"
     );
     // *.txt should be excluded (wildcard exclude)
     assert!(
-        !filters.allows(std::path::Path::new("readme.txt"), false),
+        !filters
+            .allows(std::path::Path::new("readme.txt"), false)
+            .unwrap(),
         "*.txt should be excluded by daemon filter"
     );
 }
@@ -95,12 +103,16 @@ fn daemon_filter_set_anchored_pattern() {
     let filters = ctx.daemon_filter_set().unwrap();
     // /secret should be excluded (anchored)
     assert!(
-        !filters.allows(std::path::Path::new("secret"), false),
+        !filters
+            .allows(std::path::Path::new("secret"), false)
+            .unwrap(),
         "anchored /secret should be excluded"
     );
     // nested/secret should be allowed (anchored patterns only match at root)
     assert!(
-        filters.allows(std::path::Path::new("nested/secret"), false),
+        filters
+            .allows(std::path::Path::new("nested/secret"), false)
+            .unwrap(),
         "nested/secret should be allowed (anchored only matches root)"
     );
 }
@@ -125,11 +137,15 @@ fn daemon_filter_rules_prepended_to_receiver_deletion_chain() {
 
     let filters = ctx.daemon_filter_set().unwrap();
     assert!(
-        !filters.allows(std::path::Path::new("secret_data.bin"), false),
+        !filters
+            .allows(std::path::Path::new("secret_data.bin"), false)
+            .unwrap(),
         "secret_data.bin should be excluded by daemon filter"
     );
     assert!(
-        filters.allows(std::path::Path::new("public_data.bin"), false),
+        filters
+            .allows(std::path::Path::new("public_data.bin"), false)
+            .unwrap(),
         "public_data.bin should be allowed through daemon filter"
     );
 }
@@ -158,23 +174,25 @@ fn refused_directory_swallows_its_contents_without_a_second_report() {
         .expect("the module declares a rule");
 
     assert!(
-        filters.refuses_ancestor("dir.secret/inner.txt"),
+        filters.refuses_ancestor("dir.secret/inner.txt").unwrap(),
         "a file under a refused directory is dropped silently, not reported again"
     );
     assert!(
-        filters.refuses_ancestor("dir.secret/deep/inner.txt"),
+        filters
+            .refuses_ancestor("dir.secret/deep/inner.txt")
+            .unwrap(),
         "the skip applies at every depth below the refused directory"
     );
     assert!(
-        !filters.refuses_ancestor("sub/nested.secret"),
+        !filters.refuses_ancestor("sub/nested.secret").unwrap(),
         "the entry's own name is the outer refusal's business, not the ancestor probe's"
     );
     assert!(
-        !filters.refuses_ancestor("top.secret"),
+        !filters.refuses_ancestor("top.secret").unwrap(),
         "a top-level entry has no ancestor to inherit a refusal from"
     );
     assert!(
-        !filters.refuses_ancestor("sub/fine.txt"),
+        !filters.refuses_ancestor("sub/fine.txt").unwrap(),
         "an allowed tree must not be swallowed"
     );
 }

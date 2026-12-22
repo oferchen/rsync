@@ -142,6 +142,16 @@ pub(crate) fn local_failure_error(
     if let Some(failed) = DestRootSelectError::of(error) {
         return program_line_error(format!("[{who}] {failed}"), ExitCode::FileSelect, role);
     }
+    // upstream: exclude.c:1711-1716 parse_filter_file() - rsyserr() then
+    // exit_cleanup(RERR_FILEIO). The receiving side reads per-directory filter
+    // files only in its delete pass, which is the generator's.
+    if let Some(stop) = filters::PerDirMergeStop::of(error) {
+        let role = match side {
+            ReportingSide::PostFork { .. } => Role::Generator,
+            _ => role,
+        };
+        return program_line_error(format!("[{role}] {stop}"), ExitCode::FileIo, role);
+    }
     // upstream: token.c - a compression library failure is
     // rprintf(FERROR, ...) of a fixed line, then exit_cleanup(RERR_STREAMIO).
     if let Some(failed) = CodecFailure::of(error) {

@@ -24,7 +24,107 @@
 //!   rule is at `syscall.c:499`.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// A per-directory merge file whose rules cannot be known, which ends the run.
+///
+/// rsync 3.5.2 waits in open() for a writer (exclude.c:1683). Waiting would let
+/// whoever can write to a scanned directory block every transfer of it, and
+/// going on without the rules would let `--delete` remove what they protect.
+#[derive(Debug)]
+pub struct PerDirMergeStop {
+    path: PathBuf,
+    reason: String,
+}
+
+impl PerDirMergeStop {
+    /// Returns the stop carried by `error`, if it is one.
+    #[must_use]
+    pub fn of(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref()
+    }
+
+    /// The same stop, naming its file relative to the first of `roots` that
+    /// holds it, or by its last component when none does.
+    ///
+    /// A daemon passes the spellings of its module's root: the line goes to the
+    /// client, which must not learn where the module is.
+    #[must_use]
+    pub fn relative_to(&self, roots: &[&Path]) -> io::Error {
+        let name = roots
+            .iter()
+            .find_map(|root| self.path.strip_prefix(root).ok())
+            .or_else(|| self.path.file_name().map(Path::new))
+            .unwrap_or(Path::new("."));
+        io::Error::other(Self {
+            path: name.to_path_buf(),
+            reason: self.reason.clone(),
+        })
+    }
+
+    fn into_io(path: &Path, reason: String) -> io::Error {
+        io::Error::other(Self {
+            path: crate::per_dir_merge_report_name(path),
+            reason,
+        })
+    }
+}
+
+/// upstream: exclude.c:1711-1716 parse_filter_file() - the line for a filter
+/// file that cannot be opened, before `exit_cleanup(RERR_FILEIO)`.
+impl std::fmt::Display for PerDirMergeStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "failed to open exclude file {}: {}",
+            self.path.display(),
+            self.reason
+        )
+    }
+}
+
+impl std::error::Error for PerDirMergeStop {}
+
+/// Reads the merge file a per-directory rule names in a scanned directory.
+/// `None` adds no rules.
+///
+/// The file is opened as by the other merge files, but without waiting for the
+/// other end of a FIFO.
+///
+/// upstream: exclude.c:1703-1722 parse_filter_file() - a file that cannot be
+/// opened is skipped without `XFLG_FATAL_ERRORS`, which the per-directory calls
+/// (exclude.c:827, :912) do not pass.
+///
+/// # Errors
+///
+/// An error carrying a [`PerDirMergeStop`] when the file is a FIFO, or when
+/// another process holds a lease on it that cannot be waited for. Any other
+/// read error as it is.
+pub fn read_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> {
+    #[cfg(unix)]
+    let read = fast_io::operator_read_scanned_file_confined(path);
+    #[cfg(not(unix))]
+    let read = std::fs::read_to_string(path).map(Some);
+    match read {
+        Ok(Some(contents)) => Ok(Some(contents)),
+        Ok(None) => Err(PerDirMergeStop::into_io(path, "it is a FIFO".to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(PerDirMergeStop::into_io(
+            path,
+            logging::upstream_errno_text(&error),
+        )),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::PermissionDenied
+                    | io::ErrorKind::NotADirectory
+            ) || is_refusal(&error) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
 
 /// Read a per-directory merge file, refusing an attacker-owned symlink and any
 /// path that resolves outside the session's confinement root.
@@ -103,6 +203,29 @@ pub(crate) fn is_refusal(error: &io::Error) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// A daemon's client must not learn where the module is, also when the
+    /// file is spelled through another path than the module.
+    #[test]
+    fn a_stop_is_named_below_the_root_or_by_its_last_component() {
+        let error = PerDirMergeStop::into_io(Path::new("/srv/real/m/.rules"), "why".to_owned());
+        let stop = PerDirMergeStop::of(&error).expect("a stop");
+        for (roots, name) in [
+            (&["/srv/link", "/srv/real"][..], "m/.rules"),
+            (&["/"], "srv/real/m/.rules"),
+            (&["/srv/other"], ".rules"),
+            (&[], ".rules"),
+        ] {
+            let roots: Vec<&Path> = roots.iter().map(Path::new).collect();
+            let named = stop.relative_to(&roots);
+            assert!(PerDirMergeStop::of(&named).is_some(), "{roots:?}");
+            assert_eq!(
+                named.to_string(),
+                format!("failed to open exclude file {name}: why"),
+                "{roots:?}"
+            );
+        }
+    }
 
     /// The refusal predicate must recognise the walk's `ELOOP` and nothing else.
     ///

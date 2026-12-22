@@ -472,6 +472,10 @@ impl DirPlan {
 ///
 /// Returns whether the subtree holds nothing the filters keep and could be
 /// listed in full, so it may be removed wholesale.
+///
+/// # Errors
+///
+/// As [`DeletionFilter::enter`].
 #[allow(clippy::too_many_arguments)]
 fn record_doomed_dir_descendants(
     #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
@@ -482,7 +486,7 @@ fn record_doomed_dir_descendants(
     filter: &mut DeletionFilter<'_>,
     notices: &mut Vec<DeleteNotice>,
     out: &mut Vec<DeletedEntry>,
-) -> bool {
+) -> io::Result<bool> {
     let children = match read_dir_children(
         #[cfg(unix)]
         sandbox,
@@ -494,12 +498,12 @@ fn record_doomed_dir_descendants(
         Err(error) => match DeleteNotice::list_failed(path, error) {
             Some(notice) => {
                 notices.push(notice);
-                return false;
+                return Ok(false);
             }
-            None => return true,
+            None => return Ok(true),
         },
     };
-    let guard = filter.enter(path);
+    let guard = filter.enter(path)?;
     let mut emptied = true;
     for (name, is_dir, is_symlink) in children {
         let child_rel = rel.join(&name);
@@ -520,7 +524,7 @@ fn record_doomed_dir_descendants(
                 filter,
                 notices,
                 out,
-            )
+            )?
         {
             // upstream: delete.c:178-180 - named in the walk's own order,
             // after the victims below it and before the ones after it.
@@ -553,7 +557,7 @@ fn record_doomed_dir_descendants(
         });
     }
     filter.leave(guard);
-    emptied
+    Ok(emptied)
 }
 
 /// The deletion filter a doomed subtree is judged by.
@@ -577,10 +581,14 @@ impl DeletionFilter<'_> {
 
     /// Loads `path`'s merge files. A merge file that cannot be read is
     /// skipped, as the transfer-side walk skips it.
-    fn enter(&mut self, path: &Path) -> Option<filters::DirFilterGuard> {
+    ///
+    /// # Errors
+    ///
+    /// An error carrying a [`filters::PerDirMergeStop`], which ends the run.
+    fn enter(&mut self, path: &Path) -> io::Result<Option<filters::DirFilterGuard>> {
         match self {
-            Self::PerDir(chain) => chain.enter_directory(path).ok(),
-            Self::Flat(_) => None,
+            Self::PerDir(chain) => chain.enter_unless_stopped(path),
+            Self::Flat(_) => Ok(None),
         }
     }
 
@@ -1057,7 +1065,7 @@ impl ReceiverContext {
                     &mut filter,
                     &mut notices,
                     &mut subtree,
-                );
+                )?;
                 io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
                 let backup = VictimBackupPolicy {
                     enabled: true,
@@ -1610,7 +1618,7 @@ impl ReceiverContext {
                 .is_some_and(|dir| dir.is_relative() || dir.starts_with(&dest_dir_owned));
         let apply_flat_chain = Arc::clone(&flat_chain);
         let apply_merge_chain = Arc::clone(&merge_chain);
-        let mut plans: Vec<DirPlan> =
+        let mut plans: Vec<io::Result<DirPlan>> =
             crate::parallel_io::map_blocking(dirs_to_scan, threshold, move |dir_relative| {
                 let dest_dir_owned = &plan_dest_dir;
                 let dest_path = if dir_relative.as_os_str() == "." {
@@ -1621,7 +1629,7 @@ impl ReceiverContext {
                 let mut plan = DirPlan::default();
 
                 let Some(keep) = dir_children.get(&dir_relative) else {
-                    return plan;
+                    return Ok(plan);
                 };
 
                 #[cfg(unix)]
@@ -1648,7 +1656,7 @@ impl ReceiverContext {
                         Err(error) => {
                             plan.notices
                                 .extend(DeleteNotice::list_failed(&dest_path, error));
-                            return plan;
+                            return Ok(plan);
                         }
                     }
                 };
@@ -1658,7 +1666,7 @@ impl ReceiverContext {
                     Err(error) => {
                         plan.notices
                             .extend(DeleteNotice::list_failed(&dest_path, error));
-                        return plan;
+                        return Ok(plan);
                     }
                 };
 
@@ -1672,7 +1680,7 @@ impl ReceiverContext {
                 // reloads onto its own clone of the merge chain.
                 let mut local_chain = if needs_perdir_merge {
                     let mut chain = (*merge_chain).clone();
-                    chain.reload_for_directory(dest_dir_owned, &dir_relative);
+                    chain.reload_for_directory(dest_dir_owned, &dir_relative)?;
                     Some(chain)
                 } else {
                     None
@@ -1805,7 +1813,7 @@ impl ReceiverContext {
                             &mut filter,
                             &mut plan.notices,
                             &mut subtree,
-                        );
+                        )?;
                     let mode = victim_mode(
                         capture_mode,
                         #[cfg(unix)]
@@ -1830,7 +1838,7 @@ impl ReceiverContext {
                         subtree,
                     });
                 }
-                plan
+                Ok(plan)
             });
 
         // upstream: generator.c:339-346 - the directory whose listing failed
@@ -1845,13 +1853,16 @@ impl ReceiverContext {
         } else {
             plans
                 .iter()
-                .position(DirPlan::list_failed)
+                .position(|plan| plan.as_ref().is_ok_and(DirPlan::list_failed))
                 .map(|failed| failed + 1)
         };
         let blocked = blocked_from.is_some_and(|end| end < plans.len());
         if let Some(end) = blocked_from {
             plans.truncate(end);
         }
+        // A directory whose rules cannot be known ends the run here, before
+        // any directory of the pass has lost an entry.
+        let mut plans = plans.into_iter().collect::<io::Result<Vec<DirPlan>>>()?;
         for plan in &mut plans {
             let notices = std::mem::take(&mut plan.notices);
             if collect_only {
@@ -1864,7 +1875,7 @@ impl ReceiverContext {
         #[cfg(unix)]
         let exec_sandbox = sandbox_for_workers;
         let am_root = self.config.am_root().is_set();
-        let per_dir_results: Vec<(DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>)> =
+        let per_dir_results: Vec<io::Result<(DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>)>> =
             crate::parallel_io::map_blocking(plans, threshold, move |plan| {
                 #[cfg(unix)]
                 let sandbox_ref = exec_sandbox.as_deref();
@@ -1916,11 +1927,13 @@ impl ReceiverContext {
                                 .parent()
                                 .filter(|parent| !parent.as_os_str().is_empty())
                                 .unwrap_or(Path::new("."));
-                            let mut chain = needs_perdir_merge.then(|| {
+                            let mut chain = if needs_perdir_merge {
                                 let mut chain = (*apply_merge_chain).clone();
-                                chain.reload_for_directory(&dest_dir_owned, parent);
-                                chain
-                            });
+                                chain.reload_for_directory(&dest_dir_owned, parent)?;
+                                Some(chain)
+                            } else {
+                                None
+                            };
                             let mut filter = match chain.as_mut() {
                                 Some(chain) => DeletionFilter::PerDir(chain),
                                 None => DeletionFilter::Flat(&apply_flat_chain),
@@ -1935,7 +1948,7 @@ impl ReceiverContext {
                                 &mut filter,
                                 &mut notices,
                                 &mut subtree,
-                            )
+                            )?
                         } else {
                             emptied
                         };
@@ -2015,7 +2028,7 @@ impl ReceiverContext {
                         }
                     }
                 }
-                (stats, deleted_paths, notices)
+                Ok((stats, deleted_paths, notices))
             });
 
         // upstream: generator.c:330-331 - the parallel scan above ran the
@@ -2027,7 +2040,8 @@ impl ReceiverContext {
         let mut combined = DeleteStats::new();
         let mut all_deleted: Vec<DeletedEntry> = Vec::new();
         // (populated below; reordered post-loop by order_deletions_upstream)
-        for (s, deleted_paths, notices) in per_dir_results {
+        for result in per_dir_results {
+            let (s, deleted_paths, notices) = result?;
             io_err_bits |= self.report_delete_notices(writer, dest_dir, notices);
             combined.files = combined.files.saturating_add(s.files);
             combined.dirs = combined.dirs.saturating_add(s.dirs);
@@ -2331,7 +2345,7 @@ impl ReceiverContext {
             let mut local_chain = if needs_perdir_merge {
                 let mut chain = deletion_chain.clone();
                 chain.set_transfer_root(dest_dir.to_path_buf());
-                chain.reload_for_directory(dest_dir, dir_relative);
+                chain.reload_for_directory(dest_dir, dir_relative)?;
                 Some(chain)
             } else {
                 None
@@ -2724,7 +2738,7 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         };
         sort_reverse_dirlist_by(&mut children, |child| (Path::new(&child.0), child.1));
 
-        let guard = filter.enter(path);
+        let guard = filter.enter(path)?;
         let mut all_removed = true;
         for (child_name, child_is_dir, child_is_symlink) in children {
             let child_rel = rel.join(&child_name);
@@ -3416,7 +3430,8 @@ mod tests {
             &mut DeletionFilter::Flat(&filters::FilterChain::empty()),
             &mut Vec::new(),
             &mut out,
-        );
+        )
+        .unwrap();
 
         let mut got: Vec<String> = out
             .iter()

@@ -271,6 +271,50 @@ impl ReceiverContext {
         }
     }
 
+    /// Whether the module's daemon filter refuses the directory `entry`,
+    /// reporting the refusal the way `recv_generator()` does.
+    ///
+    /// # Errors
+    ///
+    /// As [`DaemonFilterGate::allows`](crate::receiver::DaemonFilterGate::allows).
+    fn daemon_refuses_dir<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        filters: Option<&mut crate::receiver::DaemonFilterGate>,
+        writer: &mut W,
+        entry: &FileEntry,
+    ) -> io::Result<bool> {
+        let Some(filters) = filters else {
+            return Ok(false);
+        };
+        // upstream: generator.c:1699 check_filter() sees the raw name bytes,
+        // so the gate is probed with the path itself.
+        let name = entry.path();
+        if name.as_os_str() == "." || name.as_os_str().is_empty() {
+            return Ok(false);
+        }
+        // upstream: generator.c:1685-1695 - a directory below an
+        // already-refused one is dropped in silence; only the outermost
+        // refusal is reported.
+        if filters.refuses_ancestor(name)? {
+            return Ok(true);
+        }
+        if filters.allows(name, true)? {
+            return Ok(false);
+        }
+        let _ = self.emit_error_xfer_line(
+            writer,
+            Self::daemon_refusal_line("directory", &entry.name_bytes()),
+        );
+        // upstream: generator.c:1710-1711 jumps to `skipping_dir_contents`,
+        // whose FERROR notice (generator.c:1883) announces that the
+        // directory's contents are being dropped.
+        let _ = self.emit_error_line(
+            writer,
+            "*** Skipping any contents from this failed directory ***\n",
+        );
+        Ok(true)
+    }
+
     /// Creates directories from the file list, applying metadata in parallel.
     ///
     /// Two-phase approach: directory creation is sequential (cheap, respects
@@ -316,37 +360,13 @@ impl ReceiverContext {
             .file_list
             .iter_indexed()
             .filter(|(_, e)| e.is_dir())
-            .filter(|(_, e)| {
-                if let Some(filters) = daemon_filters.as_mut() {
-                    // upstream: generator.c:1699 check_filter() sees the raw
-                    // name bytes, so the gate is probed with the path itself.
-                    let name = e.path();
-                    if name.as_os_str() != "." && !name.as_os_str().is_empty() {
-                        // upstream: generator.c:1685-1695 - a directory below an
-                        // already-refused one is dropped in silence; only the
-                        // outermost refusal is reported.
-                        if filters.refuses_ancestor(name) {
-                            return false;
-                        }
-                        if !filters.allows(name, true) {
-                            let _ = self.emit_error_xfer_line(
-                                writer,
-                                Self::daemon_refusal_line("directory", &e.name_bytes()),
-                            );
-                            // upstream: generator.c:1710-1711 jumps to
-                            // `skipping_dir_contents`, whose FERROR notice
-                            // (generator.c:1883) announces that the directory's
-                            // contents are being dropped.
-                            let _ = self.emit_error_line(
-                                writer,
-                                "*** Skipping any contents from this failed directory ***\n",
-                            );
-                            return false;
-                        }
-                    }
-                }
-                true
+            .filter_map(|(idx, e)| {
+                self.daemon_refuses_dir(daemon_filters.as_mut(), writer, e)
+                    .map(|refused| (!refused).then_some((idx, e)))
+                    .transpose()
             })
+            .collect::<io::Result<Vec<_>>>()?
+            .into_iter()
             // upstream: generator.c:1848 - an implied parent is skipped after the
             // daemon filter has had its say.
             .filter(|(_, e)| !self.skips_implied_dir(e))

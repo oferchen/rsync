@@ -637,30 +637,34 @@ impl ReceiverContext {
     /// excluded regular file, symlink, device, special or hard-link follower
     /// is refused as a `file`. An entry below an already-refused directory is
     /// dropped in silence (generator.c:1647-1655).
+    ///
+    /// # Errors
+    ///
+    /// As [`DaemonFilterGate::allows`](super::daemon_filter::DaemonFilterGate::allows).
     pub(in crate::receiver) fn daemon_refuses_non_dir<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         filters: Option<&mut super::daemon_filter::DaemonFilterGate>,
         writer: &mut W,
         entry: &FileEntry,
-    ) -> bool {
+    ) -> std::io::Result<bool> {
         let Some(filters) = filters else {
-            return false;
+            return Ok(false);
         };
         let name = entry.path();
         if name.as_os_str() == "." {
-            return false;
+            return Ok(false);
         }
-        if filters.refuses_ancestor(name) {
-            return true;
+        if filters.refuses_ancestor(name)? {
+            return Ok(true);
         }
-        if filters.allows(name, false) {
-            return false;
+        if filters.allows(name, false)? {
+            return Ok(false);
         }
         let _ = self.emit_error_xfer_line(
             writer,
             Self::daemon_refusal_line("file", &entry.name_bytes()),
         );
-        true
+        Ok(true)
     }
 
     /// Reports a failed generator-side operation the way upstream's

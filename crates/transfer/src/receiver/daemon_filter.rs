@@ -24,6 +24,7 @@
 //! merge configurations only when the delete pass is active; the module's
 //! plain rules always apply.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use filters::{DirMergeConfig, FilterChain, FilterSet};
@@ -104,10 +105,18 @@ impl DaemonFilterGate {
     /// upstream, where `recv_generator` refuses a directory before the
     /// `delete_during` branch below it pushes that directory's filters
     /// (`generator.c:1662` precedes `generator.c:1924-1929`).
-    pub(in crate::receiver) fn allows(&mut self, name: impl AsRef<Path>, is_dir: bool) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// An error carrying a [`filters::PerDirMergeStop`], which ends the run.
+    pub(in crate::receiver) fn allows(
+        &mut self,
+        name: impl AsRef<Path>,
+        is_dir: bool,
+    ) -> io::Result<bool> {
         let name = name.as_ref();
         let directory = name.parent().unwrap_or(Path::new(""));
-        self.chain_for(directory).allows(name, is_dir)
+        Ok(self.chain_for(directory)?.allows(name, is_dir))
     }
 
     /// Reports whether any ancestor directory of `name` is refused, in which
@@ -125,12 +134,25 @@ impl DaemonFilterGate {
     /// - `generator.c:1648-1659` - `if (skip_dir) { if (is_below(file, skip_dir)) ... return; }`
     /// - `generator.c:1673-1674` / `generator.c:1883-1885` - a refused directory
     ///   jumps to `skipping_dir_contents`, which assigns `skip_dir = file`
-    pub(in crate::receiver) fn refuses_ancestor(&mut self, name: impl AsRef<Path>) -> bool {
-        name.as_ref()
+    ///
+    /// # Errors
+    ///
+    /// As [`allows`](Self::allows).
+    pub(in crate::receiver) fn refuses_ancestor(
+        &mut self,
+        name: impl AsRef<Path>,
+    ) -> io::Result<bool> {
+        for ancestor in name
+            .as_ref()
             .ancestors()
             .skip(1)
             .take_while(|ancestor| !ancestor.as_os_str().is_empty())
-            .any(|ancestor| !self.allows(ancestor, true))
+        {
+            if !self.allows(ancestor, true)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Returns the rule chain as it stands inside `directory`, reloading that
@@ -141,9 +163,9 @@ impl DaemonFilterGate {
     /// and directory passes do not descend in a single ordered walk, so the
     /// state is rebuilt from the destination root instead of popped down to a
     /// depth; the loaded rules are the same either way.
-    fn chain_for(&mut self, directory: &Path) -> &FilterChain {
+    fn chain_for(&mut self, directory: &Path) -> io::Result<&FilterChain> {
         if !self.per_dir {
-            return &self.prototype;
+            return Ok(&self.prototype);
         }
         if self
             .loaded
@@ -151,14 +173,14 @@ impl DaemonFilterGate {
             .is_none_or(|(loaded, _)| loaded != directory)
         {
             let mut chain = self.prototype.clone();
-            chain.reload_for_directory(&self.dest_dir, directory);
+            chain.reload_for_directory(&self.dest_dir, directory)?;
             self.loaded = Some((directory.to_path_buf(), chain));
         }
-        &self
+        Ok(&self
             .loaded
             .as_ref()
             .expect("the directory was just loaded")
-            .1
+            .1)
     }
 }
 
@@ -226,11 +248,11 @@ mod tests {
             .expect("a merge directive alone builds a gate");
 
         assert!(
-            !gate.allows("sub/bait.txt", false),
+            !gate.allows("sub/bait.txt", false).unwrap(),
             "sub/.rsync-filter excludes bait.txt, so the receiver must refuse it"
         );
         assert!(
-            gate.allows("sub/keep.txt", false),
+            gate.allows("sub/keep.txt", false).unwrap(),
             "the sibling control must not be swept up"
         );
     }
@@ -248,11 +270,11 @@ mod tests {
             .expect("a merge directive alone builds a gate");
 
         assert!(
-            gate.allows("bait.txt", false),
+            gate.allows("bait.txt", false).unwrap(),
             "a root-level name is not governed by sub/.rsync-filter"
         );
         assert!(
-            !gate.allows("sub/bait.txt", false),
+            !gate.allows("sub/bait.txt", false).unwrap(),
             "the same name inside sub/ still is"
         );
     }
@@ -265,10 +287,10 @@ mod tests {
         let mut gate = DaemonFilterGate::new(None, &merge_configs(), dest.path(), None)
             .expect("a merge directive alone builds a gate");
 
-        assert!(!gate.allows("sub/bait.txt", false));
-        assert!(gate.allows("bait.txt", false));
-        assert!(!gate.allows("sub/bait.txt", false));
-        assert!(gate.allows("bait.txt", false));
+        assert!(!gate.allows("sub/bait.txt", false).unwrap());
+        assert!(gate.allows("bait.txt", false).unwrap());
+        assert!(!gate.allows("sub/bait.txt", false).unwrap());
+        assert!(gate.allows("bait.txt", false).unwrap());
     }
 
     /// With no merge directive live - which is what the gate is handed when
@@ -287,11 +309,11 @@ mod tests {
             .expect("plain rules alone build a gate");
 
         assert!(
-            gate.allows("sub/bait.txt", false),
+            gate.allows("sub/bait.txt", false).unwrap(),
             "the merge file must stay unread when no merge directive is live"
         );
         assert!(
-            !gate.allows("plain.txt", false),
+            !gate.allows("plain.txt", false).unwrap(),
             "the module's plain rules apply with or without the delete pass"
         );
     }
@@ -320,22 +342,31 @@ mod tests {
         let mut root =
             DaemonFilterGate::new(Some(&globals), &[], module.path(), Some(module.path()))
                 .expect("plain rules build a gate");
-        assert!(!root.allows("a1", false), "/a1 names the module's a1");
-        assert!(!root.allows("d/a1", false), "/d/a1 names the module's d/a1");
-        assert!(root.allows("keep", false), "an unnamed sibling is kept");
         assert!(
-            root.allows("d/keep", false),
+            !root.allows("a1", false).unwrap(),
+            "/a1 names the module's a1"
+        );
+        assert!(
+            !root.allows("d/a1", false).unwrap(),
+            "/d/a1 names the module's d/a1"
+        );
+        assert!(
+            root.allows("keep", false).unwrap(),
+            "an unnamed sibling is kept"
+        );
+        assert!(
+            root.allows("d/keep", false).unwrap(),
             "an unnamed nested sibling is kept"
         );
 
         let mut nested = DaemonFilterGate::new(Some(&globals), &[], &sub, Some(module.path()))
             .expect("plain rules build a gate");
         assert!(
-            !nested.allows("a1", false),
+            !nested.allows("a1", false).unwrap(),
             "a1 under mod/d/ is the module's d/a1"
         );
         assert!(
-            nested.allows("d/a1", false),
+            nested.allows("d/a1", false).unwrap(),
             "mod/d/d/a1 is not named by either rule"
         );
     }
@@ -362,7 +393,7 @@ mod tests {
             DaemonFilterGate::new(Some(&globals), &[], &alias, Some(module.path()))
                 .expect("plain rules build a gate");
         assert!(
-            through_alias.allows("f0", false),
+            through_alias.allows("f0", false).unwrap(),
             "blink/f0 is not named by /secret/"
         );
 
@@ -371,7 +402,7 @@ mod tests {
             DaemonFilterGate::new(Some(&globals), &[], &direct, Some(module.path()))
                 .expect("plain rules build a gate");
         assert!(
-            !into_secret.allows("f0", false),
+            !into_secret.allows("f0", false).unwrap(),
             "secret/f0 is named by /secret/ when the destination is spelled secret"
         );
     }
@@ -382,5 +413,24 @@ mod tests {
     fn an_empty_module_builds_no_gate() {
         let dest = dest_with_merge_file();
         assert!(DaemonFilterGate::new(None, &[], dest.path(), None).is_none());
+    }
+
+    /// A name must not be judged without the rules of a FIFO: the module may
+    /// hide it.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_under_the_merge_files_name_stops_the_run() {
+        let dest = tempfile::tempdir().expect("tempdir");
+        fs::create_dir(dest.path().join("sub")).expect("create sub");
+        fast_io::mkfifo(&dest.path().join("sub/.rsync-filter"), 0o600).expect("mkfifo");
+        let mut gate = DaemonFilterGate::new(None, &merge_configs(), dest.path(), None)
+            .expect("a live merge rule needs a gate");
+        assert!(gate.allows("sub", true).unwrap());
+        for error in [
+            gate.allows("sub/bait.txt", false).unwrap_err(),
+            gate.refuses_ancestor("sub/d/bait.txt").unwrap_err(),
+        ] {
+            assert!(filters::PerDirMergeStop::of(&error).is_some(), "{error}");
+        }
     }
 }
