@@ -1899,8 +1899,8 @@ fn outside_temp_dir_swapped_for_a_symlink(staging: &Path) -> (PathBuf, PathBuf, 
 /// WHY: a temp outside the destination is an operator path. 3.5.2 opens it
 /// through the ownership walk, which refuses a symlink owned by neither root
 /// nor the receiving user with ELOOP, so the epoch is refused
-/// (rsync.c:616-637, :772-777); the rename resolves that side through the
-/// same walk and is refused too (syscall.c:2128-2141). A path stamp or rename
+/// (rsync.c:616-634, :772-777); the rename resolves that side through the
+/// same walk and is refused too (syscall.c:2126-2141). A path stamp or rename
 /// follows the link and zeroes, then moves, a file outside the transfer.
 #[cfg(unix)]
 #[test]
@@ -2091,7 +2091,7 @@ fn abort_partial_follows_the_receivers_own_outside_temp_dir_symlink() {
 /// A completed file's commit rename from an absolute `--temp-dir` that became
 /// another user's symlink is refused; nothing outside is moved into place.
 ///
-/// WHY: syscall.c:2128-2141 do_rename_at() resolves an absolute side through
+/// WHY: syscall.c:2126-2141 do_rename_at() resolves an absolute side through
 /// the ownership walk. A path rename follows the link and installs a file the
 /// sender never sent.
 #[cfg(unix)]
@@ -2143,43 +2143,138 @@ fn commit_rename_follows_an_outside_temp_dir_symlink_under_the_optout() {
     assert_eq!(fs::read(&final_path).unwrap(), b"decoy");
 }
 
+/// A socket standing at the outside temp's name, stamped 1500000000.
+///
+/// Opening a socket fails with neither ELOOP nor a permission error, for root
+/// and for any other user, so both `am_root` arms run whoever runs the test.
+#[cfg(unix)]
+fn stamp_an_unopenable_outside_temp(am_root: bool) -> i64 {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    fs::create_dir(&dest_dir).unwrap();
+    let temp_path = staging.join("t.sock");
+    let _socket = std::os::unix::net::UnixListener::bind(&temp_path).expect("bind");
+    fast_io::set_path_times(
+        &temp_path,
+        None,
+        Some(filetime::FileTime::from_unix_time(1_500_000_000, 0)),
+        false,
+    )
+    .expect("backdate");
+    let refused = fs::File::open(&temp_path).expect_err("a socket cannot be opened");
+    assert_ne!(refused.raw_os_error(), Some(fast_io::errno::ELOOP));
+
+    let config = DiskCommitConfig {
+        am_root: protocol::AmRoot::resolve(Some(am_root), false, false),
+        ..abort_partial_config(&dest_dir)
+    };
+    commit::stamp_abort_epoch(&config, &temp_path);
+    own_mtime_secs(&temp_path)
+}
+
 /// An unprivileged receiver that cannot open its outside temp for a reason
-/// other than a refused symlink still stamps it by path; a privileged one
-/// does not.
+/// other than a refused symlink still stamps it by path.
 ///
 /// WHY: op_pin refuses only when `am_root != 0 || errno == ELOOP`
-/// (rsync.c:635); otherwise set_file_attrs() falls back to the path call.
+/// (rsync.c:633); otherwise set_file_attrs() falls back to the path call.
 #[cfg(unix)]
 #[test]
-fn abort_epoch_on_an_unopenable_outside_temp_falls_back_only_when_unprivileged() {
-    use std::os::unix::fs::PermissionsExt;
-    if rustix::process::geteuid().is_root() {
-        return;
-    }
-    for (am_root, expected) in [
-        (protocol::AmRoot::resolve(Some(false), false, false), 0),
-        (
-            protocol::AmRoot::resolve(Some(true), false, false),
-            1_500_000_000,
-        ),
-    ] {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let staging = fs::canonicalize(tmp.path()).expect("canon");
-        let dest_dir = staging.join("dest");
-        fs::create_dir(&dest_dir).unwrap();
-        let tmpd = staging.join("tmpd");
-        fs::create_dir(&tmpd).unwrap();
-        let temp_path = tmpd.join(".payload.bin.tmp");
-        fs::write(&temp_path, b"partial").unwrap();
-        set_mtime_secs(&temp_path, 1_500_000_000);
-        fs::set_permissions(&temp_path, fs::Permissions::from_mode(0o000)).unwrap();
+fn abort_epoch_on_an_unopenable_outside_temp_falls_back_when_unprivileged() {
+    assert_eq!(stamp_an_unopenable_outside_temp(false), 0);
+}
 
-        let config = DiskCommitConfig {
-            am_root,
-            ..abort_partial_config(&dest_dir)
-        };
-        commit::stamp_abort_epoch(&config, &temp_path);
+/// A privileged receiver treats any failed open of its outside temp as a race
+/// and leaves the file alone.
+///
+/// WHY: root can open every file it staged, so 3.5.2 takes any failure for a
+/// swapped leaf and refuses (rsync.c:620-634).
+#[cfg(unix)]
+#[test]
+fn abort_epoch_on_an_unopenable_outside_temp_is_refused_when_privileged() {
+    assert_eq!(stamp_an_unopenable_outside_temp(true), 1_500_000_000);
+}
 
-        assert_eq!(own_mtime_secs(&temp_path), expected, "am_root {am_root:?}");
+/// An outside temp `staging/tmpd/t` and a destination directory `dest/d` that
+/// is a symlink to `link_target`. Returns `(dest_dir, temp_path)`.
+#[cfg(unix)]
+fn destination_directory_is_a_symlink(staging: &Path, link_target: &Path) -> (PathBuf, PathBuf) {
+    let dest_dir = staging.join("dest");
+    for dir in [&dest_dir, &dest_dir.join("real"), &staging.join("outside")] {
+        fs::create_dir(dir).unwrap();
     }
+    fs::create_dir(staging.join("tmpd")).unwrap();
+    std::os::unix::fs::symlink(link_target, dest_dir.join("d")).unwrap();
+    let temp_path = staging.join("tmpd").join("t");
+    fs::write(&temp_path, b"received").unwrap();
+    (dest_dir, temp_path)
+}
+
+/// An outside temp does not loosen the destination side of its rename: a
+/// destination directory that became a symlink leaving the tree is refused,
+/// even when the receiving user owns the symlink.
+///
+/// WHY: do_rename_at() confines each side on its own, so "an absolute source
+/// never disables confinement of a relative destination" (syscall.c:2126-2133,
+/// :2179-2191). The ownership walk used for the temp side would follow this
+/// symlink and publish the file outside the destination.
+#[cfg(unix)]
+#[test]
+fn commit_rename_from_an_outside_temp_refuses_a_destination_symlink_leaving_the_tree() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let outside = staging.join("outside");
+    let (dest_dir, temp_path) = destination_directory_is_a_symlink(&staging, &outside);
+
+    let config = abort_partial_config(&dest_dir);
+    let error = commit::rename_config_sandboxed(&config, &temp_path, &dest_dir.join("d/f"))
+        .expect_err("the destination side stays confined");
+
+    assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    assert_eq!(fs::read(&temp_path).unwrap(), b"received");
+}
+
+/// A destination directory symlink that stays inside the tree is followed by
+/// the rename from an outside temp.
+///
+/// WHY: secure_relative_dirfd() follows a relative in-tree symlink
+/// (syscall.c:2179-2191); refusing it would lose the file.
+#[cfg(unix)]
+#[test]
+fn commit_rename_from_an_outside_temp_follows_an_in_tree_destination_symlink() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, temp_path) = destination_directory_is_a_symlink(&staging, Path::new("real"));
+
+    let config = abort_partial_config(&dest_dir);
+    commit::rename_config_sandboxed(&config, &temp_path, &dest_dir.join("d/f")).expect("rename");
+
+    assert_eq!(fs::read(dest_dir.join("real/f")).unwrap(), b"received");
+}
+
+/// With `--insecure-links` the destination side of that rename follows a
+/// symlink leaving the tree too.
+///
+/// WHY: under the opt-out do_rename_at() is do_rename() for both sides
+/// (syscall.c:2091-2092), and only the plain rename reaches this target: the
+/// confined rename refuses it whatever the opt-out says.
+#[cfg(unix)]
+#[test]
+fn commit_rename_follows_a_destination_symlink_leaving_the_tree_under_the_optout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let outside = staging.join("outside");
+    let (dest_dir, temp_path) = destination_directory_is_a_symlink(&staging, &outside);
+
+    // Process-global; nextest runs each test in its own process.
+    fast_io::confinement::install_local_session(
+        fast_io::confinement::LocalInsecureLinks::from_local_flag(true),
+        None,
+    );
+    let config = abort_partial_config(&dest_dir);
+    commit::rename_config_sandboxed(&config, &temp_path, &dest_dir.join("d/f"))
+        .expect("the opt-out keeps upstream's plain rename");
+
+    assert_eq!(fs::read(outside.join("f")).unwrap(), b"received");
 }
