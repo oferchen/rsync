@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::local_copy::overrides::device_identifier;
 use crate::local_copy::{
-    CopyContext, DeletePassDir, DeleteTiming, LocalCopyError, LocalCopyErrorKind, LocalCopyPlan,
+    CopyContext, DeletePassDir, DeleteTiming, LocalCopyError, LocalCopyPlan,
     operand_change_dir_failure, operand_parent_change_dir_failure,
 };
 
@@ -24,9 +24,9 @@ use super::metadata::{operand_link_stat, operand_stat_path, resolve_effective_me
 /// Only a command-line directory opens a filesystem to the pass, so nothing is
 /// read unless one is on another filesystem than the destination root.
 ///
-/// A merge file that cannot be parsed ends the run here, before the first
-/// deletion: upstream's sender exits on it (exclude.c:136) while the receiver
-/// still waits for the list.
+/// A merge file that cannot be parsed, or that names one that cannot be opened,
+/// ends the run here, before the first deletion: upstream's sender exits on it
+/// (exclude.c:136 and :1719) while the receiver still waits for the list.
 pub(super) fn note_delete_pass_dirs(
     context: &mut CopyContext,
     plan: &LocalCopyPlan,
@@ -136,14 +136,7 @@ fn list_below(
     source_device: Option<u64>,
     dirs: &mut Vec<DeletePassDir>,
 ) -> Result<(), LocalCopyError> {
-    let _rules = match context.enter_directory(source, relative) {
-        Ok(rules) => rules,
-        Err(error) if matches!(error.kind(), LocalCopyErrorKind::FilterSyntax { .. }) => {
-            return Err(error);
-        }
-        // Upstream passes over a merge file it cannot open. The walk reports it.
-        Err(_) => return Ok(()),
-    };
+    let _rules = context.enter_directory_for_listing(source, relative)?;
     let entries = match fs::read_dir(source) {
         Ok(entries) => entries,
         Err(error) => {

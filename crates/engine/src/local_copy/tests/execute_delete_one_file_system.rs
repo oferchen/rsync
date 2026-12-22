@@ -663,6 +663,65 @@ mod delete_one_file_system {
         }
     }
 
+    /// `z/sub/.two`, a symlink to itself, cannot be opened. Upstream lists
+    /// `z/sub` all the same and meets the loop again as an entry it cannot read,
+    /// which ends the delete pass. The other merge file there still applies: it
+    /// can hide that entry.
+    ///
+    /// upstream: exclude.c:1703-1721 and generator.c:339-347.
+    #[test]
+    fn an_unreadable_merge_file_does_not_hide_a_read_error() {
+        for timing in [Timing::Before, Timing::During, Timing::Delay] {
+            for hidden in [false, true] {
+                let fixture = Fixture::new(
+                    &["a/f", "z/f", "z/sub/g", "zz/f"],
+                    &["a/old", "z/old", "zz/old"],
+                    &[("z", MOUNT)],
+                );
+                let dir = fixture.temp.path().join("s/z/sub");
+                std::os::unix::fs::symlink(".two", dir.join(".two")).expect("symlink");
+                if hidden {
+                    fs::write(dir.join(".one"), "- .two\n").expect("merge file");
+                }
+                let _ = fixture.try_run(
+                    &["a", "z", "zz"],
+                    LocalCopyExecution::Apply,
+                    options(timing)
+                        .copy_links(true)
+                        .with_filter_program(Some(dir_merges(&[".one", ".two"]))),
+                );
+                let old = ["a/old", "z/old", "zz/old"];
+                let (kept, gone): (&[&str], &[&str]) =
+                    if hidden { (&[], &old) } else { (&old, &[]) };
+                fixture.check(kept, gone, (timing, hidden));
+            }
+        }
+    }
+
+    /// `z/sub/.rules` names a merge file that is not there. Upstream's sender
+    /// exits on that while it builds the list, so nothing is deleted.
+    ///
+    /// upstream: exclude.c:1587 and :1703-1719.
+    #[test]
+    fn a_missing_nested_merge_file_ends_the_run_before_a_filesystem_opens() {
+        for timing in [Timing::Before, Timing::During, Timing::Delay] {
+            let fixture = Fixture::new(
+                &["a/f", "z/f", "z/sub/.rules"],
+                &["a/old", "z/old"],
+                &[("z", MOUNT)],
+            );
+            fs::write(fixture.temp.path().join("s/z/sub/.rules"), ". missing\n")
+                .expect("merge file");
+            let result = fixture.try_run(
+                &["a", "z"],
+                LocalCopyExecution::Apply,
+                options(timing).with_filter_program(Some(dir_merges(&[".rules"]))),
+            );
+            assert!(result.is_err(), "{timing:?}");
+            fixture.check(&["a/old", "z/old"], &[], timing);
+        }
+    }
+
     /// A dry run makes no directory, so it never visits `a/q`, whose parent is
     /// mounted, and `z/k` is judged on the root's filesystem.
     ///

@@ -11,6 +11,26 @@ pub(crate) fn take_limiter_bytes_charged() -> u64 {
     LIMITER_BYTES_CHARGED.with(|charged| charged.replace(0))
 }
 
+/// What the per-directory merge files are loaded for.
+#[derive(Clone, Copy, PartialEq)]
+enum MergeScan {
+    /// The source walk.
+    Walk,
+    /// A listing of the source ahead of the walk.
+    Listing,
+    /// The scan of a destination directory for extraneous entries.
+    Deletion,
+}
+
+impl MergeScan {
+    /// Whether `error` only says that `candidate` itself could not be opened,
+    /// and this scan goes on without it.
+    fn passes_over(self, error: &LocalCopyError, candidate: &Path) -> bool {
+        self == Self::Listing
+            && matches!(error.kind(), LocalCopyErrorKind::Io { path, .. } if path == candidate)
+    }
+}
+
 impl CopyContext<'_> {
     /// Returns an interrupt-signal error once a shutdown signal has been
     /// received.
@@ -61,7 +81,21 @@ impl CopyContext<'_> {
         source: &Path,
         relative_dir: Option<&Path>,
     ) -> Result<DirectoryFilterGuard, LocalCopyError> {
-        self.enter_directory_for_path(source, relative_dir, false, &self.dir_merge)
+        self.enter_directory_for_path(source, relative_dir, MergeScan::Walk, &self.dir_merge)
+    }
+
+    /// Like [`Self::enter_directory`], for a listing made ahead of the walk: a
+    /// merge file that cannot be opened is passed over, and the others in the
+    /// directory still apply.
+    ///
+    /// upstream: exclude.c:1703-1721 `parse_filter_file()` returns without an
+    /// error unless a rule file named it.
+    pub(super) fn enter_directory_for_listing(
+        &self,
+        source: &Path,
+        relative_dir: Option<&Path>,
+    ) -> Result<DirectoryFilterGuard, LocalCopyError> {
+        self.enter_directory_for_path(source, relative_dir, MergeScan::Listing, &self.dir_merge)
     }
 
     /// Loads per-dir-merge filter files from the destination directory before a
@@ -104,7 +138,12 @@ impl CopyContext<'_> {
         destination: &Path,
         relative_dir: Option<&Path>,
     ) -> Result<DirectoryFilterGuard, LocalCopyError> {
-        self.enter_directory_for_path(destination, relative_dir, true, &self.delete_dir_merge)
+        self.enter_directory_for_path(
+            destination,
+            relative_dir,
+            MergeScan::Deletion,
+            &self.delete_dir_merge,
+        )
     }
 
     /// Advances the persistent destination delete-filter chain to `destination`.
@@ -150,13 +189,13 @@ impl CopyContext<'_> {
         &self,
         directory: &Path,
         relative_dir: Option<&Path>,
-        capture_cleared_layers: bool,
+        scan: MergeScan,
         stacks: &DirectoryFilterHandles,
     ) -> Result<DirectoryFilterGuard, LocalCopyError> {
         let source = directory;
         // The destination scan loads the receiver's merge rules, the source
         // walk the sender's.
-        let program = if capture_cleared_layers {
+        let program = if scan == MergeScan::Deletion {
             &self.receiver_filter_program
         } else {
             &self.filter_program
@@ -227,25 +266,31 @@ impl CopyContext<'_> {
             // merge would want redacting, but `FilterRuleSpec` cannot say so
             // yet; the rules this scan discovers *inside* merge files take the
             // file-sourced arm below.)
-            let present = dir_merge_file_present(
+            let present = match dir_merge_file_present(
                 &candidate,
                 rule.pattern(),
                 filters::RuleSource::Argument,
-            )?;
+            ) {
+                Err(error) if scan.passes_over(&error, &candidate) => continue,
+                present => present?,
+            };
             if !present {
                 continue;
             }
 
             record_filter_file_load();
             let mut visited = Vec::new();
-            let mut entries = load_dir_merge_rules_recursive(
+            let mut entries = match load_dir_merge_rules_recursive(
                 candidate.as_path(),
                 rule.options(),
                 self.options.delete_excluded_enabled(),
                 &mut visited,
                 MergeFileOrigin::Argument,
                 self.options.cvs_session(),
-            )?;
+            ) {
+                Err(error) if scan.passes_over(&error, &candidate) => continue,
+                entries => entries?,
+            };
 
             let mut segment = FilterSegment::default();
             for compiled in entries.rules.drain(..) {
@@ -303,8 +348,11 @@ impl CopyContext<'_> {
                 // after the guard's per-index pop so source-visible state is
                 // left byte-identical (the per-index pop alone cannot rebuild
                 // cleared inherited entries - exclude.c:900).
-                if capture_cleared_layers
-                    && !guard.cleared_restores.iter().any(|restore| restore.index == index)
+                if scan == MergeScan::Deletion
+                    && !guard
+                        .cleared_restores
+                        .iter()
+                        .any(|restore| restore.index == index)
                 {
                     guard.cleared_restores.push(ClearedLayerRestore {
                         index,
@@ -341,7 +389,14 @@ impl CopyContext<'_> {
         while next_index < new_frame.active_rules.len() {
             let rule = new_frame.active_rules[next_index].clone();
             next_index += 1;
-            let loaded = self.load_nested_dir_merge(source, relative_dir, &rule)?;
+            let loaded = match self.load_nested_dir_merge(source, relative_dir, &rule) {
+                Err(error)
+                    if scan.passes_over(&error, &resolve_dir_merge_path(source, &rule.pattern)) =>
+                {
+                    continue;
+                }
+                loaded => loaded?,
+            };
             let Some(mut loaded) = loaded else { continue };
             if let Some(segment) = loaded.segment.take() {
                 new_frame.loaded_segments.push(LoadedDynamicSegment {
