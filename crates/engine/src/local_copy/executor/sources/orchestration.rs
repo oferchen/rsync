@@ -16,7 +16,7 @@ use crate::local_copy::{
     CopyContext, CopyOutcome, DeleteTiming, DestinationConflict, DestinationEntry, LocalCopyAction,
     LocalCopyArgumentError, LocalCopyChangeSet, LocalCopyError, LocalCopyExecution,
     LocalCopyMetadata, LocalCopyOptions, LocalCopyPlan, LocalCopyRecord, LocalCopyRecordHandler,
-    SourceSpec, delete_extraneous_entries,
+    SourceSpec, delete_extraneous_entries, files_from_base_failure,
 };
 
 use super::super::delete_named_entry;
@@ -608,6 +608,14 @@ pub(crate) fn copy_sources(
     let result = {
         let context = &mut context;
         (|| -> Result<Option<LocalCopyError>, LocalCopyError> {
+            // upstream: flist.c:2799-2803 - the sender enters the source
+            // argument before it reads the list, so a failure here leaves the
+            // destination untouched.
+            if let Some(base) = plan.empty_list_base()
+                && let Some(error) = files_from_base_failure(base)
+            {
+                return Err(LocalCopyError::files_from_base_failed(base, error));
+            }
             let multiple_sources = plan.sources().len() > 1;
             let destination_path = plan.destination_spec().path();
             // upstream: main.c:725 get_local_name() returns NULL under list_only,
@@ -705,16 +713,13 @@ pub(crate) fn copy_sources(
             {
                 entry_error = enter_destination(destination_path, DestinationEntry::Existing).err();
             }
-            // upstream: main.c:1443 - an empty first file list never reaches
-            // get_local_name(), so nothing is entered and nothing is refused.
-            if operands.is_empty() {
-                entry_error = None;
-            }
-            // upstream: main.c:1446 - check_alt_basis_dirs() follows
-            // get_local_name(), so a basis named relative to a destination this
-            // run created is stat'ed through that directory. An empty list
-            // (main.c:1443) or a refused destination never reaches it.
-            if entry_error.is_none() && !operands.is_empty() {
+            // upstream: main.c:1248-1250 do_server_recv() - a local copy's
+            // receiver runs get_local_name(), then check_alt_basis_dirs(), on
+            // an empty file list too; only a pull client skips both
+            // (main.c:1443). A basis named relative to a destination this run
+            // created is stat'ed through that directory. A refused destination
+            // never reaches the check.
+            if entry_error.is_none() {
                 let dry_run = context.mode().is_dry_run();
                 let (curr_dir, dest_dir_pending) = if context.list_only_enabled() {
                     (Path::new(""), false)

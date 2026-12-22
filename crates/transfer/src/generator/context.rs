@@ -1112,6 +1112,31 @@ impl GeneratorContext {
             && !fast_io::confinement::session_optout_allowed()
     }
 
+    /// Checks that the `--files-from` base can be entered, and holds it for the
+    /// entries when the ownership walk is active.
+    ///
+    /// Under a confinement root the base is resolved through the confined walk
+    /// first, so a module symlink that leads out of the module is refused with
+    /// `ELOOP` and nothing about its target is reported.
+    ///
+    /// upstream: `rsync-3.5.2/flist.c:2799-2803` `change_dir(argv[0])`.
+    ///
+    /// # Errors
+    ///
+    /// The error `chdir` would report for the base.
+    pub(in crate::generator) fn enter_files_from_base(&mut self, base: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.confine_root().is_some() {
+            fast_io::operator_open_dir_confined(base)?;
+        }
+        if let Some(error) = engine::local_copy::files_from_base_failure(base) {
+            return Err(error);
+        }
+        #[cfg(unix)]
+        self.hold_files_from_base(base)?;
+        Ok(())
+    }
+
     /// Holds the `--files-from` base, the source argument upstream's sender
     /// `chdir`s into before reading the list, while the walk is active.
     ///

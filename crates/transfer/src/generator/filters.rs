@@ -377,8 +377,11 @@ impl GeneratorContext {
     /// upstream `flist.c:2874`: the prefix before the anchor is joined onto the
     /// base to form the entry's effective walk base, and the suffix becomes the
     /// transmitted relative name. Entries without an anchor share `base_dir` as
-    /// their effective base. Returns an empty `Vec` when no `--files-from` is
-    /// configured, signaling the caller to use the original positional paths.
+    /// their effective base.
+    ///
+    /// Returns `None` when no `--files-from` is configured: the caller walks the
+    /// positional paths. A configured list that names nothing is `Some` of an
+    /// empty `Vec`, and then nothing is walked.
     ///
     /// # Upstream Reference
     ///
@@ -390,10 +393,10 @@ impl GeneratorContext {
         &self,
         original_paths: &[PathBuf],
         reader: &mut R,
-    ) -> io::Result<Vec<FilesFromEntry>> {
+    ) -> io::Result<Option<Vec<FilesFromEntry>>> {
         let files_from_path = match &self.config.file_selection.files_from_path {
             Some(path) => path.clone(),
-            None => return Ok(Vec::new()),
+            None => return Ok(None),
         };
 
         // Determine base directory: use the first positional arg (source dir).
@@ -464,7 +467,7 @@ impl GeneratorContext {
             resolved.len()
         );
 
-        Ok(resolved)
+        Ok(Some(resolved))
     }
 
     /// Converts wire format rules to a global `FilterSet` and per-directory `DirMergeConfig` list.

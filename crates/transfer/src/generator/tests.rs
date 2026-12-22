@@ -3475,6 +3475,7 @@ mod files_from {
 
         ctx.resolve_files_from_paths(&[PathBuf::from("/src")], &mut reader)
             .unwrap()
+            .expect("a list is configured")
             .into_iter()
             .map(|entry| entry.path.as_os_str().as_bytes().to_vec())
             .collect()
@@ -3500,14 +3501,14 @@ mod files_from {
     }
 
     #[test]
-    fn resolve_returns_empty_when_no_files_from_configured() {
+    fn resolve_returns_none_when_no_files_from_configured() {
         let (handshake, ctx) = test_generator();
         let _ = &handshake;
         let paths = vec![PathBuf::from("/src")];
         let mut reader = Cursor::new(Vec::<u8>::new());
 
         let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
-        assert!(result.is_empty());
+        assert!(result.is_none());
     }
 
     #[test]
@@ -3522,7 +3523,10 @@ mod files_from {
         let wire_data = b"file1.txt\0subdir/file2.txt\0\0";
         let mut reader = Cursor::new(wire_data.to_vec());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 2);
         // A top-level entry keeps the source argument as its walk base.
         assert_eq!(result[0].path, PathBuf::from("/src/file1.txt"));
@@ -4291,7 +4295,10 @@ mod files_from {
         let wire_data = b"file.txt\0\0";
         let mut reader = Cursor::new(wire_data.to_vec());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].path, PathBuf::from("./file.txt"));
         assert_eq!(result[0].base, PathBuf::from("."));
@@ -4309,7 +4316,10 @@ mod files_from {
         let wire_data = b"only.txt\0\0";
         let mut reader = Cursor::new(wire_data.to_vec());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].path, PathBuf::from("/base/only.txt"));
         assert_eq!(result[0].base, PathBuf::from("/base"));
@@ -4329,7 +4339,10 @@ mod files_from {
         let paths = vec![PathBuf::from("/data")];
         let mut reader = Cursor::new(Vec::<u8>::new());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 3);
         assert_eq!(result[0].path, PathBuf::from("/data/alpha.txt"));
         assert_eq!(result[1].path, PathBuf::from("/data/beta.txt"));
@@ -4351,7 +4364,10 @@ mod files_from {
         let paths = vec![PathBuf::from("/root")];
         let mut reader = Cursor::new(Vec::<u8>::new());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].path, PathBuf::from("/root/one.txt"));
         assert_eq!(result[1].path, PathBuf::from("/root/two.txt"));
@@ -4375,7 +4391,10 @@ mod files_from {
         let paths = vec![PathBuf::from("/dir")];
         let mut reader = Cursor::new(Vec::<u8>::new());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].path, PathBuf::from("/dir/file1.txt"));
         assert_eq!(result[1].path, PathBuf::from("/dir/file2.txt"));

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::ffi::OsString;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 use super::super::{
     CopyOutcome, DestinationSpec, LocalCopyArgumentError, LocalCopyError, LocalCopyOptions,
@@ -27,9 +27,40 @@ pub struct LocalCopyPlan {
     /// (flist.c:2948-2977), a repeated one included.
     pub(super) operand_order: Vec<usize>,
     pub(super) destination: DestinationSpec,
+    /// The source argument of a `--files-from` list that names no entry.
+    /// `Some` is the only state in which `sources` is empty.
+    pub(super) empty_list_base: Option<PathBuf>,
 }
 
 impl LocalCopyPlan {
+    /// Constructs the plan of a `--files-from` list that names no entry.
+    ///
+    /// Nothing is transferred, and `base` is never a source: it is only the
+    /// directory the entries would have been resolved from. Both it and the
+    /// destination are still checked, and a destination directory is still
+    /// created, as for any other list.
+    ///
+    /// upstream: `flist.c:2799-2821` `send_file_list()` enters `argv[0]` and
+    /// reads the list to its end; `main.c:1248` `do_server_recv()` then runs
+    /// `get_local_name()` on the empty file list.
+    ///
+    /// # Errors
+    ///
+    /// An empty or remote destination operand is reported via
+    /// [`crate::local_copy::LocalCopyErrorKind::InvalidArgument`].
+    pub fn from_empty_file_list(
+        base: &OsStr,
+        destination: &OsString,
+    ) -> Result<Self, LocalCopyError> {
+        Ok(Self {
+            sources: Vec::new(),
+            occurrences: Vec::new(),
+            operand_order: Vec::new(),
+            destination: parse_destination(destination)?,
+            empty_list_base: Some(PathBuf::from(base)),
+        })
+    }
+
     /// Constructs a plan from CLI-style operands, with `--relative` off.
     ///
     /// Use [`Self::from_operands_with_relative`] when the flag is known; it is
@@ -115,27 +146,22 @@ impl LocalCopyPlan {
             ));
         }
 
-        let destination_operand = &operands[operands.len() - 1];
-        if destination_operand.is_empty() {
-            return Err(LocalCopyError::invalid_argument(
-                LocalCopyArgumentError::EmptyDestinationOperand,
-            ));
-        }
-
-        if operand_is_remote(destination_operand.as_os_str()) {
-            return Err(LocalCopyError::invalid_argument(
-                LocalCopyArgumentError::RemoteOperandUnsupported,
-            ));
-        }
-
-        let destination = DestinationSpec::from_operand(destination_operand);
+        let destination = parse_destination(&operands[operands.len() - 1])?;
 
         Ok(Self {
             sources,
             occurrences,
             operand_order,
             destination,
+            empty_list_base: None,
         })
+    }
+
+    /// The source argument of a `--files-from` list that names no entry, or
+    /// `None` when the plan has sources.
+    #[must_use]
+    pub(crate) fn empty_list_base(&self) -> Option<&Path> {
+        self.empty_list_base.as_deref()
     }
 
     /// Returns the planned source operands.
@@ -229,6 +255,21 @@ impl LocalCopyPlan {
             report
         })
     }
+}
+
+/// Validates the destination operand and splits off its trailing-slash intent.
+fn parse_destination(operand: &OsString) -> Result<DestinationSpec, LocalCopyError> {
+    if operand.is_empty() {
+        return Err(LocalCopyError::invalid_argument(
+            LocalCopyArgumentError::EmptyDestinationOperand,
+        ));
+    }
+    if operand_is_remote(operand.as_os_str()) {
+        return Err(LocalCopyError::invalid_argument(
+            LocalCopyArgumentError::RemoteOperandUnsupported,
+        ));
+    }
+    Ok(DestinationSpec::from_operand(operand))
 }
 
 #[cfg(test)]

@@ -816,6 +816,16 @@ where
     // is NOT a hostspec. Remote files-from (`:path` or `host:path`) are read
     // by the server, so the client never opens them.
     let files_from_resolved = resolve_files_from_source(&files_from);
+    // upstream: main.c:1529-1533 start_client() - rprintf(FERROR) and
+    // exit_cleanup(RERR_SYNTAX) once both operands proved local. --read-batch
+    // takes the other branch (main.c:1542) and never gets here.
+    if files_from_resolved.is_remote() && !has_remote_operand && read_batch.is_none() {
+        let cause = rsync_error!(
+            1,
+            "--files-from cannot be remote when the transfer is local"
+        );
+        return Err(fail_with_setup_error(cause, Role::Sender, stderr));
+    }
     // upstream: options.c:2678-2679 - `--files-from=-` is the one descriptor 0,
     // and a remote transfer gives it a single reader: main.c:1432-1435
     // start_filesfrom_forwarding() on a pull. The transfer reads the list
@@ -833,6 +843,7 @@ where
     };
 
     let files_from_active = !files_from.is_empty();
+    let empty_file_list = files_from_active && !has_remote_operand && file_list_operands.is_empty();
 
     resolve_file_list_entries(
         &mut file_list_operands,
@@ -1067,10 +1078,10 @@ where
             }
         }
     } else {
-        // No --files-from, or --files-from with empty list: use the
-        // original positional args (source + dest). An empty file list
-        // with --files-from still needs source+dest operands so the
-        // transfer engine can validate them and succeed with zero work.
+        // No --files-from, or a list that names no entry. For the latter
+        // `empty_file_list` says that the source operand is only the directory
+        // the list is relative to: both operands are still checked, and nothing
+        // is transferred.
         transfer_operands.append(&mut file_list_operands);
         transfer_operands.extend(remainder);
     }
@@ -1422,6 +1433,7 @@ where
         remote_options,
         files_from: files_from_resolved,
         from0,
+        empty_file_list,
     };
 
     let builder = config::build_base_config(config_inputs);

@@ -341,6 +341,11 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
     if crate::receiver::DestRootSelectError::of(error).is_some() {
         return 3;
     }
+    // upstream: flist.c:2799-2803 - a `--files-from` source argument that
+    // cannot be entered is `exit_cleanup(RERR_FILESELECT)` whatever the errno.
+    if crate::generator::FilesFromBaseError::of(error).is_some() {
+        return 3;
+    }
     // upstream: io.c:961-967 perform_io() - a failed write of the peer's
     // stream is `exit_cleanup(RERR_SOCKETIO)` whatever the errno.
     if crate::PeerWriteError::of(error).is_some() {

@@ -451,7 +451,9 @@ fn run_client_internal(
     // that list sums a file, and before anything is copied. A push refuses in
     // its own sender and a pull leaves it to the remote one.
     let args = config.transfer_args();
-    let sources = if args.len() > 1 {
+    let sources = if config.empty_file_list() {
+        &[]
+    } else if args.len() > 1 {
         &args[..args.len() - 1]
     } else {
         args
@@ -493,11 +495,13 @@ fn run_client_internal(
     // `--relative` scopes upstream's trailing-`..` DOTDIR rule
     // (flist.c:2835-2842 sits in the arm flist.c:2821-2823 short-circuits past),
     // so the plan has to be built with the flag in hand.
-    let plan =
-        match LocalCopyPlan::from_operands_with_relative(plan_operands, config.relative_paths()) {
-            Ok(plan) => plan,
-            Err(error) => return Err(map_local_copy_error(error)),
-        };
+    let plan = match plan_operands {
+        [base, destination] if config.empty_file_list() => {
+            LocalCopyPlan::from_empty_file_list(base, destination)
+        }
+        operands => LocalCopyPlan::from_operands_with_relative(operands, config.relative_paths()),
+    }
+    .map_err(map_local_copy_error)?;
 
     // The engine enters the destination after the file list is built, as
     // upstream's get_local_name() does (main.c:1444); a pin left by an earlier

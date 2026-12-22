@@ -92,4 +92,19 @@ impl ClientConfigBuilder {
         self.from0 = value;
         self
     }
+
+    /// Marks a local copy whose `--files-from` list was read and names no entry.
+    ///
+    /// The transfer arguments stay the source argument and the destination. The
+    /// source argument is then only the directory the list is relative to, and
+    /// nothing below it is transferred.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2816-2821` - the names come from the list alone
+    #[must_use]
+    pub const fn empty_file_list(mut self, value: bool) -> Self {
+        self.empty_file_list = value;
+        self
+    }
 }

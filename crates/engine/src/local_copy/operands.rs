@@ -675,6 +675,19 @@ pub fn operand_parent_change_dir_failure(operand: &Path) -> Option<(PathBuf, io:
     chdir_error(&dir.join(".")).map(|error| (dir.to_path_buf(), error))
 }
 
+/// Reports why the sender cannot enter `base`, the source argument of a
+/// `--files-from` transfer, or `None` when it can.
+///
+/// The entries of the list are resolved from this directory, so it is entered
+/// before the list is read and even when the list names nothing.
+///
+/// # Upstream Reference
+///
+/// - `flist.c:2799-2803` `send_file_list()` - `change_dir(argv[0], CD_NORMAL)`
+pub fn files_from_base_failure(base: &Path) -> Option<io::Error> {
+    chdir_error(&base.join("."))
+}
+
 /// The error `chdir` reports for the directory `probe` (`<dir>/.`) names.
 ///
 /// Stat'ing `<dir>/.` makes `chdir(dir)`'s checks with its errno: the path

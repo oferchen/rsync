@@ -207,6 +207,19 @@ impl LocalCopyError {
         })
     }
 
+    /// Constructs an error for a `--files-from` source argument the sender
+    /// cannot enter.
+    ///
+    /// upstream: `flist.c:2799-2803` `send_file_list()` - `change_dir %s
+    /// failed`, then `exit_cleanup(RERR_FILESELECT)`.
+    #[must_use]
+    pub fn files_from_base_failed(path: impl Into<PathBuf>, source: io::Error) -> Self {
+        Self::new(LocalCopyErrorKind::FilesFromBaseFailed {
+            path: path.into(),
+            source,
+        })
+    }
+
     /// Constructs an error for a destination directory that could not be
     /// created, with or without `--mkpath`.
     ///
@@ -374,7 +387,8 @@ impl LocalCopyError {
             LocalCopyErrorKind::FileIo { .. }
             | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => FILE_IO_EXIT_CODE,
-            LocalCopyErrorKind::DestinationEntryFailed { .. }
+            LocalCopyErrorKind::FilesFromBaseFailed { .. }
+            | LocalCopyErrorKind::DestinationEntryFailed { .. }
             | LocalCopyErrorKind::DestinationConflict(_) => FILE_SELECT_EXIT_CODE,
             LocalCopyErrorKind::PartialTransfer => INVALID_OPERAND_EXIT_CODE,
             LocalCopyErrorKind::Vanished => VANISHED_EXIT_CODE,
@@ -409,7 +423,8 @@ impl LocalCopyError {
             LocalCopyErrorKind::FileIo { .. }
             | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => "RERR_FILEIO",
-            LocalCopyErrorKind::DestinationEntryFailed { .. }
+            LocalCopyErrorKind::FilesFromBaseFailed { .. }
+            | LocalCopyErrorKind::DestinationEntryFailed { .. }
             | LocalCopyErrorKind::DestinationConflict(_) => "RERR_FILESELECT",
             LocalCopyErrorKind::PartialTransfer => "RERR_PARTIAL",
             LocalCopyErrorKind::Vanished => "RERR_VANISHED",
@@ -598,6 +613,20 @@ pub enum LocalCopyErrorKind {
     #[error("mkdir \"{}\" failed: {}", path.display(), upstream_io_error(source))]
     DestinationMkdirFailed {
         /// The directory the transfer would have created.
+        path: PathBuf,
+        /// Underlying error.
+        #[source]
+        source: io::Error,
+    },
+    /// The `--files-from` source argument cannot be entered. Exits 3
+    /// (`RERR_FILESELECT`) before the destination is looked at.
+    #[error(
+        "change_dir {} failed: {}",
+        logging::full_fname(path),
+        upstream_io_error(source)
+    )]
+    FilesFromBaseFailed {
+        /// The source argument.
         path: PathBuf,
         /// Underlying error.
         #[source]

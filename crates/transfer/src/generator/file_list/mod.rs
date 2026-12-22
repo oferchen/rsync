@@ -252,8 +252,12 @@ impl GeneratorContext {
         self.timing.flist_build_start = Some(Instant::now());
 
         self.clear_file_list();
-        #[cfg(unix)]
-        self.hold_files_from_base(base_dir)?;
+        // upstream: flist.c:2799-2803 - the source argument is entered even
+        // when the list names nothing.
+        if let Err(error) = self.enter_files_from_base(base_dir) {
+            let fname = crate::full_fname::full_fname_path(base_dir, self.full_fname_paths());
+            return Err(super::FilesFromBaseError::into_io(fname, error));
+        }
 
         // --files-from always uses the eager whole-tree build; the lazy producer
         // covers only single-source `-r` transfers.

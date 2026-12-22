@@ -325,6 +325,7 @@ pub struct ClientConfig {
     pub(super) batch_config: Option<engine::batch::BatchConfig>,
     pub(super) files_from: FilesFromSource,
     pub(super) from0: bool,
+    pub(super) empty_file_list: bool,
     pub(super) no_motd: bool,
     /// Pre-loaded password override for daemon authentication.
     ///
@@ -543,6 +544,7 @@ impl Default for ClientConfig {
             batch_config: None,
             files_from: FilesFromSource::None,
             from0: false,
+            empty_file_list: false,
             no_motd: false,
             password_override: None,
             remote_options: Vec::new(),
