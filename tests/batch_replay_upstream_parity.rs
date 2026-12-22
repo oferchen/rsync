@@ -1173,7 +1173,12 @@ const CHECKSUM_SAME: &[(&str, usize)] = &[
     ("sub/same", 300),
 ];
 
+/// `sub` sorts before `sub-x` and `zz`, files of its own level: the order in
+/// which a protocol 28 list differs from a later one (flist.c:3814).
 fn build_checksum_src(src: &Path) {
+    for name in ["sub-x", "zz"] {
+        fs::write(src.join(name), b"after sub").expect("write after sub");
+    }
     fs::create_dir(src.join("sub")).expect("create src/sub");
     for (name, len) in CHECKSUM_SAME {
         fs::write(src.join(name), vec![b's'; *len]).expect("write same");
@@ -1183,6 +1188,9 @@ fn build_checksum_src(src: &Path) {
 }
 
 fn build_checksum_seed(seed: &Path) {
+    for name in ["sub-x", "zz"] {
+        fs::write(seed.join(name), b"after sub").expect("write after sub");
+    }
     fs::create_dir(seed.join("sub")).expect("create seed/sub");
     for (name, len) in CHECKSUM_SAME {
         fs::write(seed.join(name), vec![b's'; *len]).expect("write same");
@@ -1236,17 +1244,8 @@ fn assert_checksum_batches_replay(harness: &ParityHarness, record_flags: &[&str]
 /// seed (flist.c:986-994, compat.c:414-416, checksum.c:419-554).
 #[test]
 fn checksum_batch_replays_with_up_to_date_files() {
-    // `zz` follows a directory in its level.
-    let src = |src: &Path| {
-        build_checksum_src(src);
-        fs::write(src.join("zz"), b"after sub").expect("write zz");
-    };
-    let seed = |seed: &Path| {
-        build_checksum_seed(seed);
-        fs::write(seed.join("zz"), b"after sub").expect("write zz");
-    };
     for flags in [&[][..], &["--protocol=30"], &["--checksum-seed=7"]] {
-        let Some(harness) = ParityHarness::new(&src, &seed) else {
+        let Some(harness) = ParityHarness::new(&build_checksum_src, &build_checksum_seed) else {
             return;
         };
         assert_checksum_batches_replay(&harness, flags);
@@ -1254,9 +1253,6 @@ fn checksum_batch_replays_with_up_to_date_files() {
 }
 
 /// Below protocol 30 the sums are MD4.
-///
-/// No file sorts after a directory of its level here: a protocol 28 batch of
-/// such a tree does not replay, with or without `-c` (issue #9191).
 #[test]
 fn checksum_batch_replays_with_up_to_date_files_below_protocol_30() {
     for flags in [
@@ -1306,4 +1302,71 @@ fn checksum_batch_of_file_operands_replays_when_up_to_date() {
         cells.push((label.to_string(), oc, upstream));
     }
     assert_tree_parity(&ParityMatrix { cells });
+}
+
+/// Each record of a batch names its file by its place in the sorted list, and
+/// below protocol 29 that list sorts a directory as a plain name
+/// (flist.c:3796-3814). A record numbered by the later order names a directory.
+#[test]
+fn batch_file_numbers_follow_the_recorded_protocol() {
+    let build = |src: &Path| {
+        // `!x` and `+a` sort before the root's "." below protocol 29; `d-y`,
+        // `d.x` and `d/` share a prefix.
+        for name in [
+            "!x", "+a", "d-y", "d.x", "new", "d/b", "d/c.x/e", "d/z", "two/c/q",
+        ] {
+            let path = src.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            fs::write(path, format!("data of {name}")).expect("write source");
+        }
+        fs::hard_link(src.join("d/b"), src.join("zlink")).expect("link after");
+        fs::hard_link(src.join("new"), src.join("d/a")).expect("link before");
+    };
+    for protocol in ["--protocol=28", "--protocol=29"] {
+        for (flags, names) in [
+            ("-a", &["/"][..]),
+            ("-aH", &["/"]),
+            ("-aR", &["/./new", "/./d", "/./two/c", "/./d.x"]),
+        ] {
+            assert_batches_replay_as_copied(&build, &[flags, protocol], names);
+        }
+    }
+}
+
+/// Copies `operands` (paths below the source) to a new directory with each
+/// program while it records a batch, then replays both batches with both
+/// programs: every replay must exit 0 and make the tree the copy made.
+fn assert_batches_replay_as_copied(build: &dyn Fn(&Path), flags: &[&str], operands: &[&str]) {
+    let Some(harness) = ParityHarness::new(build, &|_| {}) else {
+        return;
+    };
+    for (program, bin) in [("upstream", &harness.upstream), ("oc", &harness.oc)] {
+        let batch = harness.temp.path().join(format!("{program}.batch"));
+        let copied = harness.temp.path().join(format!("{program}-copied"));
+        fs::create_dir(&copied).expect("create destination");
+        let mut args: Vec<String> = operands
+            .iter()
+            .map(|name| format!("{}{name}", harness.src.display()))
+            .collect();
+        args.push(format!("{}/", copied.display()));
+        let write = format!("--write-batch={}", batch.display());
+        let recorded = run_rsync(bin, &[flags, &[&write]].concat(), &args);
+        assert_eq!(recorded.status.code(), Some(0), "{program}: recording");
+        let expected = snapshot_tree(&copied);
+        assert!(!expected.is_empty(), "{program}: the copy made files");
+        for (label, replayer) in [
+            ("oc-replay", &harness.oc),
+            ("upstream-replay", &harness.upstream),
+        ] {
+            let replay = harness.replay(replayer, label, program, &batch, flags);
+            let cell = format!("{} {flags:?} {operands:?}", replay.label);
+            assert_eq!(
+                replay.output.status.code(),
+                Some(0),
+                "{cell}: {}",
+                String::from_utf8_lossy(&replay.output.stderr)
+            );
+            assert_eq!(replay.tree, expected, "{cell}");
+        }
+    }
 }

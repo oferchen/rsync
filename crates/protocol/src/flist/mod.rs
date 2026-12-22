@@ -78,7 +78,7 @@ pub use read::read_entry_with_flist_async;
 pub use read::{EntryStep, FileListReader, read_file_entry};
 pub use sort::{
     CleanResult, apply_permutation_in_place, compare_file_entries, compare_file_entries_pre29,
-    flist_clean, sort_and_clean_file_list, sort_file_list,
+    compare_wire_names, flist_clean, sort_and_clean_file_list, sort_file_list,
 };
 pub use state::{FileListCompressionState, FileListStats};
 pub use sublist_plan::{MIN_FILECNT_LOOKAHEAD, SubList, SubListLookahead, SubListPlan};

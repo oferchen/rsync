@@ -1383,19 +1383,23 @@ impl CopyContext<'_> {
     /// Replicates upstream's `flist_sort_and_clean()` sort order on the
     /// entry names collected during traversal. Returns a Vec where
     /// `result[traversal_index] = sorted_index`.
+    ///
+    /// The batch's protocol picks the order: below 29 a directory is compared
+    /// as a plain name (flist.c:3814).
     fn build_batch_sort_mapping(&self) -> Vec<i32> {
         let n = self.batch_entry_sort_data.len();
         if n == 0 {
             return Vec::new();
         }
 
-        // Build sort keys matching protocol::flist::sort logic.
-        // Each key: (index, name_bytes, is_dir)
+        let pre29 = self
+            .batch_hard_link_context()
+            .is_some_and(|(protocol_version, _)| protocol_version < 29);
         let mut indices: Vec<usize> = (0..n).collect();
         indices.sort_by(|&a, &b| {
             let (ref name_a, is_dir_a) = self.batch_entry_sort_data[a];
             let (ref name_b, is_dir_b) = self.batch_entry_sort_data[b];
-            batch_entry_compare(name_a, is_dir_a, name_b, is_dir_b)
+            protocol::flist::compare_wire_names(name_a, is_dir_a, name_b, is_dir_b, pre29)
         });
 
         // indices[sorted_pos] = traversal_index
@@ -1742,90 +1746,6 @@ impl CopyContext<'_> {
     /// upstream's `flist_sort_and_clean()` produces after reading the batch.
     pub(super) fn record_batch_entry_sort_data(&mut self, name: &[u8], is_dir: bool) {
         self.batch_entry_sort_data.push((name.to_vec(), is_dir));
-    }
-}
-
-/// Compares two batch flist entries for sorting, matching upstream's
-/// `flist.c:f_name_cmp()` semantics.
-///
-/// Rules:
-/// 1. "." always sorts first (root directory marker)
-/// 2. Files sort before directories at the same level
-/// 3. Directories are compared as if they have a trailing '/'
-/// 4. Within the same type, sort by unsigned byte comparison
-fn batch_entry_compare(
-    name_a: &[u8],
-    is_dir_a: bool,
-    name_b: &[u8],
-    is_dir_b: bool,
-) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-
-    // "." always comes first
-    match (name_a == b".", name_b == b".") {
-        (true, true) => return Ordering::Equal,
-        (true, false) => return Ordering::Less,
-        (false, true) => return Ordering::Greater,
-        (false, false) => {}
-    }
-
-    let last_slash_a = name_a
-        .iter()
-        .rposition(|&b| b == b'/')
-        .unwrap_or(usize::MAX);
-    let last_slash_b = name_b
-        .iter()
-        .rposition(|&b| b == b'/')
-        .unwrap_or(usize::MAX);
-
-    let mut i = 0;
-    loop {
-        let ch_a = if i < name_a.len() {
-            name_a[i]
-        } else if i == name_a.len() && is_dir_a {
-            b'/'
-        } else {
-            0
-        };
-
-        let ch_b = if i < name_b.len() {
-            name_b[i]
-        } else if i == name_b.len() && is_dir_b {
-            b'/'
-        } else {
-            0
-        };
-
-        let a_done = i > name_a.len() || (i == name_a.len() && !is_dir_a);
-        let b_done = i > name_b.len() || (i == name_b.len() && !is_dir_b);
-
-        if a_done && b_done {
-            return Ordering::Equal;
-        }
-        if a_done {
-            return Ordering::Less;
-        }
-        if b_done {
-            return Ordering::Greater;
-        }
-
-        if ch_a != ch_b {
-            let a_has_sep = last_slash_a != usize::MAX && last_slash_a >= i;
-            let b_has_sep = last_slash_b != usize::MAX && last_slash_b >= i;
-
-            let a_is_dir_here = a_has_sep || is_dir_a;
-            let b_is_dir_here = b_has_sep || is_dir_b;
-
-            match (a_is_dir_here, b_is_dir_here) {
-                (true, false) => return Ordering::Greater,
-                (false, true) => return Ordering::Less,
-                _ => {}
-            }
-
-            return ch_a.cmp(&ch_b);
-        }
-
-        i += 1;
     }
 }
 

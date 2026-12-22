@@ -123,6 +123,32 @@ pub(super) fn compare_entry_with_name(
     compare_with_keys(&bytes, &key_a, name, &SortKey::for_name(name, name_is_dir))
 }
 
+/// Compares two unrooted wire names of the given kinds as the receiver of a
+/// list at that protocol sorts them.
+///
+/// For a writer that numbers entries it no longer holds, such as a local copy
+/// recording a batch.
+///
+/// upstream: flist.c:3796-3940 `f_name_cmp()`.
+#[must_use]
+pub fn compare_wire_names(
+    a: &[u8],
+    a_is_dir: bool,
+    b: &[u8],
+    b_is_dir: bool,
+    protocol_pre29: bool,
+) -> Ordering {
+    if protocol_pre29 {
+        return compare_with_keys_pre29(a, b);
+    }
+    compare_with_keys(
+        a,
+        &SortKey::for_name(a, a_is_dir),
+        b,
+        &SortKey::for_name(b, b_is_dir),
+    )
+}
+
 /// Compares two file entries using upstream's protocol < 29 `f_name_cmp`.
 ///
 /// The pre-29 counterpart of [`compare_file_entries`]; see
@@ -1197,6 +1223,33 @@ mod tests {
         let later = make_file("abc.txt").name_bytes().to_vec();
         assert_eq!(compare_with_keys_pre29(&dot, &later), Ordering::Less);
         assert_eq!(compare_with_keys_pre29(&dot, &dot), Ordering::Equal);
+    }
+
+    /// A writer that numbers entries by name alone must get the order the list
+    /// itself is sorted in, at either protocol (flist.c:3814).
+    #[test]
+    fn wire_names_sort_like_the_list_they_number() {
+        for (pre29, expected) in [
+            (true, ["!x", ".", "d", "d-y", "d.x", "d/b", "new"]),
+            (false, [".", "!x", "d-y", "d.x", "new", "d", "d/b"]),
+        ] {
+            let mut entries: Vec<FileEntry> = ["new", "d/b", "d.x", "d-y", "!x"]
+                .into_iter()
+                .map(make_file)
+                .chain([make_dir("d"), make_dir(".")])
+                .collect();
+            let mut names: Vec<(Vec<u8>, bool)> = entries
+                .iter()
+                .map(|e| (e.name_bytes().to_vec(), e.is_dir()))
+                .collect();
+            sort_file_list(&mut entries, false, pre29);
+            names.sort_by(|a, b| compare_wire_names(&a.0, a.1, &b.0, b.1, pre29));
+            let listed: Vec<&str> = entries.iter().map(FileEntry::name).collect();
+            assert_eq!(listed, expected, "list, pre29 = {pre29}");
+            let numbered: Vec<&[u8]> = names.iter().map(|n| n.0.as_slice()).collect();
+            let expected: Vec<&[u8]> = expected.iter().map(|n| n.as_bytes()).collect();
+            assert_eq!(numbered, expected, "names, pre29 = {pre29}");
+        }
     }
 
     /// Golden ordering captured from real upstream rsync 3.4.4 for the same
