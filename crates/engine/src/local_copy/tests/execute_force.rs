@@ -665,3 +665,47 @@ fn delete_replaces_a_read_only_directory_tree_with_a_file() {
         b"replacement"
     );
 }
+
+/// A file that `--max-size` or `--min-size` leaves out must not remove the
+/// directory at its name: nothing would be written in its place, so the
+/// directory's contents would simply be lost.
+///
+/// upstream: generator.c:2159-2174 leaves for `cleanup` before the make-way
+/// `delete_item()` at generator.c:2189-2194.
+#[test]
+fn a_file_outside_the_size_limits_leaves_the_directory_at_its_name() {
+    let force = LocalCopyOptions::default().force_replacements(true);
+    for (limit, options) in [
+        ("max", force.clone().max_file_size(Some(1))),
+        ("min", force.min_file_size(Some(1000))),
+    ] {
+        for populated in [true, false] {
+            let temp = tempdir().expect("tempdir");
+            let source_root = temp.path().join("source");
+            fs::create_dir_all(&source_root).expect("create source root");
+            fs::write(source_root.join("item"), b"file-data").expect("write source file");
+            let obstacle = temp.path().join("dest").join("item");
+            fs::create_dir_all(&obstacle).expect("create conflicting directory");
+            if populated {
+                fs::write(obstacle.join("old"), b"old").expect("write old");
+            }
+
+            let mut source_operand = source_root.into_os_string();
+            source_operand.push(std::path::MAIN_SEPARATOR.to_string());
+            let operands = vec![source_operand, temp.path().join("dest").into_os_string()];
+            let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+            plan.execute_with_options(LocalCopyExecution::Apply, options.clone())
+                .expect("a size skip is not an error");
+
+            assert!(
+                obstacle.is_dir(),
+                "{limit}, populated={populated}: the directory must stay"
+            );
+            assert_eq!(
+                obstacle.join("old").exists(),
+                populated,
+                "{limit}, populated={populated}: its contents must stay"
+            );
+        }
+    }
+}

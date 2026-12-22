@@ -119,10 +119,15 @@ pub(crate) fn copy_file(
         false,
         DestinationEntry::from_optional(existing_metadata.as_ref()),
     );
+    // upstream: generator.c:2159-2174 - the size limits `goto cleanup` ahead of
+    // the make-way removal at generator.c:2189-2194, so a file they leave out
+    // must not cost the destination the directory or device at its name.
+    let size_skip = size_limit_skip(context, file_size);
+    let makes_way = existence_skip.is_none() && size_skip.is_none();
     if existing_metadata
         .as_ref()
         .is_some_and(|existing| existing.file_type().is_dir())
-        && existence_skip.is_none()
+        && makes_way
     {
         // upstream: generator.c:2189-2194 recv_generator() - a regular file is
         // arriving over a destination directory. Upstream calls
@@ -184,15 +189,15 @@ pub(crate) fn copy_file(
     // entry reports a creation (`>f+++++++++`, "created files: 1") rather than
     // an update against the node that is no longer there.
     //
-    // The existence gate runs ahead of the removal, so a skipped entry leaves
-    // the device standing - the same ordering the directory arm above relies
-    // on.
+    // The existence gate and the size limits run ahead of the removal, so a
+    // skipped entry leaves the device standing - the same ordering the directory
+    // arm above relies on.
     if existing_metadata.as_ref().is_some_and(|existing| {
         crate::local_copy::device_destination_blocks_regular_file(
             existing,
             context.options().write_devices_enabled(),
         )
-    }) && existence_skip.is_none()
+    }) && makes_way
     {
         let device_type = existing_metadata.as_ref().map_or_else(
             || metadata.file_type().into(),
@@ -241,30 +246,14 @@ pub(crate) fn copy_file(
     // after the summary (the diagnostic pipeline flushes last), which upstream
     // never does. Return `Ok(false)` regardless so `--prune-empty-dirs`
     // accounting still treats the file as filtered out.
-    if let Some(max_limit) = context.max_file_size_limit()
-        && file_size > max_limit
-    {
+    if let Some(action) = size_skip {
         record_size_skip(
             context,
             source,
             metadata,
             context.sender_options().fake_super_enabled(),
             record_path.as_path(),
-            LocalCopyAction::SkippedOverMaxSize,
-        );
-        return Ok(false);
-    }
-
-    if let Some(min_limit) = context.min_file_size_limit()
-        && file_size < min_limit
-    {
-        record_size_skip(
-            context,
-            source,
-            metadata,
-            context.sender_options().fake_super_enabled(),
-            record_path.as_path(),
-            LocalCopyAction::SkippedUnderMinSize,
+            action,
         );
         return Ok(false);
     }
@@ -418,6 +407,25 @@ pub(crate) fn copy_file(
         link_outcome.alt_dest_basis,
     )?;
     Ok(true)
+}
+
+/// Reports which size limit, if any, leaves a file of `file_size` bytes out.
+///
+/// upstream: generator.c:2159-2174 - `--max-size` is tested before `--min-size`.
+fn size_limit_skip(context: &CopyContext, file_size: u64) -> Option<LocalCopyAction> {
+    if context
+        .max_file_size_limit()
+        .is_some_and(|limit| file_size > limit)
+    {
+        Some(LocalCopyAction::SkippedOverMaxSize)
+    } else if context
+        .min_file_size_limit()
+        .is_some_and(|limit| file_size < limit)
+    {
+        Some(LocalCopyAction::SkippedUnderMinSize)
+    } else {
+        None
+    }
 }
 
 /// Records a `--max-size` / `--min-size` skip as a client event.
