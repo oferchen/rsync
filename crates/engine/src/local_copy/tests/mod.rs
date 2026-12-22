@@ -971,6 +971,7 @@ include!("delete.rs");
 include!("execute_multi_source_delete.rs");
 include!("delete_incremental_filter_stack.rs");
 include!("execute_delete_excluded.rs");
+include!("execute_delete_skipped_names.rs");
 include!("backups.rs");
 include!("execute_files_from_confinement.rs");
 include!("delete_protect.rs");
