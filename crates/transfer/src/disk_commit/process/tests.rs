@@ -1997,6 +1997,57 @@ fn abort_partial_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
     );
 }
 
+/// An aborted `--partial-dir` keep refused at a foreign-owned `--temp-dir`
+/// symlink prints the same two steps, naming the partial-dir file as target.
+///
+/// WHY: 3.5.2 keeps through the same finish_transfer() whether or not a
+/// partial dir is named (cleanup.c:170-184), so the operator is told either
+/// way that no partial was kept.
+#[cfg(unix)]
+#[test]
+fn abort_partial_dir_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, _decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let final_path = dest_dir.join("payload.bin");
+
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let mut config = abort_partial_config(&dest_dir);
+    config.partial_mode = crate::disk_commit::PartialMode::PartialDir(PathBuf::from(".pd"));
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+    {
+        let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+        commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+    }
+    let steps: Vec<String> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info {
+                code: LogCode::ErrorXfer,
+                message,
+                ..
+            } => Some(message),
+            _ => None,
+        })
+        .collect();
+    drop(guard);
+
+    let quoted = format!("\"{}\"", temp_path.display());
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    assert_eq!(
+        steps,
+        [
+            format!("rsync: [receiver] stat {quoted} failed: {eloop}"),
+            format!("rsync: [receiver] rename {quoted} -> \".pd/payload.bin\": {eloop}"),
+        ]
+    );
+    assert!(!dest_dir.join(".pd/payload.bin").exists());
+}
+
 /// An aborted `--partial` whose temp leaf was swapped for a symlink, with
 /// its directory intact, prints rsync 3.5.2's set-times line, not a stat
 /// line, and leaves the file the symlink leads to alone.

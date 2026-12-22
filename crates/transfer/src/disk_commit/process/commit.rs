@@ -476,21 +476,31 @@ pub(super) fn retain_partial_file(
                     // upstream: rsync.c:919-922 finish_transfer() - the
                     // failed rename is reported; cleanup.c:182-183 ignores
                     // the result and the run goes on.
-                    let line = crate::temp_guard::CommitOp::Rename.failure_line(
-                        &crate::full_fname::full_fname_path(&temp_path, config.full_fname_paths()),
-                        Some(dest_relative(config, dest_path)),
-                        &logging::upstream_errno_text(&e),
-                        None,
-                    );
-                    if let Some(line) = line {
-                        report_commit_step(line);
-                    }
+                    report_refused_rename(config, &temp_path, dest_path, &e);
                 }
             }
         }
         PartialMode::PartialDir(dir) => {
             // upstream: cleanup.c:170-171 - move temp file into partial-dir
             let temp_path = cleanup_guard.path().to_path_buf();
+            // upstream: cleanup.c:170-171 - finish_transfer() runs only once
+            // handle_partial_dir() has the directory, and says nothing itself
+            // when it has not.
+            let partial_path = crate::temp_guard::partial_dir_fname(dest_path, dir);
+            let partial_parent = partial_path.as_deref().and_then(Path::parent);
+            if let Some(Err(e)) = partial_parent.map(engine::create_partial_dir) {
+                logging::debug_log!(
+                    Io,
+                    1,
+                    "failed to create partial-dir {}: {}",
+                    dir.display(),
+                    e
+                );
+                return Ok(backup_notice);
+            }
+            // upstream: rsync.c:910-913 - finish_transfer() stats the temp for
+            // its attributes, and reports a refused walk, before the rename.
+            let _ = super::metadata::refused_operator_temp(&temp_path, config);
             match cleanup_guard.rename_to_partial_dir(dest_path, dir, config.do_fsync) {
                 Ok(partial_path) => {
                     CleanupManager::global().unregister_temp_file(&temp_path);
@@ -502,18 +512,33 @@ pub(super) fn retain_partial_file(
                     );
                 }
                 Err(e) => {
-                    logging::debug_log!(
-                        Io,
-                        1,
-                        "failed to retain partial file in {}: {}",
-                        dir.display(),
-                        e
-                    );
+                    let target = partial_path.as_deref().unwrap_or(dest_path);
+                    report_refused_rename(config, &temp_path, target, &e);
                 }
             }
         }
     }
     Ok(backup_notice)
+}
+
+/// Reports the failed rename of a kept partial, as `finish_transfer()` does.
+///
+/// upstream: rsync.c:919-922
+fn report_refused_rename(
+    config: &DiskCommitConfig,
+    temp_path: &Path,
+    target: &Path,
+    error: &io::Error,
+) {
+    let line = crate::temp_guard::CommitOp::Rename.failure_line(
+        &crate::full_fname::full_fname_path(temp_path, config.full_fname_paths()),
+        Some(dest_relative(config, target)),
+        &logging::upstream_errno_text(error),
+        None,
+    );
+    if let Some(line) = line {
+        report_commit_step(line);
+    }
 }
 
 /// Sets mtime 0 on an aborted plain `--partial` temp before it is renamed.

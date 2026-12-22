@@ -97,7 +97,10 @@ pub(super) fn apply_file_metadata(
 ///
 /// upstream: rsync.c:529-537 set_file_attrs() - link_stat(), then return 0
 #[cfg(unix)]
-fn refused_operator_temp(path: &Path, config: &DiskCommitConfig) -> Option<(PathBuf, String)> {
+pub(super) fn refused_operator_temp(
+    path: &Path,
+    config: &DiskCommitConfig,
+) -> Option<(PathBuf, String)> {
     let dest_dir = config.dest_dir.as_deref()?;
     if path.starts_with(dest_dir) {
         return None;
@@ -114,7 +117,10 @@ fn refused_operator_temp(path: &Path, config: &DiskCommitConfig) -> Option<(Path
 
 /// Non-Unix targets have no symlink ownership to judge.
 #[cfg(not(unix))]
-fn refused_operator_temp(_path: &Path, _config: &DiskCommitConfig) -> Option<(PathBuf, String)> {
+pub(super) fn refused_operator_temp(
+    _path: &Path,
+    _config: &DiskCommitConfig,
+) -> Option<(PathBuf, String)> {
     None
 }
 
