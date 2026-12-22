@@ -46,6 +46,8 @@ pub(super) fn apply_file_metadata(
 
     if begin.is_device_target {
         None
+    } else if let Some(refused) = refused_operator_temp(target_path, config) {
+        Some(refused)
     } else {
         // upstream: receiver.c:1158-1208 - dest_mode()'s `stat_mode`/`exists`
         // inputs come from the basis the receiver opened, captured before any
@@ -82,6 +84,38 @@ pub(super) fn apply_file_metadata(
             },
         )
     }
+}
+
+/// The `stat %s failed` error of a temp outside the destination (an absolute
+/// `--temp-dir`) whose directory the ownership walk refuses, or which is gone.
+///
+/// No attribute is set then: `--keep-dirlinks`, ACLs and xattrs reach such a
+/// path by name, so they would follow the refused symlink.
+///
+/// The line is printed here, ahead of the rename that the same walk refuses
+/// next: a refused rename returns only its own error to the session.
+///
+/// upstream: rsync.c:529-537 set_file_attrs() - link_stat(), then return 0
+#[cfg(unix)]
+fn refused_operator_temp(path: &Path, config: &DiskCommitConfig) -> Option<(PathBuf, String)> {
+    let dest_dir = config.dest_dir.as_deref()?;
+    if path.starts_with(dest_dir) {
+        return None;
+    }
+    let error = super::commit::lstat_operator_temp(path).err()?;
+    let text = format!(
+        "stat {} failed: {}",
+        full_fname_path(path, config.full_fname_paths()),
+        logging::upstream_errno_text(&error)
+    );
+    super::commit::report_commit_step(format!("rsync: [receiver] {text}"));
+    Some((path.to_path_buf(), text))
+}
+
+/// Non-Unix targets have no symlink ownership to judge.
+#[cfg(not(unix))]
+fn refused_operator_temp(_path: &Path, _config: &DiskCommitConfig) -> Option<(PathBuf, String)> {
+    None
 }
 
 /// Cohesive inputs for [`apply_metadata_acls_and_xattrs`], sourced from the

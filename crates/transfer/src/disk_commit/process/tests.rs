@@ -2278,3 +2278,167 @@ fn commit_rename_follows_a_destination_symlink_leaving_the_tree_under_the_optout
 
     assert_eq!(fs::read(outside.join("f")).unwrap(), b"received");
 }
+
+/// A `--perms --times` config for `dest_dir`, optionally with
+/// `--keep-dirlinks`, and the begin message of a 0640 file stamped 1600000000.
+#[cfg(unix)]
+fn success_attributes(dest_dir: &Path, keep_dirlinks: bool) -> (DiskCommitConfig, BeginMessage) {
+    let root = ::metadata::DestinationRoot::new(dest_dir.to_path_buf());
+    let config = DiskCommitConfig {
+        metadata_opts: Some(
+            ::metadata::MetadataOptions::new()
+                .preserve_permissions(true)
+                .preserve_times(true)
+                .with_keep_dirlinks(keep_dirlinks)
+                .with_destination_root(Some(std::sync::Arc::new(root))),
+        ),
+        ..abort_partial_config(dest_dir)
+    };
+    let mut entry = protocol::flist::FileEntry::new_file(PathBuf::from("payload.bin"), 5, 0o640);
+    entry.set_mtime(1_600_000_000, 0);
+    let mut begin = begin_with_append_offset(&dest_dir.join("payload.bin"), 0);
+    begin.is_inplace = false;
+    begin.file_entry = Some(entry);
+    (config, begin)
+}
+
+/// The permission bits and mtime seconds of `path`.
+#[cfg(unix)]
+fn mode_and_mtime(path: &Path) -> (u32, i64) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::symlink_metadata(path).unwrap().permissions().mode();
+    (mode & 0o7777, own_mtime_secs(path))
+}
+
+/// A completed file gets its attributes when the absolute `--temp-dir` is
+/// reached through the receiving user's own symlink.
+///
+/// WHY: finish_transfer() sets them through the ownership walk
+/// (rsync.c:905-913), which trusts that symlink. Refusing it leaves the file
+/// at mode 0600 with the current time and exits 23.
+#[cfg(unix)]
+#[test]
+fn attributes_reach_an_outside_temp_through_the_receivers_own_symlink() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let (dest_dir, target, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+    let (config, begin) = success_attributes(&dest_dir, false);
+
+    let failure = metadata::apply_file_metadata(&temp_path, &begin, &config, true);
+
+    assert_eq!(failure, None);
+    assert_eq!(mode_and_mtime(&target), (0o640, 1_600_000_000));
+}
+
+/// No attribute is set through another user's symlink in the `--temp-dir`
+/// path, with or without `--keep-dirlinks`, and the failure is rsync 3.5.2's
+/// stat line.
+///
+/// WHY: set_file_attrs() stats the temp through the ownership walk first and
+/// returns when that fails (rsync.c:529-537); `--keep-dirlinks` covers
+/// destination directories, not an operator's path.
+#[cfg(unix)]
+#[test]
+fn attributes_do_not_reach_an_outside_temp_through_another_users_symlink() {
+    for keep_dirlinks in [false, true] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staging = fs::canonicalize(tmp.path()).expect("canon");
+        let (dest_dir, decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+        let (config, begin) = success_attributes(&dest_dir, keep_dirlinks);
+        let before = mode_and_mtime(&decoy);
+
+        let failure = {
+            let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+            metadata::apply_file_metadata(&temp_path, &begin, &config, true)
+        };
+
+        let eloop =
+            logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+        let line = format!("stat \"{}\" failed: {eloop}", temp_path.display());
+        assert_eq!(failure, Some((temp_path, line)));
+        assert_eq!(mode_and_mtime(&decoy), before, "-K {keep_dirlinks}");
+    }
+}
+
+/// A received file whose `--temp-dir` becomes another user's symlink before
+/// the commit prints the failed stat, then fails its rename.
+///
+/// WHY: finish_transfer() reports the attribute step before it tries the
+/// rename (rsync.c:911-922), and a refused rename returns only its own error.
+/// The swap waits for the chunk buffer to come back, which happens once
+/// the temp exists and its data was written.
+#[cfg(unix)]
+#[test]
+fn a_refused_commit_reports_the_failed_attribute_step_before_the_rename() {
+    use crate::pipeline::messages::{ExpectedChecksum, FileMessage};
+    use logging::{DiagnosticEvent, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let staging = fs::canonicalize(tmp.path()).expect("canon");
+    let dest_dir = staging.join("dest");
+    let tmpd = staging.join("tmpd");
+    fs::create_dir(&dest_dir).unwrap();
+    fs::create_dir(&tmpd).unwrap();
+    let (mut config, begin) = success_attributes(&dest_dir, false);
+    config.temp_dir = Some(tmpd.clone());
+
+    let (file_tx, file_rx) = crate::pipeline::spsc::channel(4);
+    let (buf_tx, buf_rx) = crate::pipeline::spsc::channel(4);
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let (result, (temp_path, _owner)) = std::thread::scope(|scope| {
+        let swap = scope.spawn(|| {
+            // Owned here, so a failed step ends the transfer instead of stalling it.
+            let file_tx = file_tx;
+            assert!(file_tx.send(FileMessage::Chunk(b"bytes".to_vec())).is_ok());
+            buf_rx.recv().expect("the written chunk's buffer");
+            let name = fs::read_dir(&tmpd)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name();
+            let real = staging.join("real");
+            fs::rename(&tmpd, &real).unwrap();
+            std::os::unix::fs::symlink(&real, &tmpd).unwrap();
+            let owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
+            let expected_checksum = ExpectedChecksum::default();
+            assert!(
+                file_tx
+                    .send(FileMessage::Commit { expected_checksum })
+                    .is_ok()
+            );
+            (tmpd.join(name), owner)
+        });
+        let mut write_buf = Vec::new();
+        let result = file_ops::process_file(
+            &file_rx,
+            &buf_tx,
+            &config,
+            begin,
+            &mut write_buf,
+            None,
+            None,
+        );
+        (result, swap.join().expect("swap thread"))
+    });
+    let lines: Vec<String> = drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            DiagnosticEvent::Info { message, .. } => Some(message),
+            _ => None,
+        })
+        .collect();
+
+    assert!(result.is_err(), "the rename is refused");
+    let refusal = fast_io::owner_walk::UNTRUSTED_SYMLINK_REFUSAL.to_owned();
+    let eloop = logging::upstream_errno_text(&io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+    let stat = format!(
+        "rsync: [receiver] stat \"{}\" failed: {eloop}",
+        temp_path.display()
+    );
+    // The rename error itself travels back to the session, which prints it.
+    assert_eq!(lines, [refusal.clone(), stat, refusal]);
+    assert!(!dest_dir.join("payload.bin").exists());
+}

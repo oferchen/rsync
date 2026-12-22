@@ -483,7 +483,7 @@ pub(super) fn retain_partial_file(
                         None,
                     );
                     if let Some(line) = line {
-                        report_abort_step(line);
+                        report_commit_step(line);
                     }
                 }
             }
@@ -543,9 +543,9 @@ pub(super) fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
     }
 }
 
-/// Reports a refused step of the abort keep on the error channel, as
-/// upstream's `rsyserr(FERROR_XFER, ...)` does.
-fn report_abort_step(line: String) {
+/// Reports a refused step of a commit or an abort keep on the error channel,
+/// as upstream's `rsyserr(FERROR_XFER, ...)` does.
+pub(super) fn report_commit_step(line: String) {
     logging::emit_info_coded(
         logging::InfoFlag::Misc,
         0,
@@ -610,17 +610,10 @@ fn stamp_operator_temp(
     // upstream: rsync.c:529-537 set_file_attrs() - link_stat() resolves the
     // temp's directory through the walk and lstats the leaf; a failure is
     // reported with its own errno before any attribute is touched.
-    let parent = confined.parent_at(temp_path).and_then(|parent| {
-        match &parent {
-            Some((dir, leaf)) => fast_io::fstatat_nofollow(dir.as_fd(), leaf).map(drop),
-            None => fs::symlink_metadata(temp_path).map(drop),
-        }?;
-        Ok(parent)
-    });
-    let parent = match parent {
+    let parent = match lstat_operator_temp(temp_path) {
         Ok(parent) => parent,
         Err(e) => {
-            report_abort_step(format!(
+            report_commit_step(format!(
                 "rsync: [receiver] stat {} failed: {}",
                 full_fname(),
                 logging::upstream_errno_text(&e)
@@ -639,7 +632,7 @@ fn stamp_operator_temp(
             // upstream: rsync.c:633-634 sets op_refuse, and rsync.c:776-777
             // forces errno to ELOOP for the set-times report at :783-785.
             let refused = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
-            report_abort_step(format!(
+            report_commit_step(format!(
                 "rsync: [receiver] failed to set times on {}: {}",
                 full_fname(),
                 logging::upstream_errno_text(&refused)
@@ -656,6 +649,26 @@ fn stamp_operator_temp(
             false,
         ),
     }
+}
+
+/// Resolves the directory of a temp outside the destination through the
+/// ownership walk and lstats the temp beneath it, returning the walked
+/// directory and the leaf name (`None` for a bare name).
+///
+/// upstream: rsync.c:529-537 set_file_attrs() - link_stat() under
+/// `operator_path_resolve`, before any attribute is touched
+#[cfg(unix)]
+pub(super) fn lstat_operator_temp(
+    temp_path: &Path,
+) -> io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
+    use std::os::fd::AsFd;
+
+    let parent = fast_io::ConfinedFallback::confined().parent_at(temp_path)?;
+    match &parent {
+        Some((dir, leaf)) => fast_io::fstatat_nofollow(dir.as_fd(), leaf).map(drop),
+        None => fs::symlink_metadata(temp_path).map(drop),
+    }?;
+    Ok(parent)
 }
 
 #[cfg(not(unix))]
@@ -832,7 +845,7 @@ fn rename_sandboxed_once(
     // A temp outside the destination (an absolute `--temp-dir`) has its
     // parent resolved by the ownership walk and the destination side stays
     // confined beneath the root, each side on its own.
-    // upstream: syscall.c:2128-2141 do_rename_at() - "An *absolute* side is an
+    // upstream: syscall.c:2126-2141 do_rename_at() - "An *absolute* side is an
     // operator path [...] resolve its parent via the ownership walk"; the
     // opt-out keeps the plain rename (syscall.c:2091-2092, :2136).
     if let Some(dest_dir) = config.dest_dir.as_deref()
