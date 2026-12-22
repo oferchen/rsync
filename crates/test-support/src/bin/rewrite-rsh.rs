@@ -11,7 +11,6 @@
 //! valid. A pattern that never appeared is an error (exit 1 after the server
 //! exits): a test must not pass on a relay that rewrote nothing.
 
-#[cfg(unix)]
 fn main() {
     use std::env;
     use std::ffi::OsString;
@@ -158,10 +157,4 @@ fn main() {
         exit(1);
     }
     exit(status.code().unwrap_or(1));
-}
-
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("rewrite-rsh: only Unix remote shells pass the connection on stdio");
-    std::process::exit(1);
 }

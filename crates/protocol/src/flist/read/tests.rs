@@ -3148,6 +3148,30 @@ mod leading_slash_parity {
             std::io::ErrorKind::Unsupported
         );
     }
+
+    /// On Windows `\` separates components too, and a drive, UNC or root
+    /// prefix makes `Path::join` drop the destination. This check is the only
+    /// one that runs when the sender is trusted, so it must refuse them.
+    #[cfg(windows)]
+    #[test]
+    fn windows_names_that_leave_the_destination_are_refused() {
+        let accepted: Vec<&str> = [
+            "C:foo",
+            r"C:\x",
+            "C:/x",
+            r"\\srv\share\x",
+            r"\\?\C:\x",
+            r"..\x",
+            r"a\..\..\x",
+            r"a/..\..\x",
+            r"\x",
+            "f:stream",
+        ]
+        .into_iter()
+        .filter(|name| run(name.as_bytes(), false) != Err(std::io::ErrorKind::Unsupported))
+        .collect();
+        assert!(accepted.is_empty(), "accepted: {accepted:?}");
+    }
 }
 
 /// Serializes a single entry with an arbitrary name and mode.
