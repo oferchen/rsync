@@ -796,3 +796,42 @@ fn no_lazy_flist_sink_carries_the_released_window() {
         -1
     );
 }
+
+/// One row for `ndx` that announces a basis name of `len` bytes, followed by
+/// `held` bytes of it, read by a receiver whose list ends at wire index 3.
+fn read_named_row(ndx: i32, len: u16, held: usize) -> io::Result<Option<(i32, SenderAttrs)>> {
+    let mut wire = Vec::new();
+    let mut codec = create_ndx_codec(PROTOCOL);
+    push_segment(&mut wire, &mut codec, 0, &["d0/a.txt", "d0/b.txt"]);
+    push_file_echo(&mut wire, &mut codec, ndx, SenderAttrs::ITEM_XNAME_FOLLOWS);
+    let [high, low] = len.to_be_bytes();
+    wire.extend_from_slice(&[0x80 | high, low]);
+    wire.resize(wire.len() + held, b'n');
+    let mut ctx = inc_recurse_receiver(&["d0"]);
+    read_ndx_and_attrs(
+        &mut Cursor::new(wire),
+        &mut create_ndx_codec(PROTOCOL),
+        &mut ctx,
+        false,
+        false,
+    )
+}
+
+/// A push or pull receiver decodes a row in upstream's order: the index is
+/// refused before the name is read (rsync.c:387-431), so a damaged row reports
+/// its first fault. Both refusals end the run with RERR_PROTOCOL.
+#[test]
+fn a_row_is_refused_for_its_index_before_its_name() {
+    for (ndx, len, line) in [
+        (9, 4096, "File-list index 9 not in"),
+        (3, 4096, "over-long vstring received (4096 > 4095)"),
+    ] {
+        let err = read_named_row(ndx, len, 0).expect_err("refused");
+        assert!(err.to_string().contains(line), "{err}");
+        assert_eq!(crate::error::rerr_for_io_error(&err), 2, "{err}");
+    }
+    let (ndx, attrs) = read_named_row(3, 4095, 4095)
+        .expect("the longest name that fits is read")
+        .expect("a row");
+    assert_eq!((ndx, attrs.xname.map(|name| name.len())), (3, Some(4095)));
+}

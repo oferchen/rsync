@@ -24,7 +24,7 @@
 //! for protocol >= 29 (`rsync.c:384-385`), the basis-type byte on
 //! `ITEM_BASIS_TYPE_FOLLOWS` (`rsync.c:404-405`) and the xname vstring on
 //! `ITEM_XNAME_FOLLOWS` (`rsync.c:408-410`). That tail lives in
-//! [`SenderAttrs::read_attrs_after_ndx`].
+//! [`SenderAttrs::read_iflags`] and [`SenderAttrs::read_names`].
 //!
 //! # Why a sink trait
 //!
@@ -63,7 +63,7 @@
 //!   the sender's open-coded request loop
 //!   (`generator/transfer/transfer_loop.rs`), which owns a writer.
 //! - **The xname `sanitize_path()` pass** (`rsync.c:426-429`) stays with its
-//!   current owner, [`SenderAttrs::read_attrs_after_ndx`]'s basis-xname
+//!   current owner, [`SenderAttrs::read_names`]'s basis-xname
 //!   sanitizer. The non-regular-file guard (`rsync.c:436-444`) is **not** an
 //!   omission: it lives in [`read_ndx_and_attrs`] via
 //!   [`FlistMarkerSink::ndx_is_regular_file`], and the sender's open-coded
@@ -602,14 +602,9 @@ where
             }
         };
 
-        // upstream: rsync.c:384-433 - iflags, then the optional basis-type byte
-        // and xname vstring.
-        let attrs = SenderAttrs::read_attrs_after_ndx(
-            reader,
-            protocol_version,
-            preserve_xattrs,
-            want_xattr_optim,
-        )?;
+        // upstream: rsync.c:384-385 - the index is checked before the fields
+        // the flags announce are read.
+        let iflags = SenderAttrs::read_iflags(reader, protocol_version)?;
 
         // upstream: rsync.c:387-392 - the protocol-29 keep-alive frame:
         //   if (protocol_version < 30 && ndx == cur_flist->used && iflags == ITEM_IS_NEW)
@@ -627,7 +622,7 @@ where
         // upstream answers with silence.
         if protocol_version < 30
             && ndx == sink.last_file_ndx() + 1
-            && attrs.iflags == SenderAttrs::ITEM_IS_NEW
+            && iflags == SenderAttrs::ITEM_IS_NEW
         {
             continue;
         }
@@ -640,6 +635,9 @@ where
             return Err(file_list_index_not_live(ndx, first, last, sink.role()));
         }
 
+        // upstream: rsync.c:404-431 - the optional basis-type byte and xname.
+        let mut attrs = SenderAttrs::read_names(reader, iflags)?;
+
         // upstream: rsync.c:436-444 - an ITEM_TRANSFER frame must name a
         // regular file: `i = ndx - cur_flist->ndx_start; if (i < 0 ||
         // !S_ISREG(cur_flist->files[i]->mode))` is a hard protocol error on
@@ -651,6 +649,9 @@ where
             return Err(non_regular_transfer_request(ndx, sink.role()));
         }
 
+        // upstream: receiver.c:913-915 - read by the caller of
+        // read_ndx_and_attrs(), once the row itself is accepted.
+        attrs.read_xattr_values(reader, preserve_xattrs, want_xattr_optim)?;
         return Ok(Some((ndx, attrs)));
     }
 }

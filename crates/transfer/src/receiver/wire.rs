@@ -16,9 +16,10 @@ use protocol::wire::MAX_STRONG_SUM_LEN;
 use protocol::xattr::{MAX_XATTR_VALUE_BYTES, XattrList};
 use signature::SignatureLayout;
 
-/// Upstream `MAXPATHLEN` ceiling for an xname vstring (`rsync.c:409` -
-/// `read_vstring(f_in, buf, MAXPATHLEN)`).
-const MAX_XNAME_LEN: usize = 4096;
+/// The longest xname vstring that fits upstream's `MAXPATHLEN` buffer
+/// (`rsync.c:409` - `read_vstring(f_in, buf, MAXPATHLEN)`, whose
+/// `len >= bufsize` test leaves room for the terminator).
+const MAX_XNAME_LEN: usize = 4095;
 
 /// Confines a peer-supplied basis xname to the basedir the receiver joins it to.
 ///
@@ -83,18 +84,16 @@ fn xname_len_from_bytes(len_byte: u8, second: Option<u8>) -> usize {
     }
 }
 
-/// Rejects an oversized xname length with a typed error.
+/// Refuses an xname that does not fit upstream's buffer.
+///
+/// upstream: io.c:2226-2230 `read_vstring()` prints the line, and rsync.c:409
+/// then calls `exit_cleanup(RERR_PROTOCOL)`.
 #[inline]
 fn check_xname_len(xname_len: usize) -> io::Result<()> {
     if xname_len > MAX_XNAME_LEN {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "xname length {xname_len} exceeds maximum {MAX_XNAME_LEN} {}{}",
-                crate::role_trailer::error_location!(),
-                crate::role_trailer::receiver()
-            ),
-        ));
+        return Err(protocol::protocol_violation(format!(
+            "over-long vstring received ({xname_len} > {MAX_XNAME_LEN})"
+        )));
     }
     Ok(())
 }
@@ -478,8 +477,21 @@ impl SenderAttrs {
         preserve_xattrs: bool,
         want_xattr_optim: bool,
     ) -> io::Result<Self> {
+        let iflags = Self::read_iflags(reader, protocol_version)?;
+        let mut attrs = Self::read_names(reader, iflags)?;
+        attrs.read_xattr_values(reader, preserve_xattrs, want_xattr_optim)?;
+        Ok(attrs)
+    }
+
+    /// Reads the item flags, the first field of the attribute tail.
+    ///
+    /// upstream: rsync.c:384-385
+    pub(crate) fn read_iflags<R: Read + ?Sized>(
+        reader: &mut R,
+        protocol_version: u8,
+    ) -> io::Result<u16> {
         // For protocol >= 29, read iflags (shortint = 2 bytes LE)
-        let iflags = if protocol_version >= 29 {
+        Ok(if protocol_version >= 29 {
             let mut iflags_buf = [0u8; 2];
             reader.read_exact(&mut iflags_buf)?;
             u16::from_le_bytes(iflags_buf)
@@ -492,9 +504,13 @@ impl SenderAttrs {
             // state here. Upstream likewise masks `iflags &= 0xffff` before the
             // wire (generator.c:587).
             Self::ITEM_TRANSFER
-        };
+        })
+    }
 
-        // Read optional fields based on iflags
+    /// Reads the basis type and the xname that `iflags` announce.
+    ///
+    /// upstream: rsync.c:404-431
+    pub(crate) fn read_names<R: Read + ?Sized>(reader: &mut R, iflags: u16) -> io::Result<Self> {
         let fnamecmp_type = if iflags & Self::ITEM_BASIS_TYPE_FOLLOWS != 0 {
             let mut byte = [0u8; 1];
             reader.read_exact(&mut byte)?;
@@ -527,22 +543,29 @@ impl SenderAttrs {
             None
         };
 
-        // upstream: receiver.c:913-915 - read xattr data when ITEM_REPORT_XATTR is set:
-        // preserve_xattrs && iflags & ITEM_REPORT_XATTR && do_xfers
-        // && !(want_xattr_optim && BITS_SET(iflags, ITEM_XNAME_FOLLOWS|ITEM_LOCAL_CHANGE)).
-        // `want_xattr_read` checks every term except `do_xfers`.
-        let xattr_values = if want_xattr_read(preserve_xattrs, iflags, want_xattr_optim) {
-            read_xattr_abbreviation_data(reader)?
-        } else {
-            Vec::new()
-        };
-
         Ok(Self {
             iflags,
             fnamecmp_type,
             xname,
-            xattr_values,
+            xattr_values: Vec::new(),
         })
+    }
+
+    /// Reads the full xattr values a row carries.
+    pub(crate) fn read_xattr_values<R: Read + ?Sized>(
+        &mut self,
+        reader: &mut R,
+        preserve_xattrs: bool,
+        want_xattr_optim: bool,
+    ) -> io::Result<()> {
+        // upstream: receiver.c:913-915 - read xattr data when ITEM_REPORT_XATTR is set:
+        // preserve_xattrs && iflags & ITEM_REPORT_XATTR && do_xfers
+        // && !(want_xattr_optim && BITS_SET(iflags, ITEM_XNAME_FOLLOWS|ITEM_LOCAL_CHANGE)).
+        // `want_xattr_read` checks every term except `do_xfers`.
+        if want_xattr_read(preserve_xattrs, self.iflags, want_xattr_optim) {
+            self.xattr_values = read_xattr_abbreviation_data(reader)?;
+        }
+        Ok(())
     }
 
     /// Reads sender attributes from the wire (legacy method for tests).
@@ -724,14 +747,7 @@ fn read_xattr_abbreviation_data<R: Read + ?Sized>(
 #[inline]
 fn accumulate_xattr_num(prior_req: i32, rel_pos: i32) -> io::Result<i32> {
     prior_req.checked_add(rel_pos).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "xattr rel_pos accumulation overflow {}{}",
-                crate::role_trailer::error_location!(),
-                crate::role_trailer::receiver()
-            ),
-        )
+        protocol::protocol_violation("xattr rel_pos accumulation overflow [receiver]")
     })
 }
 
@@ -752,7 +768,20 @@ fn check_xattr_datum_len(raw_len: i32) -> io::Result<usize> {
     // ceiling is hard: unlike the --max-alloc guard it does not rise when the
     // peer raises --max-alloc, so take whichever bound is tighter.
     let max_datum = effective_max_alloc().min(MAX_XATTR_VALUE_BYTES);
-    if raw_len < 0 || raw_len as usize > max_datum {
+    if raw_len < 0 {
+        // upstream: io.c:2135-2138 read_varint_size(), whose bound here is
+        // MAX_WIRE_XATTR_DATALEN (0x7fffffff).
+        return Err(protocol::protocol_violation(format!(
+            "wire size xattr datum_len out of range: {raw_len} > {} [receiver]",
+            i32::MAX
+        )));
+    }
+    if raw_len as usize > MAX_XATTR_VALUE_BYTES {
+        return Err(protocol::protocol_violation(
+            "xattr datum_len exceeds per-value limit [receiver]",
+        ));
+    }
+    if raw_len as usize > max_datum {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
@@ -851,6 +880,31 @@ mod xattr_abbrev_guard_tests {
         let err = read_xattr_abbreviation_data(&mut reader).expect_err("must error");
         assert_eq!(err.kind(), ErrorKind::InvalidData);
         assert!(err.to_string().contains("accumulation overflow"));
+    }
+
+    /// The largest number and the largest length are valid: only a step past the
+    /// number and a byte past the length are refused (xattrs.c:733, :781).
+    #[test]
+    fn the_largest_xattr_number_and_length_are_accepted() {
+        use protocol::xattr::MAX_XATTR_VALUE_BYTES;
+
+        let mut bytes = Vec::new();
+        bytes.extend(encode_varint(1));
+        bytes.extend(encode_varint(2));
+        bytes.extend(b"AB");
+        bytes.extend(encode_varint(i32::MAX - 1));
+        bytes.extend(encode_varint(0));
+        bytes.extend(encode_varint(0));
+        let values = read_xattr_abbreviation_data(&mut Cursor::new(bytes)).expect("valid list");
+        assert_eq!(values, [(1, b"AB".to_vec()), (i32::MAX, Vec::new())]);
+
+        let longest = i32::try_from(MAX_XATTR_VALUE_BYTES).expect("cap fits in i32");
+        assert_eq!(
+            super::check_xattr_datum_len(longest).expect("valid length"),
+            MAX_XATTR_VALUE_BYTES
+        );
+        assert!(super::check_xattr_datum_len(longest + 1).is_err());
+        assert!(super::check_xattr_datum_len(-1).is_err());
     }
 
     /// A requested value above the hard per-value ceiling must be refused.
