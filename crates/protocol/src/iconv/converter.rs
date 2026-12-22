@@ -122,17 +122,21 @@ impl FilenameConverter {
     ///
     /// # Errors
     ///
-    /// Returns an error if either encoding name is not recognized.
+    /// Returns an error if either encoding name is not recognized, or names an
+    /// encoding that `encoding_rs` can decode but not encode (UTF-16): names
+    /// have to be converted in both directions.
     #[cfg(feature = "iconv")]
     pub fn new(local_charset: &str, remote_charset: &str) -> Result<Self, ConversionError> {
         let local_normalized = normalize_encoding_name(local_charset);
         let remote_normalized = normalize_encoding_name(remote_charset);
 
-        let local_encoding = encoding_rs::Encoding::for_label(local_normalized.as_bytes())
-            .ok_or_else(|| ConversionError::new(format!("unknown encoding: {local_charset}")))?;
-
-        let remote_encoding = encoding_rs::Encoding::for_label(remote_normalized.as_bytes())
-            .ok_or_else(|| ConversionError::new(format!("unknown encoding: {remote_charset}")))?;
+        let open = |name: &str, label: &str| {
+            encoding_rs::Encoding::for_label(name.as_bytes())
+                .filter(|encoding| encoding.output_encoding() == *encoding)
+                .ok_or_else(|| ConversionError::new(format!("unknown encoding: {label}")))
+        };
+        let local_encoding = open(&local_normalized, local_charset)?;
+        let remote_encoding = open(&remote_normalized, remote_charset)?;
 
         Ok(Self {
             local_encoding,

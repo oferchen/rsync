@@ -34,7 +34,7 @@ impl FileListWriter {
     ///
     /// | Flag | Bit | Meaning |
     /// |------|-----|---------|
-    /// | `XMIT_TOP_DIR` | 0 | Entry is a command-line argument directory |
+    /// | `XMIT_TOP_DIR` | 0 | Entry is a command-line argument directory, or an implied parent (protocol 30+) |
     /// | `XMIT_SAME_MODE` | 1 | Mode unchanged from previous entry |
     /// | `XMIT_SAME_RDEV_PRE28` | 2 | Same rdev (protocol < 28 only) |
     /// | `XMIT_SAME_UID` | 3 | UID unchanged from previous entry |
@@ -90,15 +90,11 @@ impl FileListWriter {
     fn calculate_basic_flags(&self, entry: &FileEntry, same_len: usize, suffix_len: usize) -> u32 {
         let mut xflags: u32 = 0;
 
-        // upstream: flist.c:735-743 - from protocol 30 an implied parent goes
-        // out as `XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR`; below 30 the byte is
-        // `file->flags & FLAG_TOP_DIR`, which send_implied_dirs() cleared
-        // (flist.c:2467). oc keeps an implied parent as top_dir without
-        // content_dir, so below 30 only a content top dir carries the bit: a
-        // receiver of that era opens a --delete hierarchy at every
-        // XMIT_TOP_DIR (flist.c:1486-1496).
-        if entry.is_dir() && entry.top_dir() && (self.protocol.as_u8() >= 30 || entry.content_dir())
-        {
+        // Below protocol 30 the bit means only "delete in this directory", and an
+        // implied parent (`top_dir()` without `content_dir()`) goes out without it.
+        // upstream: flist.c:735-743 send_file_entry()
+        let implied_below_30 = self.protocol.as_u8() < 30 && !entry.content_dir();
+        if entry.is_dir() && entry.top_dir() && !implied_below_30 {
             xflags |= u32::from(XMIT_TOP_DIR);
         }
 
