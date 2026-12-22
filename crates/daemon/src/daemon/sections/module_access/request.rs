@@ -204,6 +204,9 @@ fn send_error(
 /// A multi-line `payload` goes out one line per frame, as upstream's
 /// `rwrite()` loop does (clientserver.c:1256-1262): a client prints a control
 /// byte inside one message escaped, so a newline must end a frame.
+///
+/// This is the listening daemon's half of [`refuse_post_handshake`]; a daemon
+/// run over a remote shell reports on its own stderr instead.
 fn send_multiplexed_error_and_exit(
     stream: &mut DaemonStream,
     limiter: &mut Option<BandwidthLimiter>,
@@ -353,25 +356,28 @@ fn handle_lock_error(
 /// `do_server_recv()`/`do_server_sender()` and keeps `RERR_SYNTAX`.
 fn handle_refused_option_post_handshake(
     ctx: &mut ModuleRequestContext<'_>,
+    module: &ModuleDefinition,
     refused: &str,
     protocol_version: Option<ProtocolVersion>,
     client_args: &[String],
 ) -> io::Result<()> {
-    finalize_post_ok_protocol_for_error(ctx, protocol_version, client_args)?;
-    // upstream: options.c:933 option_error() - `rprintf(FERROR, RSYNC_NAME
-    // ": %s", err_buf)`; over the multiplexed stream there is no `@ERROR:`.
-    let text = format!("rsync: {}", refused_option_message(refused));
-    send_multiplexed_error_and_exit(
-        ctx.reader.get_mut(),
-        ctx.limiter,
-        &text,
-        RERR_UNSUPPORTED_EXIT_CODE,
-        ctx.session_exit_code,
-    )?;
     if let Some(log) = ctx.log_sink {
         log_module_refused_option(log, refused);
     }
-    Ok(())
+    // upstream: options.c:933 option_error() - `rprintf(FERROR, RSYNC_NAME
+    // ": %s", err_buf)`; over the multiplexed stream there is no `@ERROR:`.
+    let text = format!("rsync: {}", refused_option_message(refused));
+    refuse_post_handshake(
+        ctx,
+        PostOkRefusal {
+            cause: &text,
+            exit_code: RERR_UNSUPPORTED_EXIT_CODE,
+            point: RefusalPoint::Arguments,
+        },
+        protocol_version,
+        client_args,
+        args_parsed_before_refusal(module, client_args),
+    )
 }
 
 /// Rejects a post-`@RSYNCD: OK` access-mode violation - a push to a
@@ -393,13 +399,16 @@ fn handle_access_denied_post_handshake(
     protocol_version: Option<ProtocolVersion>,
     client_args: &[String],
 ) -> io::Result<()> {
-    finalize_post_ok_protocol_for_error(ctx, protocol_version, client_args)?;
-    send_multiplexed_error_and_exit(
-        ctx.reader.get_mut(),
-        ctx.limiter,
-        payload,
-        RERR_SYNTAX_EXIT_CODE,
-        ctx.session_exit_code,
+    refuse_post_handshake(
+        ctx,
+        PostOkRefusal {
+            cause: payload,
+            exit_code: RERR_SYNTAX_EXIT_CODE,
+            point: RefusalPoint::Transfer,
+        },
+        protocol_version,
+        client_args,
+        client_args,
     )
 }
 
@@ -428,13 +437,16 @@ fn handle_client_arg_rejection_post_handshake(
     protocol_version: Option<ProtocolVersion>,
     client_args: &[String],
 ) -> io::Result<()> {
-    finalize_post_ok_protocol_for_error(ctx, protocol_version, client_args)?;
-    send_multiplexed_error_and_exit(
-        ctx.reader.get_mut(),
-        ctx.limiter,
-        payload,
-        RERR_UNSUPPORTED_EXIT_CODE,
-        ctx.session_exit_code,
+    refuse_post_handshake(
+        ctx,
+        PostOkRefusal {
+            cause: payload,
+            exit_code: RERR_UNSUPPORTED_EXIT_CODE,
+            point: RefusalPoint::Arguments,
+        },
+        protocol_version,
+        client_args,
+        client_args,
     )
 }
 

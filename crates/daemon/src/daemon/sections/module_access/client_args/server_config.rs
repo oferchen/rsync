@@ -193,11 +193,7 @@ fn apply_module_transfer_directives(module: &ModuleDefinition, cfg: &mut ServerC
 /// line; a remote-shell daemon keeps the client's forwarded `--msgs2stderr` /
 /// `--no-msgs2stderr` (options.c:619-620), the last one winning, and otherwise
 /// the default.
-fn daemon_message_route(
-    remote_shell: bool,
-    client_args: &[String],
-) -> Option<core::server::writer::MessageRoute> {
-    use core::server::writer::MessageRoute;
+fn daemon_message_route(remote_shell: bool, client_args: &[String]) -> Option<MessageRoute> {
     if !remote_shell {
         return Some(MessageRoute::Frames);
     }
