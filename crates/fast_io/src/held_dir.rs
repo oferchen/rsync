@@ -74,6 +74,17 @@ impl HeldDir {
         Ok(fd)
     }
 
+    /// The held descriptor for `relative`, or `None` when the cache holds a
+    /// different directory (or none). Never resolves and never changes the
+    /// slot.
+    #[must_use]
+    pub fn get(&self, relative: &Path) -> Option<Arc<OwnedFd>> {
+        let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.as_ref()
+            .filter(|(held, _)| held == relative)
+            .map(|(_, fd)| Arc::clone(fd))
+    }
+
     /// Drop the held descriptor, so the next lookup resolves afresh.
     ///
     /// Callers invalidate after an operation through the held descriptor
@@ -161,6 +172,22 @@ mod tests {
         })
         .expect("x again");
         assert_eq!(opens.get(), 1, "x was released when y was attempted");
+    }
+
+    /// `get` answers only for the held key and never opens: a caller that
+    /// peeks before choosing its resolver must not pay a resolution, nor be
+    /// handed another directory's descriptor.
+    #[test]
+    fn get_returns_only_the_held_directory() {
+        let dir = test_support::create_tempdir();
+        let held = HeldDir::new();
+        assert!(held.get(Path::new("x")).is_none(), "empty cache");
+        let fd = held
+            .get_or_open(Path::new("x"), || open_dir(dir.path()))
+            .expect("x");
+        let peeked = held.get(Path::new("x")).expect("held");
+        assert!(Arc::ptr_eq(&fd, &peeked));
+        assert!(held.get(Path::new("y")).is_none(), "another key");
     }
 
     #[test]
