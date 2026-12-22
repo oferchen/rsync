@@ -34,11 +34,23 @@ use crate::receiver::transfer::parse_wire_filters_for_receiver;
 
 /// Whether a failed `--iconv` conversion took this entry's name away.
 ///
+/// Upstream empties the name of an entry whose symlink target it cannot
+/// convert, just as it does for the name itself. The reader keeps that name for
+/// the checks on requested names, and marks the entry with an empty target,
+/// which no peer can send. A hard link that copied the data of such an entry
+/// keeps its name and has no target.
+///
 /// # Upstream Reference
 ///
 /// - `flist.c:1069-1078` - a failed conversion truncates `thisname` to "".
+/// - `flist.c:1544-1552` - an unconvertible target clears `file->basename`.
 pub(super) fn is_unnamed(entry: &FileEntry) -> bool {
-    !entry.is_active() && entry.mode() != 0
+    let emptied_target = || {
+        entry
+            .link_target()
+            .is_some_and(|target| target.as_os_str().is_empty())
+    };
+    (!entry.is_active() && entry.mode() != 0) || (entry.is_symlink() && emptied_target())
 }
 
 impl ReceiverContext {

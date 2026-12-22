@@ -511,23 +511,362 @@ fn push_to_module(
     output
 }
 
+/// The receiver's lines about symlink targets it cannot convert. 3.5.2 decodes
+/// a sub-list a second time in its generator and repeats the line from there;
+/// oc decodes it once.
+fn symlink_target_lines(output: &Output) -> Vec<String> {
+    let text = [output.stdout.as_slice(), &output.stderr].concat();
+    let mut lines: Vec<String> = String::from_utf8_lossy(&text)
+        .lines()
+        .filter(|line| line.contains("cannot convert symlink data for: "))
+        .filter(|line| !line.starts_with("[generator]"))
+        .map(|line| {
+            let (line, _errno) = line.rsplit_once(" (").expect("errno text");
+            line.to_owned()
+        })
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// Checks a transfer of `t` and `a/u`, two symlinks whose target cannot be
+/// converted, with an oc receiver, and with a 3.5.2 one when the oracle
+/// resolves: the lines about them, the tree and exit code 23. `dst/t` exists and
+/// must stay as it is.
+fn check_symlink_targets(
+    cell: &str,
+    copied: &[&str],
+    expected: impl Fn(&Fixture) -> [String; 2],
+    run: impl Fn(&Fixture, &Path, &Path) -> Output,
+) {
+    let mut tree = [KEPT, &["t"], copied].concat();
+    tree.sort_unstable();
+    let oc = oc_rsync_bin();
+    let mut pairs = vec![(oc.clone(), oc.clone())];
+    if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
+        let upstream = upstream.binary().to_path_buf();
+        pairs.push((upstream.clone(), oc));
+        pairs.push((upstream.clone(), upstream));
+    }
+    for (sender, receiver) in pairs {
+        let fixture = Fixture::new();
+        symlink(UNCONVERTIBLE, fixture.path("src/t")).expect("top-level symlink");
+        symlink(UNCONVERTIBLE, fixture.path("src/a/u")).expect("nested symlink");
+        fs::write(fixture.path("dst/t"), "precious\n").expect("write dst/t");
+        let output = run(&fixture, &sender, &receiver);
+        let cell = format!("{cell}, {sender:?} to {receiver:?}: {output:?}");
+        let mut expected = expected(&fixture);
+        expected.sort();
+        assert_eq!(symlink_target_lines(&output), expected, "{cell}");
+        assert_eq!(fixture.tree(), tree, "{cell}");
+        assert_eq!(output.status.code(), Some(23), "{cell}");
+        let kept = fs::read_to_string(fixture.path("dst/t")).expect("read dst/t");
+        assert_eq!(kept, "precious\n", "{cell}");
+    }
+}
+
+/// The line about `name` as `role` prints it, without the errno text.
+fn symlink_target_line(role: &str, name: &str) -> String {
+    format!("[{role}] cannot convert symlink data for: {name}")
+}
+
+fn canonical(fixture: &Fixture, name: &str) -> String {
+    let path = fixture.path(name).canonicalize().expect("canonical path");
+    path.display().to_string()
+}
+
+/// `t` is in the first list, read as `[Receiver]` in the server's starting
+/// directory; `a/u` is in a sub-list, read as `[receiver]` in the destination.
+/// `--stderr=client` makes the server send both lines to the client.
+#[test]
+fn an_unconvertible_symlink_target_is_named_like_upstream() {
+    check_symlink_targets(
+        "push",
+        &["a/f"],
+        |fixture| {
+            let (src, dst) = (canonical(fixture, "src"), canonical(fixture, "dst"));
+            [
+                symlink_target_line("Receiver", &format!("\"{src}/t\"")),
+                symlink_target_line("receiver", &format!("\"{dst}/a/u\"")),
+            ]
+        },
+        |fixture, sender, receiver| {
+            fixture
+                .over_rsh(sender, receiver)
+                .args(["-rl", "--stderr=client", "--iconv=UTF-8,ISO-8859-1"])
+                .args(["t", "a", "localhost:../dst/"])
+                .output()
+                .expect("run push")
+        },
+    );
+    let below_root = ["keepdir/a", "keepdir/a/f"];
+    for (subdir, copied, name) in [
+        ("", &["a/f"][..], "\"a/u\" (in m)"),
+        ("keepdir/", &below_root[..], "\"/keepdir/a/u\" (in m)"),
+    ] {
+        check_symlink_targets(
+            &format!("daemon, module path {subdir:?}"),
+            copied,
+            |_| {
+                [
+                    symlink_target_line("Receiver", "\"t\" (in m)"),
+                    symlink_target_line("receiver", name),
+                ]
+            },
+            |fixture, sender, receiver| {
+                push_to_module(fixture, sender, receiver, &["-rl"], &["t", "a"], subdir)
+            },
+        );
+    }
+}
+
+/// An unconvertible target empties the entry's name as well (flist.c:1550), so
+/// what the destination holds under that name stays, whatever the option that
+/// would let a symlink replace it. oc removed it, could not create a symlink
+/// with an empty target and stopped the transfer. #9223
+#[test]
+fn an_unconvertible_symlink_target_keeps_the_existing_entry() {
+    for existing in [
+        None,
+        Some(Kind::File),
+        Some(Kind::Symlink),
+        Some(Kind::Directory),
+    ] {
+        let names: &[&str] = match existing {
+            None => &[],
+            Some(Kind::Directory) => &["t", "t/x"],
+            Some(_) => &["t"],
+        };
+        let mut tree = [KEPT_AND_COPIED, names].concat();
+        tree.sort_unstable();
+        let prepare = |fixture: &Fixture| {
+            symlink(UNCONVERTIBLE, fixture.path("src/t")).expect("symlink");
+            if let Some(kind) = existing {
+                kind.create(&fixture.path("dst/t"), "precious");
+                if matches!(kind, Kind::Directory) {
+                    fs::write(fixture.path("dst/t/x"), "precious").expect("write dst/t/x");
+                }
+            }
+        };
+        for options in [
+            &["-rl", "--force"][..],
+            &["-rl", "--delete"],
+            &["-aH", "-m"],
+        ] {
+            let cell = format!("{existing:?} {options:?}");
+            check(
+                &format!("push {cell}"),
+                23,
+                &tree,
+                |fixture, sender, receiver| {
+                    prepare(fixture);
+                    fixture
+                        .over_rsh(sender, receiver)
+                        .args(options)
+                        .args(["--iconv=UTF-8,ISO-8859-1", "t", "a"])
+                        .arg(fixture.dst_operand())
+                        .output()
+                        .expect("run push")
+                },
+            );
+            check(
+                &format!("pull {cell}"),
+                23,
+                &tree,
+                |fixture, sender, receiver| {
+                    prepare(fixture);
+                    let source = |name: &str| fixture.path("src").join(name).display().to_string();
+                    fixture
+                        .over_rsh(receiver, sender)
+                        .args(options)
+                        .arg("--iconv=ISO-8859-1,UTF-8")
+                        .arg(format!("localhost:{}", source("t")))
+                        .arg(format!("localhost:{}", source("a")))
+                        .arg(fixture.path("dst"))
+                        .output()
+                        .expect("run pull")
+                },
+            );
+            check(
+                &format!("daemon {cell}"),
+                23,
+                &tree,
+                |fixture, client, daemon| {
+                    prepare(fixture);
+                    push_to_module(fixture, client, daemon, options, &["t", "a"], "")
+                },
+            );
+        }
+    }
+}
+
+/// The conversion error stops `--delete`. `--ignore-errors` lifts that stop
+/// (generator.c:339), and the sweep then finds no list entry for `t`, whose name
+/// was emptied (generator.c:381), so `t` goes with the other extra entries.
+///
+/// The transfer still ends with exit 23: the name is emptied only after the
+/// transfer-root check (flist.c:1359), so not even a daemon that turns an empty
+/// name into `.` refuses the entry with exit 2.
+#[test]
+fn ignore_errors_sweeps_the_entry_an_unconvertible_symlink_target_unnamed() {
+    let mut kept = [KEPT_AND_COPIED, &["t"]].concat();
+    kept.sort_unstable();
+    let prepare = |fixture: &Fixture| {
+        symlink(UNCONVERTIBLE, fixture.path("src/t")).expect("symlink");
+        fs::write(fixture.path("dst/t"), "precious").expect("write dst/t");
+    };
+    for (options, tree) in [
+        (&["-rl", "--delete"][..], kept.as_slice()),
+        (&["-rl", "--delete", "--ignore-errors"], &["a", "a/f"]),
+    ] {
+        check(
+            &format!("push {options:?}"),
+            23,
+            tree,
+            |fixture, sender, receiver| {
+                prepare(fixture);
+                fixture
+                    .over_rsh(sender, receiver)
+                    .args(options)
+                    .args(["--iconv=UTF-8,ISO-8859-1", "./"])
+                    .arg(fixture.dst_operand())
+                    .output()
+                    .expect("run push")
+            },
+        );
+        check(
+            &format!("pull {options:?}"),
+            23,
+            tree,
+            |fixture, sender, receiver| {
+                prepare(fixture);
+                fixture
+                    .over_rsh(receiver, sender)
+                    .args(options)
+                    .arg("--iconv=ISO-8859-1,UTF-8")
+                    .arg(format!("localhost:{}/", fixture.path("src").display()))
+                    .arg(fixture.path("dst"))
+                    .output()
+                    .expect("run pull")
+            },
+        );
+        check(
+            &format!("daemon {options:?}"),
+            23,
+            tree,
+            |fixture, client, daemon| {
+                prepare(fixture);
+                push_to_module(fixture, client, daemon, options, &["./"], "")
+            },
+        );
+    }
+}
+
+/// Only the member whose own target failed loses its name. The others copy its
+/// data, the empty target included, and keep theirs (flist.c:1521-1523): their
+/// symlinks cannot be created, what the destination has under those names stays,
+/// and `--delete --ignore-errors` still finds them in the list. Which member
+/// comes first follows the order the sender reads the directory in.
+#[test]
+fn hard_links_of_an_unconvertible_symlink_target_keep_the_existing_entries() {
+    const MEMBERS: [&str; 3] = ["t", "u", "v"];
+    let oc = oc_rsync_bin();
+    let mut pairs = vec![(oc.clone(), oc.clone())];
+    if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
+        let upstream = upstream.binary().to_path_buf();
+        pairs.push((upstream.clone(), oc));
+        pairs.push((upstream.clone(), upstream));
+    }
+    for (sender, receiver) in &pairs {
+        for (options, kept) in [
+            (&["-aH", "--delete"][..], 3),
+            (&["-aH", "--delete", "--ignore-errors"], 2),
+        ] {
+            let fixture = Fixture::new();
+            symlink(UNCONVERTIBLE, fixture.path("src/t")).expect("symlink");
+            for name in ["src/u", "src/v"] {
+                fs::hard_link(fixture.path("src/t"), fixture.path(name)).expect("hard link");
+            }
+            for name in MEMBERS {
+                fs::write(fixture.path("dst").join(name), name).expect("write dst member");
+            }
+            let output = fixture
+                .over_rsh(sender, receiver)
+                .args(options)
+                .args(["--iconv=UTF-8,ISO-8859-1", "./"])
+                .arg(fixture.dst_operand())
+                .output()
+                .expect("run push");
+            let cell = format!("{options:?}, {sender:?} to {receiver:?}: {output:?}");
+            let intact = MEMBERS.iter().filter(|name| {
+                let path = fixture.path("dst").join(name);
+                fs::read_to_string(path).is_ok_and(|content| content == **name)
+            });
+            assert_eq!(intact.count(), kept, "{cell}");
+            assert_eq!(output.status.code(), Some(23), "{cell}");
+            assert!(fixture.path("dst/a/f").is_file(), "{cell}");
+        }
+    }
+}
+
+/// Below protocol 30 symlink targets are not converted, so there is nothing to
+/// fail: the symlink replaces the file as sent.
+#[test]
+fn symlink_targets_are_not_converted_below_protocol_30() {
+    let mut tree = [KEPT_AND_COPIED, &["t", "u"]].concat();
+    tree.sort_unstable();
+    for protocol in [28, 29] {
+        check(
+            &format!("protocol {protocol}"),
+            0,
+            &tree,
+            |fixture, sender, receiver| {
+                symlink(UNCONVERTIBLE, fixture.path("src/t")).expect("symlink");
+                fs::hard_link(fixture.path("src/t"), fixture.path("src/u")).expect("hard link");
+                fs::write(fixture.path("dst/t"), "old").expect("write dst/t");
+                let output = fixture
+                    .over_rsh(sender, receiver)
+                    .args(["-aH", "--iconv=UTF-8,ISO-8859-1", "t", "u", "a"])
+                    .arg(format!("--protocol={protocol}"))
+                    .arg(fixture.dst_operand())
+                    .output()
+                    .expect("run push");
+                for name in ["dst/t", "dst/u"] {
+                    let target = fs::read_link(fixture.path(name)).expect("a symlink");
+                    assert_eq!(target, Path::new(UNCONVERTIBLE), "{name}: {output:?}");
+                }
+                output
+            },
+        );
+    }
+}
+
 /// A batch recorded without a conversion error carries a row for every entry.
-/// Replayed into a charset that cannot hold a name, that row
+/// Replayed into a charset that cannot hold a name or a symlink target, that row
 /// names a cleared entry and ends the run with exit 2, before anything changed.
 /// upstream: receiver.c:887-897.
 #[test]
 fn batch_replay_refuses_the_row_of_a_cleared_entry() {
-    for (kind, content) in [(Kind::Symlink, "a/f"), (Kind::File, "bad")] {
-        let cell = format!("replay {kind:?}");
+    let mut with_t = [KEPT, &["t"]].concat();
+    with_t.sort_unstable();
+    for (name, kind, target, tree) in [
+        ("t", Kind::Symlink, UNCONVERTIBLE, with_t.as_slice()),
+        (UNCONVERTIBLE, Kind::Symlink, "a/f", KEPT),
+        (UNCONVERTIBLE, Kind::File, "bad", KEPT),
+    ] {
+        let cell = format!("replay {kind:?} {name}");
         // The exit trailer carries the reason in oc and is a line of its own in
         // 3.5.2, so the reason is checked here and not line by line.
-        check_outcome(&cell, 2, KEPT, |fixture, recorder, client| {
-            kind.create(&fixture.path("src").join(UNCONVERTIBLE), content);
+        check_outcome(&cell, 2, tree, |fixture, recorder, client| {
+            kind.create(&fixture.path("src").join(name), target);
+            if name == "t" {
+                fs::write(fixture.path("dst/t"), "precious").expect("write dst/t");
+            }
             fs::create_dir(fixture.path("scratch")).expect("mkdir scratch");
             let batch = fixture.path("batch");
             let recorded = fixture
                 .over_rsh(recorder, recorder)
-                .args(["-rl", "--iconv=UTF-8", UNCONVERTIBLE, "a"])
+                .args(["-rl", "--iconv=UTF-8", name, "a"])
                 .arg(format!("--write-batch={}", batch.display()))
                 .arg(format!("localhost:{}/", fixture.path("scratch").display()))
                 .output()

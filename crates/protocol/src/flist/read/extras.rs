@@ -70,8 +70,10 @@ impl FileListReader {
                     Err(_) => {
                         // upstream: flist.c:1544-1552 - strict `ic_recv` failure
                         // warns via FERROR_XFER, sets io_error |= IOERR_GENERAL,
-                        // and empties the target (bp[0]='\0', outbuf.len=0). The
-                        // entry stays a symlink with an empty target.
+                        // and empties both the entry's basename and the target.
+                        // The name is still needed for the received-name checks,
+                        // so the empty target marks the entry for the receiver,
+                        // which clears it once those have run.
                         logging::emit_line(
                             logging::LogCode::ErrorXfer,
                             &crate::iconv::cannot_convert_symlink_message(

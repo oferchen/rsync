@@ -810,7 +810,14 @@ impl FileListReader {
                         crtime: None,
                         content_dir: (leader_mode & 0o170000) == 0o040000,
                     },
-                    leader.link_target().cloned(),
+                    // upstream: flist.c:1521-1523 - the follower copies the
+                    // target only. A leader whose target could not be converted
+                    // loses its name, the follower does not: it is an entry with
+                    // no target, not one marked by an empty target.
+                    leader
+                        .link_target()
+                        .filter(|target| !target.as_os_str().is_empty())
+                        .cloned(),
                     leader.rdev_major().zip(leader.rdev_minor()),
                     None,
                     leader.checksum().map(<[u8]>::to_vec),
