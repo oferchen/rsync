@@ -8916,13 +8916,9 @@ fn wire_ndx_of(ctx: &GeneratorContext, path: &Path) -> i32 {
 /// Gives every file one mtime, so only the directory tells two trees apart.
 #[cfg(unix)]
 fn same_mtime(root: &Path, names: &[&str]) {
-    let time = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let stamp = filetime::FileTime::from_unix_time(1_700_000_000, 0);
     for name in names {
-        fs::File::options()
-            .write(true)
-            .open(root.join(name))
-            .and_then(|file| file.set_modified(time))
-            .expect("set mtime");
+        test_support::file_times::set_file_mtime(root.join(name), stamp).expect("set mtime");
     }
 }
 
