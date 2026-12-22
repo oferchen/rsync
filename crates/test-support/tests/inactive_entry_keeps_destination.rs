@@ -1123,9 +1123,11 @@ fn a_listing_leaves_out_the_unnamed_entry() {
         let cell = format!("--list-only {kind:?}");
         check(&cell, 23, KEPT, |fixture, sender, receiver| {
             kind.create(&fixture.path("src").join(UNCONVERTIBLE), "a/f");
+            // The rows show the time, and each run builds its own fixture.
+            let listed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
             for name in ["src/a/f", "src/a", "src"] {
                 fs::File::open(fixture.path(name))
-                    .and_then(|file| file.set_modified(std::time::UNIX_EPOCH))
+                    .and_then(|file| file.set_modified(listed))
                     .expect("set mtime");
             }
             let output = trusting_pull(fixture, receiver, sender, "dst")
