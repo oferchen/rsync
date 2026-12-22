@@ -53,7 +53,7 @@ jobs:
         shared-key: ci-${{ runner.os }}-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
         key: test
     - name: Install cargo-nextest
-      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
       with:
         tool: cargo-nextest
     - name: Regenerate Cargo.lock
@@ -270,7 +270,7 @@ jobs:
       with:
         shared-key: ci-musl-x86_64-${{ matrix.toolchain }}-cargo-${{ env.CACHE_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
     - name: Install cargo-nextest
-      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+      uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
       with:
         tool: cargo-nextest
     - name: Build
