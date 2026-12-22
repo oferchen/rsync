@@ -1964,8 +1964,26 @@ pub(crate) fn remove_source_entry_if_requested(
         return Ok(());
     }
 
-    // upstream: sender.c:435-437 - re-stat the source before removing it.
-    let current = match fs::symlink_metadata(source) {
+    let target = match RemovalTarget::resolve(context, source) {
+        Ok(target) => target,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // upstream: sender.c:430-434,467-468 - a parent that cannot be resolved
+        // is reported and nothing is removed.
+        Err(error) => {
+            logging::escape::eprint_terminal_fmt(format_args!(
+                "rsync: [sender] sender failed to secure-open-parent {}: {}",
+                record_path.unwrap_or(source).display(),
+                crate::local_copy::upstream_io_error(&error),
+            ));
+            context.record_sender_remove_error();
+            return Ok(());
+        }
+    };
+
+    // upstream: sender.c:435-437 - re-stat the source before removing it,
+    // through the link under --copy-links.
+    let follow = context.sender_options().copy_links_enabled();
+    let current = match target.stat(follow) {
         Ok(metadata) => metadata,
         // upstream: sender.c:466-467 - ENOENT is the benign "already removed" case.
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -2019,7 +2037,7 @@ pub(crate) fn remove_source_entry_if_requested(
     }
 
     // upstream: sender.c:462 - do_unlink(fname) once every guard passed.
-    match fs::remove_file(source) {
+    match target.unlink() {
         Ok(()) => {
             info_log!(Remove, 1, "removing source {}", source.display());
             context.summary_mut().record_source_removed();
@@ -2052,6 +2070,63 @@ pub(crate) fn remove_source_entry_if_requested(
     }
 }
 
+/// The source entry a removal acts on: its parent directory and leaf name, so
+/// the entry checked is the entry removed.
+#[cfg(unix)]
+struct RemovalTarget {
+    parent: std::os::fd::OwnedFd,
+    leaf: OsString,
+}
+
+#[cfg(unix)]
+impl RemovalTarget {
+    fn resolve(context: &CopyContext, source: &Path) -> io::Result<Self> {
+        let (parent, leaf) = context.source_removal_parent(source)?;
+        Ok(Self { parent, leaf })
+    }
+
+    fn stat(&self, follow: bool) -> io::Result<fast_io::EntryMetadata> {
+        use std::os::fd::AsFd;
+        let dir = self.parent.as_fd();
+        if follow {
+            fast_io::fstatat_follow(dir, &self.leaf)
+        } else {
+            fast_io::fstatat_nofollow(dir, &self.leaf)
+        }
+        .map(fast_io::EntryMetadata::At)
+    }
+
+    fn unlink(&self) -> io::Result<()> {
+        use std::os::fd::AsFd;
+        fast_io::unlinkat(self.parent.as_fd(), &self.leaf, fast_io::UnlinkFlags::File)
+    }
+}
+
+/// Windows has no `*at` family, so the entry is named by path.
+#[cfg(not(unix))]
+struct RemovalTarget(PathBuf);
+
+#[cfg(not(unix))]
+impl RemovalTarget {
+    #[allow(clippy::unnecessary_wraps)]
+    fn resolve(_context: &CopyContext, source: &Path) -> io::Result<Self> {
+        Ok(Self(source.to_path_buf()))
+    }
+
+    fn stat(&self, follow: bool) -> io::Result<fast_io::EntryMetadata> {
+        if follow {
+            fs::metadata(&self.0)
+        } else {
+            fs::symlink_metadata(&self.0)
+        }
+        .map(Into::into)
+    }
+
+    fn unlink(&self) -> io::Result<()> {
+        fs::remove_file(&self.0)
+    }
+}
+
 /// Returns true when a freshly re-stat'd source no longer matches the identity
 /// recorded when it was copied, mirroring the changed-file guard in upstream
 /// `successful_send`: size, whole-second mtime, and sub-second mtime compared
@@ -2060,7 +2135,7 @@ pub(crate) fn remove_source_entry_if_requested(
 ///
 /// upstream: sender.c:451-460
 #[cfg(unix)]
-fn source_identity_changed(recorded: &fs::Metadata, current: &fs::Metadata) -> bool {
+fn source_identity_changed(recorded: &fs::Metadata, current: &fast_io::EntryMetadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     recorded.len() != current.len()
         || recorded.mtime() != current.mtime()
@@ -2073,7 +2148,7 @@ fn source_identity_changed(recorded: &fs::Metadata, current: &fs::Metadata) -> b
 ///
 /// upstream: sender.c:443-448 `(int64)st.st_dev == IVAL64(num_dev_ino_buf, 4)`
 #[cfg(unix)]
-fn is_destination_inode(source: &fs::Metadata, destination: &fs::Metadata) -> bool {
+fn is_destination_inode(source: &fast_io::EntryMetadata, destination: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     source.dev() == destination.dev() && source.ino() == destination.ino()
 }
@@ -2084,7 +2159,7 @@ fn is_destination_inode(source: &fs::Metadata, destination: &fs::Metadata) -> bo
 ///
 /// upstream: sender.c:451-460
 #[cfg(not(unix))]
-fn source_identity_changed(recorded: &fs::Metadata, current: &fs::Metadata) -> bool {
+fn source_identity_changed(recorded: &fs::Metadata, current: &fast_io::EntryMetadata) -> bool {
     if recorded.len() != current.len() {
         return true;
     }
@@ -2110,7 +2185,7 @@ mod sender_remove_guard_tests {
         fs::write(&path, b"data").expect("write");
         let recorded = fs::symlink_metadata(&path).expect("stat");
         let current = fs::symlink_metadata(&path).expect("stat");
-        assert!(!source_identity_changed(&recorded, &current));
+        assert!(!source_identity_changed(&recorded, &current.into()));
     }
 
     #[test]
@@ -2123,7 +2198,7 @@ mod sender_remove_guard_tests {
         let recorded = fs::symlink_metadata(&path).expect("stat");
         fs::write(&path, b"data-and-more").expect("grow");
         let current = fs::symlink_metadata(&path).expect("stat");
-        assert!(source_identity_changed(&recorded, &current));
+        assert!(source_identity_changed(&recorded, &current.into()));
     }
 
     #[test]
@@ -2137,7 +2212,7 @@ mod sender_remove_guard_tests {
         let recorded = fs::symlink_metadata(&path).expect("stat");
         set_file_mtime(&path, FileTime::from_unix_time(1_700_000_000, 0)).expect("set mtime");
         let current = fs::symlink_metadata(&path).expect("stat");
-        assert!(source_identity_changed(&recorded, &current));
+        assert!(source_identity_changed(&recorded, &current.into()));
     }
 
     #[test]
@@ -2152,7 +2227,7 @@ mod sender_remove_guard_tests {
         fs::hard_link(&source, &destination).expect("hardlink");
         let source_meta = fs::symlink_metadata(&source).expect("stat src");
         let dest_meta = fs::symlink_metadata(&destination).expect("stat dst");
-        assert!(is_destination_inode(&source_meta, &dest_meta));
+        assert!(is_destination_inode(&source_meta.into(), &dest_meta));
     }
 
     #[test]
@@ -2166,7 +2241,7 @@ mod sender_remove_guard_tests {
         fs::write(&destination, b"data").expect("write dst");
         let source_meta = fs::symlink_metadata(&source).expect("stat src");
         let dest_meta = fs::symlink_metadata(&destination).expect("stat dst");
-        assert!(!is_destination_inode(&source_meta, &dest_meta));
+        assert!(!is_destination_inode(&source_meta.into(), &dest_meta));
     }
 }
 

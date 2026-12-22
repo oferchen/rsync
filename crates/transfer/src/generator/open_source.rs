@@ -160,6 +160,20 @@ impl SourceOpen {
         fast_io::prefetch_sources(open, noatime, requests)
     }
 
+    /// Enters the operand directory `base` beneath the module root and holds
+    /// it.
+    ///
+    /// upstream: `util1.c:1430-1450` - `secure_relative_dirfd()`, `fchdir()`.
+    #[cfg(unix)]
+    pub(crate) fn enter_operand_dir(&self, base: &Path) -> io::Result<fast_io::EnteredDir> {
+        if let Some(root) = self.confine_root.as_deref()
+            && let Ok(relative) = base.strip_prefix(root.root())
+        {
+            return root.enter_dir(relative);
+        }
+        fast_io::EnteredDir::enter(base)
+    }
+
     /// Opens `path` under this policy.
     ///
     /// upstream: `rsync-3.5.2/sender.c:687-691` - the confined pair

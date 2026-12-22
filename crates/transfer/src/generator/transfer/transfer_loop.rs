@@ -29,7 +29,7 @@ use super::super::{
 use crate::adaptive_buffer::adaptive_buffer_size;
 use crate::delta_config::DeltaGeneratorConfig;
 use crate::iobuf::IoBuf;
-use crate::reader::BufferedInputHint;
+use crate::reader::{BufferedInputHint, ServerReader};
 use crate::receiver::SumHead;
 use crate::writer::{BatchRoute, MsgInfoSender};
 
@@ -625,6 +625,7 @@ impl GeneratorContext {
             // next NDX read means a shutdown never truncates a delta already
             // being written to the wire.
             crate::shared::check_shutdown()?;
+            self.remove_confirmed_sources(io)?;
             // upstream: sender.c:524 - send extra file lists at top of loop
             if inc_recurse {
                 self.send_extra_file_lists(
@@ -687,6 +688,7 @@ impl GeneratorContext {
             // tolerance; a receiver that vanishes in any phase ends the run
             // through io.c:whine_about_eof() with RERR_STREAMIO.
             let ndx = ndx_read_codec.read_ndx(io.input())?;
+            self.remove_confirmed_sources(io)?;
 
             // upstream: io.c:1781-1795, sender.c:532-554 - handle control NDX values
             if ndx < 0 {
@@ -704,13 +706,6 @@ impl GeneratorContext {
                             // Reclaim heap data from the oldest completed segment to
                             // reduce RSS. Entries stay in place for NDX indexing but
                             // their PathBuf/extras allocations are freed.
-                            // upstream: io.c:1838-1852 ran successful_send() for
-                            // every MSG_SUCCESS ahead of this NDX_DONE while
-                            // reading it, before sender.c:535-536 freed the
-                            // list; confirm them now, while their entries still
-                            // name their sources.
-                            let confirmed = io.input().take_success_indices();
-                            self.drain_confirmed_source_removals(io.output(), confirmed)?;
                             self.reclaim_oldest_segment();
                             // upstream: sender.c:547 - `file_old_total =
                             // cur_flist->used`. The freed list drops out of the
@@ -852,6 +847,14 @@ impl GeneratorContext {
             // iflags is read; the INC_RECURSE gap NDX resolves to its owning
             // directory (sender.c:552-558).
             let ndx = self.flist_for_ndx(wire_ndx)?;
+            // upstream: sender.c:579 - a request enters its operand's
+            // directory. When that fails the open below reports the file, and
+            // a removal tries again.
+            #[cfg(unix)]
+            {
+                let base = std::sync::Arc::clone(&self.source_bases[ndx]);
+                let _ = self.enter_operand_dir(&base);
+            }
 
             let (fnamecmp_type, xname, trailing_bytes) = iflags.read_trailing(io.input())?;
             // upstream: rsync.c:403-418 - the basis-type byte plus the xname
@@ -1640,62 +1643,6 @@ impl GeneratorContext {
         })
     }
 
-    /// Unlinks the sender-side source file when `--remove-source-files` is
-    /// active, applying upstream's `successful_send` safety guards first and
-    /// returning the `io_error` bits the caller must OR into the transfer's
-    /// accumulated error state.
-    ///
-    /// Mirrors upstream `successful_send()` (sender.c:404): the source is
-    /// re-stat'd through a confined parent descriptor (`do_stat_atfd` under
-    /// `--copy-links`, else `do_lstat_atfd`) and is only unlinked - through that
-    /// same descriptor - when it still matches the size and modification time
-    /// recorded in the file list. A vanished source (`ENOENT`) is the benign "already
-    /// removed" notice (`FINFO`); a re-stat failure, a source that changed since
-    /// it entered the file list, or an unlink failure is an `FERROR_XFER`, which
-    /// upstream turns into `got_xfer_error` -> exit 23 (`RERR_PARTIAL`) without
-    /// aborting the run. We mirror that by returning the diagnostic in
-    /// [`SourceRemovalOutcome::error_xfer`] for the caller to route through
-    /// `emit_sender_diagnostic`, which is where the `got_xfer_error` flag and
-    /// the `MSG_ERROR_XFER` frame to the client both come from.
-    ///
-    /// The dev/ino "destination file" guard (sender.c:434-441) is gated on
-    /// `local_server` upstream. The network generator is never `local_server`
-    /// (local transfers use the engine copy path), so that guard lives only on
-    /// the local-copy side.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `sender.c:396` `successful_send()`
-    /// - `options.c:765` `remove_source_files` global
-    fn remove_source_file_if_requested(
-        &self,
-        source_path: &Path,
-        display_name: &Path,
-        recorded: RecordedSourceIdentity,
-    ) -> SourceRemovalOutcome {
-        // upstream: sender.c:414-415 - bail before any FS calls when the flag is off.
-        if !self.config.flags.remove_source_files {
-            return SourceRemovalOutcome::clean();
-        }
-        // upstream: sender.c:414-415 - successful_send() is a no-op when
-        // do_xfers is false (dry-run). Mirror that early return so --dry-run
-        // never touches the filesystem.
-        if self.config.flags.dry_run {
-            return SourceRemovalOutcome::clean();
-        }
-
-        // upstream: sender.c:417-464 - the parent resolve, the fd-relative
-        // re-stat and the unlink are ONE decision about ONE directory entry,
-        // so they live together in a free function the guard tests drive
-        // directly.
-        remove_confirmed_source(
-            source_path,
-            display_name,
-            recorded,
-            self.config.flags.copy_links,
-        )
-    }
-
     /// Runs the deferred `--remove-source-files` unlink for a file the peer has
     /// confirmed committed via `MSG_SUCCESS(wire_ndx)`.
     ///
@@ -1706,8 +1653,7 @@ impl GeneratorContext {
     /// the peer's generator also confirms the entries it settled without a
     /// transfer (generator.c:2297-2300 `return_with_success`), and upstream
     /// keeps no record of what it sent. The re-stat and changed-file guards in
-    /// [`remove_source_file_if_requested`](Self::remove_source_file_if_requested)
-    /// still gate the unlink, so a source that vanished or changed since it
+    /// [`remove_confirmed_source`] still gate the unlink, so a source that vanished or changed since it
     /// entered the file list is never removed. Returns the `io_error` bits and
     /// the `FERROR_XFER` diagnostic the caller must drain.
     ///
@@ -1715,6 +1661,13 @@ impl GeneratorContext {
     /// path: upstream reports `f_name(file, fname)` after `change_pathname()`
     /// has moved it to the file's own directory root, so the text a daemon
     /// module forwards to its client never carries the server's real prefix.
+    ///
+    /// On Unix the entry is named relative to its operand's entered directory.
+    /// An operand that cannot be entered removes nothing; its `change_dir`
+    /// line is queued for `flush_flist_diagnostics`.
+    ///
+    /// The dev/ino "destination file" guard (sender.c:443-448) needs
+    /// `local_server`, which this sender never is; the local copy has it.
     ///
     /// # Upstream Reference
     ///
@@ -1732,12 +1685,17 @@ impl GeneratorContext {
         wire_ndx: i32,
     ) -> io::Result<SourceRemovalOutcome> {
         // upstream: sender.c:414-415 - without --remove-source-files the index
-        // is never examined.
-        if !self.config.flags.remove_source_files {
+        // is never examined. A dry run changes nothing.
+        if !self.config.flags.remove_source_files || self.config.flags.dry_run {
             return Ok(SourceRemovalOutcome::clean());
         }
         let flat_ndx = self.successful_send_ndx(wire_ndx)?;
-        let source_path = self.reconstruct_source_path(flat_ndx);
+        #[cfg(unix)]
+        let Some(source) = self.source_removal_parent(flat_ndx) else {
+            return Ok(SourceRemovalOutcome::clean());
+        };
+        #[cfg(not(unix))]
+        let source = self.reconstruct_source_path(flat_ndx);
         let entry = &self.file_list[flat_ndx];
         let display_name = entry.path().clone();
         let recorded = RecordedSourceIdentity {
@@ -1745,7 +1703,28 @@ impl GeneratorContext {
             mtime: entry.mtime(),
             mtime_nsec: entry.mtime_nsec(),
         };
-        Ok(self.remove_source_file_if_requested(&source_path, &display_name, recorded))
+        Ok(remove_confirmed_source(
+            source,
+            &display_name,
+            recorded,
+            self.config.flags.copy_links,
+        ))
+    }
+
+    /// Removes the sources confirmed so far, while the operand directory they
+    /// were read from is still the one entered and before their list is freed.
+    ///
+    /// upstream: `io.c:1831-1845` - `successful_send()` runs as each
+    /// `MSG_SUCCESS` is read.
+    fn remove_confirmed_sources<R: Read, W: Write>(
+        &mut self,
+        io: &mut IoBuf<ServerReader<R>, W>,
+    ) -> io::Result<()> {
+        if self.config.flags.remove_source_files {
+            let confirmed = io.input().take_success_indices();
+            self.drain_confirmed_source_removals(io.output(), confirmed)?;
+        }
+        Ok(())
     }
 
     /// Runs the deferred `--remove-source-files` unlink for every confirmation
@@ -1777,6 +1756,7 @@ impl GeneratorContext {
         let drained = confirmed.len();
         for wire_ndx in confirmed {
             let outcome = self.confirm_source_removal(wire_ndx)?;
+            self.flush_flist_diagnostics(writer)?;
             self.io_error |= outcome.io_error;
             if let Some(text) = outcome.error_xfer {
                 self.emit_sender_diagnostic(
@@ -1876,103 +1856,59 @@ fn source_diminished_below_flist(source_path: &Path, flist_len: u64) -> bool {
     std::fs::metadata(source_path).is_ok_and(|meta| meta.len() < flist_len)
 }
 
-/// Re-stats a confirmed source through a confined parent descriptor and unlinks
-/// it through that same descriptor.
+/// Re-stats a confirmed source relative to its parent directory and unlinks it
+/// through that same descriptor, so the entry checked is the entry removed.
 ///
-/// This is the body of upstream `successful_send()` from its parent resolve
-/// down to its unlink, with upstream's three outcomes preserved:
+/// `parent` is the directory [`GeneratorContext::source_removal_parent`]
+/// resolved; its error is `failed_op = "secure-open-parent"`, reported like any
+/// other failure and never downgraded to a removal by path.
 ///
-/// - the walk resolves a parent (`dfd >= 0`): the re-stat is `fstatat` against
-///   that descriptor and the removal is `unlinkat` against it, so the entry
-///   confirmed is provably the entry removed - no path component is re-resolved
-///   in between, and a directory symlink swapped in over the parent after the
-///   stat cannot redirect the unlink;
-/// - the walk declines (`dfd < 0` with `errno == 0`, i.e. `insecure links = yes`
-///   or `--insecure-links`): the pre-3.5.0 path-based `lstat` + `unlink` pair,
-///   which is what the opt-out asks for;
-/// - the walk refuses (`dfd < 0` with `errno` set): `failed_op =
-///   "secure-open-parent"`, reported like any other failure and never silently
-///   downgraded to the path-based removal.
-///
-/// The re-stat compares exactly what upstream compares - size, whole-second
-/// mtime, and the sub-second component when the file list carried one - and
-/// nothing else. It is deliberately NOT a `(dev, ino)` comparison: the file
-/// list records no inode to compare against, and upstream's one dev/ino test
-/// here is the separate `local_server` guard that refuses to delete the
-/// *destination* file, which reads the receiver's dev/ino off the wire and
-/// lives on the local-copy side.
+/// The re-stat compares exactly what upstream compares: size, whole-second
+/// mtime, and the sub-second part when the file list carried one. The file
+/// list records no inode to compare against.
 ///
 /// # Upstream Reference
 ///
-/// - `rsync-3.5.2/sender.c:425` - `dfd = secure_sender_parent_fd(file, fname, &bname)`
 /// - `rsync-3.5.2/sender.c:430-434` - the `secure-open-parent` failure arm
 /// - `rsync-3.5.2/sender.c:435-437` - `do_stat_atfd` / `do_lstat_atfd` on `dfd`
 /// - `rsync-3.5.2/sender.c:451-460` - the size/mtime changed-file guard
 /// - `rsync-3.5.2/sender.c:462` - `secure_remove_source_file(dfd, bname)`
-/// - `rsync-3.5.2/sender.c:212-214` - that function, `do_unlink_atfd(dfd, bname, 0)`
 /// - `rsync-3.5.2/sender.c:464-468` - the shared `failed:` label, where `ENOENT`
 ///   from ANY of the three operations is the benign "already removed" notice
 #[cfg(unix)]
 fn remove_confirmed_source(
-    source_path: &Path,
+    parent: io::Result<(std::os::fd::OwnedFd, std::ffi::OsString)>,
     display_name: &Path,
     recorded: RecordedSourceIdentity,
     copy_links: bool,
 ) -> SourceRemovalOutcome {
     use std::os::fd::AsFd as _;
 
-    // upstream: sender.c:425 - resolve the parent ONCE. Both the re-stat and
-    // the unlink below run against this one descriptor.
-    let parent = match fast_io::ConfinedFallback::confined().parent_at(source_path) {
+    let (dirfd, leaf) = match parent {
         Ok(parent) => parent,
-        // upstream: sender.c:430-434 + 455-459 - a refused parent is
-        // failed_op = "secure-open-parent", which shares the `failed:` label,
-        // and therefore the ENOENT-is-benign arm, with the other two failures.
         Err(error) => return report_removal_failure("secure-open-parent", display_name, &error),
     };
-
-    // upstream: sender.c:435-437 - do_stat_atfd under --copy-links, else
-    // do_lstat_atfd; the path-based pair only on the declined arm.
-    let restat = match &parent {
-        Some((dirfd, leaf)) => {
-            let at = if copy_links {
-                fast_io::fstatat_follow(dirfd.as_fd(), leaf)
-            } else {
-                fast_io::fstatat_nofollow(dirfd.as_fd(), leaf)
-            };
-            at.map(|meta| (meta.size(), meta.mtime(), meta.mtime_nsec() as u32))
-        }
-        None => if copy_links {
-            std::fs::metadata(source_path)
-        } else {
-            std::fs::symlink_metadata(source_path)
-        }
-        .map(|meta| stat_identity(&meta)),
+    let restat = if copy_links {
+        fast_io::fstatat_follow(dirfd.as_fd(), &leaf)
+    } else {
+        fast_io::fstatat_nofollow(dirfd.as_fd(), &leaf)
     };
-    let (size, mtime, mtime_nsec) = match restat {
-        Ok(identity) => identity,
-        // upstream: sender.c:438-439,456-460 - ENOENT is the benign FINFO
-        // notice, anything else is rsyserr(FERROR_XFER) -> exit 23.
+    let current = match restat {
+        Ok(meta) => meta,
         Err(error) => return report_removal_failure("re-lstat", display_name, &error),
     };
-
-    // upstream: sender.c:452-461 - refuse to remove a source that changed size
-    // or modification time since it entered the file list. Upstream reports
-    // this at FERROR_XFER, exactly like the three failed_op arms.
-    if source_changed_since_flist(recorded, size, mtime, mtime_nsec) {
+    if source_changed_since_flist(
+        recorded,
+        current.size(),
+        current.mtime(),
+        current.mtime_nsec() as u32,
+    ) {
         return SourceRemovalOutcome::error_xfer(format!(
             "ERROR: Skipping sender remove for changed file: {}\n",
             display_name.display()
         ));
     }
-
-    // upstream: sender.c:462 - secure_remove_source_file(dfd, bname) through the
-    // very descriptor the re-stat used, or do_unlink(fname) on the declined arm.
-    let removal = match &parent {
-        Some((dirfd, leaf)) => fast_io::unlinkat(dirfd.as_fd(), leaf, fast_io::UnlinkFlags::File),
-        None => fast_io::unlink_path(source_path, fast_io::UnlinkFlags::File),
-    };
-    match removal {
+    match fast_io::unlinkat(dirfd.as_fd(), &leaf, fast_io::UnlinkFlags::File) {
         Ok(()) => {
             // upstream: sender.c:470-471 - INFO_GTE(REMOVE,1) success notice.
             info_log!(Remove, 1, "removing source {}", display_name.display());
@@ -1982,19 +1918,19 @@ fn remove_confirmed_source(
     }
 }
 
-/// Windows has neither the `*at` family nor the ownership walk, so the removal
-/// stays the path-based pair upstream itself uses on its declined arm.
+/// Windows has neither the `*at` family nor the ownership walk, so the re-stat
+/// and the removal name the source by path.
 #[cfg(not(unix))]
 fn remove_confirmed_source(
-    source_path: &Path,
+    source_path: std::path::PathBuf,
     display_name: &Path,
     recorded: RecordedSourceIdentity,
     copy_links: bool,
 ) -> SourceRemovalOutcome {
     let restat = if copy_links {
-        std::fs::metadata(source_path)
+        std::fs::metadata(&source_path)
     } else {
-        std::fs::symlink_metadata(source_path)
+        std::fs::symlink_metadata(&source_path)
     };
     let current = match restat {
         Ok(meta) => meta,
@@ -2044,6 +1980,7 @@ fn report_removal_failure(
 /// Extracts `(size, mtime_seconds, mtime_nanoseconds)` from a re-stat result in
 /// the same representation the file list records, so the changed-file guard can
 /// compare like-for-like across platforms.
+#[cfg(any(test, not(unix)))]
 fn stat_identity(metadata: &std::fs::Metadata) -> (u64, i64, u32) {
     #[cfg(unix)]
     {
@@ -2339,6 +2276,11 @@ mod sender_remove_confinement_tests {
         });
     }
 
+    /// The parent a daemon resolves for `path`.
+    fn parent_of(path: &Path) -> std::io::Result<(std::os::fd::OwnedFd, std::ffi::OsString)> {
+        fast_io::owner_trusted_parent_kind(path, fast_io::confinement::PathKind::Confined)
+    }
+
     /// The identity the file list would have recorded for `path`.
     fn recorded_for(path: &Path) -> RecordedSourceIdentity {
         let meta = std::fs::symlink_metadata(path).expect("stat the source");
@@ -2376,7 +2318,7 @@ mod sender_remove_confinement_tests {
         let recorded = recorded_for(&spelled);
 
         confine_to(&root);
-        let outcome = remove_confirmed_source(&spelled, &spelled, recorded, false);
+        let outcome = remove_confirmed_source(parent_of(&spelled), &spelled, recorded, false);
 
         assert!(
             victim.exists(),
@@ -2412,7 +2354,7 @@ mod sender_remove_confinement_tests {
         let recorded = recorded_for(&source);
 
         confine_to(&root);
-        let outcome = remove_confirmed_source(&source, &source, recorded, false);
+        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, false);
 
         assert_eq!(
             outcome.io_error, 0,
@@ -2440,7 +2382,7 @@ mod sender_remove_confinement_tests {
         recorded.size += 4096;
 
         confine_to(&root);
-        let outcome = remove_confirmed_source(&source, &source, recorded, false);
+        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, false);
 
         assert_ne!(
             outcome.io_error, 0,
@@ -2473,7 +2415,7 @@ mod sender_remove_confinement_tests {
 
         confine_to(&root);
 
-        let outcome = remove_confirmed_source(&source, &source, recorded, false);
+        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, false);
         assert_eq!(
             outcome.io_error, 0,
             "ENOENT is the benign FINFO notice, never an error bit"

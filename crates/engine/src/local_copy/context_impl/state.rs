@@ -337,15 +337,14 @@ impl<'a> CopyContext<'a> {
         self.limiter.is_some()
     }
 
-    /// Sets the source-tree confinement anchor for the operand about to be
-    /// walked.
+    /// Records the identity of the directory `root`, the anchor of an operand.
+    /// A later open, scan or removal beneath a `root` that has become another
+    /// directory is refused; the first identity recorded for a path stays.
     ///
-    /// upstream: `rsync-3.5.2/sender.c:700-714` - the sender's content opens are
-    /// confined beneath the transfer root, which is per source argument.
-    pub(in crate::local_copy) fn set_source_anchor(&mut self, anchor: Option<PathBuf>) {
+    /// upstream: `rsync-3.5.2/flist.c:285-307` `remember_sender_source_arg()`.
+    pub(in crate::local_copy) fn remember_source_anchor(&self, root: &Path) {
         #[cfg(unix)]
-        if let Some(root) = anchor.as_deref()
-            && let Ok(metadata) = fs::metadata(root)
+        if let Ok(metadata) = fs::metadata(root)
             && metadata.is_dir()
         {
             use std::os::unix::fs::MetadataExt;
@@ -353,6 +352,25 @@ impl<'a> CopyContext<'a> {
             let _ = self
                 .source_roots
                 .remember_operand(root, true, metadata.dev(), metadata.ino());
+        }
+        #[cfg(not(unix))]
+        let _ = root;
+    }
+
+    /// Sets the source-tree confinement anchor for the operand about to be
+    /// walked.
+    ///
+    /// upstream: `rsync-3.5.2/sender.c:700-714` - the sender's content opens are
+    /// confined beneath the transfer root, which is per source argument.
+    pub(in crate::local_copy) fn set_source_anchor(&mut self, anchor: Option<PathBuf>) {
+        if let Some(root) = anchor.as_deref() {
+            self.remember_source_anchor(root);
+            // upstream: flist.c:2929-2937 - the operand is entered here, so a
+            // removal acts in it even when no content was opened before it.
+            #[cfg(unix)]
+            if self.remove_source_files_enabled() {
+                let _ = self.source_roots.held_root(root);
+            }
         }
         for program in self
             .filter_program
@@ -387,6 +405,29 @@ impl<'a> CopyContext<'a> {
     /// refuses a changed root with `ELOOP`.
     pub(in crate::local_copy) fn pinned_anchor_error(&self, path: &Path) -> Option<io::Error> {
         self.source_roots.held_root(path)?.err()
+    }
+    /// The directory and leaf name to remove `source` by: resolved beneath the
+    /// held operand directory, or beneath the working directory (`/` for an
+    /// absolute path) when the operand has none.
+    ///
+    /// upstream: `rsync-3.5.2/sender.c:83-204` `secure_sender_parent_fd()`.
+    #[cfg(unix)]
+    pub(in crate::local_copy) fn source_removal_parent(
+        &self,
+        source: &Path,
+    ) -> io::Result<(std::os::fd::OwnedFd, std::ffi::OsString)> {
+        use std::os::fd::AsFd;
+        if let Some(base) = self.files_from_base() {
+            return base.parent_of(source);
+        }
+        if let Some(held) = self.source_roots.held_root(source) {
+            let held = held?;
+            return fast_io::source_parent_beneath(held.anchor.as_fd(), &held.relative);
+        }
+        match source.strip_prefix("/") {
+            Ok(relative) => fast_io::EnteredDir::enter(Path::new("/"))?.parent_of(relative),
+            Err(_) => fast_io::EnteredDir::enter(Path::new("."))?.parent_of(source),
+        }
     }
     /// Returns the source-tree confinement anchor for the current operand.
     pub(in crate::local_copy) fn source_anchor(&self) -> Option<&Path> {

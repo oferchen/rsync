@@ -8884,3 +8884,140 @@ fn lazy_producer_applies_ancestor_dir_merge_rules() {
         "lazy producer must filter like the whole-tree walk"
     );
 }
+
+/// A sender with `--remove-source-files` whose list holds the contents of each
+/// directory in `operands`.
+#[cfg(unix)]
+fn remove_source_sender_for_dirs(operands: &[PathBuf]) -> GeneratorContext {
+    let paths: Vec<PathBuf> = operands
+        .iter()
+        .map(|dir| {
+            let mut with_slash = dir.as_os_str().to_owned();
+            with_slash.push("/");
+            PathBuf::from(with_slash)
+        })
+        .collect();
+    let (_h, mut ctx) = test_generator_for_path(&paths[0], true);
+    ctx.config.args = paths.iter().map(OsString::from).collect();
+    ctx.config.flags.remove_source_files = true;
+    ctx.build_file_list(&paths).expect("build the file list");
+    ctx
+}
+
+/// The wire index of the entry whose source is `path`.
+#[cfg(unix)]
+fn wire_ndx_of(ctx: &GeneratorContext, path: &Path) -> i32 {
+    let flat = (0..ctx.file_list.len())
+        .find(|&flat| ctx.reconstruct_source_path(flat) == path)
+        .unwrap_or_else(|| panic!("{} is not listed", path.display()));
+    ctx.flat_to_wire_ndx(flat)
+}
+
+/// Gives every file one mtime, so only the directory tells two trees apart.
+#[cfg(unix)]
+fn same_mtime(root: &Path, names: &[&str]) {
+    for name in names {
+        filetime::set_file_mtime(
+            root.join(name),
+            filetime::FileTime::from_unix_time(1_700_000_000, 0),
+        )
+        .expect("set mtime");
+    }
+}
+
+/// upstream: sender.c:421 - the operand is the directory already entered, so
+/// a symlink that took its name since does not redirect the removal.
+#[cfg(unix)]
+#[test]
+fn a_confirmed_source_is_removed_from_the_operand_directory_that_was_listed() {
+    let temp = create_test_files(&[("op/sub/f", b"listed"), ("other/sub/f", b"unsent")]);
+    let root = temp.path();
+    same_mtime(root, &["op/sub/f", "other/sub/f"]);
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("op")]);
+    let wire = wire_ndx_of(&ctx, &root.join("op/sub/f"));
+    std::fs::rename(root.join("op"), root.join("moved")).unwrap();
+    std::os::unix::fs::symlink("other", root.join("op")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(wire).expect("a live entry");
+
+    assert!(root.join("other/sub/f").exists(), "never copied");
+    assert!(!root.join("moved/sub/f").exists(), "copied and confirmed");
+    assert_eq!(outcome.io_error, 0, "{:?}", outcome.error_xfer);
+}
+
+/// upstream: sender.c:83-204 - below the operand the parent is resolved again,
+/// and a symlink that leaves the operand is refused.
+#[cfg(unix)]
+#[test]
+fn a_directory_below_the_operand_replaced_by_a_leaving_link_is_refused() {
+    let temp = create_test_files(&[("op/sub/f", b"listed"), ("other/sub/f", b"unsent")]);
+    let root = temp.path();
+    same_mtime(root, &["op/sub/f", "other/sub/f"]);
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("op")]);
+    let wire = wire_ndx_of(&ctx, &root.join("op/sub/f"));
+    std::fs::rename(root.join("op/sub"), root.join("op/moved")).unwrap();
+    std::os::unix::fs::symlink("../other/sub", root.join("op/sub")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(wire).expect("a live entry");
+
+    assert!(root.join("other/sub/f").exists(), "never copied");
+    let text = outcome.error_xfer.expect("a refusal is reported");
+    assert!(
+        text.contains("sender failed to secure-open-parent sub/f: "),
+        "{text:?}"
+    );
+}
+
+/// A confirmation can arrive after the next operand was entered: the operand
+/// of the confirmed file is entered again, not the one held.
+#[cfg(unix)]
+#[test]
+fn a_late_confirmation_removes_from_its_own_operand() {
+    let temp = create_test_files(&[
+        ("one/a", b"alpha"),
+        ("two/b", b"bravo"),
+        ("two/a", b"alpha"),
+    ]);
+    let root = temp.path();
+    same_mtime(root, &["one/a", "two/a", "two/b"]);
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("one"), root.join("two")]);
+    let first = wire_ndx_of(&ctx, &root.join("one/a"));
+    let second = wire_ndx_of(&ctx, &root.join("two/b"));
+
+    for wire in [second, first] {
+        let outcome = ctx.confirm_source_removal(wire).expect("a live entry");
+        assert_eq!(outcome.io_error, 0, "{:?}", outcome.error_xfer);
+    }
+
+    assert!(!root.join("one/a").exists());
+    assert!(!root.join("two/b").exists());
+    assert!(root.join("two/a").exists(), "two/a was not confirmed");
+}
+
+/// upstream: sender.c:421-422 - an operand that cannot be entered is reported
+/// by change_pathname() (flist.c:690-697) and nothing is removed.
+#[cfg(unix)]
+#[test]
+fn an_operand_that_cannot_be_entered_again_is_reported_and_removes_nothing() {
+    let temp = create_test_files(&[("one/a", b"alpha"), ("two/b", b"bravo")]);
+    let root = temp.path();
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("one"), root.join("two")]);
+    let first = wire_ndx_of(&ctx, &root.join("one/a"));
+    std::fs::rename(root.join("one"), root.join("moved")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(first).expect("a live entry");
+
+    assert_eq!(outcome.error_xfer, None, "one line only");
+    assert!(root.join("moved/a").exists());
+    let lines: Vec<&str> = ctx
+        .pending_flist_diagnostics
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("rsync: [sender] change_dir ")
+            && lines[0].contains("/one\" failed: No such file or directory (2)"),
+        "{lines:?}"
+    );
+}

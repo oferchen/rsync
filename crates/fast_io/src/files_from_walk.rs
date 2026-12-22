@@ -123,6 +123,19 @@ impl FilesFromBase {
         Ok((dirfd, leaf))
     }
 
+    /// The parent directory and leaf name of a list entry, for a removal
+    /// relative to that directory.
+    ///
+    /// upstream: `rsync-3.5.2/sender.c:112-113` `secure_sender_parent_fd()` -
+    /// `if (filesfrom_owner_walk_active()) return owner_walk_parent(...)`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::symlink_metadata`].
+    pub fn parent_of(&self, path: &Path) -> io::Result<(OwnedFd, OsString)> {
+        self.parent(self.entry(path))
+    }
+
     /// Stat a list entry the way upstream's sender does.
     ///
     /// The leaf is `lstat`ed through the walked parent. A leaf symlink is

@@ -744,3 +744,186 @@ fn remove_source_files_with_relative_paths() {
     assert!(ctx.dest.join("dir1/file1.txt").exists());
     assert!(ctx.dest.join("dir2/file2.txt").exists());
 }
+
+/// Runs a local `-r --remove-source-files` copy of `<root>/op/` and calls
+/// `change` once, when the first file `a` has been copied.
+#[cfg(unix)]
+fn remove_source_copy_with_change(
+    root: &Path,
+    options: LocalCopyOptions,
+    change: impl FnOnce(),
+) -> Result<LocalCopySummary, LocalCopyError> {
+    let mut source = root.join("op").into_os_string();
+    source.push("/");
+    let plan = LocalCopyPlan::from_operands(&[source, root.join("dst").into_os_string()])
+        .expect("plan");
+    let mut change = Some(change);
+    let mut handler = |record: LocalCopyRecord| {
+        if record.relative_path() == Path::new("a")
+            && let Some(change) = change.take()
+        {
+            change();
+        }
+    };
+    let result = plan.execute_with_options_and_handler(
+        LocalCopyExecution::Apply,
+        options.recursive(true).remove_source_files(true),
+        Some(&mut handler),
+    );
+    assert!(change.is_none(), "the source never changed");
+    result
+}
+
+/// `op` and `other` with the same names, sizes and times.
+#[cfg(unix)]
+fn twin_source_trees() -> tempfile::TempDir {
+    let temp = tempdir().expect("tempdir");
+    let time = FileTime::from_unix_time(1_700_000_000, 0);
+    for (dir, data) in [("op", b"listed"), ("other", b"unsent")] {
+        fs::create_dir_all(temp.path().join(dir).join("sub")).expect("create");
+        for name in ["a", "b", "sub/f"] {
+            let path = temp.path().join(dir).join(name);
+            fs::write(&path, data).expect("write");
+            set_file_times(&path, time, time).expect("set times");
+        }
+    }
+    temp
+}
+
+/// upstream: a local copy's sender is in the operand directory it listed
+/// (flist.c:2929-2937), so a symlink that takes its name does not redirect the
+/// removal to files that were never copied.
+#[cfg(unix)]
+#[test]
+fn remove_source_files_keeps_to_the_operand_directory_it_listed() {
+    let temp = twin_source_trees();
+    let root = temp.path();
+    let summary = remove_source_copy_with_change(root, LocalCopyOptions::default(), || {
+        fs::rename(root.join("op"), root.join("moved")).expect("move op");
+        std::os::unix::fs::symlink("other", root.join("op")).expect("link op");
+    })
+    .expect("copy succeeds");
+
+    for name in ["a", "b", "sub/f"] {
+        assert!(root.join("other").join(name).exists(), "other/{name}");
+        assert!(!root.join("moved").join(name).exists(), "moved/{name}");
+        assert_eq!(fs::read(root.join("dst").join(name)).expect("copy"), b"listed");
+    }
+    assert_eq!(summary.sources_removed(), 3);
+}
+
+/// upstream: sender.c:83-204 - a directory below the operand that became a
+/// link out of it is not followed for a removal.
+#[cfg(unix)]
+#[test]
+fn remove_source_files_does_not_follow_a_replaced_subdirectory() {
+    let temp = twin_source_trees();
+    let root = temp.path();
+    let _ = remove_source_copy_with_change(root, LocalCopyOptions::default(), || {
+        fs::rename(root.join("op/sub"), root.join("moved")).expect("move sub");
+        std::os::unix::fs::symlink("../other/sub", root.join("op/sub")).expect("link sub");
+    });
+    assert!(root.join("other/sub/f").exists(), "never copied");
+}
+
+/// upstream: sender.c:435 - the re-check uses `do_stat()` under --copy-links,
+/// so a symlink copied as its file still matches, and the link is removed.
+#[cfg(unix)]
+#[test]
+fn remove_source_files_with_copy_links_removes_the_link() {
+    let temp = tempdir().expect("tempdir");
+    let root = temp.path();
+    fs::create_dir(root.join("op")).expect("create op");
+    fs::write(root.join("target"), b"content").expect("write target");
+    std::os::unix::fs::symlink("../target", root.join("op/link")).expect("link");
+    let mut source = root.join("op").into_os_string();
+    source.push("/");
+    let summary = LocalCopyPlan::from_operands(&[source, root.join("dst").into_os_string()])
+        .expect("plan")
+        .execute_with_options(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default()
+                .recursive(true)
+                .copy_links(true)
+                .remove_source_files(true),
+        )
+        .expect("copy succeeds");
+    assert_eq!(summary.sources_removed(), 1);
+    assert!(root.join("op/link").symlink_metadata().is_err());
+    assert_eq!(fs::read(root.join("target")).expect("target"), b"content");
+}
+
+/// Copies `operands` with `--remove-source-files` and lets a link to `other`
+/// take the name `op` once the first operand's `a` is copied.
+#[cfg(unix)]
+fn copy_with_second_operand_replaced(
+    operands: [&str; 2],
+) -> (
+    tempfile::TempDir,
+    Result<LocalCopySummary, LocalCopyError>,
+) {
+    let temp = twin_source_trees();
+    let root = temp.path().to_path_buf();
+    fs::create_dir(root.join("first")).expect("create first");
+    fs::create_dir(root.join("dst")).expect("create dst");
+    fs::rename(root.join("op/a"), root.join("first/a")).expect("move a");
+    let [first, second] = operands;
+    let operands = [first, second, "dst"].map(|name| root.join(name).into_os_string());
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    let mut changed = false;
+    let mut handler = |record: LocalCopyRecord| {
+        if record.relative_path().ends_with("a") && !changed {
+            changed = true;
+            fs::rename(root.join("op"), root.join("moved")).expect("move op");
+            std::os::unix::fs::symlink("other", root.join("op")).expect("link op");
+        }
+    };
+    let result = plan.execute_with_options_and_handler(
+        LocalCopyExecution::Apply,
+        LocalCopyOptions::default()
+            .recursive(true)
+            .remove_source_files(true),
+        Some(&mut handler),
+    );
+    assert!(changed, "the source never changed");
+    (temp, result)
+}
+
+/// upstream: every operand is listed before the first file is sent
+/// (flist.c:2929-2980), and a directory that became another one since is
+/// refused (flist.c:326-330), with or without a trailing slash: nothing of the
+/// new directory is copied or removed, and neither is the link itself.
+#[cfg(unix)]
+#[test]
+fn remove_source_files_refuses_a_second_operand_replaced_during_the_copy() {
+    for operands in [["first/", "op/"], ["first", "op"]] {
+        let (temp, result) = copy_with_second_operand_replaced(operands);
+        let root = temp.path();
+        let error = result.expect_err("the replaced operand is an error");
+        assert_eq!(error.exit_code(), 23, "{operands:?}: {error}");
+        for name in ["b", "sub/f"] {
+            assert!(root.join("other").join(name).exists(), "other/{name}");
+            assert!(root.join("moved").join(name).exists(), "moved/{name}");
+        }
+        assert!(root.join("op").is_symlink(), "{operands:?}: link removed");
+        for name in ["b", "sub", "op"] {
+            let copied = root.join("dst").join(name);
+            assert!(copied.symlink_metadata().is_err(), "{operands:?}: {name}");
+        }
+    }
+}
+
+/// upstream: flist.c:2978-2980 - without `--relative` a file operand pins no
+/// directory, so its parent is entered under the name it has by then. The file
+/// that is copied is the one that is removed.
+#[cfg(unix)]
+#[test]
+fn remove_source_files_removes_the_file_operand_it_copied() {
+    let (temp, result) = copy_with_second_operand_replaced(["first/a", "op/b"]);
+    let root = temp.path();
+    let summary = result.expect("copy succeeds");
+    assert_eq!(fs::read(root.join("dst/b")).expect("copy"), b"unsent");
+    assert!(!root.join("other/b").exists(), "copied, so removed");
+    assert!(root.join("moved/b").exists(), "never copied");
+    assert_eq!(summary.sources_removed(), 2);
+}

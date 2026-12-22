@@ -13,7 +13,7 @@ use super::metadata::{
 pub(super) struct ListedOperand {
     /// Its index in `plan.sources()`.
     pub(super) index: usize,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     occurrences: usize,
     /// Whether it is a directory; a `--delete-missing-args` entry is not.
     pub(super) is_dir: bool,

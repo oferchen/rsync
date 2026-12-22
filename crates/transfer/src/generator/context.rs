@@ -90,6 +90,10 @@ pub struct GeneratorContext {
     /// base, so caching the last `Arc<Path>` collapses them onto a single shared
     /// allocation without the overhead of a full interning map.
     last_source_base: Option<Arc<Path>>,
+    /// The operand directory entered last; held only in a session that
+    /// removes source files.
+    #[cfg(unix)]
+    pub(in crate::generator) operand_dir: Option<super::operand_dir::OperandDir>,
     /// One-entry interning cache for the entry dirname, used by
     /// [`Self::push_file_item`].
     ///
@@ -416,6 +420,8 @@ impl GeneratorContext {
             source_bases: Vec::new(),
             send_positions: Vec::new(),
             last_source_base: None,
+            #[cfg(unix)]
+            operand_dir: None,
             last_dirname: None,
             rooted_names: false,
             filter_chain: FilterChain::empty(),
@@ -945,6 +951,12 @@ impl GeneratorContext {
             _ => {
                 let arc: Arc<Path> = Arc::from(base.as_path());
                 self.last_source_base = Some(Arc::clone(&arc));
+                // upstream: flist.c:2929-2937 - the list build leaves the
+                // sender in the last operand's directory. One that vanished
+                // since its entry was read is reported by the removal that
+                // enters it again.
+                #[cfg(unix)]
+                let _ = self.enter_operand_dir(&arc);
                 arc
             }
         }

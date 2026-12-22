@@ -181,19 +181,45 @@ impl ConfinedSourceRoot {
         imp::open_source_confined(&self.root, relative, leaf, noatime)
     }
 
+    /// The root's descriptor, opened on first use.
+    #[cfg(unix)]
+    fn anchor(&self) -> io::Result<&std::os::fd::OwnedFd> {
+        if let Some(fd) = self.anchor.get() {
+            return Ok(fd);
+        }
+        let opened = crate::secure_dir::open_trusted_dir(&self.root)?;
+        Ok(self.anchor.get_or_init(|| opened))
+    }
+
+    /// Enters directory `relative` beneath the root and holds it. An empty
+    /// `relative` is the root itself.
+    ///
+    /// # Errors
+    ///
+    /// `ELOOP` for a symlink that leaves the root, `EACCES` for a directory
+    /// that may not be searched, otherwise the errno of the failing component.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/util1.c:1430-1450` `change_dir()` -
+    ///   `secure_relative_dirfd()`, then `fchdir()`
+    #[cfg(unix)]
+    pub fn enter_dir(&self, relative: &Path) -> io::Result<crate::EnteredDir> {
+        use std::os::fd::AsFd;
+        validate_relative(relative)?;
+        crate::EnteredDir::from_descriptor(crate::dir_sandbox::walk_beneath(
+            self.anchor()?.as_fd(),
+            relative,
+        )?)
+    }
+
     /// The held-directory fast path; `None` sends the caller to the full open.
     #[cfg(unix)]
     fn open_held(&self, relative: &Path, noatime: bool) -> Option<File> {
         use std::os::fd::AsFd;
 
         let (_, dir, leaf) = imp::split_leaf(relative).ok()?;
-        let anchor = match self.anchor.get() {
-            Some(fd) => fd,
-            None => {
-                let opened = crate::secure_dir::open_trusted_dir(&self.root).ok()?;
-                self.anchor.get_or_init(|| opened)
-            }
-        };
+        let anchor = self.anchor().ok()?;
         let opened = if dir.as_os_str().is_empty() {
             imp::open_leaf(anchor.as_fd(), leaf, noatime)
         } else {

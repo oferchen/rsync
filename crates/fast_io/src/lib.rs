@@ -124,6 +124,11 @@ pub mod device_size;
 /// path TOCTOU naturally (see the SEC-1.l audit).
 #[cfg(unix)]
 pub mod dir_sandbox;
+/// Unix-only: a directory entered once and held, in place of `chdir()`.
+#[cfg(unix)]
+mod entered_dir;
+#[cfg(unix)]
+pub use entered_dir::{EnteredDir, source_parent_beneath};
 /// Metadata from whichever stat answered: `fstatat` or the path-based call.
 pub mod entry_metadata;
 /// Unix-only: errno values for classifying `raw_os_error()`.

@@ -768,6 +768,27 @@ pub(crate) fn copy_sources(
             let destination_behaves_like_directory =
                 destination_state.is_dir || plan.destination_spec().force_directory();
 
+            // upstream: flist.c:2929-2980 - every operand is listed before the
+            // first file is sent, so a directory replaced while an earlier
+            // operand is copied is refused instead of being read as the new
+            // one. A file operand pins its parent only under `--relative`, and
+            // `--files-from` entries resolve from their own held base.
+            if multiple_sources && !context.sender_options().files_from_enabled() {
+                let relative = context.sender_options().relative_paths_enabled();
+                let mut last = None;
+                for operand in &operands {
+                    let root = if operand.is_dir {
+                        Some(operand.path.as_path())
+                    } else {
+                        operand.path.parent().filter(|_| relative)
+                    };
+                    if let Some(root) = root.filter(|_| root != last) {
+                        context.remember_source_anchor(root);
+                        last = Some(root);
+                    }
+                }
+            }
+
             // upstream: flist.c:2750 send_file_list() folds every operand into
             // ONE flist before the generator's delete passes run, so no sweep
             // can remove an entry a sibling operand supplies. Reproduce that
@@ -1208,6 +1229,23 @@ fn process_single_source(
     };
 
     context.record_file_list_generation(metadata_start.elapsed());
+
+    // upstream: flist.c:326-330 - an operand listed as a directory that has
+    // another identity by now is refused, whatever its name has become.
+    if multiple_sources
+        && !source.copy_contents()
+        && let Some(error) = context
+            .pinned_anchor_error(source_path)
+            .filter(|error| error.raw_os_error() == Some(fast_io::errno::ELOOP))
+    {
+        logging::escape::eprint_terminal_fmt(format_args!(
+            "rsync: [sender] opendir {} failed: {}",
+            crate::local_copy::full_fname(source_path),
+            crate::local_copy::upstream_io_error(&error)
+        ));
+        context.record_io_error();
+        return Err(LocalCopyError::io("open directory", source_path, error));
+    }
 
     // upstream: flist.c:make_file() - skip files with bogus zero st_mode
     #[cfg(unix)]
