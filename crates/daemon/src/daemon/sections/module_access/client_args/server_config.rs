@@ -196,8 +196,7 @@ fn apply_module_transfer_directives(module: &ModuleDefinition, cfg: &mut ServerC
 fn daemon_message_route(
     remote_shell: bool,
     client_args: &[String],
-) -> Option<core::server::writer::MessageRoute> {
-    use core::server::writer::MessageRoute;
+) -> Option<MessageRoute> {
     if !remote_shell {
         return Some(MessageRoute::Frames);
     }

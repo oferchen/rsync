@@ -672,13 +672,16 @@ fn process_approved_module(
                     log_message(log, &rsync_info!(line.to_owned()).with_role(Role::Daemon));
                 }
             }
-            finalize_post_ok_protocol_for_error(ctx, negotiated_protocol, &client_args)?;
-            send_multiplexed_error_and_exit(
-                ctx.reader.get_mut(),
-                ctx.limiter,
-                payload,
-                RERR_UNSUPPORTED_EXIT_CODE,
-                ctx.session_exit_code,
+            refuse_post_handshake(
+                ctx,
+                PostOkRefusal {
+                    cause: payload,
+                    exit_code: RERR_UNSUPPORTED_EXIT_CODE,
+                    point: RefusalPoint::Arguments,
+                },
+                negotiated_protocol,
+                &client_args,
+                &client_args,
             )?;
             run_post_xfer_finalizer(
                 ctx,
@@ -710,7 +713,7 @@ fn process_approved_module(
     // post-OK `read_args()` round-trip; this is the only refusal point.
     //
     // Because `@RSYNCD: OK` has already been emitted, the client has switched
-    // to multiplexed input. The error must travel as `MSG_ERROR_XFER` +
+    // to multiplexed input. A listening daemon's error must travel as `MSG_ERROR_XFER` +
     // `MSG_ERROR_EXIT` frames; raw `@ERROR:` text would surface on the
     // receiver as `unexpected tag 77` (the 'T' from "The server ..." minus
     // `MPLEX_BASE = 7`). upstream: clientserver.c:1260 io_start_multiplex_out
@@ -718,7 +721,13 @@ fn process_approved_module(
     if let Some(refused) = refused_client_arg(module, &client_args) {
         let host_owned = ctx.host_display().to_owned();
         let result =
-            handle_refused_option_post_handshake(ctx, &refused, negotiated_protocol, &client_args);
+            handle_refused_option_post_handshake(
+                ctx,
+                module,
+                &refused,
+                negotiated_protocol,
+                &client_args,
+            );
         // upstream: clientserver.c:1164-1170 - parse_arguments() rejecting a
         // refused option runs after the post-xfer-exec fork point and exits
         // via exit_cleanup(RERR_UNSUPPORTED), which the waiting parent
@@ -743,14 +752,15 @@ fn process_approved_module(
     // must reject pulls.
     //
     // Both upstream checks fire after `setup_protocol()` and
-    // `io_start_multiplex_out()`, so the error must be framed as
+    // `io_start_multiplex_out()`, so a listening daemon's error must be framed as
     // `MSG_ERROR_XFER` + `MSG_ERROR_EXIT` rather than written as a raw line.
     // The `@RSYNCD: OK` acknowledgement already flipped the client to
     // multiplexed input; a raw `ERROR: ...\n` line would be decoded as a
     // 4-byte frame header and desync the stream
     // (`invalid multi-message 102 (code 12)`).
     // `handle_access_denied_post_handshake` finishes the post-OK protocol
-    // setup, then emits the framed error and exit code.
+    // setup, then reports the error and exit code by the route the daemon has
+    // (`refuse_post_handshake`).
     //
     // upstream: clientserver.c:809 seeds `read_only = lp_read_only(i)`;
     // auth_server() (authenticate.c:436-441) then overrides it from the
