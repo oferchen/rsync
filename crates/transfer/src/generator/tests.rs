@@ -9030,8 +9030,11 @@ fn a_change_dir_line_drops_one_slash_of_the_operand() {
     let first = wire_ndx_of(&ctx, &root.join("one/a"));
     std::fs::rename(root.join("one"), root.join("moved")).unwrap();
 
-    ctx.confirm_source_removal(first).expect("a live entry");
+    let outcome = ctx.confirm_source_removal(first).expect("a live entry");
 
+    assert_eq!(outcome.error_xfer, None, "one line only");
+    assert_eq!(outcome.io_error, 0);
+    assert_eq!(ctx.pending_flist_diagnostics.len(), 1);
     let (_, line) = &ctx.pending_flist_diagnostics[0];
     assert!(line.contains("/one/\" failed: "), "{line:?}");
 }
