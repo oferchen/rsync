@@ -582,32 +582,35 @@ mod delete_with_a_failing_operand {
 
         /// With incremental recursion the error arrives with the contents of
         /// `b`, so `a`, which sorts ahead of it, is swept and `z` is not, in
-        /// whatever order `--relative` operands are given. Known from the
-        /// start, it stops every deletion.
+        /// whatever order the operands are given. Known from the start, it
+        /// stops every deletion.
+        ///
+        /// Upstream sweeps `a` with `--relative` too. Those operands are not
+        /// walked in list order here, so the error counts as known from the
+        /// start and `a/old` is kept.
         ///
         /// upstream: generator.c:2839-2840 and generator.c:2877-2886.
         #[test]
         fn a_read_error_ends_the_pass_at_its_directory() {
-            for (timing, inc_recurse, expected) in [
-                (Timing::During, true, vec![".", "b", "z"]),
-                (Timing::During, false, vec![".", "a", "b", "z"]),
-                (Timing::Before, true, vec![".", "a", "b", "z"]),
+            for (timing, inc_recurse, relative, expected) in [
+                (Timing::During, true, false, vec![".", "b", "z"]),
+                (Timing::During, true, true, vec![".", "a", "b", "z"]),
+                (Timing::During, false, true, vec![".", "a", "b", "z"]),
+                (Timing::Before, true, false, vec![".", "a", "b", "z"]),
+                (Timing::Before, true, true, vec![".", "a", "b", "z"]),
             ] {
                 for operands in [["a", "z", "b"], ["z", "b", "a"], ["b", "z", "a"]] {
                     let temp = fixture();
                     dangle(&temp, "b");
                     let options = options(timing)
-                        .relative_paths(true)
+                        .relative_paths(relative)
                         .copy_links(true)
                         .inc_recurse(inc_recurse);
-                    let left = left(&temp, &operands, options);
-                    assert!(
-                        expected.iter().all(|dir| left.contains(dir)),
-                        "{operands:?} {timing:?} {inc_recurse}: {left:?}"
+                    assert_eq!(
+                        left(&temp, &operands, options),
+                        expected,
+                        "{operands:?} {timing:?} {inc_recurse} {relative}"
                     );
-                    if operands[0] == "a" {
-                        assert_eq!(left, expected, "{timing:?} {inc_recurse}");
-                    }
                 }
             }
         }

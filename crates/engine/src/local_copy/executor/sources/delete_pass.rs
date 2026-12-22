@@ -161,7 +161,7 @@ fn find_read_errors(
         let file_name = entry.file_name();
         let plain = entry
             .file_type()
-            .is_ok_and(|kind| !kind.is_dir() && !(follows && kind.is_symlink()));
+            .is_ok_and(|kind| !(kind.is_dir() || follows && kind.is_symlink()));
         if plain && name_is_convertible(&file_name, context.options().iconv()) {
             searchable = searchable || fs::symlink_metadata(&path).is_ok();
             if searchable {

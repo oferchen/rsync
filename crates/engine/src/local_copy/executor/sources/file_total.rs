@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyPlan, SourceSpec};
+use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyPlan};
 
 use super::metadata::{
     compute_relative_paths, operand_dir_failure, operand_link_stat, operand_stat_path,
