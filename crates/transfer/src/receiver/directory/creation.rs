@@ -28,6 +28,17 @@ enum DirApplyFailure {
 }
 use crate::receiver::{ReceiverContext, apply_acls_from_receiver_cache};
 
+/// Whether a directory's xattr list is applied by its own attribute pass.
+///
+/// upstream: generator.c:1932 hands `set_file_attrs()` a NULL fnamecmp, so
+/// rsync.c:715 skips `set_xattr()` there. A directory gets its list only
+/// when `itemize()` reported `ITEM_REPORT_XATTR` (generator.c:609-620): a new
+/// directory carrying xattrs, or one whose xattrs differ from the sender's.
+/// An up-to-date directory keeps its xattrs and its ctime.
+const fn dir_xattrs_reported(iflags: u32) -> bool {
+    iflags & crate::generator::ItemFlags::ITEM_REPORT_XATTR != 0
+}
+
 /// Outcome of classifying a directory destination before creation.
 ///
 /// Mirrors upstream's generator dir preparation: `gen_entry_stat(fname, file,
@@ -609,6 +620,9 @@ impl ReceiverContext {
         // push receiver forwards every directory's row to the client's sender
         // whatever the client asked for (generator.c:2725-2726). Only the
         // client-visible emit stays on `should_emit_itemize()`.
+        // The itemize flags each directory reported, by position; `None` where
+        // no row was computed, which keeps the xattr apply below.
+        let mut dir_iflags: Vec<Option<u32>> = vec![None; dir_entries.len()];
         if self.should_emit_itemize() || self.forwards_itemize_to_sender() || self.daemon_log_active
         {
             for (pos, ((idx, _, dir_path), is_new)) in
@@ -663,6 +677,7 @@ impl ReceiverContext {
                 // the FLOG hook.
                 let _ = self.emit_or_record_itemize(writer, *idx, &iflags, entry);
                 self.record_no_transfer_itemize(*idx, iflags.raw());
+                dir_iflags[pos] = Some(iflags.raw());
             }
         }
 
@@ -698,13 +713,17 @@ impl ReceiverContext {
             .into_iter()
             .zip(dir_was_new.iter().copied())
             .zip(pre_mkdir_meta)
-            .filter(|(((_, _, dir_path), _), _)| {
+            .zip(dir_iflags)
+            .filter(|((((_, _, dir_path), _), _), _)| {
                 !failed_dir_paths.contains_key(dir_path)
                     && !skipped_existing_dirs.contains(dir_path)
             })
-            .map(|(((idx, _, dir_path), is_new), pre_mkdir)| {
+            .map(|((((idx, _, dir_path), is_new), pre_mkdir), iflags)| {
                 let entry = &self.file_list[idx];
-                let xattr_list = self.resolve_xattr_list(entry);
+                let xattr_list = iflags
+                    .is_none_or(dir_xattrs_reported)
+                    .then(|| self.resolve_xattr_list(entry))
+                    .flatten();
                 let entry = entry.clone();
                 // upstream: generator.c:1893 dest_mode(..., statret == 0) -
                 // an existing dir keeps its own perms (exists=true), a new
@@ -769,19 +788,12 @@ impl ReceiverContext {
                 ) {
                     return Some(DirApplyFailure::Attrs(e));
                 }
-                // Apply cached ACLs after metadata
-                if let Err(e) = apply_acls_from_receiver_cache(
-                    &dir_path,
-                    &entry,
-                    acl_cache_clone.as_ref(),
-                    acl_id_map_clone.as_ref(),
-                    true, // directories always follow symlinks
-                    Some(dest_root.as_path()),
-                    fake_super,
-                ) {
-                    return Some(DirApplyFailure::Other(dir_path, e.to_string()));
-                }
-                // upstream: xattrs.c:set_xattr() - apply xattrs after metadata
+                // upstream: rsync.c:716 set_xattr() runs before set_acl_fdat()
+                // (rsync.c:801), whose result it ignores, so the ACL step runs
+                // after a failed list too. rsync_xal_set() removes every name
+                // missing from the list except %stat (xattrs.c:1087), so an
+                // ACL a --fake-super receiver stored first would be removed.
+                let mut xattr_failure = None;
                 if let Some(ref xattr_list) = xattr_list {
                     let filter = xattr_filter.as_ref().map(|set| {
                         move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
@@ -789,7 +801,7 @@ impl ReceiverContext {
                     let filter_ref = filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool);
                     // upstream: rsync_xal_set resolves an abbreviated value
                     // against fnamecmp; a directory is its own basis.
-                    if let Err(e) = metadata::apply_xattrs_from_list(
+                    if let Err(e) = crate::receiver::apply_xattr_list(
                         &dir_path,
                         xattr_list,
                         true,
@@ -798,10 +810,22 @@ impl ReceiverContext {
                         Some(dest_root.as_path()),
                         am_root,
                     ) {
-                        return Some(DirApplyFailure::Other(dir_path, e.to_string()));
+                        xattr_failure = Some(e.to_string());
                     }
                 }
-                None
+                if let Err(e) = apply_acls_from_receiver_cache(
+                    &dir_path,
+                    &entry,
+                    acl_cache_clone.as_ref(),
+                    acl_id_map_clone.as_ref(),
+                    true, // directories always follow symlinks
+                    Some(dest_root.as_path()),
+                    fake_super,
+                ) && xattr_failure.is_none()
+                {
+                    xattr_failure = Some(e.to_string());
+                }
+                xattr_failure.map(|message| DirApplyFailure::Other(dir_path, message))
             },
         );
 
@@ -1223,6 +1247,7 @@ impl ReceiverContext {
                 entry,
                 metadata_opts,
                 is_new,
+                dir_xattrs_reported(iflags),
                 acl_cache,
                 acl_id_map,
                 writer,
@@ -1265,6 +1290,7 @@ impl ReceiverContext {
         entry: &FileEntry,
         metadata_opts: &MetadataOptions,
         is_new: bool,
+        xattrs_reported: bool,
         acl_cache: Option<&LiveAclCache>,
         acl_id_map: Option<&AclIdMapper>,
         writer: &mut W,
@@ -1311,15 +1337,16 @@ impl ReceiverContext {
                     e
                 );
             }
-        } else if let Some(ref xattr_list) = self.resolve_xattr_list(entry) {
-            // upstream: xattrs.c:set_xattr() - apply xattrs after metadata
+        } else if xattrs_reported && let Some(ref xattr_list) = self.resolve_xattr_list(entry) {
+            // upstream: rsync.c:716 set_xattr() runs before set_acl_fdat()
+            // (rsync.c:801).
             let filter = self.xattr_name_filter().map(|set| {
                 move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
             });
             let filter_ref = filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool);
             // upstream: rsync_xal_set resolves an abbreviated value against
             // fnamecmp; a directory is its own basis.
-            if let Err(e) = metadata::apply_xattrs_from_list(
+            if let Err(e) = crate::receiver::apply_xattr_list(
                 dir_path,
                 xattr_list,
                 true,
@@ -1707,6 +1734,221 @@ mod touch_up_dirs_tests {
         );
     }
 
+    /// Runs `create_directories` over an existing directory `d` whose sender
+    /// entry carries `user.oc_probe=v`, delivered through the receiver's own
+    /// file-list reader, and returns how many xattr lists the receiver applied.
+    #[cfg(target_os = "linux")]
+    fn xattr_applies_for_dir(ctx: &ReceiverContext, dest: &std::path::Path) -> u64 {
+        let before = crate::receiver::xattr_apply_totals();
+        let mut writer = crate::writer::ServerWriter::new_plain(Vec::new());
+        let errors = ctx
+            .create_directories(
+                dest,
+                &metadata::MetadataOptions::default(),
+                None,
+                None,
+                &mut crate::receiver::directory::FailedDirectories::new(),
+                &mut writer,
+                None,
+            )
+            .expect("create_directories succeeds");
+        assert!(errors.is_empty(), "{errors:?}");
+        crate::receiver::xattr_apply_totals() - before
+    }
+
+    /// An up-to-date directory's xattr list is not rewritten on a resync; a
+    /// directory whose list differs is.
+    ///
+    /// upstream: generator.c:609-613 sets `ITEM_REPORT_XATTR` on an existing
+    /// entry only when `xattr_diff()` finds a difference, and the generator's
+    /// own `set_file_attrs()` for a directory passes no `fnamecmp`, so
+    /// `set_xattr()` does not run there (rsync.c:715). The list reaches a
+    /// directory only through receiver.c:918-923, which calls
+    /// `set_file_attrs(fname, file, NULL, fname, 0)` for an item that was not
+    /// transferred when `ITEM_REPORT_XATTR` is set.
+    ///
+    /// Why it matters: rewriting an unchanged list costs a setxattr per name
+    /// per directory on every resync, and with --fake-super it rewrote the
+    /// stored ACL away. Both sides are asserted, so the test fails if the skip
+    /// is removed (the second run applies again) and if the counter stops
+    /// counting (the differing list reports no apply).
+    ///
+    /// Linux-only: macOS attaches `com.apple.provenance`, which the sender
+    /// side of this fixture does not carry.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn create_directories_applies_xattrs_only_to_a_reported_directory() {
+        use std::io::Cursor;
+
+        use protocol::xattr::{XattrEntry, XattrList};
+
+        let dir = test_support::create_tempdir();
+        let dest = dir.path();
+        let dir_path = dest.join("d");
+        fs::create_dir(&dir_path).unwrap();
+        let stale = XattrList::with_entries(vec![XattrEntry::new(
+            b"user.oc_probe".to_vec(),
+            b"stale".to_vec(),
+        )]);
+        if let Err(e) = metadata::apply_xattrs_from_list(
+            &dir_path,
+            &stale,
+            true,
+            None,
+            None,
+            None,
+            protocol::AmRoot::Unprivileged,
+        ) {
+            eprintln!(
+                "SKIP create_directories_applies_xattrs_only_to_a_reported_directory: \
+                 the temp filesystem refuses user xattrs ({e})"
+            );
+            return;
+        }
+
+        let mut config = config_with_times(false);
+        config.flags.xattrs = true;
+        config.flags.xattrs_level = 1;
+        let hs = handshake();
+        let mut ctx = ReceiverContext::new_for_test(&hs, config);
+        assert!(
+            ctx.forwards_itemize_to_sender(),
+            "the fixture needs itemize flags computed for every directory"
+        );
+
+        let mut entry = FileEntry::new_directory("d".into(), 0o755);
+        entry.set_xattr_list(XattrList::with_entries(vec![XattrEntry::new(
+            b"user.oc_probe".to_vec(),
+            b"v".to_vec(),
+        )]));
+        let mut wire = Vec::new();
+        let mut flist_writer =
+            protocol::flist::FileListWriter::new(ctx.protocol()).with_preserve_xattrs(true);
+        flist_writer.write_entry(&mut wire, &entry).unwrap();
+        flist_writer.write_end(&mut wire, None).unwrap();
+        let mut reader = ctx.build_flist_reader();
+        let received = reader
+            .read_entry_with_flist(&mut Cursor::new(wire), &[])
+            .unwrap()
+            .expect("one entry");
+        ctx.flist_reader_cache = Some(reader);
+        ctx.file_list = vec![received].into();
+
+        assert_eq!(
+            xattr_applies_for_dir(&ctx, dest),
+            1,
+            "a directory whose list differs from the sender's must get the list"
+        );
+        assert_eq!(
+            xattr_applies_for_dir(&ctx, dest),
+            0,
+            "an up-to-date directory's xattr list must not be rewritten on a resync"
+        );
+
+        metadata::apply_xattrs_from_list(
+            &dir_path,
+            &stale,
+            true,
+            None,
+            None,
+            None,
+            protocol::AmRoot::Unprivileged,
+        )
+        .unwrap();
+        assert_eq!(
+            xattr_applies_for_dir(&ctx, dest),
+            1,
+            "a directory whose list changed since the last run must get the list again"
+        );
+    }
+
+    /// A directory whose xattr list the kernel refuses still gets its
+    /// `--fake-super` ACL stash, and the refused list is what gets reported.
+    ///
+    /// upstream: rsync.c:716 ignores `set_xattr()`'s result, so
+    /// `set_acl_fdat()` (rsync.c:801) runs after a failed list as well. Why it
+    /// matters: the list is applied before the ACL so the stash survives
+    /// `rsync_xal_set()`'s removal of unlisted names (xattrs.c:1087); a
+    /// directory path that returned on the list error would lose the ACL
+    /// whenever one name is refused.
+    #[cfg(all(target_os = "linux", feature = "acl"))]
+    #[test]
+    fn create_directories_refused_xattr_list_still_applies_the_acl() {
+        use std::io::Cursor;
+
+        use protocol::acl::{AclCache, IdAccess, RsyncAcl};
+        use protocol::xattr::{XattrEntry, XattrList};
+
+        let dir = test_support::create_tempdir();
+        let dest = dir.path();
+        // An existing directory whose list differs from the sender's, so the
+        // generator reports it and the receiver applies the list.
+        let dir_path = dest.join("d");
+        fs::create_dir(&dir_path).unwrap();
+        if let Err(e) = xattr::set(&dir_path, "user.oc_probe", b"stale") {
+            eprintln!(
+                "SKIP create_directories_refused_xattr_list_still_applies_the_acl: \
+                 the temp filesystem refuses user xattrs ({e})"
+            );
+            return;
+        }
+
+        let mut config = config_with_times(false);
+        config.flags.xattrs = true;
+        config.flags.xattrs_level = 1;
+        config.fake_super = true;
+        let hs = handshake();
+        let mut ctx = ReceiverContext::new_for_test(&hs, config);
+
+        // XATTR_NAME_MAX is 255: the kernel refuses this name with ERANGE.
+        let mut refused = b"user.".to_vec();
+        refused.resize(300, b'n');
+        let mut entry = FileEntry::new_directory("d".into(), 0o755);
+        entry.set_xattr_list(XattrList::with_entries(vec![XattrEntry::new(
+            refused,
+            b"v".to_vec(),
+        )]));
+        let mut wire = Vec::new();
+        let mut flist_writer =
+            protocol::flist::FileListWriter::new(ctx.protocol()).with_preserve_xattrs(true);
+        flist_writer.write_entry(&mut wire, &entry).unwrap();
+        flist_writer.write_end(&mut wire, None).unwrap();
+        let mut reader = ctx.build_flist_reader();
+        let mut received = reader
+            .read_entry_with_flist(&mut Cursor::new(wire), &[])
+            .unwrap()
+            .expect("one entry");
+
+        let mut acl = RsyncAcl::from_mode(0o755);
+        acl.names.push(IdAccess::user(54_321, 0x04));
+        let mut cache = AclCache::new();
+        received.set_acl_ndx(cache.store_access(acl));
+        ctx.flist_reader_cache = Some(reader);
+        ctx.file_list = vec![received].into();
+        let acl_cache = std::sync::Arc::new(std::sync::RwLock::new(cache));
+
+        let mut writer = crate::writer::ServerWriter::new_plain(Vec::new());
+        let errors = ctx
+            .create_directories(
+                dest,
+                &metadata::MetadataOptions::default(),
+                Some(&acl_cache),
+                None,
+                &mut crate::receiver::directory::FailedDirectories::new(),
+                &mut writer,
+                None,
+            )
+            .expect("create_directories succeeds");
+        assert!(
+            !errors.is_empty(),
+            "the refused xattr list must be reported"
+        );
+        assert!(
+            xattr::get(&dir_path, "user.rsync.%aacl").unwrap().is_some(),
+            "a failed xattr list must not skip the directory's ACL step"
+        );
+    }
+
     /// A refused obstruction removal must be REPORTED, not laundered into
     /// "the destination already exists".
     ///
@@ -2026,6 +2268,7 @@ mod touch_up_dirs_tests {
             &gone,
             &entry,
             &opts,
+            true,
             true,
             None,
             None,

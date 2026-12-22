@@ -48,7 +48,8 @@ pub(crate) struct MetadataResult {
     pub atime_nsec: u32,
     /// Creation time (when preserve_crtimes is enabled).
     pub crtime: Option<i64>,
-    /// Whether directory has content to transfer (protocol 30+, directories only).
+    /// Whether directory has content to transfer (protocol 30+, directories only;
+    /// older protocols derive it in `pre30_content_dir()`).
     pub content_dir: bool,
 }
 

@@ -1268,7 +1268,10 @@ impl ReceiverContext {
         // (generator/context.rs:467).
         .with_preserve_crtimes(self.config.flags.crtimes)
         .with_delete_missing_args(self.config.file_selection.delete_missing_args)
-        .with_relative_paths(self.config.flags.relative);
+        .with_relative_paths(self.config.flags.relative)
+        // upstream: flist.c:1490 - below protocol 30 the deletion scope of the
+        // received directories depends on `recurse`.
+        .with_recurse(self.config.flags.recursive);
 
         // upstream: flist.c - always_checksum includes per-file checksums in the file list
         if self.config.flags.checksum {

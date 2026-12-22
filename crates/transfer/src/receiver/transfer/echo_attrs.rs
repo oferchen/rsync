@@ -74,7 +74,7 @@ impl ReceiverContext {
             let filter = self.xattr_name_filter().map(|set| {
                 move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
             });
-            if let Err(e) = metadata::apply_xattrs_from_list(
+            if let Err(e) = crate::receiver::apply_xattr_list(
                 &path,
                 &xattr_list,
                 !entry.is_symlink(),

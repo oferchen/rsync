@@ -44,20 +44,28 @@ fn a_pattern_without_a_slash_is_added_as_written() {
     assert_eq!(module_pattern(FilterRuleSpec::include("*.rs")), "*.rs");
 }
 
-/// upstream: exclude.c:297-306 - XFLG_ABS_IF_SLASH anchors a pattern holding
-/// any slash, not just a leading one. A leading `/` is already the anchor.
+/// upstream: exclude.c:297-306 - XFLG_ABS_IF_SLASH sets FILTRULE_ABS_PATH on
+/// a pattern holding any slash and leaves its text alone. Only a leading `/`
+/// anchors (exclude.c:1041-1044); `hid/f` tail-matches the module-relative
+/// path at every depth (exclude.c:1046-1050), so prepending `/` would hide
+/// the module's `hid/f` alone and serve `x/hid/f`.
 #[test]
-fn a_slash_anywhere_in_the_pattern_anchors_it() {
-    assert_eq!(module_pattern(FilterRuleSpec::exclude("/etc")), "/etc");
-    assert_eq!(
-        module_pattern(FilterRuleSpec::exclude("subdir/file.txt")),
-        "/subdir/file.txt"
-    );
-    assert_eq!(module_pattern(FilterRuleSpec::exclude("a/b/c")), "/a/b/c");
-    assert_eq!(
-        module_pattern(FilterRuleSpec::include("src/main.rs")),
-        "/src/main.rs"
-    );
+fn a_slash_in_the_pattern_sets_the_abs_path_flag_and_keeps_the_text() {
+    let cases = [
+        FilterRuleSpec::exclude("/etc"),
+        FilterRuleSpec::exclude("hid/f"),
+        FilterRuleSpec::exclude("a/b/c"),
+        FilterRuleSpec::exclude("**/*.o"),
+        FilterRuleSpec::include("src/main.rs"),
+    ];
+    for spec in cases {
+        let written = spec.pattern().to_owned();
+        let rule = added(spec, MODULE).expect("rule kept");
+        assert_eq!(rule.pattern(), written, "{written} is added as written");
+        assert!(rule.is_abs_path(), "{written} carries the abs-path flag");
+    }
+    let rule = added(FilterRuleSpec::exclude("*.tmp"), MODULE).expect("rule kept");
+    assert!(!rule.is_abs_path(), "a slashless pattern is a name rule");
 }
 
 /// A `**`-prefixed pattern holds a slash but stays unanchored: upstream sets
@@ -82,7 +90,7 @@ fn a_trailing_slash_marks_a_directory_rule_and_is_not_counted() {
         module_pattern(FilterRuleSpec::protect("build/")),
         "build/***"
     );
-    assert_eq!(module_pattern(FilterRuleSpec::exclude("a/b/")), "/a/b/***");
+    assert_eq!(module_pattern(FilterRuleSpec::exclude("a/b/")), "a/b/***");
     assert_eq!(module_pattern(FilterRuleSpec::include("build/")), "build/");
     assert_eq!(module_pattern(FilterRuleSpec::risk("build/")), "build/");
 }
