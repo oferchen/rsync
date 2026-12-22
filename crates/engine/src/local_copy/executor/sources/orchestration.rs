@@ -1232,6 +1232,7 @@ fn process_single_source(
 
     // upstream: flist.c:326-330 - an operand listed as a directory that has
     // another identity by now is refused, whatever its name has become.
+    #[cfg(unix)]
     if multiple_sources
         && !source.copy_contents()
         && let Some(error) = context
