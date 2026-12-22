@@ -10,6 +10,7 @@
 
 #[cfg(feature = "tokio-transfer")]
 mod async_read;
+mod del_hier;
 mod extras;
 mod flags;
 mod metadata;
@@ -39,6 +40,7 @@ use super::growth::{FLIST_START_LARGE, FlistGrowth};
 use super::intern::PathInterner;
 use super::state::{FileListCompressionState, FileListStats};
 use super::trace::ProcessRole;
+use del_hier::DeletionHierarchy;
 
 pub use flags::FlagsResult;
 pub(crate) use metadata::MetadataResult;
@@ -125,6 +127,13 @@ pub struct FileListReader {
     /// are rejected. When true, leading slashes are stripped instead.
     /// upstream: flist.c:1081 `!relative_paths && *thisname == '/'`
     relative_paths: bool,
+    /// Whether the transfer is recursive (`-r`).
+    ///
+    /// Below protocol 30 this decides whether the directories under a top
+    /// directory are content directories too. upstream: flist.c:1490
+    recurse: bool,
+    /// Deletion hierarchy of the entries received below protocol 30.
+    del_hier: DeletionHierarchy,
     /// Wire NDX start of the current flist segment.
     ///
     /// Used to distinguish abbreviated vs unabbreviated hardlink followers.
@@ -210,6 +219,8 @@ impl FileListReader {
             iconv: None,
             symlink_iconv: false,
             relative_paths: false,
+            recurse: false,
+            del_hier: DeletionHierarchy::default(),
             ndx_start: 0,
             dirname_interner: PathInterner::new(),
             peer_io_error: 0,
@@ -251,6 +262,8 @@ impl FileListReader {
             iconv: None,
             symlink_iconv: false,
             relative_paths: false,
+            recurse: false,
+            del_hier: DeletionHierarchy::default(),
             ndx_start: 0,
             dirname_interner: PathInterner::new(),
             peer_io_error: 0,
@@ -436,6 +449,22 @@ impl FileListReader {
     #[must_use]
     pub const fn with_relative_paths(mut self, relative: bool) -> Self {
         self.relative_paths = relative;
+        self
+    }
+
+    /// Sets whether the transfer is recursive (`-r`).
+    ///
+    /// Only protocols below 30 need it: their file list does not say which
+    /// directories were sent with their contents. When unset, only the top
+    /// directories count as content directories.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:1490`: `in_del_hier = recurse`
+    #[inline]
+    #[must_use]
+    pub const fn with_recurse(mut self, recurse: bool) -> Self {
+        self.recurse = recurse;
         self
     }
 
@@ -643,7 +672,7 @@ impl FileListReader {
         // is decoded, so a list past --max-alloc is refused at that entry.
         self.flist_growth.push(self.list_role())?;
 
-        let name = self.read_name(reader, flags)?;
+        let (name, same_len) = self.read_name(reader, flags)?;
 
         // upstream: flist.c:2427 - sender rejects empty names; we enforce the
         // same invariant as defense-in-depth against a malicious sender.
@@ -893,7 +922,13 @@ impl FileListReader {
             entry.set_crtime(crtime);
         }
         if entry.is_dir() {
-            entry.set_content_dir(metadata.content_dir);
+            let content_dir = if self.protocol.as_u8() >= 30 {
+                metadata.content_dir
+            } else {
+                let is_transfer_root = entry.path().as_os_str() == ".";
+                self.pre30_content_dir(flags.top_dir(), is_transfer_root, same_len)
+            };
+            entry.set_content_dir(content_dir);
         }
         if let Some((dev, ino)) = hardlink_dev_ino {
             entry.set_hardlink_dev(dev);

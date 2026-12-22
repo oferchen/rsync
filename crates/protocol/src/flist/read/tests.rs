@@ -3535,3 +3535,145 @@ fn hlink_leader_flags_survive_decode_with_preserve_hard_links() {
     );
     assert_eq!(cursor.position() as usize, data.len());
 }
+
+/// Decodes `dirs` - `(wire name, XMIT_TOP_DIR)` pairs as a pre-30 sender lists
+/// them - and returns the names marked as content directories, the ones
+/// `--delete` sweeps.
+fn pre30_content_dirs(
+    protocol: u8,
+    recurse: bool,
+    relative: bool,
+    dirs: &[(&str, bool)],
+) -> Vec<String> {
+    use crate::flist::write::FileListWriter;
+
+    let protocol = ProtocolVersion::try_from(protocol).unwrap();
+    let mut data = Vec::new();
+    let mut writer = FileListWriter::new(protocol);
+    for &(name, top_dir) in dirs {
+        let mut entry = FileEntry::new_directory(name.into(), 0o040755);
+        entry.set_mtime(1_700_000_000, 0);
+        entry.set_top_dir(top_dir);
+        writer.write_entry(&mut data, &entry).unwrap();
+    }
+
+    let mut cursor = Cursor::new(&data[..]);
+    let mut reader = FileListReader::new(protocol)
+        .with_relative_paths(relative)
+        .with_recurse(recurse);
+    dirs.iter()
+        .map(|_| reader.read_entry(&mut cursor).unwrap().unwrap())
+        .filter(FileEntry::content_dir)
+        .map(|entry| entry.name().to_owned())
+        .collect()
+}
+
+/// `-rR a/b a/bc/d`: `a` and `a/bc` are listed only as parents of an operand,
+/// so the sender never read them. Sweeping one deletes destination files the
+/// sender knows nothing about.
+///
+/// upstream: flist.c:1486-1505
+#[test]
+fn pre30_implied_parent_is_not_a_content_dir() {
+    for protocol in [28, 29] {
+        assert_eq!(
+            pre30_content_dirs(
+                protocol,
+                true,
+                true,
+                &[
+                    ("a", false),
+                    ("a/b", true),
+                    ("a/b/sub", false),
+                    ("a/bc", false),
+                    ("a/bc/d", true),
+                    ("a/bc/d/sub", false),
+                ],
+            ),
+            ["a/b", "a/b/sub", "a/bc/d", "a/bc/d/sub"],
+            "protocol {protocol}: an implied parent must keep its unlisted files"
+        );
+    }
+}
+
+/// `-d a/b/`: the sender lists `a/b/sub` without reading it, so its
+/// destination files are not extraneous.
+///
+/// upstream: flist.c:1490 `in_del_hier = recurse`
+#[test]
+fn pre30_directory_listed_by_dirs_is_not_a_content_dir() {
+    for relative in [false, true] {
+        assert_eq!(
+            pre30_content_dirs(29, false, relative, &[("a/b", true), ("a/b/sub", false)]),
+            ["a/b"],
+            "relative={relative}: -d never read a/b/sub"
+        );
+    }
+}
+
+/// The transfer root's hierarchy has no name to compare, and without `-R` a
+/// hierarchy ends only at the next top directory. A recursive transfer must
+/// keep sweeping every directory it read.
+///
+/// upstream: flist.c:1491, flist.c:1499
+#[test]
+fn pre30_recursive_transfer_sweeps_every_directory() {
+    for relative in [false, true] {
+        assert_eq!(
+            pre30_content_dirs(
+                29,
+                true,
+                relative,
+                &[(".", true), ("a", false), ("a/b", false), ("c", false)],
+            ),
+            [".", "a", "a/b", "c"],
+            "relative={relative}"
+        );
+    }
+    assert_eq!(
+        pre30_content_dirs(
+            29,
+            true,
+            false,
+            &[("x", true), ("x/y", false), ("z", false)]
+        ),
+        ["x", "x/y", "z"],
+        "without -R no name closes the hierarchy"
+    );
+}
+
+/// With `-R` a top directory may arrive as `a/.`; the hierarchy it opens is
+/// that of `a`.
+///
+/// upstream: flist.c:1492-1495
+#[test]
+fn pre30_trailing_dot_top_dir_covers_its_subdirectories() {
+    assert_eq!(
+        pre30_content_dirs(29, true, true, &[("a/.", true), ("a/sub", false)]),
+        ["a", "a/sub"]
+    );
+}
+
+/// Only the bytes shared with the previous name prove that a directory lies
+/// below the top directory, and a hierarchy that closed stays closed until the
+/// next top directory. Reopening it would sweep a directory rsync 3.5.2 keeps.
+///
+/// upstream: flist.c:1498-1505
+#[test]
+fn pre30_closed_hierarchy_stays_closed() {
+    assert_eq!(
+        pre30_content_dirs(29, true, true, &[("a/b", true), ("a/c/d", false)]),
+        ["a/b"],
+        "a/c/d is not below a/b"
+    );
+    assert_eq!(
+        pre30_content_dirs(
+            29,
+            true,
+            true,
+            &[("a/b", true), ("a/bc", false), ("a/b/sub", false)],
+        ),
+        ["a/b"],
+        "a/bc closed the hierarchy of a/b"
+    );
+}
