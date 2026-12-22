@@ -110,7 +110,11 @@ impl GeneratorContext {
                 // upstream: flist.c:2039 - FERROR_XFER "cannot convert symlink
                 // data for", keyed by the symlink's own path.
                 logging::escape::eprint_terminal_line_bytes(
-                    &protocol::iconv::cannot_convert_symlink_message("sender", &name),
+                    &protocol::iconv::cannot_convert_symlink_message(
+                        "sender",
+                        &name,
+                        &protocol::iconv::FullFname::default(),
+                    ),
                 );
                 return false;
             }
