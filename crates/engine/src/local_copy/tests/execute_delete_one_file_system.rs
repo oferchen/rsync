@@ -574,6 +574,65 @@ mod delete_one_file_system {
         }
     }
 
+    /// The merge file in `z/sub` cannot be parsed. The sender exits on it while
+    /// it still builds the list, so nothing is deleted on the way there.
+    ///
+    /// upstream: exclude.c:136.
+    #[test]
+    fn a_bad_merge_file_ends_the_run_before_a_filesystem_opens() {
+        for timing in [Timing::Before, Timing::During, Timing::Delay] {
+            for inc_recurse in [false, true] {
+                let fixture = Fixture::new(
+                    &["a/f", "z/f", "z/sub/.rules"],
+                    &["a/old", "z/old"],
+                    &[("z", MOUNT)],
+                );
+                fs::write(fixture.temp.path().join("s/z/sub/.rules"), "bogus rule\n")
+                    .expect("merge file");
+                let program = FilterProgram::new([FilterProgramEntry::DirMerge(
+                    DirMergeRule::new(".rules", DirMergeOptions::default()),
+                )])
+                .expect("program compiles");
+                let result = fixture.try_run(
+                    &["a", "z"],
+                    LocalCopyExecution::Apply,
+                    options(timing)
+                        .with_filter_program(Some(program))
+                        .inc_recurse(inc_recurse),
+                );
+                let cell = (timing, inc_recurse);
+                assert_eq!(result.expect_err("bad rule").exit_code(), 1, "{cell:?}");
+                fixture.check(&["a/old", "z/old"], &[], cell);
+            }
+        }
+    }
+
+    /// A merge file that cannot be opened, here a symlink to itself, is no
+    /// syntax error: everything outside its directory is still copied.
+    #[test]
+    fn an_unreadable_merge_file_does_not_end_the_run() {
+        for timing in TIMINGS {
+            let fixture = Fixture::new(
+                &["a/f", "z/f", "z/sub/g"],
+                &["a/old", "z/old"],
+                &[("z", MOUNT)],
+            );
+            std::os::unix::fs::symlink(".rules", fixture.temp.path().join("s/z/sub/.rules"))
+                .expect("symlink");
+            let program = FilterProgram::new([FilterProgramEntry::DirMerge(DirMergeRule::new(
+                ".rules",
+                DirMergeOptions::default(),
+            ))])
+            .expect("program compiles");
+            let _ = fixture.try_run(
+                &["a", "z"],
+                LocalCopyExecution::Apply,
+                options(timing).with_filter_program(Some(program)),
+            );
+            fixture.check(&["a/f", "z/f"], &[], timing);
+        }
+    }
+
     /// A dry run makes no directory, so it never visits `a/q`, whose parent is
     /// mounted, and `z/k` is judged on the root's filesystem.
     ///

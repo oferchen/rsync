@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::local_copy::overrides::device_identifier;
 use crate::local_copy::{
-    CopyContext, DeletePassDir, DeleteTiming, LocalCopyError, LocalCopyPlan,
+    CopyContext, DeletePassDir, DeleteTiming, LocalCopyError, LocalCopyErrorKind, LocalCopyPlan,
     operand_change_dir_failure, operand_parent_change_dir_failure,
 };
 
@@ -23,18 +23,22 @@ use super::metadata::{operand_link_stat, operand_stat_path, resolve_effective_me
 ///
 /// Only a command-line directory opens a filesystem to the pass, so nothing is
 /// read unless one is on another filesystem than the destination root.
+///
+/// A merge file that cannot be parsed ends the run here, before the first
+/// deletion: upstream's sender exits on it (exclude.c:136) while the receiver
+/// still waits for the list.
 pub(super) fn note_delete_pass_dirs(
     context: &mut CopyContext,
     plan: &LocalCopyPlan,
     operands: &[ListedOperand],
-) {
+) -> Result<(), LocalCopyError> {
     if !context.one_file_system_enabled()
         || !matches!(
             context.options().delete_timing(),
             Some(DeleteTiming::Before | DeleteTiming::During | DeleteTiming::Delay)
         )
     {
-        return;
+        return Ok(());
     }
     let root = context.destination_root().to_path_buf();
     let root_device = context.delete_dir_device(&root);
@@ -64,9 +68,12 @@ pub(super) fn note_delete_pass_dirs(
         .iter()
         .all(|dir| dir.device.is_none() || dir.device == root_device)
     {
-        return;
+        return Ok(());
     }
-    if context.replays_delete_pass() || context.delete_pass_knows_read_errors() {
+    if context.replays_delete_pass()
+        || context.delete_pass_knows_read_errors()
+        || context.reads_dir_merge_files()
+    {
         for (own, operand) in expanded.iter().enumerate() {
             let source_device = fs::metadata(&operand.path)
                 .ok()
@@ -78,11 +85,12 @@ pub(super) fn note_delete_pass_dirs(
                 own,
                 source_device,
                 &mut dirs,
-            );
+            )?;
         }
     }
     let operand_error = operand_read_error(context, plan, operands);
     context.set_delete_pass_dirs(dirs, operand_error);
+    Ok(())
 }
 
 /// Whether an operand that lists nothing failed for another reason than being
@@ -127,22 +135,26 @@ fn list_below(
     own: usize,
     source_device: Option<u64>,
     dirs: &mut Vec<DeletePassDir>,
-) {
-    let Ok(_rules) = context.enter_directory(source, relative) else {
-        dirs[own].read_error = true;
-        return;
+) -> Result<(), LocalCopyError> {
+    let _rules = match context.enter_directory(source, relative) {
+        Ok(rules) => rules,
+        Err(error) if matches!(error.kind(), LocalCopyErrorKind::FilterSyntax { .. }) => {
+            return Err(error);
+        }
+        // Upstream passes over a merge file it cannot open. The walk reports it.
+        Err(_) => return Ok(()),
     };
     let entries = match fs::read_dir(source) {
         Ok(entries) => entries,
         Err(error) => {
             dirs[own].read_error = error.kind() != io::ErrorKind::NotFound;
-            return;
+            return Ok(());
         }
     };
     for entry in entries {
         let Ok(entry) = entry else {
             dirs[own].read_error = true;
-            return;
+            return Ok(());
         };
         let path = entry.path();
         let file_name = entry.file_name();
@@ -188,8 +200,9 @@ fn list_below(
             read_error: false,
         });
         let child = dirs.len() - 1;
-        list_below(context, &path, Some(&relative), child, source_device, dirs);
+        list_below(context, &path, Some(&relative), child, source_device, dirs)?;
     }
+    Ok(())
 }
 
 /// What the walk lists `path` as, following a symlink where the options do.

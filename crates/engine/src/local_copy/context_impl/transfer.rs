@@ -45,6 +45,14 @@ impl CopyContext<'_> {
         }
     }
 
+    /// Whether the filter rules name merge files to read in every directory.
+    #[cfg(unix)]
+    pub(super) fn reads_dir_merge_files(&self) -> bool {
+        self.filter_program
+            .as_ref()
+            .is_some_and(|program| !program.dir_merge_rules().is_empty())
+    }
+
     /// Loads per-dir-merge filter files for a source directory, pushing this
     /// directory's rules onto the shared source-side filter stacks. Returns a
     /// guard that pops them on drop.
