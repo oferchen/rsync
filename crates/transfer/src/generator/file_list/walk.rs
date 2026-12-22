@@ -835,6 +835,7 @@ impl GeneratorContext {
             (metadata.is_dir() && self.config.flags.recursive && scope.descends_into_subdirs())
                 .then(|| path.clone());
         self.push_file_item(entry, path);
+        self.note_listed_source(&metadata);
         Ok(descend)
     }
 

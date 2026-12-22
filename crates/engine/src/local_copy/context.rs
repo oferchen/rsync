@@ -37,7 +37,7 @@ use super::{
     SparseWriteState, compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup,
     create_backup_parents, delete_extraneous_entries, dir_merge_file_present,
     filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error,
-    record_directory_subtree, remove_source_entry_if_requested, resolve_dir_merge_path,
+    record_directory_subtree, remove_opened_source_if_requested, resolve_dir_merge_path,
     should_skip_copy, skip_matched_sparse, symlink_target_is_safe, trace_make_backup_copy,
     trace_make_backup_device, trace_make_backup_hlink, trace_make_backup_rename,
     trace_make_backup_symlink, write_sparse_chunk,
@@ -131,6 +131,8 @@ pub(crate) struct SourceAttrs {
     /// The access ACL and, for a directory, the default ACL.
     #[cfg(all(target_os = "linux", feature = "acl"))]
     pub(crate) acls: Option<::metadata::LocalAcls>,
+    /// The file opened to copy the entry; `None` until one is.
+    pub(crate) opened: Option<fast_io::InodeId>,
 }
 
 pub(crate) struct CopyContext<'a> {

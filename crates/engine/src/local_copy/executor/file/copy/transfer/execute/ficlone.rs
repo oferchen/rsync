@@ -155,7 +155,7 @@ pub(super) fn try_clone(
         destination,
         fast_io::CloneFreshTimes::default(),
     ) {
-        Ok(fast_io::CloneAttempt::Cloned) => {}
+        Ok(fast_io::CloneAttempt::Cloned) => context.note_cloned_source(&reader),
         // Nothing was left behind: the standard path creates the file.
         Ok(fast_io::CloneAttempt::Unsupported) => return Ok(false),
         Err(error) if super::is_confinement_refusal(&error) => {

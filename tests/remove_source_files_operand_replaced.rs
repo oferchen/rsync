@@ -12,7 +12,7 @@
 //! point is once 1 MiB of the 8 MiB file `a` has passed, and the sender handles
 //! `b` only after all of `a`; or it is after the file list has passed and before
 //! the first request reaches the sender. Every cell was measured with rsync
-//! 3.5.2 on both ends.
+//! 3.5.2 on both ends; where this binary differs on purpose the test says so.
 
 #![cfg(target_os = "linux")]
 
@@ -76,6 +76,8 @@ enum Shape {
     Repointed,
     /// The directory `sub` below the operand is replaced by a symlink.
     Below,
+    /// Another file of the same size and time takes the name `b`.
+    RenamedOver,
 }
 
 impl Shape {
@@ -85,6 +87,7 @@ impl Shape {
             Self::Replaced => "mv op listed; ln -s other op",
             Self::Repointed => "ln -s other new; mv -T new op",
             Self::Below => "mv op/sub op/sub.moved; ln -s ../other/sub op/sub",
+            Self::RenamedOver => "mv other/b op/b",
         }
     }
 }
@@ -130,9 +133,25 @@ impl Fixture {
         self.temp.path()
     }
 
-    /// Runs `-a --remove-source-files` over the relay and returns the exit
-    /// code and stderr.
+    /// Runs `-a --remove-source-files` over the relay for the contents of each
+    /// of `operands` and returns the exit code and stderr.
     fn run(&self, shape: Shape, push: bool, extra: &[&str], operands: &[&str]) -> (i32, String) {
+        let sources: Vec<String> = operands
+            .iter()
+            .map(|name| format!("{}/{name}/", self.root().display()))
+            .collect();
+        self.run_sources(shape, push, extra, &sources)
+    }
+
+    /// As [`Self::run`] with the sources spelled in full or relative to the
+    /// fixture's root.
+    fn run_sources(
+        &self,
+        shape: Shape,
+        push: bool,
+        extra: &[&str],
+        sources: &[String],
+    ) -> (i32, String) {
         let root = self.root();
         let rsh = root.join("rsh.sh");
         let direction = if push { "up" } else { "down" };
@@ -164,35 +183,48 @@ impl Fixture {
             .arg("-e")
             .arg(&rsh)
             .arg(format!("--rsync-path={}", binary.display()))
-            .args(
-                operands
-                    .iter()
-                    .map(|name| format!("{from}{}/{name}/", root.display())),
-            )
+            .args(sources.iter().map(|source| format!("{from}{source}")))
+            .current_dir(root)
             .arg(format!("{to}{}/dst/", root.display()))
             .output()
             .expect("run oc-rsync");
         self.finished(&output)
     }
 
-    /// Pushes `op/` to a daemon module over the relay.
-    fn push_to_daemon(&self, shape: Shape, extra: &[&str]) -> (i32, String) {
+    /// Copies `operand`, spelled relative to the root, to or from a module of
+    /// an unchrooted daemon over the relay.
+    fn over_daemon(
+        &self,
+        shape: Shape,
+        push: bool,
+        extra: &[&str],
+        operand: &str,
+    ) -> (i32, String) {
         let root = self.root();
         let binary = oc_rsync_bin();
         let config = root.join("rsyncd.conf");
         fs::write(
             &config,
             format!(
-                "use chroot = no\nreverse lookup = no\n[dst]\npath = {}/dst\nread only = no\n",
+                "use chroot = no\nreverse lookup = no\nread only = no\n[root]\npath = {}\n[dst]\npath = {0}/dst\n",
                 root.display()
             ),
         )
         .expect("write rsyncd.conf");
         let rsh = root.join("rsh.sh");
+        let direction = if push { "up" } else { "down" };
+        let (from, to) = if push {
+            (format!("{}/", root.display()), "localhost::dst/".to_owned())
+        } else {
+            (
+                "localhost::root/".to_owned(),
+                format!("{}/dst/", root.display()),
+            )
+        };
         fs::write(
             &rsh,
             format!(
-                "#!/bin/sh\nexec python3 -I '{0}/relay.py' up data 'cd \"{0}\"; {1}; : >changed' '{2}' --server --daemon '--config={3}' .\n",
+                "#!/bin/sh\nexec python3 -I '{0}/relay.py' {direction} data 'cd \"{0}\"; {1}; : >changed' '{2}' --server --daemon '--config={3}' .\n",
                 root.display(),
                 shape.change(),
                 binary.display(),
@@ -206,8 +238,8 @@ impl Fixture {
             .args(extra)
             .arg("-e")
             .arg(&rsh)
-            .arg(format!("{}/op/", root.display()))
-            .arg("localhost::dst/")
+            .arg(format!("{from}{operand}"))
+            .arg(to)
             .output()
             .expect("run oc-rsync");
         self.finished(&output)
@@ -236,6 +268,23 @@ impl Fixture {
                 !self.root().join("listed").join(name).exists(),
                 "{cell}: listed/{name} was copied and must be removed"
             );
+        }
+    }
+
+    /// Every source that is gone has its content below `copy`.
+    fn assert_no_file_is_lost(&self, cell: &str, copy: &str) {
+        for (tree, data) in [("listed", &b"listed"[..]), ("other", b"unsent")] {
+            for name in ["b", "sub/f"] {
+                if !self.root().join(tree).join(name).exists() {
+                    assert_eq!(
+                        fs::read(self.root().join("dst").join(copy).join(name))
+                            .ok()
+                            .as_deref(),
+                        Some(data),
+                        "{cell}: {tree}/{name} was removed and is nowhere"
+                    );
+                }
+            }
         }
     }
 
@@ -307,7 +356,7 @@ fn a_push_to_a_daemon_copies_and_removes_in_the_same_directory() {
             let option = format!("--files-from={}", list.display());
             let extra = [option.as_str()];
             let (code, stderr) =
-                fixture.push_to_daemon(shape, if from_list { &extra } else { &[] });
+                fixture.over_daemon(shape, true, if from_list { &extra } else { &[] }, "op/");
             assert_eq!((code, stderr.as_str()), (0, ""), "{cell}");
             fixture.assert_only_the_copied_files_are_gone(&cell);
         }
@@ -375,5 +424,97 @@ fn guard_a_second_operand_replaced_before_it_is_sent_is_refused() {
             "{cell}"
         );
         assert!(!fixture.root().join("first/a").exists(), "{cell}: copied");
+    }
+}
+
+/// Asserts that a replaced source lost nothing and that the run says so.
+///
+/// 3.5.2 enters these sources again by name for the removal (sender.c:421), or
+/// resolves them below the module, and compares only size and time
+/// (sender.c:451-460): it removes `other/b` and `other/sub/f`, which it never
+/// copied, and exits 0. This is a deliberate difference.
+fn assert_replacement_kept(fixture: &Fixture, cell: &str, copy: &str, code: i32, stderr: &str) {
+    fixture.assert_no_file_is_lost(cell, copy);
+    fixture.assert_other_untouched(cell);
+    assert_eq!(code, 23, "{cell}: {stderr}");
+    assert!(
+        stderr.contains("ERROR: Skipping sender remove for changed file: "),
+        "{cell}: {stderr}"
+    );
+}
+
+#[test]
+fn a_source_without_a_trailing_slash_keeps_the_files_of_its_replacement() {
+    for push in [true, false] {
+        let cell = format!("op, push={push}");
+        let fixture = Fixture::new(Shape::Replaced, false);
+        let (code, stderr) = fixture.run_sources(
+            Shape::Replaced,
+            push,
+            &[],
+            &[format!("{}/op", fixture.root().display())],
+        );
+        assert_replacement_kept(&fixture, &cell, "op", code, &stderr);
+    }
+}
+
+#[test]
+fn a_push_to_a_daemon_without_a_trailing_slash_keeps_the_files_of_the_replacement() {
+    let fixture = Fixture::new(Shape::Replaced, false);
+    let (code, stderr) = fixture.over_daemon(Shape::Replaced, true, &[], "op");
+    assert_replacement_kept(&fixture, "op, daemon push", "op", code, &stderr);
+}
+
+#[test]
+fn a_relative_source_keeps_the_files_of_its_replacement() {
+    let fixture = Fixture::new(Shape::Replaced, false);
+    let (code, stderr) = fixture.run_sources(Shape::Replaced, true, &["-R"], &["./op/".to_owned()]);
+    assert_replacement_kept(&fixture, "-R ./op/", "op", code, &stderr);
+}
+
+#[test]
+fn an_unchrooted_daemon_keeps_the_files_of_a_replaced_source() {
+    for (operand, copy) in [("op/", ""), ("op", "op")] {
+        let cell = format!("{operand}, daemon pull");
+        let fixture = Fixture::new(Shape::Replaced, false);
+        let (code, stderr) = fixture.over_daemon(Shape::Replaced, false, &[], operand);
+        assert_replacement_kept(&fixture, &cell, copy, code, &stderr);
+    }
+}
+
+/// `first` holds only an empty directory, so the sender leaves `op` for that
+/// entry and enters `op` again by its name.
+#[test]
+fn a_second_source_entered_again_keeps_the_files_of_its_replacement() {
+    for push in [true, false] {
+        let cell = format!("first/ op/, push={push}");
+        let fixture = Fixture::new(Shape::Replaced, false);
+        fs::create_dir_all(fixture.root().join("first/empty")).expect("create first/empty");
+        let (code, stderr) = fixture.run(Shape::Replaced, push, &[], &["first", "op"]);
+        assert_replacement_kept(&fixture, &cell, "", code, &stderr);
+    }
+}
+
+/// A file that took a name before the name was opened is the file copied, so
+/// it is the file removed, as in 3.5.2: the record follows the open and not
+/// only the listing.
+#[test]
+fn a_file_renamed_over_before_it_is_sent_is_copied_and_removed() {
+    for push in [true, false] {
+        let cell = format!("renamed over, push={push}");
+        let fixture = Fixture::new(Shape::RenamedOver, false);
+        let (code, stderr) = fixture.run(Shape::RenamedOver, push, &[], &["op"]);
+        assert_eq!((code, stderr.as_str()), (0, ""), "{cell}");
+        assert_eq!(
+            fs::read(fixture.root().join("dst/b")).expect("the copy"),
+            b"unsent",
+            "{cell}"
+        );
+        for name in ["b", "sub/f"] {
+            assert!(
+                !fixture.root().join("op").join(name).exists(),
+                "{cell}: op/{name} was copied and must be removed"
+            );
+        }
     }
 }

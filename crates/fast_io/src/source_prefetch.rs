@@ -23,6 +23,7 @@
 
 use std::path::Path;
 
+use crate::InodeId;
 use crate::confined_open::LeafPolicy;
 
 /// How each prefetched source is opened.
@@ -74,6 +75,15 @@ pub struct PrefetchRequest<'a> {
     pub len: u64,
 }
 
+/// One source read ahead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrefetchedSource {
+    /// The whole contents.
+    pub data: Vec<u8>,
+    /// The file the contents were read from.
+    pub inode: InodeId,
+}
+
 /// Largest single file the batched path reads; bigger files stream normally.
 pub const PREFETCH_MAX_FILE_LEN: u64 = 256 * 1024;
 
@@ -91,7 +101,7 @@ pub fn prefetch_sources(
     open: PrefetchOpen<'_>,
     noatime: bool,
     requests: &[PrefetchRequest<'_>],
-) -> Vec<Option<Vec<u8>>> {
+) -> Vec<Option<PrefetchedSource>> {
     imp::prefetch_sources(open, noatime, requests)
 }
 
@@ -102,14 +112,14 @@ mod imp {
 
 #[cfg(not(all(target_os = "linux", feature = "io_uring")))]
 mod imp {
-    use super::{PrefetchOpen, PrefetchRequest};
+    use super::{PrefetchOpen, PrefetchRequest, PrefetchedSource};
 
     /// No io_uring on this build: every source falls back to the caller's open.
     pub(super) fn prefetch_sources(
         _open: PrefetchOpen<'_>,
         _noatime: bool,
         requests: &[PrefetchRequest<'_>],
-    ) -> Vec<Option<Vec<u8>>> {
+    ) -> Vec<Option<PrefetchedSource>> {
         vec![None; requests.len()]
     }
 }
@@ -122,6 +132,10 @@ mod tests {
     /// read here, so the caller's own open is the only path.
     fn batching_expected() -> bool {
         cfg!(all(target_os = "linux", feature = "io_uring")) && crate::is_io_uring_available()
+    }
+
+    fn contents(read: &Option<PrefetchedSource>) -> Option<&[u8]> {
+        read.as_ref().map(|read| read.data.as_slice())
     }
 
     fn write(dir: &Path, name: &str, data: &[u8]) -> std::path::PathBuf {
@@ -154,12 +168,16 @@ mod tests {
         assert_eq!(got.len(), requests.len());
         for (i, data) in got.iter().enumerate().take(40) {
             match data {
-                Some(bytes) => assert_eq!(bytes, format!("body-{i}").as_bytes()),
+                Some(read) => {
+                    assert_eq!(read.data, format!("body-{i}").as_bytes());
+                    let listed = std::fs::metadata(&paths[i]).expect("stat");
+                    assert_eq!(Some(read.inode), InodeId::of(&listed), "file {i}");
+                }
                 None => assert!(!batching_expected(), "file {i} must be batched"),
             }
         }
         match &got[40] {
-            Some(bytes) => assert!(bytes.is_empty()),
+            Some(read) => assert!(read.data.is_empty()),
             None => assert!(!batching_expected(), "an empty file is still batched"),
         }
     }
@@ -226,7 +244,7 @@ mod tests {
         assert!(refused[0].is_none());
         let followed = prefetch_sources(PrefetchOpen::Path { nofollow: false }, false, &request);
         if batching_expected() {
-            assert_eq!(followed[0].as_deref(), Some(&b"secret"[..]));
+            assert_eq!(contents(&followed[0]), Some(&b"secret"[..]));
         }
     }
 
@@ -266,7 +284,7 @@ mod tests {
             "a path escaping the module root must not be read"
         );
         if batching_expected() && crate::linux_capabilities::openat2_supported() {
-            assert_eq!(got[0].as_deref(), Some(&b"inside"[..]));
+            assert_eq!(contents(&got[0]), Some(&b"inside"[..]));
         }
         assert_eq!(std::fs::read(secret).expect("read"), b"secret");
     }

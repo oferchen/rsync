@@ -498,10 +498,13 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // its own `st_size` is 0, so fstat here would bound the copy to nothing.
     let transfer_size = match device_as_file_size {
         Some(size) => size,
-        None => reader
-            .metadata()
-            .map_err(|error| LocalCopyError::io("copy file", source, error))?
-            .len(),
+        None => {
+            let opened = reader
+                .metadata()
+                .map_err(|error| LocalCopyError::io("copy file", source, error))?;
+            context.note_opened_source(&opened);
+            opened.len()
+        }
     };
     let append_mode = determine_append_mode(
         append_allowed,

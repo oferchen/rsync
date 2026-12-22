@@ -14,6 +14,7 @@ use logging::{debug_log, info_log};
 use protocol::codec::{MonotonicNdxWriter, NDX_DEL_STATS, NDX_DONE, NdxCodec, create_ndx_codec};
 use protocol::stats::DeleteStats;
 
+use super::super::context::OpenedSource;
 use super::super::delta::{
     ScanSource, create_token_encoder, poison_file_checksum, script_to_wire_delta,
     stream_append_transfer, stream_whole_file_transfer, whole_stream_compression_level,
@@ -1081,7 +1082,7 @@ impl GeneratorContext {
                 // upstream: match.c:407-426 - append mode streams only the tail
                 // past the existing prefix; the sum_head's count/blength encode
                 // that flength. No block matching, no signature blocks.
-                let (source, _src_fd, file_size): (Box<dyn Read>, Option<_>, u64) = match self
+                let (source, _src_fd, opened): (Box<dyn Read>, Option<_>, _) = match self
                     .open_source_unbuffered(&source_path, file_size)
                 {
                     Ok(triple) => triple,
@@ -1097,6 +1098,8 @@ impl GeneratorContext {
                         continue;
                     }
                 };
+                self.note_opened_source(ndx, opened.inode);
+                let file_size = opened.size;
 
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
@@ -1166,7 +1169,7 @@ impl GeneratorContext {
                 // device guard and the send length; map_file() over that fd
                 // (sender.c:759) then serves the scan, the matched-block reads
                 // and the file checksum alike.
-                let (source, file_size) = match self.open_delta_source(&source_path) {
+                let (source, opened) = match self.open_delta_source(&source_path) {
                     Ok(opened) => opened,
                     // upstream: sender.c:746-750 - a device source without
                     // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
@@ -1179,6 +1182,8 @@ impl GeneratorContext {
                         continue;
                     }
                 };
+                self.note_opened_source(ndx, opened.inode);
+                let file_size = opened.size;
 
                 // Opt-in parallel sender-side delta scan: only when the flag is
                 // set and the file is large enough to split usefully across
@@ -1378,10 +1383,17 @@ impl GeneratorContext {
                 let opened = match prefetched {
                     // Read ahead as a regular file of exactly the flist length,
                     // which is what the fstat below would have reported.
-                    Some(data) => Ok((prefetched_reader(data), None, file_size)),
+                    Some(read) => Ok((
+                        prefetched_reader(read.data),
+                        None,
+                        OpenedSource {
+                            size: file_size,
+                            inode: Some(read.inode),
+                        },
+                    )),
                     None => self.open_source_unbuffered(&source_path, file_size),
                 };
-                let (source, src_fd, file_size): (Box<dyn Read>, Option<_>, u64) = match opened {
+                let (source, src_fd, opened): (Box<dyn Read>, Option<_>, _) = match opened {
                     Ok(triple) => triple,
                     // upstream: sender.c:416-418 - a device source without
                     // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
@@ -1395,6 +1407,8 @@ impl GeneratorContext {
                         continue;
                     }
                 };
+                self.note_opened_source(ndx, opened.inode);
+                let file_size = opened.size;
 
                 self.write_ndx_attrs_and_sum_head(
                     io.output(),
@@ -1695,6 +1709,8 @@ impl GeneratorContext {
         let Some(source) = self.source_removal_parent(flat_ndx) else {
             return Ok(SourceRemovalOutcome::clean());
         };
+        #[cfg(unix)]
+        let copied = self.source_inodes.get(flat_ndx).copied();
         #[cfg(not(unix))]
         let source = self.reconstruct_source_path(flat_ndx);
         let entry = &self.file_list[flat_ndx];
@@ -1708,6 +1724,8 @@ impl GeneratorContext {
             source,
             &display_name,
             recorded,
+            #[cfg(unix)]
+            copied,
             self.config.flags.copy_links,
         ))
     }
@@ -1864,9 +1882,11 @@ fn source_diminished_below_flist(source_path: &Path, flist_len: u64) -> bool {
 /// resolved; its error is `failed_op = "secure-open-parent"`, reported like any
 /// other failure and never downgraded to a removal by path.
 ///
-/// The re-stat compares exactly what upstream compares: size, whole-second
-/// mtime, and the sub-second part when the file list carried one. The file
-/// list records no inode to compare against.
+/// The re-stat compares what upstream compares: size, whole-second mtime, and
+/// the sub-second part when the file list carried one. Then, unlike upstream,
+/// it must also be `copied`, the file that was opened or, if none was, listed:
+/// a file of another directory with the same size and time was never copied.
+/// Only a swap between this stat and the unlink goes unnoticed.
 ///
 /// # Upstream Reference
 ///
@@ -1881,6 +1901,7 @@ fn remove_confirmed_source(
     parent: io::Result<(std::os::fd::OwnedFd, std::ffi::OsString)>,
     display_name: &Path,
     recorded: RecordedSourceIdentity,
+    copied: Option<fast_io::InodeId>,
     copy_links: bool,
 ) -> SourceRemovalOutcome {
     use std::os::fd::AsFd as _;
@@ -1904,6 +1925,16 @@ fn remove_confirmed_source(
         current.mtime(),
         current.mtime_nsec() as u32,
     ) {
+        return SourceRemovalOutcome::error_xfer(format!(
+            "ERROR: Skipping sender remove for changed file: {}\n",
+            display_name.display()
+        ));
+    }
+    let present = fast_io::InodeId {
+        dev: current.dev(),
+        ino: current.ino(),
+    };
+    if copied != Some(present) {
         return SourceRemovalOutcome::error_xfer(format!(
             "ERROR: Skipping sender remove for changed file: {}\n",
             display_name.display()
@@ -2282,6 +2313,11 @@ mod sender_remove_confinement_tests {
         fast_io::owner_trusted_parent_kind(path, fast_io::confinement::PathKind::Confined)
     }
 
+    /// The file at `path`, as the listing or the open would have recorded it.
+    fn inode_of(path: &Path) -> Option<fast_io::InodeId> {
+        fast_io::InodeId::of(&std::fs::symlink_metadata(path).expect("stat the source"))
+    }
+
     /// The identity the file list would have recorded for `path`.
     fn recorded_for(path: &Path) -> RecordedSourceIdentity {
         let meta = std::fs::symlink_metadata(path).expect("stat the source");
@@ -2319,7 +2355,9 @@ mod sender_remove_confinement_tests {
         let recorded = recorded_for(&spelled);
 
         confine_to(&root);
-        let outcome = remove_confirmed_source(parent_of(&spelled), &spelled, recorded, false);
+        let copied = inode_of(&victim);
+        let outcome =
+            remove_confirmed_source(parent_of(&spelled), &spelled, recorded, copied, false);
 
         assert!(
             victim.exists(),
@@ -2353,9 +2391,10 @@ mod sender_remove_confinement_tests {
         let source = root.join("sub").join("data.bin");
         std::fs::write(&source, b"sent and confirmed").expect("write the source");
         let recorded = recorded_for(&source);
+        let copied = inode_of(&source);
 
         confine_to(&root);
-        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, false);
+        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, copied, false);
 
         assert_eq!(
             outcome.io_error, 0,
@@ -2379,11 +2418,12 @@ mod sender_remove_confinement_tests {
         let source = root.join("sub").join("data.bin");
         std::fs::write(&source, b"short").expect("write the source");
         let mut recorded = recorded_for(&source);
+        let copied = inode_of(&source);
         // The file list saw a longer file than the one on disk now.
         recorded.size += 4096;
 
         confine_to(&root);
-        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, false);
+        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, copied, false);
 
         assert_ne!(
             outcome.io_error, 0,
@@ -2412,11 +2452,12 @@ mod sender_remove_confinement_tests {
         let source = root.join("sub").join("data.bin");
         std::fs::write(&source, b"transient").expect("write the source");
         let recorded = recorded_for(&source);
+        let copied = inode_of(&source);
         std::fs::remove_file(&source).expect("the source vanishes");
 
         confine_to(&root);
 
-        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, false);
+        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, copied, false);
         assert_eq!(
             outcome.io_error, 0,
             "ENOENT is the benign FINFO notice, never an error bit"

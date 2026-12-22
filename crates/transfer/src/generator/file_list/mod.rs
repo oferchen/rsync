@@ -37,6 +37,7 @@ use logging::PhaseTimer;
 use protocol::flist::FileEntry;
 
 use super::GeneratorContext;
+use super::context::reorder_source_inodes;
 
 #[cfg(all(unix, test))]
 pub(super) use self::entry::rdev_to_major_minor;
@@ -539,7 +540,7 @@ impl GeneratorContext {
     }
 
     /// Sorts the built list into NDX order and, under INC_RECURSE, cleans it,
-    /// keeping `source_bases` and `send_positions` aligned with it.
+    /// keeping its parallel columns aligned with it.
     ///
     /// The list arrives in send order, so the sort's permutation is the send
     /// position of every entry.
@@ -569,10 +570,12 @@ impl GeneratorContext {
             self.file_list.dedup_with_parallel(&mut columns, true, true);
             (self.source_bases, self.send_positions) = columns.into_iter().unzip();
         }
+        reorder_source_inodes(&mut self.source_inodes, 0, &self.send_positions);
     }
 
     /// Moves the last `tail` entries ahead of the `len` entries before them,
-    /// which start at `start`, keeping `source_bases` aligned.
+    /// which start at `start`, keeping the parallel columns
+    /// aligned.
     ///
     /// The list is still in send order when this runs, so this reorders what
     /// goes out on the wire.
@@ -583,6 +586,9 @@ impl GeneratorContext {
         }
         self.file_list.as_mut_vec()[start..].rotate_right(tail);
         self.source_bases[start..].rotate_right(tail);
+        if self.tracks_source_inodes() {
+            self.source_inodes[start..].rotate_right(tail);
+        }
     }
 
     /// Emits the synthetic `.` transfer root that a `--relative` operand

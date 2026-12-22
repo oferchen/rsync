@@ -927,3 +927,52 @@ fn remove_source_files_removes_the_file_operand_it_copied() {
     assert!(root.join("moved/b").exists(), "never copied");
     assert_eq!(summary.sources_removed(), 2);
 }
+
+/// Renames `new`, a file with the size and time of `op/<name>`, over it.
+#[cfg(unix)]
+fn rename_twin_over(root: &Path, name: &str) {
+    let new = root.join("new");
+    fs::write(&new, b"unsent").expect("write new");
+    let time = FileTime::from_unix_time(1_700_000_000, 0);
+    set_file_times(&new, time, time).expect("set times");
+    fs::rename(&new, root.join("op").join(name)).expect("rename over");
+}
+
+/// 3.5.2 compares only size and time before the removal (sender.c:451-460) and
+/// would remove a file that was never copied. A deliberate difference: it is
+/// not the file that was opened, so it is kept and the run exits 23.
+/// `--delay-updates` puts the change between the copy and the removal.
+#[cfg(unix)]
+#[test]
+fn remove_source_files_keeps_a_file_renamed_over_after_it_was_copied() {
+    let temp = twin_source_trees();
+    let root = temp.path();
+    let result = remove_source_copy_with_change(
+        root,
+        LocalCopyOptions::default().delay_updates(true),
+        || rename_twin_over(root, "a"),
+    );
+
+    assert_eq!(fs::read(root.join("op/a")).expect("kept"), b"unsent");
+    assert_eq!(fs::read(root.join("dst/a")).expect("copy"), b"listed");
+    assert!(!root.join("op/b").exists(), "copied and removed");
+    let error = result.expect_err("the kept source is an error");
+    assert_eq!(error.exit_code(), 23, "{error}");
+}
+
+/// A file that took the name before it was opened is the file copied, so it is
+/// removed, as in 3.5.2.
+#[cfg(unix)]
+#[test]
+fn remove_source_files_removes_a_file_renamed_over_before_it_was_copied() {
+    let temp = twin_source_trees();
+    let root = temp.path();
+    let summary = remove_source_copy_with_change(root, LocalCopyOptions::default(), || {
+        rename_twin_over(root, "b");
+    })
+    .expect("copy succeeds");
+
+    assert_eq!(fs::read(root.join("dst/b")).expect("copy"), b"unsent");
+    assert!(!root.join("op/b").exists(), "copied, so removed");
+    assert_eq!(summary.sources_removed(), 3);
+}

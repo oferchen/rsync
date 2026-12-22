@@ -1942,6 +1942,8 @@ fn collect_directory_subtree(
 /// 3. **Changed file**: refuse to remove a source whose size or modification
 ///    time changed since it was copied (`recorded`), so a file the user
 ///    modified mid-transfer is never removed.
+/// 4. **Other file** (Unix): refuse to remove a file that is not the one that
+///    was copied, by device and inode. rsync 3.5.2 has no such guard.
 ///
 /// Directories are never removed (upstream only removes files). A guard refusal
 /// or an unlink failure records a soft error so the run finishes `RERR_PARTIAL`
@@ -1957,6 +1959,29 @@ pub(crate) fn remove_source_entry_if_requested(
     source: &Path,
     destination: &Path,
     recorded: &fs::Metadata,
+    record_path: Option<&Path>,
+    file_type: fs::FileType,
+) -> Result<(), LocalCopyError> {
+    remove_opened_source_if_requested(
+        context,
+        source,
+        destination,
+        recorded,
+        None,
+        record_path,
+        file_type,
+    )
+}
+
+/// As [`remove_source_entry_if_requested`], for an entry whose data was read
+/// from the file `opened`; with `None` the listed file is the one compared.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn remove_opened_source_if_requested(
+    context: &mut CopyContext,
+    source: &Path,
+    destination: &Path,
+    recorded: &fs::Metadata,
+    opened: Option<fast_io::InodeId>,
     record_path: Option<&Path>,
     file_type: fs::FileType,
 ) -> Result<(), LocalCopyError> {
@@ -2028,6 +2053,17 @@ pub(crate) fn remove_source_entry_if_requested(
     // upstream: sender.c:451-460 - refuse to remove a source that changed size
     // or modification time since it was copied.
     if source_identity_changed(recorded, &current) {
+        logging::escape::eprint_terminal_fmt(format_args!(
+            "ERROR: Skipping sender remove for changed file: {}",
+            source.display()
+        ));
+        context.record_sender_remove_error();
+        return Ok(());
+    }
+
+    // Unlike upstream: a file of the same size and time that took the name
+    // since was never copied. Off Unix neither side has an identity.
+    if opened.or_else(|| fast_io::InodeId::of(recorded)) != fast_io::InodeId::of_entry(&current) {
         logging::escape::eprint_terminal_fmt(format_args!(
             "ERROR: Skipping sender remove for changed file: {}",
             source.display()

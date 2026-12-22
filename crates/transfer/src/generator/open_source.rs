@@ -143,7 +143,7 @@ impl SourceOpen {
     pub(crate) fn prefetch(
         &self,
         requests: &[fast_io::PrefetchRequest<'_>],
-    ) -> Vec<Option<Vec<u8>>> {
+    ) -> Vec<Option<fast_io::PrefetchedSource>> {
         // A walked `--files-from` entry has no batched equivalent; leaving
         // every request to the synchronous open keeps the walk the only
         // resolver.
@@ -245,7 +245,7 @@ fn prefetch_beneath_roots(
     uncovered: fast_io::PrefetchOpen<'_>,
     noatime: bool,
     requests: &[fast_io::PrefetchRequest<'_>],
-) -> Vec<Option<Vec<u8>>> {
+) -> Vec<Option<fast_io::PrefetchedSource>> {
     use std::os::fd::AsFd;
     let mut out = vec![None; requests.len()];
     let mut plain = Vec::new();
@@ -296,7 +296,11 @@ fn prefetch_beneath_roots(
 
 /// Writes each batched result back to its slot in the caller's request order.
 #[cfg(unix)]
-fn scatter(out: &mut [Option<Vec<u8>>], slots: &[usize], data: Vec<Option<Vec<u8>>>) {
+fn scatter(
+    out: &mut [Option<fast_io::PrefetchedSource>],
+    slots: &[usize],
+    data: Vec<Option<fast_io::PrefetchedSource>>,
+) {
     for (&slot, data) in slots.iter().zip(data) {
         out[slot] = data;
     }

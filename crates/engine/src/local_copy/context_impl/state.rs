@@ -531,6 +531,7 @@ impl<'a> CopyContext<'a> {
             preserve_acls,
         } = params;
         let source_attrs = source_attrs.unwrap_or_else(|| self.take_entry_attrs());
+        let opened = source_attrs.opened;
         #[cfg(not(unix))]
         let _ = pre_transfer_meta;
 
@@ -668,7 +669,15 @@ impl<'a> CopyContext<'a> {
         )?;
 
         self.record_hard_link(metadata, destination);
-        remove_source_entry_if_requested(self, source, destination, metadata, relative, file_type)?;
+        remove_opened_source_if_requested(
+            self,
+            source,
+            destination,
+            metadata,
+            opened,
+            relative,
+            file_type,
+        )?;
 
         // Register file for deferred sync (runtime-selected via fsync_enabled)
         self.deferred_sync

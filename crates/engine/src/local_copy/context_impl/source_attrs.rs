@@ -106,6 +106,23 @@ impl CopyContext<'_> {
         self.entry_attrs = attrs;
     }
 
+    /// Records the file opened to copy the current entry, which is the file
+    /// `--remove-source-files` may remove.
+    pub(crate) fn note_opened_source(&mut self, opened: &fs::Metadata) {
+        self.entry_attrs.opened = fast_io::InodeId::of(opened);
+    }
+
+    /// As [`Self::note_opened_source`], for a clone that never read `opened`'s
+    /// metadata; costs one `fstat`, only under `--remove-source-files`.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn note_cloned_source(&mut self, opened: &fs::File) {
+        if self.remove_source_files_enabled()
+            && let Ok(metadata) = opened.metadata()
+        {
+            self.note_opened_source(&metadata);
+        }
+    }
+
     /// Takes the current entry's values, leaving none behind.
     pub(crate) fn take_entry_attrs(&mut self) -> SourceAttrs {
         std::mem::take(&mut self.entry_attrs)

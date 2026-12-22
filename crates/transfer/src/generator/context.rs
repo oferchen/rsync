@@ -72,6 +72,13 @@ pub struct GeneratorContext {
     /// valid indices, and `reconstruct_source_path(i)` reproduces the exact
     /// on-disk path the walk recorded for entry `i`.
     pub(crate) source_bases: Vec<Arc<Path>>,
+    /// The file behind each entry of `file_list` (parallel array): the one
+    /// listed, then the one opened for sending. Empty unless
+    /// [`Self::tracks_source_inodes`].
+    ///
+    /// 3.5.2 keeps no such record and compares only size and time before a
+    /// removal (sender.c:451-460); this keeps a file that was never copied.
+    pub(crate) source_inodes: Vec<fast_io::InodeId>,
     /// Send position of each entry in `file_list` (parallel array, filled by
     /// the sort).
     ///
@@ -418,6 +425,7 @@ impl GeneratorContext {
             config,
             file_list: DualFileList::new(),
             source_bases: Vec::new(),
+            source_inodes: Vec::new(),
             send_positions: Vec::new(),
             last_source_base: None,
             #[cfg(unix)]
@@ -940,6 +948,34 @@ impl GeneratorContext {
         }
         self.file_list.push(entry);
         self.source_bases.push(base);
+        if self.tracks_source_inodes() {
+            self.source_inodes.push(fast_io::InodeId::default());
+        }
+    }
+
+    /// Whether `--remove-source-files` needs to know which file each entry is.
+    ///
+    /// Never on Windows, where neither the listing nor the open reports one.
+    pub(crate) const fn tracks_source_inodes(&self) -> bool {
+        cfg!(unix) && self.config.flags.remove_source_files && !self.config.flags.dry_run
+    }
+
+    /// Records the file the entry just pushed was listed from.
+    pub(crate) fn note_listed_source(&mut self, metadata: &fast_io::EntryMetadata) {
+        if let Some(slot) = self.source_inodes.last_mut()
+            && let Some(inode) = fast_io::InodeId::of_entry(metadata)
+        {
+            *slot = inode;
+        }
+    }
+
+    /// Records the file that was opened to send entry `ndx`.
+    pub(crate) fn note_opened_source(&mut self, ndx: usize, opened: Option<fast_io::InodeId>) {
+        if let Some(slot) = self.source_inodes.get_mut(ndx)
+            && let Some(inode) = opened
+        {
+            *slot = inode;
+        }
     }
 
     /// Derives the source base for `full_path`/`name` and interns it against the
@@ -1227,6 +1263,7 @@ impl GeneratorContext {
     pub(crate) fn clear_file_list(&mut self) {
         self.file_list = DualFileList::new();
         self.source_bases.clear();
+        self.source_inodes.clear();
         self.send_positions.clear();
         self.last_source_base = None;
         self.last_dirname = None;
@@ -1361,10 +1398,10 @@ impl GeneratorContext {
     pub(crate) fn open_delta_source(
         &self,
         path: &std::path::Path,
-    ) -> std::io::Result<(std::fs::File, u64)> {
+    ) -> std::io::Result<(std::fs::File, OpenedSource)> {
         let mut file = self.source_open().open(path)?;
-        let size = self.fstat_source_guard(&mut file)?;
-        Ok((file, size))
+        let opened = self.fstat_source_guard(&mut file)?;
+        Ok((file, opened))
     }
 
     /// Opens a whole-file or append source once and resolves its send length.
@@ -1396,7 +1433,7 @@ impl GeneratorContext {
         &self,
         path: &std::path::Path,
         file_size: u64,
-    ) -> std::io::Result<(Box<dyn std::io::Read>, Option<SourceFd>, u64)> {
+    ) -> std::io::Result<(Box<dyn std::io::Read>, Option<SourceFd>, OpenedSource)> {
         #[cfg(target_os = "windows")]
         {
             // 1 MB threshold: completion-port setup has fixed overhead that
@@ -1407,19 +1444,23 @@ impl GeneratorContext {
                 && self.config.write.io_uring_policy != fast_io::IoUringPolicy::Disabled
                 && let Ok(r) = fast_io::iocp_reader_from_path(path, fast_io::IocpPolicy::Auto)
             {
-                return Ok((Box::new(r), None, file_size));
+                let opened = OpenedSource {
+                    size: file_size,
+                    inode: None,
+                };
+                return Ok((Box::new(r), None, opened));
             }
         }
         #[cfg(not(target_os = "windows"))]
         let _ = file_size;
 
         let mut f = self.source_open().open(path)?;
-        let effective_size = self.fstat_source_guard(&mut f)?;
+        let opened = self.fstat_source_guard(&mut f)?;
         #[cfg(unix)]
         let src_fd = Some(std::os::fd::AsRawFd::as_raw_fd(&f));
         #[cfg(not(unix))]
         let src_fd = None;
-        Ok((Box::new(f), src_fd, effective_size))
+        Ok((Box::new(f), src_fd, opened))
     }
 
     /// Fstats the opened source fd, enforces the sender's device guard, and
@@ -1443,7 +1484,7 @@ impl GeneratorContext {
     /// - `sender.c:729-745` - `do_fstat` (exit `RERR_FILEIO` on failure),
     ///   `IS_DEVICE(st.st_mode)` guard (`RERR_PROTOCOL`), and
     ///   `st.st_size = get_device_size(fd, fname)` for a 0-length device.
-    fn fstat_source_guard(&self, file: &mut std::fs::File) -> std::io::Result<u64> {
+    fn fstat_source_guard(&self, file: &mut std::fs::File) -> std::io::Result<OpenedSource> {
         // upstream: sender.c do_fstat - `if (do_fstat(fd, &st) != 0) { io_error
         // |= IOERR_GENERAL; rsyserr(FERROR_XFER, errno, "fstat failed"); ...
         // exit_cleanup(RERR_FILEIO); }`. A do_fstat failure aborts fatally, so
@@ -1458,7 +1499,10 @@ impl GeneratorContext {
         };
         #[cfg(not(unix))]
         let size = metadata.len();
-        Ok(size)
+        Ok(OpenedSource {
+            size,
+            inode: fast_io::InodeId::of(&metadata),
+        })
     }
 
     /// Returns the upstream `missing_args` mode for ENOENT handling.
@@ -1522,6 +1566,29 @@ impl GeneratorContext {
         }
         self.incremental.ndx_map.advance_reclaimed();
     }
+}
+
+/// What the `fstat` of an opened source reported.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenedSource {
+    /// The number of bytes to send.
+    pub(crate) size: u64,
+    /// The file that was opened; `None` where the platform reports none.
+    pub(crate) inode: Option<fast_io::InodeId>,
+}
+
+/// Applies the order a sort gave the list from `start` to the parallel
+/// `inodes`: `positions` holds the old offset of each entry now there.
+pub(crate) fn reorder_source_inodes(
+    inodes: &mut Vec<fast_io::InodeId>,
+    start: usize,
+    positions: &[u32],
+) {
+    if inodes.is_empty() {
+        return;
+    }
+    let unsorted = inodes.split_off(start);
+    inodes.extend(positions.iter().map(|&old| unsorted[old as usize]));
 }
 
 /// Joins an interned source base with an entry's relative name to reproduce the

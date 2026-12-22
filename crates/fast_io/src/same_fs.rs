@@ -103,6 +103,57 @@ pub fn volume_id(path: &Path) -> Option<u64> {
     }
 }
 
+/// Device and inode number of one file, compact enough to keep per list entry.
+///
+/// Two equal values name the same file only while the file exists: an inode
+/// number can be used again after a deletion, and some network and FUSE file
+/// systems give one file another number later.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct InodeId {
+    /// `st_dev`.
+    pub dev: u64,
+    /// `st_ino`.
+    pub ino: u64,
+}
+
+impl InodeId {
+    /// The identity in `metadata`; `None` off Unix, where the standard library
+    /// reports none.
+    #[must_use]
+    pub fn of(metadata: &std::fs::Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                dev: metadata.dev(),
+                ino: metadata.ino(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            None
+        }
+    }
+
+    /// The identity in `metadata`; `None` off Unix.
+    #[must_use]
+    pub fn of_entry(metadata: &crate::EntryMetadata) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            Some(Self {
+                dev: metadata.dev(),
+                ino: metadata.ino(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            None
+        }
+    }
+}
+
 /// Stable per-file identity (volume, file index/inode, hard-link count).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FileIdentity {
