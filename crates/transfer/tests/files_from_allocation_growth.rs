@@ -29,7 +29,8 @@ fn bytes_to_build(lines: usize) -> u64 {
         let dir = format!("d{i:05}");
         fs::create_dir_all(src.join(&dir)).expect("mkdir");
         fs::write(src.join(&dir).join("f"), b"f").expect("write");
-        list.push_str(&format!("{dir}/f\n"));
+        list.push_str(&dir);
+        list.push_str("/f\n");
     }
     let list_path = scratch.path().join("list");
     fs::write(&list_path, list).expect("write list");
@@ -55,7 +56,7 @@ fn bytes_to_build(lines: usize) -> u64 {
     let mut pipeline = TransferPipeline::new(ServerRole::Generator);
     pipeline
         .advance_to(TransferPhase::FilterExchange)
-        .and_then(|_| pipeline.advance_to(TransferPhase::FileListTransfer))
+        .and_then(|()| pipeline.advance_to(TransferPhase::FileListTransfer))
         .expect("advance to FileListTransfer");
     let mut ctx = GeneratorContext::new(&handshake, config, pipeline);
     let entries = ctx
