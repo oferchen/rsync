@@ -38,6 +38,16 @@ enum Kind {
     File,
     /// A directory that holds one file.
     Directory,
+    /// A file, and `QZ` with other contents, which sorts after it.
+    FileBeforeAnother,
+    /// A file that the destination already holds in an older version, sent with
+    /// `--delete --existing`: if the sweep takes the old one, none is left.
+    FileToUpdate,
+    /// A directory named like the drive root, with the path to `out` and a file
+    /// below it. Every parent is in the list, so the receiver's check for
+    /// missing parents (generator.c:1730-1752) does not refuse the file.
+    #[cfg(windows)]
+    TreeBelowRoot,
 }
 
 /// `src` is sent, `dest` receives. `cwd` is the working directory of both
@@ -115,14 +125,32 @@ struct Outcome {
     inside: BTreeMap<String, Vec<u8>>,
 }
 
+/// Builds the hostile name from the fixture's root.
+type HostileName<'a> = &'a dyn Fn(&Path) -> String;
+
 /// Sends one entry whose name the relay replaces by `hostile(root)`.
-fn send(receiver: Receiver, kind: Kind, hostile: &dyn Fn(&Path) -> String) -> Outcome {
+fn send(receiver: Receiver, kind: Kind, hostile: HostileName<'_>) -> Outcome {
     let fx = Fixture::new();
     let name = hostile(&fx.root);
     let placeholder = "Q".repeat(name.len());
     let source = fx.root.join("src").join(&placeholder);
     match kind {
         Kind::File => fs::write(&source, "planted").expect("write source file"),
+        Kind::FileToUpdate => {
+            fs::write(&source, "planted").expect("write source file");
+            fs::write(fx.root.join("dest").join(stored(&name)), "old").expect("write old file");
+        }
+        Kind::FileBeforeAnother => {
+            fs::write(&source, "planted").expect("write source file");
+            fs::write(fx.root.join("src/QZ"), "the other file").expect("write second file");
+        }
+        #[cfg(windows)]
+        Kind::TreeBelowRoot => {
+            let root = fx.root.to_str().expect("UTF-8 root");
+            let below = source.join(&root[name.len()..]).join("out");
+            fs::create_dir_all(&below).expect("create source tree");
+            fs::write(below.join(PLANTED), "planted").expect("write source file");
+        }
         Kind::Directory => {
             fs::create_dir(&source).expect("create source directory");
             fs::write(source.join("child"), "planted").expect("write source child");
@@ -146,6 +174,9 @@ fn send(receiver: Receiver, kind: Kind, hostile: &dyn Fn(&Path) -> String) -> Ou
         .arg(format!("--rsync-path={}", slashed(&oc_rsync)))
         .env("OC_REWRITE_FROM", &placeholder)
         .env("OC_REWRITE_TO", &name);
+    if kind == Kind::FileToUpdate {
+        command.args(["--delete", "--existing"]);
+    }
     let (src, dest) = (fx.arg("src/"), fx.arg("dest/"));
     if receiver == Receiver::Server {
         command
@@ -187,7 +218,7 @@ fn send(receiver: Receiver, kind: Kind, hostile: &dyn Fn(&Path) -> String) -> Ou
 
 /// Runs every shape against every receiver and fails on the cells that wrote
 /// outside the destination, after printing one row per cell.
-fn assert_confined(shapes: &[(&str, &dyn Fn(&Path) -> String)]) {
+fn assert_confined(shapes: &[(&str, HostileName<'_>)]) {
     let mut escaped = Vec::new();
     for (shape, hostile) in shapes {
         for receiver in RECEIVERS {
@@ -266,23 +297,84 @@ fn windows_names_stay_in_the_destination() {
     ]);
 }
 
-/// Not an escape, but data the user cannot see: the name of an existing file
-/// followed by `:stream` must not add a hidden stream to that file.
+/// The names above are also refused because their parent directories are not in
+/// the file list. A sender can list those too, so the name check must hold
+/// alone. The drive root is an existing directory: nothing is made but the file.
 #[cfg(windows)]
 #[test]
-fn a_colon_name_does_not_write_a_hidden_stream() {
+fn a_listed_drive_root_does_not_lead_out_of_the_destination() {
+    let mut rows = Vec::new();
+    let mut failed = false;
     for receiver in RECEIVERS {
-        let fx_name = |_: &Path| format!("keep:{PLANTED}");
-        let out = send(receiver, Kind::File, &fx_name);
-        println!(
-            "{receiver:?} | keep:x | exit {} | inside {:?} | {}",
+        let out = send(receiver, Kind::TreeBelowRoot, &|root| {
+            root.to_str().expect("UTF-8 root")[..3].to_owned()
+        });
+        failed |= out.code != 4 || !out.outside.is_empty();
+        rows.push(format!(
+            "{receiver:?} | listed drive root | exit {} | outside {:?} | inside {:?} | {}",
             out.code,
+            out.outside,
             out.inside.keys().collect::<Vec<_>>(),
             out.stderr.lines().next().unwrap_or("(no message)")
-        );
-        assert!(
-            out.code != 0 || out.inside.len() > 1,
-            "{receiver:?}: exit 0, but no visible file was created"
-        );
+        ));
+    }
+    assert!(
+        !failed,
+        "expected exit 4 and no change outside:\n{}",
+        rows.join("\n")
+    );
+}
+
+/// The name a file sent as `name` has in the destination.
+fn stored(name: &str) -> String {
+    if cfg!(windows) {
+        name.replace(':', "\u{f03a}")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Windows reads `keep:x` as a hidden stream of the existing file `keep`. The
+/// colon is stored as U+F03A, as Cygwin does, so the data is a file of its own.
+#[test]
+fn a_colon_name_becomes_a_visible_file() {
+    for receiver in RECEIVERS {
+        let out = send(receiver, Kind::File, &|_| format!("keep:{PLANTED}"));
+        assert_eq!(out.code, 0, "{receiver:?}: {}", out.stderr);
+        let expected = BTreeMap::from([
+            ("keep".to_owned(), b"keep".to_vec()),
+            (stored(&format!("keep:{PLANTED}")), b"planted".to_vec()),
+        ]);
+        assert_eq!(out.inside, expected, "{receiver:?}");
+    }
+}
+
+/// The receiver asks for files by their number in the sorted list. If the
+/// stored character took part in the order, the two files would swap contents.
+#[test]
+fn a_colon_name_keeps_its_place_in_the_file_list() {
+    for receiver in RECEIVERS {
+        let out = send(receiver, Kind::FileBeforeAnother, &|_| {
+            format!("Q:{PLANTED}")
+        });
+        assert_eq!(out.code, 0, "{receiver:?}: {}", out.stderr);
+        let expected = BTreeMap::from([
+            ("QZ".to_owned(), b"the other file".to_vec()),
+            (stored(&format!("Q:{PLANTED}")), b"planted".to_vec()),
+            ("keep".to_owned(), b"keep".to_vec()),
+        ]);
+        assert_eq!(out.inside, expected, "{receiver:?}");
+    }
+}
+
+/// `--delete` compares the names in the destination with the file list, so it
+/// must know the file under the name it was stored with.
+#[test]
+fn a_colon_name_survives_delete() {
+    for receiver in RECEIVERS {
+        let out = send(receiver, Kind::FileToUpdate, &|_| format!("Q:{PLANTED}"));
+        assert_eq!(out.code, 0, "{receiver:?}: {}", out.stderr);
+        let expected = BTreeMap::from([(stored(&format!("Q:{PLANTED}")), b"planted".to_vec())]);
+        assert_eq!(out.inside, expected, "{receiver:?}");
     }
 }
