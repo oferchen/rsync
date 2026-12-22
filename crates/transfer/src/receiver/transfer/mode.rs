@@ -122,8 +122,8 @@ impl ReceiverContext {
         )
     }
 
-    /// Delivers a `--list-only` listing, collected in flat-index order from
-    /// index 0, in the order upstream's generator lists it.
+    /// Delivers the collected `--list-only` listing in the order upstream's
+    /// generator lists it.
     ///
     /// A client receiver (a pull) hands the ordered entries back in `stats` for
     /// the client to print. A server receiver (a push) is upstream's generator:
@@ -137,12 +137,12 @@ impl ReceiverContext {
     pub(in crate::receiver) fn publish_list_only_entries<
         W: crate::writer::MsgInfoSender + ?Sized,
     >(
-        &self,
+        &mut self,
         stats: &mut TransferStats,
         writer: &mut W,
     ) -> io::Result<()> {
-        let entries = std::mem::take(&mut stats.list_only_entries);
-        let ordered = self.in_generator_walk_order(entries.into_iter().enumerate());
+        let rows = std::mem::take(&mut self.list_only_rows);
+        let ordered = self.in_generator_walk_order(rows.into_iter());
         if self.config.connection.client_mode {
             stats.list_only_entries = ordered.collect();
             return Ok(());
@@ -196,8 +196,8 @@ impl ReceiverContext {
     ) -> io::Result<(usize, u64)> {
         match mode {
             NonTransferMode::ListOnly => {
-                let entries = self.collect_list_only_entries_in_range(range);
-                stats.list_only_entries.extend(entries);
+                let rows = self.collect_list_only_entries_in_range(range);
+                self.list_only_rows.extend(rows);
                 writer.flush()?;
                 Ok((0, 0))
             }

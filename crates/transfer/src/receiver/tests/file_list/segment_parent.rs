@@ -20,8 +20,8 @@ use protocol::CompatibilityFlags;
 use protocol::codec::NDX_FLIST_OFFSET;
 use protocol::flist::{FileEntry, FileListWriter};
 
-use super::super::super::ReceiverContext;
 use super::super::super::file_list::DirSlot;
+use super::super::super::{ReceiverContext, TransferStats};
 use super::super::support::{test_config, test_handshake};
 use crate::config::ServerConfig;
 
@@ -209,6 +209,42 @@ fn generator_walk_order_is_flat_order_for_a_single_list() {
         .map(|e| e.path().display().to_string())
         .collect();
     assert_eq!(walk_order(&ctx), flat);
+}
+
+/// An entry that is not listed leaves a gap in the flat indexes, and the
+/// directories after it still head their own sub-lists.
+///
+/// upstream: generator.c:2888-2892 - generate_files() skips an inactive slot
+/// and goes on with the index of the next one.
+#[test]
+fn listing_order_survives_an_entry_that_is_not_listed() {
+    let mut config = test_config();
+    config.connection.client_mode = true;
+    let mut ctx = inc_recurse_receiver(config);
+    receive_initial(&mut ctx, &[dir("."), file("gone"), dir("a"), dir("z")]);
+    receive_sub_list(&mut ctx, 1, &[file("a/f")]);
+    receive_sub_list(&mut ctx, 2, &[file("z/f")]);
+    assert_eq!(
+        walk_order(&ctx),
+        [".", "gone", "a", "a/f", "z", "z/f"],
+        "fixture: the slot to clear sits ahead of both directories"
+    );
+    ctx.file_list[1].tombstone();
+
+    for range in [0..4, 4..5, 5..6] {
+        let rows = ctx.collect_list_only_entries_in_range(range);
+        ctx.list_only_rows.extend(rows);
+    }
+    let mut stats = TransferStats::default();
+    ctx.publish_list_only_entries(&mut stats, &mut Vec::<u8>::new())
+        .expect("publish the listing");
+
+    let names: Vec<String> = stats
+        .list_only_entries
+        .iter()
+        .map(|row| row.path.display().to_string())
+        .collect();
+    assert_eq!(names, [".", "a", "a/f", "z", "z/f"]);
 }
 
 /// A server receiver's directory row goes out at the head of the directory's
