@@ -22,8 +22,8 @@ pub(crate) use create_failure::{report_link_failure, report_symlink_failure};
 pub(crate) use directory::ChecksumCache;
 pub(crate) use directory::ScanRoot;
 pub(crate) use directory::{
-    capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level, is_device,
-    is_fifo, prefetch_operand_checksum, wire_order_key,
+    EntryOrigin, capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level,
+    is_device, is_fifo, prefetch_operand_checksum, wire_order_key,
 };
 #[cfg(test)]
 #[allow(unused_imports)]

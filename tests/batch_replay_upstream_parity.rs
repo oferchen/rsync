@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -1331,6 +1331,151 @@ fn batch_file_numbers_follow_the_recorded_protocol() {
             assert_batches_replay_as_copied(&build, &[flags, protocol], names);
         }
     }
+}
+
+fn build_relative_src(src: &Path) {
+    for name in ["a/b/c/s/f", "a/b/k/g", "a/m/h", "top"] {
+        let path = src.join(name);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        fs::write(path, format!("data of {name}")).expect("write source");
+    }
+    fs::set_permissions(src.join("a"), fs::Permissions::from_mode(0o700)).expect("chmod a");
+}
+
+/// A `-R` operand puts each of its parent directories in the file list, once
+/// per operand prefix, and a leading `./` adds the root's "." (flist.c:2455-2513
+/// send_implied_dirs(), flist.c:2940-2942). A reader refuses a name whose
+/// parent the list does not hold (generator.c:1735-1758).
+#[test]
+fn batch_of_relative_operands_replays() {
+    for operands in [
+        &["/./a/b/c"][..],
+        &["/./a/b/k/g"],
+        &["/./a/b/c", "/./a/b/k/g", "/./a/m"],
+        &["/././a/m", "/./top"],
+        // The second operand lists the directory the first one implied.
+        &["/./a/b/k/g", "/./a"],
+    ] {
+        for protocol in ["28", "29", "30", "31", "32"] {
+            let protocol = format!("--protocol={protocol}");
+            for flags in [
+                &["-aR", &protocol][..],
+                &["-aR", "--no-inc-recursive", &protocol],
+            ] {
+                assert_batches_replay_as_copied(&build_relative_src, flags, operands);
+            }
+        }
+    }
+}
+
+/// From protocol 30 on `--no-implied-dirs` still lists the parents, flagged so
+/// that a reader leaves their attributes alone (flist.c:2780-2781,
+/// generator.c:1848). Below 30 rsync 3.5.2 cannot make this copy at all.
+#[test]
+fn batch_without_implied_dir_attributes_replays() {
+    for protocol in ["30", "31", "32"] {
+        let protocol = format!("--protocol={protocol}");
+        let Some(harness) = ParityHarness::new(&build_relative_src, &|_| {}) else {
+            return;
+        };
+        let flags = ["-aR", "--no-implied-dirs", &protocol];
+        for (program, bin) in [("upstream", &harness.upstream), ("oc", &harness.oc)] {
+            let batch = record_relative(&harness, program, bin, &flags, "/./a/b/c");
+            for (label, replayer) in [
+                ("oc-replay", &harness.oc),
+                ("upstream-replay", &harness.upstream),
+            ] {
+                let replay = harness.replay(replayer, label, program, &batch, &flags);
+                let cell = format!("{} {flags:?}", replay.label);
+                assert_eq!(
+                    replay.output.status.code(),
+                    Some(0),
+                    "{cell}: {}",
+                    String::from_utf8_lossy(&replay.output.stderr)
+                );
+                assert!(replay.tree.contains_key("a/b/c/s/f"), "{cell}");
+                assert!(
+                    !replay.tree["a"].contains("mode=700"),
+                    "{cell}: the source's mode reached a: {}",
+                    replay.tree["a"]
+                );
+            }
+        }
+    }
+}
+
+/// `--delete` on a replay sweeps the operand's directory and never a parent it
+/// only implied: that parent goes out flagged as holding no content
+/// (flist.c:738-739).
+#[test]
+fn delete_on_replay_leaves_implied_parents_alone() {
+    let seed = |seed: &Path| {
+        fs::create_dir_all(seed.join("a/b/c")).expect("create seed");
+        for name in ["a/kept", "a/b/kept", "a/b/c/extra"] {
+            fs::write(seed.join(name), "only at the destination").expect("write seed");
+        }
+    };
+    for protocol in ["28", "29", "30", "32"] {
+        let protocol = format!("--protocol={protocol}");
+        let Some(harness) = ParityHarness::new(&build_relative_src, &seed) else {
+            return;
+        };
+        let flags = ["-aR", &protocol];
+        for (program, bin) in [("upstream", &harness.upstream), ("oc", &harness.oc)] {
+            let batch = record_relative(&harness, program, bin, &flags, "/./a/b/c");
+            for (label, replayer) in [
+                ("oc-replay", &harness.oc),
+                ("upstream-replay", &harness.upstream),
+            ] {
+                let replay = harness.replay(
+                    replayer,
+                    label,
+                    program,
+                    &batch,
+                    &["-aR", "--delete", &protocol],
+                );
+                let cell = format!("{} {protocol}", replay.label);
+                assert_eq!(
+                    replay.output.status.code(),
+                    Some(0),
+                    "{cell}: {}",
+                    String::from_utf8_lossy(&replay.output.stderr)
+                );
+                assert!(replay.tree.contains_key("a/kept"), "{cell}: a/kept");
+                assert!(replay.tree.contains_key("a/b/kept"), "{cell}: a/b/kept");
+                assert!(!replay.tree.contains_key("a/b/c/extra"), "{cell}: extra");
+            }
+        }
+    }
+}
+
+/// Records a copy of one `-R` operand into a copy of the seed.
+fn record_relative(
+    harness: &ParityHarness,
+    program: &str,
+    bin: &Path,
+    flags: &[&str],
+    operand: &str,
+) -> PathBuf {
+    let batch = harness.temp.path().join(format!("{program}.batch"));
+    let dest = harness.temp.path().join(format!("{program}-record"));
+    copy_tree(&harness.seed, &dest);
+    let write = format!("--write-batch={}", batch.display());
+    let recorded = run_rsync(
+        bin,
+        &[flags, &[&write]].concat(),
+        &[
+            format!("{}{operand}", harness.src.display()),
+            format!("{}/", dest.display()),
+        ],
+    );
+    assert_eq!(
+        recorded.status.code(),
+        Some(0),
+        "{program}: recording {flags:?}: {}",
+        String::from_utf8_lossy(&recorded.stderr)
+    );
+    batch
 }
 
 /// Copies `operands` (paths below the source) to a new directory with each

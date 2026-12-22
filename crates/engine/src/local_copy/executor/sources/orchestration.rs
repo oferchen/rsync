@@ -32,7 +32,8 @@ use super::destination::{
 };
 use super::file_total::{FileTotal, file_total, listed_operands, parse_operand_merge_files};
 use super::handlers::{
-    handle_directory_contents_copy, handle_directory_copy, handle_non_directory_source,
+    capture_implied_parent, handle_directory_contents_copy, handle_directory_copy,
+    handle_non_directory_source,
 };
 use super::metadata::{compute_relative_paths, fetch_source_metadata, operand_stat_path};
 use super::types::{DestinationState, SourceMetadataResult, SourceProcessingContext};
@@ -1443,6 +1444,9 @@ fn emit_relative_implied_parents(
             if context.xfer_dirs_enabled() {
                 context.record_file_list_entry(non_empty_path(dot.as_path()));
                 context.summary_mut().record_directory_total();
+                if let Ok(meta) = fs::metadata(anchor) {
+                    capture_implied_parent(context, anchor, destination_path, &dot, &meta)?;
+                }
 
                 // The leading-dot "." maps to the destination transfer root. When
                 // that root is freshly created this run, upstream itemizes it
@@ -1569,6 +1573,13 @@ fn emit_relative_implied_parents(
         // --no-implied-dirs.
         context.record_file_list_entry(non_empty_path(relative_path.as_path()));
         context.summary_mut().record_directory_total();
+        capture_implied_parent(
+            context,
+            &source_dir,
+            &destination_dir,
+            &relative_path,
+            &source_meta,
+        )?;
 
         // --no-implied-dirs (itemize == false): the receiver applies no source
         // attributes, so there is no itemize/verbose row and no created-dir

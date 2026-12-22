@@ -7,8 +7,8 @@ mod support;
 mod parallel_checksum;
 
 pub(crate) use parallel_checksum::{ChecksumCache, pair_checksums_match};
-pub(crate) use recursive::capture_batch_file_entry;
 pub(crate) use recursive::copy_directory_recursive;
 pub(crate) use recursive::copy_directory_walk_one_level;
 pub(crate) use recursive::prefetch_operand_checksum;
+pub(crate) use recursive::{EntryOrigin, capture_batch_file_entry};
 pub(crate) use support::{ScanRoot, is_device, is_fifo, wire_order_key};

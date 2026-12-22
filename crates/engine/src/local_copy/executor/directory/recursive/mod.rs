@@ -26,7 +26,7 @@ use crate::local_copy::{
     LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
 };
 
-pub(crate) use batch::capture_batch_file_entry;
+pub(crate) use batch::{EntryOrigin, capture_batch_file_entry};
 pub(crate) use checksum::{prefetch_directory_checksums, prefetch_operand_checksum};
 use deletion::{
     apply_during_transfer_deletions, handle_empty_directory_pruning, handle_post_transfer_deletions,

@@ -14,7 +14,7 @@ use crate::local_copy::{
 use super::super::super::non_empty_path;
 use super::super::super::transcode_filename_component;
 use super::super::planner::{EntryAction, PlannedEntry};
-use super::batch::capture_batch_file_entry;
+use super::batch::{EntryOrigin, capture_batch_file_entry};
 use super::copy_directory_recursive;
 
 /// Processes a single planned entry during directory recursion.
@@ -136,7 +136,7 @@ fn dispatch_copy_action(
             target_buf,
             rel_path,
             entry_metadata,
-            false,
+            EntryOrigin::Walked,
             planned.entry.readdir_index,
         )?;
     }
