@@ -47,11 +47,11 @@ enum Kind {
     /// A file that the destination already holds in an older version, sent with
     /// `--delete --existing`: if the sweep takes the old one, none is left.
     FileToUpdate,
-    /// A directory named like the drive root, with the path to `out` and a file
-    /// below it. Every parent is in the list, so the receiver's check for
-    /// missing parents (generator.c:1730-1752) does not refuse the file.
-    #[cfg(windows)]
-    TreeBelowRoot,
+    /// A directory named like the top of the fixture's own path, with the rest
+    /// of the path to `out` and a file below it. Every parent is in the list,
+    /// so the receiver's check for missing parents (generator.c:1730-1752)
+    /// does not refuse the file.
+    TreeBelowTop,
 }
 
 /// `src` is sent, `dest` receives. `cwd` is the working directory of both
@@ -158,10 +158,10 @@ fn send(receiver: Receiver, kind: Kind, hostile: HostileName<'_>) -> Outcome {
                 fs::write(path, contents).expect("write source file");
             }
         }
-        #[cfg(windows)]
-        Kind::TreeBelowRoot => {
+        Kind::TreeBelowTop => {
             let root = fx.root.to_str().expect("UTF-8 root");
-            let below = source.join(&root[name.len()..]).join("out");
+            let rest = root[name.len()..].trim_start_matches('/');
+            let below = source.join(rest).join("out");
             fs::create_dir_all(&below).expect("create source tree");
             fs::write(below.join(PLANTED), "planted").expect("write source file");
         }
@@ -313,19 +313,26 @@ fn windows_names_stay_in_the_destination() {
 
 /// The names above are also refused because their parent directories are not in
 /// the file list. A sender can list those too, so the name check must hold
-/// alone. The drive root is an existing directory: nothing is made but the file.
-#[cfg(windows)]
+/// alone. The top is an existing directory: nothing is made but the file.
 #[test]
-fn a_listed_drive_root_does_not_lead_out_of_the_destination() {
+fn a_listed_top_directory_does_not_lead_out_of_the_destination() {
     let mut rows = Vec::new();
     let mut failed = false;
     for receiver in RECEIVERS {
-        let out = send(receiver, Kind::TreeBelowRoot, &|root| {
-            root.to_str().expect("UTF-8 root")[..3].to_owned()
+        // `C:\` on Windows. Elsewhere `/tmp` or the like: the relay cannot find
+        // a placeholder as short as `/` reliably.
+        let out = send(receiver, Kind::TreeBelowTop, &|root| {
+            let root = root.to_str().expect("UTF-8 root");
+            let end = if cfg!(windows) {
+                3
+            } else {
+                root[1..].find('/').expect("nested tempdir") + 1
+            };
+            root[..end].to_owned()
         });
         failed |= out.code != 4 || !out.outside.is_empty();
         rows.push(format!(
-            "{receiver:?} | listed drive root | exit {} | outside {:?} | inside {:?} | {}",
+            "{receiver:?} | listed top directory | exit {} | outside {:?} | inside {:?} | {}",
             out.code,
             out.outside,
             out.inside.keys().collect::<Vec<_>>(),
