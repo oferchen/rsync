@@ -243,6 +243,20 @@ impl<'a> FullFnamePaths<'a> {
         } else {
             tail
         };
+        Some(format!("{}{tail}", self.prefix(&curr_dir)?))
+    }
+
+    /// The names of a layer that prints raw wire names, which are relative to
+    /// `curr_dir`. A `curr_dir` outside the module root is left out.
+    #[must_use]
+    pub(crate) fn wire_names(&self) -> protocol::iconv::FullFname {
+        let dir = self.prefix(&self.rooted(self.curr_dir)).unwrap_or_default();
+        protocol::iconv::FullFname::new(dir, self.module.map(str::to_owned))
+    }
+
+    /// Upstream's `p1` and `p2` for the rooted `curr_dir`, or `None` when it
+    /// lies outside the module root.
+    fn prefix(&self, curr_dir: &Path) -> Option<String> {
         // upstream: `p1 = curr_dir + module_dirlen` - a byte offset into
         // `curr_dir`, so `module_dirlen == 0` leaves the whole of it.
         let p1 = match self.module_root {
@@ -254,7 +268,7 @@ impl<'a> FullFnamePaths<'a> {
                     format!("/{below}")
                 }
             }
-            None => slash_path(&curr_dir),
+            None => slash_path(curr_dir),
         };
         // upstream: `for (p2 = p1; *p2 == '/'; p2++) {}` then
         // `if (*p2) p2 = "/";` - a separator only when something survives the
@@ -264,7 +278,7 @@ impl<'a> FullFnamePaths<'a> {
         } else {
             "/"
         };
-        Some(format!("{p1}{p2}{tail}"))
+        Some(format!("{p1}{p2}"))
     }
 
     /// `path` rooted at [`cwd_root`](Self::cwd_root) when it is spelled

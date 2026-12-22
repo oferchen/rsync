@@ -190,9 +190,9 @@ impl ReceiverContext {
             }
 
             let relative_path = entry.path();
-            let Some(target) = self.stored_symlink_target(entry) else {
-                continue;
-            };
+            let target = self
+                .stored_symlink_target(entry)
+                .unwrap_or(std::borrow::Cow::Borrowed(Path::new("")));
             let target: &Path = &target;
 
             // upstream: generator.c:1794-1843 - the existence gate precedes
@@ -224,6 +224,21 @@ impl ReceiverContext {
             }
 
             let link_path = dest_dir.join(relative_path);
+            // A hard link to a symlink whose target could not be converted has
+            // no target. upstream: generator.c:2043 - atomic_create() creates the
+            // symlink under a temporary name first, so its failure leaves the
+            // destination as it was. Nothing may be cleared for it here.
+            if entry.link_target().is_none() {
+                let _ = self.emit_generator_error_xfer(
+                    writer,
+                    &format!(
+                        "symlink {} -> \"\" failed",
+                        self.full_fname_in_dest(dest_dir, &link_path)
+                    ),
+                    &std::io::Error::from_raw_os_error(fast_io::errno::ENOENT),
+                );
+                continue;
+            }
             // Ensure parent directory exists for --relative paths, before the
             // alternate-basis link below needs it.
             // upstream: generator.c:1753-1763 - make_path() for relative_paths
@@ -1107,6 +1122,11 @@ impl ReceiverContext {
                 // upstream: hlink.c:601-607 skip_hard_link() - a member the
                 // generator skipped (FLAG_SKIP_HLINK) is left as it is.
                 if self.hardlink_skipped.borrow().contains(follower_ndx) {
+                    continue;
+                }
+                // A symlink without a target was not created, and whatever the
+                // destination holds under the group's names is not its source.
+                if entry.is_symlink() && entry.link_target().is_none() {
                     continue;
                 }
                 // upstream: generator.c:1699-1713 - a follower is refused by

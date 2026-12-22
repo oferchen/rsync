@@ -1547,12 +1547,13 @@ fn run_server_on_core(
                         negotiated_protocol,
                         error_exit_reaches_peer,
                     );
-                    // upstream: cleanup.c:257-258 - a generator that sends no
-                    // MSG_ERROR_EXIT still flushes the report it queued.
-                    if exit_reader == error_exit::ExitReader::Generator {
+                    // upstream: cleanup.c:257-258 - a receiving side that sends
+                    // no MSG_ERROR_EXIT still flushes the messages it queued.
+                    let exit_code = error_exit::local_exit_code(&error);
+                    if error_exit::flushes_queued_messages(exit_code, exit_reader) {
                         let _ = writer.flush_all_pending();
                     }
-                    error_exit::local_exit_code(&error)
+                    exit_code
                 }
             };
             if error_exit::waits_for_peer(
@@ -1674,10 +1675,12 @@ fn announce_error_exit<W: Write>(
 /// routing before `MSG_ERROR_EXIT` is sent when this server frames its error
 /// lines or is about to announce the exit to the peer.
 ///
-/// When `msgs2stderr` is clear, lines queue in `iobuf.msg` and flush only with
-/// [`announce_error_exit`] (so transport-class codes and protocol < 31 never
-/// reach the wire or stderr). When `msgs2stderr` is set and `MSG_ERROR_EXIT`
-/// will be sent, `send_diagnostic` writes straight to stderr now so a client
+/// When `msgs2stderr` is clear, lines queue in `iobuf.msg`. They leave with
+/// [`announce_error_exit`], or below protocol 31 with the flush a receiving side
+/// runs on its way out ([`error_exit::flushes_queued_messages`]); after a
+/// transport-class failure they reach neither the wire nor stderr. When
+/// `msgs2stderr` is set and `MSG_ERROR_EXIT` will be sent, `send_diagnostic`
+/// writes straight to stderr now so a client
 /// that signals the remote shell on the frame cannot truncate it; unannounced
 /// stderr exits (such as a forked receiver's `RERR_STREAMIO`) stay with the
 /// caller so the generator's EOF line stands alone.
