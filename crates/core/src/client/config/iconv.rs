@@ -177,8 +177,9 @@ impl IconvSetting {
     ///   is forwarded to the remote CLI by the invocation builder, not
     ///   used for transcoding on this side. An unrecognised charset is
     ///   rejected earlier by [`IconvSetting::validate_charsets`], which the
-    ///   CLI runs at option-resolution time and which exits 4 exactly as
-    ///   upstream's `setup_iconv()` does; the `None` arm below is therefore
+    ///   client runs at option-resolution time and a `--server` runs before
+    ///   it calls this, exiting 4 as upstream's `setup_iconv()` does; the
+    ///   `None` arm below is therefore
     ///   defence in depth, not the operator-visible path. It must not become a
     ///   silent fallback: every caller reads `None` as "no conversion
     ///   requested" and would transfer untranscoded filenames without a

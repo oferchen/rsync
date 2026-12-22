@@ -81,6 +81,14 @@ mod iconv_charset_converter_tests {
             (&["--partial-dir", "--iconv=x"], false),
             (&["--backup-dir=b", "--iconv=utf-8"], true),
             (&["--iconv", "--no-iconv"], true),
+            (&["--iconv=utf-8", "--info", "--no-iconv"], true),
+            (&["--iconv=utf-8", "--debug", "--no-iconv"], true),
+            (&["--iconv=utf-8", "--stderr", "--no-iconv"], true),
+            (&["--iconv=utf-8", "-T", "--no-iconv"], true),
+            (&["--iconv=utf-8", "-vT", "--no-iconv"], true),
+            // The value is in the bundle, so the next arg is an option.
+            (&["--iconv=utf-8", "-Tdir", "--no-iconv"], false),
+            (&["-logDtpre.iLsfxCIvu", "--iconv=utf-8"], true),
             (&["--", "--iconv=utf-8"], false),
         ] {
             let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();

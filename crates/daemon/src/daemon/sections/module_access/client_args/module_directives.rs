@@ -90,6 +90,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "contimeout",
     "copy-as",
     "copy-dest",
+    "debug",
     "dparam",
     "early-input",
     "exclude",
@@ -100,6 +101,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "iconv",
     "include",
     "include-from",
+    "info",
     "link-dest",
     "log-file",
     "log-file-format",
@@ -123,6 +125,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "rsync-path",
     "skip-compress",
     "sockopts",
+    "stderr",
     "stop-after",
     "stop-at",
     "suffix",
@@ -135,6 +138,18 @@ const VALUE_OPTIONS: &[&str] = &[
     "zl",
     "zt",
 ];
+
+/// Short options that take a value: the rest of their bundle, or the next arg.
+///
+/// upstream: options.c:639-879 `long_options[]`, the same rows' short names.
+const SHORT_VALUE_OPTIONS: &[char] = &['@', 'B', 'M', 'T', 'e', 'f'];
+
+/// Reports whether a bundle of short options leaves its value to the next arg.
+fn bundle_takes_next_arg(bundle: &str) -> bool {
+    bundle
+        .split_once(SHORT_VALUE_OPTIONS)
+        .is_some_and(|(_, value)| value.is_empty())
+}
 
 /// Reports whether the client asked for filename conversion: the last of
 /// `--iconv` and `--no-iconv` in its option args wins.
@@ -149,6 +164,9 @@ fn client_requests_iconv(option_args: &[String]) -> bool {
     let mut args = option_args.iter().take_while(|arg| *arg != "--");
     while let Some(arg) = args.next() {
         let Some(option) = arg.strip_prefix("--") else {
+            if arg.strip_prefix('-').is_some_and(bundle_takes_next_arg) {
+                args.next();
+            }
             continue;
         };
         let (name, joined) = match option.split_once('=') {
