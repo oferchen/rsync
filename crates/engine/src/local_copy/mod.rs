@@ -160,7 +160,8 @@ pub(crate) use metadata_sync::sync_nfsv4_acls_if_requested;
 
 pub(crate) use operands::{DestinationSpec, SourceSpec, operand_is_remote};
 pub use operands::{
-    excluded_operand_is_skipped, operand_change_dir_failure, operand_parent_change_dir_failure,
+    dot_dir_operand_dir, excluded_operand_is_skipped, operand_change_dir_failure,
+    operand_parent_change_dir_failure,
 };
 
 pub use filter_program::{

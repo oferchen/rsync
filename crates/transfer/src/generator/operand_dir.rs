@@ -110,7 +110,9 @@ impl GeneratorContext {
         }
         let base = Arc::clone(&self.source_bases[ndx]);
         if let Err(error) = self.enter_operand_dir(&base) {
-            self.report_change_dir_failure(&base, &error);
+            // The base of an operand's `.` entry keeps the operand's spelling.
+            let dir = engine::local_copy::dot_dir_operand_dir(&base);
+            self.report_change_dir_failure(dir.as_deref().unwrap_or(&base), &error);
             return None;
         }
         let opted_out = fast_io::confinement::session_optout_allowed();

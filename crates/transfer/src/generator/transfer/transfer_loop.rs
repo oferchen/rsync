@@ -1653,9 +1653,10 @@ impl GeneratorContext {
     /// the peer's generator also confirms the entries it settled without a
     /// transfer (generator.c:2297-2300 `return_with_success`), and upstream
     /// keeps no record of what it sent. The re-stat and changed-file guards in
-    /// [`remove_confirmed_source`] still gate the unlink, so a source that vanished or changed since it
-    /// entered the file list is never removed. Returns the `io_error` bits and
-    /// the `FERROR_XFER` diagnostic the caller must drain.
+    /// [`remove_confirmed_source`] still gate the unlink, so a source that
+    /// vanished or changed since it entered the file list is never removed.
+    /// Returns the `io_error` bits and the `FERROR_XFER` diagnostic the caller
+    /// must drain.
     ///
     /// Diagnostics name the file-list entry, not the reconstructed absolute
     /// path: upstream reports `f_name(file, fname)` after `change_pathname()`

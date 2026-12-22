@@ -9018,3 +9018,20 @@ fn an_operand_that_cannot_be_entered_again_is_reported_and_removes_nothing() {
         "{lines:?}"
     );
 }
+
+/// upstream: flist.c:2836-2868 - an operand ending in `/` gains a `.` and is
+/// split at its last `/`, so the line names `one//` as `one/`.
+#[cfg(unix)]
+#[test]
+fn a_change_dir_line_drops_one_slash_of_the_operand() {
+    let temp = create_test_files(&[("one/a", b"alpha"), ("two/b", b"bravo")]);
+    let root = temp.path();
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("one/"), root.join("two")]);
+    let first = wire_ndx_of(&ctx, &root.join("one/a"));
+    std::fs::rename(root.join("one"), root.join("moved")).unwrap();
+
+    ctx.confirm_source_removal(first).expect("a live entry");
+
+    let (_, line) = &ctx.pending_flist_diagnostics[0];
+    assert!(line.contains("/one/\" failed: "), "{line:?}");
+}
