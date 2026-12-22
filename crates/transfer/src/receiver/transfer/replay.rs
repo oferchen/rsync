@@ -1000,32 +1000,19 @@ impl ReceiverContext {
         // global io_error). `take_io_error` is destructive and ORs, so the
         // second drain below folds in anything read during finalization without
         // double-counting.
-        stats.io_error |= reader.take_io_error();
+        let sender_io_error = reader.take_io_error();
 
-        // upstream: generator.c:2991-2994 - --delete-after / --delete-delay run
-        // the sweep only after every file has landed. Runs before touch_up_dirs
-        // so deletion-induced parent mtime changes are re-tidied, matching the
-        // network drivers and upstream's touch_up_dirs-after-late-delete order.
-        if self.delete_pass_is_late() {
-            self.run_receiver_delete_pass(
-                super::DeletePassPhase::Late,
-                dest_dir,
-                #[cfg(unix)]
-                sandbox.as_ref(),
-                writer,
-                &mut stats,
-            )?;
-        }
-
-        // upstream: generator.c:2609-2662 - touch_up_dirs() re-applies
-        // directory mtimes after file writes clobber them.
-        self.touch_up_dirs(
+        // upstream: generator.c:2991-3014 - a replay's generator also ends with
+        // the late sweep, the --max-delete report and touch_up_dirs().
+        self.run_late_delete_and_touch_up(
+            sender_io_error,
             dest_dir,
             #[cfg(unix)]
-            sandbox.as_deref(),
+            sandbox.as_ref(),
             writer,
+            &mut stats,
             &failed_dirs,
-        );
+        )?;
 
         // upstream: generator.c:1675-1681 - under --list-only the replaying
         // generator lists every entry instead of generating it.

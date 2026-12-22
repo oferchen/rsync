@@ -992,3 +992,61 @@ fn a_directory_in_the_way_of_a_file_is_reported_by_a_dry_run() {
     assert!(cwd.join("full/f/in").exists());
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+/// Deletions that `--max-delete` refuses are reported once and end a replay
+/// with 25, in a dry run and in a real one, whether a sweep or a directory in a
+/// file's way asked for them (generator.c:2996-3001). The file that stays
+/// blocked makes that run exit 23.
+#[test]
+fn a_replay_reports_the_deletions_max_delete_refused() {
+    let root = tempfile::TempDir::new().expect("temp dir");
+    let cwd = root.path();
+    fs::create_dir(cwd.join("s")).expect("create source");
+    fs::write(cwd.join("s/f"), b"file\n").expect("write");
+    stamp(&cwd.join("s/f"), SRC_MTIME);
+    stamp(&cwd.join("s"), SRC_MTIME);
+    fs::create_dir(cwd.join("empty")).expect("create dest");
+    record_with_oc(cwd, &["-rlpt"], "B", "s/", "empty/");
+
+    let mut bins = vec![("oc", oc_rsync())];
+    bins.extend(upstream_rsync().map(|bin| ("up", bin)));
+    for (case, (blocked, flags, code, skipped)) in [
+        (false, &["--delete", "--max-delete=1"][..], 25, Some(2)),
+        (false, &["--delete-delay", "--max-delete=0"], 25, Some(3)),
+        (false, &["--delete-after", "--max-delete=1"], 25, Some(2)),
+        (false, &["--delete", "--max-delete=3"], 0, None),
+        (true, &["--force", "--max-delete=1"], 23, Some(2)),
+        (true, &["--force", "--max-delete=3"], 0, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for dry in [true, false] {
+            for (name, bin) in &bins {
+                let dest = format!("d-{case}-{dry}-{name}/");
+                let extras = cwd.join(&dest).join(if blocked { "f" } else { "" });
+                fs::create_dir_all(&extras).expect("create dest");
+                for extra in ["x1", "x2", "x3"] {
+                    fs::write(extras.join(extra), b"extra\n").expect("write");
+                }
+                let before = tree(&cwd.join(&dest));
+                let mode: &[&str] = if dry { &["-n"] } else { &[] };
+                let args = [&["-rlpt"], mode, flags, &["--read-batch=B", &dest]].concat();
+                let out = run(bin, cwd, &args);
+                let what = format!("{name} {args:?}: {out:?}");
+                assert_eq!(out.code, Some(code), "{what}");
+                let notices: Vec<&String> = out
+                    .stderr
+                    .iter()
+                    .filter(|line| line.starts_with("Deletions stopped"))
+                    .collect();
+                let expected = skipped
+                    .map(|n| format!("Deletions stopped due to --max-delete limit ({n} skipped)"));
+                assert_eq!(notices, expected.iter().collect::<Vec<_>>(), "{what}");
+                if dry {
+                    assert_eq!(before, tree(&cwd.join(&dest)), "{what}");
+                }
+            }
+        }
+    }
+}
