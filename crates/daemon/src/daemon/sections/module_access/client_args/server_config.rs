@@ -540,19 +540,22 @@ fn build_server_config(
                 cfg.connection.dont_compress_match_all = true;
             }
 
-            // upstream: clientserver.c:763-768 - `iconv_opt = lp_charset(i);
-            // if (*iconv_opt) setup_iconv();` resolves the module's `charset =`
-            // directive into the iconv handles used for filename transcoding.
-            // Without this wiring the daemon would parse `charset = LATIN1` but
-            // never apply it, leaving --iconv negotiation a silent no-op.
-            cfg.connection.iconv = resolve_module_charset_converter(module.charset.as_deref());
-            // upstream: clientserver.c:1165-1167 - `-s` in the first arg pass
-            // sets protect_args, which compat.c:820 consults. Only option args
-            // count: everything after the `.` marker is a path.
+            // Only option args count below: everything after the `.` marker is
+            // a path.
             let option_args = client_args
                 .split(|arg| arg == ".")
                 .next()
                 .unwrap_or_default();
+            // upstream: clientserver.c:763-768 opens the module's `charset =`
+            // converter, and :1279-1290 closes it again unless the client sent
+            // --iconv. A converter kept without --iconv leaves this side's file
+            // list unsorted while the client sorts its own, so the two number
+            // the files differently and contents land under the wrong names.
+            cfg.connection.iconv = client_requests_iconv(option_args)
+                .then(|| resolve_module_charset_converter(module.charset.as_deref()))
+                .flatten();
+            // upstream: clientserver.c:1165-1167 - `-s` in the first arg pass
+            // sets protect_args, which compat.c:820 consults.
             cfg.connection.protect_args = has_secluded_args_flag(option_args);
 
             // upstream: `use_secure_symlinks = am_daemon && (!am_chrooted ||

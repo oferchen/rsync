@@ -69,6 +69,27 @@ fn resolve_module_charset_converter(charset: Option<&str>) -> Option<FilenameCon
     converter.ok()
 }
 
+/// Reports whether the client asked for filename conversion: the last of
+/// `--iconv` and `--no-iconv` in its option args wins.
+///
+/// upstream: options.c:843-844 and :1831-1835 - `--iconv=SPEC` stores
+/// `iconv_opt` and `--no-iconv` clears it; clientserver.c:1280 tests the result.
+fn client_requests_iconv(option_args: &[String]) -> bool {
+    option_args
+        .iter()
+        .rev()
+        .find_map(|arg| {
+            if is_long_option(arg, "iconv") {
+                Some(true)
+            } else if is_long_option(arg, "no-iconv") {
+                Some(false)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(false)
+}
+
 /// Parses the daemon chmod directive for the direction this session uses.
 ///
 /// Returns the upstream log line when the spec does not parse; the caller logs

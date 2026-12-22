@@ -62,7 +62,23 @@ mod daemon_chmod_spec_tests {
 
 #[cfg(test)]
 mod iconv_charset_converter_tests {
-    use super::resolve_module_charset_converter;
+    use super::{client_requests_iconv, resolve_module_charset_converter};
+
+    #[test]
+    fn the_clients_last_iconv_option_decides_whether_names_are_converted() {
+        // upstream: clientserver.c:1280 closes the module's converter when the
+        // parsed argv leaves iconv_opt NULL (options.c:843, :1833).
+        for (args, expected) in [
+            (&["--server", "-logDtpre.iLsfxCIvu"][..], false),
+            (&["--server", "--iconv=utf-8"], true),
+            (&["--server", "--iconv", "utf-8"], true),
+            (&["--server", "--iconv=utf-8", "--no-iconv"], false),
+            (&["--server", "--no-iconv", "--iconv=utf-8"], true),
+        ] {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            assert_eq!(client_requests_iconv(&args), expected, "{args:?}");
+        }
+    }
 
     #[test]
     fn iconv_charset_returns_none_for_missing_directive() {
