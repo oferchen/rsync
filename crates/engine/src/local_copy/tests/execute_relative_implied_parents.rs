@@ -149,14 +149,15 @@ fn relative_parents_reached_through_a_symlink_keep_the_directory_mode() {
     fs::create_dir_all(source.join("private/b")).expect("create source");
     fs::write(source.join("private/b/f"), b"payload").expect("write source");
     symlink("private", source.join("ln")).expect("link");
-    fs::set_permissions(source.join("private"), fs::Permissions::from_mode(0o700))
-        .expect("chmod");
+    fs::set_permissions(source.join("private"), fs::Permissions::from_mode(0o700)).expect("chmod");
 
     for (operand, listed, stamped) in [
         ("/./ln/b/f", &["ln", "ln/b", "ln/b/f"], "ln"),
         ("/ln/././b/f", &[".", "b", "b/f"], "."),
     ] {
-        let destination = temp.path().join(format!("dst-{}", listed[1].replace('/', "-")));
+        let destination = temp
+            .path()
+            .join(format!("dst-{}", listed[1].replace('/', "-")));
         fs::create_dir(&destination).expect("create destination");
         let mut source_operand = source.clone().into_os_string();
         source_operand.push(operand);
@@ -180,11 +181,7 @@ fn relative_parents_reached_through_a_symlink_keep_the_directory_mode() {
             .iter()
             .map(|record| record.relative_path().to_path_buf())
             .collect();
-        assert_eq!(
-            names,
-            listed.map(PathBuf::from),
-            "rows for {operand}"
-        );
+        assert_eq!(names, listed.map(PathBuf::from), "rows for {operand}");
         let mode = fs::metadata(destination.join(stamped))
             .expect("stat destination")
             .permissions()
