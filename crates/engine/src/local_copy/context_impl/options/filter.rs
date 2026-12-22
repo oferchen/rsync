@@ -38,29 +38,6 @@ impl CopyContext<'_> {
         }
     }
 
-    /// Returns `true` when a directory path is excluded by a non-directory-specific
-    /// filter rule.
-    ///
-    /// Used by the planner when `--prune-empty-dirs` is active: directories
-    /// excluded by generic patterns (e.g., `*`) should still be descended into
-    /// so that file-level include rules can be evaluated. Only directory-specific
-    /// exclude patterns (trailing `/`) should prevent traversal outright.
-    pub(super) fn excluded_dir_by_non_dir_rule(&self, relative: &Path) -> bool {
-        if let Some(program) = &self.filter_program {
-            if let Some(result) = self.dynamic_excluded_dir_by_non_dir_rule(relative) {
-                return result;
-            }
-            let layers = self.dir_merge.layers.borrow();
-            let ephemeral = self.dir_merge.ephemeral.borrow();
-            let temp_layers = ephemeral.last().map(std::vec::Vec::as_slice);
-            program.excluded_dir_by_non_dir_rule(relative, layers.as_slice(), temp_layers)
-        } else if let Some(filters) = self.options.sender_half().filter_set() {
-            filters.excluded_dir_by_non_dir_rule(relative)
-        } else {
-            false
-        }
-    }
-
     /// Evaluates filter rules to determine whether a destination entry may be
     /// deleted.
     ///
@@ -170,24 +147,6 @@ impl CopyContext<'_> {
                 .apply(relative, is_dir, &mut outcome, context, abs_root);
         }
         Some(outcome)
-    }
-
-    fn dynamic_excluded_dir_by_non_dir_rule(&self, relative: &Path) -> Option<bool> {
-        let stack = self.dir_merge.dynamic.borrow();
-        let frame = stack.last()?;
-        for loaded in frame.loaded_segments.iter().rev() {
-            let abs_root = self
-                .filter_program
-                .as_ref()
-                .and_then(|program| program.abs_root(FilterContext::Transfer));
-            if let Some(result) = loaded
-                .segment
-                .excluded_dir_by_non_dir_rule(relative, abs_root)
-            {
-                return Some(result);
-            }
-        }
-        None
     }
 }
 

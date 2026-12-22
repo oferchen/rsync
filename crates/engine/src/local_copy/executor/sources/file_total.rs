@@ -70,7 +70,7 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
         if file_type.is_some()
             && listed
                 .as_deref()
-                .is_some_and(|name| !walk_lists(context, name, is_dir))
+                .is_some_and(|name| !context.allows(name, is_dir))
         {
             continue;
         }
@@ -174,19 +174,9 @@ fn lists_a_child(
         };
         let name = entry.file_name();
         let relative = prefix.map_or_else(|| PathBuf::from(&name), |prefix| prefix.join(&name));
-        if walk_lists(context, &relative, file_type.is_dir()) {
+        if context.allows(&relative, file_type.is_dir()) {
             return Ok(true);
         }
     }
     Ok(false)
-}
-
-/// Whether the walk lists `relative`: allowed by the filter rules, or, under
-/// `--prune-empty-dirs`, a directory excluded only by a non-directory rule,
-/// which the walk still descends.
-fn walk_lists(context: &CopyContext, relative: &Path, is_dir: bool) -> bool {
-    context.allows(relative, is_dir)
-        || is_dir
-            && context.prune_empty_dirs_enabled()
-            && context.excluded_dir_by_non_dir_rule(relative)
 }
