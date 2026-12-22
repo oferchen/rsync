@@ -1469,7 +1469,7 @@ mod tests {
         };
         for (a, b, want) in cases {
             for (first, second) in [(a, b), (b, a)] {
-                let (list, _) = flist_clean(vec![dir(first), dir(second)]);
+                let (list, _) = flist_clean(vec![dir(first), dir(second)], false, false);
                 let kept: Vec<_> = list.iter().filter(|e| e.is_active()).collect();
                 assert_eq!(kept.len(), 1, "{first:?} + {second:?}");
                 assert_eq!(
