@@ -634,8 +634,8 @@ pub fn session_is_chrooted() -> bool {
 /// `syscall.c:3356` and `syscall.c:117-131` test `!am_chrooted || module_dirlen`.
 #[must_use]
 pub fn session_is_plain_chroot() -> bool {
-    session_is_chrooted()
-        && session_confinement_root().is_none_or(|root| root.as_path() == Path::new("/"))
+    // The root is kept canonicalized, which on Windows is not spelled "/".
+    session_is_chrooted() && session_confinement_root().is_none_or(|root| root.parent().is_none())
 }
 
 /// Which end of the transfer this process is.
