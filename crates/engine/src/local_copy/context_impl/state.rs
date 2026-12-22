@@ -114,6 +114,7 @@ impl<'a> CopyContext<'a> {
             batch_listing_dir: PathBuf::from("."),
             batch_flist_error_dirs: Vec::new(),
             batch_entry_sort_data: Vec::new(),
+            batch_cleared_entries: HashSet::new(),
             batch_hlink_first_ndx: HashMap::new(),
             batch_entry_hlink_gnum: Vec::new(),
             batch_pending_entries: Vec::new(),

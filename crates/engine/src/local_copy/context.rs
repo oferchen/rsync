@@ -485,6 +485,9 @@ pub(crate) struct CopyContext<'a> {
     /// Used to compute the traversal→sorted index mapping that upstream's
     /// `flist_sort_and_clean()` produces after reading the batch flist.
     batch_entry_sort_data: Vec<(Vec<u8>, bool)>,
+    /// Traversal indices of the entries the batch's reader clears as
+    /// duplicates of another operand's entry.
+    batch_cleared_entries: HashSet<i32>,
     /// `(st_dev, st_ino)` to the traversal index of the entry that first
     /// carried that inode, for `--write-batch -H`.
     ///

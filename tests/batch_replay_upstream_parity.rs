@@ -1370,3 +1370,34 @@ fn assert_batches_replay_as_copied(build: &dyn Fn(&Path), flags: &[&str], operan
         }
     }
 }
+
+/// Operands that hold the same name put it in the file list twice. The reader
+/// clears one of the two and refuses a record that names the cleared one
+/// (flist.c:3609-3646, receiver.c:890-898); two `dir/` operands always share
+/// the name ".".
+#[test]
+fn batch_of_operands_with_a_common_name_replays() {
+    let build = |src: &Path| {
+        for name in [
+            "one/d/b", "one/z", "one/both", "one/x", "one/w/in", "two/c/q", "two/y", "two/both",
+            "two/x/in", "two/w",
+        ] {
+            let path = src.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            fs::write(path, format!("data of {name}")).expect("write source");
+        }
+        fs::hard_link(src.join("two/both"), src.join("one/a-link")).expect("link");
+    };
+    for protocol in [
+        "--protocol=28",
+        "--protocol=29",
+        "--protocol=30",
+        "--protocol=32",
+    ] {
+        for flags in ["-a", "-aH"] {
+            for operands in [["/one/", "/two/"], ["/two/", "/one/"]] {
+                assert_batches_replay_as_copied(&build, &[flags, protocol], &operands);
+            }
+        }
+    }
+}

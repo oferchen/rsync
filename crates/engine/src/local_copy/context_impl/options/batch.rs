@@ -1241,16 +1241,23 @@ impl CopyContext<'_> {
         // other member leaves the real data-holder without data and breaks
         // cross-implementation replay (task #18).
         let cluster_leader_ndx = self.batch_hlink_cluster_leader_ndx(&traversal_to_sorted);
-        let emit_ndx = |traversal_idx: i32| -> i32 {
+        let emit_ndx = |traversal_idx: i32| -> Option<i32> {
             if let Some(Some(gnum)) = self.batch_entry_hlink_gnum.get(traversal_idx as usize)
                 && let Some(&leader) = cluster_leader_ndx.get(gnum)
             {
-                return leader;
+                return Some(leader);
             }
-            traversal_to_sorted
-                .get(traversal_idx as usize)
-                .copied()
-                .unwrap_or(traversal_idx)
+            // upstream: receiver.c:890-898 - a record that names a cleared
+            // entry ends the replay; 3.5.2's generator never writes one.
+            if self.batch_cleared_entries.contains(&traversal_idx) {
+                return None;
+            }
+            Some(
+                traversal_to_sorted
+                    .get(traversal_idx as usize)
+                    .copied()
+                    .unwrap_or(traversal_idx),
+            )
         };
 
         // Resolve each kept entry to the NDX it will ship under before borrowing
@@ -1259,7 +1266,7 @@ impl CopyContext<'_> {
         let mut entries: Vec<(i32, Vec<u8>)> = std::mem::take(&mut self.batch_delta_entries)
             .into_iter()
             .filter(|(traversal_idx, _)| !suppressed.contains(traversal_idx))
-            .map(|(traversal_idx, data)| (emit_ndx(traversal_idx), data))
+            .filter_map(|(traversal_idx, data)| Some((emit_ndx(traversal_idx)?, data)))
             .collect();
 
         // Write each file's delta data with the correct sorted NDX.
@@ -1386,7 +1393,10 @@ impl CopyContext<'_> {
     ///
     /// The batch's protocol picks the order: below 29 a directory is compared
     /// as a plain name (flist.c:3814).
-    fn build_batch_sort_mapping(&self) -> Vec<i32> {
+    ///
+    /// Also notes in `batch_cleared_entries` the entries the reader clears as
+    /// duplicates, which keep their number but may not be named by a record.
+    fn build_batch_sort_mapping(&mut self) -> Vec<i32> {
         let n = self.batch_entry_sort_data.len();
         if n == 0 {
             return Vec::new();
@@ -1395,12 +1405,32 @@ impl CopyContext<'_> {
         let pre29 = self
             .batch_hard_link_context()
             .is_some_and(|(protocol_version, _)| protocol_version < 29);
+        let data = &self.batch_entry_sort_data;
+        let compare = |a: usize, name: &[u8], is_dir: bool| {
+            protocol::flist::compare_wire_names(&data[a].0, data[a].1, name, is_dir, pre29)
+        };
         let mut indices: Vec<usize> = (0..n).collect();
-        indices.sort_by(|&a, &b| {
-            let (ref name_a, is_dir_a) = self.batch_entry_sort_data[a];
-            let (ref name_b, is_dir_b) = self.batch_entry_sort_data[b];
-            protocol::flist::compare_wire_names(name_a, is_dir_a, name_b, is_dir_b, pre29)
-        });
+        indices.sort_by(|&a, &b| compare(a, &data[b].0, data[b].1));
+
+        // upstream: flist.c:3609-3646 - of the entries with one name the
+        // reader keeps the first directory, or else the first entry.
+        let mut cleared = HashSet::new();
+        for run in indices.chunk_by(|&a, &b| compare(a, &data[b].0, data[b].1).is_eq()) {
+            let keep = *run.iter().find(|&&i| data[i].1).unwrap_or(&run[0]);
+            cleared.extend(run.iter().filter(|&&i| i != keep).map(|&i| i as i32));
+            // From protocol 29 on, a file with a directory's name sorts away
+            // from it (flist.c:3608-3615).
+            let (name, is_dir) = &data[keep];
+            if *is_dir && !pre29 {
+                let first = indices.partition_point(|&i| compare(i, name, false).is_lt());
+                cleared.extend(
+                    indices[first..]
+                        .iter()
+                        .take_while(|&&i| !data[i].1 && compare(i, name, false).is_eq())
+                        .map(|&i| i as i32),
+                );
+            }
+        }
 
         // indices[sorted_pos] = traversal_index
         // We need the inverse: traversal_to_sorted[traversal_index] = sorted_pos
@@ -1409,6 +1439,7 @@ impl CopyContext<'_> {
             traversal_to_sorted[traversal_idx] = sorted_pos as i32;
         }
 
+        self.batch_cleared_entries = cleared;
         traversal_to_sorted
     }
 
@@ -1471,6 +1502,10 @@ impl CopyContext<'_> {
         let mut leader_ndx: HashMap<i32, i32> = HashMap::new();
         for (traversal_idx, gnum) in self.batch_entry_hlink_gnum.iter().enumerate() {
             let Some(gnum) = gnum else { continue };
+            // upstream: hlink.c:200 match_hard_links() skips cleared entries.
+            if self.batch_cleared_entries.contains(&(traversal_idx as i32)) {
+                continue;
+            }
             let sorted = traversal_to_sorted
                 .get(traversal_idx)
                 .copied()
