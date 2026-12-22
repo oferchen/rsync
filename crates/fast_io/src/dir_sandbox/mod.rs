@@ -820,6 +820,22 @@ fn nofollow_hit_symlink(err: &io::Error) -> bool {
     code == libc::ELOOP || code == libc::EMLINK
 }
 
+/// True when a failed `O_NOFOLLOW | O_DIRECTORY` open may have met a symlink.
+///
+/// That is a `NOFOLLOW_HIT_SYMLINK()` errno, or the ambiguous `ENOTDIR`
+/// (Linux evaluates `O_DIRECTORY` first). Only a `readlink` probe or a
+/// following walk can tell a symlink from a real non-directory.
+///
+/// # Upstream Reference
+///
+/// - `rsync-3.5.2/syscall.c:3135` `ds_descend()` - `if (errno != ENOTDIR &&
+///   !NOFOLLOW_HIT_SYMLINK(errno))` fails, anything else goes to the probe.
+#[cfg(unix)]
+#[must_use]
+pub fn nofollow_open_may_be_symlink(err: &io::Error) -> bool {
+    nofollow_hit_symlink(err) || err.raw_os_error() == Some(libc::ENOTDIR)
+}
+
 /// One confined walk in progress: upstream's `struct dirstack`.
 ///
 /// `anchor` is the operator-trusted base, borrowed like upstream's `fds[0]`:
@@ -921,9 +937,7 @@ impl<O: ConfinementOracle> ConfinedWalk<'_, O> {
                 }
                 Ok(())
             }
-            Err(err) if nofollow_hit_symlink(&err) || err.raw_os_error() == Some(libc::ENOTDIR) => {
-                self.follow_symlink(part, err)
-            }
+            Err(err) if nofollow_open_may_be_symlink(&err) => self.follow_symlink(part, err),
             Err(err) => {
                 warn_once_on_fd_exhaustion(&err);
                 Err(err)
