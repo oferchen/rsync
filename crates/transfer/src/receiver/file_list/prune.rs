@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 use filters::FilterChain;
 use protocol::flist::FileEntry;
 
+use super::filter_recheck::is_unnamed;
+
 /// Walks the receiver's sorted `file_list` and clears directories whose
 /// subtrees contain no kept non-directory entries, mirroring upstream
 /// `flist.c:3666-3729`.
@@ -80,6 +82,13 @@ pub(in crate::receiver) fn prune_empty_dirs_pass(
 
     for i in 0..n {
         let entry = &file_list[i];
+        // upstream: flist.c:3587-3594 - an entry left unnamed by a failed --iconv
+        // conversion sorts below `flist->low`, so this walk never reaches it. A
+        // cleared duplicate (mode 0) lies inside the range and counts as a
+        // non-directory.
+        if is_unnamed(entry) {
+            continue;
+        }
         let is_dir = entry.is_dir();
         let depth = entry_depth(entry) as i64;
 

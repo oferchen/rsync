@@ -3221,6 +3221,37 @@ fn read_entry_rejects_non_directory_transfer_root() {
     }
 }
 
+/// A name that `--iconv` cannot convert is emptied. On a sanitizing daemon it
+/// then becomes `.` (upstream: flist.c:1086-1087): a directory stands for the
+/// transfer root and anything else is refused. Elsewhere the slot is inactive.
+#[cfg(feature = "iconv")]
+#[test]
+fn read_entry_turns_an_unconvertible_name_into_the_root_only_when_sanitizing() {
+    use crate::iconv::FilenameConverter;
+
+    let protocol = test_protocol();
+    let read = |mode, sanitize| {
+        let data = entry_bytes_named(protocol, "\u{65e5}\u{672c}", mode);
+        FileListReader::new(protocol)
+            .with_iconv(FilenameConverter::new("ISO-8859-1", "UTF-8").unwrap())
+            .with_sanitize_paths(sanitize)
+            .read_entry(&mut Cursor::new(&data[..]))
+            .map(|entry| entry.expect("entry, not end-of-list"))
+    };
+
+    for mode in [0o100644u32, 0o120777, 0o010644] {
+        let err = read(mode, true).expect_err("a sanitizing daemon refuses the entry");
+        assert_eq!(
+            err.to_string(),
+            "ERROR: rejecting non-directory transfer-root entry: ."
+        );
+    }
+    assert_eq!(read(0o040755, true).expect("root directory").name(), ".");
+    for mode in [0o100644, 0o040755] {
+        assert!(!read(mode, false).expect("accepted").is_active());
+    }
+}
+
 /// The non-vacuity control: a `.` entry with DIRECTORY mode is the only
 /// legitimate encoding of the transfer root and must still be accepted.
 ///

@@ -72,8 +72,13 @@ impl FileListReader {
                         // warns via FERROR_XFER, sets io_error |= IOERR_GENERAL,
                         // and empties the target (bp[0]='\0', outbuf.len=0). The
                         // entry stays a symlink with an empty target.
-                        logging::escape::eprint_terminal_line_bytes(
-                            &crate::iconv::cannot_convert_symlink_message("receiver", name),
+                        logging::emit_line(
+                            logging::LogCode::ErrorXfer,
+                            &crate::iconv::cannot_convert_symlink_message(
+                                self.list_role().as_str(),
+                                name,
+                                &self.full_fname,
+                            ),
                         );
                         // upstream: flist.c:1544-1552 sets io_error with no
                         // `ignore_errors` check, so this is a LOCAL error.

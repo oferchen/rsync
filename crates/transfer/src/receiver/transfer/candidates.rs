@@ -165,7 +165,8 @@ impl ReceiverContext {
         self.file_list[range]
             .iter()
             // upstream: generator.c:1677 - implied parents are not listed.
-            .filter(|entry| !self.skips_implied_dir(entry))
+            // upstream: generator.c:2892 - nor are inactive slots.
+            .filter(|entry| entry.is_active() && !self.skips_implied_dir(entry))
             .map(|entry| {
                 let is_symlink = entry.is_symlink();
                 ListOnlyEntry {
@@ -270,6 +271,9 @@ impl ReceiverContext {
         if debug_gte(logging::DebugFlag::Genr, 1) {
             for flat_idx in range.clone() {
                 let entry = &self.file_list[flat_idx];
+                if !entry.is_active() {
+                    continue;
+                }
                 let ndx = self.flat_to_wire_ndx(flat_idx);
                 debug_log!(
                     Genr,
@@ -967,6 +971,10 @@ impl ReceiverContext {
             .enumerate()
             .map(|(i, e)| (range.start + i, e))
         {
+            // upstream: generator.c:2892 - `if (!F_IS_ACTIVE(file)) continue;`
+            if !entry.is_active() {
+                continue;
+            }
             // upstream: generator.c:1786-1792 - a `--delete-missing-args`
             // entry returns before any itemize(), so it is never requested.
             if self.config.file_selection.delete_missing_args && entry.mode() == 0 {

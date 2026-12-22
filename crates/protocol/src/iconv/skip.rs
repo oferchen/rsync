@@ -19,24 +19,61 @@
 
 /// Formats the upstream `cannot convert filename` diagnostic for `name_bytes`.
 ///
-/// `role` is the `who_am_i()` token (`"sender"` or `"receiver"`). The name is
-/// left raw: upstream passes it to `rprintf()` unescaped and `rwrite()` escapes
-/// the whole line once at the sink (log.c:476-499), so the caller prints the
-/// result through `logging::escape::eprint_terminal_line_bytes`. The parenthetical is
+/// `role` is the `who_am_i()` token: `"sender"`, `"receiver"`, or `"Receiver"`
+/// before the fork. The name is left raw: upstream passes it to `rprintf()`
+/// unescaped and `rwrite()` escapes the whole line once at the sink
+/// (log.c:476-499), so the caller emits the result through a sink that escapes
+/// it. The parenthetical is
 /// `strerror(EILSEQ)` - the errno `iconv(3)` sets when a byte sequence has no
 /// representation in the target charset.
 #[must_use]
 pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8]) -> Vec<u8> {
-    diagnostic_line(role, "cannot convert filename: ", name_bytes, "")
+    diagnostic_line(role, "cannot convert filename: ", name_bytes)
+}
+
+/// What upstream's `full_fname()` prints around a name that is relative to its
+/// current directory.
+///
+/// The default is a process that knows neither: the quoted name alone.
+///
+/// upstream: util1.c:1528-1558
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FullFname {
+    dir: String,
+    module: Option<String>,
+}
+
+impl FullFname {
+    /// `dir` is printed directly before the name and carries its own trailing
+    /// slash; `module` is the daemon module named after it.
+    #[must_use]
+    pub const fn new(dir: String, module: Option<String>) -> Self {
+        Self { dir, module }
+    }
+
+    /// Quotes the raw `name`. An absolute one gets no directory
+    /// (util1.c:1540).
+    fn render(&self, name: &[u8]) -> Vec<u8> {
+        let mut out = vec![b'"'];
+        if !name.starts_with(b"/") {
+            out.extend_from_slice(self.dir.as_bytes());
+        }
+        out.extend_from_slice(name);
+        out.push(b'"');
+        if let Some(module) = &self.module {
+            out.extend_from_slice(format!(" (in {module})").as_bytes());
+        }
+        out
+    }
 }
 
 /// Formats the upstream `cannot convert symlink data for` diagnostic.
 ///
 /// Emitted when a symlink TARGET cannot be strictly transcoded under `--iconv`
 /// while `CF_SYMLINK_ICONV` is negotiated. Unlike the filename diagnostic,
-/// upstream renders the referenced pathname through `full_fname()`, which wraps
-/// it in double quotes, so `name_bytes` (the symlink's own path) is quoted here
-/// to match. The name is left raw, as in [`cannot_convert_filename_message`].
+/// upstream renders the referenced pathname through `full_fname()`, so
+/// `name_bytes` (the symlink's own path) goes through `fname`. The name is left
+/// raw, as in [`cannot_convert_filename_message`].
 ///
 /// # Upstream Reference
 ///
@@ -46,20 +83,19 @@ pub fn cannot_convert_filename_message(role: &str, name_bytes: &[u8]) -> Vec<u8>
 /// - `flist.c:1540-1545` `recv_file_entry()` - receiver: same message via
 ///   `full_fname(thisname)`.
 #[must_use]
-pub fn cannot_convert_symlink_message(role: &str, name_bytes: &[u8]) -> Vec<u8> {
+pub fn cannot_convert_symlink_message(role: &str, name_bytes: &[u8], fname: &FullFname) -> Vec<u8> {
     diagnostic_line(
         role,
-        "cannot convert symlink data for: \"",
-        name_bytes,
-        "\"",
+        "cannot convert symlink data for: ",
+        &fname.render(name_bytes),
     )
 }
 
-/// Builds `[role] <lead><name><trail> (strerror(EILSEQ))` with `name` raw.
-fn diagnostic_line(role: &str, lead: &str, name: &[u8], trail: &str) -> Vec<u8> {
+/// Builds `[role] <lead><name> (strerror(EILSEQ))` with `name` raw.
+fn diagnostic_line(role: &str, lead: &str, name: &[u8]) -> Vec<u8> {
     let mut line = format!("[{role}] {lead}").into_bytes();
     line.extend_from_slice(name);
-    line.extend_from_slice(format!("{trail} ({})", eilseq_strerror()).as_bytes());
+    line.extend_from_slice(format!(" ({})", eilseq_strerror()).as_bytes());
     line
 }
 
@@ -117,11 +153,24 @@ mod tests {
         assert!(msg.ends_with(b")"));
     }
 
+    /// The forms 3.5.2 prints: a plain receiver, a daemon at its module root
+    /// and below it, and an absolute name, which gets no directory.
+    #[test]
+    fn full_fname_adds_the_directory_and_the_module() {
+        let plain = FullFname::new("/work/".into(), None);
+        assert_eq!(plain.render(b"a/caf\xe9"), b"\"/work/a/caf\xe9\"");
+        assert_eq!(plain.render(b"/abs"), b"\"/abs\"");
+        let root = FullFname::new(String::new(), Some("m".into()));
+        assert_eq!(root.render(b"t"), b"\"t\" (in m)");
+        let below = FullFname::new("/sub/".into(), Some("m".into()));
+        assert_eq!(below.render(b"t"), b"\"/sub/t\" (in m)");
+    }
+
     #[test]
     fn symlink_message_shape_matches_upstream() {
         // upstream renders the referenced pathname via `full_fname()`, which
         // wraps it in double quotes; the wording is "symlink data for".
-        let msg = cannot_convert_symlink_message("receiver", b"link");
+        let msg = cannot_convert_symlink_message("receiver", b"link", &FullFname::default());
         assert!(
             msg.starts_with(b"[receiver] cannot convert symlink data for: \"link\" ("),
             "{}",

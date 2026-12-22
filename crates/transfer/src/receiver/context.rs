@@ -77,6 +77,9 @@ pub struct ReceiverContext {
     /// - `flist.c:3314-3326` - the first list's `-1` rule.
     /// - `generator.c:2780-2801` - the per-directory delete it selects.
     pub(in crate::receiver) segment_parent_dir_ndx: Vec<Option<i32>>,
+    /// Flat indexes of the regular files cleared because `--iconv` could not
+    /// convert their names. Read only to word a refusal.
+    pub(in crate::receiver) unnamed_files: Vec<usize>,
     /// Index into `ndx_segments` of the oldest unreclaimed segment.
     ///
     /// Advances by one each time a completed segment is reclaimed via
@@ -755,6 +758,28 @@ impl ReceiverContext {
         full_fname_path(relative, paths)
     }
 
+    /// How `full_fname()` names a received entry, whose name is relative to
+    /// `dest_dir`, or to the starting directory while that is `None`.
+    pub(in crate::receiver) fn wire_names(
+        &self,
+        dest_dir: Option<&std::path::Path>,
+    ) -> protocol::iconv::FullFname {
+        use crate::full_fname::FullFnamePaths;
+        let connection = &self.config.connection;
+        let module = connection.daemon_module.as_deref();
+        match (module, connection.served_root.as_ref(), dest_dir) {
+            (Some(_), served @ Some(_), dest) => FullFnamePaths::receiver(module, served, dest),
+            (_, _, Some(dest)) => {
+                // upstream: util1.c:1482 - change_dir() cleans `curr_dir`.
+                let dest = FullFnamePaths::non_daemon().curr_dir.join(dest);
+                let dest = filters::collapse_dot_dot_dirs(&dest);
+                return FullFnamePaths::rooted_at(&dest).wire_names();
+            }
+            _ => FullFnamePaths::non_daemon(),
+        }
+        .wire_names()
+    }
+
     /// Creates a new receiver context from a completed handshake and server config.
     ///
     /// Initializes protocol state, INC_RECURSE NDX offset, and empty file list.
@@ -802,6 +827,7 @@ impl ReceiverContext {
             checksum_seed: handshake.checksum_seed,
             ndx_segments: vec![(0, initial_ndx_start)],
             segment_parent_dir_ndx: vec![None],
+            unnamed_files: Vec::new(),
             first_segment_idx: 0,
             segments_released_mid_walk: 0,
             segment_echoes_owed: 0,
@@ -1242,7 +1268,8 @@ impl ReceiverContext {
         .with_relative_paths(self.config.flags.relative)
         // upstream: flist.c:1490 - below protocol 30 the deletion scope of the
         // received directories depends on `recurse`.
-        .with_recurse(self.config.flags.recursive);
+        .with_recurse(self.config.flags.recursive)
+        .with_sanitize_paths(self.config.sanitize_paths);
 
         // upstream: flist.c - always_checksum includes per-file checksums in the file list
         if self.config.flags.checksum {
@@ -1266,6 +1293,7 @@ impl ReceiverContext {
             reader = reader
                 .with_iconv(converter.clone())
                 .with_symlink_iconv(symlink_iconv);
+            reader.set_full_fname(self.wire_names(None));
         }
 
         reader

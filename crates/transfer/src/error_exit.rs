@@ -190,17 +190,32 @@ pub(crate) const fn waits_for_peer(
     reader: ExitReader,
     over_daemon_socket: bool,
 ) -> bool {
+    over_daemon_socket
+        && is_reportable(code)
+        && (protocol >= 31 || matches!(reader, ExitReader::ForkedReceiver))
+}
+
+/// Whether a side exiting with `code` flushes the messages it still has queued
+/// for the peer, at any protocol version.
+///
+/// upstream: cleanup.c:243-258 - every process but the sender runs
+/// `io_flush(MSG_FLUSH)`, below protocol 31 through the `else if (!am_sender)`
+/// arm. After the fork the receiver's messages leave through the generator,
+/// which flushes them the same way.
+pub(crate) const fn flushes_queued_messages(code: i32, reader: ExitReader) -> bool {
+    is_reportable(code) && !matches!(reader, ExitReader::Sender)
+}
+
+/// Whether `code` is a failure the connection can still carry: nonzero and not
+/// one of the transport failures cleanup.c:243-244 excludes.
+const fn is_reportable(code: i32) -> bool {
     const RERR_SOCKETIO: i32 = 10;
     const RERR_STREAMIO: i32 = 12;
     const RERR_SIGNAL1: i32 = 19;
-    const RERR_TIMEOUT: i32 = 30;
-    over_daemon_socket
-        && code != 0
-        && !matches!(
-            code,
-            RERR_SOCKETIO | RERR_STREAMIO | RERR_SIGNAL1 | RERR_TIMEOUT
-        )
-        && (protocol >= 31 || matches!(reader, ExitReader::ForkedReceiver))
+    !matches!(
+        code,
+        0 | RERR_SOCKETIO | RERR_STREAMIO | RERR_SIGNAL1 | RERR_TIMEOUT
+    )
 }
 
 /// Writes `echo` and flushes it.
@@ -304,6 +319,23 @@ mod tests {
                 "{reader:?} receiving {received:?} at protocol {protocol}"
             );
         }
+    }
+
+    /// cleanup.c:243-258: a refusal that is only queued never reaches the
+    /// client, so every receiving process flushes it. A sender does not, and a
+    /// failed transport has nothing left to carry it.
+    #[test]
+    fn only_a_receiving_side_flushes_and_not_onto_a_failed_transport() {
+        use ExitReader::{ForkedReceiver, Generator, Sender, UnforkedReceiver};
+        for reader in [UnforkedReceiver, ForkedReceiver, Generator] {
+            for code in [1, 2, 3, 11, 23] {
+                assert!(flushes_queued_messages(code, reader), "{reader:?} {code}");
+            }
+            for code in [0, 10, 12, 19, 30] {
+                assert!(!flushes_queued_messages(code, reader), "{reader:?} {code}");
+            }
+        }
+        assert!(!flushes_queued_messages(3, Sender));
     }
 
     /// WHY: a socket receive timeout surfacing at the exit is `--timeout`

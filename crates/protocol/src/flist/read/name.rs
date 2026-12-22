@@ -126,10 +126,15 @@ impl FileListReader {
         match converter.remote_to_local(&name) {
             Ok(converted) => Ok(converted.into_owned()),
             Err(_) => {
-                // upstream: flist.c:1071-1074 - the FERROR_UTF8 message, then
-                // `outbuf.len = 0` empties the name.
-                logging::escape::eprint_terminal_line_bytes(
-                    &crate::iconv::cannot_convert_filename_message("receiver", &name),
+                // upstream: flist.c:1071-1074 - the FERROR_UTF8 message, which
+                // a server sends to its client, then `outbuf.len = 0` empties
+                // the name.
+                logging::emit_line(
+                    logging::LogCode::ErrorUtf8,
+                    &crate::iconv::cannot_convert_filename_message(
+                        self.list_role().as_str(),
+                        &name,
+                    ),
                 );
                 // upstream: flist.c:1070 sets `io_error |= IOERR_GENERAL` with
                 // no `ignore_errors` check, so this is a LOCAL error and is

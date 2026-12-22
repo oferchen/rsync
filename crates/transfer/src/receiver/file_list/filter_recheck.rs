@@ -32,6 +32,15 @@ use protocol::flist::FileEntry;
 use super::super::ReceiverContext;
 use crate::receiver::transfer::parse_wire_filters_for_receiver;
 
+/// Whether a failed `--iconv` conversion took this entry's name away.
+///
+/// # Upstream Reference
+///
+/// - `flist.c:1069-1078` - a failed conversion truncates `thisname` to "".
+pub(super) fn is_unnamed(entry: &FileEntry) -> bool {
+    !entry.is_active() && entry.mode() != 0
+}
+
 impl ReceiverContext {
     /// Re-checks received file-list names against the receiver's own filter
     /// rules, aborting the transfer if the sender sent a name the receiver
@@ -267,6 +276,34 @@ impl ReceiverContext {
         }
 
         Ok(())
+    }
+
+    /// Clears every entry from `flat_start` on that a failed `--iconv`
+    /// conversion left [unnamed](is_unnamed), so that no later pass acts on it.
+    ///
+    /// Such an entry keeps its wire mode, so a pass that selects entries by type
+    /// would take it for a live file, directory or symlink whose path joins to
+    /// the destination root itself. Upstream's generator, receiver and delete
+    /// passes all skip it through `F_IS_ACTIVE()`; clearing it here gives every
+    /// pass that same answer. The slot stays, so the wire index does not move.
+    ///
+    /// Runs after
+    /// [`recheck_received_implied_includes`](Self::recheck_received_implied_includes),
+    /// which refuses an emptied name by its type bits.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync.h:961` - `F_IS_ACTIVE(f)` tests `basename[0]`.
+    /// - `generator.c:2889-2893` - the generator loop skips an inactive entry.
+    pub(in crate::receiver) fn clear_unnamed_entries_from(&mut self, flat_start: usize) {
+        for (offset, entry) in self.file_list[flat_start..].iter_mut().enumerate() {
+            if is_unnamed(entry) {
+                if entry.is_file() {
+                    self.unnamed_files.push(flat_start + offset);
+                }
+                entry.tombstone();
+            }
+        }
     }
 
     /// Builds the implied-include set from the client's requested source args,

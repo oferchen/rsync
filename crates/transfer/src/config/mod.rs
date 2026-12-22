@@ -895,6 +895,7 @@ pub struct ServerConfig {
     /// # Upstream Reference
     ///
     /// - `clientserver.c:1071-1072` - `if (module_dirlen) sanitize_paths = 1`.
+    /// - `flist.c:1086-1087` - a received name is sanitized, so an empty one is `.`.
     /// - `flist.c:1557-1558` - `if (sanitize_paths && !munge_symlinks && *bp)
     ///   sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`.
     pub sanitize_paths: bool,

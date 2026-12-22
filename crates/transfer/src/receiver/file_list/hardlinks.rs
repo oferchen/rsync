@@ -28,7 +28,8 @@ use protocol::flist::FileEntry;
 /// The `prior_hlinks` map persists across INC_RECURSE segments so that a follower
 /// whose leader was received in a previous segment is correctly identified as a
 /// follower rather than being promoted to leader (which would happen if only the
-/// current segment's entries were considered).
+/// current segment's entries were considered). Its value says whether the group
+/// has a leader yet: a group whose only members so far are inactive has none.
 ///
 /// Must be called after `sort_file_list()` and before any code that inspects
 /// `hlink_first()` to decide leader vs follower (transfer, quick-check, hardlink
@@ -50,11 +51,12 @@ pub(in crate::receiver) fn match_hard_links(
     inc_recurse_ndx_start: Option<i32>,
 ) -> io::Result<()> {
     // Collect the first sorted position for each hardlink group within this segment.
-    // Key: hardlink_idx (gnum), Value: index into entries slice.
+    // Key: hardlink_idx (gnum), Value: index into entries slice. An inactive
+    // member is never created, so it cannot lead the group.
     let mut first_in_group: HashMap<u32, usize> = HashMap::new();
 
     for (i, entry) in entries.iter().enumerate() {
-        if let Some(idx) = entry.hardlink_idx() {
+        if let Some(idx) = entry.hardlink_idx().filter(|_| entry.is_active()) {
             first_in_group.entry(idx).or_insert(i);
         }
     }
@@ -65,12 +67,13 @@ pub(in crate::receiver) fn match_hard_links(
     for (i, entry) in entries.iter_mut().enumerate() {
         if let Some(gnum) = entry.hardlink_idx() {
             let is_first_in_segment = first_in_group.get(&gnum) == Some(&i);
-            let seen_before = prior_hlinks.contains_key(&gnum);
+            let prior = prior_hlinks.get(&gnum).copied();
 
-            if is_first_in_segment && !seen_before {
+            if is_first_in_segment && prior != Some(true) {
                 // upstream: hlink.c:128-141 match_gnums() - an unrecorded gnum
                 // before this sub-list's start was never declared a leader.
                 if let Some(ndx_start) = inc_recurse_ndx_start
+                    && prior.is_none()
                     && i64::from(gnum) < i64::from(ndx_start)
                 {
                     // upstream: hlink.c:138-140 - the bare line, no role.
@@ -82,11 +85,11 @@ pub(in crate::receiver) fn match_hard_links(
                 entry.set_hlink_first(true);
                 prior_hlinks.insert(gnum, true);
             } else {
-                // Either not first in segment, or gnum was seen in a prior segment.
+                // Not first in segment, led by a prior segment, or inactive.
                 entry.set_hlink_first(false);
-                // Record the gnum even if it was already present, so future
-                // segments know about it.
-                prior_hlinks.entry(gnum).or_insert(true);
+                // An inactive member still declares its gnum, so a later
+                // segment may refer back to it; the next active member leads.
+                prior_hlinks.entry(gnum).or_insert(false);
             }
         }
     }
@@ -99,9 +102,9 @@ pub(in crate::receiver) fn match_hard_links(
 /// For protocol < 30, the sender transmits raw (dev, ino) pairs instead of
 /// hardlink group indices. This function groups entries by (dev, ino),
 /// assigns a synthetic `hardlink_idx` to each group member, and sets
-/// `hlink_first` on the first entry in sorted order. Entries with only one
-/// occurrence of a (dev, ino) pair are left untouched - they are not part of
-/// a hardlink group (nlink == 1 on the source).
+/// `hlink_first` on the first entry in sorted order. An entry whose other links
+/// are not in the list, or are inactive, loses the hard-link flags the wire
+/// decoder set: it has no leader to wait for and is transferred like any file.
 ///
 /// After this normalization, `is_hardlink_follower()` and `create_hardlinks()`
 /// work identically for both protocol versions.
@@ -111,6 +114,7 @@ pub(in crate::receiver) fn match_hard_links(
 /// - `hlink.c:59 init_hard_links()` and `flist.c:1574-1586` - (dev, ino) pairs
 ///   mapped to a gnum through `idev_find()`
 /// - `hlink.c:200 match_hard_links()` - assigns leader/follower after sorting
+/// - `hlink.c:176-182 match_gnums()` - a group of one is not hard-linked
 pub(in crate::receiver) fn normalize_pre30_hardlinks(entries: &mut [FileEntry]) {
     // Group entries by (dev, ino) pairs. Key: (dev, ino), Value: list of indices.
     let mut groups: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
@@ -119,6 +123,9 @@ pub(in crate::receiver) fn normalize_pre30_hardlinks(entries: &mut [FileEntry]) 
     // whatever its type; the sender flags any non-directory with st_nlink > 1
     // (flist.c:1853-1856), so FIFOs, devices and symlinks group too.
     for (i, entry) in entries.iter().enumerate() {
+        if !entry.is_active() {
+            continue;
+        }
         let dev = match entry.hardlink_dev() {
             Some(d) => d,
             None => continue,
@@ -131,11 +138,13 @@ pub(in crate::receiver) fn normalize_pre30_hardlinks(entries: &mut [FileEntry]) 
     }
 
     // Assign synthetic hardlink_idx and hlink_first flags.
-    // Only process groups with 2+ members (actual hardlinks).
     // Use the first entry's position as the group key to avoid collisions
     // with protocol 30+ gnum values.
     for indices in groups.values() {
-        if indices.len() < 2 {
+        // upstream: hlink.c:176-182 - a group of one loses both flags.
+        if let [lone] = indices[..] {
+            entries[lone].set_hlinked(false);
+            entries[lone].set_hlink_first(false);
             continue;
         }
         // Use the first entry's sorted position as the group's gnum.
@@ -151,6 +160,7 @@ pub(in crate::receiver) fn normalize_pre30_hardlinks(entries: &mut [FileEntry]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::receiver::quick_check::is_hardlink_follower;
     use protocol::flist::FileEntry;
 
     /// Verifies that `match_hard_links` correctly assigns leader/follower flags
@@ -282,6 +292,63 @@ mod tests {
         assert!(entries[0].hlink_first());
         assert!(!entries[1].hlink_first());
     }
+
+    /// A member whose name was emptied is never created, so leading the group
+    /// with it would leave every other member without a link source.
+    #[test]
+    fn an_inactive_member_never_leads_its_group() {
+        let mut entries = vec![
+            hlinked_file("", 0),
+            hlinked_file("b", 0),
+            hlinked_file("c", 0),
+        ];
+        let mut prior_hlinks = HashMap::new();
+        match_hard_links(&mut entries, &mut prior_hlinks, Some(0)).unwrap();
+        let leads: Vec<bool> = entries.iter().map(FileEntry::hlink_first).collect();
+        assert_eq!(leads, [false, true, false]);
+    }
+
+    /// The inactive member still declared the gnum: a later sub-list may refer
+    /// back to it, and its first active member leads.
+    #[test]
+    fn a_gnum_declared_by_an_inactive_member_is_led_by_a_later_segment() {
+        let mut prior_hlinks = HashMap::new();
+        match_hard_links(&mut [hlinked_file("", 0)], &mut prior_hlinks, Some(0)).unwrap();
+
+        let mut second = vec![hlinked_file("a/h1", 0), hlinked_file("a/h2", 0)];
+        match_hard_links(&mut second, &mut prior_hlinks, Some(3)).unwrap();
+        assert!(second[0].hlink_first());
+        assert!(!second[1].hlink_first());
+
+        let mut third = vec![hlinked_file("b/h3", 0)];
+        match_hard_links(&mut third, &mut prior_hlinks, Some(6)).unwrap();
+        assert!(!third[0].hlink_first());
+    }
+
+    /// Below protocol 30 the group is formed from `(dev, ino)`, and one active
+    /// member left on its own is an ordinary file.
+    #[test]
+    fn normalize_pre30_leaves_inactive_members_out() {
+        let member = |name: &str| {
+            let mut entry = FileEntry::new_file(name.into(), 64, 0o644);
+            entry.set_hardlink_dev(1);
+            entry.set_hardlink_ino(42);
+            // The wire decoder flags every XMIT_HLINKED entry.
+            entry.set_hlinked(true);
+            entry
+        };
+        let mut pair = vec![member(""), member("b")];
+        normalize_pre30_hardlinks(&mut pair);
+        assert_eq!(pair[1].hardlink_idx(), None);
+        assert!(!is_hardlink_follower(&pair[1]));
+
+        let mut trio = vec![member(""), member("b"), member("c")];
+        normalize_pre30_hardlinks(&mut trio);
+        assert!(trio[1].hlink_first());
+        assert!(!trio[2].hlink_first());
+        assert_eq!(trio[1].hardlink_idx(), trio[2].hardlink_idx());
+    }
+
     /// Upstream only runs the check under `inc_recurse`; a single flat list has
     /// no earlier segment to refer back to.
     #[test]
@@ -316,13 +383,15 @@ mod tests {
         assert!(!entries[1].hlink_first());
     }
 
-    /// Verifies `normalize_pre30_hardlinks` leaves single-entry (dev, ino) pairs
-    /// untouched - they are not part of a hardlink group.
+    /// A file whose other links are outside the transfer arrives flagged as
+    /// hard-linked. Left so, it is a follower without a leader, and no driver
+    /// ever requests it.
     #[test]
     fn normalize_pre30_single_entry_not_grouped() {
         let mut a = FileEntry::new_file("only.txt".into(), 50, 0o644);
         a.set_hardlink_dev(99);
         a.set_hardlink_ino(1);
+        a.set_hlinked(true);
 
         let mut entries = vec![a];
         normalize_pre30_hardlinks(&mut entries);
@@ -330,6 +399,7 @@ mod tests {
         assert!(entries[0].hardlink_idx().is_none());
         assert!(!entries[0].hlinked());
         assert!(!entries[0].hlink_first());
+        assert!(!is_hardlink_follower(&entries[0]));
     }
 
     /// Verifies `normalize_pre30_hardlinks` handles multiple independent groups.
