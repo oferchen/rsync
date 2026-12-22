@@ -8456,14 +8456,10 @@ mod files_from_owner_walk {
         GeneratorContext::new_for_test(&test_handshake(), config)
     }
 
-    #[test]
-    fn an_entry_below_an_escaping_parent_is_not_listed() {
-        let (_temp, src) = fixture();
-        let mut ctx = files_from_sender(&src);
-
+    fn assert_escaping_entry_is_not_listed(src: &Path, mut ctx: GeneratorContext) {
         ctx.build_file_list_with_base(
-            &src,
-            &files_from_entries(&src, vec![src.join("plain"), src.join("esc/secret")]),
+            src,
+            &files_from_entries(src, vec![src.join("plain"), src.join("esc/secret")]),
         )
         .unwrap();
 
@@ -8480,6 +8476,23 @@ mod files_from_owner_walk {
             !names.iter().any(|name| name.starts_with("esc")),
             "neither the refused entry nor its implied parent may be listed: {names:?}"
         );
+    }
+
+    #[test]
+    fn an_entry_below_an_escaping_parent_is_not_listed() {
+        let (_temp, src) = fixture();
+        assert_escaping_entry_is_not_listed(&src, files_from_sender(&src));
+    }
+
+    /// A client that pushes to a daemon is connected to one but is not one, so
+    /// the walk stays active: upstream tests `!am_daemon`.
+    #[test]
+    fn a_push_to_a_daemon_walks_the_entry_parent_too() {
+        let (_temp, src) = fixture();
+        let mut ctx = files_from_sender(&src);
+        ctx.config.connection.is_daemon_connection = true;
+        ctx.config.connection.client_mode = true;
+        assert_escaping_entry_is_not_listed(&src, ctx);
     }
 
     #[test]
