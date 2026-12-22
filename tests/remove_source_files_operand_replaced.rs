@@ -19,7 +19,7 @@
 use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
@@ -172,11 +172,71 @@ impl Fixture {
             .arg(format!("{to}{}/dst/", root.display()))
             .output()
             .expect("run oc-rsync");
-        assert!(root.join("changed").exists(), "the source never changed");
+        self.finished(&output)
+    }
+
+    /// Pushes `op/` to a daemon module over the relay.
+    fn push_to_daemon(&self, shape: Shape, extra: &[&str]) -> (i32, String) {
+        let root = self.root();
+        let binary = oc_rsync_bin();
+        let config = root.join("rsyncd.conf");
+        fs::write(
+            &config,
+            format!(
+                "use chroot = no\nreverse lookup = no\n[dst]\npath = {}/dst\nread only = no\n",
+                root.display()
+            ),
+        )
+        .expect("write rsyncd.conf");
+        let rsh = root.join("rsh.sh");
+        fs::write(
+            &rsh,
+            format!(
+                "#!/bin/sh\nexec python3 -I '{0}/relay.py' up data 'cd \"{0}\"; {1}; : >changed' '{2}' --server --daemon '--config={3}' .\n",
+                root.display(),
+                shape.change(),
+                binary.display(),
+                config.display()
+            ),
+        )
+        .expect("write rsh");
+        fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
+        let output = Command::new(&binary)
+            .args(["-a", "--timeout=60", "--remove-source-files"])
+            .args(extra)
+            .arg("-e")
+            .arg(&rsh)
+            .arg(format!("{}/op/", root.display()))
+            .arg("localhost::dst/")
+            .output()
+            .expect("run oc-rsync");
+        self.finished(&output)
+    }
+
+    fn finished(&self, output: &Output) -> (i32, String) {
+        assert!(
+            self.root().join("changed").exists(),
+            "the source never changed"
+        );
         (
             output.status.code().expect("an exit code"),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
+    }
+
+    fn assert_only_the_copied_files_are_gone(&self, cell: &str) {
+        self.assert_other_untouched(cell);
+        for name in ["b", "sub/f"] {
+            assert_eq!(
+                fs::read(self.root().join("dst").join(name)).expect("the copy"),
+                b"listed",
+                "{cell}: {name}"
+            );
+            assert!(
+                !self.root().join("listed").join(name).exists(),
+                "{cell}: listed/{name} was copied and must be removed"
+            );
+        }
     }
 
     fn assert_other_untouched(&self, cell: &str) {
@@ -217,19 +277,8 @@ fn operand_change_removes_the_copied_files(shape: Shape) {
             let cell = format!("{shape:?} push={push} {extra:?}");
             let fixture = Fixture::new(shape, false);
             let (code, stderr) = fixture.run(shape, push, extra, &["op"]);
-            fixture.assert_other_untouched(&cell);
             assert_eq!((code, stderr.as_str()), (0, ""), "{cell}");
-            for name in ["b", "sub/f"] {
-                assert_eq!(
-                    fs::read(fixture.root().join("dst").join(name)).expect("the copy"),
-                    b"listed",
-                    "{cell}: {name}"
-                );
-                assert!(
-                    !fixture.root().join("listed").join(name).exists(),
-                    "{cell}: listed/{name} was copied and must be removed"
-                );
-            }
+            fixture.assert_only_the_copied_files_are_gone(&cell);
         }
     }
 }
@@ -242,6 +291,27 @@ fn an_operand_replaced_by_a_symlink_loses_only_the_copied_files() {
 #[test]
 fn a_repointed_operand_symlink_loses_only_the_copied_files() {
     operand_change_removes_the_copied_files(Shape::Repointed);
+}
+
+/// A client that pushes to a daemon is not the daemon (`am_daemon`,
+/// flist.c:2978, syscall.c:149-154): it reads from the directory it listed, so
+/// the file it removes there is the file it copied.
+#[test]
+fn a_push_to_a_daemon_copies_and_removes_in_the_same_directory() {
+    for shape in [Shape::Replaced, Shape::Repointed] {
+        for from_list in [false, true] {
+            let cell = format!("{shape:?} daemon push, --files-from={from_list}");
+            let fixture = Fixture::new(shape, false);
+            let list = fixture.root().join("list");
+            fs::write(&list, "a\nb\nsub/f\n").expect("write the list");
+            let option = format!("--files-from={}", list.display());
+            let extra = [option.as_str()];
+            let (code, stderr) =
+                fixture.push_to_daemon(shape, if from_list { &extra } else { &[] });
+            assert_eq!((code, stderr.as_str()), (0, ""), "{cell}");
+            fixture.assert_only_the_copied_files_are_gone(&cell);
+        }
+    }
 }
 
 /// A guard, not a proof: a directory below the operand is resolved again for

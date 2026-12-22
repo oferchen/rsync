@@ -1094,7 +1094,7 @@ impl GeneratorContext {
     #[cfg(unix)]
     fn filesfrom_owner_walk_active(&self) -> bool {
         let flags = &self.config.flags;
-        !self.config.connection.is_daemon_connection
+        self.config.connection.served_module_root().is_none()
             && !flags.copy_links
             && !flags.copy_unsafe_links
             && !flags.copy_dirlinks
