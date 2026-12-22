@@ -32,7 +32,7 @@ use crate::receiver::directory::FailedDirectories;
 use crate::receiver::directory::obstacle::MakeWayFor;
 use crate::receiver::quick_check::{
     BasisTrust, ReferenceOutcome, dest_mtime_newer, dest_type_matches_source, is_hardlink_follower,
-    quick_check_matches, try_reference_dest,
+    quick_check_matches, reference_stands_in, try_reference_dest,
 };
 use crate::receiver::stats::{ListOnlyEntry, TransferStats};
 use crate::receiver::transfer::Settled;
@@ -80,7 +80,7 @@ const fn transfer_seed(always_checksum: bool) -> u32 {
 /// A destination whose mtime predates the epoch or cannot be read compares as
 /// `(0, 0)`, which differs from any real sender mtime and therefore reports the
 /// time as changed - the safe direction.
-fn dest_mtime(meta: &fast_io::EntryMetadata) -> (i64, u32) {
+pub(super) fn dest_mtime(meta: &fast_io::EntryMetadata) -> (i64, u32) {
     #[cfg(unix)]
     {
         (meta.mtime(), meta.mtime_nsec() as u32)
@@ -1013,6 +1013,61 @@ impl ReceiverContext {
             }
         }
         plan
+    }
+
+    /// Drops the up-to-date files from `candidates`, leaving the ones a real
+    /// run would transfer.
+    ///
+    /// Under `--dry-run` the candidate pass admits every file and leaves the
+    /// quick check to the plan. A `--read-batch` replay has no plan - the
+    /// recorded rows are the report - but still needs to know which updates
+    /// this destination asks for.
+    ///
+    /// upstream: generator.c:2286-2300 - `quick_check_ok()` runs before the
+    /// `do_xfers` split, so a dry run writes the same requests to
+    /// `batch_gen_fd` as a real one.
+    pub(in crate::receiver) fn retain_dry_run_transfers(
+        &self,
+        candidates: &mut Vec<(usize, PathBuf, u32)>,
+        metadata_opts: &MetadataOptions,
+    ) {
+        let ignore_times = self.config.flags.ignore_times;
+        let size_only = self.config.file_selection.size_only;
+        let modify_window = self.config.file_selection.modify_window;
+        let trust = BasisTrust::for_connection(&self.config.connection);
+        let always_checksum = self
+            .config
+            .flags
+            .checksum
+            .then(|| self.get_checksum_algorithm());
+        candidates.retain(|(idx, dest_path, _)| {
+            use crate::generator::ItemFlags;
+            let entry = &self.file_list[*idx];
+            let iflags = self.dry_run_entry_iflags(
+                entry,
+                dest_path,
+                ignore_times,
+                size_only,
+                always_checksum,
+                modify_window,
+            );
+            if iflags & ItemFlags::ITEM_TRANSFER == 0 {
+                return false;
+            }
+            // upstream: generator.c:2196-2201 - try_dests_reg() settles an
+            // absent file from a reference directory without a transfer.
+            iflags & ItemFlags::ITEM_IS_NEW == 0
+                || !reference_stands_in(
+                    entry,
+                    &self.config.reference_directories,
+                    ignore_times,
+                    size_only,
+                    always_checksum,
+                    modify_window,
+                    metadata_opts,
+                    trust,
+                )
+        });
     }
 
     /// Counts the directories a `--dry-run` plan would create, for the

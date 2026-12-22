@@ -102,8 +102,9 @@ fn check_xname_len(xname_len: usize) -> io::Result<()> {
 ///
 /// Mirrors upstream `receiver.c:913-915`: read when xattrs are preserved and
 /// `ITEM_REPORT_XATTR` is set, unless the xattr hardlink optimization elides it
-/// for a local-change rename. Deviation from upstream: upstream also requires
-/// `do_xfers` (not `--dry-run`); this predicate leaves that to the caller.
+/// for a local-change rename. Upstream also requires `do_xfers`: a
+/// `--read-batch` replay, the one caller that can meet the data in a dry run,
+/// clears `preserve_xattrs` for it.
 #[inline]
 fn want_xattr_read(preserve_xattrs: bool, iflags: u16, want_xattr_optim: bool) -> bool {
     preserve_xattrs
@@ -299,15 +300,8 @@ impl SumHead {
         protocol_version: u8,
         xfer_sum_len: u32,
     ) -> io::Result<Self> {
-        let head = protocol::wire::SumHead::decode_for_protocol(*buf, protocol_version)
-            .and_then(|head| head.ensure_s2length_within(xfer_sum_len))
-            .map_err(|detail| protocol::protocol_violation(format!("{detail} [sender]")))?;
-        Ok(Self {
-            count: head.count(),
-            blength: head.blength(),
-            s2length: head.s2length(),
-            remainder: head.remainder(),
-        })
+        Self::decode_bounded(*buf, protocol_version, xfer_sum_len)
+            .map_err(|detail| protocol::protocol_violation(format!("{detail} [sender]")))
     }
 
     /// Builds a `RERR_PROTOCOL`-mapped error for a malformed sum_head field.
@@ -319,6 +313,36 @@ impl SumHead {
     /// prints via `who_am_i()`.
     fn malformed(detail: protocol::wire::SumHeadError) -> io::Error {
         protocol::protocol_violation(format!("{detail} [receiver]"))
+    }
+
+    /// Reads the sum_head a sender echoes ahead of a file's data, held to the
+    /// protocol's block-length ceiling and the transfer digest's width.
+    ///
+    /// upstream: receiver.c:510 `read_sum_head(f_in, &sum)` in the receiver.
+    pub(crate) fn read_echoed<R: Read>(
+        reader: &mut R,
+        protocol_version: u8,
+        xfer_sum_len: u32,
+    ) -> io::Result<Self> {
+        let mut buf = [0u8; 16];
+        reader.read_exact(&mut buf)?;
+        Self::decode_bounded(buf, protocol_version, xfer_sum_len).map_err(Self::malformed)
+    }
+
+    /// Decodes a head under the bounds both ends' `read_sum_head()` applies.
+    fn decode_bounded(
+        buf: [u8; 16],
+        protocol_version: u8,
+        xfer_sum_len: u32,
+    ) -> Result<Self, protocol::wire::SumHeadError> {
+        let head = protocol::wire::SumHead::decode_for_protocol(buf, protocol_version)
+            .and_then(|head| head.ensure_s2length_within(xfer_sum_len))?;
+        Ok(Self {
+            count: head.count(),
+            blength: head.blength(),
+            s2length: head.s2length(),
+            remainder: head.remainder(),
+        })
     }
 
     /// Reads a sum_head from the wire in rsync format.

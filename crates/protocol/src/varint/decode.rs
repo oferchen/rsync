@@ -1,6 +1,6 @@
 use std::io::{self, Read};
 
-use super::table::{INT_BYTE_EXTRA, MAX_EXTRA_BYTES, invalid_data};
+use super::table::{INT_BYTE_EXTRA, MAX_EXTRA_BYTES, invalid_data, varint_overflow};
 
 /// Decodes an i32 from rsync's variable-length format.
 ///
@@ -21,7 +21,7 @@ pub(super) fn decode_bytes(bytes: &[u8]) -> io::Result<(i32, usize)> {
     let first = bytes[0];
     let extra = INT_BYTE_EXTRA[(first / 4) as usize] as usize;
     if extra > MAX_EXTRA_BYTES {
-        return Err(invalid_data("overflow in read_varint"));
+        return Err(varint_overflow("read_varint"));
     }
 
     if bytes.len() < 1 + extra {
@@ -62,7 +62,7 @@ pub fn read_varint<R: Read + ?Sized>(reader: &mut R) -> io::Result<i32> {
 
     let extra = INT_BYTE_EXTRA[(first[0] / 4) as usize] as usize;
     if extra > MAX_EXTRA_BYTES {
-        return Err(invalid_data("overflow in read_varint"));
+        return Err(varint_overflow("read_varint"));
     }
 
     let mut buf = [0u8; 5];
@@ -197,7 +197,7 @@ pub fn read_varlong<R: Read + ?Sized>(reader: &mut R, min_bytes: u8) -> io::Resu
     if extra > 0 {
         // upstream: `if (min_bytes + extra > (int)sizeof u.b)` where sizeof u.b = 9
         if min + extra > 9 {
-            return Err(invalid_data("overflow in read_varlong"));
+            return Err(varint_overflow("read_varlong"));
         }
         let bit = 1u8 << (8 - extra as u32);
         reader.read_exact(&mut result[min - 1..min - 1 + extra])?;

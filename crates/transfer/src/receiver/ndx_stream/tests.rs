@@ -835,3 +835,32 @@ fn a_row_is_refused_for_its_index_before_its_name() {
         .expect("a row");
     assert_eq!((ndx, attrs.xname.map(|name| name.len())), (3, Some(4095)));
 }
+
+/// upstream: generator.c:2413 - a dry run keeps no file in progress, so its
+/// generator has freed every list once NDX_FLIST_EOF is in and refuses a later
+/// one (flist.c:3149). Without the dry run the list is still accepted.
+#[test]
+fn a_dry_run_replay_refuses_a_list_after_the_last() {
+    for dry_run in [true, false] {
+        let mut wire = Vec::new();
+        let mut codec = create_ndx_codec(PROTOCOL);
+        codec.write_ndx(&mut wire, NDX_FLIST_EOF).unwrap();
+        push_segment(&mut wire, &mut codec, 0, &["d0/a.txt"]);
+        push_file_echo(&mut wire, &mut codec, 2, 0);
+        let mut ctx = inc_recurse_receiver(&["d0"]);
+        ctx.config.flags.dry_run = dry_run;
+        ctx.replay_stage = ReplayStage::Rows;
+        let row = read_ndx_and_attrs(
+            &mut Cursor::new(wire),
+            &mut create_ndx_codec(PROTOCOL),
+            &mut ctx,
+            false,
+            false,
+        );
+        assert_eq!(row.is_err(), dry_run);
+        assert_eq!(
+            ctx.replay_stage == ReplayStage::ListForwardedTooLate,
+            dry_run
+        );
+    }
+}

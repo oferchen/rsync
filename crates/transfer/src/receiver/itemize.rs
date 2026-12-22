@@ -1050,9 +1050,7 @@ impl ReceiverContext {
     /// receiver-private.
     pub fn drain_event_rows(&self) -> Vec<crate::progress::OwnedItemizeRow> {
         let rows = std::mem::take(&mut *self.event_rows.borrow_mut());
-        self.in_generator_walk_order(rows.into_iter())
-            .flatten()
-            .collect()
+        self.in_row_order(rows).into_iter().flatten().collect()
     }
 
     /// Maps each directory that heads an INC_RECURSE sub-list, by flat index,
@@ -1693,12 +1691,29 @@ impl ReceiverContext {
         iflags: &crate::generator::ItemFlags,
         entry: &protocol::flist::FileEntry,
     ) -> std::io::Result<()> {
-        self.record_daemon_log(flist_idx, iflags, entry, None);
+        self.emit_or_record_named_itemize(writer, flist_idx, iflags, entry, None)
+    }
+
+    /// [`Self::emit_or_record_itemize`] for a row that names a second file:
+    /// `xname` renders the `%L` ` => <name>` suffix of a hard-link row.
+    ///
+    /// upstream: receiver.c:919 `maybe_log_item(file, iflags, itemizing, xname)`
+    pub(in crate::receiver) fn emit_or_record_named_itemize<
+        W: crate::writer::MsgInfoSender + ?Sized,
+    >(
+        &self,
+        writer: &mut W,
+        flist_idx: usize,
+        iflags: &crate::generator::ItemFlags,
+        entry: &protocol::flist::FileEntry,
+        xname: Option<&[u8]>,
+    ) -> std::io::Result<()> {
+        self.record_daemon_log(flist_idx, iflags, entry, xname);
         if self.defer_itemize || self.collect_out_format_events() {
-            self.record_itemize(flist_idx, iflags, entry, None);
+            self.record_itemize(flist_idx, iflags, entry, xname);
             Ok(())
         } else {
-            self.emit_itemize(writer, iflags, entry, None)
+            self.emit_itemize(writer, iflags, entry, xname)
         }
     }
 
@@ -1727,11 +1742,9 @@ impl ReceiverContext {
         // suppressed so the CLI renders the user's template from these events).
         if self.collect_out_format_events() {
             if let Some(row) = self.build_event_row(iflags, entry, xname) {
-                self.event_rows
-                    .borrow_mut()
-                    .entry(flist_idx)
-                    .or_default()
-                    .push(row);
+                let mut rows = self.event_rows.borrow_mut();
+                let key = self.itemize_row_key(flist_idx, rows.len());
+                rows.entry(key).or_default().push(row);
             }
             return;
         }
@@ -1739,12 +1752,38 @@ impl ReceiverContext {
             return;
         }
         if let Some(line) = self.render_itemize_line(iflags, entry, xname) {
-            self.itemize_rows
-                .borrow_mut()
-                .entry(flist_idx)
-                .or_default()
-                .push(line);
+            let mut rows = self.itemize_rows.borrow_mut();
+            let key = self.itemize_row_key(flist_idx, rows.len());
+            rows.entry(key).or_default().push(line);
         }
+    }
+
+    /// Key of a buffered row: its flist index, or, in a replay that writes
+    /// nothing, its position in the recorded stream.
+    ///
+    /// upstream: receiver.c:919 and :998 log each row as it is read.
+    fn itemize_row_key(&self, flist_idx: usize, buffered: usize) -> usize {
+        if self.itemizes_in_stream_order() {
+            buffered
+        } else {
+            flist_idx
+        }
+    }
+
+    /// Buffered rows in the order they are printed: that of their keys when
+    /// those are positions in the recorded stream, else generator walk order.
+    fn in_row_order<T>(&self, rows: std::collections::BTreeMap<usize, T>) -> Vec<T> {
+        if self.itemizes_in_stream_order() {
+            rows.into_values().collect()
+        } else {
+            self.in_generator_walk_order(rows.into_iter()).collect()
+        }
+    }
+
+    /// Whether the rows being logged are the recorded ones of a replay that
+    /// writes nothing.
+    fn itemizes_in_stream_order(&self) -> bool {
+        self.replay_stage.past_file_list()
     }
 
     /// Arms per-file daemon-log collection for a server receiver whose module has
@@ -1972,7 +2011,7 @@ impl ReceiverContext {
         writer: &mut W,
     ) -> std::io::Result<()> {
         let rows = std::mem::take(&mut *self.itemize_rows.borrow_mut());
-        for lines in self.in_generator_walk_order(rows.into_iter()) {
+        for lines in self.in_row_order(rows) {
             for line in lines {
                 self.emit_info_line(writer, &line)?;
             }

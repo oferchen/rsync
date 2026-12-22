@@ -15,7 +15,7 @@ use std::io;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use super::table::{INT_BYTE_EXTRA, MAX_EXTRA_BYTES, invalid_data};
+use super::table::{INT_BYTE_EXTRA, MAX_EXTRA_BYTES, invalid_data, varint_overflow};
 
 /// Async twin of [`read_varint`](super::read_varint).
 ///
@@ -29,7 +29,7 @@ pub async fn read_varint_async<R: AsyncRead + Unpin + ?Sized>(reader: &mut R) ->
 
     let extra = INT_BYTE_EXTRA[(first[0] / 4) as usize] as usize;
     if extra > MAX_EXTRA_BYTES {
-        return Err(invalid_data("overflow in read_varint"));
+        return Err(varint_overflow("read_varint"));
     }
 
     let mut buf = [0u8; 5];
@@ -72,7 +72,7 @@ pub async fn read_varlong_async<R: AsyncRead + Unpin + ?Sized>(
 
     if extra > 0 {
         if min + extra > 9 {
-            return Err(invalid_data("overflow in read_varlong"));
+            return Err(varint_overflow("read_varlong"));
         }
         let bit = 1u8 << (8 - extra as u32);
         reader

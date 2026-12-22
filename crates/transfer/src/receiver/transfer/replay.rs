@@ -24,6 +24,7 @@ use metadata::apply_metadata_with_cached_stat;
 use engine::CleanupManager;
 
 use crate::delta_apply::ChecksumVerifier;
+use crate::receiver::replay_error::ReplayStage;
 use crate::receiver::stats::TransferStats;
 use crate::receiver::wire::{SenderAttrs, SumHead};
 use crate::receiver::{PipelineSetup, ReceiverContext, apply_acls_from_receiver_cache};
@@ -211,6 +212,8 @@ impl ReceiverContext {
         // `--out-format` the buffered rows are metadata events drained by the
         // dispatch after this returns.
         self.defer_itemize = true;
+        let skip_writes = self.config.flags.skip_dest_writes();
+        self.replay_stage = ReplayStage::FileList;
         let mut reader = reader;
         let reader = &mut reader;
         let (file_count, setup) = self.setup_transfer(reader, writer)?;
@@ -349,9 +352,6 @@ impl ReceiverContext {
                 acl_cache.as_ref(),
                 acl_id_map.as_deref(),
             )?;
-            for (flat_idx, ..) in requested {
-                wanted.request(flat_idx, &self.file_list[flat_idx]);
-            }
             self.no_transfer_itemize.borrow_mut().clear();
             // The generator half above itemizes against the LOCAL quick-check (it
             // classifies which files it would transfer), but on a replay the
@@ -363,6 +363,7 @@ impl ReceiverContext {
             // counterpart of the no_transfer_itemize clear above.
             self.itemize_rows.borrow_mut().clear();
             self.event_rows.borrow_mut().clear();
+            self.request_replay_updates(requested, &setup, &mut wanted);
             (metadata_errors, stats)
         };
         let mut ndx_read_codec = create_ndx_codec(self.protocol.as_u8());
@@ -389,7 +390,17 @@ impl ReceiverContext {
         let mut redo = BatchRedo::default();
         let mut missed: Vec<usize> = Vec::new();
 
-        let preserve_xattrs = self.config.flags.xattrs;
+        self.replay_stage = ReplayStage::WrittenRows;
+        if skip_writes {
+            self.replay_stage = ReplayStage::Rows;
+            self.replay_listed_lists = self.ndx_segments.len();
+            // upstream: receiver.c:919 and :990-998 - rows and skip notices
+            // appear in the order they are read.
+            self.defer_itemize = false;
+        }
+        // upstream: receiver.c:913-915 - without `do_xfers` the recorded xattr
+        // values are not read; what they hold is taken for the next row.
+        let read_xattrs = self.config.flags.xattrs && !self.config.flags.dry_run;
         let want_xattr_optim = self.protocol.as_u8() >= 31
             && self.compat_flags.is_some_and(|f| {
                 !f.contains(protocol::CompatibilityFlags::AVOID_XATTR_OPTIMIZATION)
@@ -420,7 +431,7 @@ impl ReceiverContext {
                 reader,
                 &mut ndx_read_codec,
                 self,
-                preserve_xattrs,
+                read_xattrs,
                 want_xattr_optim,
             )?;
             // A sub-list read with this row is generated before the row is
@@ -440,10 +451,14 @@ impl ReceiverContext {
             let Some((ndx, attrs)) = row else {
                 // upstream: receiver.c:858-869 - a done list passes every
                 // request still unread in it.
+                self.replay_listed_lists = self.ndx_segments.len();
                 if inc_recurse && freed_lists < self.ndx_segments.len() {
                     wanted.pass_below(self.segment_end(freed_lists), &mut missed);
                     self.report_no_batched_updates(writer, &mut missed, false)?;
                     freed_lists += 1;
+                    if skip_writes {
+                        self.replay_freed_lists = freed_lists;
+                    }
                     if freed_lists < self.ndx_segments.len() {
                         continue;
                     }
@@ -480,6 +495,7 @@ impl ReceiverContext {
                     .or_else(|| gap_heads.get(&ndx).copied())
                 {
                     let entry = self.file_list[flat_idx].clone();
+                    self.count_unwritten_creation(&attrs, &entry);
                     self.apply_non_transfer_echo(
                         writer,
                         dest_dir,
@@ -489,15 +505,25 @@ impl ReceiverContext {
                         &mut metadata_errors,
                     );
                     let iflags = crate::generator::ItemFlags::from_raw(u32::from(attrs.iflags));
-                    self.emit_or_record_itemize(writer, flat_idx, &iflags, &entry)?;
+                    self.emit_or_record_named_itemize(
+                        writer,
+                        flat_idx,
+                        &iflags,
+                        &entry,
+                        attrs.xname.as_deref(),
+                    )?;
+                    self.report_refused_echo_attrs(writer, &entry, &attrs)?;
                 }
                 continue;
             }
 
             let Some(flat_idx) = self.wire_to_flat_ndx(ndx) else {
-                return Err(protocol::protocol_violation(format!(
-                    "recorded batch names file index {ndx} outside the file list"
-                )));
+                // upstream: rsync.c:436-444 - the gap index of a list is no
+                // regular file.
+                return Err(crate::receiver::ndx_stream::non_regular_transfer_request(
+                    ndx,
+                    crate::receiver::ndx_stream::StreamRole::Receiver,
+                ));
             };
             let file_entry = self.file_list[flat_idx].clone();
             let relative_path = file_entry.path();
@@ -517,9 +543,13 @@ impl ReceiverContext {
             let wants = if redoing {
                 redo.take(flat_idx, &mut missed)
             } else {
+                self.replay_listed_lists = self.ndx_segments.len();
                 wanted.take(flat_idx, &file_entry, &mut missed)
             };
             self.report_no_batched_updates(writer, &mut missed, redoing)?;
+            if !redoing {
+                self.count_unwritten_creation(&attrs, &file_entry);
+            }
             if !wants {
                 redo.mark_sent(flat_idx);
                 files_transferred += 1;
@@ -533,14 +563,33 @@ impl ReceiverContext {
                 skip_notice.extend_from_slice(relative_path.as_os_str().as_encoded_bytes());
                 skip_notice.extend_from_slice(b"\")\n");
                 self.emit_info_bytes(writer, &skip_notice)?;
-                let sum_head = SumHead::read(reader)?;
-                token_reader.reset();
-                crate::delta_apply::discard_delta_stream(
+                let discarded = discard_recorded_update(
                     reader,
                     &mut token_reader,
-                    sum_head.layout(),
+                    self.protocol.as_u8(),
                     discard_digest_len,
                 )?;
+                literal_data += discarded.literal_bytes;
+                matched_data += discarded.matched_bytes;
+                continue;
+            }
+
+            // upstream: receiver.c:997-1002 - without do_xfers the row is
+            // logged and its data drained off the batch, before anything is
+            // backed up, opened or written. The file is not marked as sent
+            // there, so a recorded resend of it is skipped as unrequested.
+            if self.config.flags.skip_dest_writes() {
+                files_transferred += 1;
+                transferred_file_size += file_entry.size();
+                self.log_replayed_transfer(writer, flat_idx, &attrs, &file_entry)?;
+                let discarded = discard_recorded_update(
+                    reader,
+                    &mut token_reader,
+                    self.protocol.as_u8(),
+                    discard_digest_len,
+                )?;
+                literal_data += discarded.literal_bytes;
+                matched_data += discarded.matched_bytes;
                 continue;
             }
 
@@ -886,27 +935,7 @@ impl ReceiverContext {
                 metadata_errors.push((file_path.clone(), acl_err.to_string()));
             }
 
-            // upstream: receiver.c:1290 - `log_item(log_code, file, iflags,
-            // NULL)` itemizes every transferred row locally, regardless of
-            // read_batch (generator.c:602's `!read_batch` guards only the wire
-            // itemize header, not the per-file local log). The recorded iflags
-            // carry the generator's itemize decision (ITEM_IS_NEW /
-            // ITEM_REPORT_* / ITEM_TRANSFER), so reuse them through the same
-            // owner the network receiver uses. A no-op unless `-i` /
-            // `--out-format` is active (emit_itemize gates on
-            // should_emit_itemize()).
-            let iflags = crate::generator::ItemFlags::from_raw(u32::from(attrs.iflags));
-            self.emit_or_record_itemize(writer, flat_idx, &iflags, &file_entry)?;
-
-            // upstream: rsync.c:824-829 - name the updated file under -v. Under
-            // `-i`/`--out-format` the itemize row above carries the name, so the
-            // bare name is suppressed (should_emit_itemize()).
-            if self.config.flags.verbose
-                && self.config.connection.client_mode
-                && !self.should_emit_itemize()
-            {
-                info_log!(Name, 1, "{}", relative_path.display());
-            }
+            self.log_replayed_transfer(writer, flat_idx, &attrs, &file_entry)?;
 
             // upstream: hlink.c:510-599 finish_hard_link() links a cluster to
             // the member that completed its transfer. Record the just-committed
@@ -998,6 +1027,14 @@ impl ReceiverContext {
             &failed_dirs,
         );
 
+        // upstream: generator.c:1675-1681 - under --list-only the replaying
+        // generator lists every entry instead of generating it.
+        if self.config.flags.list_only {
+            stats.list_only_entries =
+                self.collect_list_only_entries_in_range(0..self.file_list.len());
+            self.publish_list_only_entries(&mut stats, writer)?;
+        }
+
         // Flush any buffered `-v` names then the deferred itemize rows in
         // flist-index order before the goodbye handshake, matching run_pipelined.
         // Under a custom `--out-format` the rows are metadata events left in
@@ -1005,7 +1042,7 @@ impl ReceiverContext {
         self.flush_names_all()?;
         self.flush_itemize_rows(writer)?;
 
-        self.finalize_replay(reader, writer)?;
+        self.finalize_replay(reader, writer, &mut ndx_read_codec)?;
 
         stats.io_error |= reader.take_io_error();
         if inc_recurse {
@@ -1053,21 +1090,6 @@ impl ReceiverContext {
         Ok(stats)
     }
 
-    /// Finalizes a replay after the phase `NDX_DONE`s have been consumed by
-    /// the row loop: reads the recorded stats trailer, then completes the
-    /// pipeline FSM.
-    ///
-    /// The network `finalize_transfer` cannot be reused here: its
-    /// `exchange_phase_done` writes and reads the phase boundary markers
-    /// itself, but a sender-driven loop has already consumed them, exactly as
-    /// upstream's `recv_files()` does before `handle_stats()` runs
-    /// (`main.c:1102-1109`, `main.c:366-373`).
-    ///
-    /// No goodbye read follows the stats: upstream's replay receiver ends at
-    /// `handle_stats(f_in)` - `read_final_goodbye()` is sender-only
-    /// (`main.c:921`) - so any recorded goodbye bytes (written only when the
-    /// recording sender teed them, protocol >= 31) are left unread exactly as
-    /// upstream leaves them. A protocol-29/30 recording carries none at all.
     /// Runs the replay's generator half over every file list received since
     /// the last call, one list at a time, in the order the streaming network
     /// driver walks a segment.
@@ -1094,7 +1116,8 @@ impl ReceiverContext {
         stats: &mut TransferStats,
         wanted: &mut GeneratorWants,
     ) -> io::Result<()> {
-        let walk_dirs = !self.config.flags.dry_run;
+        let walk_dirs = !self.config.flags.skip_dest_writes();
+        let defer_recorded_rows = std::mem::replace(&mut self.defer_itemize, true);
         while *generated < self.ndx_segments.len() {
             let segment_idx = *generated;
             *generated += 1;
@@ -1153,9 +1176,115 @@ impl ReceiverContext {
             *self.itemize_rows.borrow_mut() = recorded_rows;
             *self.event_rows.borrow_mut() = recorded_events;
             *self.no_transfer_itemize.borrow_mut() = recorded_no_transfer;
-            for (flat_idx, ..) in walked? {
-                wanted.request(flat_idx, &self.file_list[flat_idx]);
-            }
+            self.request_replay_updates(walked?, setup, wanted);
+        }
+        self.defer_itemize = defer_recorded_rows;
+        Ok(())
+    }
+
+    /// The part of the `--list-only` listing that is out when a replay fails.
+    ///
+    /// Upstream's receiver holds back the sub-lists it forwards until it next
+    /// asks for the generator's requests, which it does for each transfer row
+    /// and before it frees a list; `MSG_FLUSH` on the way out leaves them
+    /// behind. A list that arrives with the row that is refused is therefore
+    /// never listed. The refill of upstream's 32 KiB read buffer flushes them
+    /// too; that is not followed here, so a larger batch may list more there.
+    ///
+    /// A directory is listed at the head of its own sub-list, so one whose
+    /// sub-list was not handed over is left out.
+    ///
+    /// upstream: receiver.c:772-782 gen_wants_ndx(), io.c:2366-2377 io_flush(),
+    /// cleanup.c:239-254; generator.c:1636-1643, :2866-2874.
+    #[must_use]
+    pub fn unfinished_listing(&self) -> Vec<crate::receiver::ListOnlyEntry> {
+        if !self.config.flags.list_only || self.replay_listed_lists == 0 {
+            return Vec::new();
+        }
+        let listed = &self.ndx_segments[..self.replay_listed_lists];
+        let end = self.segment_end(self.replay_listed_lists - 1);
+        let gap_heads = self.gap_ndx_heads();
+        let heads: std::collections::HashSet<usize> = listed
+            .iter()
+            .filter_map(|&(_, ndx_start)| gap_heads.get(&(ndx_start - 1)).copied())
+            .collect();
+        let inc_recurse = self
+            .compat_flags
+            .is_some_and(|f| f.contains(protocol::CompatibilityFlags::INC_RECURSE));
+        let entries = (0..end)
+            .filter(|idx| !inc_recurse || !self.file_list[*idx].is_dir() || heads.contains(idx))
+            .flat_map(|idx| {
+                self.collect_list_only_entries_in_range(idx..idx + 1)
+                    .into_iter()
+                    .map(move |entry| (idx, entry))
+            });
+        self.in_generator_walk_order(entries).collect()
+    }
+
+    /// Adds the updates this destination asks for to `wanted`, out of the
+    /// `candidates` one list's walk admitted.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `generator.c:1675-1681` - `--list-only` lists each entry and returns,
+    ///   so no recorded update is asked for.
+    /// - `generator.c:2286-2440` - a dry run requests exactly the files a real
+    ///   run would.
+    fn request_replay_updates(
+        &self,
+        mut candidates: Vec<(usize, PathBuf, u32)>,
+        setup: &PipelineSetup,
+        wanted: &mut GeneratorWants,
+    ) {
+        if self.config.flags.list_only {
+            return;
+        }
+        if self.config.flags.dry_run {
+            self.retain_dry_run_transfers(&mut candidates, &setup.metadata_opts);
+        }
+        for (flat_idx, ..) in candidates {
+            wanted.request(flat_idx, &self.file_list[flat_idx]);
+        }
+    }
+
+    /// Counts a recorded `ITEM_IS_NEW` row of a run that writes nothing.
+    ///
+    /// A real replay counts what its generator half creates; that half creates
+    /// nothing here, so the recorded rows are the count, as they always are
+    /// upstream.
+    ///
+    /// upstream: receiver.c:925-939, :969-970 - both row kinds bump the created
+    /// tallies whether or not `do_xfers` is set.
+    fn count_unwritten_creation(&self, attrs: &SenderAttrs, entry: &protocol::flist::FileEntry) {
+        if self.config.flags.skip_dest_writes()
+            && u32::from(attrs.iflags) & crate::generator::ItemFlags::ITEM_IS_NEW != 0
+        {
+            self.record_created(entry.mode());
+        }
+    }
+
+    /// Logs a transferred row the way the client names it: the itemize row
+    /// when `-i` or `--out-format` asks for one, else the bare `-v` name.
+    ///
+    /// upstream: receiver.c:1290 `log_item(log_code, file, iflags, NULL)`, and
+    /// :998 for a dry run - every transferred row is logged locally, regardless
+    /// of read_batch (generator.c:602's `!read_batch` guards only the wire
+    /// itemize header). The recorded iflags carry the generator's itemize
+    /// decision. rsync.c:824-829 names the file under `-v`.
+    fn log_replayed_transfer<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        flat_idx: usize,
+        attrs: &SenderAttrs,
+        entry: &protocol::flist::FileEntry,
+    ) -> io::Result<()> {
+        let iflags = crate::generator::ItemFlags::from_raw(u32::from(attrs.iflags));
+        self.emit_or_record_itemize(writer, flat_idx, &iflags, entry)?;
+        if self.config.flags.verbose
+            && self.config.connection.client_mode
+            && !self.should_emit_itemize()
+        {
+            info_log!(Name, 1, "{}", entry.path().display());
         }
         Ok(())
     }
@@ -1227,10 +1356,23 @@ impl ReceiverContext {
         }
     }
 
+    /// Finalizes a replay after the phase `NDX_DONE`s have been consumed by
+    /// the row loop: reads the recorded stats trailer, then completes the
+    /// pipeline FSM.
+    ///
+    /// The network `finalize_transfer` cannot be reused here: its
+    /// `exchange_phase_done` writes and reads the phase boundary markers
+    /// itself, but a sender-driven loop has already consumed them, exactly as
+    /// upstream's `recv_files()` does before `handle_stats()` runs
+    /// (`main.c:1102-1109`, `main.c:366-373`).
+    ///
+    /// A replay that writes nothing then checks that the batch ends there
+    /// ([`Self::expect_end_of_batch`]).
     fn finalize_replay<R: Read, W: Write + ?Sized>(
         &mut self,
         reader: &mut crate::reader::ServerReader<R>,
         writer: &mut W,
+        ndx_read_codec: &mut protocol::codec::NdxCodecEnum,
     ) -> io::Result<()> {
         self.pipeline
             .advance_to(crate::transfer_state::TransferPhase::Finalization)
@@ -1241,6 +1383,10 @@ impl ReceiverContext {
         if self.config.connection.client_mode {
             self.sender_stats = Some(self.receive_stats(reader)?);
         }
+        if self.config.flags.skip_dest_writes() && self.protocol.as_u8() >= 29 {
+            self.replay_stage = ReplayStage::Goodbye;
+            self.expect_end_of_batch(reader, ndx_read_codec)?;
+        }
 
         writer.flush()?;
         debug_log!(Recv, 1, "recv_files finished");
@@ -1249,6 +1395,53 @@ impl ReceiverContext {
             .advance_to(crate::transfer_state::TransferPhase::Complete)
             .map_err(crate::fsm_error)?;
         Ok(())
+    }
+
+    /// Reads on after the statistics until the batch ends, which is how a
+    /// replay finishes; anything but the recorded goodbye is refused.
+    ///
+    /// Bytes are left here when a dry run took skipped xattr values for rows
+    /// and lost its place. Upstream makes this read on every replay from
+    /// protocol 29 on. A replay that writes files leaves it out: it reads every
+    /// row in full, and its files are in place by now.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `main.c:1121-1131` - "This should only get stopped via a USR2 signal",
+    ///   which the generator sends when it is done; the end of the batch only
+    ///   makes the read wait for it (`kluge_around_eof`).
+    /// - `main.c:921-952` - `read_final_goodbye()`, which takes a second index
+    ///   after an `NDX_DONE` from protocol 31 on.
+    fn expect_end_of_batch<R: Read>(
+        &mut self,
+        reader: &mut crate::reader::ServerReader<R>,
+        ndx_read_codec: &mut protocol::codec::NdxCodecEnum,
+    ) -> io::Result<()> {
+        let mut dones = if self.protocol.supports_extended_goodbye() {
+            2
+        } else {
+            1
+        };
+        let line = loop {
+            match crate::receiver::ndx_stream::read_ndx_and_attrs(
+                reader,
+                ndx_read_codec,
+                self,
+                false,
+                false,
+            ) {
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+                Err(error) => return Err(error),
+                Ok(Some((ndx, _))) => {
+                    break format!("Invalid packet at end of run ({ndx}) [receiver]");
+                }
+                Ok(None) => dones -= 1,
+            }
+            if dones == 0 {
+                break "Invalid packet at end of run [receiver]".to_owned();
+            }
+        };
+        Err(protocol::protocol_violation(line))
     }
 
     /// The basis a recorded transfer row names, or `None` for the destination
@@ -1321,6 +1514,21 @@ impl ReceiverContext {
     }
 }
 
+/// Reads one recorded update - its sum head, tokens and whole-file digest - and
+/// drops it, leaving the batch at the next row.
+///
+/// upstream: receiver.c:696-699 `discard_receive_data()`.
+fn discard_recorded_update<R: Read>(
+    reader: &mut R,
+    token_reader: &mut TokenReader,
+    protocol_version: u8,
+    digest_len: usize,
+) -> io::Result<crate::delta_apply::DiscardedDelta> {
+    let sum_head = SumHead::read_echoed(reader, protocol_version, digest_len as u32)?;
+    token_reader.reset();
+    crate::delta_apply::discard_recorded_delta(reader, token_reader, sum_head.layout(), digest_len)
+}
+
 /// Opens the replay destination for an in-place write, anchored beneath the
 /// destination sandbox when one is held.
 ///
@@ -1357,11 +1565,18 @@ fn open_inplace_dest(
 /// signal, and a client replaying a batch runs its generator as that process.
 /// The replay has no socket for the signal watcher to close, so the check runs
 /// before each read of the batch.
-pub(in crate::receiver) struct StopOnSignal<R>(pub(in crate::receiver) R);
+pub(in crate::receiver) struct ReplayInput<'a, R> {
+    /// The recorded stream, past the batch header.
+    pub(in crate::receiver) batch: R,
+    /// Bytes read so far, for the report of a stream that ends too early.
+    pub(in crate::receiver) bytes_read: &'a std::cell::Cell<u64>,
+}
 
-impl<R: Read> Read for StopOnSignal<R> {
+impl<R: Read> Read for ReplayInput<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         crate::shared::check_shutdown()?;
-        self.0.read(buf)
+        let n = self.batch.read(buf)?;
+        self.bytes_read.set(self.bytes_read.get() + n as u64);
+        Ok(n)
     }
 }

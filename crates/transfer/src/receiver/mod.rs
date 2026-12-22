@@ -44,6 +44,7 @@ mod loopchk;
 pub(crate) mod ndx_stream;
 mod pipeline_setup;
 mod quick_check;
+mod replay_error;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -74,6 +75,7 @@ pub(in crate::receiver) use self::pipeline_setup::{
     PipelineSetup, apply_acls_from_receiver_cache, compile_daemon_filter_set,
     compile_daemon_merge_configs,
 };
+pub use self::replay_error::{ReplayStreamError, ReplayStreamFault};
 pub use self::stats::{ListOnlyEntry, SenderStats, TransferStats};
 pub use self::wire::{SenderAttrs, SumHead, write_signature_blocks, write_xattr_request};
 

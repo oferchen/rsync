@@ -78,6 +78,7 @@ use protocol::codec::{NDX_DEL_STATS, NDX_DONE, NDX_FLIST_EOF, NDX_FLIST_OFFSET, 
 use protocol::stats::DeleteStats;
 
 use super::ReceiverContext;
+use super::replay_error::ReplayStage;
 use super::wire::SenderAttrs;
 
 /// Which side of the connection is reading, mirroring upstream's `am_sender`
@@ -671,7 +672,10 @@ impl FlistMarkerSink for ReceiverContext {
     fn last_file_ndx(&self) -> i32 {
         // upstream: rsync.c:346-349 - `first_flist->prev->ndx_start +
         // first_flist->prev->used - 1`, i.e. the last index of the newest
-        // segment, or -1 when no list has been received yet.
+        // segment, or -1 when no list has been received yet or all are freed.
+        if self.replay_freed_lists >= self.ndx_segments.len() {
+            return -1;
+        }
         let &(flat_start, ndx_start) = self
             .ndx_segments
             .last()
@@ -684,7 +688,7 @@ impl FlistMarkerSink for ReceiverContext {
         // upstream: rsync.c:972-975 - `first_flist->ndx_start - 1`. Segments
         // below `first_segment_idx` were freed in lockstep with the sender.
         self.ndx_segments
-            .get(self.first_segment_idx)
+            .get(self.first_segment_idx.max(self.replay_freed_lists))
             .map_or(0, |&(_, ndx_start)| ndx_start - 1)
     }
 
@@ -772,10 +776,21 @@ impl FlistMarkerSink for ReceiverContext {
         raw_ndx: i32,
         mark: u64,
     ) -> io::Result<()> {
+        let after_flist_eof = self.flist_eof;
         let Some(point) = self.fork_point().map(Arc::clone) else {
-            return self
-                .receive_one_extra_segment(reader, raw_ndx, mark)
-                .map(|_| ());
+            self.receive_one_extra_segment(reader, raw_ndx, mark)?;
+            // upstream: a dry run's generator keeps no file in progress
+            // (generator.c:2413), so past NDX_FLIST_EOF it has freed every
+            // list. The receiver still holds one and takes the sub-list; the
+            // copy it forwards is refused by the generator (flist.c:3149).
+            if after_flist_eof
+                && self.config.flags.dry_run
+                && self.replay_stage == ReplayStage::Rows
+            {
+                self.replay_stage = ReplayStage::ListForwardedTooLate;
+                return Err(subflist_after_final_flist_freed());
+            }
+            return Ok(());
         };
         // upstream: rsync.c:377-381 - start_flist_forward() writes the dir
         // index as a 4-byte int, then read_buf() copies every byte the
