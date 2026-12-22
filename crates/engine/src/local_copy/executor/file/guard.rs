@@ -855,10 +855,7 @@ impl DestinationWriteGuard {
         // mkdir above (syscall.c:2090-2091, :3377-3381); the temp is unlinked
         // (rsync.c:919-925) when this guard drops.
         if *refuse_move {
-            #[cfg(unix)]
-            let error = std::io::Error::from_raw_os_error(fast_io::errno::EINVAL);
-            #[cfg(not(unix))]
-            let error = std::io::Error::from(std::io::ErrorKind::InvalidInput);
+            let error = crate::refused_partial_dir_rename(temp_path);
             let error = attach_commit_op_between(CommitOp::Rename, temp_path, Some(&staged), error);
             return Err(LocalCopyError::io("stage delayed update", &staged, error));
         }

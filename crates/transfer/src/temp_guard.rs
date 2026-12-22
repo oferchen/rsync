@@ -546,7 +546,8 @@ impl TempFileGuard {
         // do_rename_at(), which refuses a `..` partial dir (syscall.c:2090-2091,
         // :3377-3381); the temp is unlinked (rsync.c:919-925) when this guard
         // drops unkept.
-        engine::refuse_partial_dir_move(partial_dir)?;
+        engine::refuse_partial_dir_move(partial_dir)
+            .map_err(|_| engine::refused_partial_dir_rename(self.path()))?;
 
         // Rename temp file to the partial path, with cross-device fallback.
         match partial_dir_rename(self.path(), &partial_path) {
