@@ -620,7 +620,7 @@ fn a_nested_directory_that_cannot_be_listed_still_gets_its_rmdir() {
     let dest = tmp.path();
     let locked = dest.join("top/gone/locked");
     std::fs::create_dir_all(&locked).unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
     let mut ctx = receiver(config(dest, Timing::During), vec![top("top")]);
     mount(&mut ctx, dest, &[]);
 

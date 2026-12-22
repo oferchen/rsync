@@ -514,7 +514,7 @@ mod delete_one_file_system {
         let fixture = Fixture::new(&["top/f"], &["top/gone/f"], &[]);
         let locked = fixture.temp.path().join("d/top/gone/locked");
         fs::create_dir(&locked).expect("mkdir");
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0)).expect("chmod");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
         // The failed listing is an I/O error, except for root, who can list it.
         let _ = fixture.try_run(
             &["top"],
