@@ -18,13 +18,16 @@
 //!   `cur_elide_value = LOCAL_RULE`, i.e. the sender-side view of the rules
 //!   (receiver-side-only rules are elided), matching the sender's own
 //!   include/exclude decision.
+//! - `options.c:2730-2731` - `trust_sender || am_server || read_batch` sets
+//!   `trust_sender_filter = 1`, so only a client that receives runs the
+//!   re-check. A server's rules come from its client, which is the sender.
 //! - `exclude.c:1333` - a per-directory merge rule (`:`) sets
 //!   `trust_sender_filter = 1`; the receiver then trusts the sender's filtering
 //!   and skips the re-check entirely, because it cannot reliably reproduce a
 //!   per-directory merge decision without the sender's directory context.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use filters::{FilterSet, ImpliedIncludeOptions, ImpliedIncludes};
 use protocol::flist::FileEntry;
@@ -47,8 +50,8 @@ impl ReceiverContext {
     /// `exit_cleanup(RERR_UNSUPPORTED)`.
     ///
     /// The re-check is skipped when:
-    /// - `trust_sender` is set (upstream `trust_sender_filter`: local transfer,
-    ///   `--trust-sender`), or
+    /// - this side is a server, `--trust-sender` is set or a batch is replayed
+    ///   (upstream `trust_sender_filter`), or
     /// - the effective filter set uses per-directory merge files (upstream sets
     ///   `trust_sender_filter = 1` for any `:` rule), or
     /// - there are no receiver-owned filter rules to check.
@@ -71,17 +74,15 @@ impl ReceiverContext {
         entries: &[FileEntry],
     ) -> io::Result<()> {
         // upstream: flist.c:1367 - `!trust_sender_filter` guards the whole
-        // re-check (options.c:2675-2676/main.c:1552 set it for local/--trust-sender).
-        // upstream: options.c:2729-2730 - `read_batch` sets it too, so a replay
-        // never re-checks the recorded list against the reader's own filters.
-        if self.config.trust_sender || self.local_replay {
+        // re-check; options.c:2730-2731 sets it for `trust_sender || am_server
+        // || read_batch`. A module's own rules are not part of this check:
+        // generator.c:1700-1711 refuses each file they hide.
+        if self.config.trust_sender || !self.config.connection.client_mode || self.local_replay {
             return Ok(());
         }
 
-        // Resolve the receiver's own filter set. A server-receiver compiles the
-        // rules it read off the wire into `filter_chain`; a local-client pull
-        // never reads a wire filter list and keeps its CLI rules in
-        // `config.connection.filter_rules` instead.
+        // The client's own rules: compiled into `filter_chain` by
+        // `populate_client_filter_chains`, or still in their wire form.
         let owned_set;
         let filter_set: &FilterSet = if !self.filter_chain.is_empty() {
             // upstream: exclude.c:1333 - a `:` (per-dir merge) rule sets
@@ -89,19 +90,8 @@ impl ReceiverContext {
             if self.filter_chain.has_per_dir_merge() {
                 return Ok(());
             }
-            // upstream: flist.c:1368 - `check_server_filter(&filter_list, ...)`
-            // consults the CLIENT's rules only. A server-receiver whose chain
-            // had daemon rules prepended re-checks against the client-only
-            // view captured before that merge; the daemon rules keep their own
-            // per-file refusal (`ERROR: daemon refused to receive file`,
-            // generator.c:1662-1675) instead of aborting the session here.
-            match &self.recheck_client_filter {
-                Some(client_set) => client_set,
-                None => self.filter_chain.global(),
-            }
-        } else if self.config.connection.client_mode
-            && !self.config.connection.filter_rules.is_empty()
-        {
+            self.filter_chain.global()
+        } else if !self.config.connection.filter_rules.is_empty() {
             let (set, merge_configs) =
                 parse_wire_filters_for_receiver(&self.config.connection.filter_rules)?;
             if !merge_configs.is_empty() {
@@ -115,25 +105,10 @@ impl ReceiverContext {
 
         // upstream: exclude.c:1022-1027 - an absolute-path rule matches under
         // `curr_dir`, which recv_file_list() sees before any chdir to the
-        // destination on a pull (main.c client_run) and after
-        // do_server_recv()'s change_dir(argv[0]) on a server.
-        let receiving_dir = if self.config.connection.client_mode {
-            PathBuf::from(".")
-        } else {
-            self.config
-                .args
-                .first()
-                .map_or_else(|| PathBuf::from("."), PathBuf::from)
-        };
-        let module_root = self
-            .config
-            .connection
-            .daemon_module_root
-            .as_deref()
-            .and_then(|root| std::fs::canonicalize(root).ok());
-        let abs_root = std::fs::canonicalize(&receiving_dir)
+        // destination on a pull (main.c client_run).
+        let abs_root = std::fs::canonicalize(".")
             .ok()
-            .and_then(|dir| filters::abs_rule_root(&dir, module_root.as_deref()));
+            .and_then(|dir| filters::abs_rule_root(&dir, None));
         let filter_set = filter_set.clone().with_abs_root(abs_root.as_ref());
 
         for entry in entries {

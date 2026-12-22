@@ -4,12 +4,11 @@
 //! exclude. Upstream `recv_file_entry()` (flist.c:1366-1374) re-runs every
 //! received name through `check_server_filter` and aborts with
 //! `RERR_UNSUPPORTED` when a sender smuggles an excluded name into the list.
-//! These tests encode that invariant for both the server-receiver
-//! (`filter_chain` built from the wire rules) and the local-client pull
-//! (`config.connection.filter_rules`), and prove the upstream skip conditions
-//! (`trust_sender`, per-directory merge) as well as the `--delete-excluded`
-//! interaction (it governs local deletion, not what a sender may place in the
-//! file list).
+//! These tests encode that invariant for a client that pulls, with its rules
+//! compiled into `filter_chain` or still in `config.connection.filter_rules`,
+//! and prove the upstream skip conditions (a server, `trust_sender`,
+//! per-directory merge) as well as the `--delete-excluded` interaction (it
+//! governs local deletion, not what a sender may place in the file list).
 
 use std::io;
 
@@ -19,6 +18,14 @@ use protocol::flist::FileEntry;
 
 use super::super::super::ReceiverContext;
 use super::super::support::{test_config, test_handshake};
+use crate::config::ServerConfig;
+
+/// The configuration of a client that pulls.
+fn client_config() -> ServerConfig {
+    let mut config = test_config();
+    config.connection.client_mode = true;
+    config
+}
 
 fn chain_excluding(pattern: &str) -> FilterChain {
     let global = FilterSet::from_rules([FilterRule::exclude(pattern)]).unwrap();
@@ -27,7 +34,7 @@ fn chain_excluding(pattern: &str) -> FilterChain {
 
 #[test]
 fn excluded_name_rejected_via_filter_chain() {
-    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), test_config());
+    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), client_config());
     ctx.set_filter_chain(chain_excluding("*.log"));
     ctx.file_list
         .push(FileEntry::new_directory(".".into(), 0o755));
@@ -46,7 +53,7 @@ fn excluded_name_rejected_via_filter_chain() {
 
 #[test]
 fn included_names_pass_via_filter_chain() {
-    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), test_config());
+    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), client_config());
     ctx.set_filter_chain(chain_excluding("*.log"));
     ctx.file_list
         .push(FileEntry::new_directory(".".into(), 0o755));
@@ -63,7 +70,7 @@ fn included_names_pass_via_filter_chain() {
 fn trust_sender_skips_recheck() {
     // upstream: flist.c:1475 - `!trust_sender_filter` guards the re-check; a
     // local transfer or `--trust-sender` skips it entirely.
-    let mut config = test_config();
+    let mut config = client_config();
     config.trust_sender = true;
     let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
     ctx.set_filter_chain(chain_excluding("*.log"));
@@ -77,7 +84,7 @@ fn trust_sender_skips_recheck() {
 #[test]
 fn empty_filter_chain_is_a_no_op() {
     // No receiver-owned rules: a normal transfer must not be disturbed.
-    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), test_config());
+    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), client_config());
     ctx.file_list
         .push(FileEntry::new_file("anything.log".into(), 20, 0o644));
 
@@ -94,7 +101,7 @@ fn per_dir_merge_defers_to_sender() {
     chain.add_merge_config(DirMergeConfig::new(".rsync-filter"));
     assert!(chain.has_per_dir_merge());
 
-    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), test_config());
+    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), client_config());
     ctx.set_filter_chain(chain);
     ctx.file_list
         .push(FileEntry::new_file("debug.log".into(), 20, 0o644));
@@ -108,8 +115,7 @@ fn client_pull_excluded_name_rejected() {
     // Local-client pull: the client never reads a wire filter list, so its own
     // CLI rules live in `config.connection.filter_rules`. The receiver must
     // still reject an excluded name the remote sender should not have sent.
-    let mut config = test_config();
-    config.connection.client_mode = true;
+    let mut config = client_config();
     config.connection.filter_rules = vec![FilterRuleWireFormat::exclude("*.log".to_owned())];
     let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
     ctx.file_list
@@ -131,7 +137,7 @@ fn delete_excluded_does_not_weaken_recheck() {
     // sender-side rules regardless of --delete-excluded. --delete-excluded
     // governs which local destination files may be deleted, not which names a
     // sender may place in the file list, so an excluded name is still rejected.
-    let mut config = test_config();
+    let mut config = client_config();
     config.deletion.delete_excluded = true;
     let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
     ctx.set_filter_chain(chain_excluding("*.log"));
@@ -154,7 +160,7 @@ fn anchored_dir_exclude_does_not_reject_included_children() {
     let global =
         FilterSet::from_rules([FilterRule::include("**/bar"), FilterRule::exclude("/bar")])
             .unwrap();
-    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), test_config());
+    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), client_config());
     ctx.set_filter_chain(FilterChain::new(global));
     ctx.file_list
         .push(FileEntry::new_directory(".".into(), 0o755));
@@ -181,8 +187,7 @@ fn directory_only_wire_rule_does_not_reject_files_under_it() {
     // file like `bar/down/to/foo/+ file3` that the sender legitimately sent.
     // Before honoring `directory_only`, the receiver's `foo/*` matched the
     // file and aborted with RERR_UNSUPPORTED.
-    let mut config = test_config();
-    config.connection.client_mode = true;
+    let mut config = client_config();
     config.connection.filter_rules = vec![
         FilterRuleWireFormat::include("**/bar".to_owned()),
         FilterRuleWireFormat::exclude("foo/*".to_owned()).with_directory_only(true),
@@ -210,8 +215,7 @@ fn directory_only_wire_rule_still_rejects_a_smuggled_directory() {
     // The dir-only fix must not disable the guard: a directory the rule DOES
     // exclude (a subdirectory of foo) is still rejected if a sender smuggles it
     // into the list. Mirrors upstream keeping `- foo/*/` effective for dirs.
-    let mut config = test_config();
-    config.connection.client_mode = true;
+    let mut config = client_config();
     config.connection.filter_rules =
         vec![FilterRuleWireFormat::exclude("foo/*".to_owned()).with_directory_only(true)];
     let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
@@ -225,86 +229,36 @@ fn directory_only_wire_rule_still_rejects_a_smuggled_directory() {
 }
 
 #[test]
-fn daemon_rules_merged_into_the_chain_are_screened_out_of_the_recheck() {
-    // upstream: flist.c:1368 - `check_server_filter(&filter_list, ...)` runs
-    // the CLIENT's rules only; `daemon_filter_list` never joins that list. oc
-    // prepends the daemon rules to `filter_chain`, so the re-check must use
-    // the client-only view captured before the merge.
-    //
-    // MEASURED against rsync 3.5.0: a module with
-    // `filter = risk bar protect *` receiving a push of `src1` refuses that
-    // one file (`ERROR: daemon refused to receive file "src1"`, exit 23).
-    // Re-checking the merged chain instead aborted the whole session with
-    // RERR_UNSUPPORTED (exit 4) and skipped the deletion pass.
-    use protocol::filters::RuleType;
+fn a_server_accepts_names_its_rules_exclude() {
+    // upstream: options.c:2730-2731 - `am_server` sets trust_sender_filter. The
+    // rules a server receives come from its client, which is the sender, so
+    // they say what to protect from deletion, not what the client may send. A
+    // module's own rules refuse each file they hide in the generator
+    // (generator.c:1700-1711) and must not end the session here.
+    for daemon_rules in [
+        Vec::new(),
+        vec![FilterRuleWireFormat::exclude("debug.*".to_owned())],
+    ] {
+        let mut config = test_config();
+        assert!(!config.connection.client_mode && !config.trust_sender);
+        config.daemon_filter_rules = daemon_rules;
+        let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
+        ctx.apply_received_filter_rules(vec![FilterRuleWireFormat::exclude("*.log".to_owned())])
+            .expect("the rules compile");
+        assert!(!ctx.filter_chain.is_empty(), "the rules must be in place");
+        ctx.file_list
+            .push(FileEntry::new_file("debug.log".into(), 20, 0o644));
 
-    let mut config = test_config();
-    config.daemon_filter_rules = vec![
-        FilterRuleWireFormat {
-            rule_type: RuleType::Include,
-            pattern: "bar".into(),
-            ..FilterRuleWireFormat::default()
-        },
-        FilterRuleWireFormat {
-            rule_type: RuleType::Exclude,
-            pattern: "*".into(),
-            ..FilterRuleWireFormat::default()
-        },
-    ];
-    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
-    ctx.apply_received_filter_rules(Vec::new())
-        .expect("daemon-only rules compile");
-    assert!(
-        !ctx.filter_chain.is_empty(),
-        "fixture must exercise the merged-chain branch, or the pin is vacuous"
-    );
-
-    ctx.file_list
-        .push(FileEntry::new_directory(".".into(), 0o755));
-    ctx.file_list
-        .push(FileEntry::new_file("src1".into(), 10, 0o644));
-
-    ctx.recheck_received_filter().expect(
-        "a daemon rule must not reject a received name here - its refusal is \
-         the per-file `daemon refused to receive file` check, not a session abort",
-    );
-}
-
-#[test]
-fn client_rules_still_reject_alongside_daemon_rules() {
-    // Non-vacuity companion: the client-only view is a real rule set, not a
-    // disabled re-check. With daemon rules present AND a client exclude, a
-    // smuggled client-excluded name still aborts.
-    use protocol::filters::RuleType;
-
-    let mut config = test_config();
-    config.daemon_filter_rules = vec![FilterRuleWireFormat {
-        rule_type: RuleType::Exclude,
-        pattern: "keepout".into(),
-        ..FilterRuleWireFormat::default()
-    }];
-    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
-    ctx.apply_received_filter_rules(vec![FilterRuleWireFormat::exclude("*.log".to_owned())])
-        .expect("combined rules compile");
-
-    ctx.file_list
-        .push(FileEntry::new_directory(".".into(), 0o755));
-    ctx.file_list
-        .push(FileEntry::new_file("debug.log".into(), 20, 0o644));
-
-    let err = ctx.recheck_received_filter().unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::Unsupported);
-    assert_eq!(
-        err.to_string(),
-        "ERROR: rejecting excluded file-list name: debug.log"
-    );
+        ctx.recheck_received_filter()
+            .expect("a server trusts its client's filtering");
+    }
 }
 
 #[test]
 fn transfer_root_never_rejected() {
     // upstream: flist.c:1248 - the transfer root (`.`) is exempt from the
     // re-check even when a catch-all exclude would otherwise match it.
-    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), test_config());
+    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), client_config());
     ctx.set_filter_chain(chain_excluding("*"));
     ctx.file_list
         .push(FileEntry::new_directory(".".into(), 0o755));
