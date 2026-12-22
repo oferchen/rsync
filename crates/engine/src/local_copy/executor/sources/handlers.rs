@@ -155,17 +155,20 @@ pub(super) fn handle_directory_contents_copy(
     // so no extra prefix in the relative path.
     context.set_safety_depth_offset(0);
 
-    if !read_operand_attrs(context, source_path, metadata, Path::new(".")) {
+    // A trailing-slash source is listed as "." (DOTDIR_NAME), but under
+    // `--relative` as the directory itself (SLASH_ENDING_NAME).
+    // upstream: flist.c:2893-2907 send_file_list()
+    let listed_name = relative_root
+        .and_then(|root| non_empty_path(root.as_path()))
+        .unwrap_or_else(|| Path::new("."));
+    if !read_operand_attrs(context, source_path, metadata, listed_name) {
         return Ok(true);
     }
-    // upstream: flist.c:send_file_list() - a trailing-slash source becomes
-    // "." (DOTDIR_NAME) as the first flist entry. Capture this root entry
-    // so the batch file matches upstream's wire format.
     capture_batch_file_entry(
         context,
         source_path,
         &target_root,
-        Path::new("."),
+        listed_name,
         metadata,
         EntryOrigin::Operand,
         0,

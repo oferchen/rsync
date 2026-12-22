@@ -1353,6 +1353,9 @@ fn batch_of_relative_operands_replays() {
     for operands in [
         &["/./a/b/c"][..],
         &["/./a/b/k/g"],
+        // A slash at the end does not make it ".": the list names `a/b`.
+        &["/./a/b/"],
+        &["/./a/"],
         &["/./a/b/c", "/./a/b/k/g", "/./a/m"],
         &["/././a/m", "/./top"],
         // The second operand lists the directory the first one implied.
@@ -1370,6 +1373,61 @@ fn batch_of_relative_operands_replays() {
                 &["-aR", "--no-inc-recursive", &protocol],
             ] {
                 assert_batches_replay_as_copied(&build_relative_src, flags, operands);
+            }
+        }
+    }
+}
+
+/// One operand inside another lists the inner directory twice: once walked or
+/// implied, once named. Every program must copy the same tree, modes and times
+/// of the parents included, and a batch must replay with the same rows.
+#[test]
+fn batch_of_overlapping_relative_operands_replays() {
+    const TIMES: [(&str, i64); 3] = [
+        ("d/a/s", 1_580_000_000),
+        ("d/a", 1_570_000_000),
+        ("d", 1_560_000_000),
+    ];
+    let build = |src: &Path| {
+        for name in ["d/top", "d/a/f", "d/a/s/g"] {
+            let path = src.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            fs::write(path, format!("data of {name}")).expect("write source");
+        }
+        for (name, mode) in [("d", 0o750), ("d/a", 0o700)] {
+            fs::set_permissions(src.join(name), fs::Permissions::from_mode(mode)).expect("chmod");
+        }
+    };
+    for operands in [
+        ["/./d", "/./d/a"],
+        ["/./d/a", "/./d"],
+        ["/./d/a", "/./d/"],
+        ["/./d/", "/./d/a"],
+    ] {
+        for protocol in ["28", "29", "30", "31", "32"] {
+            let protocol = format!("--protocol={protocol}");
+            for extra in [&[][..], &["--no-inc-recursive"], &["--no-implied-dirs"]] {
+                let Some(harness) = ParityHarness::new(&build, &|_| {}) else {
+                    return;
+                };
+                for (name, time) in TIMES {
+                    test_support::file_times::set_file_mtime(
+                        harness.src.join(name),
+                        FileTime::from_unix_time(time, 0),
+                    )
+                    .expect("set directory time");
+                }
+                let flags = [&["-aiR", &protocol][..], extra].concat();
+                let [upstream, oc] = assert_harness_batches_replay(&harness, &flags, &operands);
+                let cell = format!("{flags:?} {operands:?}");
+                assert_eq!(oc.copied, upstream.copied, "{cell}: the copies differ");
+                // Without the parent's attributes the copy of `d/a` leaves work
+                // for the later `d`: 3.5.2 sorts both operands into one list
+                // first, a local copy takes them in turn and has more rows.
+                if operands[0] == "/./d/a" && extra == ["--no-implied-dirs"] {
+                    continue;
+                }
+                assert_eq!(oc.replay_rows, upstream.replay_rows, "{cell}: rows");
             }
         }
     }
@@ -1504,10 +1562,25 @@ fn record_relative(
 /// program while it records a batch, then replays both batches with both
 /// programs: every replay must exit 0 and make the tree the copy made.
 fn assert_batches_replay_as_copied(build: &dyn Fn(&Path), flags: &[&str], operands: &[&str]) {
-    let Some(harness) = ParityHarness::new(build, &|_| {}) else {
-        return;
-    };
-    for (program, bin) in [("upstream", &harness.upstream), ("oc", &harness.oc)] {
+    if let Some(harness) = ParityHarness::new(build, &|_| {}) {
+        assert_harness_batches_replay(&harness, flags, operands);
+    }
+}
+
+/// What one program copied, and what the replays of its batch printed.
+struct RecordedCopy {
+    copied: BTreeMap<String, String>,
+    replay_rows: Vec<String>,
+}
+
+/// [`assert_batches_replay_as_copied`] on a prepared harness; returns the
+/// results of rsync 3.5.2 and of oc-rsync.
+fn assert_harness_batches_replay(
+    harness: &ParityHarness,
+    flags: &[&str],
+    operands: &[&str],
+) -> [RecordedCopy; 2] {
+    [("upstream", &harness.upstream), ("oc", &harness.oc)].map(|(program, bin)| {
         let batch = harness.temp.path().join(format!("{program}.batch"));
         let copied = harness.temp.path().join(format!("{program}-copied"));
         fs::create_dir(&copied).expect("create destination");
@@ -1521,6 +1594,7 @@ fn assert_batches_replay_as_copied(build: &dyn Fn(&Path), flags: &[&str], operan
         assert_eq!(recorded.status.code(), Some(0), "{program}: recording");
         let expected = snapshot_tree(&copied);
         assert!(!expected.is_empty(), "{program}: the copy made files");
+        let mut replay_rows = Vec::new();
         for (label, replayer) in [
             ("oc-replay", &harness.oc),
             ("upstream-replay", &harness.upstream),
@@ -1534,8 +1608,13 @@ fn assert_batches_replay_as_copied(build: &dyn Fn(&Path), flags: &[&str], operan
                 String::from_utf8_lossy(&replay.output.stderr)
             );
             assert_eq!(replay.tree, expected, "{cell}");
+            replay_rows.push(String::from_utf8_lossy(&replay.output.stdout).into_owned());
         }
-    }
+        RecordedCopy {
+            copied: expected,
+            replay_rows,
+        }
+    })
 }
 
 /// Operands that hold the same name put it in the file list twice. The reader
