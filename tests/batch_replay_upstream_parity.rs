@@ -1376,39 +1376,51 @@ fn assert_batches_replay_as_copied(build: &dyn Fn(&Path), flags: &[&str], operan
 /// (flist.c:3609-3646, receiver.c:890-898); two `dir/` operands always share
 /// the name ".". A shared directory sends one merged list, under the first of
 /// the two (flist.c:2683-2697).
+///
+/// The operand directories are old: a second "." whose time matches the
+/// destination's to the second changes nothing, so no record names it.
 #[test]
 fn batch_of_operands_with_a_common_name_replays() {
-    let build = |src: &Path| {
-        for name in [
-            "one/d/b",
-            "one/z",
-            "one/both",
-            "one/x",
-            "one/w/in",
-            "one/c/p",
-            "one/c/r/s",
-            "two/c/r/t",
-            "two/c/q",
-            "two/y",
-            "two/both",
-            "two/x/in",
-            "two/w",
-        ] {
-            let path = src.join(name);
-            fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
-            fs::write(path, format!("data of {name}")).expect("write source");
-        }
-        fs::hard_link(src.join("two/both"), src.join("one/a-link")).expect("link");
-    };
-    for protocol in [
-        "--protocol=28",
-        "--protocol=29",
-        "--protocol=30",
-        "--protocol=32",
-    ] {
-        for flags in ["-a", "-aH"] {
-            for operands in [["/one/", "/two/"], ["/two/", "/one/"]] {
-                assert_batches_replay_as_copied(&build, &[flags, protocol], &operands);
+    let unshared: &[&str] = &["one/d/b", "one/z", "two/c/q", "two/y"];
+    let shared: &[&str] = &[
+        "one/c/p",
+        "one/c/r/s",
+        "one/both",
+        "one/x",
+        "one/w/in",
+        "two/c/q",
+        "two/c/r/t",
+        "two/both",
+        "two/x/in",
+        "two/w",
+    ];
+    for names in [unshared, shared] {
+        let build = |src: &Path| {
+            for name in names {
+                let path = src.join(name);
+                fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+                fs::write(path, format!("data of {name}")).expect("write source");
+            }
+            let last = names[names.len() - 1];
+            fs::hard_link(src.join(last), src.join("one/a-link")).expect("link");
+            for operand in ["one", "two"] {
+                test_support::file_times::set_file_mtime(
+                    src.join(operand),
+                    FileTime::from_unix_time(1_600_000_000, 0),
+                )
+                .expect("set operand time");
+            }
+        };
+        for protocol in ["28", "29", "30", "31", "32"] {
+            let protocol = format!("--protocol={protocol}");
+            for flags in [
+                &["-a", &protocol][..],
+                &["-aH", &protocol],
+                &["-a", "--no-inc-recursive", &protocol],
+            ] {
+                for operands in [["/one/", "/two/"], ["/two/", "/one/"]] {
+                    assert_batches_replay_as_copied(&build, flags, &operands);
+                }
             }
         }
     }
