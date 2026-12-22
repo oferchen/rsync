@@ -1006,17 +1006,44 @@ fn a_replay_reports_the_deletions_max_delete_refused() {
     stamp(&cwd.join("s/f"), SRC_MTIME);
     stamp(&cwd.join("s"), SRC_MTIME);
     fs::create_dir(cwd.join("empty")).expect("create dest");
-    record_with_oc(cwd, &["-rlpt"], "B", "s/", "empty/");
+    record_with_oc(cwd, &["-rlpt"], "inc", "s/", "empty/");
+    record_with_oc(
+        cwd,
+        &["-rlpt", "--no-inc-recursive"],
+        "whole",
+        "s/",
+        "empty/",
+    );
 
     let mut bins = vec![("oc", oc_rsync())];
     bins.extend(upstream_rsync().map(|bin| ("up", bin)));
-    for (case, (blocked, flags, code, skipped)) in [
-        (false, &["--delete", "--max-delete=1"][..], 25, Some(2)),
-        (false, &["--delete-delay", "--max-delete=0"], 25, Some(3)),
-        (false, &["--delete-after", "--max-delete=1"], 25, Some(2)),
-        (false, &["--delete", "--max-delete=3"], 0, None),
-        (true, &["--force", "--max-delete=1"], 23, Some(2)),
-        (true, &["--force", "--max-delete=3"], 0, None),
+    let read = |batch: &str| format!("--read-batch={batch}");
+    for (case, (blocked, batch, flags, code, skipped)) in [
+        (
+            false,
+            "inc",
+            &["--delete", "--max-delete=1"][..],
+            25,
+            Some(2),
+        ),
+        (
+            false,
+            "inc",
+            &["--delete-delay", "--max-delete=0"],
+            25,
+            Some(3),
+        ),
+        (
+            false,
+            "whole",
+            &["--delete-after", "--max-delete=1"],
+            25,
+            Some(2),
+        ),
+        (false, "inc", &["--delete-after", "--max-delete=1"], 1, None),
+        (false, "inc", &["--delete", "--max-delete=3"], 0, None),
+        (true, "inc", &["--force", "--max-delete=1"], 23, Some(2)),
+        (true, "inc", &["--force", "--max-delete=3"], 0, None),
     ]
     .into_iter()
     .enumerate()
@@ -1031,7 +1058,7 @@ fn a_replay_reports_the_deletions_max_delete_refused() {
                 }
                 let before = tree(&cwd.join(&dest));
                 let mode: &[&str] = if dry { &["-n"] } else { &[] };
-                let args = [&["-rlpt"], mode, flags, &["--read-batch=B", &dest]].concat();
+                let args = [&["-rlpt"], mode, flags, &[&read(batch), &dest]].concat();
                 let out = run(bin, cwd, &args);
                 let what = format!("{name} {args:?}: {out:?}");
                 assert_eq!(out.code, Some(code), "{what}");
@@ -1043,7 +1070,16 @@ fn a_replay_reports_the_deletions_max_delete_refused() {
                 let expected = skipped
                     .map(|n| format!("Deletions stopped due to --max-delete limit ({n} skipped)"));
                 assert_eq!(notices, expected.iter().collect::<Vec<_>>(), "{what}");
-                if dry {
+                // --delete-after turns incremental recursion off, so a batch
+                // recorded with it is refused (compat.c:175-178, :789-794).
+                let refused = code == 1;
+                assert_eq!(
+                    refused,
+                    out.stderr.iter().any(|line| line
+                        .contains("Incompatible options specified for inc-recursive batch file.")),
+                    "{what}"
+                );
+                if dry || refused {
                     assert_eq!(before, tree(&cwd.join(&dest)), "{what}");
                 }
             }
