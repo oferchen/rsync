@@ -149,6 +149,62 @@ fn an_option_value_that_looks_like_no_iconv_keeps_the_conversion() {
     );
 }
 
+/// Under `-s` the server parses the client's options in two passes, and only
+/// the first decides how files are numbered (options.c:2232-2237). A remote
+/// option that adds or clears `--iconv` arrives in the second.
+const SECOND_PASS_ICONV: [&[&str]; 2] = [
+    &["-s", "--iconv=utf-8", "-M--no-iconv"],
+    &["-s", "-M--iconv=utf-8"],
+];
+
+#[test]
+fn the_second_argument_pass_does_not_change_how_files_are_numbered() {
+    for options in SECOND_PASS_ICONV {
+        Fixture::new("utf-8").assert_round_trip(&test_support::oc_rsync_bin(), options);
+    }
+}
+
+#[test]
+fn a_remote_shell_server_numbers_files_by_the_first_argument_pass() {
+    let oc = test_support::oc_rsync_bin();
+    let rsync_path = format!("--rsync-path={}", oc.display());
+    for options in SECOND_PASS_ICONV {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = |name: &str| dir.path().join(name);
+        fill(&path("src"));
+        assert_listing_is_unsorted(&path("src"));
+        fs::write(path("rsh"), "shift\nexec \"$@\"\n").expect("write rsh");
+        let rsh = format!("sh {}", path("rsh").display());
+        let src = path("src").display().to_string();
+        for (from, to, written) in [
+            (
+                format!("{src}/"),
+                format!("h:{}/", path("pushed").display()),
+                "pushed",
+            ),
+            (
+                format!("h:{src}/"),
+                format!("{}/", path("pulled").display()),
+                "pulled",
+            ),
+        ] {
+            let output = Command::new(&oc)
+                .args(["-r", "-e", &rsh, &rsync_path])
+                .args(options)
+                .args([&from, &to])
+                .output()
+                .expect("run client");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{written} {options:?}: {stderr}");
+            assert_eq!(
+                tree(&path(written)),
+                tree(&path("src")),
+                "{written} {options:?}"
+            );
+        }
+    }
+}
+
 /// Without a converter the daemon would number its files in another order than
 /// the client, so the session has to end before anything is written
 /// (rsync.c:131-135 exits RERR_UNSUPPORTED).

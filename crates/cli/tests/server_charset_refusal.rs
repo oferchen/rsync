@@ -31,7 +31,8 @@ fn server(sender: bool, charset: &str) -> Output {
 
 #[test]
 fn a_server_refuses_a_charset_it_cannot_open() {
-    for charset in ["bogus", "utf-16le"] {
+    // `-` turns conversion off only on the client (upstream options.c:2233).
+    for charset in ["bogus", "utf-16le", "-"] {
         for (sender, role) in [(false, "[Receiver="), (true, "[sender=")] {
             let output = server(sender, charset);
             let stderr = String::from_utf8_lossy(&output.stderr);

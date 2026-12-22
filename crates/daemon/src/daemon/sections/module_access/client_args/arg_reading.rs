@@ -232,7 +232,7 @@ fn abandon_client_args(
     ctx: &mut ModuleRequestContext<'_>,
     error: &io::Error,
     deadline: &HandshakeDeadline,
-) -> Option<Vec<String>> {
+) {
     let timed_out = deadline.expired();
     if let Some(log) = ctx.log_sink {
         if timed_out {
@@ -246,7 +246,6 @@ fn abandon_client_args(
     if timed_out {
         *ctx.session_exit_code = Some(SessionExit::Refused(ExitCode::Timeout));
     }
-    None
 }
 
 /// Reads and logs client arguments, handling the two-phase secluded-args
@@ -257,7 +256,9 @@ fn abandon_client_args(
 /// Phase 2: read the full argument list via `recv_secluded_args()`.
 ///
 /// Returns the effective client arguments on success, or `None` once a failed
-/// read has been logged.
+/// read has been logged. The flag beside them says whether phase 1 asked for
+/// `--iconv`, which alone decides how files are numbered (options.c:2232-2237);
+/// phase 2 can only change the conversion.
 ///
 /// # Upstream Reference
 ///
@@ -266,7 +267,7 @@ fn read_and_log_client_args(
     ctx: &mut ModuleRequestContext<'_>,
     negotiated_protocol: Option<ProtocolVersion>,
     module_timeout: Option<NonZeroU64>,
-) -> io::Result<Option<Vec<String>>> {
+) -> io::Result<Option<(Vec<String>, bool)>> {
     // upstream: clientserver.c:1153-1155 - the module's own `timeout` bounds the
     // argv read, armed ONCE before `@RSYNCD: OK` and spanning BOTH `read_args()`
     // calls, then disarmed at :1169:
@@ -290,8 +291,12 @@ fn read_and_log_client_args(
         negotiated_protocol,
     ) {
         Ok(args) => args,
-        Err(err) => return Ok(abandon_client_args(ctx, &err, &deadline)),
+        Err(err) => {
+            abandon_client_args(ctx, &err, &deadline);
+            return Ok(None);
+        }
     };
+    let unsorted_flist = client_requests_iconv(&phase1_args);
 
     // Detect secluded-args flag in phase-1 args.
     // upstream: clientserver.c:1084 - if (protect_args && ret)
@@ -332,7 +337,10 @@ fn read_and_log_client_args(
             Some(protocol::secluded_args::BIGPATHBUFLEN),
         ) {
             Ok(full_args) => merge_secluded_args(phase1_args, full_args),
-            Err(err) => return Ok(abandon_client_args(ctx, &err, &deadline)),
+            Err(err) => {
+                abandon_client_args(ctx, &err, &deadline);
+                return Ok(None);
+            }
         }
     } else {
         // upstream: clientserver.c:1077 - first `read_args()` call passes
@@ -356,5 +364,5 @@ fn read_and_log_client_args(
     // runs later, once the argv is parsed and the hooks have fired. See
     // `log_daemon_request`.
 
-    Ok(Some(client_args))
+    Ok(Some((client_args, unsorted_flist)))
 }

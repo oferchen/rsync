@@ -158,10 +158,13 @@ fn bundle_takes_next_arg(bundle: &str) -> bool {
 /// `iconv_opt` and `--no-iconv` clears it; clientserver.c:1280 tests the result.
 ///
 /// The value of another option is never read as an option, even when it looks
-/// like one (`--backup-dir --no-iconv`), and `--` ends the options.
-fn client_requests_iconv(option_args: &[String]) -> bool {
+/// like one (`--backup-dir --no-iconv`). `--` and the `.` before the paths end
+/// the options.
+fn client_requests_iconv(client_args: &[String]) -> bool {
     let mut requested = false;
-    let mut args = option_args.iter().take_while(|arg| *arg != "--");
+    let mut args = client_args
+        .iter()
+        .take_while(|arg| *arg != "--" && *arg != ".");
     while let Some(arg) = args.next() {
         let Some(option) = arg.strip_prefix("--") else {
             if arg.strip_prefix('-').is_some_and(bundle_takes_next_arg) {
@@ -175,7 +178,8 @@ fn client_requests_iconv(option_args: &[String]) -> bool {
         };
         match name {
             "iconv" => requested = true,
-            "no-iconv" => requested = false,
+            // upstream: popt refuses a value here (POPT_ARG_NONE).
+            "no-iconv" if !joined => requested = false,
             _ => {}
         }
         if !joined && VALUE_OPTIONS.contains(&name) {

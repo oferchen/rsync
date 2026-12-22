@@ -1293,7 +1293,7 @@ impl ReceiverContext {
     ///   array is sorted; "both sides will use the unsorted index number for
     ///   each item".
     pub(in crate::receiver) fn iconv_reorder_suppressed(&self) -> bool {
-        self.config.connection.iconv.is_some()
+        self.config.connection.needs_unsorted_flist()
     }
 
     /// Resolves the xattr list for a file entry from the cached `FileListReader`.

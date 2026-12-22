@@ -90,6 +90,9 @@ mod iconv_charset_converter_tests {
             (&["--iconv=utf-8", "-Tdir", "--no-iconv"], false),
             (&["-logDtpre.iLsfxCIvu", "--iconv=utf-8"], true),
             (&["--", "--iconv=utf-8"], false),
+            (&["--server", ".", "--iconv=utf-8"], false),
+            // popt refuses a value for --no-iconv, so it clears nothing.
+            (&["--iconv=utf-8", "--no-iconv=x"], true),
         ] {
             let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
             assert_eq!(client_requests_iconv(&args), expected, "{args:?}");

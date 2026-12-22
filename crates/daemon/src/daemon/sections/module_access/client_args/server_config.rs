@@ -210,6 +210,7 @@ fn daemon_message_route(
 fn build_server_config(
     ctx: &mut ModuleRequestContext<'_>,
     client_args: &[String],
+    unsorted_flist: bool,
     module: &ModuleRuntime,
     served_root: &core::server::ServedRoot,
     protocol_version: Option<ProtocolVersion>,
@@ -548,15 +549,16 @@ fn build_server_config(
                 .unwrap_or_default();
             // upstream: clientserver.c:763-768 opens the module's `charset =`
             // converter, and :1279-1290 closes it again unless the client sent
-            // --iconv. A converter kept without --iconv leaves this side's file
-            // list unsorted while the client sorts its own, so the two number
-            // the files differently and contents land under the wrong names.
+            // --iconv. How files are numbered is the first arg pass's choice
+            // (options.c:2232-2237) and must match the client's, or contents
+            // land under the wrong names.
             //
             // Deviation: 3.5.2 opens the charset at module selection, so one
             // it cannot open ends every session. It is opened here only when
             // the client wants it, because iconv(3) knows charsets that
             // `encoding_rs` does not (cp850) and such a module still serves
             // clients that send no --iconv.
+            cfg.connection.unsorted_flist = Some(unsorted_flist);
             if client_requests_iconv(option_args) {
                 match resolve_module_charset_converter(module.charset.as_deref()) {
                     Ok(converter) => cfg.connection.iconv = converter,

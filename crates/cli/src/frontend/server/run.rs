@@ -876,7 +876,7 @@ where
                 // file list. The client already numbers its files in unsorted
                 // order (options.c:2232-2236), so serving it without a
                 // converter stores contents under other files' names.
-                if let Err(refusal) = setting.validate_charsets() {
+                if let Err(refusal) = setting.validate_server_charsets() {
                     let code = core::exit_code::ExitCode::Unsupported;
                     let who = Role::who_am_i(true, long_flags.is_sender, ProcessPhase::BeforeFork);
                     let _ = logging::escape::write_terminal_line(stderr, &refusal);
@@ -894,6 +894,12 @@ where
                 return 1;
             }
         }
+    }
+    // upstream: options.c:2232-2237 - the command line alone decides how files
+    // are numbered; the args read off stdin can only change the conversion.
+    if secluded_args {
+        let first_pass = parse_server_long_flags(&args[1..]);
+        config.connection.unsorted_flist = Some(first_pass.iconv.is_some());
     }
     // upstream: main.c:1960-1962 - a server that saw `-s` reads its args off
     // stdin with protect_args set, which compat.c:820 then consults.

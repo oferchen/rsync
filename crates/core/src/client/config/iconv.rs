@@ -134,6 +134,24 @@ impl IconvSetting {
         Ok(())
     }
 
+    /// [`validate_charsets`](Self::validate_charsets) for a `--server`, where
+    /// `-` is a charset name like any other and cannot be opened.
+    ///
+    /// # Errors
+    ///
+    /// Returns the upstream-format `iconv_open("UTF-8", "<charset>") failed`
+    /// text for the first charset that cannot be opened.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `options.c:2233` - `-` turns conversion off only `if (!am_server)`
+    pub fn validate_server_charsets(&self) -> Result<(), String> {
+        match self {
+            Self::Disabled => Self::check_charset("-"),
+            _ => self.validate_charsets(),
+        }
+    }
+
     /// Returns upstream's failure text when `charset` cannot be opened
     /// against the UTF-8 wire charset.
     fn check_charset(charset: &str) -> Result<(), String> {
