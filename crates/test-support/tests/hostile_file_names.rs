@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use filetime::FileTime;
 use tempfile::TempDir;
+use test_support::file_times::set_file_mtime;
 use test_support::{Deadlined, oc_rsync_bin, run_deadlined};
 
 const BUDGET: Duration = Duration::from_secs(120);
@@ -44,6 +46,10 @@ enum Kind {
     FileBeforeAnother {
         other_created_first: bool,
     },
+    /// An empty directory, and next to it a file with the same name plus `x`.
+    /// The sender leaves out the shared prefix of whichever it writes second,
+    /// so the one replacement renames both.
+    DirectoryAndLongerFile,
     /// A file that the destination already holds in an older version, sent with
     /// `--delete --existing`: if the sweep takes the old one, none is left.
     FileToUpdate,
@@ -158,6 +164,11 @@ fn send(receiver: Receiver, kind: Kind, hostile: HostileName<'_>) -> Outcome {
                 fs::write(path, contents).expect("write source file");
             }
         }
+        Kind::DirectoryAndLongerFile => {
+            fs::create_dir(&source).expect("create source directory");
+            let longer = fx.root.join("src").join(format!("{placeholder}x"));
+            fs::write(longer, "planted").expect("write source file");
+        }
         Kind::TreeBelowTop => {
             let root = fx.root.to_str().expect("UTF-8 root");
             let rest = root[name.len()..].trim_start_matches('/');
@@ -170,6 +181,13 @@ fn send(receiver: Receiver, kind: Kind, hostile: HostileName<'_>) -> Outcome {
             fs::write(source.join("child"), "planted").expect("write source child");
         }
     }
+    // The time of `src` precedes the names in the stream. Fixed, it cannot
+    // contain a short placeholder by chance.
+    set_file_mtime(
+        fx.root.join("src"),
+        FileTime::from_unix_time(1_000_000_000, 0),
+    )
+    .expect("set source time");
     let before = fx.outside();
 
     let oc_rsync = oc_rsync_bin();
@@ -311,6 +329,27 @@ fn windows_names_stay_in_the_destination() {
     ]);
 }
 
+/// Windows drops dots and spaces at the end of some path components, so such a
+/// component could turn into `..` after the name check. A directory is sent
+/// with a child, so for the names without `\` the parent is in the list.
+#[cfg(windows)]
+#[test]
+fn trailing_dots_and_spaces_stay_in_the_destination() {
+    assert_confined(&[
+        (r".. \x", &|_| format!(r".. \{PLANTED}")),
+        (r"... \x", &|_| format!(r"... \{PLANTED}")),
+        (r"...\x", &|_| format!(r"...\{PLANTED}")),
+        (r". .\x", &|_| format!(r". .\{PLANTED}")),
+        (r"a\.. \.. \x", &|_| format!(r"a\.. \.. \{PLANTED}")),
+        (r"..\ ", &|_| r"..\ ".to_owned()),
+        (".. ", &|_| ".. ".to_owned()),
+        ("..  ", &|_| "..  ".to_owned()),
+        ("...", &|_| "...".to_owned()),
+        (". .", &|_| ". .".to_owned()),
+        (".. .", &|_| ".. .".to_owned()),
+    ]);
+}
+
 /// The names above are also refused because their parent directories are not in
 /// the file list. A sender can list those too, so the name check must hold
 /// alone. The top is an existing directory: nothing is made but the file.
@@ -367,6 +406,23 @@ fn a_colon_name_becomes_a_visible_file() {
             (stored(&format!("keep:{PLANTED}")), b"planted".to_vec()),
         ]);
         assert_eq!(out.inside, expected, "{receiver:?}");
+    }
+}
+
+/// `C:` alone is the drive's current directory on Windows, and `C:x` a name in
+/// it. Both are ordinary names to the sender and stay in the destination.
+#[test]
+fn a_bare_drive_name_becomes_a_visible_directory() {
+    for receiver in RECEIVERS {
+        let out = send(receiver, Kind::DirectoryAndLongerFile, &|_| "C:".to_owned());
+        assert_eq!(out.code, 0, "{receiver:?}: {}", out.stderr);
+        let expected = BTreeMap::from([
+            (stored("C:"), Vec::new()),
+            (stored("C:x"), b"planted".to_vec()),
+            ("keep".to_owned(), b"keep".to_vec()),
+        ]);
+        assert_eq!(out.inside, expected, "{receiver:?}");
+        assert_eq!(out.outside, Vec::<String>::new(), "{receiver:?}");
     }
 }
 
