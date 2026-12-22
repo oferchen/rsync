@@ -573,6 +573,7 @@ The other seven have no PR to list: CVE-2026-53801, 70455, 70457 and 70460 are f
 - Flush the file list once, after the id lists and the end marker, as upstream `send_file_list()` does (#8206)
 
 **Remote pulls and pushes**
+- A push, pull or daemon transfer into an oc-rsync receiver no longer ends with exit 11 and the files after it missing when the sender cannot open a file that follows one of 64 KiB or more; the file is skipped, all others are copied and the run exits 23, as rsync 3.5.2 does (#9251)
 - A push to an oc-rsync server no longer ends with exit 11 and nothing transferred when the sender cannot open a source file while the server awaits the echo of an itemized entry that is not transferred (`-ai`, `-vv` and above); the file is skipped and the run exits 23, as rsync 3.5.2 does (#8398)
 - SIGINT, SIGTERM or SIGHUP now stops a transfer whose writer is blocked on a peer that stopped reading, with exit 20 and "received SIGINT, SIGTERM, or SIGHUP" as in rsync 3.5.2; a push client or a pulled-from server used to keep waiting until SIGKILL (#8404)
 - A push client stopped by SIGINT, SIGTERM or SIGHUP now ends on rsync's bare `received SIGINT, SIGTERM, or SIGHUP (code 20)` line, without the `transfer failed: ` prefix (#8404)
