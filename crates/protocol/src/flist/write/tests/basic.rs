@@ -324,6 +324,55 @@ fn directory_content_dir_flag_round_trip() {
     assert!(!read2.content_dir(), "second dir should not have content");
 }
 
+/// The list of `-R a/b/c`: the implied parents `a` and `a/b`, then the operand.
+///
+/// Below protocol 30 `XMIT_TOP_DIR` tells the receiver to delete in the
+/// directory, so an implied parent must not carry it. From 30 on it goes out
+/// with `XMIT_NO_CONTENT_DIR`, which cancels that. The bytes are those rsync
+/// 3.5.2 records with `-rtR --write-batch`.
+///
+/// upstream: flist.c:735-743 send_file_entry()
+#[test]
+fn implied_parents_carry_the_top_dir_bit_only_from_protocol_30() {
+    #[rustfmt::skip]
+    const PRE_30: &[u8] = &[
+        0x18, 1, b'a', 0x00, 0x10, 0x00, 0x00, 0xf7, 0x9f, 0x2a, 0x6b, 0xed, 0x41, 0x00, 0x00,
+        0xba, 1, 2, b'/', b'b', 0x00, 0x10, 0x00, 0x00,
+        0xbb, 3, 2, b'/', b'c', 0x00, 0x10, 0x00, 0x00,
+    ];
+    #[rustfmt::skip]
+    const V30: &[u8] = &[
+        0x81, 0x19, 1, b'a', 0x00, 0x00, 0x10, 0x6b, 0xf7, 0x9f, 0x2a, 0xed, 0x41, 0x00, 0x00,
+        0x81, 0xbb, 1, 2, b'/', b'b', 0x00, 0x00, 0x10,
+        0x80, 0xbb, 3, 2, b'/', b'c', 0x00, 0x00, 0x10,
+    ];
+    #[rustfmt::skip]
+    const V32: &[u8] = &[
+        0xa1, 0x19, 1, b'a', 0x00, 0x00, 0x10, 0x6b, 0xf7, 0x9f, 0x2a,
+        0xf0, 0x93, 0xda, 0x76, 0x1d, 0xed, 0x41, 0x00, 0x00,
+        0xa1, 0xbb, 1, 2, b'/', b'b', 0x00, 0x00, 0x10, 0xf0, 0x93, 0xda, 0x76, 0x1d,
+        0xa0, 0xbb, 3, 2, b'/', b'c', 0x00, 0x00, 0x10, 0xf0, 0x93, 0xda, 0x76, 0x1d,
+    ];
+    for (version, expected) in [(28u8, PRE_30), (29, PRE_30), (30, V30), (32, V32)] {
+        let protocol = ProtocolVersion::try_from(version).unwrap();
+        let mut writer = if version < 30 {
+            FileListWriter::new(protocol)
+        } else {
+            FileListWriter::with_compat_flags(protocol, CompatibilityFlags::VARINT_FLIST_FLAGS)
+        };
+        let mut wire = Vec::new();
+        for (name, implied) in [("a", true), ("a/b", true), ("a/b/c", false)] {
+            let mut entry = FileEntry::new_directory(name.into(), 0o755);
+            entry.set_size(4096);
+            entry.set_mtime(0x6b2a_9ff7, 0x1d76_da93);
+            entry.set_top_dir(true);
+            entry.set_content_dir(!implied);
+            writer.write_entry(&mut wire, &entry).unwrap();
+        }
+        assert_eq!(wire, expected, "protocol {version}");
+    }
+}
+
 /// Verifies exact wire bytes for the end-of-list marker in non-varint mode.
 ///
 /// Upstream: `flist.c:write_end_of_flist()` - without `xfer_flags_as_varint`,
