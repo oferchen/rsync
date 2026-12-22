@@ -355,6 +355,38 @@ mod delete_one_file_system {
         }
     }
 
+    /// A second source changes neither which files of the directory in the way
+    /// go nor that the run reports it.
+    ///
+    /// upstream: generator.c:2189-2194 has no count of the sources.
+    #[test]
+    fn a_directory_in_the_way_of_one_of_two_sources_keeps_the_mount_inside_it() {
+        for timing in TIMINGS {
+            let fixture = Fixture::new(
+                &["other/f", "top/x"],
+                &[
+                    "other/f2",
+                    "top/x/stale",
+                    "top/x/m/extra",
+                    "top/x/sub/extra",
+                ],
+                &[("top", MOUNT), ("top/x/m", ROOT)],
+            );
+            let result = fixture.try_run(
+                &["other", "top"],
+                LocalCopyExecution::Apply,
+                options(timing),
+            );
+            assert!(result.is_err(), "x cannot be replaced: {timing:?}");
+            let (kept, gone) = if timing == Timing::After {
+                ("top/x/sub/extra", "top/x/m/extra")
+            } else {
+                ("top/x/m/extra", "top/x/sub/extra")
+            };
+            fixture.check(&["other/f", kept], &["top/x/stale", gone], timing);
+        }
+    }
+
     /// Without the inner mount nothing in `x` is foreign, so the file takes its
     /// place instead of failing the run.
     #[test]
