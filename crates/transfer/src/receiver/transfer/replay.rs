@@ -799,7 +799,7 @@ impl ReceiverContext {
                 // Commit: rename the temp file over the destination through
                 // directory descriptors, never by path: the destination side is
                 // anchored on the sandbox and an absolute `--temp-dir` side takes
-                // the ownership walk (syscall.c:2128-2141 do_rename_at()). A
+                // the ownership walk (syscall.c:2126-2141 do_rename_at()). A
                 // `--temp-dir` on another filesystem takes robust_rename's copy
                 // fallback (util1.c:599).
                 #[cfg(unix)]

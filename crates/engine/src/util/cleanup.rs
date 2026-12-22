@@ -259,7 +259,7 @@ pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: b
 /// `--insecure-links` restores the plain rename.
 ///
 /// upstream: cleanup.c:182-183 finish_transfer() -> robust_rename() ->
-/// syscall.c:2128-2141 do_rename_at()
+/// syscall.c:2126-2141 do_rename_at()
 fn promote_partial(temp: &Path, dest: &Path) -> std::io::Result<()> {
     #[cfg(all(test, unix))]
     if tests::FORCE_EXDEV.with(std::cell::Cell::get) {

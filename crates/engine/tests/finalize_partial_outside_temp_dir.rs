@@ -3,7 +3,7 @@
 //! that rename and the epoch stamp must resolve the temp's parent by the
 //! ownership walk, as rsync 3.5.2 does for every operator path
 //! (rsync.c:905-918 finish_transfer() sets `operator_path_resolve`;
-//! syscall.c:2128-2141 do_rename_at() walks an absolute side). A temp-dir
+//! syscall.c:2126-2141 do_rename_at() walks an absolute side). A temp-dir
 //! component swapped for a symlink another user owns must not redirect the
 //! move onto whatever file that link reaches.
 #![cfg(unix)]
