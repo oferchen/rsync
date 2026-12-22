@@ -31,7 +31,8 @@ impl CopyContext<'_> {
             self.delete_devices = None;
             self.delete_walk_devices = None;
         }
-        let created = self.delete_dir_device(destination).is_none();
+        let created = self.delete_created_dirs.contains(destination)
+            || self.delete_dir_device(destination).is_none();
         self.delete_top_dirs
             .entry(destination.to_path_buf())
             .or_insert(created);
@@ -40,6 +41,26 @@ impl CopyContext<'_> {
     /// No device ids to compare: the delete pass is not bounded here.
     #[cfg(not(unix))]
     pub(super) fn note_delete_top_dir(&mut self, _destination: &Path) {}
+
+    /// Records a directory below an operand that this run is about to create.
+    /// Must be called before it is created.
+    ///
+    /// upstream: generator.c:1952-1953 gives every created directory the
+    /// device the pass is on, not only a command-line one.
+    #[cfg(unix)]
+    pub(super) fn note_delete_created_dir(&mut self, destination: &Path) {
+        if self.one_file_system_enabled()
+            && self.options.delete_timing().is_some()
+            && !self.delete_top_dirs.contains_key(destination)
+            && self.delete_dir_device(destination).is_none()
+        {
+            self.delete_created_dirs.insert(destination.to_path_buf());
+        }
+    }
+
+    /// No device ids to compare: the delete pass is not bounded here.
+    #[cfg(not(unix))]
+    pub(super) fn note_delete_created_dir(&mut self, _destination: &Path) {}
 
     /// Records the device a `--delete-before` pass over `operands`, given in
     /// list order, ends on: that of the last operand directory present at the
@@ -87,7 +108,7 @@ impl CopyContext<'_> {
         let mut devices = self.delete_devices.take();
         let admitted = self.admit_delete_dir(&mut devices, destination);
         self.delete_devices = devices;
-        if !admitted && self.delete_top_dirs.get(destination) != Some(&true) {
+        if !admitted {
             // Another operand may still name this directory itself.
             self.swept_directories.remove(destination);
         }
@@ -125,7 +146,7 @@ impl CopyContext<'_> {
         };
         let timing = self.options.delete_timing().unwrap_or(DeleteTiming::During);
         let top_dir = self.delete_top_dirs.get(destination).copied();
-        let created = top_dir == Some(true);
+        let created = top_dir == Some(true) || self.delete_created_dirs.contains(destination);
         // upstream: generator.c:425 do_delete_pass() finds no such directory
         // before the transfer, and FLAG_MISSING_DIR skips it in a dry run.
         if created && (self.mode.is_dry_run() || matches!(timing, DeleteTiming::Before)) {

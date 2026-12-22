@@ -99,6 +99,8 @@ impl<'a> CopyContext<'a> {
             #[cfg(unix)]
             delete_top_dirs: HashMap::new(),
             #[cfg(unix)]
+            delete_created_dirs: HashSet::new(),
+            #[cfg(unix)]
             delete_devices: None,
             #[cfg(unix)]
             delete_walk_devices: None,

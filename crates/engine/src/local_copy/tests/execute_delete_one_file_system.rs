@@ -460,6 +460,30 @@ mod delete_one_file_system {
         }
     }
 
+    /// Every directory the run creates takes the device the pass is on, not
+    /// only an operand. Here `b/n` leaves the pass on the device of `b/m`, so
+    /// the delayed replay finds `b/gone/sub` on another one and keeps it.
+    ///
+    /// upstream: generator.c:1952-1953.
+    #[test]
+    fn a_created_directory_below_an_operand_moves_no_boundary() {
+        let fixture = Fixture::new(
+            &["a/f", "b/m/k", "b/n/k"],
+            &["a/stale", "b/m/stale", "b/gone/sub/f"],
+            &[("a", MOUNT), ("b/m", MOUNT)],
+        );
+        fixture.run(
+            &["a", "b"],
+            LocalCopyExecution::Apply,
+            options(Timing::Delay),
+        );
+        fixture.check(
+            &["b/gone/sub/f", "b/n/k"],
+            &["a/stale", "b/m/stale"],
+            Timing::Delay,
+        );
+    }
+
     /// A missing operand may itself be a mount point: it is entered, and what
     /// lies inside is judged against the device of the pass.
     ///

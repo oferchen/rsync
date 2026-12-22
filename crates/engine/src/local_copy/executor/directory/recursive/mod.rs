@@ -203,6 +203,7 @@ fn copy_directory_recursive_inner(
         return Ok(false);
     }
     let destination_missing = destination_state.is_missing();
+    context.note_delete_created_dir(destination);
     // Box the owned metadata so it lives on the heap, not on this stack frame.
     // `copy_directory_recursive_inner` recurses once per directory level; an
     // inline `fs::Metadata` (~80 bytes on Windows) multiplied across a deep

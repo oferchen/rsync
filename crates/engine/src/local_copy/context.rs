@@ -357,6 +357,10 @@ pub(crate) struct CopyContext<'a> {
     /// with whether this run creates it. See `note_delete_top_dir`.
     #[cfg(unix)]
     delete_top_dirs: HashMap<PathBuf, bool>,
+    /// The other directories this run creates under `-x --delete`. See
+    /// `note_delete_created_dir`.
+    #[cfg(unix)]
+    delete_created_dirs: HashSet<PathBuf>,
     /// Filesystems the `-x` delete pass has opened, once it has begun.
     #[cfg(unix)]
     delete_devices: Option<crate::delete::DeleteDevices>,
