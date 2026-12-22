@@ -132,3 +132,63 @@ fn relative_implied_parents_replace_a_symlinked_component_above_a_directory() {
         "nothing may be created through the symlink"
     );
 }
+
+/// A symlink on the way to the operand stands for the directory it names: the
+/// copy lists it as that directory and gives it that directory's mode, whether
+/// it is a parent of the operand or the anchor before `/././`.
+///
+/// upstream: flist.c:2506 send_implied_dirs() sets `copy_links`, and
+/// flist.c:2929-2942 enters the anchor before it sends ".".
+#[cfg(unix)]
+#[test]
+fn relative_parents_reached_through_a_symlink_keep_the_directory_mode() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let temp = create_tempdir();
+    let source = temp.path().join("src");
+    fs::create_dir_all(source.join("private/b")).expect("create source");
+    fs::write(source.join("private/b/f"), b"payload").expect("write source");
+    symlink("private", source.join("ln")).expect("link");
+    fs::set_permissions(source.join("private"), fs::Permissions::from_mode(0o700))
+        .expect("chmod");
+
+    for (operand, listed, stamped) in [
+        ("/./ln/b/f", &["ln", "ln/b", "ln/b/f"], "ln"),
+        ("/ln/././b/f", &[".", "b", "b/f"], "."),
+    ] {
+        let destination = temp.path().join(format!("dst-{}", listed[1].replace('/', "-")));
+        fs::create_dir(&destination).expect("create destination");
+        let mut source_operand = source.clone().into_os_string();
+        source_operand.push(operand);
+        let plan = LocalCopyPlan::from_operands_with_relative(
+            &[source_operand, destination.clone().into_os_string()],
+            true,
+        )
+        .expect("plan");
+        let report = plan
+            .execute_with_report(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default()
+                    .recursive(true)
+                    .relative_paths(true)
+                    .permissions(true)
+                    .collect_events(true),
+            )
+            .expect("copy succeeds");
+        let names: Vec<_> = report
+            .records()
+            .iter()
+            .map(|record| record.relative_path().to_path_buf())
+            .collect();
+        assert_eq!(
+            names,
+            listed.map(PathBuf::from),
+            "rows for {operand}"
+        );
+        let mode = fs::metadata(destination.join(stamped))
+            .expect("stat destination")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700, "mode of {stamped} for {operand}");
+    }
+}

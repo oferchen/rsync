@@ -1340,6 +1340,8 @@ fn build_relative_src(src: &Path) {
         fs::write(path, format!("data of {name}")).expect("write source");
     }
     fs::set_permissions(src.join("a"), fs::Permissions::from_mode(0o700)).expect("chmod a");
+    std::os::unix::fs::symlink("a", src.join("ln")).expect("link to a");
+    std::os::unix::fs::symlink(".", src.join("self")).expect("link to the root");
 }
 
 /// A `-R` operand puts each of its parent directories in the file list, once
@@ -1355,6 +1357,11 @@ fn batch_of_relative_operands_replays() {
         &["/././a/m", "/./top"],
         // The second operand lists the directory the first one implied.
         &["/./a/b/k/g", "/./a"],
+        // Operands that share parents, with another one between them.
+        &["/./a/b/k/g", "/./top", "/./a/m"],
+        // A parent, and the directory before `/././`, that is a symlink.
+        &["/./ln/b/c"],
+        &["/self/././a/m"],
     ] {
         for protocol in ["28", "29", "30", "31", "32"] {
             let protocol = format!("--protocol={protocol}");
@@ -1364,6 +1371,21 @@ fn batch_of_relative_operands_replays() {
             ] {
                 assert_batches_replay_as_copied(&build_relative_src, flags, operands);
             }
+        }
+    }
+}
+
+/// No filter rule keeps an implied parent out of the list (flist.c:2468).
+#[test]
+fn batch_of_relative_operand_below_an_excluded_parent_replays() {
+    for protocol in ["28", "29", "30", "32"] {
+        let protocol = format!("--protocol={protocol}");
+        for rule in ["--exclude=/a/b", "--exclude=b"] {
+            assert_batches_replay_as_copied(
+                &build_relative_src,
+                &["-aR", rule, &protocol],
+                &["/./a/b/c"],
+            );
         }
     }
 }
