@@ -1896,7 +1896,7 @@ fn refused_disk_thread_keep_takes_the_refusal_line() {
     );
     let config = DiskCommitConfig {
         partial_mode: crate::disk_commit::PartialMode::PartialDir(PathBuf::from("../out")),
-        dest_dir: Some(dest_dir.clone()),
+        dest_dir: Some(dest_dir),
         ..DiskCommitConfig::default()
     };
     init(VerbosityConfig::default());
