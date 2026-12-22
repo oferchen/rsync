@@ -13,20 +13,20 @@ use super::metadata::{
 pub(super) struct ListedOperand {
     /// Its index in `plan.sources()`.
     pub(super) index: usize,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     occurrences: usize,
     /// Whether it is a directory; a `--delete-missing-args` entry is not.
     pub(super) is_dir: bool,
     /// Whether the walk descends into it: a directory under `-r`, or a
     /// trailing-slash directory under `-d`.
-    expands: bool,
+    pub(super) expands: bool,
     /// Whether it names its contents (`src/`, `.`) rather than itself.
     copy_contents: bool,
     /// Whether `--relative` lists its leading directories with it
     /// (flist.c:2979-2997; protocol 30+ forces `implied_dirs`, flist.c:2780-2781).
     has_implied_dirs: bool,
     /// Its name in the file list, the prefix of its children.
-    listed: Option<PathBuf>,
+    pub(super) listed: Option<PathBuf>,
 }
 
 /// The operands of upstream's first file list (flist.c:2948-2966), in order:
@@ -184,7 +184,7 @@ fn lists_a_child(
 /// Whether the walk lists `relative`: allowed by the filter rules, or, under
 /// `--prune-empty-dirs`, a directory excluded only by a non-directory rule,
 /// which the walk still descends.
-fn walk_lists(context: &CopyContext, relative: &Path, is_dir: bool) -> bool {
+pub(super) fn walk_lists(context: &CopyContext, relative: &Path, is_dir: bool) -> bool {
     context.allows(relative, is_dir)
         || is_dir
             && context.prune_empty_dirs_enabled()

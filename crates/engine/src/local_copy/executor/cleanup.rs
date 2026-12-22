@@ -1202,7 +1202,7 @@ pub(crate) fn clear_make_room_contents_capped(
     destination: &Path,
     relative: &Path,
 ) -> Result<bool, LocalCopyError> {
-    let boundary_dev = context.make_room_device();
+    let boundary_dev = context.make_room_device(destination);
     let mut skipped = 0u64;
     let cleared =
         remove_children_capped(context, destination, relative, &mut skipped, boundary_dev)?
@@ -1225,7 +1225,7 @@ pub(crate) fn delete_named_entry(
     path: &Path,
     relative: &Path,
 ) -> Result<(), LocalCopyError> {
-    let boundary_dev = context.make_room_device();
+    let boundary_dev = context.make_room_device(path);
     let mut skipped = 0u64;
     remove_top_entry_capped(
         context,

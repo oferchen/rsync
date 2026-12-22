@@ -403,6 +403,84 @@ mod delete_one_file_system {
         }
     }
 
+    /// With `--relative` the operands are walked as given, which must not
+    /// decide what is on another filesystem: `p/q/m/x`, in the way of the file
+    /// `p/q/m`, is judged where the sorted list has the delete pass by then.
+    /// `--delete-before` has passed over `z`; a pass during the walk has not
+    /// reached it yet, whichever operand came first.
+    ///
+    /// upstream: generator.c:2839-2840 and :1961-1964.
+    #[test]
+    fn relative_operands_make_room_on_the_filesystem_of_the_sorted_pass() {
+        let source = ["p/k", "p/q/m", "z/k"];
+        let dest = ["p/q/m/x/v", "z/old"];
+        let p_mounted: &[(&str, u64)] = &[("p", MOUNT)];
+        let z_mounted: &[(&str, u64)] = &[("z", MOUNT)];
+        let z_and_x_mounted: &[(&str, u64)] = &[("z", MOUNT), ("p/q/m/x", MOUNT)];
+        for (mounts, operands, before, during) in [
+            (p_mounted, ["z", "p/q/"], true, false),
+            (p_mounted, ["z", "p"], true, false),
+            (p_mounted, ["p", "z"], true, false),
+            (z_mounted, ["z", "p/q/"], true, false),
+            (z_mounted, ["z", "p/q/m"], true, false),
+            (z_and_x_mounted, ["z", "p/q/m"], false, true),
+            (z_and_x_mounted, ["z/", "p/q/m"], false, true),
+        ] {
+            for (timing, survives) in [
+                (Timing::Before, before),
+                (Timing::During, during),
+                (Timing::Delay, during),
+            ] {
+                let fixture = Fixture::new(&source, &dest, mounts);
+                let result = fixture.try_run(
+                    &operands,
+                    LocalCopyExecution::Apply,
+                    options(timing)
+                        .relative_paths(true)
+                        .force_replacements(true),
+                );
+                let cell = (mounts, operands, timing);
+                assert_eq!(result.is_err(), survives, "{cell:?}");
+                if survives {
+                    fixture.check(&["p/q/m/x/v"], &["z/old"], cell);
+                } else {
+                    fixture.check(&["p/q/m"], &["p/q/m/x", "z/old"], cell);
+                }
+            }
+        }
+    }
+
+    /// `b/s` is on the filesystem `a` opened, so `--delete-before` goes into it
+    /// and ends there, not on that of the operand `b`. A directory the filter
+    /// rules leave out is not visited.
+    ///
+    /// upstream: generator.c:357-360.
+    #[test]
+    fn delete_before_ends_in_the_last_directory_it_may_enter() {
+        for (excluded, survives) in [(false, false), (true, true)] {
+            let fixture = Fixture::new(
+                &["a/x", "b/s/f"],
+                &["a/x/sub/v", "b/old", "b/s/old"],
+                &[("a", MOUNT), ("b", OTHER), ("b/s", MOUNT)],
+            );
+            let rules = excluded.then(|| FilterRule::exclude("/b/s/"));
+            let filters = FilterSet::from_rules(rules).expect("filters");
+            let result = fixture.try_run(
+                &["a", "b"],
+                LocalCopyExecution::Apply,
+                options(Timing::Before)
+                    .force_replacements(true)
+                    .filters(Some(filters)),
+            );
+            assert_eq!(result.is_err(), survives, "excluded: {excluded}");
+            if survives {
+                fixture.check(&["a/x/sub/v", "b/s/old"], &["b/old"], excluded);
+            } else {
+                fixture.check(&["a/x"], &["a/x/sub", "b/old", "b/s/old"], excluded);
+            }
+        }
+    }
+
     /// `zz` is gone from the source and sorts ahead of the directory `top`.
     /// Only `--delete-before` has been in `top` by then, which makes `zz/sub`,
     /// on the root's filesystem, a mount point.

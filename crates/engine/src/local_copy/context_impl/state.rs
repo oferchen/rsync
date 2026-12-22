@@ -105,7 +105,7 @@ impl<'a> CopyContext<'a> {
             #[cfg(unix)]
             delete_walk_devices: None,
             #[cfg(unix)]
-            delete_before_device: None,
+            delete_pass_replay: None,
             #[cfg(unix)]
             operands_out_of_list_order: false,
             claimed_destinations: HashSet::new(),

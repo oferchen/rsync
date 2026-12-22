@@ -29,7 +29,7 @@ use super::sync_xattrs_if_requested;
 use super::{apply_source_acls_if_requested, sync_acls_if_requested};
 
 #[cfg(unix)]
-use super::transcode_filename_component;
+use super::executor::non_empty_path;
 use super::{
     BackupCopyError, BackupCopyStep, BackupDirCache, BackupFailure, CopyComparison, DeleteTiming,
     DestinationWriteGuard, HardLinkTracker, LiteralLatch, LocalCopyAction, LocalCopyArgumentError,
@@ -368,9 +368,10 @@ pub(crate) struct CopyContext<'a> {
     /// the deletions themselves are put off. See `make_room_device`.
     #[cfg(unix)]
     delete_walk_devices: Option<crate::delete::DeleteDevices>,
-    /// The device a `--delete-before` pass over several operands ends on.
+    /// The directories of the delete pass in file-list order, each with the
+    /// device the pass is on after it. See `set_delete_pass_dirs`.
     #[cfg(unix)]
-    delete_before_device: Option<u64>,
+    delete_pass_replay: Option<Vec<(protocol::flist::FileEntry, u64)>>,
     /// `true` when the operands are not walked in file-list order. An operand
     /// then opens its filesystem to its own directories only, so that the
     /// order can never make the pass delete more than upstream does.

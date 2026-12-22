@@ -5,6 +5,17 @@ fn delete_order_key(relative: Option<&Path>) -> protocol::flist::FileEntry {
     protocol::flist::FileEntry::new_directory(name.to_path_buf(), 0o755)
 }
 
+/// A directory the operands list with contents, for `set_delete_pass_dirs`.
+#[cfg(unix)]
+pub(super) struct DeletePassDir {
+    /// Its name below the destination root; empty for the root itself.
+    pub(super) name: PathBuf,
+    /// Upstream's `FLAG_TOP_DIR`: a command-line directory.
+    pub(super) top_dir: bool,
+    /// The device of the destination directory, `None` if there is none.
+    pub(super) device: Option<u64>,
+}
+
 /// The `--one-file-system` rule of the delete pass.
 impl CopyContext<'_> {
     /// Records whether `sources` are walked in another order than that of the
@@ -62,40 +73,86 @@ impl CopyContext<'_> {
     #[cfg(not(unix))]
     pub(super) fn note_delete_created_dir(&mut self, _destination: &Path) {}
 
-    /// Records the device a `--delete-before` pass over `operands`, given in
-    /// list order, ends on: that of the last operand directory present at the
-    /// destination. Must be called before anything is transferred. A single
-    /// operand needs no such note: its own pass runs ahead of its entries.
+    /// Whether the device to make room on must be read from a replay of the
+    /// delete pass (`set_delete_pass_dirs`) rather than from the walk, which
+    /// visits the operands one after the other. `--delete-before` has passed
+    /// over all of them before the first entry; a pass during the walk is only
+    /// out of step when the operands are not in list order. A single operand
+    /// opens a single filesystem, so there the walk always knows.
+    #[cfg(unix)]
+    pub(super) fn replays_delete_pass(&self) -> bool {
+        self.one_file_system_enabled()
+            && self.multi_source
+            && match self.options.delete_timing() {
+                Some(DeleteTiming::Before) => true,
+                Some(DeleteTiming::During | DeleteTiming::Delay) => self.operands_out_of_list_order,
+                Some(DeleteTiming::After) | None => false,
+            }
+    }
+
+    /// Replays the delete pass over `dirs`, every directory the operands list
+    /// with contents, and keeps the device it is on after each. Must be called
+    /// before anything is transferred.
     ///
     /// upstream: generator.c:2839-2840 runs do_delete_pass() over the whole
-    /// list before the first entry is generated.
+    /// sorted list; generator.c:1961-1964 and :2877-2886 visit the same
+    /// directories in the same order during the transfer. flist.c:3631 merges
+    /// the flags of a directory listed twice.
     #[cfg(unix)]
-    pub(super) fn note_delete_before_operands(&mut self, operands: &[SourceSpec]) {
-        if !self.one_file_system_enabled()
-            || self.options.delete_timing() != Some(DeleteTiming::Before)
-            || !self.multi_source
-            || self.operands_out_of_list_order
-            || !self.recursive_enabled()
-        {
+    pub(super) fn set_delete_pass_dirs(&mut self, dirs: Vec<DeletePassDir>) {
+        let Some(root) = self.delete_dir_device(self.destination_root()) else {
             return;
+        };
+        let before = self.options.delete_timing() == Some(DeleteTiming::Before);
+        let mut dirs: Vec<_> = dirs
+            .into_iter()
+            .map(|dir| (delete_order_key(non_empty_path(&dir.name)), dir))
+            .collect();
+        dirs.sort_by(|(a, _), (b, _)| protocol::flist::compare_file_entries(a, b));
+        dirs.dedup_by(|(_, later), (_, first)| {
+            let same = later.name == first.name;
+            first.top_dir |= same && later.top_dir;
+            same
+        });
+        let mut devices = crate::delete::DeleteDevices::new(root);
+        let mut order = Vec::with_capacity(dirs.len());
+        for (key, dir) in dirs {
+            // upstream: generator.c:425 skips a directory not there yet;
+            // generator.c:1952-1953 gives one it creates the current device.
+            if dir.device.is_none() && before {
+                continue;
+            }
+            let parent_device = || {
+                let path = self.destination_root().join(&dir.name);
+                path.ancestors()
+                    .skip(1)
+                    .find_map(|parent| self.delete_dir_device(parent))
+            };
+            let device = dir
+                .device
+                .or_else(|| self.makes_dirs_on_earlier_visit().then(parent_device).flatten())
+                .unwrap_or_else(|| devices.current());
+            devices.admits(dir.top_dir, device);
+            order.push((key, devices.current()));
         }
-        let follow = self.copy_links_enabled() || self.copy_dirlinks_enabled();
-        self.delete_before_device = operands
-            .iter()
-            .rev()
-            .filter(|operand| {
-                let metadata = if follow {
-                    fs::metadata(operand.path())
-                } else {
-                    fs::symlink_metadata(operand.path())
-                };
-                metadata.is_ok_and(|metadata| metadata.is_dir())
+        self.delete_pass_replay = Some(order);
+    }
+
+    /// The device the replayed pass is on when it reaches `path`, or `None`
+    /// when it is still on the root's or there is no replay.
+    #[cfg(unix)]
+    fn replayed_device(&self, path: &Path) -> Option<u64> {
+        let order = self.delete_pass_replay.as_ref()?;
+        let passed = if self.options.delete_timing() == Some(DeleteTiming::Before) {
+            order.len()
+        } else {
+            let name = path.strip_prefix(self.destination_root()).unwrap_or(path);
+            let entry = protocol::flist::FileEntry::new_file(name.to_path_buf(), 0, 0o644);
+            order.partition_point(|(dir, _)| {
+                protocol::flist::compare_file_entries(dir, &entry).is_lt()
             })
-            .filter_map(|operand| operand.path().file_name())
-            .find_map(|name| {
-                let name = transcode_filename_component(name, self.options.iconv());
-                self.delete_dir_device(&self.destination_root().join(Path::new(&*name)))
-            });
+        };
+        order[..passed].last().map(|(_, device)| *device)
     }
 
     /// Applies the `--one-file-system` rule to the next directory of the delete
@@ -131,6 +188,18 @@ impl CopyContext<'_> {
     #[cfg(not(unix))]
     pub(super) fn advance_delete_walk(&mut self, _destination: &Path) {}
 
+    /// Whether a directory this run creates is on disk by the time the pass
+    /// reaches it: incremental recursion with directory times to keep makes it
+    /// on an earlier visit.
+    ///
+    /// upstream: generator.c:1856-1872.
+    #[cfg(unix)]
+    fn makes_dirs_on_earlier_visit(&self) -> bool {
+        self.inc_recurse_enabled()
+            && self.metadata_options().times()
+            && !self.omit_dir_times_enabled()
+    }
+
     /// Moves `devices` to `destination` when the rule admits it.
     #[cfg(unix)]
     fn admit_delete_dir(
@@ -152,12 +221,9 @@ impl CopyContext<'_> {
         if created && (self.mode.is_dry_run() || matches!(timing, DeleteTiming::Before)) {
             return false;
         }
-        // upstream: generator.c:1856-1872 - incremental recursion with
-        // directory times to keep makes a directory on an earlier visit.
-        let made_on_earlier_visit = self.inc_recurse_enabled()
-            && self.metadata_options().times()
-            && !self.omit_dir_times_enabled();
-        let device = if created && !made_on_earlier_visit && !matches!(timing, DeleteTiming::After)
+        let device = if created
+            && !self.makes_dirs_on_earlier_visit()
+            && !matches!(timing, DeleteTiming::After)
         {
             // upstream: generator.c:1952-1953 - a directory made on this visit
             // takes the device the pass is on.
@@ -201,7 +267,7 @@ impl CopyContext<'_> {
         None
     }
 
-    /// The device an entry must be on to be removed outside the delete pass:
+    /// The device an entry must be on to be removed at `path`, outside the pass:
     /// from a directory in the way of another file type, or for
     /// `--delete-missing-args`. `None` without `-x`.
     ///
@@ -215,28 +281,28 @@ impl CopyContext<'_> {
     /// `get_dirlist()`, whose flist.c:1719 test reads `filesystem_dev`; its
     /// callers are generator.c:1790, :2190 and :2525.
     #[cfg(unix)]
-    pub(super) fn make_room_device(&self) -> Option<u64> {
+    pub(super) fn make_room_device(&self, path: &Path) -> Option<u64> {
         if !self.one_file_system_enabled() {
             return None;
         }
-        let pass = match self.options.delete_timing() {
-            Some(DeleteTiming::Before) => self.delete_before_device.or_else(|| {
-                self.delete_devices
-                    .as_ref()
-                    .map(crate::delete::DeleteDevices::current)
-            }),
-            Some(DeleteTiming::During | DeleteTiming::Delay) => self
-                .delete_walk_devices
-                .as_ref()
-                .map(crate::delete::DeleteDevices::current),
-            Some(DeleteTiming::After) | None => None,
+        let pass = if self.delete_pass_replay.is_some() {
+            self.replayed_device(path)
+        } else {
+            let devices = match self.options.delete_timing() {
+                Some(DeleteTiming::Before) => self.delete_devices.as_ref(),
+                Some(DeleteTiming::During | DeleteTiming::Delay) => {
+                    self.delete_walk_devices.as_ref()
+                }
+                Some(DeleteTiming::After) | None => None,
+            };
+            devices.map(crate::delete::DeleteDevices::current)
         };
         pass.or_else(|| self.delete_dir_device(self.destination_root()))
     }
 
     /// No device ids to compare: nothing is a mount point.
     #[cfg(not(unix))]
-    pub(super) fn make_room_device(&self) -> Option<u64> {
+    pub(super) fn make_room_device(&self, _path: &Path) -> Option<u64> {
         None
     }
 
@@ -245,7 +311,7 @@ impl CopyContext<'_> {
     /// upstream: generator.c:425, :1782 - both stats follow a symlink only
     /// under `--keep-dirlinks`; the root was entered with chdir().
     #[cfg(unix)]
-    fn delete_dir_device(&self, destination: &Path) -> Option<u64> {
+    pub(super) fn delete_dir_device(&self, destination: &Path) -> Option<u64> {
         let follow = self.keep_dirlinks_enabled() || destination == self.destination_root();
         let metadata = if follow {
             fs::metadata(destination)

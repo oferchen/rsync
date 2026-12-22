@@ -26,6 +26,8 @@ use super::super::refuse_populated_directory;
 use super::super::{
     emit_cannot_convert_filename, name_is_convertible, transcode_filename_component,
 };
+#[cfg(unix)]
+use super::delete_pass::note_delete_pass_dirs;
 use super::destination::{
     created_destination_entry, ensure_destination_directory, enter_destination,
     make_single_entry_parent, query_destination_state,
@@ -830,7 +832,7 @@ pub(crate) fn copy_sources(
                 };
 
             #[cfg(unix)]
-            context.note_delete_before_operands(&worklist);
+            note_delete_pass_dirs(context, &operands);
 
             let mut first_io_error: Option<LocalCopyError> = None;
             for source in &worklist {
