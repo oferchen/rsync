@@ -1,9 +1,11 @@
 //! The local-copy path's make-way decisions: a DIRECTORY standing where a
 //! regular file, symlink, FIFO, socket, or device node has to be written, and a
-//! DEVICE node standing where a regular file has to be written.
+//! symlink, FIFO, socket or DEVICE node standing where a regular file has to be
+//! written.
 //!
-//! Both are the same upstream condition read at different disjuncts. The
-//! directory case is the `stype != FT_REG` half; the device case is the
+//! All are the same upstream condition read at different disjuncts. The
+//! directory, symlink, FIFO and socket cases are the `stype != FT_REG` half
+//! (see [`link_or_special_blocks_regular_file`]); the device case is the
 //! `write_devices && stype == FT_DEVICE` half, which is the only thing that
 //! keeps a non-regular destination standing at all, and is documented on
 //! [`device_destination_blocks_regular_file`].
@@ -352,7 +354,28 @@ pub(crate) fn device_destination_blocks_regular_file(
     false
 }
 
-/// Removes a device node standing where a regular file has to be written.
+/// Reports whether a destination entry is a symlink, FIFO or socket, which a
+/// regular file never writes to or through.
+///
+/// Unlike a device, no option keeps such an entry: upstream's condition spares
+/// only `FT_REG` and, under `--write-devices`, `FT_DEVICE`. Directories and
+/// devices are decided by the caller's own arms. The metadata is the
+/// destination `lstat`, so a symlink is judged as the link it is.
+///
+/// # Upstream Reference
+///
+/// - `generator.c:2189` - `if (statret == 0 && !(stype == FT_REG || (write_devices && stype == FT_DEVICE)))`
+pub(crate) fn link_or_special_blocks_regular_file(metadata: &fast_io::EntryMetadata) -> bool {
+    let file_type = metadata.file_type();
+    #[cfg(unix)]
+    let special = file_type.is_fifo() || file_type.is_socket();
+    #[cfg(not(unix))]
+    let special = false;
+    file_type.is_symlink() || special
+}
+
+/// Removes a symlink, FIFO, socket or device node standing where a regular
+/// file has to be written.
 ///
 /// Returns `Ok(true)` when the path is clear and the caller may create the
 /// replacement, `Ok(false)` when the node survived - the caller then skips that
@@ -367,12 +390,16 @@ pub(crate) fn device_destination_blocks_regular_file(
 /// leave the device standing at the destination and the transfer would write
 /// through it after all.
 ///
+/// The unlink resolves the parent beneath the pinned destination, so a parent
+/// directory swapped for a symlink cannot turn it on a file outside the tree.
+///
 /// # Upstream Reference
 ///
 /// - `generator.c:2149` - `delete_item(fname, sx.st.st_mode, del_opts | DEL_FOR_FILE)`
 /// - `delete.c:227-238` - the `make_backup(fbuf, True)` / `del_unlink()` split
 /// - `delete.c:264-268` - the `rsyserr` / `ENOENT` outcome split
-/// - `syscall.c` `do_unlink_at()` - `if (dry_run) return 0`
+/// - `syscall.c:866-921` `do_unlink_at()` - `if (dry_run) return 0`, then the
+///   parent through `secure_relative_dirfd()`
 pub(crate) fn clear_device_obstacle(
     context: &mut CopyContext,
     destination: &Path,
@@ -401,7 +428,7 @@ pub(crate) fn clear_device_obstacle(
     // upstream: delete.c:230-236 - whichever arm ran, the node is gone by the
     // time delete_item() reports DR_SUCCESS; a rename already removed it, which
     // is the `ok == 2` fall-through to `del_unlink()` collapsing to ENOENT.
-    match fs::remove_file(destination) {
+    match fast_io::destination_at::remove_file_secure(destination) {
         Ok(()) => {
             context.register_progress();
             Ok(true)
@@ -528,9 +555,13 @@ fn clear_contents(
 
 #[cfg(all(test, unix))]
 mod device_predicate_tests {
-    use super::device_destination_blocks_regular_file;
+    use super::{
+        CopyContext, clear_device_obstacle, device_destination_blocks_regular_file,
+        link_or_special_blocks_regular_file,
+    };
     use std::fs;
     use std::os::unix::fs::FileTypeExt;
+    use std::path::{Path, PathBuf};
 
     /// A character device every Unix has, read only for its `Metadata`: the
     /// predicate is a pure function of the destination's file type.
@@ -588,5 +619,79 @@ mod device_predicate_tests {
             &fast_io::EntryMetadata::from(meta),
             true
         ));
+    }
+    /// A symlink, FIFO and socket are obstacles; a regular file is not, and a
+    /// directory and a device belong to the caller's other arms.
+    #[test]
+    fn only_links_fifos_and_sockets_are_this_arms_obstacles() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let at = |name: &str| temp.path().join(name);
+        fs::write(at("regular"), b"payload").expect("write regular");
+        fs::create_dir(at("directory")).expect("create directory");
+        std::os::unix::fs::symlink("regular", at("link")).expect("create symlink");
+        let _socket = std::os::unix::net::UnixListener::bind(at("socket")).expect("bind socket");
+        let blocks = |path: PathBuf| {
+            link_or_special_blocks_regular_file(&fast_io::EntryMetadata::from(
+                fs::symlink_metadata(path).expect("lstat"),
+            ))
+        };
+
+        assert!(blocks(at("link")));
+        assert!(blocks(at("socket")));
+        assert!(!blocks(at("regular")));
+        assert!(!blocks(at("directory")));
+        assert!(!blocks(PathBuf::from(CHAR_DEVICE)));
+    }
+
+    /// The parent of the entry was swapped for a symlink out of the destination
+    /// after the destination was entered: the unlink must be refused, not run on
+    /// the same name outside.
+    ///
+    /// upstream: `syscall.c:914` - `do_unlink_at()` opens the parent with
+    /// `secure_relative_dirfd()`.
+    #[test]
+    fn a_swapped_parent_does_not_redirect_the_unlink() {
+        use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
+
+        struct Unpin;
+        impl Drop for Unpin {
+            fn drop(&mut self) {
+                fast_io::confinement::clear_destination_root();
+            }
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dest = temp.path().join("dst");
+        let outside = temp.path().join("outside");
+        fs::create_dir(&dest).expect("create dst");
+        fs::create_dir(&outside).expect("create outside");
+        std::os::unix::fs::symlink("elsewhere", outside.join("entry")).expect("plant entry");
+        std::os::unix::fs::symlink(&outside, dest.join("sub")).expect("swap parent");
+        let anchor = fast_io::operator_open_destination(&dest).expect("open dst");
+        fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dst");
+        let _unpin = Unpin;
+        let mut context = CopyContext::new(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default(),
+            None,
+            dest.clone(),
+        );
+        let file_type = fs::symlink_metadata(outside.join("entry"))
+            .expect("lstat entry")
+            .file_type();
+
+        let cleared = clear_device_obstacle(
+            &mut context,
+            &dest.join("sub/entry"),
+            Some(Path::new("sub/entry")),
+            file_type,
+        )
+        .expect("a refusal is reported, not raised");
+
+        assert!(!cleared, "the entry must be skipped");
+        assert!(
+            fs::symlink_metadata(outside.join("entry")).is_ok(),
+            "the entry outside the destination must survive"
+        );
     }
 }
