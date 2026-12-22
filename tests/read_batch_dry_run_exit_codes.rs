@@ -952,3 +952,53 @@ fn a_missing_temp_dir_is_an_error_when_nothing_is_written() {
         }
     }
 }
+
+/// A directory where the batch has a file: a dry run says whether the real run
+/// could clear it, and does not ask for the file when it could not
+/// (generator.c:2189-2194).
+#[test]
+fn a_directory_in_the_way_of_a_file_is_reported_by_a_dry_run() {
+    let root = tempfile::TempDir::new().expect("temp dir");
+    let cwd = root.path();
+    fs::create_dir(cwd.join("s")).expect("create source");
+    fs::write(cwd.join("s/f"), b"file\n").expect("write");
+    stamp(&cwd.join("s/f"), SRC_MTIME);
+    stamp(&cwd.join("s"), SRC_MTIME);
+    fs::create_dir(cwd.join("empty")).expect("create dest");
+    record_with_oc(cwd, &["-rlpt"], "B", "s/", "empty/");
+    fs::create_dir_all(cwd.join("bare/f")).expect("create obstacle");
+    fs::create_dir_all(cwd.join("full/f")).expect("create obstacle");
+    fs::write(cwd.join("full/f/in"), b"in\n").expect("write");
+    for dest in ["bare", "full"] {
+        stamp(&cwd.join(dest), SRC_MTIME);
+    }
+
+    let upstream = upstream_rsync();
+    let mut differences = Vec::new();
+    for (dest, mode, code) in [
+        ("full/", &["-n"][..], 23),
+        ("full/", &["-n", "--force"], 0),
+        ("full/", &["-n", "--delete"], 0),
+        ("full/", &["--list-only"], 0),
+        ("bare/", &["-n"], 0),
+    ] {
+        let args = [&["-rlpt", "-i"], mode, &["--read-batch=B", dest]].concat();
+        let what = format!("{mode:?} {dest}");
+        let ours = match &upstream {
+            Some(bin) => compare(&what, bin, cwd, &cwd.join(dest), &args, &mut differences),
+            None => run(&oc_rsync(), cwd, &args),
+        };
+        assert_eq!(ours.code, Some(code), "{what}: {ours:?}");
+        if code == 23 {
+            assert!(
+                ours.stdout
+                    .contains(&"cannot delete non-empty directory: f".to_owned()),
+                "{ours:?}"
+            );
+            assert_eq!(ours.stderr[0], "could not make way for new regular file: f");
+        }
+        assert!(cwd.join(dest).join("f").is_dir(), "{what}");
+    }
+    assert!(cwd.join("full/f/in").exists());
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}

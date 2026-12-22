@@ -363,7 +363,7 @@ impl ReceiverContext {
             // counterpart of the no_transfer_itemize clear above.
             self.itemize_rows.borrow_mut().clear();
             self.event_rows.borrow_mut().clear();
-            self.request_replay_updates(requested, &setup, &mut wanted);
+            self.request_replay_updates(requested, &setup, writer, &mut wanted)?;
             (metadata_errors, stats)
         };
         let mut ndx_read_codec = create_ndx_codec(self.protocol.as_u8());
@@ -1176,7 +1176,7 @@ impl ReceiverContext {
             *self.itemize_rows.borrow_mut() = recorded_rows;
             *self.event_rows.borrow_mut() = recorded_events;
             *self.no_transfer_itemize.borrow_mut() = recorded_no_transfer;
-            self.request_replay_updates(walked?, setup, wanted);
+            self.request_replay_updates(walked?, setup, writer, wanted)?;
         }
         self.defer_itemize = defer_recorded_rows;
         Ok(())
@@ -1230,21 +1230,38 @@ impl ReceiverContext {
     ///   so no recorded update is asked for.
     /// - `generator.c:2286-2440` - a dry run requests exactly the files a real
     ///   run would.
-    fn request_replay_updates(
+    /// - `generator.c:2189-2194` - a directory in a file's way that cannot be
+    ///   cleared is reported in a dry run too, and the file is not requested.
+    fn request_replay_updates<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         mut candidates: Vec<(usize, PathBuf, u32)>,
         setup: &PipelineSetup,
+        writer: &mut W,
         wanted: &mut GeneratorWants,
-    ) {
+    ) -> io::Result<()> {
         if self.config.flags.list_only {
-            return;
+            return Ok(());
         }
         if self.config.flags.dry_run {
             self.retain_dry_run_transfers(&mut candidates, &setup.metadata_opts);
         }
-        for (flat_idx, ..) in candidates {
-            wanted.request(flat_idx, &self.file_list[flat_idx]);
+        for (flat_idx, existing, _) in candidates {
+            let entry = &self.file_list[flat_idx];
+            if self.config.flags.dry_run
+                && !self.dry_run_makes_way(
+                    writer,
+                    &existing,
+                    entry.path(),
+                    &setup.dest_dir,
+                    #[cfg(unix)]
+                    setup.sandbox.as_deref(),
+                )?
+            {
+                continue;
+            }
+            wanted.request(flat_idx, entry);
         }
+        Ok(())
     }
 
     /// Counts a recorded `ITEM_IS_NEW` row of a run that writes nothing.
