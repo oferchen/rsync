@@ -4,13 +4,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::local_copy::{
-    CopyContext, LocalCopyError, LocalCopyPlan, SourceSpec, operand_change_dir_failure,
-    operand_parent_change_dir_failure,
-};
+use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyPlan, SourceSpec};
 
 use super::metadata::{
-    compute_relative_paths, operand_link_stat, operand_stat_path, resolve_effective_metadata,
+    compute_relative_paths, operand_dir_failure, operand_link_stat, operand_stat_path,
+    resolve_effective_metadata,
 };
 
 /// One operand that reaches upstream's first file list.
@@ -59,7 +57,7 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
             Err(error)
                 if context.delete_missing_args_enabled()
                     && error.kind() == io::ErrorKind::NotFound
-                    && !operand_dir_fails(context, source) =>
+                    && operand_dir_failure(context, source).is_none() =>
             {
                 None
             }
@@ -97,16 +95,6 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
         });
     }
     operands
-}
-
-/// Whether upstream fails to enter the directory it stats `source` from, which
-/// is an error under every `--missing-args` mode (flist.c:2927-2938,
-/// change_pathname() at :661).
-/// `--relative` stats the operand by its whole name instead.
-pub(super) fn operand_dir_fails(context: &CopyContext, source: &SourceSpec) -> bool {
-    !context.sender_options().relative_paths_enabled()
-        && (operand_change_dir_failure(source.path()).is_some()
-            || operand_parent_change_dir_failure(source.path()).is_some())
 }
 
 /// The part of upstream's `file_total` that `get_local_name()` acts on.

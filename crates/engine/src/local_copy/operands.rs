@@ -675,6 +675,41 @@ pub fn operand_parent_change_dir_failure(operand: &Path) -> Option<(PathBuf, io:
     chdir_error(&dir.join(".")).map(|error| (dir.to_path_buf(), error))
 }
 
+/// Reports the directory upstream's sender cannot `chdir` into for a
+/// `--relative` operand with a `/./` in it, with the error.
+///
+/// Everything before the first `/./` is entered before the rest is stat'd, so
+/// a failure there never reaches the `--missing-args` handling. `None` for an
+/// operand without a `/./`, which is stat'd by its whole name. The directory is
+/// spelled as upstream prints it, cleaned but for `..`.
+///
+/// Call this only after the operand's own stat failed, like
+/// [`operand_parent_change_dir_failure`].
+///
+/// # Upstream Reference
+///
+/// - `flist.c:2874-2881` - the split at the first `/./`, and `clean_fname()`
+/// - `flist.c:2927-2938` - a failed `change_pathname()` skips the operand
+pub(crate) fn relative_operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
+    let bytes = operand.as_os_str().as_encoded_bytes();
+    let is_separator = |byte: u8| std::path::is_separator(char::from(byte));
+    let end = bytes
+        .windows(3)
+        .position(|part| is_separator(part[0]) && part[1] == b'.' && is_separator(part[2]))?;
+    let mut dir: PathBuf = if end == 0 {
+        PathBuf::from("/")
+    } else {
+        path_from_bytes(&bytes[..end])
+            .components()
+            .filter(|part| !matches!(part, Component::CurDir))
+            .collect()
+    };
+    if dir.as_os_str().is_empty() {
+        dir.push(".");
+    }
+    chdir_error(&dir.join(".")).map(|error| (dir, error))
+}
+
 /// The error `chdir` reports for the directory `probe` (`<dir>/.`) names.
 ///
 /// Stat'ing `<dir>/.` makes `chdir(dir)`'s checks with its errno: the path

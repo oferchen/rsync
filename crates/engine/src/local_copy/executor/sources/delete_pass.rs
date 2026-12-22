@@ -16,8 +16,10 @@ use super::super::{
     follow_symlink_metadata, name_is_convertible, symlink_target_is_safe,
     transcode_filename_component,
 };
-use super::file_total::{ListedOperand, operand_dir_fails, walk_lists};
-use super::metadata::{operand_link_stat, operand_stat_path, resolve_effective_metadata};
+use super::file_total::{ListedOperand, walk_lists};
+use super::metadata::{
+    operand_dir_failure, operand_link_stat, operand_stat_path, resolve_effective_metadata,
+};
 
 /// Whether the pass is decided before or during the walk.
 #[cfg(unix)]
@@ -315,7 +317,7 @@ fn operand_read_error(
         if operands.iter().any(|operand| operand.index == index) {
             return false;
         }
-        if operand_dir_fails(context, source) {
+        if operand_dir_failure(context, source).is_some() {
             return true;
         }
         let path = operand_stat_path(context, source);

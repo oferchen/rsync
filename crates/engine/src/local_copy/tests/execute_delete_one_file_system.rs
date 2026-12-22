@@ -77,9 +77,10 @@ mod delete_one_file_system {
             let mut args: Vec<OsString> = operands
                 .iter()
                 .map(|operand| {
-                    // The dot marks where a --relative name starts.
+                    // The dot marks where a --relative name starts, unless the
+                    // operand has its own.
                     let mut arg = source.clone().into_os_string();
-                    arg.push("/./");
+                    arg.push(if operand.contains("/./") { "/" } else { "/./" });
                     arg.push(operand);
                     arg
                 })
@@ -539,6 +540,11 @@ mod delete_one_file_system {
                 (false, "nowhere/b/", false),
                 (false, "loop/b/", false),
                 (true, "loop/b", false),
+                (true, "c/./gone", true),
+                (true, "nowhere/./b", false),
+                (true, "nowhere/./b/", false),
+                (true, "nowhere/./", false),
+                (true, "c/nowhere/./b", false),
             ] {
                 let fixture = Fixture::new(&["c/k"], &["c/extra"], &[("c", MOUNT)]);
                 let link = fixture.temp.path().join("s/loop");

@@ -478,9 +478,10 @@ mod delete_with_a_failing_operand {
         let mut args: Vec<OsString> = operands
             .iter()
             .map(|operand| {
-                // The dot marks where a --relative name starts.
+                // The dot marks where a --relative name starts, unless the
+                // operand has its own.
                 let mut arg = source.clone().into_os_string();
-                arg.push("/./");
+                arg.push(if operand.contains("/./") { "/" } else { "/./" });
                 arg.push(operand);
                 arg
             })
@@ -685,6 +686,40 @@ mod delete_with_a_failing_operand {
                         }
                     }
                 }
+            }
+        }
+
+        /// With `--relative` the part before the first `/./` is entered first,
+        /// so when it does not exist the operand is no missing argument.
+        /// Without a `/./`, or with one behind an existing directory, it is.
+        ///
+        /// upstream: flist.c:2874-2881 and flist.c:2927-2938.
+        #[test]
+        fn a_missing_directory_before_the_relative_pivot_stops_every_deletion() {
+            let missing_args: [fn(LocalCopyOptions) -> LocalCopyOptions; 3] = [
+                |options| options,
+                |options| options.ignore_missing_args(true),
+                |options| options.delete_missing_args(true),
+            ];
+            for (mode, with_mode) in missing_args.into_iter().enumerate() {
+                for timing in TIMINGS {
+                    for operand in ["nowhere/./x", "nowhere/./", "b/nowhere/./x", "b/k/./x"] {
+                        let options = with_mode(options(timing)).relative_paths(true);
+                        assert_eq!(
+                            left(&fixture(), &["b", operand], options),
+                            [".", "a", "b", "z"],
+                            "{operand} {mode} {timing:?}"
+                        );
+                    }
+                }
+            }
+            for operand in ["nowhere/x", "b/./nowhere"] {
+                let options = options(Timing::During).relative_paths(true);
+                assert_eq!(
+                    left(&fixture(), &["b", operand], options),
+                    [".", "a", "z"],
+                    "{operand}"
+                );
             }
         }
 

@@ -6,7 +6,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::local_copy::{CopyContext, LocalCopyError, SourceSpec};
+use crate::local_copy::{
+    CopyContext, LocalCopyError, SourceSpec, operand_change_dir_failure,
+    operand_parent_change_dir_failure, relative_operand_change_dir_failure,
+};
 
 use super::super::follow_symlink_metadata;
 use super::orchestration::delete_missing_source_entry;
@@ -111,6 +114,26 @@ pub(super) fn operand_link_stat(
     Ok(metadata)
 }
 
+/// The directory upstream fails to enter before it stats `source`, with the
+/// error. It is reported instead of the operand, sets `IOERR_GENERAL` and is no
+/// missing argument in any `--missing-args` mode.
+///
+/// Call this only after the operand's own stat failed: one that succeeds has
+/// passed through the directory.
+///
+/// upstream: flist.c:2860-2881 splits the operand, flist.c:2927-2938 enters the
+/// directory.
+pub(super) fn operand_dir_failure(
+    context: &CopyContext,
+    source: &SourceSpec,
+) -> Option<(PathBuf, io::Error)> {
+    let operand = source.path();
+    if context.sender_options().relative_paths_enabled() {
+        return relative_operand_change_dir_failure(operand);
+    }
+    operand_change_dir_failure(operand).or_else(|| operand_parent_change_dir_failure(operand))
+}
+
 /// Attempts to fetch metadata for a source path, handling missing source scenarios.
 ///
 /// When the source is missing, this delegates to `--delete-missing-args` or
@@ -128,18 +151,14 @@ pub(super) fn fetch_source_metadata(
     // upstream: flist.c:2925-2932 - the operand's `dir` half is entered before
     // its `.` half is stat'd, so this precedes `link_stat` and `--missing-args`.
     if !context.sender_options().relative_paths_enabled()
-        && let Some((dir, error)) = crate::local_copy::operand_change_dir_failure(source.path())
+        && let Some((dir, error)) = operand_change_dir_failure(source.path())
     {
         context.record_file_list_generation(metadata_start.elapsed());
         return Ok(SourceMetadataResult::ChangeDirFailed(dir, error));
     }
     let stat = operand_link_stat(context, source, source_path);
-    // upstream: flist.c:2926-2936 - an operand `dir/name` is stat'd from inside
-    // `dir`, so a `dir` that cannot be entered is reported instead of `name`.
     if stat.is_err()
-        && !context.sender_options().relative_paths_enabled()
-        && let Some((dir, error)) =
-            crate::local_copy::operand_parent_change_dir_failure(source.path())
+        && let Some((dir, error)) = operand_dir_failure(context, source)
     {
         context.record_file_list_generation(metadata_start.elapsed());
         return Ok(SourceMetadataResult::ChangeDirFailed(dir, error));
