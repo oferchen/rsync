@@ -244,10 +244,11 @@ fn a_repointed_operand_symlink_loses_only_the_copied_files() {
     operand_change_removes_the_copied_files(Shape::Repointed);
 }
 
-/// A directory below the operand is resolved again for each file, beneath the
-/// operand, and one that leaves it is refused (sender.c:83-204).
+/// A guard, not a proof: a directory below the operand is resolved again for
+/// each file, beneath the operand, and one that leaves it is refused
+/// (sender.c:83-204). A removal by path was confined in the same way.
 #[test]
-fn a_directory_replaced_below_the_operand_removes_nothing_through_the_link() {
+fn guard_a_directory_replaced_below_the_operand_is_not_followed() {
     for push in [true, false] {
         let cell = format!("below push={push}");
         let fixture = Fixture::new(Shape::Below, false);
@@ -282,10 +283,12 @@ fn the_second_operand_replaced_while_it_is_sent_loses_only_the_copied_files() {
     }
 }
 
-/// The second of two operands is replaced after it was listed and before the
-/// sender enters it to send. The sender refuses to enter the replacement.
+/// A guard, not a proof: the second of two operands is replaced after it was
+/// listed and before its first file is sent, and the pinned source root refuses
+/// the replacement, with or without a held operand directory. Entering `op` for
+/// the removal must not weaken that.
 #[test]
-fn a_replaced_second_operand_keeps_both_directories() {
+fn guard_a_second_operand_replaced_before_it_is_sent_is_refused() {
     for push in [true, false] {
         let cell = format!("two operands push={push}");
         let fixture = Fixture::new(Shape::Replaced, true);
