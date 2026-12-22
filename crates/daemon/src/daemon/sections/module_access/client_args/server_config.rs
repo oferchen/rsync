@@ -551,9 +551,30 @@ fn build_server_config(
             // --iconv. A converter kept without --iconv leaves this side's file
             // list unsorted while the client sorts its own, so the two number
             // the files differently and contents land under the wrong names.
-            cfg.connection.iconv = client_requests_iconv(option_args)
-                .then(|| resolve_module_charset_converter(module.charset.as_deref()))
-                .flatten();
+            //
+            // Deviation: 3.5.2 opens the charset at module selection, so one
+            // it cannot open ends every session. It is opened here only when
+            // the client wants it, because iconv(3) knows charsets that
+            // `encoding_rs` does not (cp850) and such a module still serves
+            // clients that send no --iconv.
+            if client_requests_iconv(option_args) {
+                match resolve_module_charset_converter(module.charset.as_deref()) {
+                    Ok(converter) => cfg.connection.iconv = converter,
+                    Err(text) => {
+                        if let Some(log) = ctx.log_sink {
+                            let message = rsync_warning!(text.clone()).with_role(Role::Daemon);
+                            log_message(log, &message);
+                        }
+                        handle_client_arg_rejection_post_handshake(
+                            ctx,
+                            &text,
+                            protocol_version,
+                            client_args,
+                        )?;
+                        return Ok(None);
+                    }
+                }
+            }
             // upstream: clientserver.c:1165-1167 - `-s` in the first arg pass
             // sets protect_args, which compat.c:820 consults.
             cfg.connection.protect_args = has_secluded_args_flag(option_args);

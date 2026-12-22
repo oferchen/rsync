@@ -20,14 +20,30 @@ use test_support::upstream_compat::{UpstreamVersion, require_upstream_rsync};
 
 type Tree = BTreeMap<OsString, Vec<u8>>;
 
-/// Enough names that directory read order differs from sorted order wherever
-/// the filesystem does not return sorted entries.
+/// Creates names in an order that is neither ascending nor descending, so a
+/// filesystem that lists entries in creation order, or its reverse, does not
+/// return them sorted.
 fn fill(dir: &Path) {
     fs::create_dir_all(dir).expect("mkdir");
     for n in 0..24 {
-        let name = format!("f{n:02}");
+        let name = format!("f{:02}", n * 7 % 24);
         fs::write(dir.join(&name), format!("content of {name}")).expect("write");
     }
+}
+
+/// Fails when the directory is listed in sorted order: the two sides would
+/// then number the files alike and no test here could see the defect. APFS
+/// always lists in sorted order, so only Linux can be held to this.
+fn assert_listing_is_unsorted(dir: &Path) {
+    let names: Vec<_> = fs::read_dir(dir)
+        .expect("read_dir")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert!(
+        cfg!(not(target_os = "linux")) || !names.is_sorted(),
+        "{} is listed in sorted order",
+        dir.display()
+    );
 }
 
 fn tree(dir: &Path) -> Tree {
@@ -89,12 +105,14 @@ impl Fixture {
     /// against the source by name and content.
     fn assert_round_trip(&self, client: &Path, options: &[&str]) {
         fill(&self.path("src"));
+        assert_listing_is_unsorted(&self.path("src"));
         let expected = tree(&self.path("src"));
         let src = format!("{}/", self.path("src").display());
         self.run(client, options, &src, &self.url("pushed"));
         assert_eq!(tree(&self.path("mod/pushed")), expected, "push {options:?}");
 
         fill(&self.path("mod/served"));
+        assert_listing_is_unsorted(&self.path("mod/served"));
         let pulled = format!("{}/", self.path("pulled").display());
         self.run(client, options, &self.url("served"), &pulled);
         assert_eq!(tree(&self.path("pulled")), expected, "pull {options:?}");
@@ -119,6 +137,46 @@ fn contents_stay_with_their_names_for_an_rsync_3_5_2_client() {
 #[test]
 fn contents_stay_with_their_names_with_client_iconv() {
     Fixture::new("iso-8859-1").assert_round_trip(&test_support::oc_rsync_bin(), &["--iconv=utf-8"]);
+}
+
+/// The value of `--backup-dir` is sent as an arg of its own and must not be
+/// read as the client's `--no-iconv`.
+#[test]
+fn an_option_value_that_looks_like_no_iconv_keeps_the_conversion() {
+    Fixture::new("iso-8859-1").assert_round_trip(
+        &test_support::oc_rsync_bin(),
+        &["--iconv=utf-8", "-b", "--backup-dir=--no-iconv"],
+    );
+}
+
+/// Without a converter the daemon would number its files in another order than
+/// the client, so the session has to end before anything is written
+/// (rsync.c:131-135 exits RERR_UNSUPPORTED).
+#[test]
+fn a_charset_that_cannot_be_opened_refuses_a_client_that_sends_iconv() {
+    let fixture = Fixture::new("no-such-charset");
+    fill(&fixture.path("src"));
+    fill(&fixture.path("mod/served"));
+    fs::create_dir(fixture.path("mod/pushed")).expect("mkdir");
+    fs::create_dir(fixture.path("pulled")).expect("mkdir");
+    let src = format!("{}/", fixture.path("src").display());
+    let pulled = format!("{}/", fixture.path("pulled").display());
+    for (from, to, written) in [
+        (src, fixture.url("pushed"), "mod/pushed"),
+        (fixture.url("served"), pulled, "pulled"),
+    ] {
+        let output = Command::new(test_support::oc_rsync_bin())
+            .args(["-r", "--iconv=utf-8", &from, &to])
+            .output()
+            .expect("run client");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(4), "{written}: {stderr}");
+        assert!(
+            stderr.contains(r#"iconv_open("UTF-8", "no-such-charset") failed"#),
+            "{written}: {stderr}"
+        );
+        assert!(tree(&fixture.path(written)).is_empty(), "{written}");
+    }
 }
 
 /// The module's charset still applies when the client asks for conversion, and

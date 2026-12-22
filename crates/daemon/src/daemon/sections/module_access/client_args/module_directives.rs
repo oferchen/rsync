@@ -24,22 +24,27 @@
 /// built with the daemon's local charset on the local side and the literal
 /// `"UTF-8"` on the remote (wire) side.
 ///
-/// Returns `None` when the directive is absent, empty, or unrecognised by
-/// `encoding_rs`. An unrecognised charset is treated as a soft failure: it is
-/// logged via `tracing` (when enabled) and filenames are not transcoded,
-/// matching the lenient behaviour `IconvSetting::resolve_converter` uses on
-/// the client side. Deviation from upstream: `setup_iconv()` exits with
-/// `RERR_UNSUPPORTED` when either `iconv_open()` fails (`rsync.c:131-141`).
+/// Returns `Ok(None)` when the directive is absent or empty.
+///
+/// # Errors
+///
+/// Returns upstream's `iconv_open("UTF-8", "<charset>") failed` line when the
+/// charset cannot be opened (`rsync.c:131-135`). The caller must end the
+/// session: a client that sent `--iconv` numbers its files in unsorted order
+/// (options.c:2232-2236), so serving it without a converter stores contents
+/// under other files' names.
 ///
 /// # Upstream Reference
 ///
 /// - `clientserver.c:759-764` - `iconv_opt = lp_charset(i); setup_iconv();`
 /// - `rsync.c:88-148` - `setup_iconv()` opens `ic_send` and `ic_recv`.
 /// - `daemon-parm.txt:21` - `charset` module parameter.
-fn resolve_module_charset_converter(charset: Option<&str>) -> Option<FilenameConverter> {
-    let raw = charset?.trim();
+fn resolve_module_charset_converter(
+    charset: Option<&str>,
+) -> Result<Option<FilenameConverter>, String> {
+    let raw = charset.unwrap_or_default().trim();
     if raw.is_empty() {
-        return None;
+        return Ok(None);
     }
 
     // upstream: rsync.c:118-123 - on the server side, the segment after the
@@ -54,40 +59,112 @@ fn resolve_module_charset_converter(charset: Option<&str>) -> Option<FilenameCon
     // Our converter treats UTF-8 as the locale default, matching
     // `converter_from_locale`.
     if local_part.is_empty() || local_part == "." {
-        return Some(FilenameConverter::identity());
+        return Ok(Some(FilenameConverter::identity()));
     }
 
-    let converter = FilenameConverter::new(local_part, "UTF-8");
-    #[cfg(feature = "tracing")]
-    if let Err(error) = &converter {
-        tracing::warn!(
-            charset = %local_part,
-            error = %error,
-            "module 'charset' directive: unsupported encoding; daemon will not transcode filenames",
-        );
-    }
-    converter.ok()
+    FilenameConverter::new(local_part, "UTF-8")
+        .map(Some)
+        .map_err(|_| format!(r#"iconv_open("UTF-8", "{local_part}") failed"#))
 }
+
+/// Long options that take a value, which a client may send as the next arg.
+///
+/// upstream: options.c:639-879 `long_options[]`, the `POPT_ARG_STRING` and
+/// `POPT_ARG_INT` rows.
+const VALUE_OPTIONS: &[&str] = &[
+    "address",
+    "backup-dir",
+    "block-size",
+    "bwlimit",
+    "cc",
+    "checksum-choice",
+    "checksum-seed",
+    "chmod",
+    "chown",
+    "compare-dest",
+    "compress-choice",
+    "compress-level",
+    "compress-threads",
+    "config",
+    "confine-root",
+    "contimeout",
+    "copy-as",
+    "copy-dest",
+    "dparam",
+    "early-input",
+    "exclude",
+    "exclude-from",
+    "files-from",
+    "filter",
+    "groupmap",
+    "iconv",
+    "include",
+    "include-from",
+    "link-dest",
+    "log-file",
+    "log-file-format",
+    "log-format",
+    "max-alloc",
+    "max-delete",
+    "max-size",
+    "min-size",
+    "modify-window",
+    "nice",
+    "only-write-batch",
+    "out-format",
+    "outbuf",
+    "partial-dir",
+    "password-file",
+    "port",
+    "protocol",
+    "read-batch",
+    "remote-option",
+    "rsh",
+    "rsync-path",
+    "skip-compress",
+    "sockopts",
+    "stop-after",
+    "stop-at",
+    "suffix",
+    "temp-dir",
+    "time-limit",
+    "timeout",
+    "usermap",
+    "write-batch",
+    "zc",
+    "zl",
+    "zt",
+];
 
 /// Reports whether the client asked for filename conversion: the last of
 /// `--iconv` and `--no-iconv` in its option args wins.
 ///
 /// upstream: options.c:843-844 and :1831-1835 - `--iconv=SPEC` stores
 /// `iconv_opt` and `--no-iconv` clears it; clientserver.c:1280 tests the result.
+///
+/// The value of another option is never read as an option, even when it looks
+/// like one (`--backup-dir --no-iconv`), and `--` ends the options.
 fn client_requests_iconv(option_args: &[String]) -> bool {
-    option_args
-        .iter()
-        .rev()
-        .find_map(|arg| {
-            if is_long_option(arg, "iconv") {
-                Some(true)
-            } else if is_long_option(arg, "no-iconv") {
-                Some(false)
-            } else {
-                None
-            }
-        })
-        .unwrap_or(false)
+    let mut requested = false;
+    let mut args = option_args.iter().take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        let Some(option) = arg.strip_prefix("--") else {
+            continue;
+        };
+        let (name, joined) = match option.split_once('=') {
+            Some((name, _)) => (name, true),
+            None => (option, false),
+        };
+        match name {
+            "iconv" => requested = true,
+            "no-iconv" => requested = false,
+            _ => {}
+        }
+        if !joined && VALUE_OPTIONS.contains(&name) {
+            args.next();
+        }
+    }
+    requested
 }
 
 /// Parses the daemon chmod directive for the direction this session uses.
