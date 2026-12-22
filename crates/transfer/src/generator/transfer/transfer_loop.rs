@@ -14,7 +14,7 @@ use logging::{debug_log, info_log};
 use protocol::codec::{MonotonicNdxWriter, NDX_DEL_STATS, NDX_DONE, NdxCodec, create_ndx_codec};
 use protocol::stats::DeleteStats;
 
-use super::super::context::OpenedSource;
+use super::super::context::{OpenedSource, note_opened_source};
 use super::super::delta::{
     ScanSource, create_token_encoder, poison_file_checksum, script_to_wire_delta,
     stream_append_transfer, stream_whole_file_transfer, whole_stream_compression_level,
@@ -1098,7 +1098,7 @@ impl GeneratorContext {
                         continue;
                     }
                 };
-                self.note_opened_source(ndx, opened.inode);
+                note_opened_source(&mut self.source_inodes, ndx, opened.inode);
                 let file_size = opened.size;
 
                 self.write_ndx_attrs_and_sum_head(
@@ -1182,7 +1182,7 @@ impl GeneratorContext {
                         continue;
                     }
                 };
-                self.note_opened_source(ndx, opened.inode);
+                note_opened_source(&mut self.source_inodes, ndx, opened.inode);
                 let file_size = opened.size;
 
                 // Opt-in parallel sender-side delta scan: only when the flag is
@@ -1407,7 +1407,7 @@ impl GeneratorContext {
                         continue;
                     }
                 };
-                self.note_opened_source(ndx, opened.inode);
+                note_opened_source(&mut self.source_inodes, ndx, opened.inode);
                 let file_size = opened.size;
 
                 self.write_ndx_attrs_and_sum_head(

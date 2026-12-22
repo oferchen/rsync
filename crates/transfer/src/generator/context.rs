@@ -969,15 +969,6 @@ impl GeneratorContext {
         }
     }
 
-    /// Records the file that was opened to send entry `ndx`.
-    pub(crate) fn note_opened_source(&mut self, ndx: usize, opened: Option<fast_io::InodeId>) {
-        if let Some(slot) = self.source_inodes.get_mut(ndx)
-            && let Some(inode) = opened
-        {
-            *slot = inode;
-        }
-    }
-
     /// Derives the source base for `full_path`/`name` and interns it against the
     /// one-entry cache, returning a shared `Arc<Path>`.
     fn intern_source_base(&mut self, full_path: &Path, name: &Path) -> Arc<Path> {
@@ -1575,6 +1566,20 @@ pub(crate) struct OpenedSource {
     pub(crate) size: u64,
     /// The file that was opened; `None` where the platform reports none.
     pub(crate) inode: Option<fast_io::InodeId>,
+}
+
+/// Records in `inodes` the file that was opened to send entry `ndx`. Takes the
+/// column alone: the send loop holds the entry borrowed from the file list.
+pub(crate) fn note_opened_source(
+    inodes: &mut [fast_io::InodeId],
+    ndx: usize,
+    opened: Option<fast_io::InodeId>,
+) {
+    if let Some(slot) = inodes.get_mut(ndx)
+        && let Some(inode) = opened
+    {
+        *slot = inode;
+    }
 }
 
 /// Applies the order a sort gave the list from `start` to the parallel
