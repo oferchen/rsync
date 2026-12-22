@@ -924,11 +924,22 @@ fn daemon_lookup_is_unconfined() -> bool {
 
 /// Whether `path`, a partial file that did not open, is a regular file. It is
 /// resolved the way the failed open resolved it.
+///
+/// A confined lookup cannot judge a name that holds `..`: the kernel sandbox
+/// refuses its open with the same errno as an unreadable file, but not its
+/// stat, which would see a file outside the module.
 fn partial_file_stands(
     config: &BasisFileConfig<'_>,
     path: &std::path::Path,
     by_path: bool,
 ) -> bool {
+    if !by_path
+        && path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return false;
+    }
     #[cfg(unix)]
     if !by_path
         && config.sandbox.is_some()
@@ -2000,6 +2011,35 @@ mod tests {
             )
             .expect_err("the receiver's own open refuses the symlink");
         }
+    }
+
+    /// WHY: under the kernel sandbox the open of `../esc/f`, where `esc` leaves
+    /// the module, fails like an unreadable file while its stat succeeds. A
+    /// confined daemon that named it would refuse a push 3.5.2 delivers.
+    #[cfg(unix)]
+    #[test]
+    fn a_confined_daemon_never_names_an_unopened_climbing_partial() {
+        use fast_io::confinement::{ModuleState, install_daemon_session};
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        install_daemon_session(ModuleState {
+            root: Some(tmp.path().to_path_buf()),
+            chrooted: false,
+            selected: true,
+            ..ModuleState::default()
+        });
+        let mut readable = false;
+
+        let found = find_basis_with_climbing_partial_dir(tmp.path(), |out| {
+            let file = out.join("file.bin");
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("chmod");
+            readable = fs::File::open(&file).is_ok();
+        });
+
+        let named = found.fnamecmp_type == protocol::FnameCmpType::PartialDir;
+        // Only a privileged reader, whose open succeeds, may name it.
+        assert_eq!(named, readable);
+        assert!(found.open_failure.is_none());
     }
 
     /// WHY: 3.5.2 picks the partial file by `link_stat()`, so one it may not
