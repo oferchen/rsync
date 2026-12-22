@@ -29,7 +29,7 @@ use super::super::{
 use crate::adaptive_buffer::adaptive_buffer_size;
 use crate::delta_config::DeltaGeneratorConfig;
 use crate::iobuf::IoBuf;
-use crate::reader::{BufferedInputHint, ServerReader};
+use crate::reader::BufferedInputHint;
 use crate::receiver::SumHead;
 use crate::writer::{BatchRoute, MsgInfoSender};
 
@@ -1716,9 +1716,9 @@ impl GeneratorContext {
     ///
     /// upstream: `io.c:1831-1845` - `successful_send()` runs as each
     /// `MSG_SUCCESS` is read.
-    fn remove_confirmed_sources<R: Read, W: Write>(
+    fn remove_confirmed_sources<R: Read + BufferedInputHint, W: Write>(
         &mut self,
-        io: &mut IoBuf<ServerReader<R>, W>,
+        io: &mut IoBuf<R, W>,
     ) -> io::Result<()> {
         if self.config.flags.remove_source_files {
             let confirmed = io.input().take_success_indices();
