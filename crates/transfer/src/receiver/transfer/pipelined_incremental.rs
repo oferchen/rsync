@@ -169,6 +169,8 @@ impl ReceiverContext {
                             // pre-flight-mkdir'd transfer root too, so the
                             // "Number of created files" dir sub-count matches.
                             self.record_created(file_entry.mode());
+                            #[cfg(unix)]
+                            self.note_created_dir(file_entry);
                         }
                         // upstream: generator.c:1906-1909 - itemize each dir with
                         // the flags computed against its pre-apply stat. A new dir
@@ -1153,6 +1155,8 @@ impl ReceiverContext {
                 if is_new {
                     stats.directories_created += 1;
                     self.record_created(file_entry.mode());
+                    #[cfg(unix)]
+                    self.note_created_dir(file_entry);
                 }
                 let iflags = crate::generator::ItemFlags::from_raw(iflags_raw);
                 let _ = self.emit_or_record_itemize(writer, flist_idx, &iflags, file_entry);

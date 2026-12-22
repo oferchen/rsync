@@ -859,16 +859,19 @@ pub(in crate::receiver) enum DeleteScope<'a> {
     Dir {
         /// Destination-relative directory (`.` for the transfer root).
         dir: &'a Path,
+        /// Whether `dir` was sent as a top directory.
+        top_dir: bool,
         /// Flat `file_list` range of the directory's sub-list.
         range: std::ops::Range<usize>,
     },
 }
 
-/// Keep-sets keyed by destination directory, and the sorted directories to
-/// scan.
+/// Keep-sets keyed by destination directory, the sorted directories to scan,
+/// and which of those are top directories.
 type ScanSet = (
     std::collections::HashMap<PathBuf, std::collections::HashSet<std::ffi::OsString>>,
     Vec<PathBuf>,
+    std::collections::HashSet<PathBuf>,
 );
 
 /// The directory an entry is listed under: its parent, or `.` for a
@@ -1169,6 +1172,8 @@ impl ReceiverContext {
     ///   `delete_item(delbuf, mode, flags | DEL_RECURSE)` per remembered name
     /// - `delete.c:217-220` - the cap is tested as each item is removed, so a
     ///   delayed run spends its budget in replay order
+    /// - `flist.c:1719` - the replay lists a doomed directory against
+    ///   `filesystem_dev` as the finished walk left it
     pub(in crate::receiver) fn execute_remembered_deletions<
         W: crate::writer::MsgInfoSender + ?Sized,
     >(
@@ -1184,7 +1189,10 @@ impl ReceiverContext {
             #[cfg(unix)]
             sandbox.map(std::sync::Arc::as_ref),
             #[cfg(unix)]
-            self.mount_boundary_dev(dest_dir),
+            self.delete_devices
+                .borrow()
+                .as_ref()
+                .map(engine::delete::DeleteDevices::current),
             self.config.deletion.max_delete.unwrap_or(u64::MAX),
             u64::from(self.effective_del_stats().total()),
             writer,
@@ -1312,10 +1320,11 @@ impl ReceiverContext {
         }
     }
 
-    /// The transfer root's device under `--one-file-system`, `None` otherwise.
+    /// The transfer root's device under `--one-file-system`, `None` otherwise:
+    /// the boundary for entries removed outside the delete pass.
     ///
-    /// upstream: generator.c:351-361 - `filesystem_dev` is the device of the
-    /// top directory the delete pass is working under.
+    /// upstream: main.c:783 - `filesystem_dev` starts as the destination
+    /// root's device.
     #[cfg(unix)]
     fn mount_boundary_dev(&self, dest_dir: &Path) -> Option<u64> {
         use std::os::unix::fs::MetadataExt;
@@ -1446,22 +1455,6 @@ impl ReceiverContext {
 
         let max_delete = self.config.deletion.max_delete;
 
-        // --one-file-system boundary device. When `-x` is active the transfer
-        // root's device id pins the filesystem the delete pass may touch: a
-        // destination directory whose device differs is a mount point (or a
-        // foreign filesystem) that upstream refuses to delete and that pins its
-        // parent as non-empty. Captured once here from the top-level
-        // destination directory, then compared against each directory entry in
-        // the serial executor below.
-        //
-        // upstream: generator.c:345-356 delete_in_dir() tracks `filesystem_dev`
-        // and flist.c:1569-1581 sets FLAG_MOUNT_DIR on a dest dirlist entry
-        // whose `st_dev` differs from that boundary; delete_in_dir() then skips
-        // it ("cannot delete mount point") and delete.c:89-97
-        // delete_dir_contents() pins the parent directory as non-empty.
-        #[cfg(unix)]
-        let boundary_dev = self.mount_boundary_dev(dest_dir);
-
         let deletion_chain = self.delete_pass_chain();
 
         // Whether the deletion chain carries per-directory merge configs
@@ -1472,9 +1465,14 @@ impl ReceiverContext {
         // parents-with-a-visible-child and the flat global chain decides.
         let needs_perdir_merge = deletion_chain.has_per_dir_merge();
 
-        let (dir_children, dirs_to_scan) = match scope {
+        #[cfg_attr(not(unix), allow(unused_variables))]
+        let (dir_children, dirs_to_scan, top_dirs) = match scope {
             DeleteScope::WholeList => self.whole_list_scan_set(),
-            DeleteScope::Dir { dir, range } => self.segment_scan_set(dir, range.clone()),
+            DeleteScope::Dir {
+                dir,
+                top_dir,
+                range,
+            } => self.segment_scan_set(dir, *top_dir, range.clone()),
         };
         logging::debug_log!(
             Del,
@@ -1499,11 +1497,7 @@ impl ReceiverContext {
         // filesystem nested anywhere inside a doomed subtree while pinning its
         // parent. When neither is set the parallel fast path runs unchanged, so
         // the common (no `-x`, no cap) delete pass pays zero extra cost.
-        #[cfg(unix)]
-        let use_serial_executor = max_delete.is_some() || boundary_dev.is_some();
-        #[cfg(not(unix))]
-        let use_serial_executor = max_delete.is_some();
-        if use_serial_executor {
+        if self.delete_pass_uses_serial_executor() {
             // A one-file-system run without `--max-delete` has no cap, so an
             // unreachable u64::MAX sentinel keeps the executor's guard-before-
             // delete logic intact without ever tripping the limit warning.
@@ -1511,7 +1505,9 @@ impl ReceiverContext {
             return self.delete_extraneous_files_capped(
                 dest_dir,
                 &dir_children,
-                &dirs_to_scan,
+                dirs_to_scan,
+                #[cfg(unix)]
+                &top_dirs,
                 deletion_chain,
                 needs_perdir_merge,
                 #[cfg(unix)]
@@ -1519,8 +1515,6 @@ impl ReceiverContext {
                 writer,
                 limit,
                 budget_used,
-                #[cfg(unix)]
-                boundary_dev,
                 collect_only,
             );
         }
@@ -2094,25 +2088,91 @@ impl ReceiverContext {
         Ok((combined, 0, io_err_bits, all_deleted))
     }
 
-    /// Devices of the transfer's top directories in the destination, the
-    /// filesystems `--one-file-system` lets the delete pass scan.
+    /// Records a directory this run just created, for a delete pass that runs
+    /// after the directories exist.
     ///
-    /// upstream: generator.c:351-361 delete_in_dir() records each
-    /// FLAG_TOP_DIR directory's device in `dev_tbl` and skips any other
-    /// directory whose device is not in it. `root_dev` is the destination
-    /// root's device, which the transfer root always lives on.
+    /// Upstream creates a directory and sweeps it in one step, and gives one it
+    /// had to create the current device rather than the new directory's own, so
+    /// a new top directory opens no filesystem.
+    /// `--delete-before` sweeps before anything is created and skips it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `generator.c:1952-1953` - `if (real_ret != 0 && one_file_system)
+    ///   real_sx.st.st_dev = filesystem_dev`
+    /// - `generator.c:425-427` - `do_delete_pass()` passes a missing one over
     #[cfg(unix)]
-    fn top_dir_devices(&self, dest_dir: &Path, root_dev: u64) -> std::collections::HashSet<u64> {
-        use std::os::unix::fs::MetadataExt;
-        let mut devs = std::collections::HashSet::from([root_dev]);
-        for (_, entry) in self.dir_entries_indexed() {
-            if entry.top_dir()
-                && let Ok(meta) = std::fs::symlink_metadata(dest_dir.join(entry.path()))
-            {
-                devs.insert(meta.dev());
-            }
+    pub(in crate::receiver) fn note_created_dir(&self, entry: &FileEntry) {
+        if self.config.flags.one_file_system >= 1
+            && self.config.flags.delete
+            && !self.config.flags.dry_run
+            && entry.path().as_os_str() != "."
+        {
+            self.created_dirs.borrow_mut().insert(entry.path().clone());
         }
-        devs
+    }
+
+    /// The device of the destination entry at `path`, or `None` when it cannot
+    /// be stat'd. `follow` resolves a symlink at `path` itself.
+    #[cfg(unix)]
+    fn dest_device(&self, path: &Path, follow: bool) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = if follow {
+            std::fs::metadata(path)
+        } else {
+            std::fs::symlink_metadata(path)
+        }
+        .ok()?;
+        #[cfg(test)]
+        if let Some(device) = path
+            .ancestors()
+            .find_map(|mount| self.mounted_devices.get(mount))
+        {
+            return Some(*device);
+        }
+        meta.is_dir().then(|| meta.dev())
+    }
+
+    /// Applies the `--one-file-system` rule to the next directory of the delete
+    /// pass. Returns the device its entries are measured against, or `None`
+    /// when the directory must not be listed.
+    ///
+    /// Must be called once per content directory, in file-list order.
+    ///
+    /// upstream: generator.c:351-361 `delete_in_dir()`.
+    #[cfg(unix)]
+    fn enter_delete_dir(
+        &self,
+        dest_dir: &Path,
+        dir_relative: &Path,
+        dest_path: &Path,
+        top_dir: bool,
+    ) -> Option<u64> {
+        let mut devices = self.delete_devices.borrow_mut();
+        let devices = devices.get_or_insert_with(|| {
+            engine::delete::DeleteDevices::new(self.dest_device(dest_dir, true).unwrap_or(0))
+        });
+        // upstream: generator.c:1856-1872 - incremental recursion with directory
+        // times to keep makes a directory on an earlier visit, so the visit
+        // that deletes in it finds it on its own filesystem.
+        let made_on_earlier_visit = crate::receiver::ndx_stream::FlistMarkerSink::inc_recurse(self)
+            && self.config.flags.times
+            && !self.config.effective_omit_dir_times();
+        let just_created = !self.config.deletion.delete_after
+            && !made_on_earlier_visit
+            && self.created_dirs.borrow().contains(dir_relative);
+        let device = if just_created {
+            if self.config.deletion.delete_before {
+                return None;
+            }
+            devices.current()
+        } else {
+            // upstream: generator.c:425, :1782 - both stats follow only under
+            // keep_dirlinks; the root was entered with chdir().
+            let follow = self.config.flags.keep_dirlinks || dir_relative.as_os_str() == ".";
+            self.dest_device(dest_path, follow)?
+        };
+        devices.admits(top_dir, device).then(|| devices.current())
     }
 
     /// Scan set of a whole-list sweep: every content directory in `file_list`,
@@ -2147,9 +2207,16 @@ impl ReceiverContext {
         // which children survive a scan, not whether the parent is scanned.
         let mut root_is_content_dir = false;
         let mut content_dirs: HashSet<PathBuf> = HashSet::new();
+        let mut top_dirs: HashSet<PathBuf> = HashSet::new();
 
         for entry in &self.file_list {
             let relative = entry.path();
+            // upstream: flist.c:1480-1485 - only a content directory gets
+            // FLAG_TOP_DIR; a parent implied by --relative carries the same
+            // wire bit but becomes FLAG_IMPLIED_DIR.
+            if entry.is_dir() && entry.content_dir() && entry.top_dir() {
+                top_dirs.insert(relative.clone());
+            }
             if relative.as_os_str() == "." {
                 if entry.is_dir() && entry.content_dir() {
                     root_is_content_dir = true;
@@ -2220,7 +2287,7 @@ impl ReceiverContext {
             .cloned()
             .collect();
         dirs_to_scan.sort_unstable();
-        (dir_children, dirs_to_scan)
+        (dir_children, dirs_to_scan, top_dirs)
     }
 
     /// Scan set of one INC_RECURSE sub-list: the single directory `dir`, keyed
@@ -2232,7 +2299,12 @@ impl ReceiverContext {
     /// probe compares full names (generator.c:347 `flist_find_ignore_dirness`
     /// -> `f_name_cmp`), so a same-named entry of another directory never
     /// protects a victim here.
-    fn segment_scan_set(&self, dir: &Path, range: std::ops::Range<usize>) -> ScanSet {
+    fn segment_scan_set(
+        &self,
+        dir: &Path,
+        top_dir: bool,
+        range: std::ops::Range<usize>,
+    ) -> ScanSet {
         let keep = self.file_list[range]
             .iter()
             .map(FileEntry::path)
@@ -2241,7 +2313,12 @@ impl ReceiverContext {
             .map(normalize_filename_for_compare)
             .collect();
         let dir = dir.to_path_buf();
-        (std::iter::once((dir.clone(), keep)).collect(), vec![dir])
+        let top_dirs = top_dir.then(|| dir.clone()).into_iter().collect();
+        (
+            std::iter::once((dir.clone(), keep)).collect(),
+            vec![dir],
+            top_dirs,
+        )
     }
 
     /// Serial, leaf-granular deletion path used when `--max-delete` is set.
@@ -2266,14 +2343,14 @@ impl ReceiverContext {
             PathBuf,
             std::collections::HashSet<std::ffi::OsString>,
         >,
-        dirs_to_scan: &[PathBuf],
+        mut dirs_to_scan: Vec<PathBuf>,
+        #[cfg(unix)] top_dirs: &std::collections::HashSet<PathBuf>,
         deletion_chain: &filters::FilterChain,
         needs_perdir_merge: bool,
         #[cfg(unix)] sandbox: Option<&std::sync::Arc<fast_io::DirSandbox>>,
         writer: &mut W,
         limit: u64,
         budget_used: u64,
-        #[cfg(unix)] boundary_dev: Option<u64>,
         remember: bool,
     ) -> io::Result<(DeleteStats, u64, i32, Vec<DeletedEntry>)> {
         let mut state = self.capped_delete_state(
@@ -2281,16 +2358,34 @@ impl ReceiverContext {
             #[cfg(unix)]
             sandbox.map(std::sync::Arc::as_ref),
             #[cfg(unix)]
-            boundary_dev,
+            None,
             limit,
             budget_used,
             writer,
         );
 
         #[cfg(unix)]
-        let top_devs = boundary_dev.map(|root| self.top_dir_devices(dest_dir, root));
+        let one_file_system = self.config.flags.one_file_system >= 1;
+        #[cfg(not(unix))]
+        let one_file_system = false;
+        // The `-x` rule below is decided by the order the list names the
+        // directories, which a component-wise path sort does not give:
+        // upstream puts `a.b` before `a`.
+        if one_file_system {
+            let list_order = if self.protocol.as_u8() < 29 {
+                protocol::flist::compare_file_entries_pre29
+            } else {
+                compare_file_entries
+            };
+            let mut keyed: Vec<(FileEntry, PathBuf)> = dirs_to_scan
+                .into_iter()
+                .map(|dir| (make_entry(&dir, true), dir))
+                .collect();
+            keyed.sort_by(|a, b| list_order(&a.0, &b.0));
+            dirs_to_scan = keyed.into_iter().map(|(_, dir)| dir).collect();
+        }
 
-        for dir_relative in dirs_to_scan {
+        for dir_relative in &dirs_to_scan {
             // upstream: generator.c:330-331 - poke a keepalive at the start of
             // each per-directory scan, matching delete_in_dir()'s cadence
             // exactly on this serial path. A strict no-op unless --timeout is set.
@@ -2312,14 +2407,20 @@ impl ReceiverContext {
                 dest_dir.join(dir_relative)
             };
             // upstream: generator.c:351-361 delete_in_dir() - under `-x` a
-            // directory on a filesystem no top directory lives on is not
-            // scanned at all, so nothing inside a foreign mount is deleted.
+            // directory on a filesystem no earlier top directory lives on is
+            // not scanned at all, so nothing inside a foreign mount is deleted.
             #[cfg(unix)]
-            if top_devs
-                .as_ref()
-                .is_some_and(|devs| outside_filesystems(&dest_path, devs))
-            {
-                continue;
+            if one_file_system {
+                let boundary = self.enter_delete_dir(
+                    dest_dir,
+                    dir_relative,
+                    &dest_path,
+                    top_dirs.contains(dir_relative),
+                );
+                if boundary.is_none() {
+                    continue;
+                }
+                state.boundary_dev = boundary;
             }
             let Some(keep) = dir_children.get(dir_relative) else {
                 continue;
@@ -2591,7 +2692,8 @@ struct CappedDeleteState<'w, W: ?Sized> {
     dest_dir: &'w Path,
     #[cfg(unix)]
     sandbox: Option<&'w fast_io::DirSandbox>,
-    /// `--one-file-system` boundary device (the transfer root's `st_dev`).
+    /// `--one-file-system` boundary device: that of the directory the pass is
+    /// in, or the transfer root's outside the pass.
     /// `Some` only when `-x` is active; a directory entry whose device differs
     /// is a mount point that must be preserved and pins its parent as
     /// non-empty. See [`crosses_mount_boundary`].
@@ -2868,8 +2970,8 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         self.unlink_leaf(rel, path, is_dir && !is_symlink, is_symlink)
     }
 
-    /// True when `path` is a directory on another filesystem than the transfer
-    /// root while `--one-file-system` is active.
+    /// True when `path` is a directory on another filesystem than the
+    /// `--one-file-system` boundary.
     ///
     /// upstream: flist.c:1719-1729 sets `FLAG_MOUNT_DIR` on such a dirlist
     /// entry; the delete pass never removes it.
@@ -2879,9 +2981,10 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
             && !is_symlink
             && let Some(boundary) = self.boundary_dev
         {
-            use std::os::unix::fs::MetadataExt;
-            return std::fs::symlink_metadata(path)
-                .is_ok_and(|meta| crosses_mount_boundary(boundary, meta.dev()));
+            return self
+                .receiver
+                .dest_device(path, false)
+                .is_some_and(|device| crosses_mount_boundary(boundary, device));
         }
         #[cfg(not(unix))]
         let _ = (path, is_dir, is_symlink);
@@ -3009,16 +3112,6 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
             }
         }
     }
-}
-
-/// Whether `path` exists on a filesystem outside `devs`.
-///
-/// A missing directory is inside: upstream gives a directory it failed to stat
-/// the current boundary device (generator.c:1915-1916).
-#[cfg(unix)]
-fn outside_filesystems(path: &Path, devs: &std::collections::HashSet<u64>) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::symlink_metadata(path).is_ok_and(|meta| !devs.contains(&meta.dev()))
 }
 
 /// Whether a destination directory sits on a different filesystem than the

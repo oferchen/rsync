@@ -25,6 +25,10 @@ pub(in crate::receiver) enum DirSlot {
         /// `cur_flist` (`generator.c:2780-2792`), long after the parent's own
         /// list may have been freed.
         content_dir: bool,
+        /// The entry's `XMIT_TOP_DIR` bit. With `content_dir` it is upstream's
+        /// receiver-side `FLAG_TOP_DIR`; without it, `FLAG_IMPLIED_DIR`
+        /// (`flist.c:1480-1485`).
+        top_dir: bool,
     },
     /// The slot exists but `flist_sort_and_clean()` cleared its entry. Upstream
     /// refuses this rather than dereferencing the zeroed struct.
@@ -132,6 +136,7 @@ impl DirFlist {
                 Some(entry) => DirSlot::Active {
                     name: name.clone(),
                     content_dir: entry.content_dir(),
+                    top_dir: entry.top_dir(),
                 },
                 None => DirSlot::Cleared,
             });
@@ -152,6 +157,7 @@ impl DirFlist {
                 .map(|n| DirSlot::Active {
                     name: n.into(),
                     content_dir: true,
+                    top_dir: false,
                 })
                 .collect(),
         }
@@ -168,10 +174,24 @@ impl DirFlist {
     pub(in crate::receiver) fn revoke_content_dir(&mut self, dir: &Path) {
         let dir = strip_leading_slashes(dir);
         for slot in &mut self.slots {
-            if let DirSlot::Active { name, content_dir } = slot
+            if let DirSlot::Active {
+                name, content_dir, ..
+            } = slot
                 && strip_leading_slashes(name) == dir
             {
                 *content_dir = false;
+            }
+        }
+    }
+
+    /// Flags the live slot named `dir` as a top directory.
+    #[cfg(test)]
+    pub(in crate::receiver) fn mark_top_dir(&mut self, dir: &Path) {
+        for slot in &mut self.slots {
+            if let DirSlot::Active { name, top_dir, .. } = slot
+                && name == dir
+            {
+                *top_dir = true;
             }
         }
     }

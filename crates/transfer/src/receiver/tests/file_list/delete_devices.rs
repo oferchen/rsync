@@ -1,0 +1,450 @@
+//! Which destination filesystems a `-x --delete` pass may touch.
+//!
+//! `-x` promises that a transfer stays on the filesystems it was pointed at. A
+//! delete pass that lists one directory too many breaks that promise silently:
+//! the run exits 0 and files on another filesystem are gone. Upstream decides
+//! per directory, in file-list order, from the devices of the top directories
+//! reached so far (generator.c:351-361).
+//!
+//! The devices are injected through `mounted_devices`, so every cell runs
+//! without mounting anything. `ROOT` is the destination root's filesystem.
+
+use std::ffi::OsString;
+use std::path::Path;
+
+use protocol::CompatibilityFlags;
+use protocol::flist::FileEntry;
+
+use super::super::super::ReceiverContext;
+use super::super::super::directory::FailedDirectories;
+use super::super::super::file_list::DirFlist;
+use super::super::super::stats::TransferStats;
+use super::super::super::transfer::DeletePassPhase;
+use super::super::support::{
+    TestDeletionWriter, test_config, test_handshake, test_handshake_with_protocol,
+};
+use crate::config::ServerConfig;
+
+const ROOT: u64 = 1;
+const MOUNT: u64 = 2;
+const OTHER: u64 = 3;
+
+/// When the sweep decides and when it unlinks.
+#[derive(Clone, Copy, Debug)]
+enum Timing {
+    Before,
+    During,
+    Delay,
+    After,
+}
+
+const TIMINGS: [Timing; 4] = [Timing::Before, Timing::During, Timing::Delay, Timing::After];
+
+fn config(dest: &Path, timing: Timing) -> ServerConfig {
+    let mut config = test_config();
+    config.flags.delete = true;
+    config.flags.one_file_system = 1;
+    config.args = vec![OsString::from(dest.as_os_str())];
+    config.deletion.delete_before = matches!(timing, Timing::Before);
+    config.deletion.delete_after = matches!(timing, Timing::After);
+    config.deletion.late_delete = matches!(timing, Timing::Delay | Timing::After);
+    config
+}
+
+/// An operand directory whose contents are sent.
+fn top(name: &str) -> FileEntry {
+    let mut entry = dir(name);
+    entry.set_top_dir(true);
+    entry
+}
+
+/// A directory reached by recursion.
+fn dir(name: &str) -> FileEntry {
+    FileEntry::new_directory(name.into(), 0o755)
+}
+
+/// A parent directory implied by `--relative`.
+fn implied(name: &str) -> FileEntry {
+    let mut entry = top(name);
+    entry.set_content_dir(false);
+    entry
+}
+
+/// Creates each file, and its parents, below `dest`.
+fn populate(dest: &Path, files: &[&str]) {
+    for file in files {
+        let path = dest.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+}
+
+/// Puts the root on `ROOT` and each listed path on its own device.
+fn mount(ctx: &mut ReceiverContext, dest: &Path, mounts: &[(&str, u64)]) {
+    ctx.mounted_devices.insert(dest.to_path_buf(), ROOT);
+    for (path, device) in mounts {
+        ctx.mounted_devices.insert(dest.join(path), *device);
+    }
+}
+
+fn receiver(config: ServerConfig, list: Vec<FileEntry>) -> ReceiverContext {
+    let mut ctx = ReceiverContext::new_for_test(&test_handshake(), config);
+    ctx.file_list = list.into();
+    ctx
+}
+
+/// Runs the whole-list sweep at the phase or phases `timing` uses.
+fn sweep(ctx: &mut ReceiverContext, dest: &Path, timing: Timing) -> TransferStats {
+    let phases: &[DeletePassPhase] = match timing {
+        Timing::Before | Timing::During => &[DeletePassPhase::Early],
+        Timing::Delay => &[DeletePassPhase::Early, DeletePassPhase::Late],
+        Timing::After => &[DeletePassPhase::Late],
+    };
+    let mut stats = TransferStats::default();
+    for phase in phases {
+        ctx.run_receiver_delete_pass(*phase, dest, None, &mut TestDeletionWriter, &mut stats)
+            .unwrap();
+    }
+    stats
+}
+
+fn exists(dest: &Path, rel: &str) -> bool {
+    dest.join(rel).symlink_metadata().is_ok()
+}
+
+/// `rsync -x --delete top dst` with `dst/top` mounted and `dst/top/sub` back on
+/// the root's filesystem. The root is not in the list, so its filesystem was
+/// never opened and `top/sub/extra` must survive at every timing.
+#[test]
+fn the_root_filesystem_is_closed_when_the_root_is_not_a_top_dir() {
+    for timing in TIMINGS {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["top/stale", "top/sub/extra"]);
+        let mut ctx = receiver(config(dest, timing), vec![top("top"), dir("top/sub")]);
+        mount(&mut ctx, dest, &[("top", MOUNT), ("top/sub", ROOT)]);
+
+        sweep(&mut ctx, dest, timing);
+
+        assert!(!exists(dest, "top/stale"), "{timing:?}: the sweep ran");
+        assert!(exists(dest, "top/sub/extra"), "{timing:?}");
+    }
+}
+
+/// `rsync -x --delete src/ dst`: the root is the top directory, so its own
+/// filesystem is swept and a mount below it is not.
+#[test]
+fn a_top_root_sweeps_its_own_filesystem_only() {
+    for timing in TIMINGS {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["stale", "d/stale", "m/extra"]);
+        let mut ctx = receiver(config(dest, timing), vec![top("."), dir("d"), dir("m")]);
+        mount(&mut ctx, dest, &[("m", MOUNT)]);
+
+        sweep(&mut ctx, dest, timing);
+
+        assert!(!exists(dest, "stale"), "{timing:?}");
+        assert!(!exists(dest, "d/stale"), "{timing:?}");
+        assert!(exists(dest, "m/extra"), "{timing:?}");
+    }
+}
+
+/// A top directory opens its filesystem to the directories after it in the
+/// list, never to those before it. Judging every directory against the
+/// finished set of devices deletes `a/sub/extra` in the first cell.
+#[test]
+fn a_top_dir_opens_its_filesystem_only_to_later_directories() {
+    for timing in TIMINGS {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["a/stale", "a/sub/extra", "b/stale"]);
+        let list = vec![top("a"), dir("a/sub"), top("b")];
+        let mut ctx = receiver(config(dest, timing), list);
+        mount(&mut ctx, dest, &[("a/sub", MOUNT), ("b", MOUNT)]);
+
+        sweep(&mut ctx, dest, timing);
+
+        assert!(!exists(dest, "a/stale"), "{timing:?}");
+        assert!(!exists(dest, "b/stale"), "{timing:?}");
+        assert!(exists(dest, "a/sub/extra"), "{timing:?}: b comes later");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["a/stale", "b/stale", "b/sub/extra"]);
+        let list = vec![top("a"), top("b"), dir("b/sub")];
+        let mut ctx = receiver(config(dest, timing), list);
+        mount(&mut ctx, dest, &[("a", MOUNT), ("b/sub", MOUNT)]);
+
+        sweep(&mut ctx, dest, timing);
+
+        assert!(!exists(dest, "a/stale"), "{timing:?}");
+        assert!(!exists(dest, "b/stale"), "{timing:?}");
+        assert!(!exists(dest, "b/sub/extra"), "{timing:?}: a came earlier");
+    }
+}
+
+/// The list names `a.b` before `a` (a directory compares as if it ended in
+/// `/`), so the filesystem of `a.b` is open when `a/sub` is reached. A sweep in
+/// path order takes `a` first and leaves the stale file.
+#[test]
+fn the_order_is_that_of_the_file_list_not_of_the_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    populate(dest, &["a.b/stale", "a/stale", "a/sub/extra"]);
+    let list = vec![top("a.b"), top("a"), dir("a/sub")];
+    let mut ctx = receiver(config(dest, Timing::During), list);
+    mount(&mut ctx, dest, &[("a.b", MOUNT), ("a/sub", MOUNT)]);
+
+    sweep(&mut ctx, dest, Timing::During);
+
+    assert!(!exists(dest, "a.b/stale"));
+    assert!(!exists(dest, "a/stale"));
+    assert!(!exists(dest, "a/sub/extra"));
+}
+
+/// Below protocol 29 names compare as plain bytes, so `d/a` precedes the
+/// operand `d/a.b` and is judged before that opens its filesystem. From
+/// protocol 29 on `d/a.b` comes first.
+///
+/// upstream: flist.c:3814 `f_name_cmp()` - `protocol_version >= 29` alone
+/// gives a directory its trailing slash.
+#[test]
+fn the_order_follows_the_protocol() {
+    for (protocol, survives) in [(28, true), (32, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["d/stale", "d/a/extra", "d/a.b/stale"]);
+        let mut ctx = ReceiverContext::new_for_test(
+            &test_handshake_with_protocol(protocol),
+            config(dest, Timing::During),
+        );
+        ctx.file_list = vec![top("d"), dir("d/a"), top("d/a.b")].into();
+        mount(&mut ctx, dest, &[("d/a", MOUNT), ("d/a.b", MOUNT)]);
+
+        sweep(&mut ctx, dest, Timing::During);
+
+        assert!(!exists(dest, "d/a.b/stale"), "protocol {protocol}");
+        assert_eq!(exists(dest, "d/a/extra"), survives, "protocol {protocol}");
+    }
+}
+
+/// A parent implied by `--relative` carries the wire's top-directory bit but
+/// opens nothing: its own contents were not asked for.
+///
+/// upstream: flist.c:1480-1485 - `FLAG_IMPLIED_DIR`, not `FLAG_TOP_DIR`.
+#[test]
+fn an_implied_parent_opens_no_filesystem() {
+    for timing in TIMINGS {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["a/b/stale", "c/d/extra"]);
+        let list = vec![implied("a"), top("a/b"), top("c"), dir("c/d")];
+        let mut ctx = receiver(config(dest, timing), list);
+        mount(
+            &mut ctx,
+            dest,
+            &[("a", MOUNT), ("a/b", OTHER), ("c/d", MOUNT)],
+        );
+
+        sweep(&mut ctx, dest, timing);
+
+        assert!(!exists(dest, "a/b/stale"), "{timing:?}");
+        assert!(exists(dest, "c/d/extra"), "{timing:?}");
+    }
+}
+
+/// Inside a mounted top directory "a mount point" means another device than
+/// that directory's, not than the root's: `gone` goes, and `pinned`, which is
+/// back on the root's filesystem, stays with its contents.
+///
+/// upstream: flist.c:1719-1729 compares with `filesystem_dev`.
+#[test]
+fn mount_points_are_judged_against_the_directory_being_swept() {
+    for timing in TIMINGS {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["top/gone/f", "top/pinned/f", "top/deep/in/f"]);
+        let mut ctx = receiver(config(dest, timing), vec![top("top")]);
+        mount(
+            &mut ctx,
+            dest,
+            &[("top", MOUNT), ("top/pinned", ROOT), ("top/deep/in", ROOT)],
+        );
+
+        sweep(&mut ctx, dest, timing);
+
+        assert!(!exists(dest, "top/gone"), "{timing:?}");
+        assert!(exists(dest, "top/pinned/f"), "{timing:?}");
+        assert!(exists(dest, "top/deep/in/f"), "{timing:?}");
+    }
+}
+
+/// A dry run reports exactly what the real run would delete.
+#[test]
+fn a_dry_run_counts_the_same_victims() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    populate(dest, &["top/stale", "top/sub/extra"]);
+    let mut config = config(dest, Timing::During);
+    config.flags.dry_run = true;
+    let list = vec![top("missing"), top("top"), dir("top/sub")];
+    let mut ctx = receiver(config, list);
+    mount(&mut ctx, dest, &[("top", MOUNT), ("top/sub", ROOT)]);
+
+    let stats = sweep(&mut ctx, dest, Timing::During);
+
+    assert_eq!(stats.delete_stats.files, 1, "top/stale alone");
+    assert!(exists(dest, "top/stale"), "a dry run removes nothing");
+}
+
+/// A top directory the run created takes the device the pass is on, so `b`
+/// here opens no filesystem and `c/sub/extra` survives. `--delete-after` walks
+/// the finished tree, finds `b` on the root's filesystem and opens it.
+///
+/// upstream: generator.c:1952-1953 against generator.c:425-431.
+#[test]
+fn a_created_top_dir_opens_no_filesystem_until_a_late_pass() {
+    for (timing, survives) in [
+        (Timing::Before, true),
+        (Timing::During, true),
+        (Timing::Delay, true),
+        (Timing::After, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["a/stale", "c/stale", "c/sub/extra"]);
+        std::fs::create_dir(dest.join("b")).unwrap();
+        let list = vec![top("a"), top("b"), top("c"), dir("c/sub")];
+        let mut ctx = receiver(config(dest, timing), list);
+        mount(
+            &mut ctx,
+            dest,
+            &[("a", MOUNT), ("c", OTHER), ("c/sub", ROOT)],
+        );
+        ctx.note_created_dir(&top("b"));
+
+        sweep(&mut ctx, dest, timing);
+
+        assert!(!exists(dest, "c/stale"), "{timing:?}");
+        assert_eq!(exists(dest, "c/sub/extra"), survives, "{timing:?}");
+    }
+}
+
+/// Under INC_RECURSE each directory is deleted in as its sub-list arrives, one
+/// call per directory. The open filesystems carry over from call to call.
+///
+/// The last two cells differ in `--times` only: with directory times to keep,
+/// a directory is made on an earlier visit and is then found on its own
+/// filesystem, which it opens.
+///
+/// upstream: generator.c:1856-1872 against generator.c:1952-1953.
+#[test]
+fn the_open_filesystems_span_inc_recurse_segments() {
+    // (directories in sub-list order, mounts, created with --times,
+    // survivors, victims)
+    type Cell = (
+        &'static [&'static str],
+        &'static [(&'static str, u64)],
+        Option<(&'static str, bool)>,
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    let cells: [Cell; 5] = [
+        (
+            &["top", "top/sub"],
+            &[("top", MOUNT), ("top/sub", ROOT)],
+            None,
+            &["top/sub/x"],
+            &["top/x"],
+        ),
+        (
+            &["a", "a/sub", "b"],
+            &[("a/sub", MOUNT), ("b", MOUNT)],
+            None,
+            &["a/sub/x"],
+            &["a/x", "b/x"],
+        ),
+        (
+            &["a", "b", "b/sub"],
+            &[("a", MOUNT), ("b/sub", MOUNT)],
+            None,
+            &[],
+            &["a/x", "b/x", "b/sub/x"],
+        ),
+        (
+            &["a", "b", "c", "c/sub"],
+            &[("a", MOUNT), ("c", OTHER), ("c/sub", ROOT)],
+            Some(("b", false)),
+            &["c/sub/x"],
+            &["a/x", "c/x"],
+        ),
+        (
+            &["a", "b", "c", "c/sub"],
+            &[("a", MOUNT), ("c", OTHER), ("c/sub", ROOT)],
+            Some(("b", true)),
+            &[],
+            &["a/x", "c/x", "c/sub/x"],
+        ),
+    ];
+    for (dirs, mounts, created, survivors, victims) in cells {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        for dir in dirs {
+            populate(dest, &[&format!("{dir}/x")]);
+        }
+        let mut handshake = test_handshake();
+        handshake.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
+        let mut ctx = ReceiverContext::new_for_test(&handshake, config(dest, Timing::During));
+        if let Some((name, times)) = created {
+            ctx.config.flags.times = times;
+            ctx.note_created_dir(&top(name));
+        }
+        // The initial list names the top directories; each directory's own
+        // sub-list follows and holds the one directory below it, if any.
+        let (tops, nested): (Vec<&str>, Vec<&str>) =
+            dirs.iter().partition(|name| !name.contains('/'));
+        let mut next = tops.len();
+        ctx.file_list = tops
+            .iter()
+            .map(|name| top(name))
+            .chain(nested.iter().map(|name| dir(name)))
+            .collect::<Vec<_>>()
+            .into();
+        ctx.dir_flist = DirFlist::with_active(dirs.iter().copied());
+        ctx.ndx_segments = vec![(0, 1)];
+        ctx.segment_parent_dir_ndx = vec![None];
+        for (slot, name) in dirs.iter().enumerate() {
+            ctx.ndx_segments.push((next, 100 * (slot as i32 + 1)));
+            ctx.segment_parent_dir_ndx.push(Some(slot as i32));
+            if tops.contains(name) {
+                ctx.dir_flist.mark_top_dir(Path::new(name));
+            }
+            next += nested
+                .iter()
+                .filter(|sub| Path::new(sub).parent() == Some(Path::new(name)))
+                .count();
+        }
+        mount(&mut ctx, dest, mounts);
+
+        let mut stats = TransferStats::default();
+        for segment in 1..=dirs.len() {
+            ctx.delete_in_segment(
+                segment,
+                dest,
+                None,
+                &FailedDirectories::new(),
+                &mut TestDeletionWriter,
+                &mut stats,
+            )
+            .unwrap();
+        }
+
+        for survivor in survivors {
+            assert!(exists(dest, survivor), "{survivor} of {dirs:?}");
+        }
+        for victim in victims {
+            assert!(!exists(dest, victim), "{victim} of {dirs:?}");
+        }
+    }
+}

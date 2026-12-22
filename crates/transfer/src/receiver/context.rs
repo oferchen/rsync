@@ -639,6 +639,22 @@ pub struct ReceiverContext {
     /// delete.c:144 the mount check when `do_delayed_deletions()` replays it.
     pub(in crate::receiver) delayed_capped_deletions:
         std::cell::RefCell<Vec<crate::receiver::directory::deletion::RememberedDir>>,
+    /// The filesystems a `--one-file-system` delete pass has opened so far,
+    /// kept for the run because INC_RECURSE deletes one directory per call.
+    /// `None` until the first directory is reached.
+    #[cfg(unix)]
+    pub(in crate::receiver) delete_devices:
+        std::cell::RefCell<Option<engine::delete::DeleteDevices>>,
+    /// Directories this run created before its delete pass, which the
+    /// `--one-file-system` rule does not judge by their own device (see
+    /// [`note_created_dir`](Self::note_created_dir)).
+    #[cfg(unix)]
+    pub(in crate::receiver) created_dirs:
+        std::cell::RefCell<std::collections::HashSet<std::path::PathBuf>>,
+    /// Devices the delete pass sees at and below each destination path, in
+    /// place of a real mount.
+    #[cfg(all(unix, test))]
+    pub(in crate::receiver) mounted_devices: std::collections::HashMap<std::path::PathBuf, u64>,
     /// Guards the one-shot "IO error encountered -- skipping file deletion"
     /// notice so the whole delete pass is skipped exactly once when the sender's
     /// file list was built after a general I/O error and `--ignore-errors` was
@@ -871,6 +887,12 @@ impl ReceiverContext {
             delayed_delete_victims: Vec::new(),
             delayed_delete_notices: std::cell::RefCell::new(Vec::new()),
             delayed_capped_deletions: std::cell::RefCell::new(Vec::new()),
+            #[cfg(unix)]
+            delete_devices: std::cell::RefCell::new(None),
+            #[cfg(unix)]
+            created_dirs: std::cell::RefCell::new(std::collections::HashSet::new()),
+            #[cfg(all(unix, test))]
+            mounted_devices: std::collections::HashMap::new(),
             io_error_delete_warning_emitted: std::cell::Cell::new(false),
             delete_io_error: std::cell::Cell::new(0),
             skipped_deletes: std::cell::Cell::new(0),

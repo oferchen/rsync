@@ -35,6 +35,7 @@
 //! - [`delete_backup`] - `--backup` / `--backup-dir` preservation of each
 //!   extraneous file victim before the receiver's delete pass unlinks it,
 //!   across the immediate, delayed, and capped removal sites.
+//! - [`delete_devices`] - which destination filesystems `-x --delete` may list.
 //! - [`crtime_wire`] - receiver-side decoding of the `--crtimes` file-list
 //!   field, whose omission desynchronised the whole entry stream.
 //! - [`iconv_wire_order`] - regression coverage for the receiver-side
@@ -47,6 +48,8 @@ mod crtime_wire;
 mod dedup;
 #[cfg(unix)]
 mod delete_backup;
+#[cfg(unix)]
+mod delete_devices;
 mod delete_timing;
 mod filter_chain;
 mod filter_recheck;

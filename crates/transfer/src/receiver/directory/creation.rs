@@ -590,6 +590,8 @@ impl ReceiverContext {
                 && !skipped_existing_dirs.contains(dir_path)
             {
                 self.record_created(self.file_list[*idx].mode());
+                #[cfg(unix)]
+                self.note_created_dir(&self.file_list[*idx]);
             }
         }
 
