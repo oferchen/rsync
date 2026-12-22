@@ -351,6 +351,18 @@ pub(crate) struct CopyContext<'a> {
     /// once (generator.c:1924-1927), so the second visit must not re-sweep -
     /// under `--dry-run` a re-sweep would even report the same deletion twice.
     swept_directories: HashSet<PathBuf>,
+    /// Destinations of the command-line directories under `-x --delete`, each
+    /// with whether this run creates it. See `note_delete_top_dir`.
+    #[cfg(unix)]
+    delete_top_dirs: HashMap<PathBuf, bool>,
+    /// Filesystems the `-x` delete pass has opened, once it has begun.
+    #[cfg(unix)]
+    delete_devices: Option<crate::delete::DeleteDevices>,
+    /// `true` when the operands are not walked in file-list order. An operand
+    /// then opens its filesystem to its own directories only, so that the
+    /// order can never make the pass delete more than upstream does.
+    #[cfg(unix)]
+    operands_out_of_list_order: bool,
     /// Absolute destination paths already produced by an earlier source
     /// operand in this multi-source run. upstream: flist.c:3618-3636
     /// flist_sort_and_clean() drops a later duplicate name from the merged
@@ -930,6 +942,7 @@ pub(crate) enum BackupStrategy {
 }
 
 include!("context_impl/state.rs");
+include!("context_impl/delete_boundary.rs");
 include!("context_impl/batch_setup.rs");
 include!("context_impl/token_stream.rs");
 include!("context_impl/link_dest.rs");

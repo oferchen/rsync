@@ -62,20 +62,17 @@ fn crosses_mount_boundary(boundary_dev: u64, entry_dev: u64) -> bool {
     entry_dev != boundary_dev
 }
 
-/// The transfer-root device that bounds a `--one-file-system` delete pass, or
-/// `None` when `-x` is off (or the boundary cannot be stat'd).
-///
-/// It is the destination root's device, not the scanned directory's: a
-/// destination directory can sit on another filesystem even when its source
-/// does not, and upstream measures every directory against the top
-/// directory's device (generator.c:316-326 delete_in_dir()).
+/// The transfer-root device that bounds a make-room or `--delete-missing-args`
+/// removal under `--one-file-system`, or `None` when `-x` is off (or the
+/// boundary cannot be stat'd). The delete pass proper measures against
+/// [`CopyContext::delete_pass_device`] instead.
 #[cfg(unix)]
 fn delete_boundary_device(context: &CopyContext) -> Option<u64> {
     if !context.one_file_system_enabled() {
         return None;
     }
     let root = context.destination_root();
-    let metadata = fs::symlink_metadata(root).ok()?;
+    let metadata = fs::metadata(root).ok()?;
     crate::local_copy::overrides::device_identifier(root, &metadata)
 }
 
@@ -84,30 +81,6 @@ fn delete_boundary_device(context: &CopyContext) -> Option<u64> {
 #[cfg(not(unix))]
 fn delete_boundary_device(_context: &CopyContext) -> Option<u64> {
     None
-}
-
-/// Whether `destination` lies on another filesystem than the transfer root
-/// under `-x`, in which case the delete pass must not scan it at all.
-///
-/// upstream: generator.c:351-361 delete_in_dir() returns before get_dirlist()
-/// for a directory whose device is not a top directory's.
-#[cfg(unix)]
-fn scans_foreign_filesystem(context: &CopyContext, destination: &Path) -> bool {
-    let Some(boundary) = delete_boundary_device(context) else {
-        return false;
-    };
-    fs::symlink_metadata(destination)
-        .ok()
-        .and_then(|metadata| {
-            crate::local_copy::overrides::device_identifier(destination, &metadata)
-        })
-        .is_some_and(|dev| crosses_mount_boundary(boundary, dev))
-}
-
-/// Non-unix: no device ids, so no directory is ever on a foreign filesystem.
-#[cfg(not(unix))]
-fn scans_foreign_filesystem(_context: &CopyContext, _destination: &Path) -> bool {
-    false
 }
 
 /// Whether `path` (a destination entry of type `file_type`) is a mount point the
@@ -288,25 +261,7 @@ where
         || context.options().backup_enabled()
         || plan_keeps_a_descendant(context, destination, relative, &plan)
     {
-        let boundary_dev = delete_boundary_device(context);
-        let mut skipped = 0u64;
-        for entry in &plan.extras {
-            let name_path = PathBuf::from(entry.name.as_os_str());
-            let path = destination.join(&name_path);
-            let entry_relative = match relative {
-                Some(base) => base.join(&name_path),
-                None => name_path,
-            };
-            remove_top_entry_capped(
-                context,
-                &path,
-                &entry_relative,
-                &mut skipped,
-                Reach::TopLevel,
-                boundary_dev,
-            )?;
-        }
-        return Ok(());
+        return remove_plan_capped(context, destination, relative, &plan);
     }
 
     for chunk in split_after_directories(plan) {
@@ -495,10 +450,7 @@ pub(crate) fn decide_and_defer_delayed_deletions<S: AsRef<OsStr>>(
     relative: Option<&Path>,
     source_entries: &[S],
 ) -> Result<(), LocalCopyError> {
-    if context.delete_pass_blocked_by_io_error() {
-        return Ok(());
-    }
-    if let Some(plan) = build_plan_for_directory(context, destination, relative, source_entries)? {
+    if let Some(plan) = decide_deletion(context, destination, relative, source_entries)? {
         context.defer_decided_deletion(
             destination.to_path_buf(),
             relative.map(Path::to_path_buf),
@@ -506,6 +458,22 @@ pub(crate) fn decide_and_defer_delayed_deletions<S: AsRef<OsStr>>(
         );
     }
     Ok(())
+}
+
+/// Lists `destination` and decides what a `--delete-delay` run removes from it
+/// later. `None` when nothing in it may be deleted.
+///
+/// upstream: generator.c:386-388 - `delete_in_dir()` with `delete_during == 2`.
+pub(crate) fn decide_deletion<S: AsRef<OsStr>>(
+    context: &mut CopyContext,
+    destination: &Path,
+    relative: Option<&Path>,
+    source_entries: &[S],
+) -> Result<Option<DeletePlan>, LocalCopyError> {
+    if context.delete_pass_blocked_by_io_error() {
+        return Ok(None);
+    }
+    build_plan_for_directory(context, destination, relative, source_entries)
 }
 
 /// Executes a `--delete-delay` plan decided during the walk. Mirrors
@@ -559,12 +527,22 @@ fn delete_extraneous_entries_capped<S: AsRef<OsStr>>(
         Some(plan) => plan,
         None => return Ok(()),
     };
+    remove_plan_capped(context, destination, relative, &plan)
+}
 
+/// Removes the victims of `plan` leaf by leaf under the `--max-delete` cap and
+/// the `--one-file-system` boundary.
+fn remove_plan_capped(
+    context: &mut CopyContext,
+    destination: &Path,
+    relative: Option<&Path>,
+    plan: &DeletePlan,
+) -> Result<(), LocalCopyError> {
     // --one-file-system boundary device threaded through the recursion so a
     // mount point nested inside a doomed subtree is preserved and pins its
     // parent, matching upstream delete.c:144-152. `build_plan_for_directory`
     // already excluded direct-child mounts, so this guards the deeper levels.
-    let boundary_dev = delete_boundary_device(context);
+    let boundary_dev = context.delete_pass_device();
 
     // Entries are visited in upstream `delete_in_dir` emission order (the
     // reverse-sorted order `sort_by_name` locks in) so the prefix that
@@ -839,8 +817,11 @@ fn remove_entry_capped(
     // --one-file-system a directory on a different device than the transfer
     // root is that mount point: preserve it and return `false` so the caller
     // leaves the parent in place. The check runs at every recursion level, so a
-    // mount nested inside a doomed subtree pins the whole ancestor chain.
-    if is_delete_mount_point(boundary_dev, path, file_type) {
+    // mount nested inside a doomed subtree pins the whole ancestor chain. A
+    // top-level victim was checked when its directory was listed: upstream's
+    // delete_item() does not look again, and a --delete-delay replay runs under
+    // another boundary than the listing did.
+    if reach != Reach::TopLevel && is_delete_mount_point(boundary_dev, path, file_type) {
         if reach == Reach::Nested {
             // upstream: delete.c:144-149 - inside delete_dir_contents() the
             // mount point is only a DEBUG_GTE(DEL, 1) note.
@@ -851,8 +832,8 @@ fn remove_entry_capped(
                 entry_relative.display()
             );
         } else {
-            // upstream: generator.c:371-375 - delete_in_dir() reports a
-            // top-level one at INFO_GTE(MOUNT, 1).
+            // upstream: generator.c:371-375 words it like this at
+            // INFO_GTE(MOUNT, 1).
             info_log!(
                 Mount,
                 1,
@@ -1385,7 +1366,7 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
     // matching upstream, hence the manual's `--delete-after` recommendation.
     context.sync_delete_filter_chain(destination, relative)?;
 
-    if scans_foreign_filesystem(context, destination) {
+    if !context.enter_delete_dir(destination) {
         return Ok(None);
     }
 
@@ -1420,9 +1401,8 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
         .and_then(|p| p.file_name())
         .map(OsStr::to_os_string);
 
-    // --one-file-system boundary device (see `delete_boundary_device`). `None`
-    // unless `-x` is active, so the common delete pass is unaffected.
-    let boundary_dev = delete_boundary_device(context);
+    // `None` unless `-x` is active, so the common delete pass is unaffected.
+    let boundary_dev = context.delete_pass_device();
 
     // Phase A (serial): scan the destination in readdir order and collect the
     // candidates that survive the cheap keep / partial-dir filters. The filter
@@ -1462,7 +1442,7 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
         // upstream: generator.c:372-377 delete_in_dir() skips a dest directory
         // flagged FLAG_MOUNT_DIR ("cannot delete mount point"). Under
         // --one-file-system a destination directory on a different device than
-        // the transfer root is that mount point: exclude it from the plan so it
+        // the scanned one is that mount point: exclude it from the plan so it
         // is neither unlinked nor `remove_dir_all`'d. Its parent is the
         // source-present scanned directory, which is never a deletion candidate,
         // so the parent is left in place (delete.c:144-152 parent pinning).

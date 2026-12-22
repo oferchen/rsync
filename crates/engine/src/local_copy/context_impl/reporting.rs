@@ -468,6 +468,7 @@ impl CopyContext<'_> {
         // destination tree (exclude.c:900). A path-ascending sort places every
         // ancestor directory before its descendants.
         pending.sort_by(|a, b| a.destination.cmp(&b.destination));
+        let pending = self.order_delete_pass(pending)?;
         for entry in pending {
             self.enforce_timeout()?;
             // Capture directory mtime before deletion modifies it.

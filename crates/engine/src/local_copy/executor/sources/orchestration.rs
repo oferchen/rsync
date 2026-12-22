@@ -598,6 +598,8 @@ pub(crate) fn copy_sources(
     let destination_root = plan.destination_spec().path().to_path_buf();
     let mut context = CopyContext::new(mode, options, handler, destination_root);
     context.set_multi_source(plan.sources().len() > 1);
+    #[cfg(unix)]
+    context.set_operands_out_of_list_order(plan.sources());
 
     // upstream: generator.c:2850-2851 - the generator prints the
     // delta-transmission status once at DEBUG_GTE(FLIST, 1) (first active at

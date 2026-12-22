@@ -96,6 +96,12 @@ impl<'a> CopyContext<'a> {
             cross_source_keep: HashMap::new(),
             cross_source_ready: false,
             swept_directories: HashSet::new(),
+            #[cfg(unix)]
+            delete_top_dirs: HashMap::new(),
+            #[cfg(unix)]
+            delete_devices: None,
+            #[cfg(unix)]
+            operands_out_of_list_order: false,
             claimed_destinations: HashSet::new(),
             backup_dir_cache: BackupDirCache::default(),
             verified_parents: HashMap::new(),

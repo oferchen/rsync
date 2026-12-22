@@ -979,6 +979,7 @@ include!("executor_file_comparison.rs");
 include!("executor_file_operations.rs");
 include!("execute_modify_window.rs");
 include!("execute_one_file_system.rs");
+include!("execute_delete_one_file_system.rs");
 include!("execute_omit_dir_times.rs");
 
 #[cfg(unix)]
