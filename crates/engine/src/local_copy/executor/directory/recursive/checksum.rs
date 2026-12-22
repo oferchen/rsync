@@ -6,6 +6,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use checksums::parallel::FileJob;
+
 use crate::local_copy::CopyContext;
 
 use super::super::super::transcode_filename_component;
@@ -116,6 +118,14 @@ pub(crate) fn collect_file_pairs_for_checksum(
 /// in a [`ChecksumCache`] that can be used during the sequential copy phase
 /// to avoid recomputing checksums.
 ///
+/// While a batch is written, every regular file of the directory is hashed
+/// whole and its sum stored on its planned entry for the batch's file list; the
+/// comparison uses the same sums. Under `--list-only` the destination is never
+/// looked at, but a batch still gets its sums.
+///
+/// upstream: flist.c:1819-1820 make_file() hashes every regular file it lists
+/// under `always_checksum`.
+///
 /// # Arguments
 ///
 /// * `context` - The copy context (used to get checksum algorithm)
@@ -128,7 +138,7 @@ pub(crate) fn collect_file_pairs_for_checksum(
 /// eligible file pairs, or an empty cache otherwise.
 pub(crate) fn prefetch_directory_checksums(
     context: &mut CopyContext,
-    plan: &DirectoryPlan<'_>,
+    plan: &mut DirectoryPlan<'_>,
     destination: &Path,
 ) -> ChecksumCache {
     // Only prefetch if checksum comparison is enabled
@@ -136,13 +146,40 @@ pub(crate) fn prefetch_directory_checksums(
         return ChecksumCache::new();
     }
 
-    let (pairs, destination_metadata) =
-        collect_file_pairs_for_checksum(plan, destination, context.options().iconv());
+    let (pairs, destination_metadata) = if context.list_only_enabled() {
+        Default::default()
+    } else {
+        collect_file_pairs_for_checksum(plan, destination, context.options().iconv())
+    };
 
     // Hand the destination lstat results to copy_file so it reuses them instead
     // of re-lstat'ing each destination (one generator link_stat, upstream).
     if !destination_metadata.is_empty() {
         context.set_destination_metadata_cache(destination_metadata);
+    }
+
+    if let Some(algorithm) = context.batch_checksum_algorithm() {
+        let listed: Vec<usize> = (0..plan.planned_entries.len())
+            .filter(|&index| {
+                let planned = &plan.planned_entries[index];
+                matches!(planned.action, EntryAction::CopyFile) && planned.metadata().is_file()
+            })
+            .collect();
+        let sources: Vec<FileJob<'_>> = listed
+            .iter()
+            .map(|&index| {
+                let planned = &plan.planned_entries[index];
+                FileJob {
+                    path: &planned.entry.path,
+                    len: planned.metadata().len(),
+                }
+            })
+            .collect();
+        let (cache, digests) = ChecksumCache::with_file_digests(&sources, &pairs, algorithm);
+        for (index, digest) in listed.into_iter().zip(digests) {
+            plan.planned_entries[index].attrs.checksum = digest;
+        }
+        return cache;
     }
 
     // Skip prefetching if no eligible pairs
@@ -153,4 +190,38 @@ pub(crate) fn prefetch_directory_checksums(
     // Compute checksums in parallel
     let algorithm = context.options().checksum_algorithm();
     ChecksumCache::from_prefetch(&pairs, algorithm)
+}
+
+/// Hashes a single-file operand for the batch's file list, together with a
+/// same-size destination it is compared against.
+///
+/// Does nothing unless a batch is written with `--checksum`. The caller clears
+/// the decision with `clear_checksum_cache()` once the file is copied, because
+/// a later operand may name the same source for another destination.
+pub(crate) fn prefetch_operand_checksum(
+    context: &mut CopyContext,
+    source: &Path,
+    source_size: u64,
+    destination: &Path,
+) {
+    let Some(algorithm) = context.batch_checksum_algorithm() else {
+        return;
+    };
+    let pair = (!context.list_only_enabled())
+        .then(|| fast_io::destination_at::symlink_metadata(destination).ok())
+        .flatten()
+        .filter(|existing| existing.file_type().is_file() && existing.len() == source_size)
+        .map(|_| FilePair {
+            source: source.to_path_buf(),
+            destination: destination.to_path_buf(),
+            source_size,
+            destination_size: source_size,
+        });
+    let job = FileJob {
+        path: source,
+        len: source_size,
+    };
+    let (cache, digests) = ChecksumCache::with_file_digests(&[job], pair.as_slice(), algorithm);
+    context.set_checksum_cache(cache);
+    context.set_entry_checksum(digests.into_iter().next().flatten());
 }

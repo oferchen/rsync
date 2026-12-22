@@ -245,6 +245,35 @@ impl CopyContext<'_> {
         }
     }
 
+    /// The digest the batch's file list carries for each regular file, or
+    /// `None` when no batch is written or it is written without `--checksum`.
+    ///
+    /// The batch's protocol alone decides: `--checksum-choice` cannot name
+    /// another digest here, and the sum takes no seed.
+    ///
+    /// upstream: compat.c:414-416 getenv_nstr() allows only `md5`, or `md4`
+    /// below protocol 30, while `write_batch` is set; checksum.c:419
+    /// file_checksum() never reads `checksum_seed`.
+    pub(crate) fn batch_checksum_algorithm(&self) -> Option<crate::signature::SignatureAlgorithm> {
+        use crate::signature::SignatureAlgorithm;
+
+        let guard = self
+            .options
+            .get_batch_writer()?
+            .lock()
+            .expect("batch writer mutex poisoned");
+        if !guard.stream_flags().always_checksum {
+            return None;
+        }
+        Some(if guard.config().protocol_version >= 30 {
+            SignatureAlgorithm::Md5 {
+                seed_config: checksums::strong::Md5Seed::none(),
+            }
+        } else {
+            SignatureAlgorithm::Md4
+        })
+    }
+
     /// Reports whether the batch header records `--acls`, so each flist entry
     /// carries its source ACL.
     pub(crate) fn batch_preserve_acls(&self) -> bool {

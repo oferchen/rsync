@@ -272,12 +272,23 @@ impl ParityHarness {
     /// returns the batch file. The exit is asserted: a failed recording would
     /// turn every later comparison vacuous.
     fn record(&self, producer_label: &str, producer: &Path, record_flags: &[&str]) -> PathBuf {
+        self.record_with("--write-batch", producer_label, producer, record_flags)
+    }
+
+    /// [`Self::record`] with the batch option spelled `batch_option`.
+    fn record_with(
+        &self,
+        batch_option: &str,
+        producer_label: &str,
+        producer: &Path,
+        record_flags: &[&str],
+    ) -> PathBuf {
         let batch = self.temp.path().join(format!("{producer_label}.batch"));
         let record_dest = self.temp.path().join(format!("{producer_label}-record"));
         copy_tree(&self.seed, &record_dest);
         let mut args = vec!["-a"];
         args.extend_from_slice(record_flags);
-        let batch_flag = format!("--write-batch={}", batch.display());
+        let batch_flag = format!("{batch_option}={}", batch.display());
         args.push(&batch_flag);
         let out = run_rsync(
             producer,
@@ -1147,4 +1158,152 @@ fn cross_impl_hardlink_batch_triple_parity() {
         b"triple payload\n",
         "solo.txt",
     );
+}
+
+/// Files for a `--checksum` recording: at the destination `empty`, `block`,
+/// `kib` and `sub/same` hold the same bytes, `changed` other bytes of the same
+/// size, and `new` is absent. Only the up-to-date files show a missing sum:
+/// the replay asks for them, and the batch holds no update for them.
+///
+/// 0, 64 and 1024 bytes are exact MD4 block multiples (checksum.c:542).
+const CHECKSUM_SAME: &[(&str, usize)] = &[
+    ("block", 64),
+    ("empty", 0),
+    ("kib", 1024),
+    ("sub/same", 300),
+];
+
+fn build_checksum_src(src: &Path) {
+    fs::create_dir(src.join("sub")).expect("create src/sub");
+    for (name, len) in CHECKSUM_SAME {
+        fs::write(src.join(name), vec![b's'; *len]).expect("write same");
+    }
+    fs::write(src.join("changed"), b"new bytes").expect("write changed");
+    fs::write(src.join("new"), b"only in the source").expect("write new");
+}
+
+fn build_checksum_seed(seed: &Path) {
+    fs::create_dir(seed.join("sub")).expect("create seed/sub");
+    for (name, len) in CHECKSUM_SAME {
+        fs::write(seed.join(name), vec![b's'; *len]).expect("write same");
+    }
+    fs::write(seed.join("changed"), b"old bytes").expect("write stale");
+}
+
+/// Records `harness`'s tree with `-c` under both batch options and both
+/// programs, and asserts that every replay finishes with exit 0, no
+/// `batched update` line and the source's bytes.
+fn assert_checksum_batches_replay(harness: &ParityHarness, record_flags: &[&str]) {
+    let mut flags = vec!["-c"];
+    flags.extend_from_slice(record_flags);
+    for option in ["--write-batch", "--only-write-batch"] {
+        let mut cells = Vec::new();
+        for (program, bin) in [("upstream", &harness.upstream), ("oc", &harness.oc)] {
+            let label = format!("{program}{option}");
+            let batch = harness.record_with(option, &label, bin, &flags);
+            let oc = harness.replay(&harness.oc, "oc-replay", &label, &batch, &[]);
+            let upstream =
+                harness.replay(&harness.upstream, "upstream-replay", &label, &batch, &[]);
+            for replay in [&oc, &upstream] {
+                assert_eq!(
+                    batched_update_lines(replay),
+                    Vec::<String>::new(),
+                    "{}: {record_flags:?}",
+                    replay.label
+                );
+                assert_eq!(
+                    replay.output.status.code(),
+                    Some(0),
+                    "{}: {record_flags:?}: {}",
+                    replay.label,
+                    String::from_utf8_lossy(&replay.output.stderr)
+                );
+                let dest = harness.temp.path().join(replay.label.replace('/', "-"));
+                assert_eq!(
+                    fs::read(dest.join("changed")).expect("read changed"),
+                    b"new bytes",
+                    "{}",
+                    replay.label
+                );
+            }
+            cells.push((label, oc, upstream));
+        }
+        assert_tree_parity(&ParityMatrix { cells });
+    }
+}
+
+/// The file list of a `-c` batch carries each file's sum, MD5 whatever the
+/// seed (flist.c:986-994, compat.c:414-416, checksum.c:419-554).
+#[test]
+fn checksum_batch_replays_with_up_to_date_files() {
+    // `zz` follows a directory in its level.
+    let src = |src: &Path| {
+        build_checksum_src(src);
+        fs::write(src.join("zz"), b"after sub").expect("write zz");
+    };
+    let seed = |seed: &Path| {
+        build_checksum_seed(seed);
+        fs::write(seed.join("zz"), b"after sub").expect("write zz");
+    };
+    for flags in [&[][..], &["--protocol=30"], &["--checksum-seed=7"]] {
+        let Some(harness) = ParityHarness::new(&src, &seed) else {
+            return;
+        };
+        assert_checksum_batches_replay(&harness, flags);
+    }
+}
+
+/// Below protocol 30 the sums are MD4.
+///
+/// No file sorts after a directory of its level here: a protocol 28 batch of
+/// such a tree does not replay, with or without `-c` (issue #9191).
+#[test]
+fn checksum_batch_replays_with_up_to_date_files_below_protocol_30() {
+    for flags in [
+        &["--protocol=28"][..],
+        &["--protocol=29"],
+        &["--protocol=29", "--checksum-seed=7"],
+    ] {
+        let Some(harness) = ParityHarness::new(&build_checksum_src, &build_checksum_seed) else {
+            return;
+        };
+        assert_checksum_batches_replay(&harness, flags);
+    }
+}
+
+/// Files named on the command line are listed outside any directory walk.
+#[test]
+fn checksum_batch_of_file_operands_replays_when_up_to_date() {
+    let Some(harness) = ParityHarness::new(&build_checksum_src, &build_checksum_seed) else {
+        return;
+    };
+    let mut cells = Vec::new();
+    for (label, bin) in [("upstream-ops", &harness.upstream), ("oc-ops", &harness.oc)] {
+        let batch = harness.temp.path().join(format!("{label}.batch"));
+        let dest = harness.temp.path().join(format!("{label}-record"));
+        copy_tree(&harness.seed, &dest);
+        let recorded = run_rsync(
+            bin,
+            &["-ac", &format!("--write-batch={}", batch.display())],
+            &[
+                harness.src.join("kib").display().to_string(),
+                harness.src.join("new").display().to_string(),
+                format!("{}/", dest.display()),
+            ],
+        );
+        assert_eq!(recorded.status.code(), Some(0), "{label}: recording");
+        let oc = harness.replay(&harness.oc, "oc-replay", label, &batch, &[]);
+        let upstream = harness.replay(&harness.upstream, "upstream-replay", label, &batch, &[]);
+        for replay in [&oc, &upstream] {
+            assert_eq!(
+                batched_update_lines(replay),
+                Vec::<String>::new(),
+                "{}",
+                replay.label
+            );
+            assert_eq!(replay.output.status.code(), Some(0), "{}", replay.label);
+        }
+        cells.push((label.to_string(), oc, upstream));
+    }
+    assert_tree_parity(&ParityMatrix { cells });
 }

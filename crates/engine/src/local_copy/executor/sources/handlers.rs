@@ -14,8 +14,8 @@ use ::metadata::MetadataOptions;
 
 use super::super::{
     capture_batch_file_entry, copy_device, copy_directory_recursive, copy_directory_walk_one_level,
-    copy_fifo, copy_file, copy_symlink, non_empty_path, symlink_target_is_safe,
-    transcode_filename_component,
+    copy_fifo, copy_file, copy_symlink, non_empty_path, prefetch_operand_checksum,
+    symlink_target_is_safe, transcode_filename_component,
 };
 use super::destination::{compute_special_target_path, compute_target_path};
 use super::metadata::resolve_effective_metadata;
@@ -463,6 +463,7 @@ pub(super) fn handle_non_directory_source(
         if !context.claim_destination(&target) {
             return Ok(());
         }
+        prefetch_operand_checksum(context, source_path, effective_metadata.len(), &target);
         // upstream: batch.c - single-file transfers emit flist entry + delta
         // data just like recursive directory transfers.
         if let Some(rel) = record_path {
@@ -482,13 +483,15 @@ pub(super) fn handle_non_directory_source(
         // dir's sweep. Register the file as kept under any deferred deletion
         // queued by an earlier sibling source before the file is written.
         context.register_keep_under_deferred_destination(&target);
-        let _ = copy_file(
+        let copied = copy_file(
             context,
             source_path,
             &target,
             &effective_metadata,
             record_path,
-        )?;
+        );
+        context.clear_checksum_cache();
+        copied?;
     } else if effective_type.is_dir() {
         let target = compute_target_path(
             proc_ctx.destination_path,

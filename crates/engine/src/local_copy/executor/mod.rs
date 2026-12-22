@@ -23,7 +23,7 @@ pub(crate) use directory::ChecksumCache;
 pub(crate) use directory::ScanRoot;
 pub(crate) use directory::{
     capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level, is_device,
-    is_fifo, wire_order_key,
+    is_fifo, prefetch_operand_checksum, wire_order_key,
 };
 #[cfg(test)]
 #[allow(unused_imports)]

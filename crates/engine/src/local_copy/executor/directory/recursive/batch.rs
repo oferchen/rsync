@@ -261,6 +261,11 @@ pub(crate) fn capture_batch_file_entry(
         numeric_ids,
     );
     apply_hardlink_fields(&mut entry, metadata, hlink_group, protocol_version);
+    // upstream: flist.c:986-994 send_file_entry() writes the sum make_file()
+    // took; a file that did not open keeps the zero sum (checksum.c:427-430).
+    if let Some(checksum) = context.entry_attrs().checksum {
+        entry.set_checksum(checksum.as_bytes().to_vec());
+    }
     let xattr_report = capture_batch_xattrs(context, destination, &mut entry, true);
     if context.wire_tally_active() {
         let wire = xattr_report.as_ref().map(XattrReport::wire_lengths);
