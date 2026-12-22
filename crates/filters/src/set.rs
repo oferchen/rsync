@@ -1017,4 +1017,66 @@ mod tests {
         assert!(!set.has_xattr_rules());
         assert!(set.xattr_name_allowed("user.anything", XattrSide::Receiver));
     }
+
+    /// Whether an absolute-path (`/` modifier) `pattern` excludes `name` when
+    /// the side's directory is `root` below the module root.
+    fn abs_rule_excludes(pattern: &str, root: Option<&str>, name: &str, is_dir: bool) -> bool {
+        let root = root.map(|dir| Arc::<Path>::from(Path::new(dir)));
+        let set = FilterSet::from_rules([FilterRule::exclude(pattern).with_abs_path(true)])
+            .unwrap()
+            .with_abs_root(root.as_ref());
+        !set.allows(Path::new(name), is_dir)
+    }
+
+    /// A daemon module rule with an interior slash carries FILTRULE_ABS_PATH
+    /// but no anchor (exclude.c:297-306). rule_matches() tests it against the
+    /// module-relative path, `curr_dir + module_dirlen + 1` joined to the name
+    /// (exclude.c:1022-1027), and an unanchored pattern with `slash_cnt`
+    /// slashes matches the last `slash_cnt + 1` elements of that path
+    /// (exclude.c:1041-1050). So `hid/f` names `hid/f` at every depth, whatever
+    /// directory of the module the transfer starts in.
+    #[test]
+    fn an_unanchored_abs_path_rule_matches_the_module_relative_tail() {
+        for name in ["hid/f", "x/hid/f", "x/y/hid/f"] {
+            assert!(
+                abs_rule_excludes("hid/f", None, name, false),
+                "hid/f vs {name}"
+            );
+            assert!(
+                abs_rule_excludes("hid/**", None, name, false),
+                "hid/** vs {name}"
+            );
+        }
+        for name in ["xhid/f", "hid/f2", "x/hid/f2"] {
+            assert!(
+                !abs_rule_excludes("hid/f", None, name, false),
+                "hid/f vs {name}"
+            );
+        }
+        for name in ["hid/f", "y/hid/f"] {
+            assert!(
+                abs_rule_excludes("hid/f", Some("x"), name, false),
+                "x: hid/f vs {name}"
+            );
+        }
+        assert!(abs_rule_excludes("y/hid/***", None, "x/y/hid", true));
+        assert!(abs_rule_excludes("y/hid/***", None, "x/y/hid/f", false));
+        assert!(!abs_rule_excludes("y/hid/***", None, "x/hid/f", false));
+        assert!(abs_rule_excludes("y/hid/f", Some("x"), "y/hid/f", false));
+    }
+
+    /// The controls next to the unanchored rows: a leading `/` anchors at the
+    /// module root (exclude.c:1041-1044), so `/hid/f` names only the module's
+    /// own `hid/f` and nothing below `x`; `x/hid/f` matches the last three
+    /// elements, so `a/x/hid/f` too but not `x/y/hid/f`.
+    #[test]
+    fn an_anchored_abs_path_rule_matches_from_the_module_root() {
+        assert!(abs_rule_excludes("/hid/f", None, "hid/f", false));
+        assert!(!abs_rule_excludes("/hid/f", None, "x/hid/f", false));
+        assert!(!abs_rule_excludes("/hid/f", Some("x"), "hid/f", false));
+        assert!(abs_rule_excludes("/x/hid/f", Some("x"), "hid/f", false));
+        assert!(abs_rule_excludes("x/hid/f", None, "x/hid/f", false));
+        assert!(abs_rule_excludes("x/hid/f", None, "a/x/hid/f", false));
+        assert!(!abs_rule_excludes("x/hid/f", None, "x/y/hid/f", false));
+    }
 }
