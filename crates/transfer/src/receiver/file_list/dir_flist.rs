@@ -185,7 +185,7 @@ impl DirFlist {
     }
 
     /// Flags the live slot named `dir` as a top directory.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(in crate::receiver) fn mark_top_dir(&mut self, dir: &Path) {
         for slot in &mut self.slots {
             if let DirSlot::Active { name, top_dir, .. } = slot
