@@ -1155,14 +1155,6 @@ impl DirectoryFilterGuard {
         }
     }
 
-    /// Attaches the pre-clear layer contents captured during a
-    /// destination-deletion load so drop can restore them after the per-index
-    /// pop. Empty on the source-side path.
-    fn with_cleared_restores(mut self, cleared_restores: Vec<ClearedLayerRestore>) -> Self {
-        self.cleared_restores = cleared_restores;
-        self
-    }
-
     /// Number of static layer indices this guard will restore on drop because a
     /// destination-side `clear` directive wiped their inherited entries.
     ///

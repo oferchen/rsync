@@ -170,14 +170,12 @@ impl CopyContext<'_> {
             ));
         };
 
-        let mut added_indices = Vec::new();
-        // PEX (#333): when the caller is the destination-deletion scan, record
-        // the pre-clear contents of any `layers[index]`
-        // a `clear` directive is about to wipe, so the guard can restore the
-        // inherited entries the per-index pop cannot rebuild. Empty (and never
-        // populated) on the source-side path, whose nested guards restore state
-        // by unwinding in child-before-parent order.
-        let mut cleared_layers: Vec<ClearedLayerRestore> = Vec::new();
+        // Made before the stacks are borrowed, so an early return releases the
+        // borrows first and then takes back what was loaded up to there.
+        // Its `cleared_restores` hold what a `clear` directive wipes during a
+        // destination-deletion scan, which the per-index pop cannot rebuild
+        // (PEX, #333). They stay empty on the source-side path.
+        let mut guard = DirectoryFilterGuard::new(stacks.clone(), Vec::new(), true, false);
         let mut layers = stacks.layers.borrow_mut();
         let mut ephemeral_stack = stacks.ephemeral.borrow_mut();
         ephemeral_stack.push(Vec::new());
@@ -229,37 +227,25 @@ impl CopyContext<'_> {
             // merge would want redacting, but `FilterRuleSpec` cannot say so
             // yet; the rules this scan discovers *inside* merge files take the
             // file-sourced arm below.)
-            let present = match dir_merge_file_present(
+            let present = dir_merge_file_present(
                 &candidate,
                 rule.pattern(),
                 filters::RuleSource::Argument,
-            ) {
-                Ok(present) => present,
-                Err(error) => {
-                    ephemeral_stack.pop();
-                    return Err(error);
-                }
-            };
+            )?;
             if !present {
                 continue;
             }
 
             record_filter_file_load();
             let mut visited = Vec::new();
-            let mut entries = match load_dir_merge_rules_recursive(
+            let mut entries = load_dir_merge_rules_recursive(
                 candidate.as_path(),
                 rule.options(),
                 self.options.delete_excluded_enabled(),
                 &mut visited,
                 MergeFileOrigin::Argument,
                 self.options.cvs_session(),
-            ) {
-                Ok(entries) => entries,
-                Err(error) => {
-                    ephemeral_stack.pop();
-                    return Err(error);
-                }
-            };
+            )?;
 
             let mut segment = FilterSegment::default();
             for compiled in entries.rules.drain(..) {
@@ -284,7 +270,6 @@ impl CopyContext<'_> {
                 }
                 let compiled = anchor_dir_merge_rule(compiled, relative_dir);
                 if let Err(error) = segment.push_rule(compiled) {
-                    ephemeral_stack.pop();
                     return Err(filter_program_local_error(&candidate, &error));
                 }
             }
@@ -319,9 +304,9 @@ impl CopyContext<'_> {
                 // left byte-identical (the per-index pop alone cannot rebuild
                 // cleared inherited entries - exclude.c:900).
                 if capture_cleared_layers
-                    && !cleared_layers.iter().any(|restore| restore.index == index)
+                    && !guard.cleared_restores.iter().any(|restore| restore.index == index)
                 {
-                    cleared_layers.push(ClearedLayerRestore {
+                    guard.cleared_restores.push(ClearedLayerRestore {
                         index,
                         layer: layers[index].clone(),
                     });
@@ -329,7 +314,7 @@ impl CopyContext<'_> {
                 layers[index].clear();
                 // Remove any indices we may have added for parent directories
                 // in this same traversal (shouldn't happen normally, but be safe)
-                added_indices.retain(|&i| i != index);
+                guard.indices.retain(|&i| i != index);
             }
 
             if !has_segment {
@@ -338,7 +323,7 @@ impl CopyContext<'_> {
 
             if rule.options().inherit_rules() {
                 layers[index].push(segment);
-                added_indices.push(index);
+                guard.indices.push(index);
             } else if let Some(current) = ephemeral_stack.last_mut() {
                 current.push((index, segment));
             }
@@ -356,13 +341,7 @@ impl CopyContext<'_> {
         while next_index < new_frame.active_rules.len() {
             let rule = new_frame.active_rules[next_index].clone();
             next_index += 1;
-            let loaded = match self.load_nested_dir_merge(source, relative_dir, &rule) {
-                Ok(loaded) => loaded,
-                Err(error) => {
-                    ephemeral_stack.pop();
-                    return Err(error);
-                }
-            };
+            let loaded = self.load_nested_dir_merge(source, relative_dir, &rule)?;
             let Some(mut loaded) = loaded else { continue };
             if let Some(segment) = loaded.segment.take() {
                 new_frame.loaded_segments.push(LoadedDynamicSegment {
@@ -381,10 +360,8 @@ impl CopyContext<'_> {
 
         stacks.dynamic.borrow_mut().push(new_frame);
 
-        Ok(
-            DirectoryFilterGuard::new(stacks.clone(), added_indices, true, true)
-                .with_cleared_restores(cleared_layers),
-        )
+        guard.dynamic_active = true;
+        Ok(guard)
     }
 
     /// Resolves a single nested `dir-merge` rule against `source` and loads its

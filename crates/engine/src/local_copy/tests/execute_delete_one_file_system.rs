@@ -633,6 +633,36 @@ mod delete_one_file_system {
         }
     }
 
+    fn dir_merges(names: &[&str]) -> FilterProgram {
+        FilterProgram::new(names.iter().map(|name| {
+            FilterProgramEntry::DirMerge(DirMergeRule::new(*name, DirMergeOptions::default()))
+        }))
+        .expect("program compiles")
+    }
+
+    /// The rules of `z/b/.one` hold for `z/b` only, also when `z/b/.two` cannot
+    /// be opened. They must not hide `x.o` in the directories next to it, nor
+    /// in `a`, which is copied after `z` has been listed in advance.
+    #[test]
+    fn a_failed_merge_file_leaves_no_rules_behind() {
+        for timing in TIMINGS {
+            let fixture = Fixture::new(
+                &["a/x.o", "z/a/x.o", "z/b/k", "z/c/x.o"],
+                &["z/k"],
+                &[("z", MOUNT)],
+            );
+            let dir = fixture.temp.path().join("s/z/b");
+            fs::write(dir.join(".one"), "- *.o\n").expect("merge file");
+            std::os::unix::fs::symlink(".two", dir.join(".two")).expect("symlink");
+            let _ = fixture.try_run(
+                &["a", "z"],
+                LocalCopyExecution::Apply,
+                options(timing).with_filter_program(Some(dir_merges(&[".one", ".two"]))),
+            );
+            fixture.check(&["a/x.o", "z/a/x.o", "z/c/x.o"], &[], timing);
+        }
+    }
+
     /// A dry run makes no directory, so it never visits `a/q`, whose parent is
     /// mounted, and `z/k` is judged on the root's filesystem.
     ///
