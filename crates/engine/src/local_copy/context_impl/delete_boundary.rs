@@ -198,6 +198,20 @@ impl CopyContext<'_> {
         order[..passed].last().map(|(_, device)| *device)
     }
 
+    /// Whether the source read error found ahead of the walk reaches the pass no
+    /// later than `destination`. The walk itself may never meet that error: it
+    /// leaves out a directory whose merge file cannot be opened.
+    ///
+    /// upstream: generator.c:339-347.
+    #[cfg(unix)]
+    fn delete_pass_stops_before(&self, destination: &Path) -> bool {
+        self.delete_pass_stop.as_ref().is_some_and(|stop| {
+            let name = destination.strip_prefix(self.destination_root()).ok();
+            let key = delete_order_key(name.and_then(non_empty_path));
+            protocol::flist::compare_file_entries(&key, stop).is_ge()
+        })
+    }
+
     /// Applies the `--one-file-system` rule to the next directory of the delete
     /// pass and reports whether its entries may be listed. Without `-x` every
     /// directory is admitted.
@@ -205,12 +219,7 @@ impl CopyContext<'_> {
     /// upstream: generator.c:351-361 `delete_in_dir()`.
     #[cfg(unix)]
     pub(super) fn enter_delete_dir(&mut self, destination: &Path) -> bool {
-        let stopped = self.delete_pass_stop.as_ref().is_some_and(|stop| {
-            let name = destination.strip_prefix(self.destination_root()).ok();
-            let key = delete_order_key(name.and_then(non_empty_path));
-            protocol::flist::compare_file_entries(&key, stop).is_ge()
-        });
-        if stopped {
+        if self.delete_pass_stops_before(destination) {
             self.delete_blocked_unless(false);
             return false;
         }
@@ -231,7 +240,7 @@ impl CopyContext<'_> {
     /// upstream: generator.c:1961-1964, generator.c:2877-2886; generator.c:339-347.
     #[cfg(unix)]
     pub(super) fn advance_delete_walk(&mut self, destination: &Path) {
-        if !self.deletions_allowed() {
+        if !self.deletions_allowed() || self.delete_pass_stops_before(destination) {
             return;
         }
         let mut devices = self.delete_walk_devices.take();

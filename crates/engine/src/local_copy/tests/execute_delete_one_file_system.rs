@@ -708,6 +708,40 @@ mod delete_one_file_system {
         }
     }
 
+    /// The walk leaves out a directory whose merge file cannot be opened, so it
+    /// never meets the read error in there. The device to make room on stays
+    /// that of the last directory the pass entered all the same: `m`, a file in
+    /// the source, does not clear a directory on another filesystem.
+    ///
+    /// upstream: generator.c:339-347 returns before generator.c:351-361 moves
+    /// `filesystem_dev`.
+    #[test]
+    fn a_read_error_the_walk_never_meets_opens_no_filesystem_to_make_room() {
+        for timing in [Timing::During, Timing::Delay] {
+            for (unreadable, in_the_way) in [("a/w", "c/m/sub/v"), ("c/w", "e/m/sub/v")] {
+                let fixture = Fixture::new(
+                    &["a/m", "a/w/g", "c/m", "c/w/g", "e/m", "e/w/g"],
+                    &["a/m/sub/v", "c/m/sub/v", "e/m/sub/v"],
+                    &[("c", MOUNT)],
+                );
+                let merge_file = fixture.temp.path().join("s").join(unreadable).join(".two");
+                std::os::unix::fs::symlink(".two", merge_file).expect("symlink");
+                let result = fixture.try_run(
+                    &["a", "c", "e"],
+                    LocalCopyExecution::Apply,
+                    options(timing)
+                        .copy_links(true)
+                        .force_replacements(true)
+                        .inc_recurse(true)
+                        .with_filter_program(Some(dir_merges(&[".two"]))),
+                );
+                let cell = (timing, unreadable);
+                assert_eq!(result.expect_err("partial").exit_code(), 23, "{cell:?}");
+                fixture.check(&[in_the_way], &["a/m/sub/v"], cell);
+            }
+        }
+    }
+
     /// `z/sub/.rules` names a merge file that is not there. Upstream's sender
     /// exits on that while it builds the list, so nothing is deleted.
     ///
