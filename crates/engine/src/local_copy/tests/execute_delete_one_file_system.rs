@@ -20,12 +20,7 @@ mod delete_one_file_system {
         After,
     }
 
-    const TIMINGS: [Timing; 4] = [
-        Timing::Before,
-        Timing::During,
-        Timing::Delay,
-        Timing::After,
-    ];
+    const TIMINGS: [Timing; 4] = [Timing::Before, Timing::During, Timing::Delay, Timing::After];
 
     fn options(timing: Timing) -> LocalCopyOptions {
         let options = LocalCopyOptions::default().one_file_system(true);
@@ -160,7 +155,12 @@ mod delete_one_file_system {
             let fixture = Fixture::new(
                 &["a/f", "a/sub/keep", "b/f", "b/sub/keep"],
                 &["a/sub/extra", "b/stale", "b/sub/extra"],
-                &[("a", MOUNT), ("a/sub", OTHER), ("b", OTHER), ("b/sub", MOUNT)],
+                &[
+                    ("a", MOUNT),
+                    ("a/sub", OTHER),
+                    ("b", OTHER),
+                    ("b/sub", MOUNT),
+                ],
             );
             fixture.run(&["b", "a"], LocalCopyExecution::Apply, options(timing));
             fixture.check(&["a/sub/extra"], &["b/stale", "b/sub/extra"], timing);
@@ -292,11 +292,7 @@ mod delete_one_file_system {
                 &["top/stale", "aa/extra"],
                 &[("top", MOUNT), ("aa", MOUNT)],
             );
-            fixture.run(
-                &["top", "src/"],
-                LocalCopyExecution::Apply,
-                options(timing),
-            );
+            fixture.run(&["top", "src/"], LocalCopyExecution::Apply, options(timing));
             fixture.check(&["aa/extra"], &["top/stale"], timing);
         }
     }
@@ -306,16 +302,8 @@ mod delete_one_file_system {
     #[test]
     fn a_directory_closed_inside_one_operand_opens_as_another() {
         for timing in TIMINGS {
-            let fixture = Fixture::new(
-                &["src/top/f", "top/g"],
-                &["top/stale"],
-                &[("top", MOUNT)],
-            );
-            fixture.run(
-                &["src/", "top"],
-                LocalCopyExecution::Apply,
-                options(timing),
-            );
+            let fixture = Fixture::new(&["src/top/f", "top/g"], &["top/stale"], &[("top", MOUNT)]);
+            fixture.run(&["src/", "top"], LocalCopyExecution::Apply, options(timing));
             fixture.check(&["top/f", "top/g"], &["top/stale"], timing);
         }
     }
@@ -446,11 +434,8 @@ mod delete_one_file_system {
     #[test]
     fn a_destination_directory_named_like_the_operand_decides_nothing() {
         for timing in TIMINGS {
-            let fixture = Fixture::new(
-                &["src/x"],
-                &["x/sub/extra", "src/extra"],
-                &[("src", MOUNT)],
-            );
+            let fixture =
+                Fixture::new(&["src/x"], &["x/sub/extra", "src/extra"], &[("src", MOUNT)]);
             fixture.run(&["src/"], LocalCopyExecution::Apply, options(timing));
             assert!(
                 fixture.temp.path().join("d/x").is_file(),
@@ -516,11 +501,7 @@ mod delete_one_file_system {
         fs::create_dir(&locked).expect("mkdir");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
         // The failed listing is an I/O error, except for root, who can list it.
-        let _ = fixture.try_run(
-            &["top"],
-            LocalCopyExecution::Apply,
-            options(Timing::During),
-        );
+        let _ = fixture.try_run(&["top"], LocalCopyExecution::Apply, options(Timing::During));
         fixture.check(&["top/f"], &["top/gone"], Timing::During);
     }
 
