@@ -8,9 +8,11 @@
 //! that were never copied.
 //!
 //! No timing is involved: a relay between client and server changes the source
-//! once 1 MiB of the 8 MiB file `a` has passed, and forwards nothing while it
-//! does. The sender handles `b` only after all of `a`. Every cell was measured
-//! with rsync 3.5.2 on both ends.
+//! at a fixed point of the transfer, and forwards nothing while it does. That
+//! point is once 1 MiB of the 8 MiB file `a` has passed, and the sender handles
+//! `b` only after all of `a`; or it is after the file list has passed and before
+//! the first request reaches the sender. Every cell was measured with rsync
+//! 3.5.2 on both ends.
 
 #![cfg(target_os = "linux")]
 
@@ -23,23 +25,34 @@ use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 use test_support::oc_rsync_bin;
 
-/// Relays the server's stdio. argv: the direction whose bytes are counted
-/// (`up` is client to server), the shell command that changes the source, then
-/// the server command. The client may leave the relay's stdio non-blocking.
+/// Relays the server's stdio. argv: the sender's direction (`up` is client to
+/// server), the point of the change, the shell command that changes the
+/// source, then the server command. The point is `data`, after 1 MiB from the
+/// sender, or `listed`, before the first bytes to the sender that follow the
+/// name `marker` in its file list. The client may leave the relay's stdio
+/// non-blocking.
 const RELAY: &str = r"import os, subprocess, sys, threading
-counted, change = sys.argv[1], sys.argv[2]
+sender, point, change = sys.argv[1:4]
 os.set_blocking(0, True)
 os.set_blocking(1, True)
-p = subprocess.Popen(sys.argv[3:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+p = subprocess.Popen(sys.argv[4:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+listed = threading.Event()
 def pump(src, dst, name):
-    seen, done = 0, False
+    seen, tail, done = 0, b'', False
     try:
         while True:
             b = os.read(src, 65536)
             if not b:
                 break
             seen += len(b)
-            if name == counted and not done and seen >= 1 << 20:
+            if name == sender:
+                tail = tail[-8:] + b
+                if b'marker' in tail:
+                    listed.set()
+                due = point == 'data' and seen >= 1 << 20
+            else:
+                due = point == 'listed' and listed.is_set()
+            if due and not done:
                 subprocess.run(['sh', '-e', '-c', change], check=True, stdin=subprocess.DEVNULL, stdout=2)
                 done = True
             view = memoryview(b)
@@ -83,7 +96,7 @@ struct Fixture {
 impl Fixture {
     /// `op` and `other` hold `b` and `sub/f` with the same sizes and times, so
     /// the re-check before a removal (sender.c:451-459) cannot tell them apart.
-    fn new(shape: Shape, first_operand: bool) -> Self {
+    fn new(shape: Shape, before_sending: bool) -> Self {
         let python = Command::new("python3")
             .arg("--version")
             .output()
@@ -100,13 +113,14 @@ impl Fixture {
         };
         write_pair(&source, b"listed");
         write_pair(&root.join("other"), b"unsent");
-        let large = if first_operand {
-            root.join("first")
+        if before_sending {
+            fs::remove_dir_all(source.join("sub")).expect("keep one listing per operand");
+            fs::write(source.join("marker"), b"marker").expect("write marker");
+            fs::create_dir(root.join("first")).expect("create the first operand");
+            fs::write(root.join("first/a"), b"first").expect("write a");
         } else {
-            source
-        };
-        fs::create_dir_all(&large).expect("create the first directory");
-        fs::write(large.join("a"), vec![0u8; 8 << 20]).expect("write a");
+            fs::write(source.join("a"), vec![0u8; 8 << 20]).expect("write a");
+        }
         fs::create_dir(root.join("dst")).expect("create dst");
         fs::write(root.join("relay.py"), RELAY).expect("write relay");
         Self { temp }
@@ -122,10 +136,15 @@ impl Fixture {
         let root = self.root();
         let rsh = root.join("rsh.sh");
         let direction = if push { "up" } else { "down" };
+        let point = if root.join("op/marker").exists() {
+            "listed"
+        } else {
+            "data"
+        };
         fs::write(
             &rsh,
             format!(
-                "#!/bin/sh\nshift\nexec python3 -I '{0}/relay.py' {direction} 'cd \"{0}\"; {1}; : >changed' \"$@\"\n",
+                "#!/bin/sh\nshift\nexec python3 -I '{0}/relay.py' {direction} {point} 'cd \"{0}\"; {1}; : >changed' \"$@\"\n",
                 root.display(),
                 shape.change()
             ),
@@ -189,10 +208,12 @@ fn write_pair(dir: &Path, data: &[u8]) {
 
 /// The files listed and copied are removed, wherever their directory went; the
 /// replacement keeps its own. Protocols 28 and 29 number and end the transfer
-/// differently, so they are run as well.
+/// differently, so a push runs them as well. A pull does not: below protocol 30
+/// an oc-rsync receiver fails with this option before any file is sent.
 fn operand_change_removes_the_copied_files(shape: Shape) {
     for push in [true, false] {
-        for extra in [&[][..], &["--protocol=29"], &["--protocol=28"]] {
+        let extras = [&[][..], &["--protocol=29"], &["--protocol=28"]];
+        for &extra in &extras[..if push { 3 } else { 1 }] {
             let cell = format!("{shape:?} push={push} {extra:?}");
             let fixture = Fixture::new(shape, false);
             let (code, stderr) = fixture.run(shape, push, extra, &["op"]);
@@ -240,10 +261,29 @@ fn a_directory_replaced_below_the_operand_removes_nothing_through_the_link() {
     }
 }
 
-/// The second of two operands is replaced while the first is still being sent.
-///
-/// `a` must stay large: the relay changes the source while `a` passes, so the
-/// sender declines `b` in the middle of `a`'s reply.
+/// The second of two operands is replaced while its own first file is sent.
+/// `first` is empty: with an entry in it the sender would leave `op` for that
+/// entry and enter `op` again by its path, as rsync 3.5.2 does.
+#[test]
+fn the_second_operand_replaced_while_it_is_sent_loses_only_the_copied_files() {
+    for push in [true, false] {
+        let cell = format!("second operand push={push}");
+        let fixture = Fixture::new(Shape::Replaced, false);
+        fs::create_dir(fixture.root().join("first")).expect("create the first operand");
+        let (code, stderr) = fixture.run(Shape::Replaced, push, &[], &["first", "op"]);
+        fixture.assert_other_untouched(&cell);
+        assert_eq!((code, stderr.as_str()), (0, ""), "{cell}");
+        for name in ["b", "sub/f"] {
+            assert!(
+                !fixture.root().join("listed").join(name).exists(),
+                "{cell}: listed/{name} was copied and must be removed"
+            );
+        }
+    }
+}
+
+/// The second of two operands is replaced after it was listed and before the
+/// sender enters it to send. The sender refuses to enter the replacement.
 #[test]
 fn a_replaced_second_operand_keeps_both_directories() {
     for push in [true, false] {
@@ -256,5 +296,11 @@ fn a_replaced_second_operand_keeps_both_directories() {
             fixture.root().join("listed/b").exists(),
             "{cell}: a file that was not copied is kept"
         );
+        assert_eq!(
+            fs::read(fixture.root().join("dst/a")).expect("the first operand's file"),
+            b"first",
+            "{cell}"
+        );
+        assert!(!fixture.root().join("first/a").exists(), "{cell}: copied");
     }
 }
