@@ -134,8 +134,9 @@ mod tests {
         cfg!(all(target_os = "linux", feature = "io_uring")) && crate::is_io_uring_available()
     }
 
-    fn contents(read: &Option<PrefetchedSource>) -> Option<&[u8]> {
-        read.as_ref().map(|read| read.data.as_slice())
+    #[cfg(unix)]
+    fn contents(read: Option<&PrefetchedSource>) -> Option<&[u8]> {
+        read.map(|read| read.data.as_slice())
     }
 
     fn write(dir: &Path, name: &str, data: &[u8]) -> std::path::PathBuf {
@@ -244,7 +245,7 @@ mod tests {
         assert!(refused[0].is_none());
         let followed = prefetch_sources(PrefetchOpen::Path { nofollow: false }, false, &request);
         if batching_expected() {
-            assert_eq!(contents(&followed[0]), Some(&b"secret"[..]));
+            assert_eq!(contents(followed[0].as_ref()), Some(&b"secret"[..]));
         }
     }
 
@@ -284,7 +285,7 @@ mod tests {
             "a path escaping the module root must not be read"
         );
         if batching_expected() && crate::linux_capabilities::openat2_supported() {
-            assert_eq!(contents(&got[0]), Some(&b"inside"[..]));
+            assert_eq!(contents(got[0].as_ref()), Some(&b"inside"[..]));
         }
         assert_eq!(std::fs::read(secret).expect("read"), b"secret");
     }

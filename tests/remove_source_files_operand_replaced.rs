@@ -436,6 +436,10 @@ fn guard_a_second_operand_replaced_before_it_is_sent_is_refused() {
 fn assert_replacement_kept(fixture: &Fixture, cell: &str, copy: &str, code: i32, stderr: &str) {
     fixture.assert_no_file_is_lost(cell, copy);
     fixture.assert_other_untouched(cell);
+    assert_kept_and_reported(cell, code, stderr);
+}
+
+fn assert_kept_and_reported(cell: &str, code: i32, stderr: &str) {
     assert_eq!(code, 23, "{cell}: {stderr}");
     assert!(
         stderr.contains("ERROR: Skipping sender remove for changed file: "),
@@ -472,13 +476,21 @@ fn a_relative_source_keeps_the_files_of_its_replacement() {
     assert_replacement_kept(&fixture, "-R ./op/", "op", code, &stderr);
 }
 
+/// The daemon opens every file by its path below the module. It still holds `op`
+/// when it opens `b`, but it opens `sub` afresh, so it copies `sub/f` from the
+/// replacement and removes that same file. `other/b` was not copied and stays.
 #[test]
-fn an_unchrooted_daemon_keeps_the_files_of_a_replaced_source() {
+fn an_unchrooted_daemon_removes_only_the_files_it_copied() {
     for (operand, copy) in [("op/", ""), ("op", "op")] {
         let cell = format!("{operand}, daemon pull");
         let fixture = Fixture::new(Shape::Replaced, false);
         let (code, stderr) = fixture.over_daemon(Shape::Replaced, false, &[], operand);
-        assert_replacement_kept(&fixture, &cell, copy, code, &stderr);
+        fixture.assert_no_file_is_lost(&cell, copy);
+        assert!(
+            fixture.root().join("other/b").exists(),
+            "{cell}: other/b was never copied and must not be removed"
+        );
+        assert_kept_and_reported(&cell, code, &stderr);
     }
 }
 
@@ -498,11 +510,16 @@ fn a_second_source_entered_again_keeps_the_files_of_its_replacement() {
 /// A file that took a name before the name was opened is the file copied, so
 /// it is the file removed, as in 3.5.2: the record follows the open and not
 /// only the listing. `old` is what the destination holds as `b`: it decides
-/// which of the sender's three opens serves the file.
-fn renamed_over_file_is_copied_and_removed(old: Option<&[u8]>, extra: &[&str]) {
+/// which of the sender's three opens serves the file. With `read_ahead` a small
+/// file follows `b`, and the sender reads both in one batch where it has
+/// io_uring.
+fn renamed_over_file_is_copied_and_removed(old: Option<&[u8]>, read_ahead: bool, extra: &[&str]) {
     for push in [true, false] {
         let cell = format!("renamed over, push={push} {extra:?}");
         let fixture = Fixture::new(Shape::RenamedOver, false);
+        if read_ahead {
+            fs::write(fixture.root().join("op/c"), b"beside").expect("write c");
+        }
         if let Some(old) = old {
             fs::write(fixture.root().join("dst/b"), old).expect("write the old copy");
         }
@@ -524,15 +541,20 @@ fn renamed_over_file_is_copied_and_removed(old: Option<&[u8]>, extra: &[&str]) {
 
 #[test]
 fn a_file_renamed_over_before_it_is_sent_whole_is_copied_and_removed() {
-    renamed_over_file_is_copied_and_removed(None, &[]);
+    renamed_over_file_is_copied_and_removed(None, false, &[]);
+}
+
+#[test]
+fn a_file_renamed_over_before_it_is_read_ahead_is_copied_and_removed() {
+    renamed_over_file_is_copied_and_removed(None, true, &[]);
 }
 
 #[test]
 fn a_file_renamed_over_before_it_is_sent_as_a_delta_is_copied_and_removed() {
-    renamed_over_file_is_copied_and_removed(Some(b"stale!"), &["--no-whole-file"]);
+    renamed_over_file_is_copied_and_removed(Some(b"stale!"), false, &["--no-whole-file"]);
 }
 
 #[test]
 fn a_file_renamed_over_before_its_tail_is_appended_is_copied_and_removed() {
-    renamed_over_file_is_copied_and_removed(Some(b"uns"), &["--append"]);
+    renamed_over_file_is_copied_and_removed(Some(b"uns"), false, &["--append"]);
 }
