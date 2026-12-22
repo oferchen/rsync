@@ -6,9 +6,9 @@
 # nightly pins in tools/ci/rust-toolchains.toml change. The edits never touch
 # .github/workflows, so the merge train can merge the pull request.
 #
-# Pushes and pull requests made with the default GITHUB_TOKEN do not start CI,
-# so the job pushes and opens the pull request with the TOOLCHAIN_REFRESH_TOKEN
-# secret (contents and pull-requests write) and fails when it is not set.
+# The job uses the built-in GITHUB_TOKEN, so there is no secret to renew. GitHub
+# creates the CI runs of such a pull request in the approval-required state:
+# select "Approve workflows to run" on it to start them.
 name: Rust toolchain refresh
 
 on:
@@ -32,25 +32,15 @@ jobs:
     env:
       BRANCH: chore/rust-toolchain-refresh
     steps:
-    - name: Require the refresh token
-      env:
-        REFRESH_TOKEN: ${{ secrets.TOOLCHAIN_REFRESH_TOKEN }}
-      run: |
-        if [[ -z "$REFRESH_TOKEN" ]]; then
-          echo "::error::the TOOLCHAIN_REFRESH_TOKEN secret is not set; a refresh pull request opened with GITHUB_TOKEN would never run CI"
-          exit 1
-        fi
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        token: ${{ secrets.TOOLCHAIN_REFRESH_TOKEN }}
     - name: Refresh pins from the channel manifests
       id: refresh
       run: python3 tools/ci/rust_toolchains.py refresh --summary "$RUNNER_TEMP/refresh-body.md"
     - name: Open or update the refresh pull request
       if: steps.refresh.outputs.changed == 'true'
       env:
-        GH_TOKEN: ${{ secrets.TOOLCHAIN_REFRESH_TOKEN }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         git config user.name "github-actions[bot]"

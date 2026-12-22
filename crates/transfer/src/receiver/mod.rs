@@ -135,3 +135,42 @@ pub fn ndx_convert_totals() -> (u64, u64) {
         NDX_CONVERT_CMPS.load(Ordering::Relaxed),
     )
 }
+
+/// Total received xattr lists the receiver applied to a destination path in
+/// this process. Diagnostic counter: an up-to-date entry whose itemize row
+/// carries no `ITEM_REPORT_XATTR` must not reach the apply step, so a resync
+/// of an unchanged tree leaves it flat.
+///
+/// Sampled at end-of-transfer via [`xattr_apply_totals`].
+static XATTR_APPLY_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// Snapshot of the receiver's xattr-list apply counter.
+#[must_use]
+pub fn xattr_apply_totals() -> u64 {
+    XATTR_APPLY_CALLS.load(Ordering::Relaxed)
+}
+
+/// Applies a received xattr list through `metadata::apply_xattrs_from_list`
+/// and counts the call. Every receiver apply site goes through here so the
+/// diagnostic counter cannot miss one.
+// upstream: rsync.c:715 set_file_attrs() -> set_xattr()
+pub(crate) fn apply_xattr_list(
+    destination: &std::path::Path,
+    xattr_list: &protocol::xattr::XattrList,
+    follow_symlinks: bool,
+    basis: Option<&std::path::Path>,
+    filter: Option<&dyn Fn(&str) -> bool>,
+    confine_root: Option<&std::path::Path>,
+    am_root: protocol::AmRoot,
+) -> Result<(), metadata::MetadataError> {
+    XATTR_APPLY_CALLS.fetch_add(1, Ordering::Relaxed);
+    metadata::apply_xattrs_from_list(
+        destination,
+        xattr_list,
+        follow_symlinks,
+        basis,
+        filter,
+        confine_root,
+        am_root,
+    )
+}
