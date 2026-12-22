@@ -1901,21 +1901,36 @@ fn refused_disk_thread_keep_takes_the_refusal_line() {
     };
     init(VerbosityConfig::default());
     let _ = drain_events();
-    let refusals = || {
+    let error_lines = || {
         drain_events()
             .into_iter()
-            .filter(|event| {
-                matches!(event, DiagnosticEvent::Info { code: LogCode::ErrorXfer, message, .. }
-                    if message.contains("-> \"../out/f\": "))
+            .filter_map(|event| match event {
+                DiagnosticEvent::Info {
+                    code: LogCode::ErrorXfer,
+                    message,
+                    ..
+                } => Some(message),
+                _ => None,
             })
-            .count()
+            .collect::<Vec<_>>()
     };
+    // The path is printed as the receiver built it, so the separator before
+    // `f` is the platform's own.
+    let target = format!("-> \"{}\": ", Path::new("../out").join("f").display());
 
     let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
     commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
-    assert_eq!(refusals(), 1, "the disk thread prints the refused move");
+    let printed = error_lines();
+    assert!(
+        matches!(printed.as_slice(), [line] if line.contains(&target)),
+        "the disk thread prints the refused move once: {printed:?}"
+    );
     commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
-    assert_eq!(refusals(), 0, "the line was already printed for this temp");
+    assert_eq!(
+        error_lines(),
+        Vec::<String>::new(),
+        "the line was already printed for this temp"
+    );
 
     assert_eq!(
         manager.take_refusal_notice(&temp_path),
