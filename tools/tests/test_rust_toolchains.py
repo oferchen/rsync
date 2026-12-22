@@ -74,7 +74,12 @@ class ParseManifestTests(unittest.TestCase):
 
 
 class TreeTestCase(unittest.TestCase):
-    """Runs against a scratch tree holding copies of every file refresh edits."""
+    """Runs against a scratch tree holding copies of every file refresh edits.
+
+    The copies are moved to the `RECORDED` releases first, so the tests keep
+    the repository's real file layout but not its current pins: a refresh must
+    not break the tests of the refresh.
+    """
 
     EDITED = sorted(
         {rt.TOOLCHAIN_FILE, rt.PINS_FILE} | {site for site, _pattern, _count in rt.MSRV_SITES}
@@ -87,6 +92,7 @@ class TreeTestCase(unittest.TestCase):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / relative, target)
+        rt.write_all(rt.plan_edits(self.root, rt.read_pins(self.root), RECORDED))
         self.manifests = self.root / "manifests"
         self.manifests.mkdir()
         for channel in rt.CHANNELS:
@@ -109,8 +115,12 @@ class TreeTestCase(unittest.TestCase):
 
 
 class RepoPinTests(TreeTestCase):
-    def test_the_tree_is_pinned_to_the_recorded_releases(self) -> None:
-        self.assertEqual(rt.read_pins(REPO), RECORDED)
+    def test_every_msrv_site_names_the_pinned_stable_release(self) -> None:
+        stable = rt.read_pins(REPO)["stable"].version
+        for relative, pattern, count in rt.MSRV_SITES:
+            with self.subTest(relative=relative, pattern=pattern):
+                named = pattern.format(msrv=rt.msrv_of(stable), version=stable)
+                self.assertEqual((REPO / relative).read_text().count(named), count)
 
     def test_refresh_against_the_recorded_manifests_changes_nothing(self) -> None:
         before = self.snapshot()
