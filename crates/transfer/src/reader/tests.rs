@@ -537,9 +537,24 @@ fn next_declined_returns_each_index_without_waiting_for_data() {
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
 }
 
-/// WHY: one frame can end a file and start the next reply. An index recorded
-/// while that file was read must be reported although data is buffered: the
-/// buffered reply may answer a request behind the declined one.
+/// WHY: one frame can end a file and start the next reply. That reply is
+/// already here, so asking for a declined file must not wait for another frame:
+/// the sender may have nothing more to send until it gets a request.
+#[test]
+fn next_declined_does_not_wait_when_a_reply_shares_the_last_frame() {
+    let mut mux = MultiplexReader::new(wire(&[Frame::Data(b"abNEXT")]));
+    let mut end_of_file = [0u8; 2];
+    mux.read_exact(&mut end_of_file).expect("the file's data");
+
+    let declined = mux.next_declined().expect("no read past the last frame");
+    assert_eq!(declined, None);
+    let mut next = [0u8; 4];
+    mux.read_exact(&mut next).expect("the next reply");
+    assert_eq!(&next, b"NEXT");
+}
+
+/// WHY: an index recorded while a file was read must be reported although data
+/// is buffered: that data may answer a request behind the declined one.
 #[test]
 fn next_declined_reports_a_recorded_index_before_buffered_data() {
     let mut mux = MultiplexReader::new(wire(&[
