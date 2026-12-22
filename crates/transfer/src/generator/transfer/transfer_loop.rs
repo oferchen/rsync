@@ -1727,6 +1727,8 @@ impl GeneratorContext {
             #[cfg(unix)]
             copied,
             self.config.flags.copy_links,
+            #[cfg(unix)]
+            fast_io::is_fuse,
         ))
     }
 
@@ -1886,7 +1888,9 @@ fn source_diminished_below_flist(source_path: &Path, flist_len: u64) -> bool {
 /// the sub-second part when the file list carried one. Then, unlike upstream,
 /// it must also be `copied`, the file that was opened or, if none was, listed:
 /// a file of another directory with the same size and time was never copied.
-/// Only a swap between this stat and the unlink goes unnoticed.
+/// Only a swap between this stat and the unlink goes unnoticed. Where the
+/// numbers differ and `on_fuse` says that `parent` is on a FUSE file system,
+/// which may renumber a file, upstream's comparison alone decides.
 ///
 /// # Upstream Reference
 ///
@@ -1903,6 +1907,7 @@ fn remove_confirmed_source(
     recorded: RecordedSourceIdentity,
     copied: Option<fast_io::InodeId>,
     copy_links: bool,
+    on_fuse: fn(std::os::fd::BorrowedFd<'_>) -> bool,
 ) -> SourceRemovalOutcome {
     use std::os::fd::AsFd as _;
 
@@ -1934,7 +1939,7 @@ fn remove_confirmed_source(
         dev: current.dev(),
         ino: current.ino(),
     };
-    if copied != Some(present) {
+    if !copied.is_some_and(|copied| copied.is_still(present, || on_fuse(dirfd.as_fd()))) {
         return SourceRemovalOutcome::error_xfer(format!(
             "ERROR: Skipping sender remove for changed file: {}\n",
             display_name.display()
@@ -2356,8 +2361,14 @@ mod sender_remove_confinement_tests {
 
         confine_to(&root);
         let copied = inode_of(&victim);
-        let outcome =
-            remove_confirmed_source(parent_of(&spelled), &spelled, recorded, copied, false);
+        let outcome = remove_confirmed_source(
+            parent_of(&spelled),
+            &spelled,
+            recorded,
+            copied,
+            false,
+            |_| false,
+        );
 
         assert!(
             victim.exists(),
@@ -2394,7 +2405,10 @@ mod sender_remove_confinement_tests {
         let copied = inode_of(&source);
 
         confine_to(&root);
-        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, copied, false);
+        let outcome =
+            remove_confirmed_source(parent_of(&source), &source, recorded, copied, false, |_| {
+                false
+            });
 
         assert_eq!(
             outcome.io_error, 0,
@@ -2423,7 +2437,10 @@ mod sender_remove_confinement_tests {
         recorded.size += 4096;
 
         confine_to(&root);
-        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, copied, false);
+        let outcome =
+            remove_confirmed_source(parent_of(&source), &source, recorded, copied, false, |_| {
+                false
+            });
 
         assert_ne!(
             outcome.io_error, 0,
@@ -2438,6 +2455,54 @@ mod sender_remove_confinement_tests {
              local stderr (sender.c:443-452)"
         );
         assert!(source.exists(), "a changed source must not be removed");
+    }
+
+    /// A FUSE file system may renumber a file while it exists. Refusing there
+    /// would keep every source, so size and time decide, as in 3.5.2. On any
+    /// other file system, or on another device, other numbers are another file.
+    #[test]
+    fn a_renumbered_source_is_removed_only_on_fuse() {
+        const RENUMBERED: (u64, u64) = (0, 1);
+        const OTHER_DEVICE: (u64, u64) = (1, 0);
+        for (change, on_fuse, grown, removed) in [
+            (RENUMBERED, true, false, true),
+            (RENUMBERED, false, false, false),
+            (OTHER_DEVICE, true, false, false),
+            (RENUMBERED, true, true, false),
+        ] {
+            let cell = format!("{change:?} fuse={on_fuse} grown={grown}");
+            let temp = tempfile::tempdir().expect("tempdir");
+            let root = temp.path().join("module");
+            std::fs::create_dir(&root).expect("mkdir module");
+            let source = root.join("data.bin");
+            std::fs::write(&source, b"sent").expect("write the source");
+            let mut recorded = recorded_for(&source);
+            recorded.size += u64::from(grown);
+            let copied = inode_of(&source).map(|now| fast_io::InodeId {
+                dev: now.dev ^ change.0,
+                ino: now.ino ^ change.1,
+            });
+
+            confine_to(&root);
+            let outcome = remove_confirmed_source(
+                parent_of(&source),
+                &source,
+                recorded,
+                copied,
+                false,
+                if on_fuse { |_| true } else { |_| false },
+            );
+
+            assert_eq!(source.exists(), !removed, "{cell}");
+            assert_eq!(outcome.io_error == 0, removed, "{cell}");
+            assert_eq!(
+                outcome
+                    .error_xfer
+                    .is_some_and(|text| text.contains("Skipping sender remove for changed file")),
+                !removed,
+                "{cell}"
+            );
+        }
     }
 
     /// A source that vanished before the confirmation arrived is upstream's
@@ -2457,7 +2522,10 @@ mod sender_remove_confinement_tests {
 
         confine_to(&root);
 
-        let outcome = remove_confirmed_source(parent_of(&source), &source, recorded, copied, false);
+        let outcome =
+            remove_confirmed_source(parent_of(&source), &source, recorded, copied, false, |_| {
+                false
+            });
         assert_eq!(
             outcome.io_error, 0,
             "ENOENT is the benign FINFO notice, never an error bit"

@@ -152,6 +152,54 @@ impl InodeId {
             None
         }
     }
+
+    /// Whether `present`, found now under the same name, is still this file.
+    ///
+    /// A FUSE file system may give a file another inode number once the kernel
+    /// has dropped the old one, so other numbers prove nothing there. `on_fuse`
+    /// is asked only when the numbers differ on one device; another device is
+    /// always another file.
+    #[must_use]
+    pub fn is_still(self, present: Self, on_fuse: impl FnOnce() -> bool) -> bool {
+        self == present || (self.dev == present.dev && on_fuse())
+    }
+}
+
+/// Whether the open file or directory `fd` is on a FUSE file system.
+///
+/// One `fstatfs(2)`. `false` when the type cannot be read, and on a platform
+/// that does not report one.
+#[cfg(unix)]
+#[must_use]
+pub fn is_fuse(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        // linux/magic.h FUSE_SUPER_MAGIC, which rustix does not name.
+        const FUSE_SUPER_MAGIC: u32 = 0x6573_5546;
+        rustix::fs::fstatfs(fd).is_ok_and(|fs| fs.f_type as u32 == FUSE_SUPER_MAGIC)
+    }
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd"
+    ))]
+    {
+        // "macfuse", "osxfuse", "fusefs", "fuse".
+        nix::sys::statfs::fstatfs(fd).is_ok_and(|fs| fs.filesystem_type_name().contains("fuse"))
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd"
+    )))]
+    {
+        let _ = fd;
+        false
+    }
 }
 
 /// Stable per-file identity (volume, file index/inode, hard-link count).
@@ -316,5 +364,43 @@ mod volume_tests {
         assert_eq!(id_a.file_index, id_b.file_index);
         assert_eq!(id_a.nlink, 2);
         assert_eq!(id_b.nlink, 2);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod inode_id_tests {
+    use super::{InodeId, is_fuse};
+    use std::os::fd::AsFd;
+
+    const COPIED: InodeId = InodeId { dev: 1, ino: 10 };
+
+    /// The common case must not pay the `fstatfs(2)`, and a file on another
+    /// device is never the one copied, whatever the file system.
+    #[test]
+    fn the_file_system_is_asked_only_for_other_numbers_on_one_device() {
+        let asked = || -> bool { panic!("the file system was asked") };
+        assert!(COPIED.is_still(COPIED, asked));
+        assert!(!COPIED.is_still(InodeId { dev: 2, ino: 10 }, asked));
+    }
+
+    #[test]
+    fn other_numbers_are_another_file_except_on_fuse() {
+        let renumbered = InodeId { dev: 1, ino: 11 };
+        assert!(COPIED.is_still(renumbered, || true));
+        assert!(!COPIED.is_still(renumbered, || false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_is_not_fuse() {
+        let proc = std::fs::File::open("/proc").expect("open /proc");
+        assert!(!is_fuse(proc.as_fd()));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn dev_is_not_fuse() {
+        let dev = std::fs::File::open("/dev").expect("open /dev");
+        assert!(!is_fuse(dev.as_fd()));
     }
 }

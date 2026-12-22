@@ -2062,8 +2062,15 @@ pub(crate) fn remove_opened_source_if_requested(
     }
 
     // Unlike upstream: a file of the same size and time that took the name
-    // since was never copied. Off Unix neither side has an identity.
-    if opened.or_else(|| fast_io::InodeId::of(recorded)) != fast_io::InodeId::of_entry(&current) {
+    // since was never copied. Off Unix a file has no identity to compare.
+    #[cfg(not(unix))]
+    let _ = opened;
+    #[cfg(unix)]
+    if !target.is_still(
+        opened.or_else(|| fast_io::InodeId::of(recorded)),
+        &current,
+        fast_io::is_fuse,
+    ) {
         logging::escape::eprint_terminal_fmt(format_args!(
             "ERROR: Skipping sender remove for changed file: {}",
             source.display()
@@ -2130,6 +2137,20 @@ impl RemovalTarget {
             fast_io::fstatat_nofollow(dir, &self.leaf)
         }
         .map(fast_io::EntryMetadata::At)
+    }
+
+    /// Whether `current` is the file `copied`. On a FUSE file system, which may
+    /// renumber a file, the size and time compared before are all there is.
+    fn is_still(
+        &self,
+        copied: Option<fast_io::InodeId>,
+        current: &fast_io::EntryMetadata,
+        on_fuse: fn(std::os::fd::BorrowedFd<'_>) -> bool,
+    ) -> bool {
+        use std::os::fd::AsFd;
+        copied
+            .zip(fast_io::InodeId::of_entry(current))
+            .is_some_and(|(copied, now)| copied.is_still(now, || on_fuse(self.parent.as_fd())))
     }
 
     fn unlink(&self) -> io::Result<()> {
@@ -2207,7 +2228,7 @@ fn source_identity_changed(recorded: &fs::Metadata, current: &fast_io::EntryMeta
 
 #[cfg(all(test, unix))]
 mod sender_remove_guard_tests {
-    use super::{is_destination_inode, source_identity_changed};
+    use super::{RemovalTarget, is_destination_inode, source_identity_changed};
     use ::test_support::file_times::set_file_mtime;
     use filetime::FileTime;
     use std::fs;
@@ -2249,6 +2270,34 @@ mod sender_remove_guard_tests {
         set_file_mtime(&path, FileTime::from_unix_time(1_700_000_000, 0)).expect("set mtime");
         let current = fs::symlink_metadata(&path).expect("stat");
         assert!(source_identity_changed(&recorded, &current.into()));
+    }
+
+    /// A FUSE file system may renumber a file while it exists, so other numbers
+    /// refuse the removal everywhere else, and always on another device.
+    #[test]
+    fn renumbered_source_is_removable_only_on_fuse() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("f"), b"data").expect("write");
+        let target = RemovalTarget {
+            parent: fs::File::open(dir.path()).expect("open").into(),
+            leaf: "f".into(),
+        };
+        let current = target.stat(false).expect("stat");
+        let now = fast_io::InodeId::of_entry(&current).expect("identity");
+        let renumbered = fast_io::InodeId {
+            ino: now.ino ^ 1,
+            ..now
+        };
+        let elsewhere = fast_io::InodeId {
+            dev: now.dev ^ 1,
+            ..now
+        };
+
+        assert!(target.is_still(Some(now), &current, |_| false));
+        assert!(target.is_still(Some(renumbered), &current, |_| true));
+        assert!(!target.is_still(Some(renumbered), &current, |_| false));
+        assert!(!target.is_still(Some(elsewhere), &current, |_| true));
+        assert!(!target.is_still(None, &current, |_| true));
     }
 
     #[test]

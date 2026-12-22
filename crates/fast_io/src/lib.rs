@@ -214,6 +214,8 @@ pub mod refusal_errno;
 /// Same-filesystem (device) detection for reflink / copy-on-write gating.
 pub mod same_fs;
 pub use same_fs::InodeId;
+#[cfg(unix)]
+pub use same_fs::is_fuse;
 
 /// Strict-resolution directory open for the SEC-1 dirfd sandbox.
 ///
