@@ -3606,7 +3606,8 @@ mod files_from {
             let src = PathBuf::from("/src");
             let entries = ctx
                 .resolve_files_from_paths(std::slice::from_ref(&src), &mut Cursor::new(wire))
-                .unwrap();
+                .unwrap()
+                .expect("the list is active");
             let label = format!("{:?} relative={relative}", String::from_utf8_lossy(line));
             assert_eq!(entries.len(), 1, "{label}");
             let entry = &entries[0];
@@ -3650,7 +3651,8 @@ mod files_from {
                 std::slice::from_ref(&src),
                 &mut Cursor::new(b"d/sub/\0\0".to_vec()),
             )
-            .unwrap();
+            .unwrap()
+            .expect("the list is active");
         ctx.build_file_list_with_base(&src, &entries).unwrap();
 
         let names: Vec<&str> = ctx
@@ -3703,7 +3705,8 @@ mod files_from {
         wire.extend_from_slice(b"\0\0");
         let entries = ctx
             .resolve_files_from_paths(std::slice::from_ref(&src), &mut Cursor::new(wire))
-            .unwrap();
+            .unwrap()
+            .expect("the list is active");
         ctx.build_file_list_with_base(&src, &entries).unwrap();
         ctx.file_list()
             .iter()
@@ -3814,7 +3817,8 @@ mod files_from {
         wire.extend_from_slice(b"\0\0");
         let entries = ctx
             .resolve_files_from_paths(&[src.to_path_buf()], &mut Cursor::new(wire))
-            .unwrap();
+            .unwrap()
+            .expect("the list is active");
         ctx.build_file_list_with_base(src, &entries).unwrap();
         let names = ctx
             .file_list()
@@ -3966,7 +3970,8 @@ mod files_from {
                 std::slice::from_ref(&src),
                 &mut Cursor::new(b"d/././f\0\0".to_vec()),
             )
-            .unwrap();
+            .unwrap()
+            .expect("the list is active");
         ctx.build_file_list_with_base(&src, &entries).unwrap();
 
         let dot = ctx
@@ -4015,7 +4020,8 @@ mod files_from {
                     std::slice::from_ref(&src),
                     &mut Cursor::new(list.to_vec()),
                 )
-                .unwrap();
+                .unwrap()
+                .expect("the list is active");
             ctx.build_file_list_with_base(&src, &entries).unwrap();
 
             let sent: Vec<_> = ctx
