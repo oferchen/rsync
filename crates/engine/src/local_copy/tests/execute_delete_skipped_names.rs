@@ -8,6 +8,10 @@
 // holds under it. Dropping the name from the keep list deletes user data that
 // nothing in the run replaces.
 
+/// Creates one source entry at the given path.
+#[cfg(unix)]
+type MakeEntry = fn(&Path);
+
 /// A source `src` with a regular file `n` and the skipped entry `b` made by
 /// `make_entry`, and a destination that holds something else named `b` plus
 /// the extraneous file `gone`, which shows that the sweep ran.
@@ -20,7 +24,7 @@ struct SkippedNameFixture {
 
 #[cfg(unix)]
 impl SkippedNameFixture {
-    fn new(make_entry: impl Fn(&Path), dest_is_dir: bool) -> Self {
+    fn new(make_entry: MakeEntry, dest_is_dir: bool) -> Self {
         let temp = create_tempdir();
         let source = temp.path().join("src");
         let dest = temp.path().join("dst");
@@ -73,7 +77,7 @@ impl SkippedNameFixture {
 
 /// The source entries a plain recursive copy lists and skips.
 #[cfg(unix)]
-const SKIPPED_ENTRIES: [(&str, fn(&Path)); 4] = [
+const SKIPPED_ENTRIES: [(&str, MakeEntry); 4] = [
     ("dangling symlink", |path| {
         std::os::unix::fs::symlink("nowhere", path).expect("create symlink");
     }),
@@ -152,7 +156,7 @@ fn dry_run_reports_no_deletion_for_a_skipped_name() {
             .records()
             .iter()
             .filter(|record| record.action() == &LocalCopyAction::EntryDeleted)
-            .map(|record| record.relative_path())
+            .map(LocalCopyRecord::relative_path)
             .collect();
         assert_eq!(deleted, [Path::new("gone")], "{kind}");
     }
@@ -166,29 +170,29 @@ fn dry_run_reports_no_deletion_for_a_skipped_name() {
 fn delete_keeps_the_name_of_a_followed_link_that_is_skipped() {
     let copy_links = LocalCopyOptions::default().copy_links(true);
     let copy_unsafe_links = LocalCopyOptions::default().copy_unsafe_links(true);
-    let to_fifo = |path: &Path| {
+    let to_fifo: MakeEntry = |path| {
         let fifo = path.with_file_name("../fifo");
         mkfifo_for_tests(&fifo, 0o600).expect("mkfifo");
         std::os::unix::fs::symlink("../fifo", path).expect("create symlink");
     };
-    let to_device = |path: &Path| {
+    let to_device: MakeEntry = |path| {
         std::os::unix::fs::symlink("/dev/null", path).expect("create symlink");
     };
-    let to_safe_file = |path: &Path| {
+    let to_safe_file: MakeEntry = |path| {
         std::os::unix::fs::symlink("n", path).expect("create symlink");
     };
-    let cells: [(&str, &dyn Fn(&Path), &LocalCopyOptions); 5] = [
-        ("copy-links to a fifo", &to_fifo, &copy_links),
-        ("copy-links to a device", &to_device, &copy_links),
-        ("copy-unsafe-links to a fifo", &to_fifo, &copy_unsafe_links),
+    let cells: [(&str, MakeEntry, &LocalCopyOptions); 5] = [
+        ("copy-links to a fifo", to_fifo, &copy_links),
+        ("copy-links to a device", to_device, &copy_links),
+        ("copy-unsafe-links to a fifo", to_fifo, &copy_unsafe_links),
         (
             "copy-unsafe-links to a device",
-            &to_device,
+            to_device,
             &copy_unsafe_links,
         ),
         (
             "copy-unsafe-links with a safe link",
-            &to_safe_file,
+            to_safe_file,
             &copy_unsafe_links,
         ),
     ];
@@ -212,6 +216,8 @@ fn delete_removes_the_name_of_an_unlisted_broken_link() {
         |path| std::os::unix::fs::symlink("../nowhere", path).expect("create symlink"),
         true,
     );
+    // The result is not checked: upstream exits 23 for the broken link, and a
+    // local copy does not report it yet (#9392).
     let _ = fixture.run(
         LocalCopyExecution::Apply,
         LocalCopyOptions::default()
