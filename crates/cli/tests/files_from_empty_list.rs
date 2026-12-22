@@ -260,13 +260,15 @@ fn an_empty_list_prints_nothing_without_recursion() {
     check(&["-a"], List::File(b""), &DESTINATION);
 }
 
+/// Neither with `-r` nor with `-a` alone, which lists the source directory's
+/// own files once it is wrongly taken as a slash-ending operand.
 #[test]
 fn an_empty_list_removes_no_source_file() {
-    check(
-        &["-r", "--remove-source-files"],
-        List::File(b""),
-        &DESTINATION,
-    );
+    for recursion in ["-r", "-a"] {
+        for list in EMPTY_LISTS {
+            check(&[recursion, "--remove-source-files"], list, &DESTINATION);
+        }
+    }
 }
 
 /// No directory was sent, so `--delete` has none to clean.
