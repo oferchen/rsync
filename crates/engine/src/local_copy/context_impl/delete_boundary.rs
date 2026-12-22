@@ -93,9 +93,12 @@ impl CopyContext<'_> {
 
     /// Whether a source read error anywhere is known before the first deletion:
     /// the whole file list is, unless incremental recursion sends it in parts
-    /// and the pass runs during the walk.
+    /// and the pass is decided during the walk.
     pub(super) fn delete_pass_knows_read_errors(&self) -> bool {
-        self.options.delete_timing() == Some(DeleteTiming::Before) || !self.inc_recurse_enabled()
+        matches!(
+            self.options.delete_timing(),
+            Some(DeleteTiming::Before | DeleteTiming::After)
+        ) || !self.inc_recurse_enabled()
     }
 
     /// Ends the delete pass at the directory `name`, below the destination

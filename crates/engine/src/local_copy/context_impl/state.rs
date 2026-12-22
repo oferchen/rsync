@@ -201,6 +201,13 @@ impl<'a> CopyContext<'a> {
         self.cross_source_ready = true;
     }
 
+    /// Whether several operands supply the directory `name` below the
+    /// destination root. Not known under `--relative`.
+    pub(super) fn is_shared(&self, name: &Path) -> bool {
+        self.cross_source_keep
+            .contains_key(&self.destination_root().join(name))
+    }
+
     /// Names every other source operand contributes to `destination`, or an
     /// empty slice when no sibling source touches that directory.
     pub(super) fn cross_source_keep_for(&self, destination: &Path) -> &[OsString] {

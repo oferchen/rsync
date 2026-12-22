@@ -90,7 +90,6 @@ impl CopyContext<'_> {
     ///
     /// upstream: exclude.c:1703-1721 `parse_filter_file()` returns without an
     /// error unless a rule file named it.
-    #[cfg(unix)]
     pub(super) fn enter_directory_for_listing(
         &self,
         source: &Path,

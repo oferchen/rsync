@@ -8,8 +8,9 @@ use std::path::{Component, Path, PathBuf};
 #[cfg(unix)]
 use crate::local_copy::DeletePassDir;
 #[cfg(unix)]
+use crate::local_copy::DeleteTiming;
 use crate::local_copy::overrides::device_identifier;
-use crate::local_copy::{CopyContext, DeleteTiming, LocalCopyError, LocalCopyPlan};
+use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyPlan};
 
 use super::super::{
     follow_symlink_metadata, name_is_convertible, symlink_target_is_safe,
@@ -18,8 +19,8 @@ use super::super::{
 use super::file_total::{ListedOperand, operand_dir_fails, walk_lists};
 use super::metadata::{operand_link_stat, operand_stat_path, resolve_effective_metadata};
 
-/// Whether the pass is decided before or during the walk. One after it knows
-/// every error the walk met.
+/// Whether the pass is decided before or during the walk.
+#[cfg(unix)]
 fn decides_before_walk_ends(context: &CopyContext) -> bool {
     matches!(
         context.options().delete_timing(),
@@ -42,77 +43,155 @@ fn pass_dir_name(context: &CopyContext, operand: &ListedOperand) -> PathBuf {
 }
 
 /// Ends the delete pass where upstream does when one of several operands cannot
-/// be read. The walk takes the operands one after the other and would delete in
-/// the directories of the earlier ones first. Must be called before the first
-/// deletion.
+/// be read in full. The walk takes the operands one after the other and would
+/// delete in the directories of the earlier ones first. Must be called before
+/// the first deletion.
 ///
 /// The contents of an operand like `src/` are part of the first file list, so
-/// an error in them is known before any deletion. Those of an operand `src`
-/// arrive just before the pass reaches it, together with those of every other
-/// operand of that name.
+/// an error in them is known before any deletion. Those of a directory below,
+/// or of an operand `src`, arrive just before the pass reaches it, together
+/// with those of every other directory of that name.
 ///
 /// upstream: flist.c:2682-2700 and flist.c:3010-3018.
 pub(super) fn note_operand_read_errors(
     context: &mut CopyContext,
     plan: &LocalCopyPlan,
     operands: &[ListedOperand],
-) {
+) -> Result<(), LocalCopyError> {
     if plan.sources().len() < 2
-        || !decides_before_walk_ends(context)
+        || context.options().delete_timing().is_none()
         || context.options().ignore_errors_enabled()
     {
-        return;
+        return Ok(());
     }
     if operand_read_error(context, plan, operands) {
         context.record_delete_listing_error();
-        return;
+        return Ok(());
     }
+    let in_list_order = walks_in_list_order(context, plan);
+    let mut failed = Vec::new();
     for operand in operands.iter().filter(|operand| operand.expands) {
-        if !operand_listing_fails(context, operand) {
-            continue;
-        }
         let name = pass_dir_name(context, operand);
-        if name.as_os_str().is_empty() || context.delete_pass_knows_read_errors() {
-            context.record_delete_listing_error();
-            return;
-        }
+        let descend = !in_list_order || !name.as_os_str().is_empty() && context.is_shared(&name);
+        find_read_errors(
+            context,
+            &operand.path,
+            operand.listed.as_deref(),
+            name,
+            descend,
+            &mut failed,
+        )?;
+    }
+    let known_first = context.delete_pass_knows_read_errors()
+        || failed.iter().any(|name| name.as_os_str().is_empty());
+    if known_first && !failed.is_empty() {
+        context.record_delete_listing_error();
+        return Ok(());
+    }
+    for name in failed {
         context.stop_delete_pass_at(&name);
     }
+    Ok(())
 }
 
-/// Whether listing `operand`, without the directories below it, fails. The walk
-/// reports the error.
-fn operand_listing_fails(context: &CopyContext, operand: &ListedOperand) -> bool {
-    let relative = operand.listed.as_deref();
-    let Ok(_rules) = context.enter_directory_for_listing(&operand.path, relative) else {
-        return true;
+/// Whether the walk visits the top-level names in the order of upstream's one
+/// sorted list. Below a name that several operands share it still takes one
+/// operand after the other.
+fn walks_in_list_order(context: &CopyContext, plan: &LocalCopyPlan) -> bool {
+    let contents = plan
+        .sources()
+        .iter()
+        .filter(|source| source.copy_contents())
+        .count();
+    !context.sender_options().relative_paths_enabled()
+        && (contents == 0
+            || contents == plan.sources().len()
+                && !context.one_file_system_enabled()
+                && context.options().get_batch_writer().is_none())
+}
+
+/// Adds to `failed` the names, below the destination root, of the directories
+/// that cannot be listed in full: `source` itself and, with `descend`, those
+/// below it. Without `descend` only those that several operands share are
+/// entered. The walk reports the errors.
+fn find_read_errors(
+    context: &CopyContext,
+    source: &Path,
+    relative: Option<&Path>,
+    name: PathBuf,
+    descend: bool,
+    failed: &mut Vec<PathBuf>,
+) -> Result<(), LocalCopyError> {
+    let Ok(_rules) = context.enter_directory_for_listing(source, relative) else {
+        failed.push(name);
+        return Ok(());
     };
-    let entries = match fs::read_dir(&operand.path) {
+    let entries = match fs::read_dir(source) {
         Ok(entries) => entries,
-        Err(error) => return error.kind() != io::ErrorKind::NotFound,
+        Err(error) => {
+            if error.kind() != io::ErrorKind::NotFound {
+                failed.push(name);
+            }
+            return Ok(());
+        }
     };
-    let follows = context.copy_links_enabled() || context.copy_unsafe_links_enabled();
+    let follows = context.copy_links_enabled()
+        || context.copy_unsafe_links_enabled()
+        || context.copy_dirlinks_enabled();
+    let device = if context.one_file_system_enabled() {
+        fs::metadata(source)
+            .ok()
+            .and_then(|metadata| device_identifier(source, &metadata))
+    } else {
+        None
+    };
     // No entry of a directory that cannot be searched can be examined, so one
-    // that can be stands for all but the symlinks to follow.
+    // that can be stands for the others that need no look at their target.
     let mut searchable = false;
+    let mut complete = true;
     for entry in entries {
+        context.check_shutdown()?;
         let Ok(entry) = entry else {
-            return true;
+            complete = false;
+            break;
         };
         let path = entry.path();
-        if !(follows && entry.file_type().is_ok_and(|kind| kind.is_symlink()))
-            && name_is_convertible(&entry.file_name(), context.options().iconv())
-        {
+        let file_name = entry.file_name();
+        let plain = entry
+            .file_type()
+            .is_ok_and(|kind| !kind.is_dir() && !(follows && kind.is_symlink()));
+        if plain && name_is_convertible(&file_name, context.options().iconv()) {
             searchable = searchable || fs::symlink_metadata(&path).is_ok();
             if searchable {
                 continue;
             }
         }
-        if listed_subdirectory(context, &path, &listed_child(relative, &entry)).is_err() {
-            return true;
+        let child = listed_child(relative, &entry);
+        match listed_subdirectory(context, &path, &child) {
+            Ok(Some(metadata)) if context.recursive_enabled() => {
+                // upstream: flist.c:1719-1733 lists a mount point without
+                // contents.
+                if context.one_file_system_enabled()
+                    && device_identifier(&path, &metadata) != device
+                {
+                    continue;
+                }
+                let name = name.join(&*transcode_filename_component(
+                    &file_name,
+                    context.options().iconv(),
+                ));
+                if descend || context.is_shared(&name) {
+                    find_read_errors(context, &path, Some(&child), name, true, failed)?;
+                }
+            }
+            Ok(_) => {}
+            Err(ListingError) => complete = false,
         }
     }
-    false
+    if !complete {
+        failed.push(name);
+    }
+    Ok(())
 }
 
 /// The name of `entry` in the file list, below the directory `relative`.

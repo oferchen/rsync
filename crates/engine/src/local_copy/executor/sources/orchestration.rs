@@ -795,7 +795,7 @@ pub(crate) fn copy_sources(
                 }
             }
 
-            note_operand_read_errors(context, plan, &operands);
+            note_operand_read_errors(context, plan, &operands)?;
 
             // Build the ordered work list. Upstream accumulates every source into
             // ONE file list and sorts it globally (flist.c:3059

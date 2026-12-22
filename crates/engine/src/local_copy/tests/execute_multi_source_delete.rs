@@ -486,11 +486,14 @@ mod delete_with_a_failing_operand {
             })
             .collect();
         args.push(temp.path().join("d").into_os_string());
+        let copy_links = options.copy_links_enabled();
         let plan = LocalCopyPlan::from_operands(&args).expect("plan");
         let error = plan
             .execute_with_options(LocalCopyExecution::Apply, options)
             .expect_err("an operand fails");
-        assert_eq!(error.exit_code(), 23, "{operands:?}");
+        // A symlink without a referent among merged contents still exits 24.
+        let codes: &[i32] = if copy_links { &[23, 24] } else { &[23] };
+        assert!(codes.contains(&error.exit_code()), "{operands:?}: {error}");
         [".", "a", "b", "z"]
             .into_iter()
             .filter(|dir| temp.path().join("d").join(dir).join("old").exists())
@@ -603,6 +606,46 @@ mod delete_with_a_failing_operand {
                     );
                     if operands[0] == "a" {
                         assert_eq!(left, expected, "{timing:?} {inc_recurse}");
+                    }
+                }
+            }
+        }
+
+        /// The error is in `sub` below the last operand. The walk reaches it
+        /// only after it has swept the directories named here, which come later
+        /// in the one sorted list: `b/sub` and `b/z` are supplied by the first
+        /// operand too, and `z` sorts behind `b` and behind `sub`.
+        ///
+        /// upstream: flist.c:2682-2700, generator.c:339-347.
+        #[test]
+        fn a_read_error_below_an_operand_ends_the_pass_at_its_directory() {
+            for timing in [Timing::Before, Timing::During, Timing::Delay] {
+                for inc_recurse in [false, true] {
+                    for (relative, operands, failing, later) in [
+                        (false, ["b", "q/b"], "q/b/sub", vec!["b/sub", "b/z"]),
+                        (true, ["z", "b"], "b/sub", vec!["b/sub", "z"]),
+                        (false, ["z", "b/"], "b/sub", vec!["sub", "z"]),
+                    ] {
+                        let temp = fixture();
+                        for dir in ["s/b/sub", "s/b/z", "s/q/b/sub", "d/b/sub", "d/b/z", "d/sub"] {
+                            fs::create_dir_all(temp.path().join(dir)).expect("directory");
+                        }
+                        for dir in &later {
+                            fs::write(temp.path().join("d").join(dir).join("old"), b"old")
+                                .expect("extra file");
+                        }
+                        dangle(&temp, failing);
+                        let options = options(timing)
+                            .relative_paths(relative)
+                            .copy_links(true)
+                            .inc_recurse(inc_recurse);
+                        left(&temp, &operands, options);
+                        for dir in &later {
+                            assert!(
+                                temp.path().join("d").join(dir).join("old").exists(),
+                                "{dir}: {operands:?} {timing:?} {inc_recurse}"
+                            );
+                        }
                     }
                 }
             }
