@@ -285,6 +285,39 @@ fn options_do_not_change_what_is_skipped_from_a_3_5_2_sender() {
     }
 }
 
+/// A receiver has at most 64 requests outstanding. A report answers one of them,
+/// so a run of skipped files that fills them all does not stop the transfer. The
+/// last layout has one skipped file ahead of such a run.
+#[test]
+fn a_run_of_declined_files_as_long_as_the_request_window_is_skipped() {
+    let run = |count: usize| {
+        (100..100 + count).map(|n| -> Source { (&*format!("n{n}").leak(), SMALL, false) })
+    };
+    let mut layouts: Vec<Vec<Source>> = Vec::new();
+    for count in [63, 64] {
+        let mut layout: Vec<Source> = vec![("a", SMALL, true)];
+        layout.extend(run(count));
+        layout.push(("z", SMALL, true));
+        layouts.push(layout);
+    }
+    let mut mixed: Vec<Source> = vec![("a", SMALL, true), ("b", SMALL, false), ("m", SMALL, true)];
+    mixed.extend(run(64));
+    mixed.push(("z", SMALL, true));
+    layouts.push(mixed);
+
+    let mut senders = vec![oc()];
+    if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
+        senders.push(upstream.binary().to_path_buf());
+    }
+    for sender in &senders {
+        for layout in &layouts {
+            for protocol in ["--protocol=33", "--protocol=30"] {
+                check(sender, layout, &[protocol]);
+            }
+        }
+    }
+}
+
 /// The batch of such a pull holds every file that was sent, and nothing for the
 /// declined one. MEASURED with rsync 3.5.2 for the pull and the replay: both
 /// exit 23, and the replay names the file it has no data for.
