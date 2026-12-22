@@ -283,8 +283,28 @@ impl ResponseContext<'_> {
     /// with `secure_relative_open()`; receiver.c:1110-1122 drops a refused one
     /// back to `fnamecmp = fname` and receiver.c:1158-1160 continues with no
     /// basis whenever `fd1 == -1`.
-    fn open_delta_basis(&self, path: &std::path::Path) -> Option<crate::map_file::MapFile> {
-        self.open_basis_map(path).ok()
+    fn open_delta_basis(
+        &self,
+        file_path: &std::path::Path,
+        path: &std::path::Path,
+    ) -> Option<crate::map_file::MapFile> {
+        let relative_partial_dir = self.config.partial_dir.as_deref().filter(|dir| {
+            dir.is_relative()
+                && crate::temp_guard::partial_dir_fname(file_path, dir).as_deref() == Some(path)
+        });
+        match relative_partial_dir {
+            Some(dir) => crate::receiver::basis::open_relative_partial(
+                #[cfg(unix)]
+                self.sandbox
+                    .zip(self.dest_dir)
+                    .map(|(sandbox, dest_dir)| (sandbox.as_ref(), dest_dir)),
+                dir,
+                path,
+            )
+            .and_then(crate::map_file::MapFile::from_file),
+            None => self.open_basis_map(path),
+        }
+        .ok()
     }
 }
 
@@ -1556,12 +1576,16 @@ mod tests {
         let sandbox = std::sync::Arc::new(fast_io::DirSandbox::open_root(&dest).unwrap());
         let config = iflags_request_config();
         let ctx = basis_ctx(&config, &sandbox, &dest);
-        assert!(ctx.open_delta_basis(&dest.join("a/f")).is_some());
+        assert!(
+            ctx.open_delta_basis(&dest.join("f"), &dest.join("a/f"))
+                .is_some()
+        );
         std::fs::remove_file(dest.join("a/f")).unwrap();
         std::fs::remove_dir(dest.join("a")).unwrap();
         std::os::unix::fs::symlink(&outside, dest.join("a")).unwrap();
         assert!(
-            ctx.open_delta_basis(&dest.join("a/f")).is_none(),
+            ctx.open_delta_basis(&dest.join("f"), &dest.join("a/f"))
+                .is_none(),
             "a refused basis must leave the file without one"
         );
     }

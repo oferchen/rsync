@@ -104,8 +104,9 @@ pub fn open_basis_nofollow(path: &Path) -> io::Result<File> {
 /// Its directory components resolve through upstream's secure walk beneath the
 /// pinned destination, so a partial dir that is a symlink to an absolute path,
 /// or one climbing above the destination, is refused rather than read; the
-/// leaf is never followed. An unpinned path opens as
-/// [`open_basis_nofollow`] opens it.
+/// leaf is never followed. `--insecure-links` does not relax this: upstream's
+/// receiver calls `secure_relative_open()` directly, which has no opt-out. An
+/// unpinned path opens as [`open_basis_nofollow`] opens it.
 ///
 /// upstream: `rsync-3.5.2/generator.c:2214-2220` only takes `partialptr` when
 /// `link_stat()` - the secure walk for a relative name, `syscall.c:2471` -

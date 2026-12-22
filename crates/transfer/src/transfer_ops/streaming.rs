@@ -161,7 +161,7 @@ pub fn process_file_response_streaming<R: Read>(
     let mut basis_map = if let Some(map) = header
         .basis_path
         .as_deref()
-        .and_then(|path| ctx.open_delta_basis(path))
+        .and_then(|path| ctx.open_delta_basis(&header.file_path, path))
     {
         // upstream: receiver.c:515-517 - `receive_data()` names the basis it
         // mapped, and its size, before consuming the first token. Upstream's

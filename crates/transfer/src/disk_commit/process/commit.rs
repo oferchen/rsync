@@ -307,10 +307,8 @@ pub(super) fn commit_file(
     cleanup_guard.keep();
     // upstream: receiver.c:1308-1316 - once the file is committed, a basis that
     // came from the partial directory (FNAMECMP_PARTIAL_DIR) is unlinked and the
-    // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE). A
-    // partial file that was not the basis is a harmless no-op here, except in
-    // a partial dir the basis lookup refuses, which is skipped below.
-    remove_partial_dir_basis(config, &begin.file_path);
+    // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE).
+    remove_partial_dir_basis(config, begin);
     Ok(CommitOutcome {
         was_copy,
         delayed_path: None,
@@ -326,19 +324,18 @@ pub(super) fn commit_file(
 /// filesystem untouched. The absolute-`--partial-dir` exemption belongs to
 /// [`engine::remove_partial_dir`], which owns upstream `util1.c:1601-1602` for
 /// both of oc's removal sites.
-fn remove_partial_dir_basis(config: &DiskCommitConfig, dest_path: &Path) {
+fn remove_partial_dir_basis(config: &DiskCommitConfig, begin: &BeginMessage) {
     let PartialMode::PartialDir(ref dir) = config.partial_mode else {
         return;
     };
-    // upstream: receiver.c:1307 unlinks only `fnamecmp == partialptr`. A
-    // climbing partial dir is never the basis (receiver.c:1082-1086,
-    // :1109-1123), so the file there is not this transfer's to remove.
-    if engine::partial_dir_climbs(dir) {
-        return;
-    }
-    let Some(partial) = crate::temp_guard::partial_dir_fname(dest_path, dir) else {
+    let Some(partial) = crate::temp_guard::partial_dir_fname(&begin.file_path, dir) else {
         return;
     };
+    // upstream: receiver.c:1307 removes only `fnamecmp == partialptr`. An entry
+    // the basis open refused (receiver.c:1109-1123) is not this transfer's.
+    if begin.xattr_basis.as_deref() != Some(partial.as_path()) {
+        return;
+    }
     remove_partial_basis_confined(config, &partial);
     #[cfg(unix)]
     crate::robust_rename::remove_partial_dir(commit_anchor(config), Some(dir), &partial);
