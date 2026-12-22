@@ -163,6 +163,8 @@ criterion = { workspace = true }
 proptest = { workspace = true }
 rand = { workspace = true }
 crossbeam-channel = { workspace = true }
+# Test-only owner-walk seam (`fast_io::test_seams`).
+fast_io = { path = "../fast_io", default-features = false, features = ["test-seams"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dev-dependencies]
 filetime = { workspace = true }

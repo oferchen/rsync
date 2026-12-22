@@ -149,6 +149,8 @@ tracing = ["dep:tracing"]
 
 [dev-dependencies]
 platform = { path = "../platform" }
+# Test-only owner-walk seam (`fast_io::test_seams`).
+fast_io = { path = "../fast_io", default-features = false, features = ["test-seams"] }
 tempfile = { workspace = true }
 test-support = { path = "../test-support" }
 bandwidth = { path = "../bandwidth", features = ["test-support"] }

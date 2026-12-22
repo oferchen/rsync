@@ -225,13 +225,37 @@ pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: b
                 let _ = std::fs::remove_file(temp);
                 return;
             }
-            // Best-effort: an already-committed transfer leaves no temp, so a
-            // failed rename here is expected and harmless.
-            if std::fs::rename(temp, dest).is_ok() && tweak_mtime {
-                let epoch = std::time::SystemTime::UNIX_EPOCH;
-                let times = std::fs::FileTimes::new().set_modified(epoch);
-                if let Ok(file) = std::fs::File::options().write(true).open(dest) {
-                    let _ = file.set_times(times);
+            // upstream: rsync.c:910-918 finish_transfer() - the temp gets its
+            // attributes before the rename, so the partial never stands at the
+            // destination with a current mtime. A temp whose directory the
+            // walk refuses is not renamed either: the rename takes that walk.
+            let stamped = if tweak_mtime {
+                stamp_partial_epoch(temp)
+            } else {
+                Ok(())
+            };
+            let moved = match stamped.and_then(|()| promote_partial(temp, dest)) {
+                // upstream: util1.c:634-660 robust_rename() - across
+                // filesystems the temp is copied into place, then unlinked;
+                // rsync.c:932-937 then sets the copy's attributes.
+                Err(error) if fast_io::is_cross_device(&error) => cross_device_promote(temp, dest)
+                    .map(|()| {
+                        if tweak_mtime {
+                            let _ = stamp_partial_epoch(dest);
+                        }
+                    }),
+                moved => moved,
+            };
+            match moved {
+                Ok(()) => {}
+                // upstream: rsync.c:923-925 finish_transfer() - a failed
+                // rename or copy unlinks the temp by its plain path
+                // (do_unlink_at; operator_path_resolve is off there,
+                // syscall.c:895-899), including after the ownership walk
+                // refused the rename. An already-committed transfer leaves no
+                // temp to remove.
+                Err(_) => {
+                    let _ = std::fs::remove_file(temp);
                 }
             }
         }
@@ -239,6 +263,81 @@ pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: b
             let _ = std::fs::remove_file(temp);
         }
     }
+}
+
+/// Renames an interrupted temp onto its partial destination without following
+/// a symlink another user planted in either path.
+///
+/// An absolute `--temp-dir` side has its parent resolved by the ownership walk
+/// and the destination side beneath the pinned destination, each on its own;
+/// `--insecure-links` restores the plain rename.
+///
+/// upstream: cleanup.c:182-183 finish_transfer() -> robust_rename() ->
+/// syscall.c:2126-2141 do_rename_at()
+fn promote_partial(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(all(test, unix))]
+    if tests::FORCE_EXDEV.with(std::cell::Cell::get) {
+        return Err(std::io::Error::from_raw_os_error(fast_io::errno::EXDEV));
+    }
+    #[cfg(unix)]
+    {
+        fast_io::ConfinedFallback::transfer_relative().rename_at(temp, dest, true)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::rename(temp, dest)
+    }
+}
+
+/// Copies an interrupted temp onto its partial destination when the rename
+/// crossed filesystems, then unlinks the temp.
+///
+/// An absolute side is resolved by the ownership walk, as 3.5.2 sets
+/// `operator_path_resolve` around the copy and the unlink.
+///
+/// upstream: util1.c:634-660 robust_rename() `EXDEV` arm
+fn cross_device_promote(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fast_io::confined_copy_then_unlink(None, temp, dest, false)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::copy(temp, dest)?;
+        let _ = std::fs::remove_file(temp);
+        Ok(())
+    }
+}
+
+/// Sets the mtime of a kept partial to the epoch through a descriptor opened
+/// beneath the directory [`promote_partial`] resolves. The leaf is never
+/// followed: a symlink standing at the name keeps its target's time.
+///
+/// Only a directory that cannot be resolved is an error. Failing to open or
+/// stamp the file itself is ignored, like upstream's unchecked result.
+///
+/// upstream: cleanup.c:174-178 (`cleanup_file->modtime = 0`), rsync.c:616-619
+/// (op_pin opens the leaf `O_NOFOLLOW`), rsync.c:772-777
+/// (`do_futimens(op_leaf_fd)`)
+fn stamp_partial_epoch(path: &Path) -> std::io::Result<()> {
+    let times = std::fs::FileTimes::new().set_modified(std::time::SystemTime::UNIX_EPOCH);
+    #[cfg(unix)]
+    let file = {
+        use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
+        use std::os::fd::AsFd;
+        let flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
+        let confined = fast_io::ConfinedFallback::transfer_relative();
+        match confined.parent_at(path)? {
+            Some((dir, leaf)) => fast_io::openat(dir.as_fd(), &leaf, flags | O_NOFOLLOW, 0),
+            None => confined.open_at(path, flags, 0),
+        }
+    };
+    #[cfg(not(unix))]
+    let file = std::fs::File::options().write(true).open(path);
+    if let Ok(file) = file {
+        let _ = file.set_times(times);
+    }
+    Ok(())
 }
 
 /// Cleanup manager for tracking and cleaning up temporary resources.
@@ -531,6 +630,61 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex as StdMutex};
     use tempfile::tempdir;
+
+    // Test-only fault injection: makes `promote_partial` report `EXDEV`, so the
+    // cross-device arm runs without a second filesystem.
+    #[cfg(unix)]
+    thread_local! {
+        pub(super) static FORCE_EXDEV: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(unix)]
+    struct ForceExdev;
+
+    #[cfg(unix)]
+    impl ForceExdev {
+        fn new() -> Self {
+            FORCE_EXDEV.with(|c| c.set(true));
+            Self
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for ForceExdev {
+        fn drop(&mut self) {
+            FORCE_EXDEV.with(|c| c.set(false));
+        }
+    }
+
+    /// A kept `--partial` whose temp dir is on another filesystem is copied
+    /// into place, not deleted: rsync 3.5.2's robust_rename() copies across
+    /// filesystems and unlinks the source (util1.c:634-660), and
+    /// finish_transfer() then sets the copy's attributes, mtime 0 included
+    /// (rsync.c:932-937). Only a failed copy reaches the unlink of
+    /// rsync.c:923-925.
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_device_abort_keep_copies_the_partial_and_stamps_the_epoch() {
+        let root = tempdir().unwrap();
+        let tmpd = root.path().join("tmpd");
+        let dest_dir = root.path().join("dest");
+        fs::create_dir(&tmpd).unwrap();
+        fs::create_dir(&dest_dir).unwrap();
+        let temp = tmpd.join(".f.tmp");
+        fs::write(&temp, b"partial").unwrap();
+        let dest = dest_dir.join("f");
+        let _exdev = ForceExdev::new();
+
+        finalize_partial(&temp, Some(&dest), true);
+
+        assert_eq!(fs::read(&dest).expect("the partial is kept"), b"partial");
+        assert!(!temp.exists(), "the copy unlinks its source");
+        assert_eq!(
+            fs::metadata(&dest).unwrap().modified().unwrap(),
+            std::time::SystemTime::UNIX_EPOCH,
+            "the copied partial is stamped to the epoch"
+        );
+    }
 
     // Global lock to serialize tests that use the global CleanupManager
     static TEST_LOCK: StdMutex<()> = StdMutex::new(());
