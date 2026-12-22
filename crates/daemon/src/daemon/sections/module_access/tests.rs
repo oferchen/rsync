@@ -4130,17 +4130,26 @@ mod module_access_tests {
     #[test]
     fn a_merge_file_pattern_is_not_slash_anchored_or_wild3_suffixed() {
         // Both transformations are gated on the daemon directive's xflags
-        // (exclude.c:298-306, :311-317). MEASURED: a merge file holding
+        // (exclude.c:297-306, :308-314). MEASURED: a merge file holding
         // `- sub/f` hides `sub/f` AND `deep/sub/f`.
         let dir = tempfile::tempdir().expect("temp dir");
         let path = merge_file(dir.path(), "rules", "- sub/f\n- d/\n");
         let rules = filter_rules(dir.path(), &format!("merge {path}")).expect("merge refused");
         assert!(!rules[0].anchored, "an embedded slash must not anchor");
+        assert!(
+            !rules[0].abs_path,
+            "a merge file passes no XFLG_ABS_IF_SLASH"
+        );
         assert_eq!(rules[1].pattern, "d", "no /*** suffix in a merge file");
         assert!(rules[1].directory_only);
-        // Non-vacuity: the DIRECTIVE spelling still does both.
+        // Non-vacuity: the DIRECTIVE spelling sets the abs-path flag and the
+        // /*** suffix. The flag judges the module-relative path
+        // (exclude.c:1022-1027) but anchors nothing: only a leading `/` does
+        // (exclude.c:1041-1044), so `sub/f` still matches at every depth.
         let direct = filter_rules(dir.path(), "- sub/f - d/").expect("directive refused");
-        assert!(direct[0].anchored);
+        assert!(direct[0].abs_path);
+        assert!(!direct[0].anchored, "an embedded slash must not anchor");
+        assert_eq!(direct[0].pattern, "sub/f");
         assert_eq!(direct[1].pattern, "d/***");
     }
 

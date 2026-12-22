@@ -301,8 +301,8 @@ pub(super) fn normalise_pattern(pattern: &[u8]) -> (bool, bool, Cow<'_, [u8]>) {
     };
 
     // upstream: exclude.c:1041-1044 rule_matches() - only a pattern that
-    // starts with `/` is an anchored match (the daemon's XFLG_ABS_IF_SLASH,
-    // clientserver.c:935-952, additionally anchors any slashed pattern). A
+    // starts with `/` is an anchored match, with or without the abs-path flag
+    // the daemon's XFLG_ABS_IF_SLASH sets (exclude.c:297-306). A
     // pattern with internal slashes but no leading `/` is NOT anchored;
     // instead upstream tail-matches it against the last N+1 path components
     // (exclude.c:1046-1050). The glob equivalent is `**/pattern`, which our caller

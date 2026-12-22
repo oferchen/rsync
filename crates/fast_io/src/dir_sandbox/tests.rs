@@ -1597,3 +1597,29 @@ fn dir_beneath_nofollow_confines_only_the_tail() {
         .expect_err("a `..` in the tail must be refused");
     assert_eq!(err.raw_os_error(), Some(libc::EXDEV));
 }
+
+/// A directory open that refuses to follow reports a symlink as `ELOOP` or,
+/// where `O_DIRECTORY` is checked first, as `ENOTDIR`. Both must count as a
+/// possible symlink, as `ds_descend()` probes both (syscall.c:3135); a
+/// missing name must not.
+#[test]
+fn a_refused_directory_symlink_may_be_a_symlink_and_a_missing_name_is_not() {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    std::fs::create_dir(root.join("real")).expect("dir");
+    symlink("real", root.join("link")).expect("symlink");
+    let dir = std::fs::File::open(&root).expect("open root");
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    let open = |name: &str| {
+        openat(&dir, name, flags, Mode::empty())
+            .map_err(|e| std::io::Error::from_raw_os_error(e.raw_os_error()))
+            .expect_err(name)
+    };
+    assert!(super::nofollow_open_may_be_symlink(&open("link")));
+    for errno in [libc::ELOOP, libc::ENOTDIR] {
+        let err = std::io::Error::from_raw_os_error(errno);
+        assert!(super::nofollow_open_may_be_symlink(&err), "{errno}");
+    }
+    assert!(!super::nofollow_open_may_be_symlink(&open("absent")));
+}

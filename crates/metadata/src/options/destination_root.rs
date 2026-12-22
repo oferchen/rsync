@@ -32,6 +32,11 @@ pub struct DestinationRoot {
     /// held so consecutive applies in it do not re-resolve it.
     #[cfg(unix)]
     held: Arc<fast_io::HeldDir>,
+    /// The same, for a directory reached through an in-tree symlink. Kept
+    /// apart from `held`, which the receiver's sandbox shares and trusts never
+    /// to hold such a directory.
+    #[cfg(unix)]
+    followed: fast_io::HeldDir,
 }
 
 impl DestinationRoot {
@@ -46,6 +51,8 @@ impl DestinationRoot {
             anchor: OnceLock::new(),
             #[cfg(unix)]
             held: Arc::new(fast_io::HeldDir::new()),
+            #[cfg(unix)]
+            followed: fast_io::HeldDir::new(),
         }
     }
 
@@ -101,20 +108,53 @@ impl DestinationRoot {
         Ok(self.anchor.get_or_init(|| opened).as_fd())
     }
 
-    /// The directory `tail` names below the root, refusing every symlink and
-    /// `..` in `tail`, held across consecutive calls for the same `tail`.
+    /// The directory `tail` names below the root, following only a relative
+    /// symlink that stays inside the tree.
     ///
-    /// The resolver is [`fast_io::open_dir_beneath_nofollow`] on the pinned
-    /// root, exactly what each apply ran before; holding the result only
-    /// stops a run of files in one directory from resolving it once per
-    /// attribute per file. A directory swapped for a symlink after it was
-    /// resolved keeps resolving to the held inode, as upstream's held dirfd
-    /// does. upstream: syscall.c:3770-3788 and `dpc_dir_fd()` (syscall.c:3812).
+    /// A symlink-free `tail` is resolved by
+    /// [`fast_io::open_dir_beneath_nofollow`] on the pinned root and held
+    /// across consecutive calls for the same `tail`, so a run of files in one
+    /// directory resolves it once. A directory swapped for a symlink after it
+    /// was resolved keeps resolving to the held inode, as upstream's held
+    /// dirfd does. upstream: syscall.c:3770-3788 and `dpc_dir_fd()`
+    /// (syscall.c:3812).
+    ///
+    /// When that walk may have met a symlink
+    /// ([`fast_io::nofollow_open_may_be_symlink`]), `tail` is resolved again with
+    /// [`fast_io::open_dir_beneath`], which follows an in-tree relative
+    /// symlink and refuses an absolute target, a `..` above the root and a hop
+    /// overrun with `ELOOP`. That directory is held too, in a slot of its own
+    /// (the shared one is the sandbox's, whose callers rely on it never
+    /// holding a directory reached through a symlink), so a run of files below
+    /// the link walks it once and a link re-pointed after the walk keeps
+    /// resolving to the held inode. Resolving any other `tail` without a
+    /// symlink releases it, as upstream's cache drops a divergent tail.
+    ///
+    /// upstream: rsync.c:549 `set_file_attrs()` takes the entry's parent from
+    /// `held_dfd_for()` (syscall.c:3926); `dpc_dir_fd()` (syscall.c:3812-3883)
+    /// resolves each new component with `ds_descend()`, which treats a
+    /// `NOFOLLOW_HIT_SYMLINK()` errno and `ENOTDIR` alike as a possible
+    /// symlink (syscall.c:3135), follows an
+    /// in-tree one (syscall.c:3173) and holds the directory it reached
+    /// (syscall.c:3873-3880).
     #[cfg(unix)]
     pub(crate) fn held_dir_beneath(&self, tail: &Path) -> std::io::Result<Arc<OwnedFd>> {
+        if let Some(followed) = self.followed.get(tail) {
+            return Ok(followed);
+        }
         let anchor = self.anchor()?;
-        self.held
+        match self
+            .held
             .get_or_open(tail, || fast_io::open_dir_beneath_nofollow(anchor, tail))
+        {
+            Err(error) if fast_io::nofollow_open_may_be_symlink(&error) => self
+                .followed
+                .get_or_open(tail, || fast_io::open_dir_beneath(anchor, tail)),
+            held => {
+                self.followed.invalidate();
+                held
+            }
+        }
     }
 
     /// Opens `dir`, the root or a single-file root's parent, the way upstream
@@ -190,6 +230,132 @@ mod tests {
         assert!(
             !Arc::ptr_eq(&from_sandbox, &separate),
             "control: an unshared root resolves the parent itself"
+        );
+    }
+
+    fn inode(fd: &OwnedFd) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::File::from(fd.try_clone().expect("dup"))
+            .metadata()
+            .expect("fstat")
+            .ino()
+    }
+
+    fn root_with_link(target: &str) -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("dst");
+        std::fs::create_dir_all(root.join("real/b")).expect("tree");
+        std::fs::create_dir_all(temp.path().join("outside/b")).expect("outside");
+        std::os::unix::fs::symlink(target, root.join("a")).expect("symlink");
+        (temp, root)
+    }
+
+    /// `dst/a -> real` is followed to `real/b`, as upstream's
+    /// set_file_attrs() takes the parent from held_dfd_for() (rsync.c:549,
+    /// syscall.c:3926), whose ds_descend() walks a relative in-tree symlink
+    /// (syscall.c:3173): times and mode land on the file the operator sees.
+    #[test]
+    fn a_relative_in_tree_directory_symlink_is_followed() {
+        let (_keep, root) = root_with_link("real");
+        let dest = DestinationRoot::new(root.clone());
+        let held = dest
+            .held_dir_beneath(Path::new("a/b"))
+            .expect("in-tree link");
+        let want = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(root.join("real/b")).expect("stat").ino()
+        };
+        assert_eq!(inode(&held), want);
+    }
+
+    /// An absolute target and a `..` climb above the root are escapes:
+    /// ds_descend() refuses both with ELOOP (syscall.c:3165-3168, :3107-3110).
+    #[test]
+    fn an_escaping_directory_symlink_is_refused() {
+        for target in ["../outside", "real/../../outside"] {
+            let (_keep, root) = root_with_link(target);
+            let err = DestinationRoot::new(root)
+                .held_dir_beneath(Path::new("a/b"))
+                .expect_err(target);
+            assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP), "{target}");
+        }
+        let (keep, root) = root_with_link("/");
+        std::fs::remove_file(root.join("a")).expect("unlink");
+        std::os::unix::fs::symlink(keep.path().join("outside"), root.join("a")).expect("abs");
+        let err = DestinationRoot::new(root)
+            .held_dir_beneath(Path::new("a/b"))
+            .expect_err("absolute target");
+        assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP));
+    }
+
+    /// The receiver's sandbox shares this cache and trusts it never to hold a
+    /// directory reached through a symlink (`DirSandbox::held_parent`). A
+    /// followed in-tree link must therefore stay out of the shared slot.
+    #[test]
+    fn a_followed_symlink_never_enters_the_shared_cache() {
+        let (_keep, root) = root_with_link("real");
+        let sandbox = fast_io::DirSandbox::open_root(&root).expect("sandbox");
+        let shared = DestinationRoot::new(root).sharing_held(sandbox.held_dir());
+        shared.held_dir_beneath(Path::new("a/b")).expect("followed");
+        assert!(sandbox.held_parent(Path::new("a/b")).is_none());
+    }
+
+    /// A run of files below a followed link walks it once: upstream's
+    /// dpc_dir_fd() reuses the held directory for an unchanged tail
+    /// (syscall.c:3854) instead of walking the link again per file.
+    #[test]
+    fn a_followed_directory_is_held_across_a_run() {
+        let (_keep, root) = root_with_link("real");
+        let dest = DestinationRoot::new(root);
+        let first = dest.held_dir_beneath(Path::new("a/b")).expect("first");
+        let again = dest.held_dir_beneath(Path::new("a/b")).expect("again");
+        assert!(Arc::ptr_eq(&first, &again), "the run must reuse the walk");
+    }
+
+    /// `a` re-pointed outside the tree after the walk: upstream keeps using
+    /// the held directory (syscall.c:3873-3880), so the next file of the run still
+    /// lands in `real/b` and nothing outside is touched. Once a symlink-free
+    /// tail has been resolved the slot is released, and the escaping link is
+    /// judged afresh and refused with ELOOP.
+    #[test]
+    fn a_swap_after_the_walk_keeps_the_held_directory_until_the_tail_changes() {
+        let (keep, root) = root_with_link("real");
+        let dest = DestinationRoot::new(root.clone());
+        let first = dest.held_dir_beneath(Path::new("a/b")).expect("followed");
+        std::fs::remove_file(root.join("a")).expect("unlink");
+        std::os::unix::fs::symlink(keep.path().join("outside"), root.join("a")).expect("swap");
+
+        let held = dest.held_dir_beneath(Path::new("a/b")).expect("held");
+        assert!(Arc::ptr_eq(&first, &held), "the held inode survives a swap");
+        let real = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(root.join("real/b")).expect("stat").ino()
+        };
+        assert_eq!(inode(&held), real);
+
+        dest.held_dir_beneath(Path::new("real/b"))
+            .expect("plain tail");
+        let err = dest
+            .held_dir_beneath(Path::new("a/b"))
+            .expect_err("swapped to an absolute target");
+        assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP));
+    }
+
+    /// `a` replaced by a real directory after the walk: upstream reuses the
+    /// held directory for an unchanged tail by name, with no syscall
+    /// (syscall.c:3854), so the run keeps writing to `real/b` rather than
+    /// re-resolving to the new `a/b`.
+    #[test]
+    fn a_link_replaced_by_a_directory_keeps_the_held_directory() {
+        let (_keep, root) = root_with_link("real");
+        let dest = DestinationRoot::new(root.clone());
+        let first = dest.held_dir_beneath(Path::new("a/b")).expect("followed");
+        std::fs::remove_file(root.join("a")).expect("unlink");
+        std::fs::create_dir_all(root.join("a/b")).expect("directory");
+        let held = dest.held_dir_beneath(Path::new("a/b")).expect("held");
+        assert!(
+            Arc::ptr_eq(&first, &held),
+            "the held directory serves the run"
         );
     }
 }
