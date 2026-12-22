@@ -128,9 +128,6 @@ impl CopyContext<'_> {
             self.record_delete_listing_error();
             return;
         }
-        if !self.replays_delete_pass() {
-            return;
-        }
         let mut dirs: Vec<_> = dirs
             .into_iter()
             .map(|dir| (delete_order_key(non_empty_path(&dir.name)), dir))
@@ -162,7 +159,9 @@ impl CopyContext<'_> {
             devices.admits(dir.top_dir, device);
             order.push((key, devices.current()));
         }
-        self.delete_pass_replay = Some(order);
+        if self.replays_delete_pass() {
+            self.delete_pass_replay = Some(order);
+        }
     }
 
     /// The device of the directory at `path` when the delete pass reaches it:

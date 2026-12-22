@@ -668,11 +668,16 @@ mod delete_one_file_system {
     /// which ends the delete pass. The other merge file there still applies: it
     /// can hide that entry.
     ///
+    /// Incremental recursion receives the error with the contents of `z/sub`, so
+    /// a pass during the walk has been in `a` and `z` by then.
+    ///
     /// upstream: exclude.c:1703-1721 and generator.c:339-347.
     #[test]
     fn an_unreadable_merge_file_does_not_hide_a_read_error() {
         for timing in [Timing::Before, Timing::During, Timing::Delay] {
-            for hidden in [false, true] {
+            for (hidden, inc_recurse) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
                 let fixture = Fixture::new(
                     &["a/f", "z/f", "z/sub/g", "zz/f"],
                     &["a/old", "z/old", "zz/old"],
@@ -688,12 +693,17 @@ mod delete_one_file_system {
                     LocalCopyExecution::Apply,
                     options(timing)
                         .copy_links(true)
+                        .inc_recurse(inc_recurse)
                         .with_filter_program(Some(dir_merges(&[".one", ".two"]))),
                 );
                 let old = ["a/old", "z/old", "zz/old"];
-                let (kept, gone): (&[&str], &[&str]) =
-                    if hidden { (&[], &old) } else { (&old, &[]) };
-                fixture.check(kept, gone, (timing, hidden));
+                let gone = match (hidden, timing) {
+                    (true, _) => 3,
+                    (false, Timing::During | Timing::Delay) if inc_recurse => 2,
+                    (false, _) => 0,
+                };
+                let cell = (timing, hidden, inc_recurse);
+                fixture.check(&old[gone..], &old[..gone], cell);
             }
         }
     }
