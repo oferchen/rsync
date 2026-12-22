@@ -58,11 +58,11 @@ pub struct BasisFileResult {
     /// session thread, whose thread-local verbosity is actually seeded - a
     /// rayon signature worker's is not (upstream: generator.c:2491-2493).
     pub backup_notice: Option<crate::pipeline::messages::BackupNotice>,
-    /// Why the destination file, which exists, could not be opened as the
-    /// basis. The file is then requested whole (`signature` is `None`) and no
-    /// reference directory or fuzzy candidate stands in for it. The caller
-    /// reports it on the session thread, for the same reason as
-    /// `backup_notice`.
+    /// Why the destination file or the partial-dir file, which exists, could
+    /// not be opened as the basis. The file is then requested whole
+    /// (`signature` is `None`) and no reference directory or fuzzy candidate
+    /// stands in for it. The caller reports it on the session thread, for the
+    /// same reason as `backup_notice`.
     ///
     /// upstream: generator.c:2355-2368 - `failed to open %s, continuing`, then
     /// `statret = real_ret = -1` and `write_sum_head(f_out, NULL)` (:2443).
@@ -743,15 +743,25 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
     // --partial-dir becomes the basis at prepare_to_open whatever was chosen
     // before it, the destination included. The destination quick check has
     // already ruled out an up-to-date file by the time a basis is sought.
-    if let Some((file, size, path)) = try_partial_basis(config) {
-        return generate_basis_signature(
-            file,
-            size,
-            path,
-            protocol::FnameCmpType::PartialDir,
-            None,
-            sig_config,
-        );
+    if let Some(partial) = find_partial_entry(config) {
+        return match partial.opened {
+            Ok((file, size)) => generate_basis_signature(
+                file,
+                size,
+                partial.path,
+                protocol::FnameCmpType::PartialDir,
+                None,
+                sig_config,
+            ),
+            // upstream: generator.c:2355-2368 - the request still names the
+            // partial file, with an empty sum head.
+            Err(error) => BasisFileResult {
+                basis_path: Some(partial.path),
+                fnamecmp_type: protocol::FnameCmpType::PartialDir,
+                open_failure: Some(error),
+                ..BasisFileResult::EMPTY
+            },
+        };
     }
 
     // Then the exact destination, reference dirs, and fuzzy, in that order.
@@ -844,6 +854,13 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
     BasisFileResult::EMPTY
 }
 
+/// A regular file standing at the `--partial-dir` name of the wanted file.
+struct PartialEntry {
+    path: PathBuf,
+    /// The open file and its size, or why the file could not be opened.
+    opened: std::io::Result<(fs::File, u64)>,
+}
+
 /// The same-named regular file under `--partial-dir`, when there is one.
 ///
 /// A relative partial dir names a directory below the destination, so it is
@@ -851,34 +868,88 @@ pub fn find_basis_file_with_config(config: &BasisFileConfig<'_>) -> BasisFileRes
 /// dir that is a symlink to an absolute path, or one that climbs above the
 /// destination, yields no basis rather than a file read from outside the tree.
 ///
+/// A file that stands there but may not be read is still returned: upstream
+/// chooses it by `link_stat()` alone, and a daemon that did not name it would
+/// let `--delay-updates` move the new file onto it.
+///
 /// upstream: generator.c:2213-2219 `partial_dir_fname()` + `link_stat()` +
 /// `S_ISREG`; `link_stat()` resolves the relative name with the secure walk
 /// (syscall.c:2471 `do_lstat_at()`), and a refusal leaves `partialptr` NULL.
-fn try_partial_basis(config: &BasisFileConfig<'_>) -> Option<(fs::File, u64, PathBuf)> {
+fn find_partial_entry(config: &BasisFileConfig<'_>) -> Option<PartialEntry> {
     let dir = config.partial_dir?;
-    let partial = crate::temp_guard::partial_dir_fname(config.file_path, dir)?;
-    // In a module chrooted to its own root upstream's lookup is not confined
-    // (secure_relpath_active() is 0), so it names a partial file that a `..`
-    // reaches; the receiver's own open then refuses it, and the daemon ends the
-    // transfer before anything is moved onto that file.
-    // upstream: syscall.c:117-131, receiver.c:1082-1086, :1110-1122
-    if dir.is_absolute()
-        || (fast_io::confinement::session_is_plain_chroot() && engine::partial_dir_climbs(dir))
-    {
-        return try_open_file(&partial);
+    let path = crate::temp_guard::partial_dir_fname(config.file_path, dir)?;
+    let by_path = dir.is_absolute() || daemon_lookup_is_unconfined();
+    let opened = if by_path {
+        fast_io::open_basis_nofollow(&path)
+    } else {
+        open_relative_partial(
+            #[cfg(unix)]
+            config.sandbox,
+            #[cfg(unix)]
+            Some(config.dest_dir),
+            config.file_path,
+            dir,
+            &path,
+        )
     }
-    let file = open_relative_partial(
-        #[cfg(unix)]
-        config.sandbox,
-        #[cfg(unix)]
-        Some(config.dest_dir),
-        config.file_path,
-        dir,
-        &partial,
-    )
-    .ok()?;
-    let size = file.metadata().ok()?.len();
-    Some((file, size, partial))
+    .and_then(|file| {
+        let size = file.metadata()?.len();
+        Ok((file, size))
+    });
+    // Only a permission failure leaves a regular file in doubt; every other
+    // error is a missing entry, a non-regular one or a refused walk.
+    if let Err(error) = &opened
+        && (error.kind() != std::io::ErrorKind::PermissionDenied
+            || !partial_file_stands(config, &path, by_path))
+    {
+        return None;
+    }
+    Some(PartialEntry { path, opened })
+}
+
+/// Whether a daemon's generator looks a relative partial file up by path.
+///
+/// With `insecure links = yes`, or in a module chrooted to its own root, its
+/// lookup follows a symlink or a `..` that the receiver's own open refuses.
+/// The daemon then ends the transfer before anything is moved onto that file.
+///
+/// upstream: syscall.c:117-131 `secure_relpath_active()` is 0 in both cases;
+/// receiver.c:1082-1086 opens without that test, :1110-1122 refuses.
+fn daemon_lookup_is_unconfined() -> bool {
+    use fast_io::confinement::{
+        session_is_daemon, session_is_plain_chroot, session_optout_allowed,
+    };
+    session_is_daemon() && (session_optout_allowed() || session_is_plain_chroot())
+}
+
+/// Whether `path`, a partial file that did not open, is a regular file. It is
+/// resolved the way the failed open resolved it.
+fn partial_file_stands(
+    config: &BasisFileConfig<'_>,
+    path: &std::path::Path,
+    by_path: bool,
+) -> bool {
+    #[cfg(unix)]
+    if !by_path
+        && config.sandbox.is_some()
+        && let Ok(relative) = path.strip_prefix(config.dest_dir)
+    {
+        return fast_io::lstat_via_sandbox_or_fallback(
+            config.sandbox,
+            config.dest_dir,
+            relative,
+            path,
+        )
+        .is_ok_and(|meta| meta.is_file());
+    }
+    #[cfg(not(unix))]
+    let _ = config;
+    if by_path {
+        fast_io::destination_at::symlink_metadata(path)
+    } else {
+        fast_io::destination_at::symlink_metadata_secure(path)
+    }
+    .is_ok_and(|meta| meta.is_file())
 }
 
 /// Opens `partial`, the relative `--partial-dir` `dir`'s entry for `file_path`,
@@ -968,8 +1039,8 @@ fn whole_file_basis(config: &BasisFileConfig<'_>) -> BasisFileResult {
         backup_notice: None,
         open_failure: None,
     };
-    if let Some((_, _, path)) = try_partial_basis(config) {
-        return named(path, protocol::FnameCmpType::PartialDir, None);
+    if let Some(partial) = find_partial_entry(config) {
+        return named(partial.path, protocol::FnameCmpType::PartialDir, None);
     }
     if config.reference_directories.is_empty() && config.fuzzy_level == 0 {
         return BasisFileResult::EMPTY;
@@ -1853,6 +1924,109 @@ mod tests {
             &partial,
         )
         .expect_err("the receiver's own open refuses `..`");
+    }
+
+    /// Looks `root/dst/f` up with `--partial-dir=pd`.
+    #[cfg(unix)]
+    fn find_basis_with_partial_dir_pd(root: &std::path::Path, whole_file: bool) -> BasisFileResult {
+        let dest_dir = root.join("dst");
+        let dest_file = dest_dir.join("f");
+        find_basis_file_with_config(&BasisFileConfig {
+            sandbox: None,
+            ndx: 0,
+            file_path: &dest_file,
+            dest_dir: &dest_dir,
+            relative_path: std::path::Path::new("f"),
+            target_size: 7,
+            target_mtime: 0,
+            fuzzy_level: 0,
+            reference_directories: &[],
+            partial_dir: Some(std::path::Path::new("pd")),
+            protocol: ProtocolVersion::NEWEST,
+            checksum_length: NonZeroU8::new(16).unwrap(),
+            checksum_algorithm: SignatureAlgorithm::Md4,
+            whole_file,
+            compat_flags: None,
+            block_size: None,
+            inplace_backup: None,
+        })
+    }
+
+    /// WHY: 3.5.2 looks the partial file up by path in a plain chroot and with
+    /// `insecure links = yes`, so a daemon names one behind a symlink that its
+    /// receiver then refuses, and exits before `--delay-updates` replaces it.
+    /// Every other session keeps the confined lookup and names nothing.
+    ///
+    /// upstream: syscall.c:117-131, receiver.c:1110-1122
+    #[cfg(unix)]
+    #[test]
+    fn unconfined_daemon_names_a_partial_behind_a_leaving_symlink() {
+        use fast_io::confinement::{ModuleInsecureLinks, ModuleState, install_daemon_session};
+        for (chrooted, insecure, named) in [
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let dest = tmp.path().join("dst");
+            for dir in [&dest, &tmp.path().join("out")] {
+                fs::create_dir(dir).expect("mkdir");
+            }
+            fs::write(tmp.path().join("out/f"), b"partial").expect("write");
+            std::os::unix::fs::symlink("../out", dest.join("pd")).expect("symlink");
+            let root = if chrooted {
+                PathBuf::from("/")
+            } else {
+                dest.clone()
+            };
+            install_daemon_session(ModuleState {
+                root: Some(root),
+                chrooted,
+                selected: true,
+                insecure_links: ModuleInsecureLinks::from_module_config(insecure),
+            });
+
+            let found = find_basis_with_partial_dir_pd(tmp.path(), false);
+
+            let case = format!("chrooted={chrooted} insecure={insecure}");
+            let is_named = found.fnamecmp_type == protocol::FnameCmpType::PartialDir;
+            assert_eq!(is_named, named, "{case}");
+            open_relative_partial(
+                None,
+                Some(&dest),
+                &dest.join("f"),
+                std::path::Path::new("pd"),
+                &dest.join("pd/f"),
+            )
+            .expect_err("the receiver's own open refuses the symlink");
+        }
+    }
+
+    /// WHY: 3.5.2 picks the partial file by `link_stat()`, so one it may not
+    /// read is still named, without block sums. A daemon that did not name it
+    /// would go on and let `--delay-updates` replace the file.
+    ///
+    /// upstream: generator.c:2213-2216, :2355-2368
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_partial_file_is_named_without_sums() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let partial = tmp.path().join("dst/pd/f");
+        fs::create_dir_all(partial.parent().unwrap()).expect("mkdir");
+        fs::write(&partial, b"partial").expect("write");
+        fs::set_permissions(&partial, fs::Permissions::from_mode(0o000)).expect("chmod");
+        // A privileged reader opens it all the same; both arms must name it.
+        let readable = fs::File::open(&partial).is_ok();
+
+        for whole_file in [false, true] {
+            let found = find_basis_with_partial_dir_pd(tmp.path(), whole_file);
+
+            assert_eq!(found.fnamecmp_type, protocol::FnameCmpType::PartialDir);
+            assert_eq!(found.basis_path.as_deref(), Some(partial.as_path()));
+            assert_eq!(found.signature.is_some(), readable && !whole_file);
+            assert_eq!(found.open_failure.is_some(), !readable && !whole_file);
+        }
     }
 
     /// WHY: with `insecure links = yes` a daemon holds no sandbox, but 3.5.2
