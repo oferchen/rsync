@@ -269,6 +269,7 @@ fn what_has_no_rules_is_passed_over() {
                 "directory",
                 "socket",
                 "link to /dev/null",
+                "link to itself",
                 "unreadable file",
             ] {
                 let dir = fixture();
@@ -280,6 +281,7 @@ fn what_has_no_rules_is_passed_over() {
                         "directory" => fs::create_dir(&rules).expect("mkdir"),
                         "socket" => listeners.push(UnixListener::bind(&rules).expect("bind")),
                         "link to /dev/null" => symlink("/dev/null", &rules).expect("symlink"),
+                        "link to itself" => symlink(".rules", &rules).expect("symlink"),
                         _ => {
                             fs::write(&rules, "- *\n").expect("write");
                             fs::set_permissions(&rules, fs::Permissions::from_mode(0))

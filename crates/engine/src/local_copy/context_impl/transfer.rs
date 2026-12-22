@@ -242,18 +242,7 @@ impl CopyContext<'_> {
             // merge would want redacting, but `FilterRuleSpec` cannot say so
             // yet; the rules this scan discovers *inside* merge files take the
             // file-sourced arm below.)
-            let present = match dir_merge_file_present(
-                &candidate,
-                rule.pattern(),
-                filters::RuleSource::Argument,
-            ) {
-                Ok(present) => present,
-                Err(error) => {
-                    ephemeral_stack.pop();
-                    return Err(error);
-                }
-            };
-            if !present {
+            if !dir_merge_file_present(&candidate, rule.pattern(), filters::RuleSource::Argument) {
                 continue;
             }
 
@@ -421,7 +410,7 @@ impl CopyContext<'_> {
             &candidate,
             &rule.pattern,
             filters::RuleSource::FileReadEarlier,
-        )? {
+        ) {
             return Ok(None);
         }
 

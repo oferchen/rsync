@@ -112,10 +112,13 @@ fn name_too_long(error: &io::Error) -> bool {
 /// anything stands under that name. What it is, is decided on the opened
 /// descriptor by [`filters::read_per_dir_merge_file`].
 ///
-/// Returns `false` when the file is absent, or when the composed
-/// `<scanned directory>/<pattern>` name overflows the platform's path limit.
-/// The second case is announced first, at `FERROR`, with `pattern` routed
-/// through the provenance funnel; the first is silent.
+/// Returns `false` when the name cannot be looked up: the file is absent, is a
+/// symlink that leads nowhere or to itself, or lies in a directory that may not
+/// be searched. Upstream adds no rules for a file it cannot open, whatever the
+/// reason (exclude.c:1703-1722), and says nothing. Only a composed
+/// `<scanned directory>/<pattern>` name that overflows the platform's path
+/// limit is announced, at `FERROR`, with `pattern` routed through the
+/// provenance funnel.
 ///
 /// upstream: exclude.c:739-744 `parse_merge_name` prints
 /// `merge-file name overflows: %s` and returns NULL, and the caller drops the
@@ -130,10 +133,9 @@ pub(crate) fn dir_merge_file_present(
     candidate: &Path,
     pattern: &Path,
     source: filters::RuleSource<'_>,
-) -> Result<bool, LocalCopyError> {
+) -> bool {
     match fs::metadata(candidate) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Ok(_) => true,
         Err(error) if name_too_long(&error) => {
             let spelled = pattern.to_string_lossy();
             logging::emit_info_coded(
@@ -142,13 +144,9 @@ pub(crate) fn dir_merge_file_present(
                 logging::LogCode::Error,
                 filters::merge_name_overflows(&source.rule_text(&spelled)),
             );
-            Ok(false)
+            false
         }
-        Err(error) => Err(LocalCopyError::io(
-            "inspect filter file",
-            candidate.to_path_buf(),
-            error,
-        )),
+        Err(_) => false,
     }
 }
 
@@ -810,8 +808,7 @@ mod tests {
         let _ = logging::drain_events();
 
         let present =
-            dir_merge_file_present(&candidate, &pattern, filters::RuleSource::FileReadEarlier)
-                .expect("an over-long name is skipped, not a transfer failure");
+            dir_merge_file_present(&candidate, &pattern, filters::RuleSource::FileReadEarlier);
 
         assert!(!present, "there is nothing to load");
         assert_eq!(
@@ -832,8 +829,7 @@ mod tests {
         let candidate = resolve_dir_merge_path(dir.path(), &pattern);
         let _ = logging::drain_events();
 
-        let present = dir_merge_file_present(&candidate, &pattern, filters::RuleSource::Argument)
-            .expect("an over-long name is skipped, not a transfer failure");
+        let present = dir_merge_file_present(&candidate, &pattern, filters::RuleSource::Argument);
 
         assert!(!present, "there is nothing to load");
         assert_eq!(
@@ -853,8 +849,7 @@ mod tests {
         let candidate = resolve_dir_merge_path(dir.path(), pattern);
         let _ = logging::drain_events();
 
-        let present = dir_merge_file_present(&candidate, pattern, filters::RuleSource::Argument)
-            .expect("an absent merge file is not an error");
+        let present = dir_merge_file_present(&candidate, pattern, filters::RuleSource::Argument);
 
         assert!(!present);
         assert!(drained_messages().is_empty(), "nothing to report");
@@ -871,8 +866,7 @@ mod tests {
         fs::write(&candidate, b"- secret\n").expect("write the merge file");
         let _ = logging::drain_events();
 
-        let present = dir_merge_file_present(&candidate, pattern, filters::RuleSource::Argument)
-            .expect("a readable merge file is not an error");
+        let present = dir_merge_file_present(&candidate, pattern, filters::RuleSource::Argument);
 
         assert!(present);
         assert!(drained_messages().is_empty(), "nothing to report");
