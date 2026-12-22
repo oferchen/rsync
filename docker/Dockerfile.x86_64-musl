@@ -4,7 +4,7 @@
 # The base image is pinned by index digest; the weekly cross-image-refresh
 # workflow moves it with `python3 tools/ci/cross_images.py refresh`.
 
-FROM ghcr.io/cross-rs/x86_64-unknown-linux-musl:main@sha256:793f4e51a12e5cf2513000b16c39c0665cc9c1db23d82ddf2e4cf3e6a3a86376
+FROM ghcr.io/cross-rs/x86_64-unknown-linux-musl:main@sha256:3e281e02fc0f00f8e82f1d3451092299382acf482a4b242e677d96a781aefddb
 
 RUN apt-get update && apt-get install -y curl ca-certificates && rm -rf /var/lib/apt/lists/*
 

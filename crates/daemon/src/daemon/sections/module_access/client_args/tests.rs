@@ -62,22 +62,59 @@ mod daemon_chmod_spec_tests {
 
 #[cfg(test)]
 mod iconv_charset_converter_tests {
-    use super::resolve_module_charset_converter;
+    use super::{client_requests_iconv, resolve_module_charset_converter};
+
+    #[test]
+    fn the_clients_last_iconv_option_decides_whether_names_are_converted() {
+        // upstream: clientserver.c:1280 closes the module's converter when the
+        // parsed argv leaves iconv_opt NULL (options.c:843, :1833).
+        for (args, expected) in [
+            (&["--server", "-logDtpre.iLsfxCIvu"][..], false),
+            (&["--server", "--iconv=utf-8"], true),
+            (&["--server", "--iconv", "utf-8"], true),
+            (&["--server", "--iconv=utf-8", "--no-iconv"], false),
+            (&["--server", "--no-iconv", "--iconv=utf-8"], true),
+            // A value is never an option, whichever way it is spelled.
+            (&["--iconv=utf-8", "--backup-dir", "--no-iconv"], true),
+            (&["--iconv=utf-8", "--link-dest", "--no-iconv"], true),
+            (&["--backup-dir", "--iconv=x"], false),
+            (&["--partial-dir", "--iconv=x"], false),
+            (&["--backup-dir=b", "--iconv=utf-8"], true),
+            (&["--iconv", "--no-iconv"], true),
+            (&["--iconv=utf-8", "--info", "--no-iconv"], true),
+            (&["--iconv=utf-8", "--debug", "--no-iconv"], true),
+            (&["--iconv=utf-8", "--stderr", "--no-iconv"], true),
+            (&["--iconv=utf-8", "-T", "--no-iconv"], true),
+            (&["--iconv=utf-8", "-vT", "--no-iconv"], true),
+            // The value is in the bundle, so the next arg is an option.
+            (&["--iconv=utf-8", "-Tdir", "--no-iconv"], false),
+            (&["-logDtpre.iLsfxCIvu", "--iconv=utf-8"], true),
+            (&["--", "--iconv=utf-8"], false),
+            (&["--server", ".", "--iconv=utf-8"], false),
+            // popt refuses a value for --no-iconv, so it clears nothing.
+            (&["--iconv=utf-8", "--no-iconv=x"], true),
+        ] {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            assert_eq!(client_requests_iconv(&args), expected, "{args:?}");
+        }
+    }
 
     #[test]
     fn iconv_charset_returns_none_for_missing_directive() {
-        assert!(resolve_module_charset_converter(None).is_none());
+        assert_eq!(resolve_module_charset_converter(None), Ok(None));
     }
 
     #[test]
     fn iconv_charset_returns_none_for_empty_directive() {
-        assert!(resolve_module_charset_converter(Some("")).is_none());
-        assert!(resolve_module_charset_converter(Some("   ")).is_none());
+        assert_eq!(resolve_module_charset_converter(Some("")), Ok(None));
+        assert_eq!(resolve_module_charset_converter(Some("   ")), Ok(None));
     }
 
     #[test]
     fn iconv_charset_dot_means_locale_default() {
-        let converter = resolve_module_charset_converter(Some(".")).expect("dot should resolve");
+        let converter = resolve_module_charset_converter(Some("."))
+            .expect("dot should resolve")
+            .expect("directive is set");
         assert!(converter.is_identity());
     }
 
@@ -85,16 +122,18 @@ mod iconv_charset_converter_tests {
     fn iconv_charset_comma_with_dot_resolves_to_identity() {
         // upstream: rsync.c:118-120 - server side honours the post-comma value.
         // upstream: rsync.c:125-126 - "." means "use locale default".
-        let converter =
-            resolve_module_charset_converter(Some("UTF-8,.")).expect("dot remote should resolve");
+        let converter = resolve_module_charset_converter(Some("UTF-8,."))
+            .expect("dot remote should resolve")
+            .expect("directive is set");
         assert!(converter.is_identity());
     }
 
     #[cfg(feature = "iconv")]
     #[test]
     fn iconv_charset_resolves_simple_charset() {
-        let converter =
-            resolve_module_charset_converter(Some("ISO-8859-1")).expect("charset should resolve");
+        let converter = resolve_module_charset_converter(Some("ISO-8859-1"))
+            .expect("charset should resolve")
+            .expect("directive is set");
         // encoding_rs aliases ISO-8859-1 to windows-1252 internally.
         assert_eq!(converter.local_encoding_name(), "windows-1252");
         assert_eq!(converter.remote_encoding_name(), "UTF-8");
@@ -105,22 +144,31 @@ mod iconv_charset_converter_tests {
     fn iconv_charset_uses_segment_after_comma() {
         // upstream: rsync.c:118-120 - server side honours the post-comma value.
         let converter = resolve_module_charset_converter(Some("UTF-8,ISO-8859-1"))
-            .expect("charset should resolve");
+            .expect("charset should resolve")
+            .expect("directive is set");
         assert_eq!(converter.local_encoding_name(), "windows-1252");
         assert_eq!(converter.remote_encoding_name(), "UTF-8");
     }
 
     #[cfg(feature = "iconv")]
     #[test]
-    fn iconv_charset_returns_none_for_unknown_charset() {
-        assert!(resolve_module_charset_converter(Some("not-a-real-charset")).is_none());
+    fn iconv_charset_that_cannot_be_opened_is_an_error_with_upstreams_text() {
+        // upstream: rsync.c:131-135. UTF-16 can be decoded but not encoded,
+        // so names received from the client could not be stored in it.
+        for charset in ["not-a-real-charset", "utf-16le"] {
+            assert_eq!(
+                resolve_module_charset_converter(Some(charset)),
+                Err(format!(r#"iconv_open("UTF-8", "{charset}") failed"#))
+            );
+        }
     }
 
     #[cfg(feature = "iconv")]
     #[test]
     fn iconv_charset_trims_whitespace() {
         let converter = resolve_module_charset_converter(Some("  ISO-8859-1  "))
-            .expect("trimmed charset should resolve");
+            .expect("trimmed charset should resolve")
+            .expect("directive is set");
         assert_eq!(converter.local_encoding_name(), "windows-1252");
     }
 
@@ -130,8 +178,9 @@ mod iconv_charset_converter_tests {
         // Verify the converter actually transcodes correctly: a Latin-1 byte
         // sequence containing U+00E9 ('é' as 0xE9) should round-trip through
         // UTF-8 wire encoding and back.
-        let converter =
-            resolve_module_charset_converter(Some("ISO-8859-1")).expect("charset should resolve");
+        let converter = resolve_module_charset_converter(Some("ISO-8859-1"))
+            .expect("charset should resolve")
+            .expect("directive is set");
 
         let local_bytes = b"caf\xe9.txt"; // 'café.txt' in Latin-1
         let wire = converter

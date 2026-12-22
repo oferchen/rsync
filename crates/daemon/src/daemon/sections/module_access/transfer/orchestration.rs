@@ -601,9 +601,10 @@ fn process_approved_module(
     // input and sends its argv, which we read next.
     send_daemon_ok(ctx.reader.get_mut(), ctx.limiter, ctx.messages)?;
 
-    let client_args = match read_and_log_client_args(ctx, negotiated_protocol, module.timeout)? {
-        Some(args) => args,
-        None => return Ok(()),
+    let Some((client_args, unsorted_flist)) =
+        read_and_log_client_args(ctx, negotiated_protocol, module.timeout)?
+    else {
+        return Ok(());
     };
 
     // upstream: clientserver.c:1297-1298 - the client's forwarded `--timeout`
@@ -950,6 +951,7 @@ fn process_approved_module(
     let mut config = match build_server_config(
         ctx,
         &client_args,
+        unsorted_flist,
         config_module,
         &served_root,
         negotiated_protocol,

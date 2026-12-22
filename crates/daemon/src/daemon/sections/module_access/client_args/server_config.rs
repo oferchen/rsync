@@ -206,6 +206,7 @@ fn daemon_message_route(remote_shell: bool, client_args: &[String]) -> Option<Me
 fn build_server_config(
     ctx: &mut ModuleRequestContext<'_>,
     client_args: &[String],
+    unsorted_flist: bool,
     module: &ModuleRuntime,
     served_root: &core::server::ServedRoot,
     protocol_version: Option<ProtocolVersion>,
@@ -536,19 +537,44 @@ fn build_server_config(
                 cfg.connection.dont_compress_match_all = true;
             }
 
-            // upstream: clientserver.c:763-768 - `iconv_opt = lp_charset(i);
-            // if (*iconv_opt) setup_iconv();` resolves the module's `charset =`
-            // directive into the iconv handles used for filename transcoding.
-            // Without this wiring the daemon would parse `charset = LATIN1` but
-            // never apply it, leaving --iconv negotiation a silent no-op.
-            cfg.connection.iconv = resolve_module_charset_converter(module.charset.as_deref());
-            // upstream: clientserver.c:1165-1167 - `-s` in the first arg pass
-            // sets protect_args, which compat.c:820 consults. Only option args
-            // count: everything after the `.` marker is a path.
+            // Only option args count below: everything after the `.` marker is
+            // a path.
             let option_args = client_args
                 .split(|arg| arg == ".")
                 .next()
                 .unwrap_or_default();
+            // upstream: clientserver.c:763-768 opens the module's `charset =`
+            // converter, and :1279-1290 closes it again unless the client sent
+            // --iconv. How files are numbered is the first arg pass's choice
+            // (options.c:2232-2237) and must match the client's, or contents
+            // land under the wrong names.
+            //
+            // Deviation: 3.5.2 opens the charset at module selection, so one
+            // it cannot open ends every session. It is opened here only when
+            // the client wants it, because iconv(3) knows charsets that
+            // `encoding_rs` does not (cp850) and such a module still serves
+            // clients that send no --iconv.
+            cfg.connection.unsorted_flist = Some(unsorted_flist);
+            if client_requests_iconv(option_args) {
+                match resolve_module_charset_converter(module.charset.as_deref()) {
+                    Ok(converter) => cfg.connection.iconv = converter,
+                    Err(text) => {
+                        if let Some(log) = ctx.log_sink {
+                            let message = rsync_warning!(text.clone()).with_role(Role::Daemon);
+                            log_message(log, &message);
+                        }
+                        handle_client_arg_rejection_post_handshake(
+                            ctx,
+                            &text,
+                            protocol_version,
+                            client_args,
+                        )?;
+                        return Ok(None);
+                    }
+                }
+            }
+            // upstream: clientserver.c:1165-1167 - `-s` in the first arg pass
+            // sets protect_args, which compat.c:820 consults.
             cfg.connection.protect_args = has_secluded_args_flag(option_args);
 
             // upstream: `use_secure_symlinks = am_daemon && (!am_chrooted ||
