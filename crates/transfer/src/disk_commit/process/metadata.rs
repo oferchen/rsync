@@ -96,7 +96,7 @@ struct MetadataApplyInputs<'a> {
     acl_cache: Option<&'a LiveAclCache>,
     /// Cross-host id remapper for named ACL entries.
     acl_id_map: Option<&'a AclIdMapper>,
-    /// Received xattr list to apply last.
+    /// Received xattr list, applied before the ACL.
     xattr_list: Option<&'a protocol::xattr::XattrList>,
     /// `x`-modifier xattr name filter.
     xattr_filter: Option<&'a filters::FilterSet>,
@@ -119,7 +119,8 @@ struct MetadataApplyInputs<'a> {
 /// Combines `apply_metadata_from_file_entry` with `apply_acls_from_cache` and
 /// `apply_xattrs_from_list` into a single call that mirrors upstream
 /// `set_file_attrs()` in receiver.c. ACLs are applied after permissions so that
-/// any ACL mask is set on the final mode. Xattrs are applied last.
+/// any ACL mask is set on the final mode. The xattr list is applied before the
+/// ACL, as upstream does, so a `--fake-super` ACL stash survives it.
 ///
 /// Returns `Some((path, error_message))` on failure, `None` on success or when
 /// no metadata/entry is available.
@@ -170,6 +171,36 @@ fn apply_metadata_acls_and_xattrs(
         return Some((file_path.to_path_buf(), text));
     }
 
+    // upstream: rsync.c:716 set_xattr() runs before set_acl_fdat()
+    // (rsync.c:801). rsync_xal_set() removes every name missing from the
+    // list except %stat (xattrs.c:1087), so under --fake-super an ACL
+    // stash written first would be removed here. rsync.c:716 ignores
+    // set_xattr()'s result, so a failed list still reaches the ACL step and
+    // the first failure is reported afterwards.
+    let mut first_error = None;
+    if let Some(xattr_list) = xattr_list {
+        let filter = xattr_filter.map(|set| {
+            move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
+        });
+        let filter_ref = filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool);
+        // upstream: rsync_xal_set(fname, ..., fnamecmp) resolves an abbreviated
+        // value against the basis file - the pre-transfer destination, which
+        // still holds its old attributes while we stage the temp file.
+        if let Err(e) = crate::receiver::apply_xattr_list(
+            file_path,
+            xattr_list,
+            true,
+            Some(basis_path),
+            filter_ref,
+            // upstream: rsync.c:582-597 - a confined receiver re-pins the leaf
+            // and refuses rather than falling back to a path-based lsetxattr.
+            dest_root,
+            am_root,
+        ) {
+            first_error = Some((file_path.to_path_buf(), e.to_string()));
+        }
+    }
+
     // upstream: set_file_attrs() calls set_acl() after perms/times/ownership
     if let Some(cache) = acl_cache
         && let Some(access_ndx) = entry.acl_ndx()
@@ -199,40 +230,16 @@ fn apply_metadata_acls_and_xattrs(
                 Some(entry.mode()),
                 acl_id_map,
                 // upstream: rsync.c:582-597,800 - the ACL rides the same
-                // confined leaf pin as the xattrs below.
+                // confined leaf pin as the xattrs above.
                 dest_root,
             )
         };
         if let Err(e) = result {
-            return Some((file_path.to_path_buf(), e.to_string()));
+            first_error.get_or_insert_with(|| (file_path.to_path_buf(), e.to_string()));
         }
     }
 
-    // upstream: xattrs.c:set_xattr() - apply xattrs after metadata and ACLs
-    if let Some(xattr_list) = xattr_list {
-        let filter = xattr_filter.map(|set| {
-            move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
-        });
-        let filter_ref = filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool);
-        // upstream: rsync_xal_set(fname, ..., fnamecmp) resolves an abbreviated
-        // value against the basis file - the pre-transfer destination, which
-        // still holds its old attributes while we stage the temp file.
-        if let Err(e) = metadata::apply_xattrs_from_list(
-            file_path,
-            xattr_list,
-            true,
-            Some(basis_path),
-            filter_ref,
-            // upstream: rsync.c:582-597 - a confined receiver re-pins the leaf
-            // and refuses rather than falling back to a path-based lsetxattr.
-            dest_root,
-            am_root,
-        ) {
-            return Some((file_path.to_path_buf(), e.to_string()));
-        }
-    }
-
-    None
+    first_error
 }
 
 /// Finalizes a checksum verifier into a `ComputedChecksum`.
@@ -522,6 +529,115 @@ mod tests {
         assert!(
             !acl_reaches_outside_through_swapped_parent(true),
             "the commit path applied the ACL outside the destination root through a swapped parent"
+        );
+    }
+
+    /// #9094: a `--fake-super` receiver stores the ACL in `user.rsync.%aacl`,
+    /// a name the sender's xattr list never carries. Applying the list removes
+    /// every unlisted name but `%stat` (upstream xattrs.c:1087), so upstream
+    /// applies it first (rsync.c:716) and the ACL after (rsync.c:801). In the
+    /// other order the commit deletes the stash it just wrote and the file's
+    /// ACL is lost.
+    #[cfg(all(target_os = "linux", feature = "acl"))]
+    #[test]
+    fn fake_super_acl_stash_survives_the_xattr_list() {
+        use protocol::acl::{IdAccess, RsyncAcl};
+        use protocol::xattr::{XattrEntry, XattrList};
+
+        let dir = test_support::create_tempdir();
+        let path = dir.path().join("f");
+        std::fs::write(&path, b"payload").unwrap();
+        if xattr::set(&path, "user.probe", b"1").is_err() {
+            eprintln!("skipping: the temp filesystem does not store user xattrs");
+            return;
+        }
+        xattr::remove(&path, "user.probe").unwrap();
+
+        let mut acl = RsyncAcl::from_mode(0o640);
+        acl.names.push(IdAccess::user(54_321, 0x04));
+        let mut cache = protocol::acl::AclCache::new();
+        let ndx = cache.store_access(acl);
+        let mut entry =
+            protocol::flist::FileEntry::new_file(std::path::PathBuf::from("f"), 7, 0o640);
+        entry.set_acl_ndx(ndx);
+
+        let config = DiskCommitConfig {
+            metadata_opts: Some(
+                metadata::MetadataOptions::new()
+                    .preserve_times(false)
+                    .preserve_permissions(false)
+                    .fake_super(true),
+            ),
+            acl_cache: Some(std::sync::Arc::new(std::sync::RwLock::new(cache))),
+            ..DiskCommitConfig::default()
+        };
+        let mut begin = begin_for(&path, Some(entry));
+        begin.xattr_list = Some(XattrList::with_entries(vec![XattrEntry::new(
+            b"user.foo".to_vec(),
+            b"bar".to_vec(),
+        )]));
+        let err = apply_file_metadata(&path, &begin, &config, true);
+        assert!(err.is_none(), "metadata apply reported an error: {err:?}");
+        assert_eq!(
+            xattr::get(&path, "user.foo").unwrap().as_deref(),
+            Some(&b"bar"[..]),
+            "the sender's xattr must land"
+        );
+        assert!(
+            xattr::get(&path, "user.rsync.%aacl").unwrap().is_some(),
+            "the --fake-super ACL stash must survive the xattr list"
+        );
+    }
+
+    /// rsync.c:716 ignores set_xattr()'s result, so a list the kernel refuses
+    /// still leaves the ACL step to run: the file keeps its ACL and the xattr
+    /// failure is what the commit reports.
+    #[cfg(all(target_os = "linux", feature = "acl"))]
+    #[test]
+    fn refused_xattr_list_still_applies_the_acl() {
+        use protocol::acl::{IdAccess, RsyncAcl};
+        use protocol::xattr::{XattrEntry, XattrList};
+
+        let dir = test_support::create_tempdir();
+        let path = dir.path().join("f");
+        std::fs::write(&path, b"payload").unwrap();
+        if xattr::set(&path, "user.probe", b"1").is_err() {
+            eprintln!("skipping: the temp filesystem does not store user xattrs");
+            return;
+        }
+        xattr::remove(&path, "user.probe").unwrap();
+
+        let mut acl = RsyncAcl::from_mode(0o640);
+        acl.names.push(IdAccess::user(54_321, 0x04));
+        let mut cache = protocol::acl::AclCache::new();
+        let ndx = cache.store_access(acl);
+        let mut entry =
+            protocol::flist::FileEntry::new_file(std::path::PathBuf::from("f"), 7, 0o640);
+        entry.set_acl_ndx(ndx);
+
+        let config = DiskCommitConfig {
+            metadata_opts: Some(
+                metadata::MetadataOptions::new()
+                    .preserve_times(false)
+                    .preserve_permissions(false)
+                    .fake_super(true),
+            ),
+            acl_cache: Some(std::sync::Arc::new(std::sync::RwLock::new(cache))),
+            ..DiskCommitConfig::default()
+        };
+        let mut begin = begin_for(&path, Some(entry));
+        // XATTR_NAME_MAX is 255: the kernel refuses this name with ERANGE.
+        let mut refused = b"user.".to_vec();
+        refused.resize(300, b'n');
+        begin.xattr_list = Some(XattrList::with_entries(vec![XattrEntry::new(
+            refused,
+            b"v".to_vec(),
+        )]));
+        let err = apply_file_metadata(&path, &begin, &config, true);
+        assert!(err.is_some(), "the refused xattr must be reported");
+        assert!(
+            xattr::get(&path, "user.rsync.%aacl").unwrap().is_some(),
+            "a failed xattr list must not skip the ACL step"
         );
     }
 }

@@ -29,6 +29,7 @@ Each row says what oc-rsync does, why, and how to see it.
 | `--version` prints an oc-rsync banner: the oc-rsync version and revision, a `Compatible with rsync ...` line, a `Source:` line where rsync prints `Web site:`, a toolchain line, and extra capability and optimization entries. | The banner must say which program is running and which rsync release it is compatible with. | `oc-rsync --version`. |
 | A server built without ACL or xattr support that is asked for `-A` or `-X` drops the option, warns, and carries on. rsync 3.5.2 refuses the transfer. | The rest of the transfer is still useful, and the warning names what was not preserved. | Push `-A` to an oc-rsync built without the `acl` feature: the warning appears and the files are copied. |
 | `--port` takes 0 to 65535 only; any other number is refused with `--port=70000: number too large or too small` and exit 1. rsync 3.5.2 checks no range: a negative port selects the default, and a larger one is handed to `getaddrinfo()`, which on glibc keeps its low 16 bits (`--port=70000` dials 4464). | The wrap is an accident of the C library, differs by platform, and silently dials a port that was not asked for. | `oc-rsync --port=70000 rsync://host/module/ dst/` is refused before anything is dialled. |
+| A receiver that is not root creates every new subdirectory of a directory whose mode lacks owner write (for example 0555). With incremental recursion and without preserved directory times (no `-t`, or `-O`), rsync 3.5.2 creates only the first one, reports `mkdir ... failed: Permission denied (13)` for the others, skips their contents and exits 23. | rsync 3.5.2 puts the directory's mode back before the remaining subdirectories are created. The rsync project changed this after 3.5.2 (commit `17c055d108`, pull request 1214); oc-rsync already gives the result that change aims for. | `mkdir -p src/d/t src/d/x; touch src/d/t/a src/d/x/b; chmod 555 src/d; oc-rsync -r src/ dst/` as a normal user copies both files and exits 0. |
 | On macOS, a file name is compared in Unicode NFC form when a destination directory is matched against the file list. rsync converts names only under `--iconv`. | APFS and HFS+ can return a name in a different normalization form than the sender used, which would make an existing file look new. | Names that differ only in normalization form are matched as the same file on a macOS destination. |
 
 ## 2. Upstream fixes adopted ahead of an rsync release
@@ -118,6 +119,16 @@ where rsync 3.5.2 prints `delete_file: unlink(...) failed: Too many levels of
 symbolic links (40)` for each entry. Both exit 23 and neither removes anything
 outside the module. With `OC_RSYNC_NO_LANDLOCK=1` the lines equal rsync
 3.5.2's.
+
+Landlock also limits `--insecure-links` on a receiving server. With `-K` and
+`--insecure-links`, rsync 3.5.2 writes through any directory symlink already in
+the destination. An oc-rsync server allows the targets it finds in a walk of
+the destination before the transfer; the walk goes 32 directory levels deep,
+reads at most 100,000 entries and does not enter symlinked directories. A
+write through a directory symlink the walk did not reach, or through a second
+symlink inside a symlinked directory, fails with `mkstemp ... failed:
+Permission denied (13)` and exit 23. The bound keeps a very large destination
+from delaying the start of every transfer.
 
 ### Environment variables
 
