@@ -293,7 +293,7 @@ impl ResponseContext<'_> {
                 && crate::temp_guard::partial_dir_fname(file_path, dir).as_deref() == Some(path)
         });
         match relative_partial_dir {
-            Some(dir) => crate::receiver::basis::open_relative_partial(
+            Some(dir) => crate::receiver::open_relative_partial(
                 #[cfg(unix)]
                 self.sandbox
                     .zip(self.dest_dir)

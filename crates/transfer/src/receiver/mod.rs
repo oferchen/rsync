@@ -59,6 +59,7 @@ pub(crate) use crate::parallel_io::ParallelThresholds;
 use signature;
 
 pub use self::backup_dir::{BackupDirRefusal, check_backup_dir};
+pub(crate) use self::basis::open_relative_partial;
 pub use self::basis::{
     BasisFileConfig, BasisFileResult, ChecksumThreadsPolicy, InplaceBackupSpec,
     find_basis_file_with_config, set_checksum_threads_policy,
