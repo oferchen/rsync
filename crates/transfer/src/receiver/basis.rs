@@ -862,7 +862,10 @@ fn try_partial_basis(config: &BasisFileConfig<'_>) -> Option<(fs::File, u64, Pat
     }
     let file = open_relative_partial(
         #[cfg(unix)]
-        config.sandbox.map(|sandbox| (sandbox, config.dest_dir)),
+        config.sandbox,
+        #[cfg(unix)]
+        Some(config.dest_dir),
+        config.file_path,
         dir,
         &partial,
     )
@@ -871,10 +874,10 @@ fn try_partial_basis(config: &BasisFileConfig<'_>) -> Option<(fs::File, u64, Pat
     Some((file, size, partial))
 }
 
-/// Opens `partial`, an entry of the relative `--partial-dir` `dir`, through
-/// the secure walk beneath whichever anchor confines this receiver: the
-/// destination sandbox a daemon holds (with its root), else the destination
-/// pin.
+/// Opens `partial`, the relative `--partial-dir` `dir`'s entry for `file_path`,
+/// through the secure walk beneath the destination: the sandbox when one is
+/// held, else the pin, else the directory the receiver entered - `dest_dir`,
+/// or the parent of a single-file destination.
 ///
 /// The generator's lookup and the receiver's own open both come here, so a
 /// sender that names `FNAMECMP_PARTIAL_DIR` cannot select a file the lookup
@@ -885,25 +888,28 @@ fn try_partial_basis(config: &BasisFileConfig<'_>) -> Option<(fs::File, u64, Pat
 /// O_RDONLY, 0)`, which refuses a `..` component before any syscall
 /// (syscall.c:3377-3381).
 pub(crate) fn open_relative_partial(
-    #[cfg(unix)] sandbox: Option<(&fast_io::DirSandbox, &std::path::Path)>,
+    #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
+    #[cfg(unix)] dest_dir: Option<&std::path::Path>,
+    file_path: &std::path::Path,
     dir: &std::path::Path,
     partial: &std::path::Path,
 ) -> std::io::Result<fs::File> {
     if engine::partial_dir_climbs(dir) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
+    let entered = file_path.parent().unwrap_or(std::path::Path::new("."));
     #[cfg(unix)]
-    if let Some((sandbox, dest_dir)) = sandbox
+    if let Some(dest_dir) = dest_dir
         && let Ok(relative) = partial.strip_prefix(dest_dir)
     {
-        return fast_io::open_basis_via_sandbox_or_fallback(
-            Some(sandbox),
-            dest_dir,
-            relative,
-            partial,
-        );
+        return match sandbox {
+            Some(_) => {
+                fast_io::open_basis_via_sandbox_or_fallback(sandbox, dest_dir, relative, partial)
+            }
+            None => fast_io::open_basis_secure(dest_dir, partial),
+        };
     }
-    fast_io::open_basis_secure(partial)
+    fast_io::open_basis_secure(entered, partial)
 }
 
 /// The basis a `--whole-file` request names, without reading it.

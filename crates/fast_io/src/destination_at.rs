@@ -115,22 +115,12 @@ fn openat_name(
 pub(crate) fn secure_parent(
     path: &Path,
 ) -> io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
+    use std::os::fd::AsFd;
     // upstream: syscall.c:126-127 secure_relpath_active() - the opt-out turns
     // the secure resolver off and the name resolves as a plain path.
     if crate::confinement::session_optout_allowed() {
         return Ok(None);
     }
-    pinned_secure_parent(path)
-}
-
-/// `secure_parent` for a name upstream resolves with a direct
-/// `secure_relative_open()` call, which has no opt-out
-/// (`rsync-3.5.2/syscall.c:3314-3381`).
-#[cfg(unix)]
-fn pinned_secure_parent(
-    path: &Path,
-) -> io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
-    use std::os::fd::AsFd;
     let Some((pin, relative)) = crate::confinement::pinned_destination_relative(path) else {
         return Ok(None);
     };
@@ -218,8 +208,8 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
 /// influence.
 ///
 /// The parent resolves through the secure walk beneath the pinned
-/// destination (see `secure_parent`), `--insecure-links` or not, and the leaf
-/// opens with `flags | O_NOFOLLOW`.
+/// destination (see `secure_parent`) and the leaf opens with
+/// `flags | O_NOFOLLOW`.
 /// `None` when nothing is pinned or `path` is not beneath the pin.
 ///
 /// upstream: `rsync-3.5.2/receiver.c:1083-1087` opens a relative
@@ -233,7 +223,7 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
 #[cfg(unix)]
 pub fn open_secure(path: &Path, flags: libc::c_int) -> io::Result<Option<std::os::fd::OwnedFd>> {
     use std::os::fd::AsFd;
-    let Some((dir, leaf)) = pinned_secure_parent(path)? else {
+    let Some((dir, leaf)) = secure_parent(path)? else {
         return Ok(None);
     };
     openat_name(dir.as_fd(), Path::new(&leaf), flags | libc::O_NOFOLLOW, 0).map(Some)

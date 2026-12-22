@@ -113,6 +113,11 @@ impl Tree {
 
     /// Pulls `keep` from the hostile sender into `dst/`.
     fn pull(&self, partial_dir: &str, options: &[&str]) -> Output {
+        self.pull_to("", partial_dir, options)
+    }
+
+    /// Pulls `keep` to the destination operand `dst/<operand>`.
+    fn pull_to(&self, operand: &str, partial_dir: &str, options: &[&str]) -> Output {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
         let server = serve_hostile_sender(listener);
@@ -121,7 +126,7 @@ impl Tree {
             .arg(format!("--partial-dir={partial_dir}"))
             .args(options)
             .arg(format!("rsync://127.0.0.1:{port}/mod/keep"))
-            .arg(format!("{}/", self.dst.display()))
+            .arg(format!("{}/{operand}", self.dst.display()))
             .output()
             .expect("run oc-rsync");
         server.join().expect("hostile sender thread");
@@ -190,6 +195,18 @@ fn partial_dir_symlinked_out_of_the_destination_is_not_the_basis() {
         let output = tree.pull("pd", options);
         tree.assert_delivered(&output);
         assert!(is_symlink(&tree.dst.join("pd")), "{options:?}");
+    }
+}
+
+/// A single-file destination operand resolves from the file's directory, as
+/// upstream's `change_dir()` into the parent makes it (main.c:865).
+#[test]
+fn symlinked_partial_dir_is_not_the_basis_for_a_single_file_destination() {
+    for options in [&[][..], &["--insecure-links"]] {
+        let tree = Tree::new();
+        symlink("../out", tree.dst.join("pd")).expect("symlink pd");
+        let output = tree.pull_to("keep", "pd", options);
+        tree.assert_delivered(&output);
     }
 }
 

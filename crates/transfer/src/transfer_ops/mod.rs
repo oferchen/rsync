@@ -295,9 +295,10 @@ impl ResponseContext<'_> {
         match relative_partial_dir {
             Some(dir) => crate::receiver::open_relative_partial(
                 #[cfg(unix)]
-                self.sandbox
-                    .zip(self.dest_dir)
-                    .map(|(sandbox, dest_dir)| (sandbox.as_ref(), dest_dir)),
+                self.sandbox.map(std::sync::Arc::as_ref),
+                #[cfg(unix)]
+                self.dest_dir,
+                file_path,
                 dir,
                 path,
             )

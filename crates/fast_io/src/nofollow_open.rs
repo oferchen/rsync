@@ -104,9 +104,12 @@ pub fn open_basis_nofollow(path: &Path) -> io::Result<File> {
 /// Its directory components resolve through upstream's secure walk beneath the
 /// pinned destination, so a partial dir that is a symlink to an absolute path,
 /// or one climbing above the destination, is refused rather than read; the
-/// leaf is never followed. `--insecure-links` does not relax this: upstream's
-/// receiver calls `secure_relative_open()` directly, which has no opt-out. An
-/// unpinned path opens as [`open_basis_nofollow`] opens it.
+/// leaf is never followed.
+///
+/// `entered` is the directory the receiver works in. The walk starts there when
+/// nothing is pinned, which is how `--insecure-links` leaves the session:
+/// upstream's receiver calls `secure_relative_open()` directly, which has no
+/// opt-out. A path outside `entered` opens as [`open_basis_nofollow`] opens it.
 ///
 /// upstream: `rsync-3.5.2/generator.c:2214-2220` only takes `partialptr` when
 /// `link_stat()` - the secure walk for a relative name, `syscall.c:2471` -
@@ -117,11 +120,25 @@ pub fn open_basis_nofollow(path: &Path) -> io::Result<File> {
 ///
 /// `ELOOP` when the walk refuses a component or the leaf is a symlink, and
 /// otherwise as [`open_basis_nofollow`].
-pub fn open_basis_secure(path: &Path) -> io::Result<File> {
+pub fn open_basis_secure(entered: &Path, path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     if let Some(fd) = crate::destination_at::open_secure(path, libc::O_RDONLY | libc::O_NONBLOCK)? {
         return require_regular_basis(File::from(fd));
     }
+    #[cfg(unix)]
+    if let Ok(relative) = path.strip_prefix(entered)
+        && let Some(leaf) = relative.file_name()
+    {
+        use std::os::fd::AsFd;
+        let root = crate::destination_at::open_dir(entered)?;
+        let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+        let dir = crate::dir_sandbox::walk_beneath(root.as_fd(), parent)?;
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+        let file = crate::dir_sandbox::openat(dir.as_fd(), leaf, flags, 0)?;
+        return require_regular_basis(file);
+    }
+    #[cfg(not(unix))]
+    let _ = entered;
     open_basis_nofollow(path)
 }
 
@@ -278,6 +295,28 @@ mod tests {
         let mut buf = String::new();
         std::io::Read::read_to_string(&mut file, &mut buf).expect("read");
         assert_eq!(buf, "hello");
+    }
+
+    /// With nothing pinned the walk starts at the directory the receiver
+    /// entered: an in-tree symlinked partial dir opens, one leading out of it
+    /// is refused although a plain open would follow it.
+    #[cfg(unix)]
+    #[test]
+    fn unpinned_partial_basis_walks_beneath_the_entered_directory() {
+        let tmp = test_support::create_tempdir();
+        let dst = tmp.path().join("dst");
+        for dir in [&dst.join("real"), &tmp.path().join("out")] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+            std::fs::write(dir.join("f"), b"partial").expect("write f");
+        }
+        symlink("real", dst.join("in")).expect("symlink in");
+        symlink("../out", dst.join("pd")).expect("symlink pd");
+
+        open_basis_secure(&dst, &dst.join("in/f")).expect("in-tree partial dir");
+        let escape = dst.join("pd/f");
+        open_basis_nofollow(&escape).expect("a plain open follows the partial dir");
+        let error = open_basis_secure(&dst, &escape).expect_err("escaping partial dir");
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
     }
 
     /// Negative: basis basename is itself a symlink. The receiver must
