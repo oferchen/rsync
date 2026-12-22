@@ -189,6 +189,7 @@ impl ReceiverContext {
         // against the directory the server started in, a daemon's module root.
         let working_dir = if self.config.flags.list_only {
             self.config
+                .connection
                 .served_module_root()
                 .unwrap_or(Path::new(""))
                 .to_path_buf()
