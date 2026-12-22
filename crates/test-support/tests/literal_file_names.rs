@@ -1,0 +1,856 @@
+//! A name that ends in a dot or a space is a name of its own.
+//!
+//! Win32 path functions drop dots and spaces at the end of a component, so
+//! `victim.` can mean the file `victim`. Such a slip puts one file's data into
+//! another, or deletes the wrong one. On NTFS both names can exist, and Cygwin
+//! programs keep them apart: they use native paths, which are taken literally
+//! (cygwin: path.cc get_nt_native_path()).
+//!
+//! Every test runs on all platforms and expects the same result. The fixture
+//! is written and read through `\\?\` paths on Windows, which are literal too.
+//!
+//! To test the receiver alone, the source holds a harmless name and the
+//! `rewrite-rsh` relay puts the special one into the file list. To test the
+//! sender alone, the relay does the reverse. A local copy has both halves.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use filetime::FileTime;
+use tempfile::TempDir;
+use test_support::file_times::{mtime_of, set_file_mtime};
+use test_support::{Deadlined, oc_rsync_bin, run_deadlined};
+
+const BUDGET: Duration = Duration::from_secs(120);
+
+/// The neighbour that must stay as it is.
+const VICTIM: &str = "victim";
+/// Stands in for `victim.` or `victim ` on the side that is not under test. It
+/// has their length, sorts after `victim` as they do, and shares no prefix
+/// with it (see rewrite-rsh).
+const PLACEHOLDER: &str = "wwwwwww";
+/// What the relay makes of a placeholder that only has to appear in the stream.
+const CARRIED: &str = "wwwwwwx";
+
+/// Same length, so that size alone never tells the two files apart.
+const NEIGHBOUR: &str = "neighbour";
+const DELIVERED: &str = "delivered";
+const OLD: &str = "old";
+
+const NEIGHBOUR_TIME: i64 = 1_100_000_000;
+const DELIVERED_TIME: i64 = 1_200_000_000;
+const OLD_TIME: i64 = 1_050_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Push,
+    Pull,
+    Local,
+}
+
+const ROUTES: [Route; 3] = [Route::Push, Route::Pull, Route::Local];
+const SPECIAL: [&str; 2] = ["victim.", "victim "];
+
+/// File contents and modification time, or `None` for a directory.
+type Tree = BTreeMap<String, Option<(String, i64)>>;
+
+fn file(contents: &str, time: i64) -> Option<(String, i64)> {
+    Some((contents.to_owned(), time))
+}
+
+fn tree<const N: usize>(entries: [(&str, Option<(String, i64)>); N]) -> Tree {
+    entries
+        .into_iter()
+        .map(|(name, entry)| (name.to_owned(), entry))
+        .collect()
+}
+
+/// A temporary directory with `src` and `dest`. Commands run inside it.
+struct Fixture {
+    _temp: TempDir,
+    /// Literal: on Windows a `\\?\` path, which `canonicalize` returns.
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = TempDir::new().expect("tempdir");
+        let root = temp.path().canonicalize().expect("canonical tempdir");
+        let fixture = Self { _temp: temp, root };
+        fixture.dir("src");
+        fixture.dir("dest");
+        fixture
+    }
+
+    fn dir(&self, name: &str) {
+        fs::create_dir_all(self.root.join(name)).expect("create fixture directory");
+    }
+
+    fn write(&self, name: &str, contents: &str, time: i64) {
+        let path = self.root.join(name);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+        fs::write(&path, contents).expect("write fixture file");
+        set_file_mtime(&path, FileTime::from_unix_time(time, 0)).expect("set fixture time");
+    }
+
+    fn tree(&self, name: &str) -> Tree {
+        let base = self.root.join(name);
+        let mut found = Tree::new();
+        walk(&base, &base, &mut found);
+        found
+    }
+
+    /// The root as a user writes it, without `\\?\`.
+    fn plain_root(&self) -> &str {
+        let text = self.root.to_str().expect("UTF-8 tempdir");
+        text.strip_prefix(r"\\?\").unwrap_or(text)
+    }
+
+    /// `name` below the root as a command-line argument.
+    fn arg(&self, name: &str) -> String {
+        format!("{}/{name}", slashed(self.plain_root()))
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(oc_rsync_bin());
+        command.current_dir(self.plain_root()).args(args);
+        command
+    }
+
+    /// Copies `src` to `dest`. On a push or pull the relay replaces `from` in
+    /// the file list by `to`; a local copy has no stream to change.
+    fn copy(&self, route: Route, args: &[&str], src: &str, dest: &str, relay: Relay) -> Outcome {
+        let mut command = self.command(&["-rt"]);
+        command.args(args);
+        if route == Route::Local {
+            command.args([src, dest]);
+        } else {
+            let oc_rsync = oc_rsync_bin();
+            command
+                // The relay needs fixed bytes before the file list.
+                .args([
+                    "--no-inc-recursive",
+                    "--protocol=31",
+                    "--checksum-seed=1",
+                    "-e",
+                ])
+                .arg(slashed(env!("CARGO_BIN_EXE_rewrite-rsh")))
+                .arg(format!(
+                    "--rsync-path={}",
+                    slashed(oc_rsync.to_str().expect("UTF-8 binary path"))
+                ))
+                .env("OC_REWRITE_FROM", relay.from)
+                .env("OC_REWRITE_TO", relay.to);
+            if route == Route::Push {
+                command
+                    .env("OC_REWRITE_DIR", "c2s")
+                    .args([src, &format!("host:{dest}")]);
+            } else {
+                command
+                    .env("OC_REWRITE_DIR", "s2c")
+                    .args([&format!("host:{src}"), dest]);
+            }
+        }
+        run(command)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Relay<'a> {
+    from: &'a str,
+    to: &'a str,
+}
+
+/// For a copy whose names need no change. The source holds a `PLACEHOLDER`
+/// file, because the relay fails when it found nothing to replace.
+const CARRIER: Relay<'static> = Relay {
+    from: PLACEHOLDER,
+    to: CARRIED,
+};
+
+struct Outcome {
+    code: i32,
+    stderr: String,
+}
+
+fn run(mut command: Command) -> Outcome {
+    let Deadlined::Finished { status, stderr, .. } =
+        run_deadlined(&mut command, BUDGET).expect("spawn oc-rsync")
+    else {
+        panic!("the transfer stalled: {command:?}");
+    };
+    Outcome {
+        code: status.code().unwrap_or(-1),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    }
+}
+
+fn slashed(text: &str) -> String {
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn walk(base: &Path, dir: &Path, found: &mut Tree) {
+    for entry in fs::read_dir(dir).expect("read directory") {
+        let path = entry.expect("directory entry").path();
+        let relative = path.strip_prefix(base).expect("path below base");
+        let name = slashed(relative.to_str().expect("UTF-8 name"));
+        let metadata = fs::symlink_metadata(&path).expect("stat entry");
+        if metadata.is_dir() {
+            found.insert(name, None);
+            walk(base, &path, found);
+        } else {
+            let contents = fs::read(&path).expect("read file");
+            found.insert(
+                name,
+                file(
+                    &String::from_utf8_lossy(&contents),
+                    mtime_of(&metadata).unix_seconds(),
+                ),
+            );
+        }
+    }
+}
+
+/// Collects one row per cell, so that a red run shows every cell.
+#[derive(Default)]
+struct Report {
+    rows: Vec<String>,
+    failed: usize,
+}
+
+impl Report {
+    fn check(&mut self, cell: &str, out: &Outcome, wanted: &[(&str, &Tree, &Tree)]) {
+        self.check_code(cell, out, out.code == 0, wanted);
+    }
+
+    /// `wanted` holds a label, the tree found and the tree expected.
+    fn check_code(
+        &mut self,
+        cell: &str,
+        out: &Outcome,
+        code_is_right: bool,
+        wanted: &[(&str, &Tree, &Tree)],
+    ) {
+        let mut row = format!("{cell} | exit {}", out.code);
+        let mut good = code_is_right;
+        for (label, found, expected) in wanted {
+            if found == expected {
+                row.push_str(&format!(" | {label} as expected"));
+            } else {
+                good = false;
+                row.push_str(&format!(" | {label} is {found:?}, expected {expected:?}"));
+            }
+        }
+        if !good {
+            self.failed += 1;
+            row = format!("FAILED {row} | stderr: {}", out.stderr.trim_end());
+        }
+        println!("{row}");
+        self.rows.push(row);
+    }
+
+    fn finish(self) {
+        assert!(!self.rows.is_empty(), "no cell ran");
+        assert_eq!(
+            self.failed,
+            0,
+            "{} of {} cells failed:\n{}",
+            self.failed,
+            self.rows.len(),
+            self.rows.join("\n")
+        );
+    }
+}
+
+/// The name the source gets: a local copy has no relay to rename it.
+fn sent_as<'a>(route: Route, special: &'a str) -> &'a str {
+    if route == Route::Local {
+        special
+    } else {
+        PLACEHOLDER
+    }
+}
+
+fn into_special(special: &str) -> Relay<'_> {
+    Relay {
+        from: PLACEHOLDER,
+        to: special,
+    }
+}
+
+/// The destination holds `victim`; `victim.` arrives.
+fn receive_file(shape: &str, args: &[&str], old: bool, neighbour_time: i64) {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for special in SPECIAL {
+            let fx = Fixture::new();
+            let source = format!("src/{}", sent_as(route, special));
+            fx.write(&source, DELIVERED, DELIVERED_TIME);
+            fx.write("dest/victim", NEIGHBOUR, neighbour_time);
+            let mut expected = tree([
+                (VICTIM, file(NEIGHBOUR, neighbour_time)),
+                (special, file(DELIVERED, DELIVERED_TIME)),
+            ]);
+            if old {
+                fx.write(&format!("dest/{special}"), OLD, OLD_TIME);
+            }
+            if args.contains(&"--backup") {
+                expected.insert(format!("{special}~"), file(OLD, OLD_TIME));
+            }
+            let out = fx.copy(
+                route,
+                args,
+                &fx.arg("src/"),
+                &fx.arg("dest/"),
+                into_special(special),
+            );
+            report.check(
+                &format!("{route:?} | {shape} | {special:?}"),
+                &out,
+                &[("dest", &fx.tree("dest"), &expected)],
+            );
+        }
+    }
+    report.finish();
+}
+
+#[test]
+fn a_new_file_does_not_touch_its_neighbour() {
+    receive_file("new", &[], false, NEIGHBOUR_TIME);
+}
+
+/// The quick check must look at the file itself. If it looks at the neighbour,
+/// which has the same size and time, the file is never copied.
+#[test]
+fn a_new_file_is_not_taken_for_its_neighbour() {
+    receive_file("neighbour looks equal", &[], false, DELIVERED_TIME);
+}
+
+#[test]
+fn an_updated_file_does_not_touch_its_neighbour() {
+    receive_file("update", &[], true, NEIGHBOUR_TIME);
+}
+
+#[test]
+fn an_inplace_copy_does_not_write_into_the_neighbour() {
+    receive_file("inplace, new", &["--inplace"], false, NEIGHBOUR_TIME);
+}
+
+#[test]
+fn an_inplace_update_does_not_write_into_the_neighbour() {
+    receive_file("inplace, update", &["--inplace"], true, NEIGHBOUR_TIME);
+}
+
+#[test]
+fn a_backup_saves_the_file_and_not_its_neighbour() {
+    receive_file("backup", &["--backup"], true, NEIGHBOUR_TIME);
+}
+
+#[test]
+fn a_directory_does_not_merge_into_its_neighbour() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for special in SPECIAL {
+            for old in [false, true] {
+                let fx = Fixture::new();
+                let source = format!("src/{}/x", sent_as(route, special));
+                fx.write(&source, DELIVERED, DELIVERED_TIME);
+                fx.write("dest/victim/x", NEIGHBOUR, NEIGHBOUR_TIME);
+                let child = format!("{special}/x");
+                if old {
+                    fx.write(&format!("dest/{child}"), OLD, OLD_TIME);
+                }
+                let out = fx.copy(
+                    route,
+                    &[],
+                    &fx.arg("src/"),
+                    &fx.arg("dest/"),
+                    into_special(special),
+                );
+                let expected = tree([
+                    (VICTIM, None),
+                    ("victim/x", file(NEIGHBOUR, NEIGHBOUR_TIME)),
+                    (special, None),
+                    (&child, file(DELIVERED, DELIVERED_TIME)),
+                ]);
+                report.check(
+                    &format!("{route:?} | {special:?} | exists before: {old}"),
+                    &out,
+                    &[("dest", &fx.tree("dest"), &expected)],
+                );
+            }
+        }
+    }
+    report.finish();
+}
+
+/// `--delete` removes the extra `victim.` and keeps `victim`, which the source
+/// has. `--existing` creates nothing, so a `victim` that was deleted by mistake
+/// is not quietly copied again.
+#[test]
+fn delete_removes_the_extra_entry_and_not_its_neighbour() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for special in SPECIAL {
+            for when in ["--delete-before", "--delete-during", "--delete-after"] {
+                for below in ["", "/x"] {
+                    let fx = Fixture::new();
+                    let kept = format!("{VICTIM}{below}");
+                    fx.write(&format!("src/{kept}"), NEIGHBOUR, NEIGHBOUR_TIME);
+                    fx.write(&format!("src/{PLACEHOLDER}"), DELIVERED, DELIVERED_TIME);
+                    fx.write(&format!("dest/{kept}"), NEIGHBOUR, NEIGHBOUR_TIME);
+                    fx.write(&format!("dest/{special}{below}"), OLD, OLD_TIME);
+                    let out = fx.copy(
+                        route,
+                        &[when, "--existing"],
+                        &fx.arg("src/"),
+                        &fx.arg("dest/"),
+                        CARRIER,
+                    );
+                    let mut expected = tree([(&kept, file(NEIGHBOUR, NEIGHBOUR_TIME))]);
+                    if !below.is_empty() {
+                        expected.insert(VICTIM.to_owned(), None);
+                    }
+                    report.check(
+                        &format!("{route:?} | {when} | extra {special:?}{below}"),
+                        &out,
+                        &[("dest", &fx.tree("dest"), &expected)],
+                    );
+                }
+            }
+        }
+    }
+    report.finish();
+}
+
+/// The source holds `victim` too, but the run excludes it: only `victim.` is
+/// sent, and the relay gives it a harmless name.
+fn send(args: &[&str], below: &str, expected_source: &dyn Fn(&str) -> Tree) {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for special in SPECIAL {
+            let fx = Fixture::new();
+            fx.write(&format!("src/{VICTIM}{below}"), NEIGHBOUR, NEIGHBOUR_TIME);
+            fx.write(&format!("src/{special}{below}"), DELIVERED, DELIVERED_TIME);
+            let mut all = vec!["--exclude=/victim"];
+            all.extend(args);
+            let relay = Relay {
+                from: special,
+                to: PLACEHOLDER,
+            };
+            let out = fx.copy(route, &all, &fx.arg("src/"), &fx.arg("dest/"), relay);
+            let arrived = if route == Route::Local {
+                special
+            } else {
+                PLACEHOLDER
+            };
+            let mut expected = Tree::new();
+            if !below.is_empty() {
+                expected.insert(arrived.to_owned(), None);
+            }
+            expected.insert(format!("{arrived}{below}"), file(DELIVERED, DELIVERED_TIME));
+            report.check(
+                &format!("{route:?} | {args:?} | {special:?}{below}"),
+                &out,
+                &[
+                    ("dest", &fx.tree("dest"), &expected),
+                    ("src", &fx.tree("src"), &expected_source(special)),
+                ],
+            );
+        }
+    }
+    report.finish();
+}
+
+#[test]
+fn the_sender_reads_the_file_and_not_its_neighbour() {
+    send(&[], "", &|special| {
+        tree([
+            (VICTIM, file(NEIGHBOUR, NEIGHBOUR_TIME)),
+            (special, file(DELIVERED, DELIVERED_TIME)),
+        ])
+    });
+}
+
+#[test]
+fn the_sender_reads_the_directory_and_not_its_neighbour() {
+    send(&[], "/x", &|special| {
+        tree([
+            (VICTIM, None),
+            ("victim/x", file(NEIGHBOUR, NEIGHBOUR_TIME)),
+            (special, None),
+            (&format!("{special}/x"), file(DELIVERED, DELIVERED_TIME)),
+        ])
+    });
+}
+
+#[test]
+fn remove_source_files_removes_the_file_and_not_its_neighbour() {
+    send(&["--remove-source-files"], "", &|_| {
+        tree([(VICTIM, file(NEIGHBOUR, NEIGHBOUR_TIME))])
+    });
+}
+
+/// Receives one file called `name` into an empty directory.
+fn receive_alone(report: &mut Report, route: Route, name: &str) {
+    let fx = Fixture::new();
+    let placeholder = "Q".repeat(name.len());
+    let source = if route == Route::Local {
+        name
+    } else {
+        &placeholder
+    };
+    fx.write(&format!("src/{source}"), DELIVERED, DELIVERED_TIME);
+    // The time of `src` precedes the name in the stream. Fixed, it cannot
+    // contain a short placeholder by chance.
+    set_file_mtime(
+        fx.root.join("src"),
+        FileTime::from_unix_time(1_000_000_000, 0),
+    )
+    .expect("set source time");
+    let relay = Relay {
+        from: &placeholder,
+        to: name,
+    };
+    let out = fx.copy(route, &[], &fx.arg("src/"), &fx.arg("dest/"), relay);
+    // On Windows `\` separates components. The parent is then not in the file
+    // list, or the name holds a `..`, and the receiver refuses it.
+    let refused = cfg!(windows) && name.contains('\\');
+    let expected = if refused {
+        Tree::new()
+    } else {
+        tree([(name, file(DELIVERED, DELIVERED_TIME))])
+    };
+    report.check_code(
+        &format!("{route:?} | {name:?}"),
+        &out,
+        (out.code != 0) == refused,
+        &[("dest", &fx.tree("dest"), &expected)],
+    );
+}
+
+/// The names of the escape test in `hostile_file_names.rs`: here, what becomes
+/// of them.
+#[test]
+fn names_of_dots_and_spaces_are_kept_or_refused() {
+    let mut report = Report::default();
+    for route in [Route::Push, Route::Pull] {
+        for name in [
+            r".. \x",
+            r"... \x",
+            r"...\x",
+            r". .\x",
+            r"a\.. \.. \x",
+            r"..\ ",
+            ".. ",
+            "..  ",
+            "...",
+            ". .",
+            ".. .",
+        ] {
+            receive_alone(&mut report, route, name);
+        }
+    }
+    report.finish();
+}
+
+/// Cygwin creates files with the names of DOS devices (cygwin: special names,
+/// "Invalid filenames"). Opened as a device, the data would be lost.
+#[test]
+fn a_device_name_from_the_sender_becomes_a_file() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for name in ["NUL", "CON", "LPT1", "aux.txt"] {
+            receive_alone(&mut report, route, name);
+        }
+    }
+    report.finish();
+}
+
+/// A path the user gives is not a transferred name: `NUL` is the device.
+#[cfg(windows)]
+#[test]
+fn a_device_given_by_the_user_stays_a_device() {
+    let fx = Fixture::new();
+    fx.write("src/f", DELIVERED, DELIVERED_TIME);
+    let out = run(fx.command(&["-rt", "--log-file=NUL", "src/", "dest/"]));
+    let mut report = Report::default();
+    let expected = tree([
+        ("dest", None),
+        ("dest/f", file(DELIVERED, DELIVERED_TIME)),
+        ("src", None),
+        ("src/f", file(DELIVERED, DELIVERED_TIME)),
+    ]);
+    report.check("--log-file=NUL", &out, &[("all", &fx.tree(""), &expected)]);
+    report.finish();
+}
+
+/// The two ways to write a directory argument.
+fn spellings(fx: &Fixture, name: &str) -> [String; 2] {
+    [name.to_owned(), fx.arg(name)]
+}
+
+/// The source of the tests below: `f`, and the file the relay needs.
+fn write_source(fx: &Fixture, dir: &str) {
+    fx.write(&format!("{dir}/f"), DELIVERED, DELIVERED_TIME);
+    fx.write(&format!("{dir}/{PLACEHOLDER}"), DELIVERED, DELIVERED_TIME);
+}
+
+fn carried(route: Route) -> &'static str {
+    if route == Route::Local {
+        PLACEHOLDER
+    } else {
+        CARRIED
+    }
+}
+
+/// `d.` as the destination, next to a directory `d`.
+#[test]
+fn a_destination_keeps_its_last_dot_or_space() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        // A remote shell joins its arguments, so a space at the end is lost.
+        let names: &[&str] = if route == Route::Local {
+            &["d.", "d "]
+        } else {
+            &["d."]
+        };
+        for name in names {
+            for exists in [false, true] {
+                for (spelling, slash) in [(0, ""), (0, "/"), (1, ""), (1, "/")] {
+                    let fx = Fixture::new();
+                    write_source(&fx, "src");
+                    fx.write("d/f", NEIGHBOUR, NEIGHBOUR_TIME);
+                    if exists {
+                        fx.dir(name);
+                    }
+                    let dest = format!("{}{slash}", spellings(&fx, name)[spelling]);
+                    let out = fx.copy(route, &[], "src/", &dest, CARRIER);
+                    let found = if fs::symlink_metadata(fx.root.join(name)).is_ok() {
+                        fx.tree(name)
+                    } else {
+                        Tree::new()
+                    };
+                    report.check(
+                        &format!(
+                            "{route:?} | absolute: {} | {name:?}{slash} | exists: {exists}",
+                            spelling == 1
+                        ),
+                        &out,
+                        &[
+                            (
+                                "d",
+                                &fx.tree("d"),
+                                &tree([("f", file(NEIGHBOUR, NEIGHBOUR_TIME))]),
+                            ),
+                            (
+                                name,
+                                &found,
+                                &tree([
+                                    ("f", file(DELIVERED, DELIVERED_TIME)),
+                                    (carried(route), file(DELIVERED, DELIVERED_TIME)),
+                                ]),
+                            ),
+                        ],
+                    );
+                }
+            }
+        }
+    }
+    report.finish();
+}
+
+/// `s.` as the source, next to a directory `s`.
+#[test]
+fn a_source_keeps_its_last_dot() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for spelling in [0, 1] {
+            for slash in ["", "/"] {
+                let fx = Fixture::new();
+                write_source(&fx, "s.");
+                fx.write("s/f", NEIGHBOUR, NEIGHBOUR_TIME);
+                let source = format!("{}{slash}", spellings(&fx, "s.")[spelling]);
+                let out = fx.copy(route, &[], &source, "dest/", CARRIER);
+                let top = if slash.is_empty() { "s./" } else { "" };
+                let mut expected = tree([
+                    (&format!("{top}f"), file(DELIVERED, DELIVERED_TIME)),
+                    (
+                        &format!("{top}{}", carried(route)),
+                        file(DELIVERED, DELIVERED_TIME),
+                    ),
+                ]);
+                if slash.is_empty() {
+                    expected.insert("s.".to_owned(), None);
+                }
+                report.check(
+                    &format!("{route:?} | absolute: {} | s.{slash}", spelling == 1),
+                    &out,
+                    &[("dest", &fx.tree("dest"), &expected)],
+                );
+            }
+        }
+    }
+    report.finish();
+}
+
+/// Every option that names a directory gets `o.`, next to a directory `o` that
+/// must be neither used nor changed. A relative value starts at the
+/// destination, so both directories are in it then.
+#[test]
+fn an_option_directory_keeps_its_last_dot() {
+    let mut report = Report::default();
+    let delivered = || file(DELIVERED, DELIVERED_TIME);
+    for route in ROUTES {
+        for option in [
+            "--backup-dir",
+            "--temp-dir",
+            "--partial-dir",
+            "--compare-dest",
+            "--copy-dest",
+            "--link-dest",
+        ] {
+            for absolute in [false, true] {
+                let fx = Fixture::new();
+                write_source(&fx, "src");
+                let (value, parent) = if absolute {
+                    (fx.arg("o."), "")
+                } else {
+                    ("o.".to_owned(), "dest/")
+                };
+                let (o, o_dot) = (format!("{parent}o"), format!("{parent}o."));
+                let flag = format!("{option}={value}");
+                let mut args = vec![flag.as_str()];
+                fx.write(&format!("{o}/f"), NEIGHBOUR, NEIGHBOUR_TIME);
+                fx.dir(&o_dot);
+                let mut dest = tree([("f", delivered()), (carried(route), delivered())]);
+                let mut used = Tree::new();
+                match option {
+                    "--backup-dir" => {
+                        args.push("--backup");
+                        fx.write("dest/f", OLD, OLD_TIME);
+                        used.insert("f".to_owned(), file(OLD, OLD_TIME));
+                    }
+                    // Without `o` the run can only work through `o.`.
+                    "--temp-dir" => {
+                        fs::remove_dir_all(fx.root.join(&o)).expect("remove o");
+                    }
+                    // A partial file that was used is removed.
+                    "--partial-dir" => fx.write(&format!("{o_dot}/f"), "deliv", OLD_TIME),
+                    "--compare-dest" => {
+                        fx.write(&format!("{o_dot}/f"), DELIVERED, DELIVERED_TIME);
+                        used.insert("f".to_owned(), delivered());
+                        dest.remove("f");
+                    }
+                    // Same size and time as the source, but other contents,
+                    // which show where the file came from.
+                    _ => {
+                        fx.write(&format!("{o_dot}/f"), "reference", DELIVERED_TIME);
+                        let reference = file("reference", DELIVERED_TIME);
+                        used.insert("f".to_owned(), reference.clone());
+                        dest.insert("f".to_owned(), reference);
+                    }
+                }
+                let out = fx.copy(route, &args, "src/", "dest/", CARRIER);
+                let is_option_dir = |name: &str| matches!(name.split('/').next(), Some("o" | "o."));
+                let mut arrived = fx.tree("dest");
+                arrived.retain(|name, _| !is_option_dir(name));
+                let mut around = fx.tree(parent);
+                around.retain(|name, entry| entry.is_some() && is_option_dir(name));
+                let mut expected: Tree = used
+                    .into_iter()
+                    .map(|(name, entry)| (format!("o./{name}"), entry))
+                    .collect();
+                if option != "--temp-dir" {
+                    expected.insert("o/f".to_owned(), file(NEIGHBOUR, NEIGHBOUR_TIME));
+                }
+                report.check(
+                    &format!("{route:?} | {flag}"),
+                    &out,
+                    &[("dest", &arrived, &dest), ("o and o.", &around, &expected)],
+                );
+            }
+        }
+    }
+    report.finish();
+}
+
+/// The two names stay apart however the user writes the path to them.
+#[cfg(windows)]
+#[test]
+fn every_form_of_a_windows_path_keeps_the_names_apart() {
+    let mut report = Report::default();
+    for form in [
+        r"C:\x",
+        "C:/x",
+        "C:x",
+        r"\x",
+        "x",
+        r".\x",
+        r"x\..\x",
+        r"\\?\C:\x",
+        r"\\server\share\x",
+    ] {
+        let fx = Fixture::new();
+        fx.write("src/victim", NEIGHBOUR, NEIGHBOUR_TIME);
+        fx.write("src/victim.", DELIVERED, DELIVERED_TIME);
+        let root = fx.plain_root();
+        let (drive, below_drive) = root.split_at(2);
+        let spell = |name: &str| match form {
+            r"C:\x" => format!(r"{root}\{name}"),
+            "C:/x" => fx.arg(name),
+            // The working directory is the root.
+            "C:x" => format!("{drive}{name}"),
+            r"\x" => format!(r"{below_drive}\{name}"),
+            "x" => name.to_owned(),
+            r".\x" => format!(r".\{name}"),
+            r"x\..\x" => format!(r"{name}\..\{name}"),
+            r"\\?\C:\x" => format!(r"\\?\{root}\{name}"),
+            // The administrative share of the drive.
+            _ => format!(
+                r"\\localhost\{}$\{}\{name}",
+                &drive[..1],
+                below_drive.trim_start_matches('\\')
+            ),
+        };
+        let out = run(fx.command(&["-rt", &format!(r"{}\", spell("src")), &spell("dest")]));
+        let expected = fx.tree("src");
+        report.check(form, &out, &[("dest", &fx.tree("dest"), &expected)]);
+    }
+    report.finish();
+}
+
+/// A receiver on Windows stores `a:b` with U+F03A in place of the colon, as
+/// Cygwin does. Cygwin turns it back when it reads the name (cygwin:
+/// strfuncs.cc sys_wcstombs()), so a copy back gives `a:b` again.
+#[cfg(windows)]
+#[test]
+fn the_sender_turns_a_stored_colon_back() {
+    let mut report = Report::default();
+    for route in [Route::Push, Route::Pull] {
+        let fx = Fixture::new();
+        fx.write("src/part\u{f03a}whole", DELIVERED, DELIVERED_TIME);
+        let relay = Relay {
+            from: "part:whole",
+            to: "wwwwwwwwww",
+        };
+        let out = fx.copy(route, &[], &fx.arg("src/"), &fx.arg("dest/"), relay);
+        report.check(
+            &format!("{route:?}"),
+            &out,
+            &[(
+                "dest",
+                &fx.tree("dest"),
+                &tree([("wwwwwwwwww", file(DELIVERED, DELIVERED_TIME))]),
+            )],
+        );
+    }
+    report.finish();
+}
