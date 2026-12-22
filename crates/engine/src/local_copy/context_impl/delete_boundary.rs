@@ -29,6 +29,7 @@ impl CopyContext<'_> {
         }
         if self.operands_out_of_list_order {
             self.delete_devices = None;
+            self.delete_walk_devices = None;
         }
         let created = self.delete_dir_device(destination).is_none();
         self.delete_top_dirs
@@ -40,6 +41,42 @@ impl CopyContext<'_> {
     #[cfg(not(unix))]
     pub(super) fn note_delete_top_dir(&mut self, _destination: &Path) {}
 
+    /// Records the device a `--delete-before` pass over `operands`, given in
+    /// list order, ends on: that of the last operand directory present at the
+    /// destination. Must be called before anything is transferred. A single
+    /// operand needs no such note: its own pass runs ahead of its entries.
+    ///
+    /// upstream: generator.c:2839-2840 runs do_delete_pass() over the whole
+    /// list before the first entry is generated.
+    #[cfg(unix)]
+    pub(super) fn note_delete_before_operands(&mut self, operands: &[SourceSpec]) {
+        if !self.one_file_system_enabled()
+            || self.options.delete_timing() != Some(DeleteTiming::Before)
+            || !self.multi_source
+            || self.operands_out_of_list_order
+            || !self.recursive_enabled()
+        {
+            return;
+        }
+        let follow = self.copy_links_enabled() || self.copy_dirlinks_enabled();
+        self.delete_before_device = operands
+            .iter()
+            .rev()
+            .filter(|operand| {
+                let metadata = if follow {
+                    fs::metadata(operand.path())
+                } else {
+                    fs::symlink_metadata(operand.path())
+                };
+                metadata.is_ok_and(|metadata| metadata.is_dir())
+            })
+            .filter_map(|operand| operand.path().file_name())
+            .find_map(|name| {
+                let name = transcode_filename_component(name, self.options.iconv());
+                self.delete_dir_device(&self.destination_root().join(Path::new(&*name)))
+            });
+    }
+
     /// Applies the `--one-file-system` rule to the next directory of the delete
     /// pass and reports whether its entries may be listed. Without `-x` every
     /// directory is admitted.
@@ -47,6 +84,39 @@ impl CopyContext<'_> {
     /// upstream: generator.c:351-361 `delete_in_dir()`.
     #[cfg(unix)]
     pub(super) fn enter_delete_dir(&mut self, destination: &Path) -> bool {
+        let mut devices = self.delete_devices.take();
+        let admitted = self.admit_delete_dir(&mut devices, destination);
+        self.delete_devices = devices;
+        if !admitted && self.delete_top_dirs.get(destination) != Some(&true) {
+            // Another operand may still name this directory itself.
+            self.swept_directories.remove(destination);
+        }
+        admitted
+    }
+
+    /// Records that a `--delete-during` or `--delete-delay` walk reached
+    /// `destination`, the point at which upstream lists it whether or not this
+    /// run puts its deletions off.
+    ///
+    /// upstream: generator.c:1961-1964, generator.c:2877-2886.
+    #[cfg(unix)]
+    pub(super) fn advance_delete_walk(&mut self, destination: &Path) {
+        let mut devices = self.delete_walk_devices.take();
+        self.admit_delete_dir(&mut devices, destination);
+        self.delete_walk_devices = devices;
+    }
+
+    /// No device ids to compare: there is nothing to track.
+    #[cfg(not(unix))]
+    pub(super) fn advance_delete_walk(&mut self, _destination: &Path) {}
+
+    /// Moves `devices` to `destination` when the rule admits it.
+    #[cfg(unix)]
+    fn admit_delete_dir(
+        &self,
+        devices: &mut Option<crate::delete::DeleteDevices>,
+        destination: &Path,
+    ) -> bool {
         if !self.one_file_system_enabled() {
             return true;
         }
@@ -77,16 +147,9 @@ impl CopyContext<'_> {
                 None => return true,
             }
         };
-        let devices = self
-            .delete_devices
-            .get_or_insert_with(|| crate::delete::DeleteDevices::new(root));
+        let devices = devices.get_or_insert_with(|| crate::delete::DeleteDevices::new(root));
         let device = device.unwrap_or_else(|| devices.current());
-        let admitted = devices.admits(top_dir.is_some(), device);
-        if !admitted {
-            // Another operand may still name this directory itself.
-            self.swept_directories.remove(destination);
-        }
-        admitted
+        devices.admits(top_dir.is_some(), device)
     }
 
     /// No device ids to compare: every directory is admitted.
@@ -114,6 +177,45 @@ impl CopyContext<'_> {
     /// No device ids to compare: nothing is a mount point.
     #[cfg(not(unix))]
     pub(super) fn delete_pass_device(&self) -> Option<u64> {
+        None
+    }
+
+    /// The device an entry must be on to be removed outside the delete pass:
+    /// from a directory in the way of another file type, or for
+    /// `--delete-missing-args`. `None` without `-x`.
+    ///
+    /// Upstream has the one `filesystem_dev`, so the answer is the directory
+    /// the delete pass was in last: for a pass during the walk the entry's own
+    /// directory or the last one listed before it, for `--delete-before` the
+    /// last one of the whole list, and for `--delete-after` or `--force` alone
+    /// the destination root.
+    ///
+    /// upstream: delete.c:109 `delete_dir_contents()` lists through
+    /// `get_dirlist()`, whose flist.c:1719 test reads `filesystem_dev`; its
+    /// callers are generator.c:1790, :2190 and :2525.
+    #[cfg(unix)]
+    pub(super) fn make_room_device(&self) -> Option<u64> {
+        if !self.one_file_system_enabled() {
+            return None;
+        }
+        let pass = match self.options.delete_timing() {
+            Some(DeleteTiming::Before) => self.delete_before_device.or_else(|| {
+                self.delete_devices
+                    .as_ref()
+                    .map(crate::delete::DeleteDevices::current)
+            }),
+            Some(DeleteTiming::During | DeleteTiming::Delay) => self
+                .delete_walk_devices
+                .as_ref()
+                .map(crate::delete::DeleteDevices::current),
+            Some(DeleteTiming::After) | None => None,
+        };
+        pass.or_else(|| self.delete_dir_device(self.destination_root()))
+    }
+
+    /// No device ids to compare: nothing is a mount point.
+    #[cfg(not(unix))]
+    pub(super) fn make_room_device(&self) -> Option<u64> {
         None
     }
 

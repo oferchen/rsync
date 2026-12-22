@@ -829,6 +829,9 @@ pub(crate) fn copy_sources(
                     ),
                 };
 
+            #[cfg(unix)]
+            context.note_delete_before_operands(&worklist);
+
             let mut first_io_error: Option<LocalCopyError> = None;
             for source in &worklist {
                 // upstream: the sender's file list, with every link_stat and

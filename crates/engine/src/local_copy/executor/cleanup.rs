@@ -62,27 +62,6 @@ fn crosses_mount_boundary(boundary_dev: u64, entry_dev: u64) -> bool {
     entry_dev != boundary_dev
 }
 
-/// The transfer-root device that bounds a make-room or `--delete-missing-args`
-/// removal under `--one-file-system`, or `None` when `-x` is off (or the
-/// boundary cannot be stat'd). The delete pass proper measures against
-/// [`CopyContext::delete_pass_device`] instead.
-#[cfg(unix)]
-fn delete_boundary_device(context: &CopyContext) -> Option<u64> {
-    if !context.one_file_system_enabled() {
-        return None;
-    }
-    let root = context.destination_root();
-    let metadata = fs::metadata(root).ok()?;
-    crate::local_copy::overrides::device_identifier(root, &metadata)
-}
-
-/// Non-unix platforms lack POSIX device ids; `--one-file-system` mount-point
-/// protection is a unix concept, so the boundary is always absent.
-#[cfg(not(unix))]
-fn delete_boundary_device(_context: &CopyContext) -> Option<u64> {
-    None
-}
-
 /// Whether `path` (a destination entry of type `file_type`) is a mount point the
 /// delete pass must preserve under `--one-file-system`.
 ///
@@ -814,33 +793,23 @@ fn remove_entry_capped(
 
     // upstream: generator.c:372 / delete.c:144-152 - a mount point is never
     // deleted and pins its enclosing directory as non-empty. Under
-    // --one-file-system a directory on a different device than the transfer
-    // root is that mount point: preserve it and return `false` so the caller
+    // --one-file-system a directory on another device than the delete pass is
+    // on is that mount point: preserve it and return `false` so the caller
     // leaves the parent in place. The check runs at every recursion level, so a
     // mount nested inside a doomed subtree pins the whole ancestor chain. A
     // top-level victim was checked when its directory was listed: upstream's
     // delete_item() does not look again, and a --delete-delay replay runs under
-    // another boundary than the listing did.
-    if reach != Reach::TopLevel && is_delete_mount_point(boundary_dev, path, file_type) {
-        if reach == Reach::Nested {
-            // upstream: delete.c:144-149 - inside delete_dir_contents() the
-            // mount point is only a DEBUG_GTE(DEL, 1) note.
-            debug_log!(
-                Del,
-                1,
-                "mount point, {}, pins parent directory",
-                entry_relative.display()
-            );
-        } else {
-            // upstream: generator.c:371-375 words it like this at
-            // INFO_GTE(MOUNT, 1).
-            info_log!(
-                Mount,
-                1,
-                "cannot delete mount point: {}",
-                entry_relative.display()
-            );
-        }
+    // another boundary than the listing did. A missing argument was never
+    // listed, and generator.c:1786-1790 does not check it either.
+    if reach == Reach::Nested && is_delete_mount_point(boundary_dev, path, file_type) {
+        // upstream: delete.c:144-149 - inside delete_dir_contents() the mount
+        // point is only a DEBUG_GTE(DEL, 1) note.
+        debug_log!(
+            Del,
+            1,
+            "mount point, {}, pins parent directory",
+            entry_relative.display()
+        );
         return Ok(false);
     }
 
@@ -1191,7 +1160,7 @@ pub(crate) fn clear_make_room_contents_capped(
     destination: &Path,
     relative: &Path,
 ) -> Result<bool, LocalCopyError> {
-    let boundary_dev = delete_boundary_device(context);
+    let boundary_dev = context.make_room_device();
     let mut skipped = 0u64;
     let cleared =
         remove_children_capped(context, destination, relative, &mut skipped, boundary_dev)?
@@ -1214,7 +1183,7 @@ pub(crate) fn delete_named_entry(
     path: &Path,
     relative: &Path,
 ) -> Result<(), LocalCopyError> {
-    let boundary_dev = delete_boundary_device(context);
+    let boundary_dev = context.make_room_device();
     let mut skipped = 0u64;
     remove_top_entry_capped(
         context,

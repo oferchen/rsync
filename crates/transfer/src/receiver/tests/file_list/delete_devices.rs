@@ -17,6 +17,7 @@ use protocol::flist::FileEntry;
 
 use super::super::super::ReceiverContext;
 use super::super::super::directory::FailedDirectories;
+use super::super::super::directory::obstacle::MakeWayFor;
 use super::super::super::file_list::DirFlist;
 use super::super::super::stats::TransferStats;
 use super::super::super::transfer::DeletePassPhase;
@@ -447,4 +448,160 @@ fn the_open_filesystems_span_inc_recurse_segments() {
             assert!(!exists(dest, victim), "{victim} of {dirs:?}");
         }
     }
+}
+
+/// A regular file the transfer writes.
+fn file(name: &str) -> FileEntry {
+    FileEntry::new_file(name.into(), 1, 0o644)
+}
+
+/// Clears the directory standing where the file `name` goes. Whether the path
+/// is free afterwards.
+fn make_room(ctx: &ReceiverContext, dest: &Path, name: &str) -> bool {
+    ctx.make_way_for_replacement(
+        &mut TestDeletionWriter,
+        &dest.join(name),
+        Path::new(name),
+        dest,
+        None,
+        MakeWayFor::File,
+    )
+    .is_ok()
+}
+
+/// The reported data loss. `top` is mounted and holds the directory `x` where
+/// the source has a file; `x/m` is back on the root's filesystem. Once the
+/// delete pass is in `top`, `x/m` is a mount point and keeps its files, and the
+/// ordinary `x/sub` goes. The answer must not depend on whether this driver
+/// has run its sweep yet: symlinks are made before it, files after.
+///
+/// With `--delete-after` no pass has run, so the root's device still decides
+/// and the two directories swap roles.
+///
+/// upstream: delete.c:109, :144-152 with the `filesystem_dev` of
+/// generator.c:351-361.
+#[test]
+fn a_directory_in_the_way_is_emptied_on_the_filesystem_of_its_own_directory() {
+    for swept in [false, true] {
+        for timing in TIMINGS {
+            let tmp = tempfile::tempdir().unwrap();
+            let dest = tmp.path();
+            populate(dest, &["top/x/stale", "top/x/m/extra", "top/x/sub/extra"]);
+            let list = vec![top("top"), file("top/x")];
+            let mut ctx = receiver(config(dest, timing), list);
+            mount(&mut ctx, dest, &[("top", MOUNT), ("top/x/m", ROOT)]);
+            let late = matches!(timing, Timing::After);
+            if swept && !late {
+                sweep(&mut ctx, dest, timing);
+            }
+
+            let cell = (timing, swept);
+            assert!(!make_room(&ctx, dest, "top/x"), "{cell:?}");
+            assert!(!exists(dest, "top/x/stale"), "{cell:?}");
+            assert_eq!(exists(dest, "top/x/m/extra"), !late, "{cell:?}");
+            assert_eq!(exists(dest, "top/x/sub/extra"), late, "{cell:?}");
+        }
+    }
+}
+
+/// The same obstacle without the inner mount holds nothing foreign, so the file
+/// takes its place instead of failing the run.
+#[test]
+fn an_ordinary_directory_in_the_way_on_a_mounted_operand_is_cleared() {
+    for timing in [Timing::Before, Timing::During, Timing::Delay] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["top/x/stale", "top/x/sub/extra"]);
+        let mut ctx = receiver(config(dest, timing), vec![top("top"), file("top/x")]);
+        mount(&mut ctx, dest, &[("top", MOUNT)]);
+
+        assert!(make_room(&ctx, dest, "top/x"), "{timing:?}");
+        assert!(!exists(dest, "top/x"), "{timing:?}");
+    }
+}
+
+/// `--delete-before` has listed `z` by the time `top/x` is replaced, so the
+/// root's device decides there; a pass during the walk is still in `top`.
+///
+/// upstream: generator.c:2839-2840 against generator.c:1961-1964.
+#[test]
+fn delete_before_decides_by_the_last_directory_of_the_list() {
+    for (timing, survives) in [
+        (Timing::Before, true),
+        (Timing::During, false),
+        (Timing::Delay, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["top/x/sub/extra", "z/stale"]);
+        let list = vec![top("top"), file("top/x"), top("z")];
+        let mut ctx = receiver(config(dest, timing), list);
+        mount(&mut ctx, dest, &[("top", MOUNT)]);
+        sweep(&mut ctx, dest, timing);
+
+        assert_eq!(make_room(&ctx, dest, "top/x"), !survives, "{timing:?}");
+        assert_eq!(exists(dest, "top/x/sub/extra"), survives, "{timing:?}");
+    }
+}
+
+/// `--delete-missing-args`: `zz` is gone from the source and sorts ahead of the
+/// directory `top`. Only `--delete-before` has been in `top` by then, which
+/// makes `zz/sub`, on the root's filesystem, a mount point.
+///
+/// upstream: generator.c:1786-1792.
+#[test]
+fn a_missing_operand_is_deleted_on_the_filesystem_of_the_pass() {
+    for (timing, survives) in [
+        (Timing::Before, true),
+        (Timing::During, false),
+        (Timing::Delay, false),
+        (Timing::After, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest, &["zz/stale", "zz/sub/extra", "top/f"]);
+        let mut missing = file("zz");
+        missing.set_mode(0);
+        let mut config = config(dest, timing);
+        config.file_selection.delete_missing_args = true;
+        let mut ctx = receiver(config, vec![missing, top("top"), file("top/f")]);
+        mount(&mut ctx, dest, &[("top", MOUNT)]);
+
+        ctx.process_missing_args_sentinels(dest, None, &mut TestDeletionWriter)
+            .unwrap();
+
+        assert!(!exists(dest, "zz/stale"), "{timing:?}");
+        assert_eq!(exists(dest, "zz/sub/extra"), survives, "{timing:?}");
+    }
+}
+
+/// Under INC_RECURSE the directory's sub-list is swept just before its entries
+/// are made, so the sweep's own position decides.
+#[test]
+fn make_room_follows_the_segment_being_walked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    populate(dest, &["top/x/m/extra", "top/x/sub/extra"]);
+    let mut handshake = test_handshake();
+    handshake.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
+    let mut ctx = ReceiverContext::new_for_test(&handshake, config(dest, Timing::During));
+    ctx.file_list = vec![top("top"), file("top/x")].into();
+    ctx.dir_flist = DirFlist::with_active(["top"]);
+    ctx.dir_flist.mark_top_dir(Path::new("top"));
+    ctx.ndx_segments = vec![(0, 1), (1, 101)];
+    ctx.segment_parent_dir_ndx = vec![None, Some(0)];
+    mount(&mut ctx, dest, &[("top", MOUNT), ("top/x/m", ROOT)]);
+    ctx.delete_in_segment(
+        1,
+        dest,
+        None,
+        &FailedDirectories::new(),
+        &mut TestDeletionWriter,
+        &mut TransferStats::default(),
+    )
+    .unwrap();
+
+    assert!(!make_room(&ctx, dest, "top/x"));
+    assert!(exists(dest, "top/x/m/extra"));
+    assert!(!exists(dest, "top/x/sub"));
 }

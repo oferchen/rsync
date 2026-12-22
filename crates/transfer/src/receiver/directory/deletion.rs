@@ -1262,7 +1262,7 @@ impl ReceiverContext {
             #[cfg(unix)]
             sandbox,
             #[cfg(unix)]
-            self.mount_boundary_dev(dest_dir),
+            None,
             self.config.deletion.max_delete.unwrap_or(u64::MAX),
             u64::from(self.effective_del_stats().total()),
             writer,
@@ -1275,6 +1275,10 @@ impl ReceiverContext {
             let Ok(kind) = std::fs::symlink_metadata(&target).map(|meta| meta.file_type()) else {
                 continue;
             };
+            #[cfg(unix)]
+            {
+                state.boundary_dev = self.make_room_device(dest_dir, name);
+            }
             state.delete_item(
                 name,
                 &target,
@@ -1320,18 +1324,110 @@ impl ReceiverContext {
         }
     }
 
-    /// The transfer root's device under `--one-file-system`, `None` otherwise:
-    /// the boundary for entries removed outside the delete pass.
+    /// The device a directory must be on to be removed with `name`, an entry
+    /// removed outside the delete pass: a directory in the way of another file
+    /// type, or a `--delete-missing-args` name. `None` without `-x`.
     ///
-    /// upstream: main.c:783 - `filesystem_dev` starts as the destination
-    /// root's device.
+    /// Upstream has the one `filesystem_dev`, so the answer is the directory
+    /// the delete pass was in last when the generator reaches `name`: the last
+    /// one listed up to it during the walk, the last of the whole list after
+    /// `--delete-before`, and the destination root when no pass has run yet
+    /// (`--delete-after`, or `--force` alone).
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `delete.c:109` - `delete_dir_contents()` lists through
+    ///   `get_dirlist()`, whose `flist.c:1719` test reads `filesystem_dev`
+    /// - `generator.c:1790`, `:2190`, `:2525` - its callers
+    /// - `main.c:783` - `filesystem_dev` starts as the root's device
     #[cfg(unix)]
-    fn mount_boundary_dev(&self, dest_dir: &Path) -> Option<u64> {
-        use std::os::unix::fs::MetadataExt;
+    fn make_room_device(&self, dest_dir: &Path, name: &Path) -> Option<u64> {
         if self.config.flags.one_file_system == 0 {
             return None;
         }
-        std::fs::metadata(dest_dir).ok().map(|m| m.dev())
+        // Under INC_RECURSE each sub-list is swept just before its entries are
+        // generated, so the sweep itself holds the answer.
+        let swept = if crate::receiver::ndx_stream::FlistMarkerSink::inc_recurse(self) {
+            self.delete_devices
+                .borrow()
+                .as_ref()
+                .map(engine::delete::DeleteDevices::current)
+        } else {
+            None
+        };
+        let pass = if !self.delete_pass_is_early() {
+            None
+        } else if swept.is_some() {
+            swept
+        } else {
+            // The whole-list drivers generate some entries ahead of their one
+            // sweep, so the answer comes from the list, not from its progress.
+            let changes = self
+                .delete_device_changes
+                .get_or_init(|| self.whole_list_devices(dest_dir));
+            let last = if self.config.deletion.delete_before {
+                changes.last()
+            } else {
+                let order = self.list_order();
+                let entry = make_entry(name, false);
+                changes
+                    .iter()
+                    .rev()
+                    .find(|(dir, _)| order(&make_entry(dir, true), &entry).is_lt())
+            };
+            last.map(|(_, device)| *device)
+        };
+        pass.or_else(|| self.dest_device(dest_dir, true))
+    }
+
+    /// The content directories of the whole list at which the delete pass
+    /// changes device, in list order, each with its new device. Empty when an
+    /// earlier I/O error keeps the pass from running.
+    ///
+    /// upstream: generator.c:351-361 `delete_in_dir()`.
+    #[cfg(unix)]
+    fn whole_list_devices(&self, dest_dir: &Path) -> Vec<(PathBuf, u64)> {
+        let io_error =
+            self.flist_reader_io_error() | self.flist_io_error | self.delete_io_error.get();
+        if io_error & crate::generator::io_error_flags::IOERR_GENERAL != 0
+            && !self.config.deletion.ignore_errors
+        {
+            return Vec::new();
+        }
+        let mut dirs: Vec<&FileEntry> = self
+            .file_list
+            .iter()
+            .filter(|entry| entry.is_dir() && entry.content_dir())
+            .collect();
+        let order = self.list_order();
+        dirs.sort_by(|a, b| order(a, b));
+        let mut devices = None;
+        let mut changes: Vec<(PathBuf, u64)> = Vec::new();
+        for entry in dirs {
+            let dir = entry.path();
+            let dest_path = if dir.as_os_str() == "." {
+                dest_dir.to_path_buf()
+            } else {
+                dest_dir.join(dir)
+            };
+            let admitted =
+                self.admit_delete_dir(&mut devices, dest_dir, dir, &dest_path, entry.top_dir());
+            if let Some(device) = admitted
+                && changes.last().is_none_or(|(_, last)| *last != device)
+            {
+                changes.push((dir.clone(), device));
+            }
+        }
+        changes
+    }
+
+    /// The comparator the session's protocol sorts the file list with.
+    fn list_order(&self) -> fn(&FileEntry, &FileEntry) -> Ordering {
+        if self.protocol.as_u8() < 29 {
+            protocol::flist::compare_file_entries_pre29
+        } else {
+            compare_file_entries
+        }
     }
 
     /// Builds the serial executor's bookkeeping for one sweep or replay.
@@ -2148,7 +2244,26 @@ impl ReceiverContext {
         dest_path: &Path,
         top_dir: bool,
     ) -> Option<u64> {
-        let mut devices = self.delete_devices.borrow_mut();
+        self.admit_delete_dir(
+            &mut self.delete_devices.borrow_mut(),
+            dest_dir,
+            dir_relative,
+            dest_path,
+            top_dir,
+        )
+    }
+
+    /// Moves `devices` to the next directory of a delete pass and returns its
+    /// device, or `None` when the rule keeps the pass out of the directory.
+    #[cfg(unix)]
+    fn admit_delete_dir(
+        &self,
+        devices: &mut Option<engine::delete::DeleteDevices>,
+        dest_dir: &Path,
+        dir_relative: &Path,
+        dest_path: &Path,
+        top_dir: bool,
+    ) -> Option<u64> {
         let devices = devices.get_or_insert_with(|| {
             engine::delete::DeleteDevices::new(self.dest_device(dest_dir, true).unwrap_or(0))
         });
@@ -2372,11 +2487,7 @@ impl ReceiverContext {
         // directories, which a component-wise path sort does not give:
         // upstream puts `a.b` before `a`.
         if one_file_system {
-            let list_order = if self.protocol.as_u8() < 29 {
-                protocol::flist::compare_file_entries_pre29
-            } else {
-                compare_file_entries
-            };
+            let list_order = self.list_order();
             let mut keyed: Vec<(FileEntry, PathBuf)> = dirs_to_scan
                 .into_iter()
                 .map(|dir| (make_entry(&dir, true), dir))
@@ -2603,23 +2714,12 @@ impl ReceiverContext {
         #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
         writer: &mut W,
     ) -> io::Result<bool> {
-        // upstream: generator.c:345-356 - the `-x` boundary is the transfer
-        // root's device; a child on another device is a mount point that pins
-        // its parent non-empty.
-        #[cfg(unix)]
-        let boundary_dev: Option<u64> = if self.config.flags.one_file_system >= 1 {
-            use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(dest_dir).ok().map(|m| m.dev())
-        } else {
-            None
-        };
-
         let mut state = CappedDeleteState {
             dest_dir,
             #[cfg(unix)]
             sandbox,
             #[cfg(unix)]
-            boundary_dev,
+            boundary_dev: self.make_room_device(dest_dir, relative),
             limit: self.config.deletion.max_delete.unwrap_or(u64::MAX),
             deleted: u64::from(self.effective_del_stats().total()),
             skipped: 0,

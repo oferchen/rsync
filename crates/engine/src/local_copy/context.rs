@@ -28,6 +28,8 @@ use super::sync_xattrs_if_requested;
 #[cfg(all(any(unix, windows), feature = "acl"))]
 use super::{apply_source_acls_if_requested, sync_acls_if_requested};
 
+#[cfg(unix)]
+use super::transcode_filename_component;
 use super::{
     BackupCopyError, BackupCopyStep, BackupDirCache, BackupFailure, CopyComparison, DeleteTiming,
     DestinationWriteGuard, HardLinkTracker, LiteralLatch, LocalCopyAction, LocalCopyArgumentError,
@@ -358,6 +360,13 @@ pub(crate) struct CopyContext<'a> {
     /// Filesystems the `-x` delete pass has opened, once it has begun.
     #[cfg(unix)]
     delete_devices: Option<crate::delete::DeleteDevices>,
+    /// The same rule advanced as the walk reaches each directory, also where
+    /// the deletions themselves are put off. See `make_room_device`.
+    #[cfg(unix)]
+    delete_walk_devices: Option<crate::delete::DeleteDevices>,
+    /// The device a `--delete-before` pass over several operands ends on.
+    #[cfg(unix)]
+    delete_before_device: Option<u64>,
     /// `true` when the operands are not walked in file-list order. An operand
     /// then opens its filesystem to its own directories only, so that the
     /// order can never make the pass delete more than upstream does.

@@ -645,6 +645,11 @@ pub struct ReceiverContext {
     #[cfg(unix)]
     pub(in crate::receiver) delete_devices:
         std::cell::RefCell<Option<engine::delete::DeleteDevices>>,
+    /// Where the `--one-file-system` device changes in the file list, for the
+    /// drivers that hold the whole list. See `whole_list_devices`.
+    #[cfg(unix)]
+    pub(in crate::receiver) delete_device_changes:
+        std::cell::OnceCell<Vec<(std::path::PathBuf, u64)>>,
     /// Directories this run created before its delete pass, which the
     /// `--one-file-system` rule does not judge by their own device (see
     /// [`note_created_dir`](Self::note_created_dir)).
@@ -889,6 +894,8 @@ impl ReceiverContext {
             delayed_capped_deletions: std::cell::RefCell::new(Vec::new()),
             #[cfg(unix)]
             delete_devices: std::cell::RefCell::new(None),
+            #[cfg(unix)]
+            delete_device_changes: std::cell::OnceCell::new(),
             #[cfg(unix)]
             created_dirs: std::cell::RefCell::new(std::collections::HashSet::new()),
             #[cfg(all(unix, test))]

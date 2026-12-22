@@ -68,6 +68,16 @@ mod delete_one_file_system {
             mode: LocalCopyExecution,
             options: LocalCopyOptions,
         ) -> LocalCopySummary {
+            self.try_run(operands, mode, options)
+                .expect("copy succeeds")
+        }
+
+        fn try_run(
+            &self,
+            operands: &[&str],
+            mode: LocalCopyExecution,
+            options: LocalCopyOptions,
+        ) -> Result<LocalCopySummary, LocalCopyError> {
             let source = self.temp.path().join("s");
             let mut args: Vec<OsString> = operands
                 .iter()
@@ -90,7 +100,6 @@ mod delete_one_file_system {
                 },
                 || plan.execute_with_options(mode, options),
             )
-            .expect("copy succeeds")
         }
 
         #[track_caller]
@@ -328,5 +337,146 @@ mod delete_one_file_system {
             assert_eq!(run(LocalCopyExecution::Apply).items_deleted(), 1);
             fixture.check(&["top/sub/extra"], &["top/stale"], timing);
         }
+    }
+
+    /// The reported data loss. `top` is mounted and holds the directory `x`
+    /// where the source has a file; `x/m` is back on the root's filesystem.
+    /// Once the delete pass is in `top`, `x/m` is a mount point and keeps its
+    /// files. With `--delete-after` no pass has run yet, so the root's device
+    /// decides and it is the ordinary `x/sub` that stays.
+    ///
+    /// upstream: delete.c:109, :144-152 with the `filesystem_dev` of
+    /// generator.c:351-361.
+    #[test]
+    fn a_directory_in_the_way_keeps_the_mount_inside_it() {
+        for timing in TIMINGS {
+            let fixture = Fixture::new(
+                &["top/x"],
+                &["top/x/stale", "top/x/m/extra", "top/x/sub/extra"],
+                &[("top", MOUNT), ("top/x/m", ROOT)],
+            );
+            let result = fixture.try_run(&["top"], LocalCopyExecution::Apply, options(timing));
+            assert!(result.is_err(), "x cannot be replaced: {timing:?}");
+            let (kept, gone) = if timing == Timing::After {
+                ("top/x/sub/extra", "top/x/m/extra")
+            } else {
+                ("top/x/m/extra", "top/x/sub/extra")
+            };
+            fixture.check(&[kept], &["top/x/stale", gone], timing);
+        }
+    }
+
+    /// Without the inner mount nothing in `x` is foreign, so the file takes its
+    /// place instead of failing the run.
+    #[test]
+    fn an_ordinary_directory_in_the_way_on_a_mounted_operand_is_cleared() {
+        for timing in [Timing::Before, Timing::During, Timing::Delay] {
+            let fixture = Fixture::new(
+                &["top/x"],
+                &["top/x/stale", "top/x/sub/extra"],
+                &[("top", MOUNT)],
+            );
+            fixture.run(&["top"], LocalCopyExecution::Apply, options(timing));
+            assert!(
+                fixture.temp.path().join("d/top/x").is_file(),
+                "x was replaced: {timing:?}"
+            );
+        }
+    }
+
+    /// `--delete-before` has listed `z` by the time `top/x` is replaced, so the
+    /// root's device decides there; a pass during the walk is still in `top`,
+    /// also when its deletions are put off to the end.
+    ///
+    /// upstream: generator.c:2839-2840 against generator.c:1961-1964.
+    #[test]
+    fn delete_before_decides_by_the_last_operand() {
+        for (timing, survives) in [
+            (Timing::Before, true),
+            (Timing::During, false),
+            (Timing::Delay, false),
+        ] {
+            let fixture = Fixture::new(
+                &["top/x", "z/f"],
+                &["top/x/sub/extra", "z/stale"],
+                &[("top", MOUNT)],
+            );
+            let result = fixture.try_run(
+                &["top", "z"],
+                LocalCopyExecution::Apply,
+                options(timing).force_replacements(true),
+            );
+            assert_eq!(result.is_err(), survives, "{timing:?}");
+            if survives {
+                fixture.check(&["top/x/sub/extra"], &["z/stale"], timing);
+            } else {
+                fixture.check(&["top/x"], &["top/x/sub/extra", "z/stale"], timing);
+            }
+        }
+    }
+
+    /// `zz` is gone from the source and sorts ahead of the directory `top`.
+    /// Only `--delete-before` has been in `top` by then, which makes `zz/sub`,
+    /// on the root's filesystem, a mount point.
+    ///
+    /// upstream: generator.c:1786-1792.
+    #[test]
+    fn a_missing_operand_is_deleted_on_the_filesystem_of_the_pass() {
+        for timing in TIMINGS {
+            let fixture = Fixture::new(
+                &["top/f"],
+                &["top/stale", "zz/stale", "zz/sub/extra"],
+                &[("top", MOUNT)],
+            );
+            fixture.run(
+                &["top", "zz"],
+                LocalCopyExecution::Apply,
+                options(timing).delete_missing_args(true),
+            );
+            if timing == Timing::Before {
+                fixture.check(&["zz/sub/extra"], &["zz/stale"], timing);
+            } else {
+                fixture.check(&[], &["zz", "top/stale"], timing);
+            }
+        }
+    }
+
+    /// `src/` fills the root, so the root's device decides for `x`. That the
+    /// destination also has a mounted directory called `src` is a coincidence.
+    #[test]
+    fn a_destination_directory_named_like_the_operand_decides_nothing() {
+        for timing in TIMINGS {
+            let fixture = Fixture::new(
+                &["src/x"],
+                &["x/sub/extra", "src/extra"],
+                &[("src", MOUNT)],
+            );
+            fixture.run(&["src/"], LocalCopyExecution::Apply, options(timing));
+            assert!(
+                fixture.temp.path().join("d/x").is_file(),
+                "x was replaced: {timing:?}"
+            );
+            fixture.check(&["src/extra"], &[], timing);
+        }
+    }
+
+    /// A missing operand may itself be a mount point: it is entered, and what
+    /// lies inside is judged against the device of the pass.
+    ///
+    /// upstream: generator.c:1786-1790 calls delete_item() without a look at
+    /// the mount flag; delete.c:144-152 applies to its contents only.
+    #[test]
+    fn a_missing_operand_on_a_mount_point_is_entered() {
+        let fixture = Fixture::new(
+            &["top/f"],
+            &["gone/in/f", "gone/r/f"],
+            &[("gone", MOUNT), ("gone/r", ROOT)],
+        );
+        fixture.run(
+            &["top", "gone"],
+            LocalCopyExecution::Apply,
+            options(Timing::During).delete_missing_args(true),
+        );
+        fixture.check(&["gone/in/f"], &["gone/r"], Timing::During);
     }
 }
