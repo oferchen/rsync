@@ -1374,13 +1374,25 @@ fn assert_batches_replay_as_copied(build: &dyn Fn(&Path), flags: &[&str], operan
 /// Operands that hold the same name put it in the file list twice. The reader
 /// clears one of the two and refuses a record that names the cleared one
 /// (flist.c:3609-3646, receiver.c:890-898); two `dir/` operands always share
-/// the name ".".
+/// the name ".". A shared directory sends one merged list, under the first of
+/// the two (flist.c:2683-2697).
 #[test]
 fn batch_of_operands_with_a_common_name_replays() {
     let build = |src: &Path| {
         for name in [
-            "one/d/b", "one/z", "one/both", "one/x", "one/w/in", "two/c/q", "two/y", "two/both",
-            "two/x/in", "two/w",
+            "one/d/b",
+            "one/z",
+            "one/both",
+            "one/x",
+            "one/w/in",
+            "one/c/p",
+            "one/c/r/s",
+            "two/c/r/t",
+            "two/c/q",
+            "two/y",
+            "two/both",
+            "two/x/in",
+            "two/w",
         ] {
             let path = src.join(name);
             fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
