@@ -333,16 +333,7 @@ impl GeneratorContext {
                 continue;
             }
             if send_implied_dirs {
-                let walked = self.file_list.len() - line_start;
-                let complete = self.emit_files_from_parents(entry, &mut last_parent)?;
-                self.move_tail_ahead_of(line_start, walked);
-                // upstream: flist.c:2536-2537, :2990-2991 - under INC_RECURSE
-                // the line is sent from its parent's list, so without that
-                // parent it is not sent at all.
-                if !complete && self.inc_recurse() {
-                    last_parent = None;
-                    self.truncate_file_list(self.file_list.len() - walked);
-                }
+                self.put_parents_ahead_of_line(entry, line_start, &mut last_parent)?;
             }
         }
 
@@ -499,6 +490,44 @@ impl GeneratorContext {
         reorder_source_inodes(&mut self.source_inodes, 0, &self.send_positions);
     }
 
+    /// Sends the parents of the line whose entries start at `line_start`, ahead
+    /// of them.
+    ///
+    /// When a parent cannot be looked at, the line's own entries are dropped
+    /// too: a receiver aborts the whole transfer on a name whose parent is not
+    /// in the list.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2536-2537`, `:2990-2991` - under INC_RECURSE the line is sent
+    ///   from its parent's list, so without that parent it is not sent
+    /// - `flist.c:1672-1697` `make_file()` - otherwise the line is looked at
+    ///   once more after its parents, and fails like they did
+    pub(in crate::generator) fn put_parents_ahead_of_line(
+        &mut self,
+        entry: &super::filters::FilesFromEntry,
+        line_start: usize,
+        last_parent: &mut Option<(PathBuf, PathBuf)>,
+    ) -> io::Result<()> {
+        let walked = self.file_list.len() - line_start;
+        let complete = self.emit_files_from_parents(entry, last_parent)?;
+        self.move_tail_ahead_of(line_start, walked);
+        if complete {
+            return Ok(());
+        }
+        if self.inc_recurse() {
+            *last_parent = None;
+        } else {
+            let follow = entry.name_type.follows_symlink();
+            match self.resolve_symlink_metadata(&entry.path, &entry.base, follow) {
+                Ok(_) => return Ok(()),
+                Err(error) => self.report_child_stat_error(&entry.path, &error, false),
+            }
+        }
+        self.truncate_file_list(self.file_list.len() - walked);
+        Ok(())
+    }
+
     /// Sends the implied parent directories of a `--files-from` line that
     /// passed its checks, except those shared with the previous line that
     /// sent any.
@@ -517,7 +546,7 @@ impl GeneratorContext {
     ///   filter list (:2468), sets `copy_links = xfer_dirs = 1` (:2506) so each
     ///   component is stat'd following symlinks, and sends each component with
     ///   ALL_FILTERS (:2512, :2519)
-    pub(in crate::generator) fn emit_files_from_parents(
+    fn emit_files_from_parents(
         &mut self,
         entry: &super::filters::FilesFromEntry,
         last_parent: &mut Option<(PathBuf, PathBuf)>,

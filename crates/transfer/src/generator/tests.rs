@@ -4307,19 +4307,23 @@ mod files_from {
 
     /// The parents of a line are looked at after the line itself. WHY: one that
     /// was replaced in between must not give the mode and time of a directory
-    /// outside the confinement root, and one that is gone is reported. Neither
-    /// is sent, and the caller learns that the line has no parent.
+    /// outside the confinement root, and one that is gone must not leave the
+    /// line behind without its parent: the receiver aborts the whole transfer
+    /// on that. Each is reported, and nothing is sent.
     ///
     /// upstream: flist.c:2501-2519 - the ownership walk stays on for the
-    /// parents; flist.c:1689-1697 `make_file()` reports the failed stat.
+    /// parents; flist.c:1672-1697 `make_file()` reports the failed stat of each
+    /// parent and, without INC_RECURSE, of the line.
     #[cfg(unix)]
     #[test]
-    fn a_parent_replaced_after_its_line_was_checked_is_not_sent() {
+    fn a_line_whose_parent_is_replaced_or_gone_is_not_sent() {
         use fast_io::confinement::{LocalInsecureLinks, install_local_session};
 
         use super::super::io_error_flags::{IOERR_GENERAL, IOERR_VANISHED};
 
-        for replaced in [true, false] {
+        for (replaced, inc_recurse) in [(true, false), (true, true), (false, false), (false, true)]
+        {
+            let cell = format!("replaced {replaced}, inc_recurse {inc_recurse}");
             let temp_dir = TempDir::new().unwrap();
             let top = temp_dir.path().canonicalize().unwrap();
             let (root, src) = (top.join("root"), top.join("root/src"));
@@ -4335,37 +4339,49 @@ mod files_from {
             config.connection.confine_root = Some(root.clone());
             install_local_session(LocalInsecureLinks::default(), Some(root));
             let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+            ctx.compat_flags = inc_recurse.then_some(CompatibilityFlags::INC_RECURSE);
             ctx.hold_files_from_base(&src).unwrap();
             let entries = ctx
                 .resolve_files_from_paths(&[src.clone()], &mut Cursor::new(b"d/f\0\0".to_vec()))
                 .unwrap()
                 .expect("the list is active");
+            let line = &entries[0];
+            let sent = ctx.walk_source_entry(&line.base, &line.path, true, line.name_type, false);
+            assert!(sent.unwrap(), "{cell}");
+            assert_eq!(ctx.file_list().len(), 1, "{cell}");
 
             std::fs::rename(src.join("d"), top.join("moved")).unwrap();
             if replaced {
                 std::os::unix::fs::symlink(top.join("outside"), src.join("d")).unwrap();
             }
-            let complete = ctx.emit_files_from_parents(&entries[0], &mut None).unwrap();
-            assert!(!complete, "replaced {replaced}");
-            assert_eq!(ctx.file_list().len(), 0, "replaced {replaced}");
-            let shown = src.join("d").display().to_string();
-            let (line, io_error) = if replaced {
-                let eloop = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
-                let cause = engine::local_copy::upstream_io_error(&eloop);
-                (
-                    format!("rsync: [sender] readlink_stat(\"{shown}\") failed: {cause}\n"),
-                    IOERR_GENERAL,
-                )
-            } else {
-                (format!("file has vanished: \"{shown}\"\n"), IOERR_VANISHED)
-            };
+            ctx.put_parents_ahead_of_line(line, 0, &mut None).unwrap();
+            assert_eq!(ctx.file_list().len(), 0, "{cell}");
+            let failed: &[&str] = if inc_recurse { &["d"] } else { &["d", "d/f"] };
+            let eloop = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
+            let cause = engine::local_copy::upstream_io_error(&eloop);
+            let expected: Vec<_> = failed
+                .iter()
+                .map(|name| {
+                    let shown = src.join(name).display().to_string();
+                    if replaced {
+                        format!("rsync: [sender] readlink_stat(\"{shown}\") failed: {cause}\n")
+                    } else {
+                        format!("file has vanished: \"{shown}\"\n")
+                    }
+                })
+                .collect();
             let printed: Vec<_> = ctx
                 .pending_flist_diagnostics
                 .iter()
                 .map(|(_, text)| text.clone())
                 .collect();
-            assert_eq!(printed, [line], "replaced {replaced}");
-            assert_eq!(ctx.io_error, io_error, "replaced {replaced}");
+            assert_eq!(printed, expected, "{cell}");
+            let io_error = if replaced {
+                IOERR_GENERAL
+            } else {
+                IOERR_VANISHED
+            };
+            assert_eq!(ctx.io_error, io_error, "{cell}");
         }
     }
 
