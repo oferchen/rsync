@@ -327,6 +327,10 @@ enum Link {
     Relative(&'static str),
     /// A symlink with the absolute path of this entry of the fixture.
     Absolute(&'static str),
+    /// A symlink with the path of this entry, but without its drive. Windows
+    /// stores it as relative; Cygwin's `readlink()` returns an absolute path
+    /// (winsup/cygwin/path.cc:2867-2873, release 3.6.12; read, not run).
+    DriveRelative(&'static str),
     /// A junction to this entry; its target is always absolute.
     Junction(&'static str),
     /// A symlink through a mapped drive letter.
@@ -346,6 +350,12 @@ impl Link {
         match self {
             Self::Relative(target) => symlink(Path::new(target))?,
             Self::Absolute(target) => symlink(&native(&root.join(target)))?,
+            Self::DriveRelative(target) => {
+                let path = native(&root.join(target));
+                let mut parts = path.components();
+                parts.next();
+                symlink(parts.as_path())?;
+            }
             Self::Junction(target) => junction(&root.join(target), link)?,
             Self::MappedDrive(target) => {
                 let drive = Drive::map(root)?;
@@ -756,8 +766,13 @@ fn a_local_copy_changes_nothing_behind_a_link_that_leaves_the_destination() {
             Link::Junction("outside"),
             false,
         ),
+        (
+            "outside, drive-relative (inferred)",
+            Link::DriveRelative("outside"),
+            false,
+        ),
     ];
-    let planned = 31;
+    let planned = 41;
     let mut report = Rows::default();
     for (place, link, inside) in links {
         let new_file: &[&str] = &["real/", "real/n=n", "real/old=o", "sub@"];
