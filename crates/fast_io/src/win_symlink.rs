@@ -42,7 +42,11 @@ pub enum WindowsDirLink {
 ///
 /// Same as [`std::fs::read_link`].
 pub fn read_link_target(link: &Path) -> io::Result<PathBuf> {
-    std::fs::read_link(link).map(|target| crate::plain_path(&target).into_owned())
+    let target = std::fs::read_link(link)?;
+    if let std::borrow::Cow::Owned(plain) = crate::plain_path(&target) {
+        return Ok(plain);
+    }
+    Ok(target)
 }
 
 /// The target to store for a link to `target`.
