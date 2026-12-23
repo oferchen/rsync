@@ -81,8 +81,8 @@ pub(in crate::generator) enum LineParents {
 pub(in crate::generator) struct LastParent {
     base: PathBuf,
     dir: PathBuf,
-    /// Not all of them are in the list; the line was a name to delete.
-    incomplete: bool,
+    /// How many of them, from the top, are in the list.
+    pub(in crate::generator) sent: usize,
 }
 
 impl GeneratorContext {
@@ -515,7 +515,7 @@ impl GeneratorContext {
     ///
     /// When a parent cannot be sent, the line's own entries are dropped too: a
     /// receiver aborts the whole transfer on a name whose parent is not in the
-    /// list. The next line looks at its parents afresh.
+    /// list. The next line looks at that parent afresh.
     ///
     /// # Upstream Reference
     ///
@@ -543,22 +543,13 @@ impl GeneratorContext {
             .file_list
             .get(line_start)
             .is_some_and(|line| line.mode() == 0);
-        if !to_delete && last_parent.as_ref().is_some_and(|last| last.incomplete) {
-            *last_parent = None;
-        }
-        let parents = self.emit_files_from_parents(entry, last_parent)?;
+        let without_parents = to_delete && !self.inc_recurse();
+        let parents = self.emit_files_from_parents(entry, without_parents, last_parent)?;
         self.move_tail_ahead_of(line_start, walked);
-        if parents == LineParents::Sent {
-            return Ok(());
-        }
-        if to_delete && parents == LineParents::Failed && !self.inc_recurse() {
-            if let Some(last) = last_parent {
-                last.incomplete = true;
-            }
+        if parents == LineParents::Sent || (without_parents && parents == LineParents::Failed) {
             return Ok(());
         }
         self.report_line_without_parent(entry, parents);
-        *last_parent = None;
         self.truncate_file_list(self.file_list.len() - walked);
         Ok(())
     }
@@ -601,7 +592,8 @@ impl GeneratorContext {
     ///
     /// `last_parent` is that previous line's base and parent directory. A
     /// parent sent for an older line goes out again, and the receiver merges
-    /// the duplicates in `flist_sort_and_clean()`.
+    /// the duplicates in `flist_sort_and_clean()`. A parent that could not be
+    /// sent is shared only by a line that goes out `without_parents`.
     ///
     /// # Upstream Reference
     ///
@@ -613,6 +605,7 @@ impl GeneratorContext {
     pub(in crate::generator) fn emit_files_from_parents(
         &mut self,
         entry: &super::filters::FilesFromEntry,
+        without_parents: bool,
         last_parent: &mut Option<LastParent>,
     ) -> io::Result<LineParents> {
         let Some(parent) = entry
@@ -624,15 +617,18 @@ impl GeneratorContext {
         else {
             return Ok(LineParents::Sent);
         };
-        let Some(shared) = self.shared_parent_depth(last_parent.as_ref(), &entry.base, parent)
-        else {
-            return Ok(LineParents::Sent);
+        let depth = parent.components().count();
+        let listed = last_parent.as_ref().map_or(0, |last| last.sent);
+        let shared = match self.shared_parent_depth(last_parent.as_ref(), &entry.base, parent) {
+            Some(shared) => shared.min(listed),
+            None if without_parents || depth <= listed => return Ok(LineParents::Sent),
+            None => listed,
         };
         let mut parents = LineParents::Sent;
-        *last_parent = Some(LastParent {
+        let last = last_parent.insert(LastParent {
             base: entry.base.clone(),
             dir: parent.to_path_buf(),
-            incomplete: false,
+            sent: shared,
         });
         let mut ancestor = PathBuf::new();
         for (depth, component) in parent.components().enumerate() {
@@ -691,6 +687,7 @@ impl GeneratorContext {
             // a real upstream receiver does not scan them for --delete.
             mark_implied_dir(&mut file_entry);
             self.push_file_item(file_entry, full);
+            last.sent += 1;
         }
         Ok(parents)
     }

@@ -4161,6 +4161,37 @@ mod files_from {
         }
     }
 
+    /// WHY: the lines between two names to delete change nothing about the
+    /// parent they share, so rsync 3.5.2 reports it once and sends `d` once. A
+    /// line without a parent and one whose parent is in the list are both such.
+    ///
+    /// upstream: flist.c:2477-2494 - `lastpath` stays when nothing is looked at
+    #[cfg(unix)]
+    #[test]
+    fn a_line_between_two_names_to_delete_repeats_nothing_like_rsync_352() {
+        let cases: [(&[u8], &[&str], &str); 2] = [
+            (b"gone/x\0top\0gone/y", &["gone/x", "gone/y", "top"], "gone"),
+            (
+                b"d/gone/x\0d/f\0d/gone/y",
+                &["d", "d/f", "d/gone/x", "d/gone/y"],
+                "d/gone",
+            ),
+        ];
+        for (list, sent, missing) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            std::fs::write(src.join("top"), "top").unwrap();
+            let (mut names, lines, _) =
+                files_from_outcome_with(&src, list, true, false, Vec::new(), |ctx| {
+                    ctx.config.file_selection.delete_missing_args = true;
+                });
+            names.sort_unstable();
+            assert_eq!(names, sent);
+            let vanished = format!("file has vanished: \"{}\"\n", src.join(missing).display());
+            assert_eq!(lines, [vanished]);
+        }
+    }
+
     /// WHY: a name to delete may go out without its parent, any other line may
     /// not. When the directory is back for the next line, that line has to look
     /// at it, or the receiver aborts the whole transfer.
@@ -4457,7 +4488,8 @@ mod files_from {
             ctx.put_parents_ahead_of_line(line, 0, &mut last_parent)
                 .unwrap();
             assert_eq!(ctx.file_list().len(), 0, "{cell}");
-            assert_eq!(last_parent, None, "the next line looks again: {cell}");
+            let listed = last_parent.map(|last| last.sent);
+            assert_eq!(listed, Some(0), "the next line looks again: {cell}");
             let failed = match (now, inc_recurse) {
                 (Now::File, _) => vec![name],
                 (_, true) => vec!["d"],
@@ -4525,7 +4557,9 @@ mod files_from {
 
             std::fs::rename(src.join("d"), src.join("aside")).unwrap();
             std::fs::write(src.join("d"), "a file").unwrap();
-            let parents = ctx.emit_files_from_parents(&entries[0], &mut None).unwrap();
+            let parents = ctx
+                .emit_files_from_parents(&entries[0], false, &mut None)
+                .unwrap();
             assert_eq!(parents, LineParents::NotADirectory);
             assert_eq!(ctx.pending_flist_diagnostics.len(), 0);
 
