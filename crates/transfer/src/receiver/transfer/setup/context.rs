@@ -793,7 +793,12 @@ impl ReceiverContext {
             dest_arg.map_or_else(|| "<NULL>".into(), |arg| arg.to_string_lossy())
         );
 
-        self.reject_daemon_excluded_destination(&dest_dir)?;
+        // upstream: main.c:725-726 - get_local_name() returns before any check
+        // or change_dir() of the destination in listing mode.
+        let list_only = self.config.flags.list_only;
+        if !list_only {
+            self.reject_daemon_excluded_destination(&dest_dir)?;
+        }
 
         // upstream: main.c:1259-1288 - the daemon receiver vets the client's
         // alternate-basis directories against the module filter list right after
@@ -828,7 +833,7 @@ impl ReceiverContext {
         // enters through the ownership walk, so a foreign-owned symlink is
         // refused at the step that names it. The walked descriptor is pinned
         // below. The daemon server keeps its anchored arm instead.
-        let entered = if self.is_empty_client_flist(file_count) {
+        let entered = if self.is_empty_client_flist(file_count) || list_only {
             EnteredRoot::unentered(DestRoot::Present)
         } else {
             ensure_dest_root(
@@ -1323,9 +1328,12 @@ impl ReceiverContext {
         if file_count > 1 || trailing_slash || self.is_empty_client_flist(file_count) {
             return dest_dir;
         }
+        if self.config.flags.list_only {
+            return dest_dir;
+        }
         if file_count == 1 && self.config.flags.skip_dest_writes() {
-            // Dry-run and list-only never touch disk, so the directory-vs-file
-            // ambiguity does not change observable output. Keep behaviour stable.
+            // A dry run never touches disk, so the directory-vs-file ambiguity
+            // does not change observable output. Keep behaviour stable.
             return dest_dir;
         }
         // An existing directory at the operand keeps the directory branch

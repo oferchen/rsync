@@ -568,6 +568,49 @@ fn nothing_to_send_leaves_a_lone_destination_name_alone() {
     }
 }
 
+/// A listing never looks at the destination: a missing parent, a file and a
+/// name below a file are all fine, with or without an entry to list.
+///
+/// upstream: main.c:725-726 `get_local_name()` returns first for `list_only`.
+#[test]
+fn a_listing_does_not_look_at_the_destination() {
+    for (client, server) in pairings() {
+        for (mode, destinations) in [
+            (Mode::Local, &["new", "no/new", "file", "file/x"][..]),
+            (Mode::Push, &["new", "no/new", "file", "file/x"][..]),
+            (Mode::DaemonPush, &["new", "no/new"][..]),
+        ] {
+            for destination in destinations {
+                for (source, listed, code, rows) in [
+                    ("src/", true, 0, 0),
+                    ("src/missing", false, 23, 0),
+                    ("src/a", false, 0, 1),
+                ] {
+                    let fixture = Fixture::new();
+                    fs::write(fixture.root.join("file"), "old").expect("write file");
+                    let mut command = fixture.command(&client, &server, mode);
+                    command.args(["-r", "--list-only"]);
+                    if listed {
+                        fixture.add_list(&mut command, List::File(b""));
+                    }
+                    command.args(fixture.operands(mode, source, destination));
+                    let before = tree(&fixture.root);
+                    let (got, stdout, stderr) = Fixture::run(command);
+                    let cell = format!(
+                        "{mode:?} {source} {destination}, {} to {}: {stderr}",
+                        client.display(),
+                        server.display()
+                    );
+                    assert_eq!(got, Some(code), "{cell}");
+                    assert_eq!(stdout.lines().count(), rows, "{cell}");
+                    assert_eq!(stderr.is_empty(), code == 0, "{cell}");
+                    assert_eq!(tree(&fixture.root), before, "{cell}");
+                }
+            }
+        }
+    }
+}
+
 /// A local copy and a push still look at the destination: `new/` is created,
 /// `new` is not, and a missing parent is exit 3. A pull client skips all of it
 /// when the list is empty (main.c:1443).
