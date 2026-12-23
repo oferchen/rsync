@@ -70,14 +70,7 @@ impl FilesFromBase {
         let physical = std::fs::canonicalize(path)?;
         resolved();
         let dir = if crate::confinement::session_confinement_root().is_some() {
-            let start = walk_openat(
-                rustix::fs::CWD,
-                OsStr::new("/"),
-                traversal_dir_flags(),
-                Mode::empty(),
-            )?;
-            let below = physical.strip_prefix("/").unwrap_or(&physical);
-            crate::dir_sandbox::open_dir_beneath_nofollow(start.as_fd(), below)?
+            open_physical(&physical)?
         } else {
             walk_openat(
                 rustix::fs::CWD,
@@ -104,7 +97,35 @@ impl FilesFromBase {
         path.strip_prefix(&self.path).unwrap_or(path)
     }
 
+    /// Refuses a base that its physical path no longer names.
+    ///
+    /// The entries are judged by that path, so a base moved out of the
+    /// confinement root would still look inside. One moved within the root is
+    /// refused too. Without a root nothing is judged and nothing is checked.
+    ///
+    /// upstream: `rsync-3.5.2/syscall.c:449-462` `ona_open()` reads `getcwd()`
+    /// for every walk, and refuses the entry once that is outside.
+    fn check_still_named(&self) -> io::Result<()> {
+        if crate::confinement::session_confinement_root().is_none() {
+            return Ok(());
+        }
+        let moved = || io::Error::from_raw_os_error(libc::ELOOP);
+        let named = open_physical(&self.physical).map_err(|error| match error.raw_os_error() {
+            Some(libc::ENOENT | libc::ENOTDIR | libc::EACCES) => moved(),
+            _ => error,
+        })?;
+        let (named, held) = (rustix::fs::fstat(&named)?, rustix::fs::fstat(&self.dir)?);
+        if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino) {
+            Ok(())
+        } else {
+            Err(moved())
+        }
+    }
+
+    /// Resolves `entry` from the held base. Every use of the base comes through
+    /// here.
     fn walk(&self, entry: &Path, flags: OFlags) -> io::Result<(OwnedFd, Option<PathBuf>)> {
+        self.check_still_named()?;
         let base = WalkBase {
             dir: self.dir.as_fd(),
             physical: &self.physical,
@@ -231,6 +252,19 @@ impl FilesFromBase {
     }
 }
 
+/// Open the directory a physical path names, refusing every symlink: such a
+/// path contains none unless one was put there since it was resolved.
+fn open_physical(physical: &Path) -> io::Result<OwnedFd> {
+    let start = walk_openat(
+        rustix::fs::CWD,
+        OsStr::new("/"),
+        traversal_dir_flags(),
+        Mode::empty(),
+    )?;
+    let below = physical.strip_prefix("/").unwrap_or(physical);
+    crate::dir_sandbox::open_dir_beneath_nofollow(start.as_fd(), below)
+}
+
 /// Hand back the path-based `meta` only when it names the inode the walk
 /// reached.
 fn same_inode(meta: Metadata, dev: u64, ino: u64) -> io::Result<Metadata> {
@@ -295,6 +329,42 @@ mod tests {
                 "{replaced:?}: a file outside the root was removed: {removed:?}"
             );
             assert!(base.is_err(), "{replaced:?}: the base must be refused");
+        }
+    }
+
+    /// WHY: a base moved out of the root after it was entered is outside, and
+    /// its files may no longer be listed, read or removed through it.
+    #[test]
+    fn a_base_moved_after_it_was_entered_is_refused() {
+        for target in ["outside/moved", "root/elsewhere"] {
+            let (_tmp, top) = confined();
+            let source = top.join("root/src");
+            let file = source.join("f");
+            let base = FilesFromBase::open(&source).expect("enter the base");
+            base.symlink_metadata(&file, false).expect("stat in place");
+            base.open_read(&file, false).expect("open in place");
+            assert_eq!(base.read_dir(&source).expect("list in place"), ["f"]);
+
+            let moved = top.join(target);
+            fs::rename(&source, &moved).expect("move the base");
+            let removed = remove_f(&base, &source);
+            assert!(
+                moved.join("f").exists(),
+                "{target}: a file of a moved base was removed: {removed:?}"
+            );
+            for (what, result) in [
+                ("remove", removed),
+                ("stat", base.symlink_metadata(&file, false).map(drop)),
+                ("open", base.open_read(&file, false).map(drop)),
+                ("list", base.read_dir(&source).map(drop)),
+            ] {
+                let error = result.expect_err(what);
+                assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{target}: {what}");
+            }
+
+            fs::rename(&moved, &source).expect("move it back");
+            remove_f(&base, &source).expect("remove in place");
+            assert!(!file.exists());
         }
     }
 
