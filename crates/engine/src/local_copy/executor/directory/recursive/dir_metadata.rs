@@ -96,7 +96,7 @@ pub(super) fn apply_final_directory_metadata(
     // rename/unlink tries to write into the now read-only directory.
     #[cfg(unix)]
     let restore_mode =
-        keep_directory_writable(context.destination_root(), destination, &metadata_options)?;
+        keep_directory_writable(context.entered_root(), destination, &metadata_options)?;
     #[cfg(not(unix))]
     let restore_mode: Option<u32> = None;
 
@@ -182,7 +182,7 @@ pub(super) fn apply_final_directory_metadata(
 /// which is upstream's observed residue.
 #[cfg(unix)]
 fn keep_directory_writable(
-    root: &Path,
+    entered_root: Option<&Path>,
     destination: &Path,
     metadata_options: &::metadata::MetadataOptions,
 ) -> Result<Option<u32>, LocalCopyError> {
@@ -192,7 +192,7 @@ fn keep_directory_writable(
         return Ok(None);
     }
 
-    let applied = destination_directory_metadata(root, destination)
+    let applied = destination_directory_metadata(entered_root, destination)
         .map_err(|error| LocalCopyError::io("stat", destination, error))?;
     let mode = applied.mode() & 0o7777;
     // upstream: generator.c:1941 - (file->mode & S_IRWXU) != S_IRWXU.
@@ -327,7 +327,7 @@ pub(super) fn enforce_transfer_root_self_lock(
     // directory on disk. The `dest_mode()` exists split runs on the caller's
     // PRE-transfer stat instead - this post-mkdir stat would make a root this
     // run just created look pre-existing and mask the fresh-root self-lock.
-    let existing = destination_directory_metadata(context.destination_root(), destination).ok();
+    let existing = destination_directory_metadata(context.entered_root(), destination).ok();
     if !existing
         .as_ref()
         .is_some_and(fast_io::EntryMetadata::is_dir)

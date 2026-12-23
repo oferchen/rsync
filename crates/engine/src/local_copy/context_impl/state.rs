@@ -100,6 +100,7 @@ impl<'a> CopyContext<'a> {
             claimed_destinations: HashSet::new(),
             backup_dir_cache: BackupDirCache::default(),
             verified_parents: HashMap::new(),
+            root_entered: false,
             emitted_implied_dirs: HashSet::new(),
             expanded_source_roots: Vec::new(),
             sender_names_rooted: false,
@@ -505,6 +506,17 @@ impl<'a> CopyContext<'a> {
     /// `DestinationWriteGuard::new_confined`.
     pub(in crate::local_copy) fn destination_root(&self) -> &Path {
         &self.destination_root
+    }
+
+    /// Records that the destination itself was entered as a directory.
+    pub(in crate::local_copy) const fn mark_root_entered(&mut self) {
+        self.root_entered = true;
+    }
+
+    /// The destination, once it was entered as a directory; see
+    /// `follow_transfer_root()`.
+    pub(in crate::local_copy) fn entered_root(&self) -> Option<&Path> {
+        self.root_entered.then_some(self.destination_root.as_path())
     }
 
     /// Finalization template:

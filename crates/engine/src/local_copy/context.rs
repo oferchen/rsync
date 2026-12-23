@@ -375,6 +375,8 @@ pub(crate) struct CopyContext<'a> {
     /// path's same-filesystem gate. `None` means verified but device not yet
     /// resolved.
     verified_parents: HashMap<PathBuf, Option<u64>>,
+    /// Set once the destination itself was entered as a directory.
+    root_entered: bool,
     /// Relative paths of implied parent directories already surfaced as flist
     /// entries during this transfer (`--relative`). Upstream's
     /// `send_implied_dirs()` (flist.c:2444) relies on `lastpath` plus

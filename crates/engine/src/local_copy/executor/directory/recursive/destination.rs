@@ -51,8 +51,8 @@ impl DestinationState {
 ///
 /// Handles various cases:
 /// - Destination is already a directory: returns `Ready`
-/// - Destination is a symlink to a directory and the transfer root, or
-///   `--keep-dirlinks` is set: returns `Ready`
+/// - Destination is a symlink to a directory and the entered transfer root,
+///   or `--keep-dirlinks` is set: returns `Ready`
 /// - Destination exists but is not a directory: removes it and returns `Missing`
 /// - Destination doesn't exist: returns `Missing`
 /// - The existence gate skips the entry: returns `Skipped` before any removal
@@ -75,7 +75,7 @@ pub(super) fn check_destination_state(
                 gated(context, DestinationEntry::Missing).unwrap_or(DestinationState::Missing)
             );
         }
-        Ok(existing) => follow_transfer_root(context.destination_root(), destination, existing),
+        Ok(existing) => follow_transfer_root(context.entered_root(), destination, existing),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(
                 gated(context, DestinationEntry::Missing).unwrap_or(DestinationState::Missing)

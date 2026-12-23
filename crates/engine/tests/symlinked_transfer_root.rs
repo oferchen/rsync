@@ -294,10 +294,14 @@ mod attributes {
             let elsewhere = fx.real.join("elsewhere");
             fs::create_dir(&elsewhere).expect("create elsewhere");
             link_directory("elsewhere", &fx.real.join("sub"));
+            fs::create_dir(fx.src.join("empty")).expect("create empty");
+            link_directory("elsewhere", &fx.real.join("empty"));
             let options = LocalCopyOptions::default().recursive(true);
             copy(&fx, &[contents_of(&fx.src)], options.keep_dirlinks(keep));
-            let link = fs::symlink_metadata(fx.real.join("sub")).expect("lstat");
-            assert_eq!(link.is_symlink(), keep, "--keep-dirlinks={keep}");
+            for name in ["sub", "empty"] {
+                let link = fs::symlink_metadata(fx.real.join(name)).expect("lstat");
+                assert_eq!(link.is_symlink(), keep, "{name}, --keep-dirlinks={keep}");
+            }
             assert_eq!(elsewhere.join("g").exists(), keep, "--keep-dirlinks={keep}");
             assert_link_kept(&fx, "a link below the root");
         }
