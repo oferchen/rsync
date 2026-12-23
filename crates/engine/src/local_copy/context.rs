@@ -80,7 +80,7 @@ fn path_display_bytes(path: &std::path::Path) -> Vec<u8> {
 }
 use protocol::flist::FileListWriter;
 
-use super::overrides::{backup_rename, create_backup_hard_link};
+use super::overrides::{backup_rename, create_backup_hard_link, set_output_length};
 #[cfg(target_os = "linux")]
 use super::overrides::{cached_parent_device, same_filesystem};
 
@@ -316,6 +316,9 @@ pub(crate) struct CopyContext<'a> {
     /// this flag drives the final `RERR_PARTIAL` (exit 23) exit code.
     // upstream: generator.c:2533-2565, hlink.c:500; log.c:417-418 got_xfer_error
     create_error: bool,
+    /// Destinations that do not hold the contents of their source although the
+    /// copy ran to its end, so `--remove-source-files` must keep the source.
+    undelivered: HashSet<PathBuf>,
     /// Set when the delete emitter reported a genuine swallowed unlink/rmdir
     /// error during the recursive peel (an `EACCES` and friends the walker
     /// logged and stepped over). The pass keeps deleting the rest of the

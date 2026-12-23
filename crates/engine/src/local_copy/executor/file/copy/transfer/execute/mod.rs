@@ -98,6 +98,7 @@ use super::{TransferFlags, TransferOutcome};
 use crate::local_copy::executor::{
     AltCopySource, AltDestBasis, full_fname, report_generator_failure,
 };
+use crate::local_copy::overrides::set_output_length;
 
 use skip::try_skip_up_to_date;
 
@@ -739,7 +740,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
         && use_sparse_writes
         && in_place_len.is_some()
         && fast_io::same_fs::same_open_file(&reader, &writer) == Some(false)
-        && writer.set_len(0).is_ok()
+        && set_output_length(&writer, 0).is_ok()
     {
         in_place_len = Some(0);
     }
@@ -873,7 +874,10 @@ pub(in crate::local_copy) fn execute_transfer_once(
         && !use_sparse_writes
         && in_place_len.is_some()
     {
-        cut_to_written_length(context, &writer, destination, outcome.literal_bytes());
+        let written = outcome.literal_bytes();
+        if !cut_to_written_length(context, &writer, destination, written) {
+            context.note_undelivered(destination);
+        }
     }
     if context.take_literal_latch()
         && let Some(existing_guard) = guard.as_mut()
@@ -1147,7 +1151,7 @@ pub(in crate::local_copy) fn execute_transfer_once(
 }
 
 /// Sets the length of a file that was written in place, through the descriptor
-/// the data went to.
+/// the data went to, and returns whether that worked.
 ///
 /// A refusal is one line for this file: the run goes on, the file still gets
 /// its attributes, and the exit code becomes 23.
@@ -1159,15 +1163,17 @@ pub(super) fn cut_to_written_length(
     writer: &fs::File,
     destination: &Path,
     written: u64,
-) {
-    if let Err(error) = writer.set_len(written) {
+) -> bool {
+    if let Err(error) = set_output_length(writer, written) {
         logging::escape::eprint_terminal_fmt(format_args!(
             "rsync: [receiver] ftruncate failed on {}: {}",
             full_fname(destination),
             crate::local_copy::upstream_io_error(&error)
         ));
         context.record_create_error();
+        return false;
     }
+    true
 }
 
 /// Finds a fuzzy delta basis for `destination` when the exact destination is

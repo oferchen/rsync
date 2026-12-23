@@ -91,6 +91,7 @@ impl<'a> CopyContext<'a> {
             make_way_error: false,
             skipped_deletes: 0,
             create_error: false,
+            undelivered: HashSet::new(),
             delete_io_error: false,
             multi_source: false,
             cross_source_keep: HashMap::new(),
@@ -939,6 +940,25 @@ impl<'a> CopyContext<'a> {
     /// at `FERROR_XFER`, which sets `got_xfer_error` (`log.c:337-338`).
     pub(crate) fn record_create_error(&mut self) {
         self.create_error = true;
+    }
+
+    /// Records that `destination` does not hold the contents of its source, so
+    /// that [`remove_opened_source_if_requested`] keeps the source.
+    pub(crate) fn note_undelivered(&mut self, destination: &Path) {
+        self.undelivered.insert(destination.to_path_buf());
+    }
+
+    /// Extends [`Self::note_undelivered`] from `leader` to `destination`, a hard
+    /// link of it.
+    pub(crate) fn share_undelivered(&mut self, leader: &Path, destination: &Path) {
+        if self.is_undelivered(leader) {
+            self.note_undelivered(destination);
+        }
+    }
+
+    /// Reports whether `destination` was passed to [`Self::note_undelivered`].
+    pub(crate) fn is_undelivered(&self, destination: &Path) -> bool {
+        self.undelivered.contains(destination)
     }
 
     /// Reports whether any entry could not be created.

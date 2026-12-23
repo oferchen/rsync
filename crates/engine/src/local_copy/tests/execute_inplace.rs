@@ -1258,3 +1258,84 @@ fn a_partial_dir_entry_is_rewritten_like_an_inplace_file() {
         }
     }
 }
+
+/// A destination whose length could not be set is not a copy of its source, so
+/// `--remove-source-files` keeps the source and every name linked to that
+/// destination. A name that got a full copy of its own may go.
+/// rsync 3.5.2 removes them after a refused final cut; that loss is not copied.
+// upstream: receiver.c:664-671 (the refusal is only reported), :1344-1347
+// (MSG_SUCCESS); sender.c successful_send() removes the source.
+#[test]
+fn a_refused_length_keeps_the_source_of_remove_source_files() {
+    let new = dense_with_a_zero_run(0);
+    let old = vec![0xCC_u8; new.len() + 4096];
+    let variants = [
+        ("plain", LocalCopyOptions::default(), true),
+        ("delta", LocalCopyOptions::default().whole_file(false), false),
+        ("sparse", LocalCopyOptions::default().sparse(true), false),
+    ];
+    for (name, options, goes_on) in variants {
+        for names in ["one name", "two names", "two names, linked before"] {
+            let case = format!("{name}, {names}");
+            let temp = tempdir().expect("tempdir");
+            let source = temp.path().join("src");
+            let dest = temp.path().join("dest");
+            fs::create_dir(&source).expect("create source");
+            fs::create_dir(&dest).expect("create dest");
+            fs::write(source.join("a"), &new).expect("write source");
+            fs::write(dest.join("a"), &old).expect("write destination");
+            if names != "one name" {
+                fs::hard_link(source.join("a"), source.join("b")).expect("link source");
+            }
+            if names == "two names, linked before" {
+                fs::hard_link(dest.join("a"), dest.join("b")).expect("link destination");
+            }
+
+            let mut operand = source.clone().into_os_string();
+            operand.push(std::path::MAIN_SEPARATOR_STR);
+            let operands = [operand, dest.clone().into_os_string()];
+            let run = |options: LocalCopyOptions| {
+                LocalCopyPlan::from_operands(&operands)
+                    .expect("plan")
+                    .execute_with_options(
+                        LocalCopyExecution::Apply,
+                        options
+                            .inplace(true)
+                            .ignore_times(true)
+                            .hard_links(true)
+                            .remove_source_files(true),
+                    )
+            };
+
+            let error = with_refused_output_length(|| run(options.clone()))
+                .expect_err("the refusal must be reported");
+            assert_eq!(error.exit_code(), 23, "{case}: {error:?}");
+            assert!(
+                fs::read(source.join("a")).expect("source kept") == new,
+                "{case}: a"
+            );
+            if names != "one name" {
+                let kept = source.join("b").exists();
+                let delivered = fs::read(dest.join("b")).is_ok_and(|data| data == new);
+                assert!(kept || delivered, "{case}: b is lost");
+                assert!(kept || !goes_on, "{case}: b is a link of a");
+            }
+            if goes_on {
+                let left = fs::read(dest.join("a")).expect("read");
+                assert!(left[..new.len()] == new[..], "{case}: the new data");
+                assert!(left[new.len()..] == old[new.len()..], "{case}: the old tail");
+                if names != "one name" {
+                    assert!(
+                        fs::read(dest.join("b")).expect("the run went on") == left,
+                        "{case}: b has the data of a"
+                    );
+                }
+            }
+
+            run(options.clone()).expect("the next run succeeds");
+            assert!(fs::read(dest.join("a")).expect("read") == new, "{case}: next run");
+            assert!(!source.join("a").exists(), "{case}: a is moved");
+            assert!(!source.join("b").exists(), "{case}: b is moved");
+        }
+    }
+}

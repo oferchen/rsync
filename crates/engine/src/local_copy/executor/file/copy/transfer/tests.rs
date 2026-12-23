@@ -1092,7 +1092,7 @@ fn a_refused_final_cut_is_reported_and_the_run_goes_on() {
     );
 
     let writable = OpenOptions::new().write(true).open(&path).expect("open");
-    cut_to_written_length(&mut context, &writable, &path, 4);
+    assert!(cut_to_written_length(&mut context, &writable, &path, 4));
     assert_eq!(fs::read(&path).expect("read"), b"0123");
     assert!(
         !context.create_error_occurred(),
@@ -1100,7 +1100,7 @@ fn a_refused_final_cut_is_reported_and_the_run_goes_on() {
     );
 
     let read_only = File::open(&path).expect("open");
-    cut_to_written_length(&mut context, &read_only, &path, 2);
+    assert!(!cut_to_written_length(&mut context, &read_only, &path, 2));
     assert_eq!(fs::read(&path).expect("read"), b"0123");
     assert!(
         context.create_error_occurred(),
