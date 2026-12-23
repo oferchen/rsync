@@ -55,15 +55,14 @@ fn pass_dir_name(context: &CopyContext, operand: &ListedOperand) -> PathBuf {
 /// An operand that is not listed, such as a missing one, does not end the pass
 /// by itself. Where upstream has the whole list before the first deletion, the
 /// directories below the others are then read first, and an error in any of them
-/// ends the pass. With hard links to keep, upstream reads about 500 entries
-/// ahead; here the error counts however far away it is. `--delete-after` needs
-/// no such reading: the walk has met every error before the first deletion.
+/// ends the pass. The same goes for runs in which read errors arrive early
+/// (`read_errors_arrive_early`). `--delete-after` needs no such reading: the
+/// walk has met every error before the first deletion.
 ///
 /// The test for an operand that is not listed is temporary: one rule for when a
 /// read error is known, with one source or several, replaces it (#9301).
 ///
-/// upstream: flist.c:2682-2700, flist.c:2951-2955, flist.c:3010-3018 and
-/// generator.c:2858-2864.
+/// upstream: flist.c:2682-2700, flist.c:2951-2955 and flist.c:3010-3018.
 pub(super) fn note_operand_read_errors(
     context: &mut CopyContext,
     plan: &LocalCopyPlan,
@@ -82,7 +81,7 @@ pub(super) fn note_operand_read_errors(
     let knows_errors = context.delete_pass_knows_read_errors();
     let reads_ahead = operands.len() < plan.sources().len()
         && context.options().delete_timing() != Some(DeleteTiming::After)
-        && (knows_errors || context.options().hard_links_enabled());
+        && (knows_errors || context.read_errors_arrive_early());
     let reads_all = reads_ahead || !walks_in_list_order(context, plan);
     let mut failed = Vec::new();
     for operand in operands.iter().filter(|operand| operand.expands) {

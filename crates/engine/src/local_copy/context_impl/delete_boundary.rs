@@ -101,6 +101,24 @@ impl CopyContext<'_> {
         ) || !self.inc_recurse_enabled()
     }
 
+    /// Whether a source read error can reach upstream's delete pass before the
+    /// pass reaches the directory it lies in, because the generator waits for
+    /// the receiver on the way and takes in further file lists meanwhile. The
+    /// error then counts from the start here.
+    ///
+    /// With hard links to keep, upstream waits for 500 entries before each list
+    /// (generator.c:2858-2864). With `--remove-source-files` it waits once 50
+    /// files are under way, or 10 from 128 KiB on (generator.c:2411-2412,
+    /// io.c:1371-1386), but not in a dry run. Below these limits rsync deletes
+    /// more than this copy. It does not wait with `--delay-updates` either, but
+    /// that turns incremental recursion off (compat.c:176-178), so there every
+    /// error is known first.
+    pub(super) const fn read_errors_arrive_early(&self) -> bool {
+        self.options.hard_links_enabled()
+            || (self.options.remove_source_files_enabled()
+                && !self.mode.is_dry_run())
+    }
+
     /// Ends the delete pass at the directory `name`, below the destination
     /// root, unless it ends at an earlier one already. Used for a source read
     /// error that upstream meets no later than the pass reaches `name`, but the
@@ -123,11 +141,10 @@ impl CopyContext<'_> {
     /// the error arrives with its contents: the directories that sort ahead of
     /// it are still swept, even if the walk comes to them later.
     ///
-    /// With hard links to keep, upstream reads further lists before it sweeps,
-    /// so there the error stops every later deletion.
+    /// Where read errors arrive early, the error stops every later deletion.
     ///
     /// upstream: flist.c:3079-3081 sends `io_error` with each file list;
-    /// generator.c:339-347 tests it for each directory; generator.c:2858-2864.
+    /// generator.c:339-347 tests it for each directory.
     pub(super) fn listing_source_dir<T>(
         &mut self,
         destination: &Path,
@@ -136,7 +153,7 @@ impl CopyContext<'_> {
         let failed_before = std::mem::replace(&mut self.walk_io_error, false);
         let listed = list(self);
         let arrives_in_order =
-            !self.delete_pass_knows_read_errors() && !self.options.hard_links_enabled();
+            !self.delete_pass_knows_read_errors() && !self.read_errors_arrive_early();
         if self.walk_io_error
             && arrives_in_order
             && !self.options.ignore_errors_enabled()

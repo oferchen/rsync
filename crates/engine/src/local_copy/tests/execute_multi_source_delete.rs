@@ -551,6 +551,75 @@ mod delete_with_a_failing_operand {
         }
     }
 
+    /// Copies 60 files from `a` before `b`, which holds a dangling link. rsync
+    /// 3.5.2 keeps `a/sub/old` when it removes the source files, because it
+    /// waits for the first 50 of them and hears of the error meanwhile. A dry
+    /// run does not wait, there or here, and names the deletion.
+    ///
+    /// upstream: generator.c:2411-2412 and io.c:1371-1386.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_error_arrives_early_when_source_files_are_removed() {
+        use LocalCopyExecution::{Apply, DryRun};
+
+        for timing in [Timing::During, Timing::Delay] {
+            for (remove, mode, early) in [
+                (true, Apply, true),
+                (false, Apply, false),
+                (true, DryRun, false),
+                (false, DryRun, false),
+            ] {
+                let cell = format!("{timing:?} {remove} {mode:?}");
+                let temp = fixture();
+                let (source, dest) = (temp.path().join("s"), temp.path().join("d"));
+                for index in 0..60 {
+                    let file = source.join(format!("a/n{index:02}"));
+                    fs::write(file, b"n").expect("source file");
+                }
+                fs::create_dir(source.join("a/sub")).expect("source directory");
+                fs::create_dir(dest.join("a/sub")).expect("destination directory");
+                fs::write(dest.join("a/sub/old"), b"old").expect("extra file");
+                std::os::unix::fs::symlink("gone", source.join("b/link")).expect("dangling link");
+                let mut args: Vec<OsString> = ["a", "b", "z"]
+                    .map(|name| source.join(".").join(name).into_os_string())
+                    .into();
+                args.push(dest.clone().into_os_string());
+                let mut deleted = Vec::new();
+                let mut handler = |record: LocalCopyRecord| {
+                    if *record.action() == LocalCopyAction::EntryDeleted {
+                        deleted.push(record.relative_path().to_path_buf());
+                    }
+                };
+                let error = LocalCopyPlan::from_operands_with_relative(&args, true)
+                    .expect("plan")
+                    .execute_with_options_and_handler(
+                        mode,
+                        options(timing)
+                            .inc_recurse(true)
+                            .recursive(true)
+                            .relative_paths(true)
+                            .copy_links(true)
+                            .remove_source_files(remove),
+                        Some(&mut handler),
+                    )
+                    .expect_err("dangling link");
+                assert!([23, 24].contains(&error.exit_code()), "{cell}: {error}");
+                deleted.sort();
+                let expected: &[&Path] = if early {
+                    &[]
+                } else {
+                    &[Path::new("a/old"), Path::new("a/sub/old")]
+                };
+                assert_eq!(deleted, expected, "{cell}");
+                for extra in ["a/old", "a/sub/old"] {
+                    let kept = early || mode == DryRun;
+                    assert_eq!(dest.join(extra).exists(), kept, "{cell}: {extra}");
+                }
+                assert!(dest.join("b/old").exists() && dest.join("z/old").exists());
+            }
+        }
+    }
+
     /// Copies `s/b` and `s/q/b` with the merge file `s/q/b/.rules` holding
     /// `rules`, which must end the run before anything is deleted or copied and
     /// without a notice that deletions were skipped. `check` gets the error.
