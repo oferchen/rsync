@@ -11,14 +11,18 @@
 //! The expected results were measured with rsync 3.5.2 on Linux. Rows marked
 //! `inferred` use a link that only Windows has; its target is absolute, which
 //! `ds_descend()` refuses. Every row runs before a test fails, so one run shows
-//! them all.
+//! them all; a fixture that cannot be made is the result of its row.
+//!
+//! Each test needs its own process, as nextest gives it: Windows lets a process
+//! register its console handlers once (`platform::signal`), so it can run one
+//! daemon. That daemon serves all rows of the test, each from its own module.
 #![cfg(windows)]
 
 use std::ffi::OsString;
 use std::fs;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::os::windows::fs::symlink_dir;
-use std::path::{Component, Path, Prefix};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, Output, Stdio};
 
 const OC_RSYNC: &str = env!("CARGO_BIN_EXE_oc-rsync");
@@ -60,21 +64,34 @@ fn tree(dir: &Path) -> Vec<String> {
     rows
 }
 
-fn junction(target: &Path, link: &Path) {
+/// The path with backslashes only: `cmd` takes `/real` for a switch.
+fn native(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
+fn junction(target: &Path, link: &Path) -> Result<(), String> {
     let output = Command::new("cmd")
         .args(["/D", "/C", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
+        .arg(native(link))
+        .arg(native(target))
         .output()
-        .expect("run mklink");
-    assert!(output.status.success(), "mklink /J: {output:?}");
+        .map_err(|error| format!("run mklink: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "mklink /J: {}, stdout {:?}, stderr {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    ))
 }
 
 /// A drive letter mapped to a directory, unmapped again on drop.
 struct Drive(String);
 
 impl Drive {
-    fn map(dir: &Path) -> Self {
+    fn map(dir: &Path) -> Result<Self, String> {
         for letter in ('G'..='Z').rev() {
             let drive = format!("{letter}:");
             let used = Path::new(&format!(r"{drive}\")).exists();
@@ -86,10 +103,10 @@ impl Drive {
                     .expect("run subst")
                     .success()
             {
-                return Self(drive);
+                return Ok(Self(drive));
             }
         }
-        panic!("no free drive letter");
+        Err("no free drive letter".to_owned())
     }
 }
 
@@ -115,46 +132,98 @@ fn unc(path: &Path) -> String {
     )
 }
 
-/// Runs the client in `dir` against a daemon that serves the module `m` for one
-/// connection. `@URL` in an argument becomes the address of the daemon.
-fn with_daemon(dir: &Path, module: &Path, args: &[&str]) -> Output {
-    let conf = dir.join("rsyncd.conf");
-    fs::write(
-        &conf,
-        format!(
-            "log file = {}\n[m]\npath = {}\nuse chroot = no\nread only = no\n",
-            dir.join("daemon.log").display(),
-            module.display()
-        ),
-    )
-    .expect("write config");
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port = listener.local_addr().expect("addr").port();
-    let config = daemon::DaemonConfig::builder()
-        .disable_default_paths()
-        .arguments([
-            OsString::from("--config"),
-            conf.into_os_string(),
-            OsString::from("--port"),
-            OsString::from(port.to_string()),
-            OsString::from("--once"),
-            OsString::from("--no-detach"),
-        ])
-        .pre_bound_listener(listener)
-        .session_executable(OC_RSYNC)
-        .build();
-    let daemon = std::thread::spawn(move || daemon::run_daemon(config));
+/// The daemon of one test. It runs until the test process ends.
+struct Daemon {
+    root: tempfile::TempDir,
+    port: u16,
+    log: PathBuf,
+    rows: usize,
+    next: usize,
+}
 
-    let url = format!("rsync://127.0.0.1:{port}");
-    let args: Vec<String> = args.iter().map(|arg| arg.replace("@URL", &url)).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = client(dir, &args);
-    // `--once` ends after one connection. A client that stopped before it
-    // connected would leave the daemon waiting, so make that connection here.
-    drop(TcpStream::connect(("127.0.0.1", port)));
-    // The exit of the daemon is not under test; the client reports the errors.
-    let _ = daemon.join().expect("daemon thread");
-    output
+/// The directory of one row and the number that names its modules.
+struct Row {
+    dir: PathBuf,
+    number: usize,
+}
+
+impl Daemon {
+    /// Serves `rows` rows. Row N has a module `<name>N` for each pair of a name
+    /// and a directory of the row.
+    fn start(rows: usize, modules: &[(&str, &str)]) -> Self {
+        let root = tempfile::tempdir().expect("tempdir");
+        let log = root.path().join("daemon.log");
+        let mut conf = format!(
+            "log file = {}\nuse chroot = no\nread only = no\n",
+            log.display()
+        );
+        for number in 0..rows {
+            for (name, dir) in modules {
+                let path = root.path().join(number.to_string()).join(dir);
+                conf.push_str(&format!("[{name}{number}]\npath = {}\n", path.display()));
+            }
+        }
+        let conf_path = root.path().join("rsyncd.conf");
+        fs::write(&conf_path, conf).expect("write config");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let config = daemon::DaemonConfig::builder()
+            .disable_default_paths()
+            .arguments([
+                OsString::from("--config"),
+                conf_path.into_os_string(),
+                OsString::from("--port"),
+                OsString::from(port.to_string()),
+                OsString::from("--no-detach"),
+            ])
+            .pre_bound_listener(listener)
+            .session_executable(OC_RSYNC)
+            .build();
+        // The thread ends only when the daemon cannot go on; say why.
+        std::thread::spawn(move || {
+            println!("the daemon ended: {:?}", daemon::run_daemon(config));
+        });
+        Self {
+            root,
+            port,
+            log,
+            rows,
+            next: 0,
+        }
+    }
+
+    fn row(&mut self, files: &[(&str, &str)]) -> Row {
+        let number = self.next;
+        assert!(number < self.rows, "more rows than modules");
+        self.next += 1;
+        let dir = self.root.path().join(number.to_string());
+        write_all(&dir, files);
+        Row { dir, number }
+    }
+
+    /// Runs the client in the directory of the row. `@URL` in an argument is
+    /// the address of the daemon and `#` the number of the row.
+    fn client(&self, row: &Row, args: &[&str]) -> Output {
+        let before = self.log_text().len();
+        let url = format!("rsync://127.0.0.1:{}", self.port);
+        let args: Vec<String> = args
+            .iter()
+            .map(|arg| {
+                arg.replace("@URL", &url)
+                    .replace('#', &row.number.to_string())
+            })
+            .collect();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = client(&row.dir, &args);
+        println!("daemon log: {:?}", self.log_text().get(before..));
+        output
+    }
+
+    fn log_text(&self) -> String {
+        fs::read(&self.log)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default()
+    }
 }
 
 fn client(dir: &Path, args: &[&str]) -> Output {
@@ -170,10 +239,19 @@ fn client(dir: &Path, args: &[&str]) -> Output {
 #[derive(Default)]
 struct Rows {
     seen: usize,
+    not_run: usize,
     differ: Vec<String>,
 }
 
 impl Rows {
+    /// Records a row whose fixture could not be made.
+    fn not_run(&mut self, row: &str, reason: &str) {
+        self.seen += 1;
+        self.not_run += 1;
+        println!("NOT RUN: {row}: {reason}");
+        self.differ.push(format!("{row}\n  NOT RUN: {reason}"));
+    }
+
     /// `trees` holds a label, the expected and the found tree. `message` must
     /// be part of the error output; an empty one asks for no error output.
     fn check(
@@ -184,8 +262,12 @@ impl Rows {
         message: &str,
         trees: &[(&str, Vec<String>, Vec<String>)],
     ) {
-        self.seen += 1;
         let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("failed to connect") {
+            self.not_run(row, stderr.trim());
+            return;
+        }
+        self.seen += 1;
         let mut wrong = Vec::new();
         if output.status.code() != Some(code) {
             wrong.push(format!("exit {:?}, want {code}", output.status.code()));
@@ -211,12 +293,14 @@ impl Rows {
         }
     }
 
-    fn finish(self) {
+    fn finish(self, planned: usize) {
+        assert_eq!(self.seen, planned, "rows reported");
         assert!(
             self.differ.is_empty(),
-            "{} of {} rows differ from rsync 3.5.2:\n{}",
-            self.differ.len(),
+            "{} of {} rows not run, {} differ from rsync 3.5.2:\n{}",
+            self.not_run,
             self.seen,
+            self.differ.len() - self.not_run,
             self.differ.join("\n")
         );
     }
@@ -242,22 +326,26 @@ enum Link {
 }
 
 impl Link {
-    /// Makes the link. The guard keeps a mapped drive for as long as it lives.
-    fn make(self, root: &Path, link: &Path) -> Option<Drive> {
+    /// Makes the link and checks that it leads to a directory, or a refusal
+    /// would prove nothing. The guard keeps a mapped drive while it lives.
+    fn make(self, root: &Path, link: &Path) -> Result<Option<Drive>, String> {
+        let mut guard = None;
+        let symlink = |target: &Path| {
+            symlink_dir(target, link).map_err(|error| format!("symlink to {target:?}: {error}"))
+        };
         match self {
-            Self::Relative(target) => symlink_dir(target, link).expect("relative link"),
-            Self::Absolute(target) => symlink_dir(root.join(target), link).expect("absolute link"),
-            Self::Junction(target) => junction(&root.join(target), link),
+            Self::Relative(target) => symlink(Path::new(target))?,
+            Self::Absolute(target) => symlink(&native(&root.join(target)))?,
+            Self::Junction(target) => junction(&root.join(target), link)?,
             Self::MappedDrive(target) => {
-                let drive = Drive::map(root);
-                symlink_dir(format!(r"{}\{target}", drive.0), link).expect("drive link");
-                return Some(drive);
+                let drive = Drive::map(root)?;
+                symlink(Path::new(&format!(r"{}\{target}", drive.0)))?;
+                guard = Some(drive);
             }
-            Self::Unc(target) => {
-                symlink_dir(unc(&root.join(target)), link).expect("share link");
-            }
+            Self::Unc(target) => symlink(Path::new(&unc(&root.join(target))))?,
         }
-        None
+        fs::read_dir(link).map_err(|error| format!("the link leads nowhere: {error}"))?;
+        Ok(guard)
     }
 }
 
@@ -287,6 +375,8 @@ fn a_pull_goes_into_the_directory_behind_a_linked_destination() {
             &["f=older", "keep=keep", "sub/", "sub/g=g"],
         ),
     ];
+    let planned = 33;
+    let mut daemon = Daemon::start(planned, &[("m", "src")]);
     let mut report = Rows::default();
     for link in [
         Link::Relative("real"),
@@ -299,21 +389,24 @@ fn a_pull_goes_into_the_directory_behind_a_linked_destination() {
             _ => "junction",
         };
         for (option, source, dest, want) in cases {
-            let temp = tempfile::tempdir().expect("tempdir");
-            let dir = temp.path();
-            write_all(
-                dir,
-                &[
-                    ("src/f", "new"),
-                    ("src/n", "n"),
-                    ("src/sub/g", "g"),
-                    ("real/f", "older"),
-                    ("real/keep", "keep"),
-                ],
-            );
+            let row = daemon.row(&[
+                ("src/f", "new"),
+                ("src/n", "n"),
+                ("src/sub/g", "g"),
+                ("real/f", "older"),
+                ("real/keep", "keep"),
+            ]);
+            let dir = &row.dir;
             fs::create_dir(dir.join("stage")).expect("stage");
-            let _drive = link.make(dir, &dir.join("dest"));
-            let url = format!("@URL/m/{source}");
+            let name = format!("pull -r {option} m/{source} {dest}, {kind}");
+            let _drive = match link.make(dir, &dir.join("dest")) {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    report.not_run(&name, &reason);
+                    continue;
+                }
+            };
+            let url = format!("@URL/m#/{source}");
             let stage = format!("--temp-dir={}", dir.join("stage").display());
             let mut args = vec!["-r"];
             match option {
@@ -322,13 +415,13 @@ fn a_pull_goes_into_the_directory_behind_a_linked_destination() {
                 option => args.push(option),
             }
             args.extend([url.as_str(), dest]);
-            let output = with_daemon(dir, &dir.join("src"), &args);
+            let output = daemon.client(&row, &args);
             let beside: Vec<String> = tree(dir)
                 .into_iter()
                 .filter(|row| row.starts_with("dest") || row.starts_with("stage"))
                 .collect();
             report.check(
-                &format!("pull -r {option} m/{source} {dest}, {kind}"),
+                &name,
                 &output,
                 0,
                 "",
@@ -339,7 +432,7 @@ fn a_pull_goes_into_the_directory_behind_a_linked_destination() {
             );
         }
     }
-    report.finish();
+    report.finish(planned);
 }
 
 const PUSH_FIXTURE: [(&str, &str); 7] = [
@@ -355,6 +448,8 @@ const OUTSIDE: [&str; 3] = ["deep/", "deep/f=deep", "f=outside"];
 
 #[test]
 fn a_daemon_serves_a_module_whose_path_is_a_link() {
+    let planned = 6;
+    let mut daemon = Daemon::start(planned, &[("m", "modlink")]);
     let mut report = Rows::default();
     for (kind, link) in [
         ("relative symlink", Link::Relative("mod")),
@@ -362,18 +457,20 @@ fn a_daemon_serves_a_module_whose_path_is_a_link() {
         ("junction", Link::Junction("mod")),
     ] {
         for option in ["--recursive", "--backup"] {
-            let temp = tempfile::tempdir().expect("tempdir");
-            let dir = temp.path();
-            write_all(dir, &PUSH_FIXTURE);
-            let _drive = link.make(dir, &dir.join("modlink"));
-            let output = with_daemon(
-                dir,
-                &dir.join("modlink"),
-                &["-r", option, "src/", "@URL/m/"],
-            );
+            let row = daemon.row(&PUSH_FIXTURE);
+            let dir = &row.dir;
+            let name = format!("push {option}, module path is a link, {kind}");
+            let _drive = match link.make(dir, &dir.join("modlink")) {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    report.not_run(&name, &reason);
+                    continue;
+                }
+            };
+            let output = daemon.client(&row, &["-r", option, "src/", "@URL/m#/"]);
             let want = ["f=new", "n=n", "real/", "real/f=older", "sub/", "sub/g=g"];
             report.check(
-                &format!("push {option}, module path is a link, {kind}"),
+                &name,
                 &output,
                 0,
                 "",
@@ -381,7 +478,7 @@ fn a_daemon_serves_a_module_whose_path_is_a_link() {
             );
         }
     }
-    report.finish();
+    report.finish(planned);
 }
 
 #[test]
@@ -478,22 +575,29 @@ fn a_push_through_a_link_stays_inside_the_module() {
             false,
         ),
     ];
+    let planned = 32;
+    let mut daemon = Daemon::start(planned, &[("m", "mod")]);
     let mut report = Rows::default();
     for (name, link, second, dest, delivers) in cases {
         for option in ["--recursive", "--backup"] {
-            let temp = tempfile::tempdir().expect("tempdir");
-            let dir = temp.path();
-            write_all(dir, &PUSH_FIXTURE);
+            let row = daemon.row(&PUSH_FIXTURE);
+            let dir = &row.dir;
             let module = dir.join("mod");
-            if let Some(target) = second {
-                symlink_dir(target, module.join("l2")).expect("second link");
+            let name = format!("push {option} to {dest}, {name}");
+            let made = match second {
+                Some(target) => Link::Relative(target).make(dir, &module.join("l2")),
+                None => Ok(None),
             }
-            let _drive = link.make(dir, &module.join("l"));
-            // The link must work, or a refusal would prove nothing.
-            fs::read_dir(module.join("l"))
-                .unwrap_or_else(|error| panic!("{name}: link does not resolve: {error}"));
+            .and_then(|_| link.make(dir, &module.join("l")));
+            let _drive = match made {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    report.not_run(&name, &reason);
+                    continue;
+                }
+            };
             let backup = option == "--backup";
-            let to_root = delivers && name == "module root itself";
+            let to_root = delivers && matches!(link, Link::Relative("."));
             let mut want = vec!["l@", "real/"];
             if second.is_some() {
                 want.push("l2@");
@@ -510,16 +614,16 @@ fn a_push_through_a_link_stays_inside_the_module() {
             }
             let mut want = rows(&want);
             want.sort();
-            let url = format!("@URL/m/{dest}");
-            let output = with_daemon(dir, &module, &["-r", option, "src/", &url]);
-            let refusal = format!(r#"change_dir#1 "{dest}" (in m) failed: "#);
+            let url = format!("@URL/m#/{dest}");
+            let output = daemon.client(&row, &["-r", option, "src/", &url]);
+            let refusal = format!(r#"change_dir#1 "{dest}" (in m{}) failed: "#, row.number);
             let (code, message) = if delivers {
                 (0, "")
             } else {
                 (3, refusal.as_str())
             };
             report.check(
-                &format!("push {option} to {dest}, {name}"),
+                &name,
                 &output,
                 code,
                 message,
@@ -531,7 +635,7 @@ fn a_push_through_a_link_stays_inside_the_module() {
             );
         }
     }
-    report.finish();
+    report.finish(planned);
 }
 
 /// upstream: generator.c:1782 - with -K a link to a directory stands for the
@@ -555,32 +659,35 @@ fn keep_dirlinks_goes_through_a_link_that_stays_in_the_destination() {
         ),
         ("neighbour mod2", Link::Relative(r"..\mod2"), false),
     ];
+    let planned = 42;
+    let mut daemon = Daemon::start(planned, &[("m", "mod"), ("s", "src")]);
     let mut report = Rows::default();
     for (name, link, delivers) in cases {
         for route in ["local", "pull", "push"] {
             for keep in [true, false] {
-                let temp = tempfile::tempdir().expect("tempdir");
-                let dir = temp.path();
-                write_all(
-                    dir,
-                    &[
-                        ("src/sub/f", "new"),
-                        ("src/sub/n", "n"),
-                        ("src/z", "z"),
-                        ("mod/real/f", "older"),
-                        ("mod2/f", "outside"),
-                        ("outside/f", "outside"),
-                    ],
-                );
+                let row = daemon.row(&[
+                    ("src/sub/f", "new"),
+                    ("src/sub/n", "n"),
+                    ("src/z", "z"),
+                    ("mod/real/f", "older"),
+                    ("mod2/f", "outside"),
+                    ("outside/f", "outside"),
+                ]);
+                let dir = &row.dir;
                 let module = dir.join("mod");
-                let _drive = link.make(dir, &module.join("sub"));
-                fs::read_dir(module.join("sub"))
-                    .unwrap_or_else(|error| panic!("{name}: link does not resolve: {error}"));
                 let option = if keep { "-rK" } else { "-r" };
+                let name = format!("{route} {option}, {name}");
+                let _drive = match link.make(dir, &module.join("sub")) {
+                    Ok(guard) => guard,
+                    Err(reason) => {
+                        report.not_run(&name, &reason);
+                        continue;
+                    }
+                };
                 let output = match route {
                     "local" => client(dir, &[option, "src/", "mod/"]),
-                    "pull" => with_daemon(dir, &dir.join("src"), &[option, "@URL/m/", "mod/"]),
-                    _ => with_daemon(dir, &module, &[option, "src/", "@URL/m/"]),
+                    "pull" => daemon.client(&row, &[option, "@URL/s#/", "mod/"]),
+                    _ => daemon.client(&row, &[option, "src/", "@URL/m#/"]),
                 };
                 let (code, message, want): (i32, &str, &[&str]) = match (keep, delivers) {
                     (false, _) => (
@@ -603,7 +710,7 @@ fn keep_dirlinks_goes_through_a_link_that_stays_in_the_destination() {
                     ),
                 };
                 report.check(
-                    &format!("{route} {option}, {name}"),
+                    &name,
                     &output,
                     code,
                     message,
@@ -616,5 +723,5 @@ fn keep_dirlinks_goes_through_a_link_that_stays_in_the_destination() {
             }
         }
     }
-    report.finish();
+    report.finish(planned);
 }
