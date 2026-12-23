@@ -663,6 +663,10 @@ fn sanitize_operator_path(
 /// a peer cannot name a drive the module does not contain, and a `C:pdir`
 /// cannot survive as a relative value that `Path::join` would later let
 /// replace the anchor.
+///
+/// The result has the same spelling when it is read again. A name after
+/// `\\?\` may start with `/`, and `//x/y/secret` would be read as `secret` on
+/// the share `x/y`.
 fn wire_spelling(path: &std::path::Path) -> Vec<u8> {
     #[cfg(unix)]
     {
@@ -683,7 +687,8 @@ fn wire_spelling(path: &std::path::Path) -> Vec<u8> {
                     if !out.is_empty() && !out.ends_with('/') {
                         out.push('/');
                     }
-                    out.push_str(&other.as_os_str().to_string_lossy());
+                    let name = other.as_os_str().to_string_lossy();
+                    out.push_str(name.trim_start_matches('/'));
                 }
             }
         }

@@ -703,9 +703,10 @@ fn a_hidden_directory_is_no_basis_under_another_name() {
             ("secret", true),
             ("/secret", true),
             ("x/../secret", true),
-            // Elsewhere these two are the names of missing directories.
+            // Elsewhere these are the names of missing directories.
             (r"x\..\secret", cfg!(windows)),
             ("C:secret", cfg!(windows)),
+            (r"\\?\C:\secret", cfg!(windows)),
             ("open", false),
             ("x/../open", false),
         ] {

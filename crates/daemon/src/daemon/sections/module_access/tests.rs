@@ -6355,6 +6355,43 @@ mod module_access_tests {
         }
     }
 
+    /// The module's rules are asked about `basis_as_opened()`, and the path to
+    /// open is made from its result. Both must name one directory, or a client
+    /// reads a hidden one under a spelling that no rule matches.
+    #[cfg(windows)]
+    #[test]
+    fn a_basis_directory_has_one_name_for_the_rules_and_the_open() {
+        use std::path::Path;
+
+        let root = Path::new(r"\\?\C:\srv\mod");
+        for (given, name) in [
+            ("secret", "secret"),
+            ("x/../secret", "secret"),
+            (r"x\..\secret", "secret"),
+            ("C:secret", "secret"),
+            (r"C:\secret", "secret"),
+            (r"\\srv\share\secret", "secret"),
+            (r"\\?\C:\secret", "secret"),
+            (r"\\?\C:\/secret", "secret"),
+            (r"\\?\C:\/x/y/secret", r"x\y\secret"),
+            (r"\\?\C:\a\/x/y", r"a\x\y"),
+            ("old.", "old."),
+            ("a b ", "a b "),
+            ("a/C:x", "a\\C\u{f03a}x"),
+        ] {
+            let requested = basis_as_opened(Path::new(given));
+            assert_eq!(basis_as_opened(&requested), requested, "{given:?}");
+            let asked = filters::sanitize_path::sanitize_path_rooted(&requested, Path::new("/"), 0);
+            let asked = asked.strip_prefix("/").unwrap_or(&asked);
+            assert_eq!(asked, Path::new(name), "{given:?}: the name for the rules");
+            assert_eq!(
+                clamp_basis_to_module(&requested, root, root),
+                root.join(name),
+                "{given:?}: the path to open"
+            );
+        }
+    }
+
     /// The one join of a client's name onto the module, for a root in either
     /// form.
     #[cfg(windows)]

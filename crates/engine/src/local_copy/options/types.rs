@@ -87,7 +87,10 @@ pub struct ReferenceDirectory {
     /// the peer asked for. Anything matching against operator-written rules
     /// wants [`Self::requested`] instead.
     pub path: PathBuf,
-    /// The basis path exactly as the peer or operator wrote it.
+    /// The basis path as the peer or operator wrote it.
+    ///
+    /// A Windows daemon keeps it in the spelling Windows opens, so that a rule
+    /// is asked about the directory that is read. No message prints it.
     ///
     /// Upstream never rewrites `basis_dir[]` before matching it against the
     /// daemon filter list: `main.c:1264-1270` runs `sanitize_path(clean,
