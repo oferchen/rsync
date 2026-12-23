@@ -226,8 +226,8 @@ fn one_file_system_with_prune_empty_dirs_keeps_an_existing_directory_as_it_is() 
     let metadata = fs::metadata(&existing).expect("stat existing");
     assert_eq!(metadata.permissions().mode() & 0o7777, 0o755);
     assert_eq!(
-        FileTime::from_last_modification_time(&metadata).unix_seconds(),
-        1_000_000_000
+        metadata.modified().expect("mtime"),
+        std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000)
     );
     assert!(existing.join("old.txt").exists());
     assert!(!existing.join("inside.txt").exists());
