@@ -7934,13 +7934,46 @@ fn each_spelling_of_one_source_directory_is_shown_for_its_own_files() {
             ctx.source_prefix_for(ndx).unwrap().as_os_str(),
             given.join(name).as_os_str()
         );
-        assert!(
-            ctx.reconstruct_source_path(ndx)
-                .to_str()
-                .unwrap()
-                .ends_with(name)
+        let path = ctx.reconstruct_source_path(ndx);
+        assert!(path.to_str().unwrap().ends_with(name), "{path:?}");
+        assert_eq!(
+            ctx.shown_source(ndx, &path).as_os_str(),
+            given.join(name).as_os_str()
         );
     }
+}
+
+/// A sub-list scanned on demand takes the source directory of its parent, so
+/// its files are shown in the user's spelling too.
+#[cfg(windows)]
+#[test]
+fn a_file_of_a_lazily_scanned_directory_is_shown_as_the_user_wrote_it() {
+    use protocol::CompatibilityFlags;
+
+    let temp = create_test_structure(&["src/d/f"]);
+    let given = PathBuf::from(format!(
+        "{}/src/",
+        temp.path().to_str().unwrap().replace('\\', "/")
+    ));
+    let mut handshake = test_handshake_with_protocol(32);
+    handshake.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
+    let mut config = test_config();
+    config.flags.recursive = true;
+    let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+    ctx.lazy_flist_override = Some(true);
+    ctx.build_file_list(std::slice::from_ref(&given)).unwrap();
+    ctx.partition_file_list_for_inc_recurse();
+    assert!(ctx.lazy_producer_active, "producer must engage");
+    while ctx.produce_next_lazy_segment().unwrap().is_some() {}
+
+    let ndx = (0..ctx.file_list().len())
+        .find(|&ndx| seg_name(&ctx, ndx) == "d/f")
+        .expect("the file of the sub-list");
+    let path = ctx.reconstruct_source_path(ndx);
+    assert!(path.to_str().unwrap().starts_with(r"\\?\"), "{path:?}");
+    let shown = ctx.shown_source(ndx, &path).display().to_string();
+    assert!(shown.starts_with(given.to_str().unwrap()), "{shown}");
+    assert!(shown.ends_with('f'), "{shown}");
 }
 
 /// The fixture both scan tests use: one file and one subdirectory at the top,

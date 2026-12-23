@@ -1001,7 +1001,7 @@ impl GeneratorContext {
                 "file_list and source_bases must be kept in sync"
             );
             let source_path = self.reconstruct_source_path(ndx);
-            let source_path_display = fast_io::plain_path(&source_path).display().to_string();
+            let source_path_display = self.shown_source(ndx, &source_path).display().to_string();
 
             // upstream: sender.c:626-642 - when a file arrives again on the redo
             // pass (`file->flags & FLAG_FILE_SENT`), the sender negates

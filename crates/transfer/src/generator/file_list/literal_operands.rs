@@ -167,6 +167,18 @@ impl GeneratorContext {
             .map_or_else(|| self.shown(base), |(_, root)| root.shown(base))
     }
 
+    /// The source `path` of entry `ndx` as the user wrote it for that entry.
+    pub(in crate::generator) fn shown_source<'a>(
+        &self,
+        ndx: usize,
+        path: &'a Path,
+    ) -> Cow<'a, Path> {
+        self.literal_sources
+            .iter()
+            .find(|(known, _)| Arc::ptr_eq(known, &self.source_bases[ndx]))
+            .map_or_else(|| self.shown(path), |(_, root)| root.shown(path))
+    }
+
     /// The source bases of `range` for the file-list trace.
     pub(in crate::generator) fn shown_source_bases(
         &self,
