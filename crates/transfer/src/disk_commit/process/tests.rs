@@ -1867,6 +1867,82 @@ fn abort_partial_epoch_does_not_follow_a_temp_swapped_for_a_symlink() {
     assert_eq!(own_mtime_secs(&final_path), 0, "the link itself is stamped");
 }
 
+/// An interrupted temp whose `../out` partial dir refuses the move hands its
+/// refusal line over when the disk thread's own keep is refused.
+///
+/// WHY: upstream prints `rename <temp> -> "../out/f"` from `finish_transfer()`
+/// (rsync.c:919-921) whichever path keeps the temp. The disk thread's guard
+/// unregisters the temp when it drops, so a line left in the registry for the
+/// abort sweep is never printed on a pull (measured: 3.5.2 prints it, oc did
+/// not). The disk thread takes the entry and prints the line itself, once;
+/// when the sweep has already taken it, the disk thread says nothing more.
+#[test]
+fn refused_disk_thread_keep_takes_the_refusal_line() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    let manager = engine::CleanupManager::global();
+    manager.reset_for_testing();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dest_dir = tmp.path().join("dst");
+    fs::create_dir(&dest_dir).unwrap();
+    let temp_path = dest_dir.join(".f.XXXXXX");
+    fs::write(&temp_path, b"interrupted").unwrap();
+    let final_path = dest_dir.join("f");
+    manager.register_refused_partial(
+        temp_path.clone(),
+        tmp.path().join("out/f"),
+        Some("the refusal line".to_owned()),
+    );
+    let config = DiskCommitConfig {
+        partial_mode: crate::disk_commit::PartialMode::PartialDir(PathBuf::from("../out")),
+        dest_dir: Some(dest_dir),
+        ..DiskCommitConfig::default()
+    };
+    init(VerbosityConfig::default());
+    let _ = drain_events();
+    let error_lines = || {
+        drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                DiagnosticEvent::Info {
+                    code: LogCode::ErrorXfer,
+                    message,
+                    ..
+                } => Some(message),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // The path is printed as the receiver built it, so the separator before
+    // `f` is the platform's own.
+    let target = format!("-> \"{}\": ", Path::new("../out").join("f").display());
+
+    let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+    commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+    let printed = error_lines();
+    assert!(
+        matches!(printed.as_slice(), [line] if line.contains(&target)),
+        "the disk thread prints the refused move once: {printed:?}"
+    );
+    commit::retain_partial_file(&config, &mut guard, &final_path, true).expect("retain");
+    assert_eq!(
+        error_lines(),
+        Vec::<String>::new(),
+        "the line was already printed for this temp"
+    );
+
+    assert_eq!(
+        manager.take_refusal_notice(&temp_path),
+        None,
+        "the disk thread must take (and print) the refusal line itself"
+    );
+    assert!(
+        !tmp.path().join("out/f").exists(),
+        "kept outside the destination"
+    );
+}
+
 /// A uid other than the euid, for the owner-walk seam.
 #[cfg(unix)]
 fn foreign_uid() -> u32 {
@@ -2046,6 +2122,81 @@ fn abort_partial_dir_refusal_prints_the_stat_and_rename_lines_of_rsync_3_5_2() {
         ]
     );
     assert!(!dest_dir.join(".pd/payload.bin").exists());
+}
+
+/// An aborted keep from an outside `--temp-dir` into `--partial-dir=../out`
+/// prints one line per refused step and keeps nothing.
+///
+/// WHY: do_rename_at() judges the temp side first (syscall.c:2126-2141) and the
+/// relative partial side second (syscall.c:3377-3381). With a clean temp path
+/// the only failure is the `..`, EINVAL; with another user's symlink in the temp
+/// path the stat and the rename both report the walk's ELOOP. Either way the
+/// partial dir was made first (cleanup.c:170-171) and stays empty.
+#[cfg(unix)]
+#[test]
+fn abort_from_an_outside_temp_dir_into_a_climbing_partial_dir_reports_the_side_refused_first() {
+    use logging::{DiagnosticEvent, LogCode, VerbosityConfig, drain_events, init};
+
+    let _registry = test_support::cleanup_registry_test_guard();
+    init(VerbosityConfig::default());
+    for foreign in [false, true] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let staging = fs::canonicalize(tmp.path()).expect("canon");
+        let (dest_dir, _decoy, temp_path) = outside_temp_dir_swapped_for_a_symlink(&staging);
+        let mut config = abort_partial_config(&dest_dir);
+        config.partial_mode = crate::disk_commit::PartialMode::PartialDir(PathBuf::from("../out"));
+        engine::CleanupManager::global().register_refused_partial(
+            temp_path.clone(),
+            staging.join("out/payload.bin"),
+            Some("the sweep's line".to_owned()),
+        );
+
+        let _ = drain_events();
+        let mut guard = crate::temp_guard::TempFileGuard::new(temp_path.clone());
+        {
+            let _owner =
+                foreign.then(|| fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid()));
+            commit::retain_partial_file(&config, &mut guard, &dest_dir.join("payload.bin"), true)
+                .expect("retain");
+        }
+        let steps: Vec<String> = drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                DiagnosticEvent::Info {
+                    code: LogCode::ErrorXfer,
+                    message,
+                    ..
+                } => Some(message),
+                _ => None,
+            })
+            .collect();
+        drop(guard);
+
+        let quoted = format!("\"{}\"", temp_path.display());
+        let text = |errno| logging::upstream_errno_text(&io::Error::from_raw_os_error(errno));
+        let eloop = text(fast_io::errno::ELOOP);
+        let expected = if foreign {
+            vec![
+                format!("rsync: [receiver] stat {quoted} failed: {eloop}"),
+                format!("rsync: [receiver] rename {quoted} -> \"../out/payload.bin\": {eloop}"),
+            ]
+        } else {
+            let einval = text(fast_io::errno::EINVAL);
+            vec![format!(
+                "rsync: [receiver] rename {quoted} -> \"../out/payload.bin\": {einval}"
+            )]
+        };
+        assert_eq!(steps, expected, "foreign temp dir: {foreign}");
+        assert_eq!(
+            fs::read_dir(staging.join("out")).expect("out").count(),
+            0,
+            "the partial dir is made and stays empty"
+        );
+        assert!(
+            fs::symlink_metadata(&temp_path).is_err(),
+            "the temp is unlinked"
+        );
+    }
 }
 
 /// An aborted keep whose outside temp is gone reports the failed stat and the

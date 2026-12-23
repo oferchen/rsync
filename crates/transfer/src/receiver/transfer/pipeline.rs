@@ -846,12 +846,16 @@ impl ReceiverContext {
                                 // upstream: syscall.c:2991-3002 - a confinement
                                 // refusal prints as ELOOP.
                                 let shown = fast_io::refusal_errno::reported_refusal(&error);
+                                // `fnamecmp` is the partial file when that was
+                                // the choice, else the destination.
+                                let unopened =
+                                    basis_result.basis_path.as_deref().unwrap_or(&file_path);
                                 let _ = self.emit_error_line(
                                     writer,
                                     &format!(
                                         "rsync: [{}] failed to open {}, continuing: {}\n",
                                         crate::role_trailer::GENERATOR,
-                                        self.full_fname_in_dest(dest_dir, &file_path),
+                                        self.full_fname_in_dest(dest_dir, unopened),
                                         logging::upstream_errno_text(
                                             shown.as_ref().unwrap_or(&error)
                                         ),
