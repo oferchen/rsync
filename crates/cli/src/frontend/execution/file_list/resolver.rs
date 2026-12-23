@@ -166,6 +166,17 @@ pub(crate) fn resolve_file_list_entries(
             let clamped = clamp_files_from_entry(entry);
             let entry_path = Path::new(&clamped);
 
+            // On Windows `C:\x`, `\x` and `..\x` still lead out of the source.
+            // Pushed, they would replace `base`. The text after a marker keeps
+            // the line as written, and the engine reports it as missing.
+            if !fast_io::stays_below(entry_path) {
+                let mut combined = base_path.join(".").into_os_string();
+                combined.push("/");
+                combined.push(&clamped);
+                *entry = combined;
+                continue;
+            }
+
             // upstream: flist.c:2874-2881 - when relative_paths is set and a
             // file list entry contains "/./", upstream splits the entry at that
             // marker: the portion before becomes a chdir prefix (relative to

@@ -463,6 +463,28 @@ mod tests {
 
     /// `C:\cur.` stands for every directory whose own name Win32 would change.
     #[test]
+    fn a_name_stays_below_the_directory_it_is_joined_to() {
+        for name in ["", "f.", "d. /f ", "./f", "..."] {
+            assert!(stays_below(Path::new(name)), "{name}");
+        }
+        for name in ["..", "a/../b", "/f"] {
+            assert!(!stays_below(Path::new(name)), "{name}");
+        }
+        // Names on other systems, ways out on Windows.
+        for name in [
+            "C:/f",
+            "C:f",
+            "a/C:f",
+            r"\f",
+            r"..\f",
+            r"a\..\..\f",
+            r"\\s\t\f",
+        ] {
+            assert_eq!(stays_below(Path::new(name)), !cfg!(windows), "{name}");
+        }
+    }
+
+    #[test]
     fn every_form_of_a_path_becomes_literal() {
         check(&[
             (r"C:\d\f", r"\\?\C:\d\f"),

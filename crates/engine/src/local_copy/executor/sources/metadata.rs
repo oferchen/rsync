@@ -85,6 +85,10 @@ pub(super) fn operand_link_stat(
     source: &SourceSpec,
     source_path: &Path,
 ) -> io::Result<Metadata> {
+    if source.leaves_base() {
+        // ENOENT, and ERROR_FILE_NOT_FOUND on Windows.
+        return Err(io::Error::from_raw_os_error(2));
+    }
     // upstream: rsync-3.5.2/flist.c:468-469 `scan_link_stat()` - a
     // `--files-from` entry is stat'd through the ownership walk, following a
     // leaf symlink only for a marked (directory) entry since the walk is
@@ -149,7 +153,9 @@ pub(super) fn fetch_source_metadata(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             context.record_file_list_generation(metadata_start.elapsed());
 
-            if context.delete_missing_args_enabled() {
+            // The name of an operand that leaves its base names nothing below the
+            // destination either, so nothing is deleted for it.
+            if context.delete_missing_args_enabled() && !source.leaves_base() {
                 delete_missing_source_entry(
                     context,
                     source,

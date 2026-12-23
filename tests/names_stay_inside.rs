@@ -335,12 +335,20 @@ enum ListRoute {
 #[test]
 fn a_files_from_line_does_not_leave_the_source() {
     let mut report = Report::default();
-    for route in [
-        ListRoute::Local,
-        ListRoute::Push,
-        ListRoute::Pull,
-        ListRoute::PullWithModuleList,
-    ] {
+    let mut cells: Vec<(ListRoute, &[&str])> = vec![
+        (ListRoute::Push, &[]),
+        (ListRoute::Pull, &[]),
+        (ListRoute::PullWithModuleList, &[]),
+        (ListRoute::Local, &[]),
+        (ListRoute::Local, &["--remove-source-files"]),
+        (ListRoute::Local, &["-r", "--delete"]),
+        (ListRoute::Local, &["-n"]),
+    ];
+    // Elsewhere the lines are names of missing files, so this deletes them.
+    if cfg!(windows) {
+        cells.push((ListRoute::Local, &["--delete-missing-args"]));
+    }
+    for (route, options) in cells {
         for shape in 0..7 {
             let cell = Cell::new();
             cell.write("src/inside", "inside");
@@ -350,7 +358,10 @@ fn a_files_from_line_does_not_leave_the_source() {
             let list = format!("{line}\ninside\n");
             cell.write("list", &list);
             cell.write("src/list", &list);
-            let before = cell.outside();
+            let mut before = cell.outside();
+            if options.contains(&"--remove-source-files") {
+                before.remove("src/inside");
+            }
 
             let own_list = format!("--files-from={}", cell.arg("list"));
             let (src, dest) = (cell.arg("src/"), cell.arg("dest/"));
@@ -368,7 +379,9 @@ fn a_files_from_line_does_not_leave_the_source() {
                 ListRoute::Pull => [&own_list, &module, &dest],
                 ListRoute::PullWithModuleList => ["--files-from=:/list", &module, &dest],
             };
-            let out = run(cell.command(&args));
+            let mut command = cell.command(&args);
+            command.args(options);
+            let out = run(command);
             if let Some(daemon) = daemon {
                 daemon.finish();
             }
@@ -378,22 +391,24 @@ fn a_files_from_line_does_not_leave_the_source() {
             // client that sends such a name is not settled on Windows. The
             // border is, and so is the refusal by a daemon.
             //
-            // A local copy takes `C:x` for a remote host and copies nothing
-            // (#9491), and on Windows it joins the line in a resolver that knows
-            // only `/`. There the border is all that is settled.
-            let settled = route != ListRoute::Local || (cfg!(unix) && !label.starts_with("C:"));
+            // Outside Windows a local copy takes `C:x` for a remote host and
+            // copies nothing (#9491). There the border is all that is settled.
+            let settled = route != ListRoute::Local || cfg!(windows) || !label.starts_with("C:");
             let refused = settled
-                && (cfg!(unix)
-                    || matches!(route, ListRoute::Pull | ListRoute::PullWithModuleList)
-                    || matches!(label, "C:/abs/x" | "C:x"));
+                && (cfg!(unix) || route != ListRoute::Push || matches!(label, "C:/abs/x" | "C:x"));
             if refused && out.code != 23 {
                 problems.push("expected exit 23".to_owned());
             }
             let found = cell.tree("dest");
-            if settled && found != Tree::from([("inside".to_owned(), Some("inside".to_owned()))]) {
+            let wanted = if options.contains(&"-n") {
+                Tree::new()
+            } else {
+                Tree::from([("inside".to_owned(), Some("inside".to_owned()))])
+            };
+            if settled && found != wanted {
                 problems.push(format!("dest is {found:?}"));
             }
-            let label = format!("{route:?} | {label}");
+            let label = format!("{route:?} {options:?} | {label}");
             if !settled {
                 report.record(&label, &out, &[format!("dest is {found:?}")]);
             }
@@ -406,6 +421,64 @@ fn a_files_from_line_does_not_leave_the_source() {
             report.check(&label, &out, &problems);
         }
     }
+    report.finish();
+}
+
+/// `-R` keeps the directories of an operand, so its name is joined to the
+/// destination too. There `a\..\..\x` can lead back to the source file, and
+/// clearing the way for the copy would delete it.
+#[cfg(windows)]
+#[test]
+fn a_relative_operand_does_not_leave_the_destination() {
+    let mut report = Report::default();
+    let variants: [&[&str]; 3] = [&[], &["--remove-source-files"], &["-n"]];
+    for options in variants {
+        for operand in [
+            r"..\secret",
+            r"a\..\..\secret",
+            r"..\src\.\a\..\..\secret",
+            r"..\src\.\..\secret",
+        ] {
+            let cell = Cell::new();
+            cell.write(SECRET, SECRET);
+            cell.write("cwd/a/f", "beside");
+            let before = cell.outside();
+            let mut command = cell.command(&["-R", operand, &cell.arg("dest/")]);
+            command.args(options);
+            let out = run(command);
+
+            let mut problems = Vec::new();
+            if out.code != 23 {
+                problems.push("expected exit 23".to_owned());
+            }
+            if cell.tree("dest") != Tree::new() {
+                problems.push(format!("dest is {:?}", cell.tree("dest")));
+            }
+            if cell.outside() != before {
+                problems.push(format!("outside is {:?}", cell.outside()));
+            }
+            report.check(&format!("{options:?} | {operand}"), &out, &problems);
+        }
+    }
+    // An absolute operand is no way out: its directories are made below `dest`.
+    let cell = Cell::new();
+    cell.write("out/f", "wanted");
+    let before = cell.outside();
+    let operand = cell.root.join("out").join("f");
+    let operand = operand.to_str().expect("UTF-8 path");
+    let out = run(cell.command(&["-R", operand, &cell.arg("dest/")]));
+    let mut problems = Vec::new();
+    let found = cell.tree("dest");
+    if !found
+        .iter()
+        .any(|(name, text)| name.ends_with("/out/f") && text.as_deref() == Some("wanted"))
+    {
+        problems.push(format!("dest is {found:?}"));
+    }
+    if out.code != 0 || cell.outside() != before {
+        problems.push(format!("outside is {:?}", cell.outside()));
+    }
+    report.check("absolute", &out, &problems);
     report.finish();
 }
 

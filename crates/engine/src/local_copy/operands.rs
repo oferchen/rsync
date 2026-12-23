@@ -14,6 +14,7 @@ pub(crate) struct SourceSpec {
     relative_prefix_components: Option<usize>,
     has_dot_dir_marker: bool,
     implied_dot_dir: Option<PathBuf>,
+    leaves_base: bool,
 }
 
 impl SourceSpec {
@@ -48,6 +49,7 @@ impl SourceSpec {
             relative_prefix_components: detect_relative_prefix_components(operand.as_os_str()),
             has_dot_dir_marker,
             implied_dot_dir: implied_dot_dir_anchor(operand.as_os_str()),
+            leaves_base: relative_paths && name_leaves_base(operand.as_os_str()),
         })
     }
 
@@ -102,6 +104,15 @@ impl SourceSpec {
     /// upstream: flist.c:2873-2892 and flist.c:2940-2943.
     pub(crate) fn implied_dot_dir(&self) -> Option<&Path> {
         self.implied_dot_dir.as_deref()
+    }
+
+    /// Whether the `--relative` name leads out of the directory it is joined to.
+    ///
+    /// Only Windows has such names; see [`fast_io::stays_below`]. The name is
+    /// joined to the source and to the destination, so the operand counts as
+    /// missing and nothing is opened, created or removed for it.
+    pub(crate) const fn leaves_base(&self) -> bool {
+        self.leaves_base
     }
 
     /// Whether the name rsync's sender keeps for this `--relative` operand
@@ -163,6 +174,7 @@ impl SourceSpec {
             relative_prefix_components: None,
             has_dot_dir_marker: false,
             implied_dot_dir: None,
+            leaves_base: false,
         }
     }
 
@@ -266,6 +278,45 @@ fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     {
         PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
     }
+}
+
+/// Whether the part of a `--relative` operand that is transferred, which is
+/// what follows its first `/./`, leads out of the directory it is joined to.
+///
+/// upstream: flist.c:2822 - sanitize_path() keeps a `--files-from` line below
+/// the source. It knows only `/`, and Cygwin resolves the rest.
+#[cfg(windows)]
+fn name_leaves_base(operand: &OsStr) -> bool {
+    let is_separator = |byte: u8| matches!(byte, b'/' | b'\\');
+    let text = operand.to_string_lossy();
+    let bytes = text.as_bytes();
+    let marker_end = if matches!(bytes, [b'.', next, ..] if is_separator(*next)) {
+        Some(2)
+    } else {
+        bytes
+            .windows(3)
+            .position(|part| is_separator(part[0]) && part[1] == b'.' && is_separator(part[2]))
+            .map(|start| start + 3)
+    };
+    if let Some(end) = marker_end {
+        // upstream: flist.c:2874-2884 skips every `/` after the marker.
+        return !fast_io::stays_below(Path::new(text[end..].trim_start_matches('/')));
+    }
+    // Without a marker a drive or a root only says where the operand is.
+    let path = Path::new(&*text);
+    let mut name = path.components();
+    while matches!(
+        name.clone().next(),
+        Some(Component::Prefix(_) | Component::RootDir)
+    ) {
+        name.next();
+    }
+    !fast_io::stays_below(name.as_path())
+}
+
+#[cfg(not(windows))]
+const fn name_leaves_base(_operand: &OsStr) -> bool {
+    false
 }
 
 fn detect_relative_prefix_components(operand: &OsStr) -> Option<usize> {
@@ -872,6 +923,45 @@ mod tests {
     fn source_spec_from_operand_remote_fails() {
         let result = SourceSpec::from_operand(&OsString::from("host:/path"), false);
         assert!(result.is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_relative_name_that_leaves_its_base_is_noticed() {
+        let leaves = |operand: &str| {
+            SourceSpec::from_operand(&OsString::from(operand), true)
+                .expect("operand")
+                .leaves_base()
+        };
+        for operand in [
+            r"C:\src/./..\x",
+            r"C:\src/./a\..\..\x",
+            r"C:\src/./C:\abs\x",
+            "C:/src/./C:/abs/x",
+            r"C:\src/./\abs\x",
+            r"C:\src/./\\server\share\x",
+            r"C:\src/./\\?\C:\abs\x",
+            "C:/src/./C:x",
+            "C:/src/./a/C:x",
+            r"a\..\..\x",
+            r"..\x",
+        ] {
+            assert!(leaves(operand), "{operand}");
+        }
+        for operand in [
+            "C:/src/./a/x",
+            "C:/src/.//a/x",
+            r"C:\src\.\a.\x ",
+            r"C:\abs\x",
+            r"\\?\C:\abs\x",
+            r"\\server\share\x",
+            r".\x",
+        ] {
+            assert!(!leaves(operand), "{operand}");
+        }
+        // Without `--relative` only the last part becomes a name.
+        let plain = SourceSpec::from_operand(&OsString::from(r"..\x"), false).expect("operand");
+        assert!(!plain.leaves_base());
     }
 
     #[test]
