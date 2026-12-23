@@ -601,7 +601,7 @@ pub use win_path::{LiteralRoot, absolute_path, literal_path, literal_unless_rela
 pub use win_sparse::mark_file_sparse;
 pub use win_symlink::{
     WindowsDirLink, create_directory_symlink_or_junction, create_file_symlink,
-    is_unprivileged_symlink_error,
+    is_unprivileged_symlink_error, read_link_target,
 };
 pub use win_tmpfile::{
     WinDeleteOnCloseSupport, WinTempFileResult, WindowsTempFile, clear_delete_on_close,

@@ -165,17 +165,23 @@ fn walk(base: &Path, dir: &Path, found: &mut Tree) {
 
 struct Outcome {
     code: i32,
+    stdout: String,
     stderr: String,
 }
 
 fn run(mut command: Command) -> Outcome {
-    let Deadlined::Finished { status, stderr, .. } =
-        run_deadlined(&mut command, BUDGET).expect("spawn oc-rsync")
+    let Deadlined::Finished {
+        status,
+        stdout,
+        stderr,
+        ..
+    } = run_deadlined(&mut command, BUDGET).expect("spawn oc-rsync")
     else {
         panic!("the transfer stalled: {command:?}");
     };
     Outcome {
         code: status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
     }
 }
@@ -648,6 +654,59 @@ fn a_module_that_ends_in_a_dot_is_not_its_neighbour() {
                 problems.push(format!("the log does not name the module path: {log}"));
             }
             report.check(&format!("{path} | {route}"), &out, &problems);
+        }
+    }
+    report.finish();
+}
+
+/// A link to `real.` still leads there after a transfer, not to `real`. The
+/// target is text of the user, so no `\\?\` reaches the peer, and a second run
+/// finds the link up to date.
+#[test]
+fn a_link_to_a_name_that_ends_in_a_dot_keeps_its_target() {
+    let mut report = Report::default();
+    for route in ["pull", "push"] {
+        let cell = Cell::new();
+        for (dir, text) in [("real.", "own"), ("real", "other")] {
+            fs::create_dir(cell.exact(dir)).expect("create target");
+            fs::write(cell.exact(dir).join("f"), text).expect("write target");
+        }
+        let (target, link) = (cell.exact("real."), cell.root.join("src/link"));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).expect("create link");
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&target, &link).expect("create link");
+
+        for (run_name, listed) in [("first run", true), ("second run", false)] {
+            let served = if route == "pull" { "src" } else { "dest" };
+            let daemon = cell.serve_with(served, "use chroot = false\nmunge symlinks = false\n");
+            let module = format!("rsync://127.0.0.1:{}/m/", daemon.port());
+            let (from, to) = if route == "pull" {
+                (module, cell.arg("dest/"))
+            } else {
+                (cell.arg("src/"), module)
+            };
+            let out = run(cell.command(&["-rl", "--out-format=%n%L", &from, &to]));
+            daemon.finish();
+
+            let mut problems = Vec::new();
+            if out.code != 0 {
+                problems.push("expected exit 0".to_owned());
+            }
+            let found = fs::read_to_string(cell.root.join("dest/link/f")).ok();
+            if found.as_deref() != Some("own") {
+                problems.push(format!("the link leads to {found:?}"));
+            }
+            if out.stdout.contains(r"\\?\") {
+                problems.push("a literal path is shown".to_owned());
+            }
+            if out.stdout.contains("link ->") != listed {
+                problems.push(format!("expected the link to be listed: {listed}"));
+            }
+            if !problems.is_empty() {
+                problems.push(format!("stdout: {}", out.stdout.trim_end()));
+            }
+            report.check(&format!("{route} | {run_name}"), &out, &problems);
         }
     }
     report.finish();

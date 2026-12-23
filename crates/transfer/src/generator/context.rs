@@ -1177,7 +1177,7 @@ impl GeneratorContext {
             // readlink to fall back to, so this preserves the previous
             // behaviour rather than adding a defence - it is not one.
         }
-        std::fs::read_link(full_path)
+        fast_io::read_link_target(full_path)
     }
 
     /// Returns the full source path for entry `ndx` for the `%f` out-format

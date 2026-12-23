@@ -1090,10 +1090,12 @@ impl ReceiverContext {
             // ITEM_IS_NEW. Mirror the receiver's create_symlinks classification.
             let base = ItemFlags::ITEM_LOCAL_CHANGE | ItemFlags::ITEM_REPORT_CHANGE;
             match fs::symlink_metadata(dest_path).map(fast_io::EntryMetadata::from) {
-                Ok(meta) if meta.file_type().is_symlink() => match fs::read_link(dest_path) {
-                    Ok(target) if entry.link_target() == Some(&target) => 0,
-                    _ => self.itemize_existing_flags(entry, dest_path, Some(&meta), base),
-                },
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    match fast_io::read_link_target(dest_path) {
+                        Ok(target) if entry.link_target() == Some(&target) => 0,
+                        _ => self.itemize_existing_flags(entry, dest_path, Some(&meta), base),
+                    }
+                }
                 Ok(_) | Err(_) => self.itemize_existing_flags(entry, dest_path, None, base),
             }
         } else if entry.is_device() || entry.is_special() {

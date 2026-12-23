@@ -17,7 +17,7 @@
 //! functions here and never touch `unsafe` themselves.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Which reparse-point kind actually landed on disk for a Windows directory
 /// link request.
@@ -31,13 +31,45 @@ pub enum WindowsDirLink {
     Junction,
 }
 
+/// The target of the symbolic link `link`, as a user writes it.
+///
+/// `std::fs::read_link` gives `\\?\C:\d.` for a link to `C:\d.`, because Win32
+/// would cut the dot off the plain form. A target goes to peers and into
+/// messages, where `\\?\` has no place. The functions of this module that create
+/// a link put the literal form back.
+///
+/// # Errors
+///
+/// Same as [`std::fs::read_link`].
+pub fn read_link_target(link: &Path) -> io::Result<PathBuf> {
+    std::fs::read_link(link).map(|target| crate::plain_path(&target).into_owned())
+}
+
+/// The target to store for a link to `target`.
+///
+/// `CreateSymbolicLinkW` reads an absolute target as any Win32 path and cuts
+/// dots and spaces off its end. The literal form is used only where the plain
+/// one would name another file, so that other links show no `\\?\`.
+#[cfg(windows)]
+fn stored_target(target: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
+    if !target.is_absolute() {
+        return Ok(target.into());
+    }
+    let literal = crate::literal_path(target)?;
+    if crate::plain_path(&literal) == std::path::absolute(target)? {
+        Ok(target.into())
+    } else {
+        Ok(literal)
+    }
+}
+
 /// Creates a directory link at `link` pointing to `target`, preferring a real
 /// directory symbolic link and falling back to a junction when the caller
 /// lacks the create-symlink privilege.
 ///
 /// Returns which kind was created. The junction fallback resolves `target` to
-/// an absolute path (junctions require an absolute NT-namespace target), so a
-/// junction created from a relative `target` points at the resolved location.
+/// an absolute path (junctions require an absolute NT-namespace target). A
+/// relative `target` starts at the directory of `link`, as in a symbolic link.
 ///
 /// # Errors
 ///
@@ -104,7 +136,7 @@ fn try_create_symlink(target: &Path, link: &Path, directory: bool) -> io::Result
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let target_w: Vec<u16> = target
+    let target_w: Vec<u16> = stored_target(target)?
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
@@ -167,13 +199,11 @@ fn create_junction(target: &Path, link: &Path) -> io::Result<()> {
     // \??\  NT-namespace prefix a mount-point substitute name requires.
     const NT_PREFIX: [u16; 4] = [0x5C, 0x3F, 0x3F, 0x5C];
 
-    // Junctions store an absolute NT-namespace target. Resolve `target` (which
-    // may be relative) against the real filesystem when it exists, else fall
-    // back to a lexical absolute path.
-    let absolute = match std::fs::canonicalize(target) {
-        Ok(p) => p,
-        Err(_) => std::path::absolute(target)?,
-    };
+    // Junctions store an absolute NT-namespace target. Resolve `target` against
+    // the real filesystem when it exists, else use its literal form.
+    let named = link.parent().unwrap_or(Path::new("")).join(target);
+    let literal = crate::literal_path(&named)?;
+    let absolute = std::fs::canonicalize(&literal).unwrap_or_else(|_| literal.into_owned());
 
     let mut dos: Vec<u16> = absolute.as_os_str().encode_wide().collect();
     if dos.starts_with(&VERBATIM_PREFIX) {
@@ -328,6 +358,62 @@ mod tests {
         let through = fs::read_to_string(link.join("inside.txt"))
             .expect("read target file through the directory link");
         assert_eq!(through, "hello");
+    }
+
+    /// `real.` and `real` side by side, and a directory `sub` for the links.
+    fn neighbours() -> (tempfile::TempDir, PathBuf) {
+        let dir = test_support::create_tempdir();
+        let root = crate::literal_path(dir.path())
+            .expect("literal")
+            .into_owned();
+        for (name, text) in [("real.", "own"), ("real", "other")] {
+            fs::create_dir(root.join(name)).expect("create target");
+            fs::write(root.join(name).join("f"), text).expect("write target");
+        }
+        fs::create_dir(root.join("sub")).expect("create sub");
+        (dir, root)
+    }
+
+    /// A relative target starts at the link, not at the working directory, and
+    /// keeps its last dot.
+    #[test]
+    fn a_junction_points_where_the_symbolic_link_would() {
+        let (_dir, root) = neighbours();
+        let absolute = crate::plain_path(&root.join("real.")).into_owned();
+        for (name, target) in [("a", Path::new(r"..\real.")), ("b", &absolute)] {
+            let link = root.join("sub").join(name);
+            create_junction(target, &link).expect("create junction");
+            let text = fs::read_to_string(link.join("f")).expect("read through the junction");
+            assert_eq!(text, "own", "{}", target.display());
+        }
+    }
+
+    /// The stored target opens `real.`, and reads back without `\\?\`.
+    #[test]
+    fn an_absolute_target_keeps_its_last_dot() {
+        let (_dir, root) = neighbours();
+        let target = crate::plain_path(&root.join("real.")).into_owned();
+        let link = root.join("sub").join("link");
+        create_directory_symlink_or_junction(&target, &link).expect("create link");
+        let text = fs::read_to_string(link.join("f")).expect("read through the link");
+        assert_eq!(text, "own");
+        let read = read_link_target(&link).expect("read the target");
+        assert_eq!(read.as_os_str(), target.as_os_str());
+    }
+
+    #[test]
+    fn only_a_target_that_win32_would_change_is_stored_literally() {
+        for (target, stored) in [
+            (r"C:\d", r"C:\d"),
+            ("C:/d/", "C:/d/"),
+            ("d.", "d."),
+            (r"..\d.", r"..\d."),
+            (r"C:\d.", r"\\?\C:\d."),
+            (r"\\server\share\d ", r"\\?\UNC\server\share\d "),
+        ] {
+            let found = stored_target(Path::new(target)).expect("convert");
+            assert_eq!(found.as_os_str(), stored, "{target}");
+        }
     }
 
     /// The file-symlink helper never panics: it either creates the link (when
