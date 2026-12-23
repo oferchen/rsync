@@ -35,16 +35,12 @@ fn daemon_filter_set_built_from_config_rules() {
 
     let filters = filters.unwrap();
     assert!(
-        !filters
-            .allows(std::path::Path::new("test.tmp"), false)
-            .unwrap(),
+        !filters.allows(std::path::Path::new("test.tmp"), false),
         "*.tmp should be excluded by daemon filter"
     );
     // *.txt should be allowed (no matching rule)
     assert!(
-        filters
-            .allows(std::path::Path::new("test.txt"), false)
-            .unwrap(),
+        filters.allows(std::path::Path::new("test.txt"), false),
         "*.txt should be allowed through daemon filter"
     );
 }
@@ -72,16 +68,12 @@ fn daemon_filter_set_include_and_exclude() {
     let filters = ctx.daemon_filter_set().unwrap();
     // *.rs should be included (explicit include before wildcard exclude)
     assert!(
-        filters
-            .allows(std::path::Path::new("main.rs"), false)
-            .unwrap(),
+        filters.allows(std::path::Path::new("main.rs"), false),
         "*.rs should be included by daemon filter"
     );
     // *.txt should be excluded (wildcard exclude)
     assert!(
-        !filters
-            .allows(std::path::Path::new("readme.txt"), false)
-            .unwrap(),
+        !filters.allows(std::path::Path::new("readme.txt"), false),
         "*.txt should be excluded by daemon filter"
     );
 }
@@ -103,16 +95,12 @@ fn daemon_filter_set_anchored_pattern() {
     let filters = ctx.daemon_filter_set().unwrap();
     // /secret should be excluded (anchored)
     assert!(
-        !filters
-            .allows(std::path::Path::new("secret"), false)
-            .unwrap(),
+        !filters.allows(std::path::Path::new("secret"), false),
         "anchored /secret should be excluded"
     );
     // nested/secret should be allowed (anchored patterns only match at root)
     assert!(
-        filters
-            .allows(std::path::Path::new("nested/secret"), false)
-            .unwrap(),
+        filters.allows(std::path::Path::new("nested/secret"), false),
         "nested/secret should be allowed (anchored only matches root)"
     );
 }
@@ -137,15 +125,11 @@ fn daemon_filter_rules_prepended_to_receiver_deletion_chain() {
 
     let filters = ctx.daemon_filter_set().unwrap();
     assert!(
-        !filters
-            .allows(std::path::Path::new("secret_data.bin"), false)
-            .unwrap(),
+        !filters.allows(std::path::Path::new("secret_data.bin"), false),
         "secret_data.bin should be excluded by daemon filter"
     );
     assert!(
-        filters
-            .allows(std::path::Path::new("public_data.bin"), false)
-            .unwrap(),
+        filters.allows(std::path::Path::new("public_data.bin"), false),
         "public_data.bin should be allowed through daemon filter"
     );
 }
