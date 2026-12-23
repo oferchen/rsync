@@ -285,7 +285,7 @@ fn parent_dir_rule_is_scoped_to_non_relative() {
 
     let result = plan.execute_with_report(LocalCopyExecution::Apply, relative);
 
-    let error = result.err().expect("a `..` operand is refused");
+    let error = result.expect_err("a `..` operand is refused");
     assert_eq!(error.exit_code(), 1, "{error}");
     assert!(
         matches!(
