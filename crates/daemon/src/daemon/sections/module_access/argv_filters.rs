@@ -115,8 +115,7 @@ impl core::client::filter_args::FilterFileSource for ModuleArgvFiles<'_> {
         let name = path.strip_prefix(self.root).unwrap_or(path);
         // The rules must see the name that is opened: on Windows `x\..\f` and
         // `.\f` are `f`.
-        let relative =
-            filters::sanitize_path::sanitize_path(&slashes_only(&name.to_string_lossy()));
+        let relative = filters::sanitize_path::sanitize_path(&as_opened(&name.to_string_lossy()));
         let hidden = !self.daemon_rules.is_empty()
             && ((kind == FilterFileKind::RuleList && relative.is_empty())
                 || merge_file_hidden_by_daemon_rules(

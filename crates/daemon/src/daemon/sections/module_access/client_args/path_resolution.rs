@@ -119,16 +119,13 @@ fn extract_module_relative_paths(client_args: &[String], module_name: &str) -> V
 /// `relative_paths` from their one caller and pass it straight through, so
 /// there is no second place where a `.` component could be dropped.
 fn collapse_module_relative(tail: &str, relative_paths: bool) -> String {
-    // Outside Windows only `/` separates. `tail` is a peer-supplied wire path,
-    // and the wire is `/`-separated on every host (upstream `pathjoin()`); upstream's own
-    // `sanitize_path` tests `== '/'` at every separator check and has no `\`
-    // arm at all, so a `\` is copied through as an ordinary byte of the
-    // component. On Unix `\` is a legal filename byte: treating it as a
-    // separator silently relocates a legitimately-named file - `a\b` becomes
-    // `a/b` - and strips a trailing one. Contrast the `module_path` checks
-    // below, which DO accept `\` because they inspect an operator-configured
-    // LOCAL path that may legitimately be Windows-style. `sanitize_path`
-    // inspects only the ASCII `/` and `.` bytes, so it upholds that policy.
+    // Outside Windows only `/` separates, as in upstream's `sanitize_path`,
+    // which tests `== '/'` at every separator check. There `\` is a legal byte
+    // of a name: reading it as a separator would relocate a file named `a\b`.
+    //
+    // On Windows a `\` separates too once the path is opened. Here it is folded
+    // only when the tail has a `..`, which must not climb: a wildcard is not
+    // expanded yet, and `\` escapes in it. `join_module_relative` folds the rest.
     //
     // upstream: `util1.c:1238` `drop_dot_dirs = !relative_paths || !(flags &
     // SP_KEEP_DOT_DIRS)`. The daemon's `options.c:2414` call always passes
@@ -146,31 +143,45 @@ fn collapse_module_relative(tail: &str, relative_paths: bool) -> String {
     }
 }
 
-/// Returns `name` with `/` for every `\` if a `..` in it would climb on this
-/// platform.
+/// [`as_opened`] for a name in which a `..` would climb on this platform, else
+/// `name`.
 ///
 /// On Windows a `..` behind a `\` climbs once the path is opened, but
 /// `sanitize_path()` folds only what `/` separates. The name is split as text:
 /// `Path` reads no `/` in a name that begins with `\\?\`.
 fn climbing_separators(name: &str) -> std::borrow::Cow<'_, str> {
     if name.split(['/', '\\']).any(|part| part == "..") {
-        slashes_only(name)
+        as_opened(name)
     } else {
         std::borrow::Cow::Borrowed(name)
     }
 }
 
-/// Returns `name` with `/` for every `\` if both separate on this platform.
+/// Returns `name` with only `/` as separator, as this platform opens it.
 ///
-/// `sanitize_path()` then drops every `.` and empty part, so a rule is asked
-/// about the name that is opened: on Windows `hid\.\f` is `hid/f`. Not for an
-/// operand, whose `\` can escape a wildcard.
-fn slashes_only(name: &str) -> std::borrow::Cow<'_, str> {
-    if cfg!(windows) && name.contains('\\') {
-        std::borrow::Cow::Owned(name.replace('\\', "/"))
-    } else {
-        std::borrow::Cow::Borrowed(name)
+/// On Windows `hid\.\f` and `hid\\f` open `hid/f`, and a rule must be asked
+/// about that name. A `.` or empty part next to a `\` is dropped here. One
+/// between two `/` stays for `sanitize_path()`, because `/./` is where
+/// `--relative` splits, and `\.\` must not become such a place. Not for a
+/// pattern, where `\` escapes.
+fn as_opened(name: &str) -> std::borrow::Cow<'_, str> {
+    if !cfg!(windows) || !name.contains('\\') {
+        return std::borrow::Cow::Borrowed(name);
     }
+    let parts: Vec<String> = name
+        .split('/')
+        .map(|part| {
+            if !part.contains('\\') {
+                return part.to_owned();
+            }
+            let named: Vec<&str> = part
+                .split('\\')
+                .filter(|name| !matches!(*name, "" | "."))
+                .collect();
+            named.join("/")
+        })
+        .collect();
+    std::borrow::Cow::Owned(parts.join("/"))
 }
 
 /// Resolves the receiver's on-disk destination directory from the client's
@@ -395,10 +406,11 @@ fn windows_module_join(root: &std::path::Path, tail: &str) -> (std::path::PathBu
         root.components().next(),
         Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim()
     );
+    let tail = as_opened(tail);
     let sanitized = if literal {
-        filters::sanitize_path::sanitize_path(&slashes_only(tail))
+        filters::sanitize_path::sanitize_path(&tail)
     } else {
-        filters::sanitize_path::sanitize_path_keep_dot_dirs(&climbing_separators(tail))
+        filters::sanitize_path::sanitize_path_keep_dot_dirs(&tail)
     };
     let name = protocol::flist::stored_name(&sanitized);
     let name = name.trim_start_matches(['/', '\\']);

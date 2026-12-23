@@ -6379,6 +6379,18 @@ mod module_access_tests {
                 );
             }
         }
+        // As text, because `Path` equality skips a `.` part: only `/./` is a
+        // place where `--relative` splits.
+        let text = |name| join_module_relative(std::path::Path::new("C:/m"), name);
+        for (name, joined) in [
+            ("a/./f", "C:/m/a/./f"),
+            (r"a\.\f", "C:/m/a/f"),
+            (r"a\\f", "C:/m/a/f"),
+            (r".\f", "C:/m/f"),
+            (r"a\x\..\.\f", "C:/m/a/f"),
+        ] {
+            assert_eq!(text(name).as_os_str(), joined, "{name:?}");
+        }
     }
 
     /// Outside Windows `:` and `\` are bytes of a name, and the join adds
@@ -6408,24 +6420,27 @@ mod module_access_tests {
         let temp = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(temp.path().join("hid")).expect("create directory");
         std::fs::write(temp.path().join("hid/rules"), "- x\n").expect("write rules");
-        let root = fast_io::literal_path(temp.path()).expect("literal root");
+        let literal = fast_io::literal_path(temp.path()).expect("literal root");
+        let plain = fast_io::plain_path(&literal);
         let hide = [FilterRuleWireFormat::exclude("/hid/rules".to_owned())];
-        for name in [
-            r"hid/rules",
-            r"hid\rules",
-            r"x\..\hid\rules",
-            r".\hid\rules",
-            r"hid\.\rules",
-            r"hid\\rules",
-        ] {
-            let args = [format!("--exclude-from={name}")];
-            assert!(
-                matches!(
-                    build_argv_filter_rules(&args, &hide, &root),
-                    Err(ArgvFilterRefusal::Rejected)
-                ),
-                "{name}"
-            );
+        for root in [&*literal, &*plain] {
+            for name in [
+                r"hid/rules",
+                r"hid\rules",
+                r"x\..\hid\rules",
+                r".\hid\rules",
+                r"hid\.\rules",
+                r"hid\\rules",
+            ] {
+                let args = [format!("--exclude-from={name}")];
+                assert!(
+                    matches!(
+                        build_argv_filter_rules(&args, &hide, root),
+                        Err(ArgvFilterRefusal::Rejected)
+                    ),
+                    "{name} below {root:?}"
+                );
+            }
         }
     }
 

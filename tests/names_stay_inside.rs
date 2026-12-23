@@ -435,6 +435,7 @@ fn a_hidden_file_is_not_served_under_another_name() {
             "secret",
             "secret::$DATA",
             "secret:s",
+            r".\secret",
             "hid/f",
             r"hid\f",
             r"hid\.\f",
@@ -514,6 +515,35 @@ fn an_operand_does_not_leave_the_module() {
                 report.check(&format!("{request:?} | {dir}/{last}"), &out, &problems);
             }
         }
+    }
+    report.finish();
+}
+
+/// The markers in an operand keep their meaning below a module, whose path is
+/// opened in the `\\?\` form on Windows. That form knows no `.` part.
+///
+/// upstream: flist.c:2863 send_file_list() splits a `--relative` name at
+/// `/./`, and :2835-2845 takes a last `/.` for the contents of the directory.
+#[test]
+fn a_dot_part_in_an_operand_keeps_its_meaning() {
+    let mut report = Report::default();
+    for (option, operand) in [("-R", "a/./f"), ("-r", "a/.")] {
+        let cell = Cell::new();
+        cell.write("src/a/f", "inside");
+        let daemon = cell.serve("src");
+        let module = format!("rsync://127.0.0.1:{}/m/{operand}", daemon.port());
+        let out = run(cell.command(&[option, &module, &cell.arg("dest/")]));
+        daemon.finish();
+
+        let mut problems = Vec::new();
+        if out.code != 0 {
+            problems.push("expected exit 0".to_owned());
+        }
+        let found = cell.tree("dest");
+        if found != Tree::from([("f".to_owned(), Some("inside".to_owned()))]) {
+            problems.push(format!("dest is {found:?}"));
+        }
+        report.check(&format!("{option} | {operand}"), &out, &problems);
     }
     report.finish();
 }
