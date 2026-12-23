@@ -103,7 +103,7 @@ impl VersionInfoConfig {
             supports_iconv: cfg!(feature = "iconv"),
             supports_prealloc: true,
             supports_stop_at: true,
-            supports_crtimes: cfg!(target_os = "macos"),
+            supports_crtimes: crate::server::server_argv::SUPPORTS_CRTIMES,
             supports_idn: crate::idn::SUPPORTED,
             supports_simd_roll: false,
             supports_asm_roll: false,
@@ -445,7 +445,10 @@ mod tests {
         assert!(config.supports_append);
         assert!(config.supports_prealloc);
         assert!(config.supports_stop_at);
-        assert_eq!(config.supports_crtimes, cfg!(target_os = "macos"));
+        assert_eq!(
+            config.supports_crtimes,
+            cfg!(any(target_vendor = "apple", windows))
+        );
         assert!(!config.supports_simd_roll);
         assert!(!config.supports_asm_roll);
         assert!(!config.supports_openssl_crypto);
