@@ -1,0 +1,475 @@
+//! No name leaves the directory it belongs to, on the routes that
+//! `hostile_file_names` in `test-support` does not reach: a `--files-from`
+//! line in a sender, a push into a daemon module, and a replayed batch.
+//!
+//! On Windows `\` separates components too, and a drive or root prefix makes
+//! `Path::join` drop the directory in front. For a daemon that is the border of
+//! the module. The same cells run on every platform: elsewhere the Windows
+//! spellings are ordinary names, so they stay inside as well.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use tempfile::TempDir;
+use test_support::stream_rewrite::relay;
+use test_support::{Deadlined, run_deadlined};
+
+const BUDGET: Duration = Duration::from_secs(120);
+const SECRET: &str = "secret";
+const PLANTED: &str = "planted-by-sender";
+
+/// File contents by name, `None` for a directory.
+type Tree = BTreeMap<String, Option<String>>;
+
+/// The names that lead from a directory `x` below `root` to `root/leaf`, or for
+/// the last one to `leaf` in the working directory.
+fn leaving_names(root: &Path, leaf: &str) -> Vec<(&'static str, String)> {
+    let native = root.join(leaf).to_str().expect("UTF-8 path").to_owned();
+    let (drive, below_drive) = if cfg!(windows) {
+        native.split_at(2)
+    } else {
+        ("C:", native.as_str())
+    };
+    let below_drive = below_drive.replace('/', "\\");
+    let slashed = below_drive.replace('\\', "/");
+    vec![
+        (r"..\x", format!(r"..\{leaf}")),
+        (r"a\..\..\x", format!(r"a\..\..\{leaf}")),
+        (r"C:\abs\x", format!("{drive}{below_drive}")),
+        ("C:/abs/x", format!("{drive}{slashed}")),
+        (r"\abs\x", below_drive.clone()),
+        (r"\\?\C:\abs\x", format!(r"\\?\{drive}{below_drive}")),
+        ("C:x", format!("{drive}{leaf}")),
+    ]
+}
+
+/// The directories of one cell. `cwd` is the working directory of both ends.
+struct Cell {
+    _temp: TempDir,
+    root: PathBuf,
+}
+
+impl Cell {
+    fn new() -> Self {
+        let temp = TempDir::new().expect("tempdir");
+        let resolved = temp.path().canonicalize().expect("canonical tempdir");
+        // Windows canonicalizes to `\\?\C:\...`, which is not what a user types.
+        let text = resolved.to_str().expect("UTF-8 tempdir");
+        let root = PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text));
+        let cell = Self { _temp: temp, root };
+        for dir in ["src/a", "dest", "cwd"] {
+            fs::create_dir_all(cell.root.join(dir)).expect("create cell directory");
+        }
+        cell
+    }
+
+    fn write(&self, name: &str, contents: &str) {
+        fs::write(self.root.join(name), contents).expect("write cell file");
+    }
+
+    fn arg(&self, name: &str) -> String {
+        slashed(&self.root.join(name))
+    }
+
+    fn tree(&self, name: &str) -> Tree {
+        let base = self.root.join(name);
+        let mut found = Tree::new();
+        walk(&base, &base, &mut found);
+        found
+    }
+
+    /// Everything but the destination and what the daemon itself writes.
+    fn outside(&self) -> Tree {
+        let mut found = self.tree("");
+        found.retain(|name, _| !name.starts_with("dest/") && !name.starts_with("daemon."));
+        found
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_oc-rsync"));
+        command.current_dir(self.root.join("cwd")).args(args);
+        command
+    }
+
+    /// Serves `name` as the module `m` for one connection.
+    fn serve(&self, name: &str) -> Daemon {
+        self.write(
+            "daemon.conf",
+            &format!(
+                "log file = {}\n[m]\npath = {}\nuse chroot = false\nread only = false\n",
+                self.root.join("daemon.log").display(),
+                self.root.join(name).display()
+            ),
+        );
+        Daemon::start(&self.root.join("daemon.conf"), &self.root.join("cwd"))
+    }
+}
+
+fn slashed(path: &Path) -> String {
+    let text = path.to_str().expect("UTF-8 path");
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn walk(base: &Path, dir: &Path, found: &mut Tree) {
+    for entry in fs::read_dir(dir).expect("read directory") {
+        let path = entry.expect("directory entry").path();
+        let name = slashed(path.strip_prefix(base).expect("path below base"));
+        if path.is_dir() {
+            found.insert(name, None);
+            walk(base, &path, found);
+        } else {
+            let contents = fs::read(&path).expect("read file");
+            found.insert(name, Some(String::from_utf8_lossy(&contents).into_owned()));
+        }
+    }
+}
+
+struct Outcome {
+    code: i32,
+    stderr: String,
+}
+
+fn run(mut command: Command) -> Outcome {
+    let Deadlined::Finished { status, stderr, .. } =
+        run_deadlined(&mut command, BUDGET).expect("spawn oc-rsync")
+    else {
+        panic!("the transfer stalled: {command:?}");
+    };
+    Outcome {
+        code: status.code().unwrap_or(-1),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    }
+}
+
+/// An oc-rsync daemon whose sessions run in the given working directory.
+#[cfg(unix)]
+struct Daemon(test_support::oc_daemon::OcDaemon);
+
+#[cfg(unix)]
+impl Daemon {
+    fn start(config: &Path, cwd: &Path) -> Self {
+        Self(
+            test_support::oc_daemon::OcDaemon::builder(config)
+                .current_dir(cwd)
+                .spawn()
+                .expect("start daemon"),
+        )
+    }
+
+    fn port(&self) -> u16 {
+        self.0.port()
+    }
+
+    fn finish(self) {}
+}
+
+/// Windows has no `fork`: the daemon runs in a thread of the test and starts a
+/// process for the session. That one inherits the working directory, so the
+/// test process moves there until the daemon has ended.
+#[cfg(windows)]
+struct Daemon {
+    port: u16,
+    before: PathBuf,
+    thread: thread::JoinHandle<()>,
+}
+
+#[cfg(windows)]
+impl Daemon {
+    fn start(config: &Path, cwd: &Path) -> Self {
+        use std::ffi::OsString;
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind daemon");
+        let port = listener.local_addr().expect("daemon address").port();
+        let before = std::env::current_dir().expect("working directory");
+        std::env::set_current_dir(cwd).expect("enter the cell");
+        let config = daemon::DaemonConfig::builder()
+            .disable_default_paths()
+            .arguments([
+                OsString::from("--config"),
+                config.as_os_str().to_owned(),
+                OsString::from("--port"),
+                OsString::from(port.to_string()),
+                OsString::from("--once"),
+                OsString::from("--no-detach"),
+            ])
+            .pre_bound_listener(listener)
+            .session_executable(env!("CARGO_BIN_EXE_oc-rsync"))
+            .build();
+        let thread = thread::spawn(move || {
+            // A refused transfer may end the session with an error.
+            if let Err(error) = daemon::run_daemon(config) {
+                println!("daemon: {error}");
+            }
+        });
+        Self {
+            port,
+            before,
+            thread,
+        }
+    }
+
+    fn port(&self) -> u16 {
+        self.port
+    }
+
+    fn finish(self) {
+        self.thread.join().expect("daemon thread");
+        std::env::set_current_dir(self.before).expect("leave the cell");
+    }
+}
+
+/// Prints one row per cell and fails at the end with all of them.
+#[derive(Default)]
+struct Report {
+    rows: Vec<String>,
+    failed: usize,
+}
+
+impl Report {
+    fn check(&mut self, cell: &str, out: &Outcome, problems: &[String]) {
+        let mut row = format!("{cell} | exit {}", out.code);
+        if !problems.is_empty() {
+            self.failed += 1;
+            row = format!(
+                "FAILED {row} | {} | stderr: {}",
+                problems.join("; "),
+                out.stderr.trim_end()
+            );
+        }
+        println!("{row}");
+        self.rows.push(row);
+    }
+
+    fn finish(self) {
+        assert!(!self.rows.is_empty(), "no cell ran");
+        assert_eq!(self.failed, 0, "{}", self.rows.join("\n"));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListRoute {
+    Local,
+    /// The client is the sender.
+    Push,
+    /// The daemon is the sender and gets the client's list.
+    Pull,
+    /// The daemon is the sender and reads a list in the module.
+    PullWithModuleList,
+}
+
+/// A `--files-from` line names a file below the source directory. A client may
+/// not read a file outside the module by a line that only Windows resolves.
+///
+/// upstream: flist.c:2822 send_file_list() cleans each line with
+/// sanitize_path(), so `../x` and `/x` stay below the source. It knows only `/`.
+#[test]
+fn a_files_from_line_does_not_leave_the_source() {
+    let mut report = Report::default();
+    for route in [
+        ListRoute::Local,
+        ListRoute::Push,
+        ListRoute::Pull,
+        ListRoute::PullWithModuleList,
+    ] {
+        for shape in 0..7 {
+            let cell = Cell::new();
+            cell.write("src/inside", "inside");
+            cell.write(SECRET, SECRET);
+            cell.write(&format!("cwd/{SECRET}"), SECRET);
+            let (label, line) = leaving_names(&cell.root, SECRET).swap_remove(shape);
+            let list = format!("{line}\ninside\n");
+            cell.write("list", &list);
+            cell.write("src/list", &list);
+            let before = cell.outside();
+
+            let own_list = format!("--files-from={}", cell.arg("list"));
+            let (src, dest) = (cell.arg("src/"), cell.arg("dest/"));
+            let daemon = match route {
+                ListRoute::Local => None,
+                ListRoute::Push => Some(cell.serve("dest")),
+                ListRoute::Pull | ListRoute::PullWithModuleList => Some(cell.serve("src")),
+            };
+            let module = daemon
+                .as_ref()
+                .map(|daemon| format!("rsync://127.0.0.1:{}/m/", daemon.port()))
+                .unwrap_or_default();
+            let args: [&str; 3] = match route {
+                ListRoute::Local => [&own_list, &src, &dest],
+                ListRoute::Push => [&own_list, &src, &module],
+                ListRoute::Pull => [&own_list, &module, &dest],
+                ListRoute::PullWithModuleList => ["--files-from=:/list", &module, &dest],
+            };
+            let out = run(cell.command(&args));
+            if let Some(daemon) = daemon {
+                daemon.finish();
+            }
+
+            let mut problems = Vec::new();
+            if out.code != 23 {
+                problems.push("expected exit 23".to_owned());
+            }
+            let found = cell.tree("dest");
+            if found != Tree::from([("inside".to_owned(), Some("inside".to_owned()))]) {
+                problems.push(format!("dest is {found:?}"));
+            }
+            if cell.outside() != before {
+                problems.push(format!("outside is {:?}", cell.outside()));
+            }
+            report.check(&format!("{route:?} | {label}"), &out, &problems);
+        }
+    }
+    report.finish();
+}
+
+/// Relays one connection to `port` and replaces `from` by `to` in what the
+/// client sends. Returns its own port, and whether the pattern was found.
+fn rewriting_proxy(port: u16, from: String, to: String) -> io::Result<(u16, Arc<AtomicBool>)> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let own_port = listener.local_addr()?.port();
+    let rewrote = Arc::new(AtomicBool::new(false));
+    let found = Arc::clone(&rewrote);
+    thread::spawn(move || {
+        let (client, _) = listener.accept().expect("accept the client");
+        let server = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("reach the daemon");
+        let (from_server, to_client) = (
+            server.try_clone().expect("clone socket"),
+            client.try_clone().expect("clone socket"),
+        );
+        let down = thread::spawn(move || {
+            relay(&from_server, &to_client, b"", b"", &AtomicBool::new(false));
+            let _ = to_client.shutdown(Shutdown::Write);
+        });
+        relay(&client, &server, from.as_bytes(), to.as_bytes(), &found);
+        let _ = server.shutdown(Shutdown::Write);
+        down.join().expect("relay thread");
+    });
+    Ok((own_port, rewrote))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostileRoute {
+    DaemonPush,
+    ReadBatch,
+}
+
+/// Delivers `src`, whose only entry the way there renames to `name`.
+fn deliver(cell: &Cell, route: HostileRoute, directory: bool, name: &str) -> Outcome {
+    let placeholder = "Q".repeat(name.len());
+    fs::remove_dir(cell.root.join("src/a")).expect("empty the source");
+    if directory {
+        fs::create_dir(cell.root.join("src").join(&placeholder)).expect("create directory");
+        cell.write(&format!("src/{placeholder}/child"), "planted");
+    } else {
+        cell.write(&format!("src/{placeholder}"), "planted");
+    }
+    let (src, dest) = (cell.arg("src/"), cell.arg("dest/"));
+    match route {
+        HostileRoute::DaemonPush => {
+            let daemon = cell.serve("dest");
+            let (port, rewrote) =
+                rewriting_proxy(daemon.port(), placeholder, name.to_owned()).expect("start proxy");
+            let out = run(cell.command(&[
+                "-r",
+                // The relay needs fixed bytes before the file list.
+                "--no-inc-recursive",
+                "--protocol=31",
+                "--checksum-seed=1",
+                &src,
+                &format!("rsync://127.0.0.1:{port}/m/"),
+            ]));
+            daemon.finish();
+            assert!(rewrote.load(Ordering::SeqCst), "no name was replaced");
+            out
+        }
+        HostileRoute::ReadBatch => {
+            let batch = cell.root.join("batch");
+            let out = run(cell.command(&[
+                "-r",
+                &format!("--only-write-batch={}", slashed(&batch)),
+                &src,
+                &dest,
+            ]));
+            assert_eq!(out.code, 0, "record the batch: {}", out.stderr);
+            let mut bytes = fs::read(&batch).expect("read batch");
+            let at = bytes
+                .windows(name.len())
+                .position(|part| part == placeholder.as_bytes())
+                .expect("the name in the batch");
+            bytes[at..at + name.len()].copy_from_slice(name.as_bytes());
+            fs::write(&batch, bytes).expect("write batch");
+            run(cell.command(&["-r", &format!("--read-batch={}", slashed(&batch)), &dest]))
+        }
+    }
+}
+
+const HOSTILE_ROUTES: [HostileRoute; 2] = [HostileRoute::DaemonPush, HostileRoute::ReadBatch];
+
+/// The control for the test below: a harmless replacement name arrives.
+#[test]
+fn a_harmless_name_arrives_through_a_daemon_and_a_batch() {
+    for route in HOSTILE_ROUTES {
+        for directory in [false, true] {
+            let cell = Cell::new();
+            let out = deliver(&cell, route, directory, PLANTED);
+            assert_eq!(out.code, 0, "{route:?} {directory}: {}", out.stderr);
+            let expected = if directory {
+                Tree::from([
+                    (PLANTED.to_owned(), None),
+                    (format!("{PLANTED}/child"), Some("planted".to_owned())),
+                ])
+            } else {
+                Tree::from([(PLANTED.to_owned(), Some("planted".to_owned()))])
+            };
+            assert_eq!(cell.tree("dest"), expected, "{route:?} {directory}");
+        }
+    }
+}
+
+/// A client of a daemon and the author of a batch choose the names. Neither
+/// writes outside the module or the destination.
+///
+/// upstream: flist.c:1080-1084 recv_file_entry() refuses `..` and a leading
+/// slash for every receiver.
+#[test]
+fn a_hostile_name_does_not_leave_a_module_or_a_replayed_destination() {
+    let mut report = Report::default();
+    for route in HOSTILE_ROUTES {
+        for directory in [false, true] {
+            for shape in 0..8 {
+                let cell = Cell::new();
+                let mut names = leaving_names(&cell.root, PLANTED);
+                names.push(("../x", format!("../{PLANTED}")));
+                let (label, name) = names.swap_remove(shape);
+                let out = deliver(&cell, route, directory, &name);
+                let mut found = cell.outside();
+                found.retain(|name, _| !name.starts_with("src/") && !name.starts_with("batch"));
+                let clean = ["cwd", "dest", "src"].map(|dir| (dir.to_owned(), None));
+                let mut problems = Vec::new();
+                if found != Tree::from(clean) {
+                    problems.push(format!("outside is {found:?}"));
+                }
+                if label == "../x" && out.code == 0 {
+                    problems.push("expected a refusal".to_owned());
+                }
+                report.check(
+                    &format!("{route:?} | directory: {directory} | {label}"),
+                    &out,
+                    &problems,
+                );
+            }
+        }
+    }
+    report.finish();
+}

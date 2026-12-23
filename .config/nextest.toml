@@ -39,3 +39,10 @@ success-output = "never"
 slow-timeout = { period = "120s", terminate-after = 3 }
 # Generate JUnit XML for CI dashboards (optional, not currently used)
 # junit.path = "junit.xml"
+
+# What a FAT32 or exFAT volume does with the names is a measurement: the log
+# must show it when the test passes too.
+[[profile.ci.overrides]]
+platform = 'cfg(windows)'
+filter = 'test(=a_volume_without_such_names_keeps_the_neighbour)'
+success-output = "immediate"

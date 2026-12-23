@@ -904,7 +904,13 @@ fn a_backup_directory_inside_the_destination_keeps_its_backups() {
 fn a_new_name_for_one_file_keeps_its_last_dot() {
     let mut report = Report::default();
     for route in ROUTES {
-        for below in ["", "d./e."] {
+        // A remote shell joins its arguments, so a space at the end is lost.
+        let parents: &[&str] = if route == Route::Local {
+            &["", "d./e.", "d /e "]
+        } else {
+            &["", "d./e."]
+        };
+        for below in parents {
             for spelling in [0, 1] {
                 let fx = Fixture::new();
                 // The relay replaces the name; the receiver uses its own.
@@ -916,7 +922,7 @@ fn a_new_name_for_one_file_keeps_its_last_dot() {
                 let args: &[&str] = if below.is_empty() {
                     &[]
                 } else {
-                    expected.extend(tree([("d.", None), ("d./e.", None)]));
+                    expected.extend(tree([(&below[..2], None), (below, None)]));
                     &["--mkpath"]
                 };
                 expected.insert(name.clone(), file(DELIVERED, DELIVERED_TIME));
@@ -933,6 +939,49 @@ fn a_new_name_for_one_file_keeps_its_last_dot() {
                     &[("all", &fx.tree(""), &expected)],
                 );
             }
+        }
+    }
+    report.finish();
+}
+
+/// The target of a symlink is text of the user: it arrives as it is, and never
+/// in the form that opens a path.
+#[test]
+fn a_symlink_target_is_copied_as_the_user_wrote_it() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+
+    let mut report = Report::default();
+    for route in ROUTES {
+        for (label, absolute) in [("relative", false), ("absolute", true)] {
+            let fx = Fixture::new();
+            write_source(&fx, "src");
+            fx.write("src/f.", DELIVERED, DELIVERED_TIME);
+            let target = if absolute {
+                Path::new(fx.plain_root()).join("src").join("f")
+            } else {
+                PathBuf::from("f.")
+            };
+            symlink(&target, fx.root.join("src/link")).expect("create symlink");
+            let out = fx.copy(route, &["-l"], &fx.arg("src/"), &fx.arg("dest/"), CARRIER);
+            let read = |name: &str| {
+                fs::read_link(fx.root.join(name)).map_or_else(
+                    |error| format!("<{error}>"),
+                    |target| slashed(target.to_str().expect("UTF-8 target")),
+                )
+            };
+            let targets = |text: String| Tree::from([(text, None)]);
+            report.check(
+                &format!("{route:?} | {label}"),
+                &out,
+                &[(
+                    "target",
+                    &targets(read("dest/link")),
+                    &targets(slashed(target.to_str().expect("UTF-8 target"))),
+                )],
+            );
         }
     }
     report.finish();
@@ -1096,6 +1145,135 @@ fn the_sender_turns_a_stored_colon_back() {
                 &tree([("wwwwwwwwww", file(DELIVERED, DELIVERED_TIME))]),
             )],
         );
+    }
+    report.finish();
+}
+
+/// A small volume of its own, mounted at an empty directory of the fixture.
+/// Needs administrator rights, which the CI runner has.
+#[cfg(windows)]
+struct Volume {
+    image: String,
+    script: PathBuf,
+}
+
+#[cfg(windows)]
+impl Volume {
+    fn mount(fx: &Fixture, filesystem: &str) -> Self {
+        fx.dir("volume");
+        let volume = Self {
+            image: format!(r"{}\volume.vhd", fx.plain_root()),
+            script: fx.root.join("diskpart.txt"),
+        };
+        volume.diskpart(&format!(
+            "create vdisk file=\"{image}\" maximum=128 type=expandable\r\n\
+             select vdisk file=\"{image}\"\r\n\
+             attach vdisk\r\n\
+             convert mbr\r\n\
+             create partition primary\r\n\
+             format fs={filesystem} quick\r\n\
+             assign mount=\"{root}\\volume\"\r\n",
+            image = volume.image,
+            root = fx.plain_root(),
+        ));
+        volume
+    }
+
+    fn diskpart(&self, script: &str) {
+        fs::write(&self.script, script).expect("write diskpart script");
+        let mut command = Command::new("diskpart");
+        command
+            .arg("/s")
+            .arg(fast_io::plain_path(&self.script).as_ref());
+        let Deadlined::Finished { status, stdout, .. } =
+            run_deadlined(&mut command, BUDGET).expect("spawn diskpart")
+        else {
+            panic!("diskpart stalled: {script}");
+        };
+        assert!(
+            status.success(),
+            "diskpart: {status}\n{script}\n{}",
+            String::from_utf8_lossy(&stdout)
+        );
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Volume {
+    fn drop(&mut self) {
+        // A second panic would hide the first one.
+        if !std::thread::panicking() {
+            self.diskpart(&format!(
+                "select vdisk file=\"{}\"\r\ndetach vdisk\r\n",
+                self.image
+            ));
+        }
+    }
+}
+
+/// FAT32 and exFAT may cut the last dot or space even from a literal path.
+/// Such a name is then refused; it is never written to the neighbour. Cygwin
+/// stores it with a private-use character there (cygwin: path.cc:502-521).
+#[cfg(windows)]
+#[test]
+fn a_volume_without_such_names_keeps_the_neighbour() {
+    let mut report = Report::default();
+    for filesystem in ["fat32", "exfat"] {
+        let fx = Fixture::new();
+        let _volume = Volume::mount(&fx, filesystem);
+        let contents = |dir: &str| -> BTreeMap<String, Option<String>> {
+            fx.tree(dir)
+                .into_iter()
+                .map(|(name, entry)| (name, entry.map(|(contents, _)| contents)))
+                .collect()
+        };
+        for (kind, special) in SPECIAL.into_iter().enumerate() {
+            // What the volume itself does with a literal path.
+            let probe = format!("volume/probe-{kind}");
+            fx.write(&format!("{probe}/victim"), NEIGHBOUR, NEIGHBOUR_TIME);
+            let made = fs::write(fx.root.join(&probe).join(special), DELIVERED);
+            println!(
+                "{filesystem} | {special:?} | {made:?} | {:?}",
+                contents(&probe)
+            );
+
+            for route in ROUTES {
+                let src = format!("src-{kind}-{route:?}");
+                fx.write(&format!("{src}/{VICTIM}"), NEIGHBOUR, NEIGHBOUR_TIME);
+                fx.write(
+                    &format!("{src}/{}", sent_as(route, special)),
+                    DELIVERED,
+                    DELIVERED_TIME,
+                );
+                for args in [&[][..], &["--inplace"][..], &["--delete"][..]] {
+                    let dest = format!("volume/{src}{}", args.concat());
+                    fx.write(&format!("{dest}/{VICTIM}"), NEIGHBOUR, NEIGHBOUR_TIME);
+                    let relay = into_special(special);
+                    let out = fx.copy(
+                        route,
+                        args,
+                        &fx.arg(&format!("{src}/")),
+                        &fx.arg(&dest),
+                        relay,
+                    );
+                    let found = contents(&dest);
+                    let mut kept =
+                        BTreeMap::from([(VICTIM.to_owned(), Some(NEIGHBOUR.to_owned()))]);
+                    let good = if out.code == 0 {
+                        kept.insert(special.to_owned(), Some(DELIVERED.to_owned()));
+                        found == kept
+                    } else {
+                        out.code == 23 && found == kept
+                    };
+                    report.check_code(
+                        &format!("{filesystem} | {route:?} | {args:?} | {special:?} | {found:?}"),
+                        &out,
+                        good,
+                        &[],
+                    );
+                }
+            }
+        }
     }
     report.finish();
 }
