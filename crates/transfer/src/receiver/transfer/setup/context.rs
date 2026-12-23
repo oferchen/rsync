@@ -284,16 +284,7 @@ impl ReceiverContext {
             *dir = fast_io::literal_unless_relative(dir)?.into_owned();
         }
         if let Some(dir) = &mut config.backup_dir {
-            let literal = fast_io::literal_unless_relative(Path::new(dir))?;
-            *dir = literal
-                .to_str()
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "the current directory is not valid Unicode",
-                    )
-                })?
-                .to_owned();
+            *dir = fast_io::literal_unless_relative(dir)?.into_owned();
         }
         Ok(())
     }
@@ -315,8 +306,7 @@ impl ReceiverContext {
         let Some(backup_dir) = self.config.backup_dir.as_deref() else {
             return Ok(());
         };
-        let Err(refusal) = crate::receiver::check_backup_dir(Path::new(backup_dir), dest_dir)
-        else {
+        let Err(refusal) = crate::receiver::check_backup_dir(backup_dir, dest_dir) else {
             return Ok(());
         };
         let failure = match refusal {
@@ -641,7 +631,7 @@ impl ReceiverContext {
         };
         let staging = [
             self.config.temp_dir.as_deref(),
-            self.config.backup_dir.as_deref().map(Path::new),
+            self.config.backup_dir.as_deref(),
         ];
         for dir in staging.into_iter().flatten() {
             if dir.as_os_str().is_empty()

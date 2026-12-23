@@ -545,7 +545,7 @@ impl ReceiverContext {
             Some(BackupConfig {
                 dir_cache: std::sync::Arc::clone(&self.backup_dir_cache),
                 dest_dir: setup.dest_dir.clone(),
-                backup_dir: self.config.backup_dir.as_ref().map(PathBuf::from),
+                backup_dir: self.config.backup_dir.clone(),
                 suffix: self.config.effective_backup_suffix().into(),
             })
         } else {

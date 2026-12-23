@@ -4858,7 +4858,10 @@ mod module_access_tests {
         ];
         let mut config = ServerConfig::default();
         let _ = apply_long_form_args(&args, &mut config);
-        assert_eq!(config.backup_dir.as_deref(), Some(".backups"));
+        assert_eq!(
+            config.backup_dir.as_deref(),
+            Some(std::path::Path::new(".backups"))
+        );
         assert!(config.flags.backup);
     }
 
@@ -4871,7 +4874,10 @@ mod module_access_tests {
         ];
         let mut config = ServerConfig::default();
         let _ = apply_long_form_args(&args, &mut config);
-        assert_eq!(config.backup_dir.as_deref(), Some(".backups"));
+        assert_eq!(
+            config.backup_dir.as_deref(),
+            Some(std::path::Path::new(".backups"))
+        );
         assert!(config.flags.backup);
     }
 
@@ -4902,7 +4908,10 @@ mod module_access_tests {
         ];
         let mut config = ServerConfig::default();
         let _ = apply_long_form_args(&args, &mut config);
-        assert_eq!(config.backup_dir.as_deref(), Some(".backups"));
+        assert_eq!(
+            config.backup_dir.as_deref(),
+            Some(std::path::Path::new(".backups"))
+        );
         assert_eq!(config.effective_backup_suffix(), ".old");
     }
 

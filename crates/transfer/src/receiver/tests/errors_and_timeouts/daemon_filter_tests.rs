@@ -288,7 +288,7 @@ fn ctx_with_staging(temp_dir: Option<&str>, backup_dir: Option<&str>) -> Receive
     }];
     config.connection.daemon_module_root = Some("/srv/mod".into());
     config.temp_dir = temp_dir.map(std::path::PathBuf::from);
-    config.backup_dir = backup_dir.map(str::to_owned);
+    config.backup_dir = backup_dir.map(std::path::PathBuf::from);
     ReceiverContext::new_for_test(&handshake, config)
 }
 
@@ -370,7 +370,7 @@ fn receiver_without_a_daemon_filter_list_never_refuses_staging_dirs() {
     let handshake = test_handshake();
     let mut config = test_config();
     config.connection.daemon_module_root = Some("/srv/mod".into());
-    config.backup_dir = Some("/srv/mod/secret".to_owned());
+    config.backup_dir = Some("/srv/mod/secret".into());
     let ctx = ReceiverContext::new_for_test(&handshake, config);
     assert!(
         ctx.reject_daemon_excluded_staging_dirs().is_ok(),

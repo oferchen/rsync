@@ -464,11 +464,8 @@ fn build_server_config(
             // failure SKIPPED the entry entirely, leaving the destination stale
             // while still exiting 0.
             if let Some(dir) = cfg.backup_dir.as_deref() {
-                let sanitized =
-                    sanitize_backup_dir(std::path::Path::new(dir), &module_root_canonical);
-                // Lossless: `dir` and the module path are UTF-8 here, and the
-                // sanitize only joins and drops whole components.
-                cfg.backup_dir = Some(sanitized.to_string_lossy().into_owned());
+                let sanitized = sanitize_backup_dir(dir, &module_root_canonical);
+                cfg.backup_dir = Some(sanitized);
             }
             // upstream: main.c:1252-1258 - the server receiver runs the very
             // same `if (sanitize_paths)` block over `partial_dir`

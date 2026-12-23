@@ -90,7 +90,7 @@ fn backup_row_names_the_suffixed_backup() {
 #[test]
 fn backup_row_honours_the_backup_dir() {
     let mut config = test_config();
-    config.backup_dir = Some("bak".to_owned());
+    config.backup_dir = Some("bak".into());
     let named = resolve(config, &row(Some(FnameCmpType::Backup), None)).unwrap();
     assert_eq!(named, Some(dest().join("bak").join("sub").join("f")));
 }

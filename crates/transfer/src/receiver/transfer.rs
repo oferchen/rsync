@@ -29,7 +29,7 @@ pub(in crate::receiver) use pipeline::Settled;
 pub(in crate::receiver) use setup::{dir_merge_config_from_wire, parse_wire_filters_for_receiver};
 
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use logging::{debug_log, info_log};
 
@@ -247,7 +247,7 @@ impl ReceiverContext {
                 Some(crate::disk_commit::BackupConfig {
                     dir_cache: std::sync::Arc::clone(&self.backup_dir_cache),
                     dest_dir: dest_dir.to_path_buf(),
-                    backup_dir: self.config.backup_dir.as_ref().map(PathBuf::from),
+                    backup_dir: self.config.backup_dir.clone(),
                     suffix: self.config.effective_backup_suffix().into(),
                 })
             } else {
@@ -385,7 +385,7 @@ impl ReceiverContext {
         let backup_config = BackupConfig {
             dir_cache: std::sync::Arc::clone(&self.backup_dir_cache),
             dest_dir: dest_dir.to_path_buf(),
-            backup_dir: self.config.backup_dir.as_ref().map(PathBuf::from),
+            backup_dir: self.config.backup_dir.clone(),
             suffix: self.config.effective_backup_suffix().into(),
         };
         let env = BackupEnv {

@@ -41,7 +41,7 @@ fn build_receiver(
     config.deletion.delete_after = false;
     config.deletion.late_delete = late_delete;
     config.deletion.max_delete = max_delete;
-    config.backup_dir = backup_dir.map(str::to_owned);
+    config.backup_dir = backup_dir.map(std::path::PathBuf::from);
     config.args = vec![OsString::from(dest.to_str().unwrap())];
 
     let mut ctx = ReceiverContext::new_for_test(&handshake, config);

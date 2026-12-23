@@ -36,7 +36,7 @@ pub(crate) fn build_server_config_for_receiver(
     // On a pull the local client IS the receiver, so carry backup_dir/backup_suffix
     // here - otherwise effective_backup_suffix() falls back to "~" and the backup
     // lands beside the file instead of in --backup-dir.
-    server_config.backup_dir = config.backup_directory().map(|p| p.display().to_string());
+    server_config.backup_dir = config.backup_directory().map(std::path::Path::to_path_buf);
     server_config.backup_suffix = config
         .backup_suffix()
         .map(|s| s.to_string_lossy().into_owned());

@@ -711,7 +711,7 @@ impl ReceiverContext {
             existing,
             relative_path,
             dest_dir,
-            self.config.backup_dir.as_deref().map(Path::new),
+            self.config.backup_dir.as_deref(),
             OsStr::new(self.config.effective_backup_suffix()),
             sandbox,
             false,
@@ -742,7 +742,7 @@ impl ReceiverContext {
         place_report_and_clear(
             existing,
             dest_dir,
-            self.config.backup_dir.as_deref().map(Path::new),
+            self.config.backup_dir.as_deref(),
             OsStr::new(self.config.effective_backup_suffix()),
             false,
             &metadata_opts,
