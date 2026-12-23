@@ -252,6 +252,16 @@ impl Rows {
         self.differ.push(format!("{row}\n  NOT RUN: {reason}"));
     }
 
+    /// Prints what happened in a row that has no expected result yet.
+    fn record(&mut self, row: &str, output: &Output, trees: &[(&str, Vec<String>)]) {
+        self.seen += 1;
+        println!(
+            "RECORDED: {row}: exit {:?}, stderr {:?}, {trees:?}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+
     /// `trees` holds a label, the expected and the found tree. `message` must
     /// be part of the error output; an empty one asks for no error output.
     fn check(
@@ -875,6 +885,266 @@ fn a_local_copy_changes_nothing_behind_a_link_that_leaves_the_destination() {
             );
         }
         Err(reason) => report.not_run(name, &reason),
+    }
+    report.finish(planned);
+}
+
+/// A small virtual disk made for one row and mounted at a directory. Whatever
+/// the program under test does, it reaches no other volume of the machine.
+struct Disk {
+    file: PathBuf,
+}
+
+impl Disk {
+    fn mount(file: PathBuf, at: &Path) -> Result<Self, String> {
+        fs::create_dir_all(at).map_err(|error| format!("mount directory: {error}"))?;
+        let disk = Self { file };
+        diskpart(&format!(
+            "create vdisk file=\"{0}\" maximum=32 type=expandable\n\
+             select vdisk file=\"{0}\"\nattach vdisk\ncreate partition primary\n\
+             format fs=ntfs quick label=rows\nassign mount=\"{1}\"\n",
+            disk.file.display(),
+            at.display()
+        ))?;
+        if is_volume_mount(at) {
+            Ok(disk)
+        } else {
+            Err("the disk is not mounted at the directory".to_owned())
+        }
+    }
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        let script = format!(
+            "select vdisk file=\"{}\"\ndetach vdisk\n",
+            self.file.display()
+        );
+        if let Err(error) = diskpart(&script) {
+            println!("detach: {error}");
+        }
+    }
+}
+
+fn diskpart(script: &str) -> Result<(), String> {
+    let file = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
+    fs::write(file.path(), script).map_err(|error| error.to_string())?;
+    let output = Command::new("diskpart")
+        .arg("/s")
+        .arg(file.path())
+        .output()
+        .map_err(|error| format!("run diskpart: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "diskpart: {}, {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout)
+    ))
+}
+
+fn is_volume_mount(path: &Path) -> bool {
+    fs::read_link(path).is_ok_and(|target| {
+        target
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains(r"\volume{")
+    })
+}
+
+/// The entries of a mounted volume, without the folder Windows keeps there.
+fn volume_tree(root: &Path) -> Vec<String> {
+    const SYSTEM: [&str; 2] = ["System Volume Information", "$RECYCLE.BIN"];
+    let mut rows = Vec::new();
+    for entry in fs::read_dir(root).expect("read volume") {
+        let entry = entry.expect("entry");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if SYSTEM.contains(&name.as_str()) {
+            continue;
+        }
+        if entry.file_type().expect("type").is_dir() {
+            rows.push(format!("{name}/"));
+            rows.extend(
+                tree(&entry.path())
+                    .into_iter()
+                    .map(|row| format!("{name}/{row}")),
+            );
+        } else {
+            let content = fs::read(entry.path()).expect("read file");
+            rows.push(format!("{name}={}", String::from_utf8_lossy(&content)));
+        }
+    }
+    rows.sort();
+    rows
+}
+
+/// `dest/sub` is a folder where a volume is mounted. Rows with an expected
+/// result were measured with rsync 3.5.2 on Linux, where `sub` was a mounted
+/// tmpfs: it is a directory there. Cygwin reports a volume mount point as a
+/// directory too (winsup/cygwin/path.cc:2638-2644, release 3.6.12; read, not
+/// run). The other rows only record what happens.
+#[test]
+fn a_mounted_volume_below_the_destination_is_a_directory() {
+    const VOLUME: [(&str, &str); 2] = [("old", "o"), ("k/deep", "p")];
+    const UNTOUCHED: &[&str] = &["k/", "k/deep=p", "old=o"];
+    const WITH_NEW: &[&str] = &["k/", "k/deep=p", "n=n", "old=o"];
+    const NEW: (&str, &str) = ("src/sub/n", "n");
+    const OTHER: (&str, &str) = ("src/z", "z");
+    const FILE: (&str, &str) = ("src/sub", "file");
+    type Want<'a> = (i32, &'a str, &'a [&'a str], &'a [&'a str]);
+    // Name, source entry, options, then exit code, message, `dest` and the
+    // volume afterwards, or nothing for a row that is only recorded.
+    let cases: [(&str, (&str, &str), &[&str], Option<Want<'_>>); 10] = [
+        (
+            "directory",
+            NEW,
+            &["-r"],
+            Some((0, "", &["sub@"], WITH_NEW)),
+        ),
+        (
+            "directory",
+            NEW,
+            &["-rK"],
+            Some((0, "", &["sub@"], WITH_NEW)),
+        ),
+        (
+            "directory",
+            NEW,
+            &["-rx"],
+            Some((0, "", &["sub@"], WITH_NEW)),
+        ),
+        (
+            "directory",
+            NEW,
+            &["-r", "--inplace"],
+            Some((0, "", &["sub@"], WITH_NEW)),
+        ),
+        (
+            "extra entry",
+            OTHER,
+            &["-rx", "--delete"],
+            Some((0, "", &["sub@", "z=z"], UNTOUCHED)),
+        ),
+        (
+            "file in its place",
+            FILE,
+            &["-r"],
+            Some((
+                23,
+                "could not make way for new regular file: sub",
+                &["sub@"],
+                UNTOUCHED,
+            )),
+        ),
+        ("directory", NEW, &["-r", "--delete"], None),
+        ("extra entry", OTHER, &["-r", "--delete"], None),
+        ("extra entry", OTHER, &["-rK", "--delete"], None),
+        ("file in its place", FILE, &["-r", "--force"], None),
+    ];
+    let planned = 14;
+    let mut report = Rows::default();
+    for (what, source, options, want) in cases {
+        let name = format!("local {}, mounted volume, {what}", options.join(" "));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path();
+        let at = dir.join("dest").join("sub");
+        write_all(dir, &[source]);
+        let _disk = match Disk::mount(dir.join("rows.vhd"), &at) {
+            Ok(disk) => disk,
+            Err(reason) => {
+                report.not_run(&name, &reason);
+                continue;
+            }
+        };
+        write_all(&at, &VOLUME);
+        let args: Vec<&str> = options.iter().copied().chain(["src/", "dest/"]).collect();
+        let output = client(dir, &args);
+        let mounted = is_volume_mount(&at);
+        let volume = if mounted {
+            volume_tree(&at)
+        } else {
+            vec!["no longer mounted".to_owned()]
+        };
+        let dest = tree(&dir.join("dest"));
+        match want {
+            Some((code, message, want_dest, want_volume)) => report.check(
+                &name,
+                &output,
+                code,
+                message,
+                &[
+                    ("dest", rows(want_dest), dest),
+                    ("volume", rows(want_volume), volume),
+                ],
+            ),
+            None => report.record(&name, &output, &[("dest", dest), ("volume", volume)]),
+        }
+    }
+
+    // `mklink /J` writes the same reparse data as a mount, without asking the
+    // mount manager: once for the root of the volume, once for a folder in it.
+    for inner in [false, true] {
+        for option in ["-r", "-rK"] {
+            let place = if inner { "a folder in it" } else { "its root" };
+            let name = format!("local {option}, junction to a volume name, {place}");
+            let temp = tempfile::tempdir().expect("tempdir");
+            let dir = temp.path();
+            let at = dir.join("mnt");
+            write_all(dir, &[NEW]);
+            fs::create_dir(dir.join("dest")).expect("dest");
+            let _disk = match Disk::mount(dir.join("rows.vhd"), &at) {
+                Ok(disk) => disk,
+                Err(reason) => {
+                    report.not_run(&name, &reason);
+                    continue;
+                }
+            };
+            write_all(&at, &VOLUME);
+            let mut target = fs::read_link(&at).expect("volume name").into_os_string();
+            if inner {
+                target.push("k");
+            }
+            let link = dir.join("dest").join("sub");
+            let made = Command::new("cmd")
+                .args(["/D", "/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&target)
+                .output()
+                .expect("run mklink");
+            if !made.status.success() || fs::read_dir(&link).is_err() {
+                report.not_run(&name, &format!("mklink to {target:?}: {made:?}"));
+                continue;
+            }
+            let listed = Command::new("mountvol").output().expect("run mountvol");
+            let listed = String::from_utf8_lossy(&listed.stdout).to_ascii_lowercase();
+            let root = dir
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            let known = |leaf: &str| listed.contains(&format!(r"{root}\{leaf}\"));
+            let output = client(dir, &[option, "src/", "dest/"]);
+            report.record(
+                &name,
+                &output,
+                &[
+                    ("dest", tree(&dir.join("dest"))),
+                    ("volume", volume_tree(&at)),
+                    (
+                        "listed by mountvol",
+                        vec![
+                            format!("real mount: {}", known("mnt")),
+                            format!("junction: {}", known(r"dest\sub")),
+                        ],
+                    ),
+                    (
+                        "read_link",
+                        vec![format!("{:?}", fs::read_link(&link).ok())],
+                    ),
+                ],
+            );
+        }
     }
     report.finish(planned);
 }
