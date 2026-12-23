@@ -586,14 +586,21 @@ fn a_daemon_source_that_leaves_the_module_is_refused() {
 
 /// A server under `--confine-root` whose source is a symlink out of the root
 /// enters it like any `chdir()` and then refuses each listed name; a daemon
-/// refuses the source itself. An empty list has nothing to refuse.
+/// refuses the source itself. An empty list has nothing to refuse. The source
+/// is given as an absolute path and, as `rrsync` does, relative to the root;
+/// `files_from_confined_attributes.rs` covers the lines that enter a directory.
 ///
 /// upstream: util1.c `change_dir()` - a sender that is no daemon takes the plain
 /// `chdir()`; syscall.c `ona_open()` judges the names under `confine_root`.
 #[test]
 fn a_confined_server_refuses_the_names_behind_a_leaving_source() {
     for (client, server) in pairings() {
-        for (list, expected) in [(&b"a\n"[..], 23), (b"", 0)] {
+        for (list, expected, relative) in [
+            (&b"a\n"[..], 23, false),
+            (b"a\n", 23, true),
+            (b"", 0, false),
+            (b"", 0, true),
+        ] {
             let fixture = Fixture::new();
             let outside = create_tempdir();
             fs::write(outside.path().join("a"), "outside").expect("write outside");
@@ -605,7 +612,7 @@ fn a_confined_server_refuses_the_names_behind_a_leaving_source() {
             script(
                 &wrapper,
                 &format!(
-                    "#!/bin/sh\nshift\nexec \"{}\" --server --confine-root={} \"$@\"\n",
+                    "#!/bin/sh\nshift\ncd {1} || exit 9\nexec \"{0}\" --server --confine-root={1} \"$@\"\n",
                     server.display(),
                     confine.display()
                 ),
@@ -619,11 +626,15 @@ fn a_confined_server_refuses_the_names_behind_a_leaving_source() {
                 .args(["-r", "--files-from=list", "-e"])
                 .arg(&shell)
                 .arg(format!("--rsync-path={}", wrapper.display()))
-                .arg(format!("h:{}/", source.display()))
+                .arg(if relative {
+                    "h:source/".to_owned()
+                } else {
+                    format!("h:{}/", source.display())
+                })
                 .arg("dst/");
             let (code, _, stderr) = Fixture::run(command);
             let cell = format!(
-                "{list:?}: {} to {}: {stderr}",
+                "{list:?} relative {relative}: {} to {}: {stderr}",
                 client.display(),
                 server.display()
             );

@@ -4285,6 +4285,10 @@ mod files_from {
             let (names, diagnostics, io_error) =
                 files_from_outcome(&src, lines.as_bytes(), true, false, Vec::new());
             if rustix::process::geteuid().is_root() {
+                eprintln!(
+                    "SKIPPED unsearchable_dir_part_fails_only_its_line_like_rsync_352: \
+                     root can search a directory of mode 600; only the other line is checked"
+                );
                 assert_eq!(names.first().map(String::as_str), Some("."), "{line}");
                 assert!(names.contains(&"d/f".to_owned()), "{line}: {names:?}");
                 continue;
@@ -4298,6 +4302,70 @@ mod files_from {
                 0,
                 "{line}"
             );
+        }
+    }
+
+    /// The parents of a line are looked at after the line itself. WHY: one that
+    /// was replaced in between must not give the mode and time of a directory
+    /// outside the confinement root, and one that is gone is reported. Neither
+    /// is sent, and the caller learns that the line has no parent.
+    ///
+    /// upstream: flist.c:2501-2519 - the ownership walk stays on for the
+    /// parents; flist.c:1689-1697 `make_file()` reports the failed stat.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_replaced_after_its_line_was_checked_is_not_sent() {
+        use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+
+        use super::super::io_error_flags::{IOERR_GENERAL, IOERR_VANISHED};
+
+        for replaced in [true, false] {
+            let temp_dir = TempDir::new().unwrap();
+            let top = temp_dir.path().canonicalize().unwrap();
+            let (root, src) = (top.join("root"), top.join("root/src"));
+            std::fs::create_dir_all(src.join("d")).unwrap();
+            std::fs::write(src.join("d/f"), "f").unwrap();
+            std::fs::create_dir(top.join("outside")).unwrap();
+            std::fs::write(top.join("outside/f"), "outside").unwrap();
+
+            let handshake = test_handshake();
+            let mut config = test_config();
+            config.file_selection.files_from_path = Some("-".to_owned());
+            config.flags.relative = true;
+            config.connection.confine_root = Some(root.clone());
+            install_local_session(LocalInsecureLinks::default(), Some(root));
+            let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+            ctx.hold_files_from_base(&src).unwrap();
+            let entries = ctx
+                .resolve_files_from_paths(&[src.clone()], &mut Cursor::new(b"d/f\0\0".to_vec()))
+                .unwrap()
+                .expect("the list is active");
+
+            std::fs::rename(src.join("d"), top.join("moved")).unwrap();
+            if replaced {
+                std::os::unix::fs::symlink(top.join("outside"), src.join("d")).unwrap();
+            }
+            let complete = ctx.emit_files_from_parents(&entries[0], &mut None).unwrap();
+            assert!(!complete, "replaced {replaced}");
+            assert_eq!(ctx.file_list().len(), 0, "replaced {replaced}");
+            let shown = src.join("d").display().to_string();
+            let (line, io_error) = if replaced {
+                let eloop = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
+                let cause = engine::local_copy::upstream_io_error(&eloop);
+                (
+                    format!("rsync: [sender] readlink_stat(\"{shown}\") failed: {cause}\n"),
+                    IOERR_GENERAL,
+                )
+            } else {
+                (format!("file has vanished: \"{shown}\"\n"), IOERR_VANISHED)
+            };
+            let printed: Vec<_> = ctx
+                .pending_flist_diagnostics
+                .iter()
+                .map(|(_, text)| text.clone())
+                .collect();
+            assert_eq!(printed, [line], "replaced {replaced}");
+            assert_eq!(ctx.io_error, io_error, "replaced {replaced}");
         }
     }
 

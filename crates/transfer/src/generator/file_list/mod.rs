@@ -517,7 +517,7 @@ impl GeneratorContext {
     ///   filter list (:2468), sets `copy_links = xfer_dirs = 1` (:2506) so each
     ///   component is stat'd following symlinks, and sends each component with
     ///   ALL_FILTERS (:2512, :2519)
-    fn emit_files_from_parents(
+    pub(in crate::generator) fn emit_files_from_parents(
         &mut self,
         entry: &super::filters::FilesFromEntry,
         last_parent: &mut Option<(PathBuf, PathBuf)>,
