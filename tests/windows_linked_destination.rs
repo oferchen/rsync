@@ -725,3 +725,156 @@ fn keep_dirlinks_goes_through_a_link_that_stays_in_the_destination() {
     }
     report.finish(planned);
 }
+
+/// Local copies with `dest/sub` a directory link. A link that leaves the
+/// destination must stop every step, the deletion behind it included; without
+/// -K the link itself is replaced or deleted, never what it points to.
+///
+/// upstream: syscall.c:3103-3174 `ds_descend()`, generator.c:1877-1881.
+#[test]
+fn a_local_copy_changes_nothing_behind_a_link_that_leaves_the_destination() {
+    const STAT: &str = "recv_generator: failed to stat ";
+    const OLD: &[&str] = &["old=o"];
+    const KEPT: &[&str] = &["real/", "real/old=o", "sub@"];
+    const REPLACED: &[&str] = &["real/", "real/old=o", "sub=file"];
+    const FILE: (&str, &str) = ("src/sub/n", "n");
+    let links = [
+        ("inside", Link::Relative("real"), true),
+        ("outside", Link::Relative(r"..\outside"), false),
+        (
+            "outside, junction (inferred)",
+            Link::Junction("outside"),
+            false,
+        ),
+    ];
+    let planned = 31;
+    let mut report = Rows::default();
+    for (place, link, inside) in links {
+        let new_file: &[&str] = &["real/", "real/n=n", "real/old=o", "sub@"];
+        let new_dir: &[&str] = &["real/", "real/d/", "real/d/n=n", "real/old=o", "sub@"];
+        let refused = (23, STAT, KEPT, OLD);
+        let delivered = (0, "", new_file, OLD);
+        let either = if inside { delivered } else { refused };
+        // Name, source entry, options, then exit code, message, `dest` and
+        // `outside` afterwards.
+        type Want<'a> = (i32, &'a str, &'a [&'a str], &'a [&'a str]);
+        let cases: [(&str, (&str, &str), &[&str], Want<'_>); 10] = [
+            ("new file", FILE, &["-rK"], either),
+            ("new file", FILE, &["-rK", "--inplace"], either),
+            ("new file", FILE, &["-rtK"], either),
+            (
+                "new file",
+                FILE,
+                &["-rKn"],
+                if inside { (0, "", KEPT, OLD) } else { refused },
+            ),
+            (
+                "new file",
+                FILE,
+                &["-rK", "--delete"],
+                if inside {
+                    // `real` is not in the source, so it goes, and `sub` with it.
+                    (0, "", &["sub/", "sub/n=n"], OLD)
+                } else {
+                    (23, "unlink(sub/old) failed: ", &["sub@"], OLD)
+                },
+            ),
+            (
+                "new file",
+                FILE,
+                &["-rK", "--insecure-links"],
+                if inside {
+                    delivered
+                } else {
+                    (0, "", KEPT, &["n=n", "old=o"])
+                },
+            ),
+            (
+                "new directory",
+                ("src/sub/d/n", "n"),
+                &["-rK"],
+                if inside {
+                    (0, "", new_dir, OLD)
+                } else {
+                    (23, "recv_generator: mkdir ", KEPT, OLD)
+                },
+            ),
+            (
+                "file over the link",
+                ("src/sub", "file"),
+                &["-r"],
+                (0, "", REPLACED, OLD),
+            ),
+            (
+                "extra link",
+                ("src/z", "z"),
+                &["-r", "--delete"],
+                (0, "", &["z=z"], OLD),
+            ),
+            (
+                "extra link",
+                ("src/z", "z"),
+                &["-rK", "--delete"],
+                (0, "", &["z=z"], OLD),
+            ),
+        ];
+        for (what, source, options, (code, message, dest, outside)) in cases {
+            let name = format!("local {}, {what}, {place}", options.join(" "));
+            let temp = tempfile::tempdir().expect("tempdir");
+            let dir = temp.path();
+            write_all(dir, &[source, ("outside/old", "o"), ("dest/real/old", "o")]);
+            // The junction and the absolute links start at the fixture, a
+            // relative one at the directory that holds it.
+            let _drive = match link.make(dir, &dir.join("dest").join("sub")) {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    report.not_run(&name, &reason);
+                    continue;
+                }
+            };
+            let args: Vec<&str> = options.iter().copied().chain(["src/", "dest/"]).collect();
+            let output = client(dir, &args);
+            report.check(
+                &name,
+                &output,
+                code,
+                message,
+                &[
+                    ("dest", rows(dest), tree(&dir.join("dest"))),
+                    ("outside", rows(outside), tree(&dir.join("outside"))),
+                ],
+            );
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path();
+    let name = "local -rl, symlink over the link, inside";
+    write_all(dir, &[("src/z", "z"), ("dest/real/old", "o")]);
+    let made = std::os::windows::fs::symlink_file("z", dir.join("src").join("sub"))
+        .map_err(|error| format!("source symlink: {error}"))
+        .and_then(|()| Link::Relative("real").make(dir, &dir.join("dest").join("sub")));
+    match made {
+        Ok(_) => {
+            let output = client(dir, &["-rl", "src/", "dest/"]);
+            let target = fs::read_link(dir.join("dest").join("sub"))
+                .map_or_else(|error| error.to_string(), |path| path.display().to_string());
+            report.check(
+                name,
+                &output,
+                0,
+                "",
+                &[
+                    (
+                        "dest",
+                        rows(&["real/", "real/old=o", "sub@", "z=z"]),
+                        tree(&dir.join("dest")),
+                    ),
+                    ("target of sub", rows(&["z"]), vec![target]),
+                ],
+            );
+        }
+        Err(reason) => report.not_run(name, &reason),
+    }
+    report.finish(planned);
+}
