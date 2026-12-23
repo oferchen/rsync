@@ -674,6 +674,34 @@ fn a_device_given_by_the_user_stays_a_device() {
     report.finish();
 }
 
+/// The command that the user documentation gives for removing such a file.
+#[cfg(windows)]
+#[test]
+fn the_documented_command_removes_the_file_and_not_its_neighbour() {
+    use std::os::windows::process::CommandExt;
+
+    let mut report = Report::default();
+    let expected = tree([(VICTIM, file(NEIGHBOUR, NEIGHBOUR_TIME))]);
+    for special in SPECIAL {
+        let fx = Fixture::new();
+        fx.write("dest/victim", NEIGHBOUR, NEIGHBOUR_TIME);
+        fx.write(&format!("dest/{special}"), OLD, OLD_TIME);
+        let mut command = Command::new("cmd.exe");
+        // `raw_arg`, because cmd.exe does not read the quoting of `arg`.
+        command.raw_arg(format!(
+            r#"/d /c del "\\?\{}\dest\{special}""#,
+            fx.plain_root()
+        ));
+        let out = run(command);
+        report.check(
+            &format!("del {special:?}"),
+            &out,
+            &[("dest", &fx.tree("dest"), &expected)],
+        );
+    }
+    report.finish();
+}
+
 /// The two ways to write a directory argument.
 fn spellings(fx: &Fixture, name: &str) -> [String; 2] {
     [name.to_owned(), fx.arg(name)]
