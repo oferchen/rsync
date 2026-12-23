@@ -140,6 +140,9 @@ fn the_link_stays_and_the_files_land_behind_it() {
         ("--delete-before", recursive().delete_before(true), &cleaned),
         ("--delete-after", recursive().delete_after(true), &cleaned),
         ("--delete-delay", recursive().delete_delay(true), &cleaned),
+        ("--inplace", recursive().inplace(true), &both),
+        ("--partial", recursive().partial(true), &both),
+        ("--delay-updates", recursive().delay_updates(true), &both),
     ] {
         let fx = fixture();
         copy(&fx, &[contents_of(&fx.src)], options);

@@ -220,6 +220,7 @@ fn open_named_temp(
         context.temp_directory_path(),
         Some(context.destination_root()),
     )?;
+    context.anchor_commit(&mut new_guard);
     if partial_dir_basis {
         new_guard.set_partial_dir_basis();
     }
@@ -328,12 +329,13 @@ pub(in crate::local_copy) fn open_destination_writer(
                 record_path.display(),
                 partial_file.display()
             );
-            let (new_guard, file) = DestinationWriteGuard::new_one_inplace(
+            let (mut new_guard, file) = DestinationWriteGuard::new_one_inplace(
                 destination,
                 partial_file,
                 partial_dir,
                 Some(context.destination_root()),
             )?;
+            context.anchor_commit(&mut new_guard);
             *staging_path = Some(new_guard.staging_path().to_path_buf());
             *guard = Some(new_guard);
             Ok(file)

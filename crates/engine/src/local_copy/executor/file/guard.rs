@@ -539,6 +539,10 @@ pub struct DestinationWriteGuard {
     /// Root of the destination tree, when the caller knows one. Confines the
     /// commit rename; see [`hardened_rename`].
     dest_root: Option<PathBuf>,
+    /// Name for the commit rename when the parent directory is an entered root
+    /// that is a symlink; see [`resolve_parent`](Self::resolve_parent).
+    #[cfg(windows)]
+    resolved_path: Option<PathBuf>,
 }
 
 impl DestinationWriteGuard {
@@ -634,6 +638,8 @@ impl DestinationWriteGuard {
                             committed: false,
                             keep_on_abort: false,
                             dest_root: dest_root.map(Path::to_path_buf),
+                            #[cfg(windows)]
+                            resolved_path: None,
                         },
                         file,
                     ));
@@ -732,9 +738,39 @@ impl DestinationWriteGuard {
                 // no abort ever unlinks it.
                 keep_on_abort: true,
                 dest_root: dest_root.map(Path::to_path_buf),
+                #[cfg(windows)]
+                resolved_path: None,
             },
             file,
         ))
+    }
+
+    /// Commits below `resolved` when the file's own directory is `link`, the
+    /// entered transfer root.
+    ///
+    /// `fast_io::rename_no_follow` refuses a reparse point as the parent, which
+    /// is what a symlinked root is. `resolved` was looked up once, when the root
+    /// was entered. Below any other directory nothing changes, and a directory
+    /// swapped for a link during the run is still refused.
+    ///
+    /// upstream: main.c:775-781 - the root is entered through its link and is
+    /// `.` from then on.
+    #[cfg(windows)]
+    pub(crate) fn resolve_parent(&mut self, link: &Path, resolved: &Path) {
+        if self.final_path.parent() == Some(link)
+            && let Some(name) = self.final_path.file_name()
+        {
+            self.resolved_path = Some(resolved.join(name));
+        }
+    }
+
+    /// The path the commit rename gives the temp file.
+    fn rename_target(&self) -> &Path {
+        #[cfg(windows)]
+        if let Some(resolved) = &self.resolved_path {
+            return resolved;
+        }
+        &self.final_path
     }
 
     /// Creates a write guard backed by an anonymous `O_TMPFILE` file descriptor.
@@ -775,6 +811,8 @@ impl DestinationWriteGuard {
                 committed: false,
                 keep_on_abort: false,
                 dest_root: dest_root.map(Path::to_path_buf),
+                #[cfg(windows)]
+                resolved_path: None,
             },
             writer,
         ))
@@ -1026,11 +1064,11 @@ impl DestinationWriteGuard {
     fn commit_named_temp_file(&self, temp_path: PathBuf) -> Result<bool, LocalCopyError> {
         let mut tries = 4u32;
         loop {
-            match hardened_rename(&temp_path, &self.final_path, self.dest_root.as_deref()) {
+            match hardened_rename(&temp_path, self.rename_target(), self.dest_root.as_deref()) {
                 Ok(()) => return Ok(false),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     remove_existing_destination(&self.final_path)?;
-                    hardened_rename(&temp_path, &self.final_path, self.dest_root.as_deref())
+                    hardened_rename(&temp_path, self.rename_target(), self.dest_root.as_deref())
                         .map_err(|rename_error| self.rename_failure(&temp_path, rename_error))?;
                     return Ok(false);
                 }
@@ -1830,6 +1868,50 @@ mod tests {
             attacker.join("keep.txt").exists(),
             "attacker sentinel must be untouched"
         );
+    }
+
+    /// A symlinked transfer root that was entered is the one reparse point a
+    /// commit goes through, by the path found on entry. When that directory is
+    /// itself swapped for a junction afterwards, the commit is still refused.
+    #[cfg(windows)]
+    #[test]
+    fn a_commit_goes_through_the_entered_root_only() {
+        for (case, entered, swapped, commits) in [
+            ("entered", true, false, true),
+            ("not entered", false, false, false),
+            ("entered, then swapped", true, true, false),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let [real, link, other] = ["real", "dest", "other"].map(|name| temp.path().join(name));
+            fs::create_dir(&real).expect("real");
+            fs::create_dir(&other).expect("other");
+            fast_io::create_directory_symlink_or_junction(&real, &link).expect("link the root");
+            let resolved = fs::canonicalize(&link).expect("resolve");
+
+            let (mut guard, mut file) =
+                DestinationWriteGuard::new(&link.join("f"), false, None, None).expect("guard");
+            if entered {
+                guard.resolve_parent(&link, &resolved);
+            }
+            file.write_all(b"new").expect("write");
+            drop(file);
+            if swapped {
+                // The temp file is found behind the junction too, so only the
+                // check of the parent directory can refuse the commit.
+                let staged = guard.staging_path().file_name().expect("temp name");
+                fs::copy(real.join(staged), other.join(staged)).expect("plant the temp");
+                fs::rename(&real, temp.path().join("aside")).expect("move aside");
+                fast_io::create_directory_symlink_or_junction(&other, &real).expect("swap");
+            }
+
+            assert_eq!(guard.commit().is_ok(), commits, "{case}");
+            assert_eq!(
+                fs::read(real.join("f")).ok().as_deref(),
+                commits.then_some(b"new".as_slice()),
+                "{case}"
+            );
+            assert!(!other.join("f").exists(), "{case}: written outside");
+        }
     }
 
     #[test]

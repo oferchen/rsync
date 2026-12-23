@@ -66,21 +66,23 @@ impl CopyContext<'_> {
             .filter(|path| !path.as_os_str().is_empty())
     }
 
-    /// Is this symlink the operator's own, and therefore followable as a
-    /// destination root?
+    /// Is this symlink, which stands at the destination root, the operator's
+    /// own and therefore followable?
     ///
-    /// Unix delegates to the single owner of the trust rule in `fast_io`. On other
-    /// platforms there is no uid to consult, so the answer is `false` and the
-    /// destination-root symlink keeps the pre-existing `--keep-dirlinks`-only
-    /// behaviour rather than being followed on no evidence.
+    /// Unix delegates to the single owner of the trust rule in `fast_io`. Other
+    /// platforms have no uid to consult and pin nothing, so the answer is
+    /// whether the run has entered the root: after that rsync works in `.` and
+    /// never looks at the link again.
+    ///
+    /// upstream: main.c:775-781 - `change_dir(dest_path, CD_NORMAL)`.
     #[cfg(unix)]
-    fn operator_owns_symlink(metadata: &fast_io::EntryMetadata) -> bool {
+    fn trusts_root_symlink(&self, metadata: &fast_io::EntryMetadata) -> bool {
         fast_io::symlink_owner_is_trusted(metadata.uid())
     }
 
     #[cfg(not(unix))]
-    fn operator_owns_symlink(_metadata: &fast_io::EntryMetadata) -> bool {
-        false
+    fn trusts_root_symlink(&self, _metadata: &fast_io::EntryMetadata) -> bool {
+        self.entered_root().is_some()
     }
 
     /// Whether a symlink occupying one destination path level is followed
@@ -124,7 +126,7 @@ impl CopyContext<'_> {
     ) -> bool {
         self.keep_dirlinks_enabled()
             || (parent == self.destination_root()
-                && (Self::operator_owns_symlink(existing)
+                && (self.trusts_root_symlink(existing)
                     || fast_io::confinement::session_optout_allowed()))
             || (self.relative_paths_enabled()
                 && !self.implied_dirs_enabled()
