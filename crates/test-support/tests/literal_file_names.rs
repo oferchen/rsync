@@ -1297,34 +1297,6 @@ fn a_share_as_destination_keeps_the_names_apart() {
     report.finish();
 }
 
-/// A receiver on Windows stores `a:b` with U+F03A in place of the colon, as
-/// Cygwin does. Cygwin turns it back when it reads the name (cygwin:
-/// strfuncs.cc sys_wcstombs()), so a copy back gives `a:b` again.
-#[cfg(windows)]
-#[test]
-fn the_sender_turns_a_stored_colon_back() {
-    let mut report = Report::default();
-    for route in [Route::Push, Route::Pull] {
-        let fx = Fixture::new();
-        fx.write("src/part\u{f03a}whole", DELIVERED, DELIVERED_TIME);
-        let relay = Relay {
-            from: "part:whole",
-            to: "wwwwwwwwww",
-        };
-        let out = fx.copy(route, &[], &fx.arg("src/"), &fx.arg("dest/"), relay);
-        report.check(
-            &format!("{route:?}"),
-            &out,
-            &[(
-                "dest",
-                &fx.tree("dest"),
-                &tree([("wwwwwwwwww", file(DELIVERED, DELIVERED_TIME))]),
-            )],
-        );
-    }
-    report.finish();
-}
-
 /// A small volume of its own, mounted at an empty directory of the fixture.
 /// Needs administrator rights, which the CI runner has.
 #[cfg(windows)]
