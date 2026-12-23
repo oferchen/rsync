@@ -53,6 +53,7 @@ clean run.
 | `close` | `crates/fast_io/src/kqueue/mod.rs:290` and ubiquitous | fd lifecycle |
 | `fstat` / `fstatat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:193`, `crates/metadata/src/stat_cache.rs` | quick-check, file size, ownership |
 | `statx` | metadata stat cache on Linux | mtime / size / dev / inode lookups |
+| `fstatfs` | `--remove-source-files` | is a source whose inode number changed on FUSE |
 | `fchmodat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:763` | apply mode bits |
 | `fchmodat2` | `crates/fast_io/src/dir_sandbox/at_syscalls/metadata_ops.rs` (`chmod_fallthrough`) | glibc's `fchmodat(AT_SYMLINK_NOFOLLOW)` when the leaf cannot be opened (upstream syscall.c `do_fchmodat_nofollow()`) |
 | `fchownat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:821` | apply uid/gid |

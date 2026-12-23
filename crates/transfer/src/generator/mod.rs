@@ -93,6 +93,8 @@ pub mod itemize;
 mod lazy_flist;
 mod ndx_map;
 mod open_source;
+#[cfg(unix)]
+mod operand_dir;
 mod protocol_io;
 mod segments;
 mod source_prefetch;
