@@ -461,7 +461,6 @@ mod tests {
         }
     }
 
-    /// `C:\cur.` stands for every directory whose own name Win32 would change.
     #[test]
     fn a_name_stays_below_the_directory_it_is_joined_to() {
         for name in ["", "f.", "d. /f ", "./f", "..."] {
@@ -484,6 +483,7 @@ mod tests {
         }
     }
 
+    /// `C:\cur.` stands for every directory whose own name Win32 would change.
     #[test]
     fn every_form_of_a_path_becomes_literal() {
         check(&[

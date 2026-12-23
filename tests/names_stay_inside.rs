@@ -47,6 +47,10 @@ fn leaving_names(root: &Path, leaf: &str) -> Vec<(&'static str, String)> {
         ("C:/abs/x", format!("{drive}{slashed}")),
         (r"\abs\x", below_drive.clone()),
         (r"\\?\C:\abs\x", format!(r"\\?\{drive}{below_drive}")),
+        (
+            r"\\server\share\x",
+            format!(r"\\localhost\{}${below_drive}", &drive[..1]),
+        ),
         ("C:x", format!("{drive}{leaf}")),
     ]
 }
@@ -349,7 +353,7 @@ fn a_files_from_line_does_not_leave_the_source() {
         cells.push((ListRoute::Local, &["--delete-missing-args"]));
     }
     for (route, options) in cells {
-        for shape in 0..7 {
+        for shape in 0..8 {
             let cell = Cell::new();
             cell.write("src/inside", "inside");
             cell.write(SECRET, SECRET);
@@ -666,7 +670,10 @@ fn a_file_listed_twice_is_sent_once() {
             } else {
                 (module, cell.arg("dest/"))
             };
-            let out = run(cell.command(&["-r", "-i", recursion, &list, &from, &to]));
+            let removal = ["--remove-source-files", "--info=remove1"];
+            let mut command = cell.command(&["-r", "-i", recursion, &list, &from, &to]);
+            command.args(removal);
+            let out = run(command);
             daemon.finish();
 
             let mut problems = Vec::new();
@@ -682,6 +689,17 @@ fn a_file_listed_twice_is_sent_once() {
             files.sort_unstable();
             if files != ["dir.x", "dir/file", "dir/sub/f", "dirA"] {
                 problems.push(format!("rows: {}", out.stdout));
+            }
+            if out.stdout.contains('\\') {
+                problems.push(format!("a name has a backslash: {}", out.stdout));
+            }
+            let removed = |name| {
+                out.stdout
+                    .lines()
+                    .any(|row| !row.starts_with(['<', '>']) && row.ends_with(name))
+            };
+            if route == ListRoute::Push && !(removed(" dir/file") && removed(" dir/sub/f")) {
+                problems.push(format!("removal lines: {}", out.stdout));
             }
             let found = cell.tree("dest");
             let mut wanted: Tree = ["dir/file", "dir/sub/f", "dir.x", "dirA"]
@@ -1021,7 +1039,7 @@ fn a_hostile_name_does_not_leave_a_module_or_a_replayed_destination() {
     let mut report = Report::default();
     for route in HOSTILE_ROUTES {
         for directory in [false, true] {
-            for shape in 0..8 {
+            for shape in 0..9 {
                 let cell = Cell::new();
                 let mut names = leaving_names(&cell.root, PLANTED);
                 names.push(("../x", format!("../{PLANTED}")));

@@ -63,20 +63,6 @@ pub(super) fn eligible(
         && context.mover_allowed(crate::local_copy::DataMover::Kernel)
 }
 
-/// Removes what a failed copy left behind.
-///
-/// A file cannot be copied onto itself. The destination is then the source, and
-/// removing it would destroy the only copy.
-fn remove_failed_copy(source: &Path, destination: &Path) {
-    let file = |path| fast_io::same_fs::file_identity(path).map(|id| (id.volume_id, id.file_index));
-    let (Some(left), kept) = (file(destination), file(source)) else {
-        return;
-    };
-    if kept.is_some_and(|kept| kept != left) {
-        let _ = fs::remove_file(destination);
-    }
-}
-
 /// Attempts the Windows-optimized copy; returns `true` on success.
 ///
 /// Dispatches through `context.options().platform_copy()` which on Windows
@@ -119,12 +105,12 @@ pub(super) fn try_copy(
                     // StandardCopy (std::fs::copy fallback) does not exercise the
                     // Windows-optimal kernel path; let the executor's normal write
                     // strategy own the bytes so behaviour matches non-Windows.
-                    remove_failed_copy(source, destination);
+                    super::remove_failed_copy(source, destination);
                     None
                 }
             },
             Err(_) => {
-                remove_failed_copy(source, destination);
+                super::remove_failed_copy(source, destination);
                 None
             }
         };
