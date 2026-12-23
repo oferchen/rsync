@@ -47,11 +47,15 @@ impl ExitReader {
 
     /// The reader for a receiving side's own failure: the generator when it
     /// raised `error`, else the receiver, forked or not.
+    ///
+    /// A per-directory filter file is the generator's to read, for `--delete`
+    /// (upstream: generator.c:349 delete_in_dir()).
     pub(crate) fn for_receiver(error: &io::Error, forked: bool) -> Self {
         let generator = error
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<protocol::ProtocolViolation>())
-            .is_some_and(protocol::ProtocolViolation::raised_by_generator);
+            .is_some_and(protocol::ProtocolViolation::raised_by_generator)
+            || filters::PerDirMergeStop::of(error).is_some();
         match (generator, forked) {
             (true, _) => Self::Generator,
             (false, true) => Self::ForkedReceiver,
@@ -400,6 +404,21 @@ mod tests {
             ExitReader::for_receiver(&io, true),
             ExitReader::ForkedReceiver
         );
+    }
+
+    /// WHY: below protocol 31 the peer is not told to exit, so a wait here
+    /// would last until the peer's own timeout.
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_file_that_stops_the_run_is_the_generators_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join(".rules");
+        fast_io::mkfifo(&rules, 0o600_u32).unwrap();
+        let stop = filters::read_per_dir_merge_file(&rules).unwrap_err();
+        let reader = ExitReader::for_receiver(&stop, true);
+        assert_eq!(reader, ExitReader::Generator);
+        assert!(!waits_for_peer(11, 30, reader, true));
+        assert!(waits_for_peer(11, 31, reader, true));
     }
 
     /// A peer stream of multiplexed frames, ending at `eof`.

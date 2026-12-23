@@ -27,6 +27,10 @@ use super::delete_failure::{DeleteFailure, DeleteNotice, DeleteStep, DeleteVerdi
 use super::normalize_filename_for_compare;
 use crate::receiver::ReceiverContext;
 
+/// What the sweep of one directory did: its counts, the entries it deleted and
+/// the lines still to print.
+type SweptDir = (DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>);
+
 /// Upstream `MAXPATHLEN` (`rsync.h`): a deleted name is only sent as a
 /// `MSG_DELETED` frame when `len < MAXPATHLEN` (`log.c:866`); longer names fall
 /// back to the local render path.
@@ -1875,7 +1879,7 @@ impl ReceiverContext {
         #[cfg(unix)]
         let exec_sandbox = sandbox_for_workers;
         let am_root = self.config.am_root().is_set();
-        let per_dir_results: Vec<io::Result<(DeleteStats, Vec<DeletedEntry>, Vec<DeleteNotice>)>> =
+        let per_dir_results: Vec<io::Result<SweptDir>> =
             crate::parallel_io::map_blocking(plans, threshold, move |plan| {
                 #[cfg(unix)]
                 let sandbox_ref = exec_sandbox.as_deref();

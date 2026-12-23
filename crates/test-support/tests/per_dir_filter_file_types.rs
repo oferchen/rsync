@@ -2,9 +2,10 @@
 //! can write to the scanned directory.
 //!
 //! A FIFO there must not block a transfer, and `--delete` must not remove what
-//! its rules may protect, so the run ends with exit 11. rsync 3.5.2 waits for a
-//! writer (exclude.c:1683), so only oc-rsync runs those cells. Everything else
-//! that has no rules to read is passed over, as in 3.5.2.
+//! its rules may protect, so the run ends with exit 11, or with 12 where 3.5.2's
+//! client does not learn its peer's code. rsync 3.5.2 waits for a writer
+//! (exclude.c:1683), so only oc-rsync runs those cells. Everything else that has
+//! no rules to read is passed over, as in 3.5.2.
 //!
 //! When the 3.5.2 oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required
 //! under `OC_RSYNC_UPSTREAM_COMPAT=1`) the other cells also run with 3.5.2.
@@ -21,6 +22,7 @@ use std::thread;
 use std::time::Duration;
 
 use tempfile::TempDir;
+use test_support::oc_daemon::OcDaemon;
 use test_support::{UpstreamVersion, oc_rsync_bin, require_upstream_rsync};
 
 const ENTRIES: [&str; 4] = ["secret", "sub/secret", "extra", "sub/extra"];
@@ -156,13 +158,14 @@ fn check_fifo(route: Route) {
                 let root = dir.path();
                 let rules = root.join(side).join("m/.rules");
                 let fifo = if linked {
-                    symlink("../../pipe", &rules).expect("symlink");
-                    root.join("pipe")
+                    // Inside the side: a server does not read outside it.
+                    symlink("../pipe", &rules).expect("symlink");
+                    root.join(side).join("pipe")
                 } else {
                     rules
                 };
                 fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
-                let mut options = vec![mode];
+                let mut options = vec![mode, "--filter=P /pipe"];
                 if route != Route::ModuleRule {
                     options.push("--filter=: .rules");
                 }
@@ -171,7 +174,14 @@ fn check_fifo(route: Route) {
                 let (output, hung) = unblocking(fifo, || copy(&oc, root, route, &options));
                 let cell = format!("{route:?}, FIFO in {side}, linked {linked}, {mode}");
                 assert!(!hung, "{cell}: hangs");
-                assert_eq!(output.status.code(), Some(11), "{cell}: {output:?}");
+                // upstream: cleanup.c:253 - a sender does not flush its
+                // MSG_ERROR_EXIT, so the client sees only the connection close.
+                let code = if route == Route::Pull && *side == "src" {
+                    12
+                } else {
+                    11
+                };
+                assert_eq!(output.status.code(), Some(code), "{cell}: {output:?}");
                 assert_eq!(left(root), ENTRIES, "{cell}");
                 let printed = String::from_utf8_lossy(&output.stderr);
                 if let Some(daemon) = daemon {
@@ -222,6 +232,49 @@ fn a_fifo_stops_a_daemon_push() {
 #[test]
 fn a_fifo_at_the_name_in_a_modules_rule_stops_a_push() {
     check_fifo(Route::ModuleRule);
+}
+
+/// The daemon closes a session it stops, also where the client is not told to
+/// exit and would wait for it.
+///
+/// upstream: cleanup.c:245-258 - below protocol 31 a generator sends no
+/// `MSG_ERROR_EXIT` and does not wait for the peer.
+#[test]
+fn a_fifo_ends_a_daemon_session_at_every_protocol() {
+    for (protocol, code) in [(29, 12), (30, 12), (31, 11), (32, 11)] {
+        let dir = fixture();
+        let root = dir.path();
+        fast_io::mkfifo(&root.join("dst/m/.rules"), 0o600_u32).expect("mkfifo");
+        let session = daemon_end(root);
+        let at = root.display();
+        let conf = root.join("conf");
+        write(
+            &conf,
+            &format!(
+                "use chroot = no\nlog file = {at}/log\n[dst]\npath = {at}/dst\nread only = no\n\
+                 post-xfer exec = echo $RSYNC_EXIT_STATUS > {at}/ended\n"
+            ),
+        );
+        let daemon = OcDaemon::builder(&conf).spawn().expect("spawn daemon");
+        let output = Command::new(oc_rsync_bin())
+            .args(["-r", "--delete", "--filter=: .rules"])
+            .arg(format!("--protocol={protocol}"))
+            // Ends a client whose daemon keeps the connection, with exit 30.
+            .arg("--timeout=60")
+            .arg(format!("{at}/src/"))
+            .arg(format!("rsync://127.0.0.1:{}/dst/", daemon.port()))
+            .output()
+            .expect("run client");
+        assert_eq!(output.status.code(), Some(code), "{protocol}: {output:?}");
+        assert_eq!(left(root), ENTRIES, "{protocol}");
+        let printed = String::from_utf8_lossy(&output.stderr);
+        let line = "failed to open exclude file m/.rules: it is a FIFO";
+        assert!(printed.contains(line), "{protocol}: {printed}");
+        let status = session
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|error| panic!("{protocol}: session still runs: {error}"));
+        assert_eq!(status.trim(), "11", "{protocol}");
+    }
 }
 
 fn programs() -> Vec<PathBuf> {
