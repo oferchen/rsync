@@ -13,11 +13,14 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::sync::mpsc;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -238,10 +241,10 @@ fn a_fifo_at_the_name_in_a_modules_rule_stops_a_push() {
 /// exit and would wait for it.
 ///
 /// upstream: cleanup.c:245-258 - below protocol 31 a generator sends no
-/// `MSG_ERROR_EXIT` and does not wait for the peer.
+/// `MSG_ERROR_EXIT`.
 #[test]
 fn a_fifo_ends_a_daemon_session_at_every_protocol() {
-    for (protocol, code) in [(29, 12), (30, 12), (31, 11), (32, 11)] {
+    for (protocol, code) in [(29, 12), (30, 12), (31, 11), (32, 11), (33, 11)] {
         let dir = fixture();
         let root = dir.path();
         fast_io::mkfifo(&root.join("dst/m/.rules"), 0o600_u32).expect("mkfifo");
@@ -274,6 +277,88 @@ fn a_fifo_ends_a_daemon_session_at_every_protocol() {
             .recv_timeout(Duration::from_secs(60))
             .unwrap_or_else(|error| panic!("{protocol}: session still runs: {error}"));
         assert_eq!(status.trim(), "11", "{protocol}");
+    }
+}
+
+/// Passes one connection on to `daemon`, and nothing the client sends once the
+/// daemon has printed `text`. The daemon's side stays open until it closes it.
+fn silencing_relay(daemon: u16, text: &'static str) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind relay");
+    let port = listener.local_addr().expect("relay address").port();
+    thread::spawn(move || -> io::Result<()> {
+        let (mut client, _) = listener.accept()?;
+        let mut server = TcpStream::connect(("127.0.0.1", daemon))?;
+        let silent = Arc::new(AtomicBool::new(false));
+        let (mut from_client, mut to_server) = (client.try_clone()?, server.try_clone()?);
+        let silenced = Arc::clone(&silent);
+        thread::spawn(move || -> io::Result<()> {
+            let mut buffer = [0; 4096];
+            loop {
+                let count = from_client.read(&mut buffer)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                if !silenced.load(Ordering::SeqCst) {
+                    to_server.write_all(&buffer[..count])?;
+                }
+            }
+        });
+        let mut seen = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let count = server.read(&mut buffer).unwrap_or(0);
+            if count == 0 {
+                return client.shutdown(Shutdown::Both);
+            }
+            seen.extend_from_slice(&buffer[..count]);
+            if seen.windows(text.len()).any(|part| part == text.as_bytes()) {
+                silent.store(true, Ordering::SeqCst);
+            }
+            // A client that has gone does not end the daemon's side.
+            let _ = client.write_all(&buffer[..count]);
+        }
+    });
+    port
+}
+
+/// A client that neither answers nor hangs up does not hold a stopped session.
+///
+/// upstream: main.c:1150-1157 - after the fork the generator reads its receiver,
+/// so noop_io_until_death() (cleanup.c:254) does not wait for the client.
+#[test]
+fn a_silent_client_does_not_hold_a_stopped_session() {
+    for protocol in 28..=33 {
+        let dir = fixture();
+        let root = dir.path();
+        fast_io::mkfifo(&root.join("dst/m/.rules"), 0o600_u32).expect("mkfifo");
+        let session = daemon_end(root);
+        let at = root.display();
+        let conf = root.join("conf");
+        write(
+            &conf,
+            &format!(
+                "use chroot = no\nlog file = {at}/log\n[dst]\npath = {at}/dst\nread only = no\n\
+                 filter = : .rules\npost-xfer exec = echo $RSYNC_EXIT_STATUS > {at}/ended\n"
+            ),
+        );
+        let daemon = OcDaemon::builder(&conf).spawn().expect("spawn daemon");
+        let relay = silencing_relay(daemon.port(), "it is a FIFO");
+        let mut client = Command::new(oc_rsync_bin())
+            .args(["-r", "--delete"])
+            .arg(format!("--protocol={protocol}"))
+            .arg(format!("{at}/src/"))
+            .arg(format!("rsync://127.0.0.1:{relay}/dst/"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn client");
+        // Only ends a failing test, before a wait bounded at 60 seconds would.
+        let status = session.recv_timeout(Duration::from_secs(45));
+        let _ = client.kill();
+        client.wait().expect("reap client");
+        let status = status.unwrap_or_else(|error| panic!("{protocol}: session runs: {error}"));
+        assert_eq!(status.trim(), "11", "{protocol}");
+        assert_eq!(left(root), ENTRIES, "{protocol}");
     }
 }
 

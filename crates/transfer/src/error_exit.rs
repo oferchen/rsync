@@ -188,6 +188,8 @@ pub(crate) const fn echo_for(
 /// noop_io_until_death() when `protocol_version >= 31 || am_receiver`; that
 /// returns at once unless the connection is a daemon socket
 /// (io.c:1073-1075, `msgs2stderr` is clear only there, clientserver.c:1178).
+/// upstream: main.c:1150-1157 - the generator reads its receiver, not the
+/// peer, so its noop_io_until_death() never waits for the peer.
 pub(crate) const fn waits_for_peer(
     code: i32,
     protocol: u8,
@@ -196,7 +198,11 @@ pub(crate) const fn waits_for_peer(
 ) -> bool {
     over_daemon_socket
         && is_reportable(code)
-        && (protocol >= 31 || matches!(reader, ExitReader::ForkedReceiver))
+        && match reader {
+            ExitReader::Generator => false,
+            ExitReader::ForkedReceiver => true,
+            ExitReader::Sender | ExitReader::UnforkedReceiver => protocol >= 31,
+        }
 }
 
 /// Whether a side exiting with `code` flushes the messages it still has queued
@@ -364,8 +370,8 @@ mod tests {
 
     /// cleanup.c:242-253 with io.c:1073-1075: only a daemon socket waits, only
     /// for a nonzero code that is not a transport failure, and below protocol
-    /// 31 only the forked receiver - not the generator, whose abort would
-    /// otherwise hold the connection for a client nobody told to exit.
+    /// 31 only the forked receiver. The generator never waits (main.c:1150-1157):
+    /// a client that stays silent would otherwise hold the session.
     #[test]
     fn waiting_follows_exit_cleanup() {
         use ExitReader::{ForkedReceiver, Generator, Sender, UnforkedReceiver};
@@ -378,9 +384,9 @@ mod tests {
         }
         assert!(!waits_for_peer(11, 30, UnforkedReceiver, true));
         assert!(waits_for_peer(11, 30, ForkedReceiver, true));
-        assert!(waits_for_peer(2, 31, Generator, true));
-        assert!(!waits_for_peer(2, 30, Generator, true));
-        assert!(!waits_for_peer(2, 29, Generator, true));
+        for protocol in 28..=33 {
+            assert!(!waits_for_peer(2, protocol, Generator, true), "{protocol}");
+        }
     }
 
     /// WHY: only the generator's own abort is the generator's exit; any other
@@ -406,8 +412,7 @@ mod tests {
         );
     }
 
-    /// WHY: below protocol 31 the peer is not told to exit, so a wait here
-    /// would last until the peer's own timeout.
+    /// WHY: a wait here would last for as long as the peer likes.
     #[cfg(unix)]
     #[test]
     fn a_filter_file_that_stops_the_run_is_the_generators_exit() {
@@ -417,8 +422,9 @@ mod tests {
         let stop = filters::read_per_dir_merge_file(&rules).unwrap_err();
         let reader = ExitReader::for_receiver(&stop, true);
         assert_eq!(reader, ExitReader::Generator);
-        assert!(!waits_for_peer(11, 30, reader, true));
-        assert!(waits_for_peer(11, 31, reader, true));
+        for protocol in 28..=33 {
+            assert!(!waits_for_peer(11, protocol, reader, true), "{protocol}");
+        }
     }
 
     /// A peer stream of multiplexed frames, ending at `eof`.
