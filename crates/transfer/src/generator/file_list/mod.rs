@@ -11,6 +11,7 @@
 //! - `entry` - `FileEntry` construction from filesystem metadata
 //! - `hardlinks` - Hardlink index assignment and UID/GID collection
 //! - `inc_recurse` - INC_RECURSE file list partitioning
+//! - `literal_operands` - The form in which operands are opened on Windows
 //!
 //! # Upstream Reference
 //!
@@ -24,6 +25,7 @@ mod flist_checksums;
 mod hardlinks;
 mod iconv;
 mod inc_recurse;
+mod literal_operands;
 mod walk;
 
 use std::collections::{HashMap, HashSet};
@@ -36,7 +38,9 @@ use fast_io::EntryMetadata;
 use logging::PhaseTimer;
 use protocol::flist::FileEntry;
 
+use self::literal_operands::name_below;
 use super::GeneratorContext;
+use super::context::join_source_path;
 
 #[cfg(all(unix, test))]
 pub(super) use self::entry::rdev_to_major_minor;
@@ -148,6 +152,7 @@ impl GeneratorContext {
             } else {
                 non_relative_walk_base(base_path)
             };
+            let (base, path) = self.open_literally(base, path)?;
             // upstream: flist.c:2840-2908 - `name_type` is a SEPARATE local
             // from `fbuf`. It is decided from the operand as typed and then
             // survives the normalisation that strips the marker out of the
@@ -255,6 +260,25 @@ impl GeneratorContext {
         self.clear_file_list();
         #[cfg(unix)]
         self.hold_files_from_base(base_dir)?;
+        // The markers are read from the spelling that the conversion drops.
+        let dotdirs: Vec<bool> = entries
+            .iter()
+            .map(|entry| operand_has_dotdir_marker(&entry.path))
+            .collect();
+        let (base_dir, entries, outside) = self.open_list_literally(base_dir, entries)?;
+        let (base_dir, entries) = (&*base_dir, &*entries);
+        // Entries that are reported instead of walked. The ownership walk's
+        // refusals are found while the implied parents are considered, so the
+        // main loop does not print upstream's untrusted-symlink notice twice.
+        let mut refused: HashMap<PathBuf, io::Error> = outside
+            .iter()
+            .map(|&index| {
+                (
+                    entries[index].path.clone(),
+                    io::Error::from(io::ErrorKind::NotFound),
+                )
+            })
+            .collect();
 
         // --files-from always uses the eager whole-tree build; the lazy producer
         // covers only single-source `-r` transfers.
@@ -314,8 +338,14 @@ impl GeneratorContext {
         // send_implied_dirs(), so it implies no parents. Decided here, on the
         // stat this loop already makes.
         let mut implies_no_parents = vec![false; entries.len()];
-        for (entry, skipped) in entries.iter().zip(implies_no_parents.iter_mut()) {
-            if let Ok(rel) = entry.path.strip_prefix(&entry.base)
+        for ((entry, skipped), dotdir) in entries
+            .iter()
+            .zip(implies_no_parents.iter_mut())
+            .zip(&dotdirs)
+        {
+            if refused.contains_key(&entry.path) {
+                *skipped = true;
+            } else if let Ok(rel) = entry.path.strip_prefix(&entry.base)
                 && !rel.as_os_str().is_empty()
                 && let Ok(meta) = std::fs::symlink_metadata(&entry.path)
             {
@@ -325,7 +355,7 @@ impl GeneratorContext {
                 if send_implied_dirs {
                     self.filter_chain.set_transfer_root(entry.base.clone());
                     *skipped = engine::local_copy::excluded_operand_is_skipped(
-                        operand_has_dotdir_marker(&entry.path),
+                        *dotdir,
                         true,
                         !self.filter_chain.allows(rel, meta.is_dir()),
                     );
@@ -361,10 +391,6 @@ impl GeneratorContext {
         // `try_walk_source_entry_dedup` to suppress the top-level walk for
         // ancestors that upstream never walks (not explicit arguments).
         let mut emitted_dirs: HashSet<(PathBuf, PathBuf)> = HashSet::new();
-        // Entries the ownership walk refused while their implied parents were
-        // considered, so the main loop reports the refusal without walking the
-        // entry - and printing upstream's untrusted-symlink notice - twice.
-        let mut refused: HashMap<PathBuf, io::Error> = HashMap::new();
         // upstream: flist.c:2994-2997 sends an argument's implied parents just
         // before the argument itself, so each entry's parents are held here and
         // pushed when the main loop reaches that entry.
@@ -466,7 +492,7 @@ impl GeneratorContext {
         // wire-side relative name reflects the `/./` anchor split (e.g.
         // `from/./dir/subdir` transmits as `dir/subdir`, not
         // `from/dir/subdir`).
-        for (entry, parents) in entries.iter().zip(implied) {
+        for ((entry, parents), dotdir) in entries.iter().zip(implied).zip(dotdirs) {
             // upstream: flist.c:2502-2522 - pre-stat each --files-from entry
             // and apply missing_args handling before walk_path. This separates
             // "source never existed" (ENOENT at flist time) from "source vanished
@@ -491,7 +517,7 @@ impl GeneratorContext {
                 &entry.path,
                 Some(&scoped),
                 true,
-                operand_has_dotdir_marker(&entry.path),
+                dotdir,
                 false,
             )? {
                 continue;
@@ -640,7 +666,7 @@ impl GeneratorContext {
         path: &Path,
         implied_seen: &mut HashSet<PathBuf>,
     ) -> io::Result<()> {
-        let relative = path.strip_prefix(base).unwrap_or(path);
+        let relative = name_below(base, path);
         let parent = match relative.parent() {
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => return Ok(()),
@@ -662,7 +688,7 @@ impl GeneratorContext {
             if !implied_seen.insert(relative_ancestor.clone()) {
                 continue;
             }
-            let full = base.join(&relative_ancestor);
+            let full = join_source_path(base, &relative_ancestor);
             // upstream: flist.c:2214 - `copy_links = 1` is set before
             // emitting implied parents, so stat() follows symlinks. On
             // macOS /var is a symlink to /private/var; using

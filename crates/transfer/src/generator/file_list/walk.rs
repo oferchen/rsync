@@ -24,6 +24,7 @@ use super::super::GeneratorContext;
 use super::super::io_error_flags;
 use super::super::protocol_io::SenderDiagnostic;
 use super::batch_stat::{StatResult, batch_stat_dir_entries};
+use super::literal_operands::name_below;
 #[cfg(unix)]
 use super::operand_has_dotdir_marker;
 
@@ -37,7 +38,7 @@ fn filter_chain_error(dir: &Path, error: filters::FilterChainError) -> io::Error
         filters::FilterChainError::Parse { message, .. } => protocol::syntax_violation(message),
         other => io::Error::other(format!(
             "filter chain error in \"{}\": {other} {}{}",
-            dir.display(),
+            fast_io::plain_path(dir).display(),
             error_location!(),
             crate::role_trailer::sender()
         )),
@@ -70,7 +71,7 @@ fn filter_dir_display(dir: &Path) -> String {
             other => cleaned.push(other),
         }
     }
-    let mut rendered = cleaned.to_string_lossy().into_owned();
+    let mut rendered = fast_io::plain_path(&cleaned).to_string_lossy().into_owned();
     if !rendered.ends_with(['/', '\\']) {
         rendered.push(std::path::MAIN_SEPARATOR);
     }
@@ -407,15 +408,15 @@ impl GeneratorContext {
     /// - `flist.c:2963-2966` - `if (S_ISDIR(st.st_mode) && !xfer_dirs) {
     ///   rprintf(FINFO, "skipping directory %s\n", fbuf); continue; }`
     fn report_skipped_directory_arg(&mut self, base: &Path, path: &Path) {
-        let relative = path.strip_prefix(base).unwrap_or(path);
+        let relative = name_below(base, path);
         let is_dotdir = relative.as_os_str().is_empty();
-        if !is_dotdir && !self.filter_chain.allows(relative, true) {
+        if !is_dotdir && !self.filter_chain.allows(&relative, true) {
             return;
         }
         let name: PathBuf = if is_dotdir {
             PathBuf::from(".")
-        } else if base == Path::new("/") {
-            path.components().collect()
+        } else if *self.shown(base) == *Path::new("/") {
+            self.shown(path).components().collect()
         } else {
             relative.components().collect()
         };
@@ -538,19 +539,19 @@ impl GeneratorContext {
                 if metadata.is_dir()
                     && let Some(seen) = emitted_dirs
                 {
-                    let relative = path.strip_prefix(base).unwrap_or(path);
-                    if !relative.as_os_str().is_empty() && seen.contains(relative) {
+                    let relative = name_below(base, path);
+                    if !relative.as_os_str().is_empty() && seen.contains(&*relative) {
                         return Ok(true);
                     }
                 }
                 // upstream: flist.c:2969-2972 - an excluded operand is skipped
                 // before send_implied_dirs() and send_file_name(), so it
                 // contributes neither its implied parents nor itself.
-                let relative = path.strip_prefix(base).unwrap_or(path);
+                let relative = name_below(base, path);
                 if engine::local_copy::excluded_operand_is_skipped(
                     is_dotdir || relative.as_os_str().is_empty(),
                     true,
-                    !self.filter_chain.allows(relative, metadata.is_dir()),
+                    !self.filter_chain.allows(&relative, metadata.is_dir()),
                 ) {
                     return Ok(false);
                 }
@@ -607,7 +608,7 @@ impl GeneratorContext {
     ///
     /// - `flist.c:2491-2497` - `missing_args == 2`: `make_file()` + `file->mode = 0`
     fn emit_delete_sentinel(&mut self, base: &Path, path: &Path) -> io::Result<()> {
-        let relative = path.strip_prefix(base).unwrap_or(path).to_path_buf();
+        let relative = name_below(base, path).into_owned();
         let relative = if relative.as_os_str().is_empty() {
             PathBuf::from(path.file_name().unwrap_or(path.as_os_str()))
         } else {
@@ -737,7 +738,7 @@ impl GeneratorContext {
         metadata: fast_io::EntryMetadata,
         is_top_level: bool,
     ) -> io::Result<Option<PathBuf>> {
-        let relative = path.strip_prefix(scope.base).unwrap_or(&path).to_path_buf();
+        let relative = name_below(scope.base, &path).into_owned();
 
         // upstream: flist.c:2861-2872 - non-relative single-file sources split
         // on the last `/` so the wire-side relative name is just the basename
@@ -809,7 +810,7 @@ impl GeneratorContext {
                     ),
                     None => format!(
                         "rsync: [sender] make_file failed for \"{}\": {}\n",
-                        path.display(),
+                        self.shown(&path).display(),
                         engine::local_copy::upstream_io_error(&e),
                     ),
                 };
@@ -959,7 +960,7 @@ impl GeneratorContext {
         dir_path: &Path,
         stack: &mut Vec<WalkStep>,
     ) -> io::Result<()> {
-        let depth = name_depth(dir_path.strip_prefix(base).unwrap_or(dir_path));
+        let depth = name_depth(&name_below(base, dir_path));
         let entries = match self.scan_source_dir(dir_path, depth) {
             Ok(entries) => entries,
             Err(e) => {
@@ -1076,8 +1077,8 @@ impl GeneratorContext {
             && meta.file_type().is_symlink()
             && let Ok(target) = self.read_source_link(&path)
         {
-            let relative = path.strip_prefix(base).unwrap_or(&path);
-            if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), relative)
+            let relative = name_below(base, &path);
+            if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), &relative)
             {
                 // upstream: flist.c:232 - INFO_GTE(SYMSAFE, 1) fires before
                 // the target is dereferenced.
@@ -1085,7 +1086,7 @@ impl GeneratorContext {
                     Symsafe,
                     1,
                     "copying unsafe symlink \"{}\" -> \"{}\"",
-                    path.display(),
+                    self.shown(&path).display(),
                     target.display()
                 );
                 match fast_io::pinned_root::metadata(&path) {
@@ -1314,8 +1315,8 @@ impl GeneratorContext {
         // upstream: flist.c:497 - follow unsafe symlinks when --copy-unsafe-links
         if self.config.flags.copy_unsafe_links && meta.file_type().is_symlink() {
             let target = self.read_source_link(path)?;
-            let relative = path.strip_prefix(base).unwrap_or(path);
-            if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), relative)
+            let relative = name_below(base, path);
+            if super::super::super::symlink_safety::is_unsafe_symlink(target.as_os_str(), &relative)
             {
                 // upstream: flist.c:232 - INFO_GTE(SYMSAFE, 1) fires before
                 // the unsafe symlink is dereferenced into a regular entry.
@@ -1323,7 +1324,7 @@ impl GeneratorContext {
                     Symsafe,
                     1,
                     "copying unsafe symlink \"{}\" -> \"{}\"",
-                    path.display(),
+                    self.shown(path).display(),
                     target.display()
                 );
                 return fast_io::pinned_root::metadata(path);

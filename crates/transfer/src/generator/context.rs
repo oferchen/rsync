@@ -230,6 +230,9 @@ pub struct GeneratorContext {
     /// is what upstream's `getcwd()`-seeded global holds for a process that
     /// never `chdir()`s.
     pub(crate) curr_dir: Option<PathBuf>,
+    /// The source directories opened in the literal form, with the user's
+    /// spelling. Empty except on Windows.
+    pub(crate) literal_sources: Vec<fast_io::LiteralRoot>,
     /// Transfer pipeline FSM tracking the current protocol phase.
     ///
     /// Enforces the linear phase progression through the transfer lifecycle.
@@ -441,6 +444,7 @@ impl GeneratorContext {
             flist_send_stats: super::FlistSendStats::default(),
             parallel_thresholds: crate::parallel_io::ParallelThresholds::default(),
             curr_dir: None,
+            literal_sources: Vec::new(),
             pipeline,
             batch_stats_sink: None,
             wire_write_counter: None,
@@ -987,7 +991,8 @@ impl GeneratorContext {
     /// both empty when the entry has no pathname.
     pub(crate) fn send_trace_name(&self, ndx: usize) -> String {
         let name = self.file_list[ndx].path().display();
-        let base = self.source_bases[ndx].to_string_lossy();
+        let base = self.shown(&self.source_bases[ndx]);
+        let base = base.to_string_lossy();
         let base = base.trim_end_matches('/');
         if base.is_empty() {
             name.to_string()
@@ -1190,7 +1195,7 @@ impl GeneratorContext {
         if ndx >= self.source_bases.len() {
             return None;
         }
-        let mut path = self.source_bases[ndx].to_path_buf();
+        let mut path = self.shown(&self.source_bases[ndx]).into_owned();
         path.extend(self.file_list[ndx].path().components());
         Some(path)
     }
@@ -1527,9 +1532,29 @@ pub(in crate::generator) fn join_source_path(base: &Path, name: &Path) -> PathBu
     if name == Path::new(".") {
         return base.to_path_buf();
     }
+    #[cfg(windows)]
+    if let Some(path) = join_literally(base, name) {
+        return path;
+    }
     let mut path = base.to_path_buf();
     path.extend(name.components());
     path
+}
+
+/// The join for a literal base, which `push` rebuilds for every component, and
+/// for a name with a drive, which replaces the base.
+#[cfg(windows)]
+fn join_literally(base: &Path, name: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let prefix = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.kind().is_verbatim()),
+        _ => None,
+    };
+    match prefix(base) {
+        _ if prefix(name).is_some() => Some(fast_io::literal_path(name).ok()?.into_owned()),
+        Some(true) => Some(base.join(name)),
+        _ => None,
+    }
 }
 
 /// Inner marker identifying an [`std::io::Error`] as a fatal sender fstat

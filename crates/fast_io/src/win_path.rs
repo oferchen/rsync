@@ -146,6 +146,18 @@ impl LiteralRoot {
         Ok(Self { open, given })
     }
 
+    /// The current directory, whose names are shown without a directory.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`literal_path`].
+    pub fn current_dir() -> io::Result<Self> {
+        Ok(Self {
+            open: literal_path(Path::new("."))?.into_owned(),
+            given: PathBuf::new(),
+        })
+    }
+
     /// A root that is used as `path` stands.
     #[must_use]
     pub fn unconverted(path: PathBuf) -> Self {

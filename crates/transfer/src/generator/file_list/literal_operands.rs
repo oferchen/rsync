@@ -1,0 +1,231 @@
+//! The form in which the sender opens its source operands on Windows.
+//!
+//! An operand is split into its walk base and its name as the user wrote it,
+//! because the markers `/`, `/.` and `/./` are part of that spelling. The base
+//! is then converted once with [`fast_io::literal_path`], and every name of the
+//! walk is joined to it, so `f.` opens `f.` and not its neighbour `f`.
+//!
+//! On other systems, and for a daemon module, nothing is converted.
+
+use std::borrow::Cow;
+use std::io;
+use std::ops::Range;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use fast_io::LiteralRoot;
+
+use super::super::GeneratorContext;
+use super::super::filters::FilesFromEntry;
+
+/// The name `path` is transferred under: what follows `base`, or all of it when
+/// it does not lie below `base`, as an operand with a drive under `--relative`.
+pub(super) fn name_below<'a>(base: &Path, path: &'a Path) -> Cow<'a, Path> {
+    path.strip_prefix(base)
+        .map_or_else(|_| fast_io::plain_path(path), Cow::Borrowed)
+}
+
+/// The directory `path` is opened below, as the user wrote it, and the rest of
+/// `path`. The directory is empty for a name in the current directory. `None`
+/// when `path` is transferred under all of its text.
+fn split_at_base<'a>(base: &'a Path, path: &'a Path) -> Option<(&'a Path, &'a Path)> {
+    if let Ok(rest) = path.strip_prefix(base) {
+        return Some((base, rest));
+    }
+    match path.components().next() {
+        Some(Component::Prefix(_)) if path.has_root() => None,
+        Some(Component::Prefix(drive)) => {
+            let drive = Path::new(drive.as_os_str());
+            Some((drive, path.strip_prefix(drive).ok()?))
+        }
+        _ => Some((Path::new(""), path)),
+    }
+}
+
+/// Whether `rest`, joined to a directory, stays below it.
+fn stays_below(rest: &Path) -> bool {
+    rest.components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+}
+
+impl GeneratorContext {
+    /// Whether this sender opens its operands in the literal form.
+    fn opens_literally(&self) -> bool {
+        cfg!(windows) && self.config.connection.served_module_root().is_none()
+    }
+
+    /// Converts the walk base and the path of an operand.
+    ///
+    /// A name with `..` stays as it is: a literal path would resolve it, and
+    /// the peer must see and refuse the name the user wrote.
+    pub(super) fn open_literally(
+        &mut self,
+        base: PathBuf,
+        path: PathBuf,
+    ) -> io::Result<(PathBuf, PathBuf)> {
+        if !self.opens_literally() {
+            return Ok((base, path));
+        }
+        let Some((given, rest)) = split_at_base(&base, &path) else {
+            let path = fast_io::literal_path(&path)?.into_owned();
+            return Ok((base, path));
+        };
+        if !stays_below(rest) {
+            return Ok((base, path));
+        }
+        let root = if given.as_os_str().is_empty() {
+            LiteralRoot::current_dir()?
+        } else {
+            LiteralRoot::new(given.to_path_buf())?
+        };
+        let open = root.open().to_path_buf();
+        let path = if rest.as_os_str().is_empty() {
+            open.clone()
+        } else {
+            open.join(rest)
+        };
+        self.remember_literal_source(root);
+        Ok((open, path))
+    }
+
+    /// Converts the source directory of a `--files-from` list once and joins
+    /// its entries to it.
+    ///
+    /// The entries at the returned indices do not lie below it. Only Windows
+    /// has such lines: `C:/x`, `\x` and `..\x` replace or leave the directory
+    /// they are joined to, where 3.5.2 sees a plain name. They are not opened.
+    pub(super) fn open_list_literally<'a>(
+        &mut self,
+        base_dir: &'a Path,
+        entries: &'a [FilesFromEntry],
+    ) -> io::Result<(Cow<'a, Path>, Cow<'a, [FilesFromEntry]>, Vec<usize>)> {
+        if !cfg!(windows) {
+            return Ok((Cow::Borrowed(base_dir), Cow::Borrowed(entries), Vec::new()));
+        }
+        let root = if self.opens_literally() {
+            LiteralRoot::new(base_dir.to_path_buf())?
+        } else {
+            LiteralRoot::unconverted(base_dir.to_path_buf())
+        };
+        let mut outside = Vec::new();
+        let mut opened = entries.to_vec();
+        for (index, entry) in opened.iter_mut().enumerate() {
+            match (
+                literal_below(&root, &entry.base),
+                literal_below(&root, &entry.path),
+            ) {
+                (Some(base), Some(path)) => {
+                    entry.base = base;
+                    entry.path = path;
+                }
+                _ => outside.push(index),
+            }
+        }
+        let open = root.open().to_path_buf();
+        self.remember_literal_source(root);
+        Ok((Cow::Owned(open), Cow::Owned(opened), outside))
+    }
+
+    fn remember_literal_source(&mut self, root: LiteralRoot) {
+        if !self.literal_sources.contains(&root) {
+            self.literal_sources.push(root);
+        }
+    }
+
+    /// `path` of the walk as the user would write it.
+    ///
+    /// Two operands that name one directory in two spellings are both shown in
+    /// the first.
+    pub(in crate::generator) fn shown<'a>(&self, path: &'a Path) -> Cow<'a, Path> {
+        self.literal_sources
+            .iter()
+            .rev()
+            .filter(|root| path.starts_with(root.open()))
+            .max_by_key(|root| root.open().as_os_str().len())
+            .map_or_else(|| fast_io::plain_path(path), |root| root.shown(path))
+    }
+
+    /// The source bases of `range` for the file-list trace.
+    pub(in crate::generator) fn shown_source_bases(
+        &self,
+        range: Range<usize>,
+    ) -> Cow<'_, [Arc<Path>]> {
+        let bases = self.source_bases.get(range).unwrap_or(&[]);
+        if self.literal_sources.is_empty() || !logging::debug_gte(logging::DebugFlag::Flist, 3) {
+            return Cow::Borrowed(bases);
+        }
+        bases
+            .iter()
+            .map(|base| Arc::from(self.shown(base).as_ref()))
+            .collect::<Vec<_>>()
+            .into()
+    }
+}
+
+/// `path`, which is spelled below the given form of `root`, below its open
+/// form.
+fn literal_below(root: &LiteralRoot, path: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(root.given()).ok()?;
+    if !stays_below(rest) {
+        return None;
+    }
+    Some(if rest.as_os_str().is_empty() {
+        root.open().to_path_buf()
+    } else {
+        root.open().join(rest)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_operand_is_split_as_the_user_wrote_it() {
+        let split = |base, path| split_at_base(Path::new(base), Path::new(path));
+        let pair = |given, rest| Some((Path::new(given), Path::new(rest)));
+        assert_eq!(split("src", "src/f."), pair("src", "f."));
+        assert_eq!(split("src/", "src/"), pair("src/", ""));
+        assert_eq!(split(".", "f."), pair("", "f."));
+        assert_eq!(split(".", "./f."), pair(".", "f."));
+        assert_eq!(split("/", "/srv/f."), pair("/", "srv/f."));
+    }
+
+    #[test]
+    fn a_name_that_leaves_its_directory_is_noticed() {
+        for name in ["f.", "d. /f ", "./f", "..."] {
+            assert!(stays_below(Path::new(name)), "{name}");
+        }
+        for name in ["..", "a/../b", "/f"] {
+            assert!(!stays_below(Path::new(name)), "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_or_a_backslash_leaves_the_source_directory() {
+        for name in [r"C:\f", "C:/f", "C:f", r"\f", r"..\f", r"a\..\..\f"] {
+            assert!(!stays_below(Path::new(name)), "{name}");
+        }
+        let root = LiteralRoot::new(PathBuf::from(r"C:\src")).expect("root");
+        let below = |name: &str| literal_below(&root, &Path::new(r"C:\src").join(name));
+        assert_eq!(below("d./f "), Some(PathBuf::from(r"\\?\C:\src\d.\f ")));
+        for name in ["D:/f", "C:f", r"\f", r"..\f"] {
+            assert_eq!(below(name), None, "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_operand_with_a_drive_keeps_its_name_under_relative() {
+        assert_eq!(split_at_base(Path::new("/"), Path::new("C:/src/f.")), None);
+        assert_eq!(
+            split_at_base(Path::new("."), Path::new("C:f.")),
+            Some((Path::new("C:"), Path::new("f.")))
+        );
+        assert_eq!(
+            name_below(Path::new("/"), Path::new(r"\\?\C:\src\f.")),
+            Path::new(r"C:\src\f.")
+        );
+    }
+}

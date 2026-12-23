@@ -72,7 +72,9 @@ pub fn collapse_dot_dot_dirs(path: &Path) -> PathBuf {
 /// `curr_dir`, which upstream points at the same place.
 #[must_use]
 pub fn per_dir_merge_report_name(path: &Path) -> PathBuf {
-    std::path::absolute(path).map_or_else(|_| path.to_path_buf(), |abs| collapse_dot_dot_dirs(&abs))
+    let path = std::path::absolute(path)
+        .map_or_else(|_| path.to_path_buf(), |abs| collapse_dot_dot_dirs(&abs));
+    fast_io::plain_path(&path).into_owned()
 }
 
 #[cfg(test)]

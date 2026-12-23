@@ -680,7 +680,7 @@ pub fn operand_parent_change_dir_failure(operand: &Path) -> Option<(PathBuf, io:
 /// Stat'ing `<dir>/.` makes `chdir(dir)`'s checks with its errno: the path
 /// must resolve, be a directory, and grant search permission.
 fn chdir_error(probe: &Path) -> Option<io::Error> {
-    match std::fs::metadata(probe) {
+    match fast_io::literal_path(probe).and_then(std::fs::metadata) {
         Ok(metadata) if metadata.is_dir() => None,
         Ok(_) => Some(io::Error::from(io::ErrorKind::NotADirectory)),
         Err(error) => Some(error),

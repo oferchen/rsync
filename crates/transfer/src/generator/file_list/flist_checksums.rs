@@ -22,6 +22,7 @@ use checksums::parallel::{FileJob, hash_files};
 
 use crate::delta_apply::ChecksumVerifier;
 use crate::generator::GeneratorContext;
+use crate::generator::context::join_source_path;
 
 impl GeneratorContext {
     /// Stores the `--checksum` sum on every regular file in `range` that has
@@ -51,7 +52,7 @@ impl GeneratorContext {
                     return None;
                 }
                 let base = self.source_bases.get(index)?;
-                Some((index, base.join(entry.path())))
+                Some((index, join_source_path(base, entry.path())))
             })
             .collect();
         if self.config.file_checksum_choice == Some(protocol::ChecksumAlgorithm::None) {
