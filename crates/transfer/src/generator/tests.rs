@@ -194,7 +194,7 @@ fn files_from_entries(base: &Path, paths: Vec<PathBuf>) -> Vec<super::filters::F
         .map(|path| super::filters::FilesFromEntry {
             base: base.to_path_buf(),
             path,
-            recurse: false,
+            name_type: crate::generator::file_list::NameType::Normal,
             implied_dot: false,
         })
         .collect()
@@ -3496,6 +3496,7 @@ mod files_from {
 
         ctx.resolve_files_from_paths(&[PathBuf::from("/src")], &mut reader)
             .unwrap()
+            .expect("a list is configured")
             .into_iter()
             .map(|entry| entry.path.as_os_str().as_bytes().to_vec())
             .collect()
@@ -3521,14 +3522,14 @@ mod files_from {
     }
 
     #[test]
-    fn resolve_returns_empty_when_no_files_from_configured() {
+    fn resolve_returns_none_when_no_files_from_configured() {
         let (handshake, ctx) = test_generator();
         let _ = &handshake;
         let paths = vec![PathBuf::from("/src")];
         let mut reader = Cursor::new(Vec::<u8>::new());
 
         let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
-        assert!(result.is_empty());
+        assert!(result.is_none());
     }
 
     #[test]
@@ -3543,7 +3544,10 @@ mod files_from {
         let wire_data = b"file1.txt\0subdir/file2.txt\0\0";
         let mut reader = Cursor::new(wire_data.to_vec());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 2);
         // A top-level entry keeps the source argument as its walk base.
         assert_eq!(result[0].path, PathBuf::from("/src/file1.txt"));
@@ -3561,6 +3565,802 @@ mod files_from {
         );
     }
 
+    /// Each `--files-from` line spelling resolves to the directory the sender
+    /// changes into, the name it transmits and whether the directory's
+    /// contents go too, exactly as rsync 3.5.2 resolves it. The expected values
+    /// are what a 3.5.2 sender put on the wire for the same line from a `src/`
+    /// holding `d/{e,f,x,sub/g}` and `x`, pushed with `-ai --files-from=FILE`
+    /// with and without `--no-relative`. A wrong row is data loss under
+    /// `--delete`: `d/.` used to send d's contents to the destination root,
+    /// where the delete pass then removed everything else, and `d/sub/..`
+    /// sent nothing at all.
+    ///
+    /// upstream: flist.c:2822 sanitize_path(), :2833-2872 (no --relative),
+    /// :2874-2908 (--relative).
+    #[test]
+    fn resolve_matches_rsync_352_for_every_line_spelling() {
+        fn rel(path: &Path) -> String {
+            let parts: Vec<String> = path
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            if parts.is_empty() {
+                ".".to_owned()
+            } else {
+                parts.join("/")
+            }
+        }
+
+        use crate::generator::file_list::NameType::{DotDir, Normal, SlashEnding};
+
+        // (line, --relative, directory changed into below src, transmitted
+        // name, upstream name_type)
+        let cases: [(&[u8], bool, &str, &str, _); 18] = [
+            (b"d/.", true, ".", "d", SlashEnding),
+            (b"d/./", true, "d", ".", DotDir),
+            (b"d/./x", true, "d", "x", Normal),
+            (b"d/sub/..", true, ".", "d", SlashEnding),
+            (b"./d", true, ".", "d", Normal),
+            (b"d//e", true, ".", "d/e", Normal),
+            (b"d/", true, ".", "d", SlashEnding),
+            (b"../x", true, ".", "x", Normal),
+            (b"d/../../x", true, ".", "x", Normal),
+            (b"d/.", false, "d", ".", DotDir),
+            (b"d/./", false, "d", ".", DotDir),
+            (b"d/./x", false, "d", "x", Normal),
+            (b"d/sub/..", false, "d", ".", DotDir),
+            (b"./d", false, ".", "d", Normal),
+            (b"d//e", false, "d", "e", Normal),
+            (b"d/", false, "d", ".", DotDir),
+            (b"../x", false, ".", "x", Normal),
+            (b"d/../../x", false, ".", "x", Normal),
+        ];
+        for (line, relative, want_dir, want_name, want_type) in cases {
+            let handshake = test_handshake();
+            let mut config = test_config();
+            config.file_selection.files_from_path = Some("-".to_owned());
+            config.flags.relative = relative;
+            let ctx = GeneratorContext::new_for_test(&handshake, config);
+            let mut wire = line.to_vec();
+            wire.extend_from_slice(b"\0\0");
+
+            let src = PathBuf::from("/src");
+            let entries = ctx
+                .resolve_files_from_paths(std::slice::from_ref(&src), &mut Cursor::new(wire))
+                .unwrap()
+                .expect("the list is active");
+            let label = format!("{:?} relative={relative}", String::from_utf8_lossy(line));
+            assert_eq!(entries.len(), 1, "{label}");
+            let entry = &entries[0];
+            let got = (
+                rel(entry.base.strip_prefix(&src).unwrap()),
+                rel(entry.path.strip_prefix(&entry.base).unwrap()),
+                entry.name_type,
+            );
+            assert_eq!(
+                got,
+                (want_dir.to_owned(), want_name.to_owned(), want_type),
+                "{label}"
+            );
+        }
+    }
+
+    /// A slash-ending `--files-from` line is a SLASH_ENDING_NAME, not a dot
+    /// dir, so the filter list still applies to it. Under `--old-dirs` that
+    /// list ends with `- /*/*` (options.c:2378-2380), which excludes `d/sub`:
+    /// rsync 3.5.2 skips the line and sends nothing below it (flist.c:2969-2972).
+    /// Treating `d/sub/` as a dot dir sent `d/sub/g` without its parent, and the
+    /// receiver failed those files with exit 23.
+    #[test]
+    fn slash_ending_line_is_filtered_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        std::fs::create_dir_all(src.join("d/sub")).unwrap();
+        std::fs::write(src.join("d/sub/g"), "g").unwrap();
+
+        let handshake = test_handshake();
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.flags.relative = true;
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        apply_filters(
+            &mut ctx,
+            vec![FilterRuleWireFormat::exclude("/*/*".to_owned())],
+        );
+        let entries = ctx
+            .resolve_files_from_paths(
+                std::slice::from_ref(&src),
+                &mut Cursor::new(b"d/sub/\0\0".to_vec()),
+            )
+            .unwrap()
+            .expect("the list is active");
+        ctx.build_file_list_with_base(&src, &entries).unwrap();
+
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
+        assert!(
+            names.is_empty(),
+            "an excluded slash-ending line sends neither itself, its contents \
+             nor its implied parent: {names:?}"
+        );
+    }
+
+    /// A sent name with whether it went out as a directory and as a symlink.
+    #[cfg(unix)]
+    type SentName = (String, bool, bool);
+
+    /// Lists one `--files-from` line naming `ln -> d` and returns each sent
+    /// name with whether it went out as a directory or a symlink.
+    #[cfg(unix)]
+    fn list_symlink_line(line: &[u8], relative: bool) -> Vec<SentName> {
+        list_files_from_line(line, relative, |src| {
+            std::fs::create_dir_all(src.join("d")).unwrap();
+            std::fs::write(src.join("d/f"), "f").unwrap();
+            std::os::unix::fs::symlink("d", src.join("ln")).unwrap();
+        })
+    }
+
+    /// Lists one `--files-from` line against the tree `build` makes under
+    /// `src` and returns each sent name with whether it went out as a
+    /// directory or a symlink.
+    #[cfg(unix)]
+    fn list_files_from_line(
+        line: &[u8],
+        relative: bool,
+        build: impl FnOnce(&Path),
+    ) -> Vec<SentName> {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        build(&src);
+
+        let handshake = test_handshake();
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.flags.relative = relative;
+        config.flags.links = true;
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        let mut wire = line.to_vec();
+        wire.extend_from_slice(b"\0\0");
+        let entries = ctx
+            .resolve_files_from_paths(std::slice::from_ref(&src), &mut Cursor::new(wire))
+            .unwrap()
+            .expect("the list is active");
+        ctx.build_file_list_with_base(&src, &entries).unwrap();
+        ctx.file_list()
+            .iter()
+            .map(|e| (e.name().to_owned(), e.is_dir(), e.is_symlink()))
+            .collect()
+    }
+
+    /// A slash-ending or dot-dir `--files-from` line naming a symlink to a
+    /// directory follows it, as rsync 3.5.2 does: `scan_link_stat(fbuf, &st,
+    /// copy_dirlinks || name_type != NORMAL_NAME)` (flist.c:2948) runs on the
+    /// name type decided before the marker was cleaned off. The cleaned path
+    /// (`ln`) no longer ends in `/`, so re-deriving the type from it sent the
+    /// symlink itself, and a receiver with a `ln` directory in place failed
+    /// with `could not make way for new symlink`.
+    #[cfg(unix)]
+    #[test]
+    fn marked_symlink_line_follows_the_link_like_rsync_352() {
+        let dir = |name: &str| (name.to_owned(), true, false);
+        let file = |name: &str| (name.to_owned(), false, false);
+        let cases: [(&[u8], bool, Vec<SentName>); 6] = [
+            (b"ln/", true, vec![dir("ln"), file("ln/f")]),
+            (b"ln/.", true, vec![dir("ln"), file("ln/f")]),
+            (b"ln/./", true, vec![dir("."), file("f")]),
+            (b"ln/", false, vec![dir("."), file("f")]),
+            (b"ln/.", false, vec![dir("."), file("f")]),
+            (b"ln/./", false, vec![dir("."), file("f")]),
+        ];
+        for (line, relative, want) in cases {
+            let label = format!("{:?} relative={relative}", String::from_utf8_lossy(line));
+            assert_eq!(list_symlink_line(line, relative), want, "{label}");
+        }
+    }
+
+    /// Every `./` component after the `/./` anchor of a `--relative` line is
+    /// dropped from the sent name, as `clean_fname()` does to the transmitted
+    /// half (util1.c:1166-1169): rsync 3.5.2 sends `d/./x/./f` as `x` and
+    /// `x/f`. A kept `./` would reach the receiver as a name of its own.
+    #[cfg(unix)]
+    #[test]
+    fn interior_dot_dirs_are_dropped_from_the_sent_name_like_rsync_352() {
+        let dir = |name: &str| (name.to_owned(), true, false);
+        let file = |name: &str| (name.to_owned(), false, false);
+        let cases: [(&[u8], Vec<SentName>); 2] = [
+            (b"d/./x/./f", vec![dir("x"), file("x/f")]),
+            (b"d/./x/./y/./g", vec![dir("x"), dir("x/y"), file("x/y/g")]),
+        ];
+        for (line, want) in cases {
+            let got = list_files_from_line(line, true, |src| {
+                std::fs::create_dir_all(src.join("d/x/y")).unwrap();
+                std::fs::write(src.join("d/x/f"), "f").unwrap();
+                std::fs::write(src.join("d/x/y/g"), "g").unwrap();
+            });
+            assert_eq!(got, want, "{:?}", String::from_utf8_lossy(line));
+        }
+    }
+
+    /// What one `--files-from` build sent and reported: the sent names, the
+    /// queued diagnostic lines and the io_error flags.
+    #[cfg(unix)]
+    type FilesFromOutcome = (Vec<String>, Vec<String>, i32);
+
+    /// Builds the list for one `--files-from` line from `src` and returns what
+    /// it sent and reported. `module` makes `src` the root of daemon module
+    /// `mymod`, with `daemon_rules` as the module's filter rules.
+    #[cfg(unix)]
+    fn files_from_outcome(
+        src: &Path,
+        line: &[u8],
+        relative: bool,
+        module: bool,
+        daemon_rules: Vec<FilterRuleWireFormat>,
+    ) -> FilesFromOutcome {
+        files_from_outcome_with(src, line, relative, module, daemon_rules, |_| {})
+    }
+
+    /// [`files_from_outcome`] with `configure` applied to the sender's
+    /// context (options, client filter rules) before the module's rules.
+    /// `lines` may hold several NUL-separated lines.
+    #[cfg(unix)]
+    fn files_from_outcome_with(
+        src: &Path,
+        lines: &[u8],
+        relative: bool,
+        module: bool,
+        daemon_rules: Vec<FilterRuleWireFormat>,
+        configure: impl FnOnce(&mut GeneratorContext),
+    ) -> FilesFromOutcome {
+        let handshake = test_handshake();
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.flags.relative = relative;
+        config.flags.links = true;
+        if module {
+            config.connection.is_daemon_connection = true;
+            config.connection.daemon_module = Some("mymod".to_owned());
+            config.connection.daemon_module_root = Some(src.to_path_buf());
+            config.connection.served_root =
+                Some(crate::config::ServedRoot::new(src.to_path_buf(), false));
+        }
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        configure(&mut ctx);
+        if !daemon_rules.is_empty() {
+            let (gate, _) = ctx.parse_received_filters(&daemon_rules).unwrap();
+            ctx.filter_chain.set_daemon_filter_gate(gate);
+            ctx.filter_chain.set_daemon_gate_root(src);
+        }
+        let mut wire = lines.to_vec();
+        wire.extend_from_slice(b"\0\0");
+        let entries = ctx
+            .resolve_files_from_paths(&[src.to_path_buf()], &mut Cursor::new(wire))
+            .unwrap()
+            .expect("the list is active");
+        ctx.build_file_list_with_base(src, &entries).unwrap();
+        let names = ctx
+            .file_list()
+            .iter()
+            .map(|e| e.name().to_owned())
+            .collect();
+        let lines = ctx
+            .pending_flist_diagnostics
+            .iter()
+            .map(|(_, text)| text.clone())
+            .collect();
+        (names, lines, ctx.io_error)
+    }
+
+    /// The line rsync 3.5.2 prints when the sender cannot enter `dir`.
+    #[cfg(unix)]
+    fn change_dir_line(dir: &str, errno: i32) -> String {
+        format!(
+            "rsync: [sender] change_dir {dir} failed: {}\n",
+            engine::local_copy::upstream_io_error(&io::Error::from_raw_os_error(errno))
+        )
+    }
+
+    /// A daemon sender enters a `--files-from` line's directory part beneath
+    /// the module root, so a symlink in it that leaves the module fails the
+    /// line with ELOOP: rsync 3.5.2 prints `change_dir "ln_out" (in mymod)
+    /// failed`, sets the io error and sends nothing for the line
+    /// (flist.c:2927-2932, util1.c change_dir() through
+    /// secure_relative_dirfd()). Resolving the line by path instead listed the
+    /// directory outside the module and its contents.
+    #[cfg(unix)]
+    #[test]
+    fn daemon_line_through_an_escaping_dir_part_fails_like_rsync_352() {
+        let eloop = rustix::io::Errno::LOOP.raw_os_error();
+        let cases: [(&[u8], bool, &str); 6] = [
+            (b"ln_out/./x", true, "\"ln_out\" (in mymod)"),
+            (b"ln_out/./", true, "\"ln_out\" (in mymod)"),
+            (b"ln_out/./x/y", true, "\"ln_out\" (in mymod)"),
+            (b"ln_out/", false, "\"ln_out\" (in mymod)"),
+            (b"ln_out/x", false, "\"ln_out\" (in mymod)"),
+            (b"ln_out/x/y", false, "\"ln_out/x\" (in mymod)"),
+        ];
+        for (line, relative, dir) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let outside = temp_dir.path().join("outside");
+            std::fs::create_dir_all(outside.join("x")).unwrap();
+            std::fs::write(outside.join("x/y"), "secret").unwrap();
+            let module = temp_dir.path().join("mod");
+            std::fs::create_dir(&module).unwrap();
+            std::os::unix::fs::symlink("../outside", module.join("ln_out")).unwrap();
+
+            let label = format!("{:?} relative={relative}", String::from_utf8_lossy(line));
+            let (names, lines, io_error) =
+                files_from_outcome(&module, line, relative, true, Vec::new());
+            assert!(names.is_empty(), "{label}: sent {names:?}");
+            assert_eq!(lines, vec![change_dir_line(dir, eloop)], "{label}");
+            assert_ne!(
+                io_error & super::super::io_error_flags::IOERR_GENERAL,
+                0,
+                "{label}"
+            );
+        }
+    }
+
+    /// A directory part the daemon module hides fails the line as a missing
+    /// directory: change_pathname() runs `path_is_daemon_excluded(cpy, 0)`
+    /// on it before change_dir() and fails with ENOENT (flist.c:667-668), so
+    /// rsync 3.5.2 prints `change_dir "d" (in mymod) failed: No such file or
+    /// directory (2)` and sends nothing, not even the dot dir.
+    #[cfg(unix)]
+    #[test]
+    fn daemon_hidden_dir_part_fails_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let module = temp_dir.path().join("mod");
+        std::fs::create_dir_all(module.join("d")).unwrap();
+        std::fs::write(module.join("d/f"), "f").unwrap();
+
+        let (names, lines, io_error) = files_from_outcome(
+            &module,
+            b"d/./",
+            true,
+            true,
+            vec![FilterRuleWireFormat::exclude("/d".to_owned())],
+        );
+        assert!(names.is_empty(), "sent {names:?}");
+        assert_eq!(lines, vec![change_dir_line("\"d\" (in mymod)", 2)]);
+        assert_ne!(io_error & super::super::io_error_flags::IOERR_GENERAL, 0);
+    }
+
+    /// A directory part the sender cannot enter is reported as that
+    /// directory, not as the name inside it: rsync 3.5.2 prints
+    /// `change_dir "<src>/nodir" failed` for `nodir/./f` and `Not a
+    /// directory` for a regular file in the directory part
+    /// (flist.c:690-693), where a by-path stat printed `link_stat ...
+    /// failed` for the name.
+    #[cfg(unix)]
+    #[test]
+    fn unenterable_dir_part_reports_change_dir_like_rsync_352() {
+        let enotdir = rustix::io::Errno::NOTDIR.raw_os_error();
+        let cases: [(&[u8], &str, i32); 2] =
+            [(b"nodir/./f", "nodir", 2), (b"file/./f", "file", enotdir)];
+        for (line, dir, errno) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = temp_dir.path().join("src");
+            std::fs::create_dir(&src).unwrap();
+            std::fs::write(src.join("file"), "file").unwrap();
+
+            let label = String::from_utf8_lossy(line);
+            let (names, lines, io_error) = files_from_outcome(&src, line, true, false, Vec::new());
+            assert!(names.is_empty(), "{label}: sent {names:?}");
+            let dir = format!("\"{}\"", src.join(dir).display());
+            assert_eq!(lines, vec![change_dir_line(&dir, errno)], "{label}");
+            assert_ne!(
+                io_error & super::super::io_error_flags::IOERR_GENERAL,
+                0,
+                "{label}"
+            );
+        }
+    }
+
+    /// The implied `.` of a `d/./.../f` line is sent after the sender has
+    /// entered `d`, so it carries `d`'s attributes (flist.c:2940-2943), not
+    /// those of the transfer root. Sending the root's mode and mtime made the
+    /// receiver stamp them onto its destination root.
+    #[cfg(unix)]
+    #[test]
+    fn implied_dot_carries_the_dir_part_attributes_like_rsync_352() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        let d = src.join("d");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("f"), "f").unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::fs::File::open(&d)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000))
+            .unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let handshake = test_handshake();
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.flags.relative = true;
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        let entries = ctx
+            .resolve_files_from_paths(
+                std::slice::from_ref(&src),
+                &mut Cursor::new(b"d/././f\0\0".to_vec()),
+            )
+            .unwrap()
+            .expect("the list is active");
+        ctx.build_file_list_with_base(&src, &entries).unwrap();
+
+        let dot = ctx
+            .file_list()
+            .iter()
+            .find(|e| e.name() == ".")
+            .expect("the implied dot is sent");
+        assert_eq!(dot.permissions(), 0o750);
+        assert_eq!(dot.mtime(), 1_000_000);
+    }
+
+    /// The implied `.` is sent at the line that needs it, so a `.` an earlier
+    /// line named stays ahead of it and the receiver keeps that one
+    /// (flist.c:2940-2943, :3617-3637). Sending the implied `.` before the
+    /// first line gave a destination root listed as the private `d` the mode
+    /// of the readable source root.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_dot_stays_ahead_of_a_later_implied_dot_like_rsync_352() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for (list, modes) in [
+            (&b"d/./\0./.\0\0"[..], &[0o700, 0o755, 0o755][..]),
+            (b"d/./\0./f2\0\0", &[0o700, 0o755]),
+            (b"./f2\0d/./\0\0", &[0o755, 0o700]),
+            (b"nodir/././x\0d/././f\0./f2\0\0", &[0o700]),
+        ] {
+            let temp_dir = TempDir::new().unwrap();
+            let src = temp_dir.path().join("src");
+            std::fs::create_dir_all(src.join("d")).unwrap();
+            std::fs::write(src.join("d/f"), "f").unwrap();
+            std::fs::write(src.join("f2"), "x").unwrap();
+            mode(&src.join("d"), 0o700);
+            mode(&src, 0o755);
+
+            let handshake = test_handshake();
+            let mut config = test_config();
+            config.file_selection.files_from_path = Some("-".to_owned());
+            config.flags.relative = true;
+            let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+            let entries = ctx
+                .resolve_files_from_paths(
+                    std::slice::from_ref(&src),
+                    &mut Cursor::new(list.to_vec()),
+                )
+                .unwrap()
+                .expect("the list is active");
+            ctx.build_file_list_with_base(&src, &entries).unwrap();
+
+            let sent: Vec<_> = ctx
+                .file_list()
+                .iter()
+                .filter(|e| e.name() == ".")
+                .map(protocol::flist::FileEntry::permissions)
+                .collect();
+            assert_eq!(sent, modes, "{}", String::from_utf8_lossy(list));
+        }
+    }
+
+    /// The line rsync 3.5.2 prints when the sender cannot lstat `name`.
+    #[cfg(unix)]
+    fn link_stat_line(name: &str, errno: i32) -> String {
+        format!(
+            "rsync: [sender] link_stat {name} failed: {}\n",
+            engine::local_copy::upstream_io_error(&io::Error::from_raw_os_error(errno))
+        )
+    }
+
+    /// Builds the `-R` source tree the implied-parent tests share: `d` mode
+    /// 0750 holding `f` and `sub/g`, plus `a/b/f`.
+    #[cfg(unix)]
+    fn implied_parent_tree(temp_dir: &TempDir) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let src = temp_dir.path().join("src");
+        std::fs::create_dir_all(src.join("d/sub")).unwrap();
+        std::fs::create_dir_all(src.join("a/b")).unwrap();
+        std::fs::write(src.join("d/f"), "f").unwrap();
+        std::fs::write(src.join("d/sub/g"), "g").unwrap();
+        std::fs::write(src.join("a/b/f"), "f").unwrap();
+        std::fs::set_permissions(src.join("d"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        src
+    }
+
+    /// A `-R` line whose lstat fails sends no implied parent: rsync 3.5.2
+    /// drops the line at flist.c:2948-2957 (`link_stat ... failed`, then
+    /// `continue`) before send_implied_dirs() runs at :2982-2998. Sending
+    /// the parents anyway gave the receiver directories, with their mode and
+    /// mtime, that no listed name needed.
+    #[cfg(unix)]
+    #[test]
+    fn failed_lstat_line_sends_no_implied_parents_like_rsync_352() {
+        for module in [false, true] {
+            for line in ["d/nofile", "d/x/nofile"] {
+                let temp_dir = TempDir::new().unwrap();
+                let src = implied_parent_tree(&temp_dir);
+                let label = format!("{line} module={module}");
+                let (names, lines, _) =
+                    files_from_outcome(&src, line.as_bytes(), true, module, Vec::new());
+                assert!(names.is_empty(), "{label}: sent {names:?}");
+                let shown = if module {
+                    format!("\"{line}\" (in mymod)")
+                } else {
+                    format!("\"{}\"", src.join(line).display())
+                };
+                assert_eq!(lines, vec![link_stat_line(&shown, 2)], "{label}");
+            }
+        }
+    }
+
+    /// `--ignore-missing-args` drops a missing `-R` line silently and whole:
+    /// missing_args 1 `continue`s at flist.c:2951-2955, before any implied
+    /// parent. rsync 3.5.2 sends nothing and exits 0; sending `d/` made the
+    /// receiver create or re-stamp a directory the run never asked for.
+    #[cfg(unix)]
+    #[test]
+    fn ignored_missing_line_sends_no_implied_parents_like_rsync_352() {
+        for line in ["d/nofile", "d/x/nofile"] {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let (names, lines, io_error) =
+                files_from_outcome_with(&src, line.as_bytes(), true, false, Vec::new(), |ctx| {
+                    ctx.config.file_selection.ignore_missing_args = true;
+                });
+            assert!(names.is_empty(), "{line}: sent {names:?}");
+            assert!(lines.is_empty(), "{line}: {lines:?}");
+            assert_eq!(io_error, 0, "{line}");
+        }
+    }
+
+    /// `--delete-missing-args` keeps a missing `-R` line as a mode-0 entry
+    /// (flist.c:2962-2966), so the line passes and its existing parents are
+    /// sent with it: the receiver needs `d` to place the deletion. Guards
+    /// that gating the parents on a passing line keeps this case.
+    #[cfg(unix)]
+    #[test]
+    fn deleted_missing_line_keeps_its_implied_parents_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = implied_parent_tree(&temp_dir);
+        let (names, _, _) =
+            files_from_outcome_with(&src, b"d/x/nofile", true, false, Vec::new(), |ctx| {
+                ctx.config.file_selection.delete_missing_args = true;
+            });
+        assert!(names.contains(&"d".to_owned()), "sent {names:?}");
+        assert!(names.contains(&"d/x/nofile".to_owned()), "sent {names:?}");
+    }
+
+    /// A line beneath a directory the daemon module hides is a missing
+    /// line: `path_is_daemon_excluded(fbuf, 1)` fails it at flist.c:2948-2950
+    /// with ENOENT, so rsync 3.5.2 prints `link_stat "d/f" (in mymod)
+    /// failed` and sends nothing. Sending the implied parents leaked the
+    /// hidden directory's name, mode and mtime to the client.
+    #[cfg(unix)]
+    #[test]
+    fn line_under_a_daemon_hidden_dir_sends_no_implied_parents_like_rsync_352() {
+        let cases: [(&str, &str, &str); 3] = [
+            ("d/f", "/d", "d/f"),
+            ("a/b/f", "/a", "a/b/f"),
+            ("a/b/.", "/a", "a/b"),
+        ];
+        for (line, rule, shown) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let (names, lines, _) = files_from_outcome(
+                &src,
+                line.as_bytes(),
+                true,
+                true,
+                vec![FilterRuleWireFormat::exclude(rule.to_owned())],
+            );
+            assert!(names.is_empty(), "{line}: sent {names:?}");
+            assert_eq!(
+                lines,
+                vec![link_stat_line(&format!("\"{shown}\" (in mymod)"), 2)],
+                "{line}"
+            );
+        }
+    }
+
+    /// A line the client's filter excludes is dropped at flist.c:2969-2972,
+    /// before send_implied_dirs(), so rsync 3.5.2 sends neither the name nor
+    /// its parents.
+    #[cfg(unix)]
+    #[test]
+    fn client_excluded_line_sends_no_implied_parents_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = implied_parent_tree(&temp_dir);
+        let (names, lines, _) =
+            files_from_outcome_with(&src, b"d/f", true, false, Vec::new(), |ctx| {
+                apply_filters(ctx, vec![FilterRuleWireFormat::exclude("f".to_owned())]);
+            });
+        assert!(names.is_empty(), "sent {names:?}");
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    /// Only a line that passed may claim an implied parent: send_implied_dirs()
+    /// runs per passing line (flist.c:2982-2998), so a failed `d/nofile`
+    /// before `d/f` must not mark `d` as already sent. rsync 3.5.2 sends `d`
+    /// with `d/f`.
+    #[cfg(unix)]
+    #[test]
+    fn failed_line_does_not_claim_a_later_lines_parent_like_rsync_352() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = implied_parent_tree(&temp_dir);
+        let (names, _, _) =
+            files_from_outcome_with(&src, b"d/nofile\0d/f", true, false, Vec::new(), |ctx| {
+                ctx.config.file_selection.ignore_missing_args = true;
+            });
+        assert_eq!(names, vec!["d".to_owned(), "d/f".to_owned()]);
+    }
+
+    /// A line that lists a directory is walked even though an earlier line
+    /// already sent that directory as an implied parent: rsync 3.5.2 sends
+    /// every line that passes (flist.c:3003-3018) and lets the receiver merge
+    /// the duplicate directory. Taking `link/` for the implied `link` of
+    /// `link/f` left out every other name below it, with exit 0.
+    #[cfg(unix)]
+    #[test]
+    fn line_naming_an_implied_parent_still_sends_its_contents_like_rsync_352() {
+        type Configure = fn(&mut GeneratorContext);
+        let cases: [(&[u8], &str, Configure); 4] = [
+            (b"link/f\0link/", "no options", |_| {}),
+            (b"link/f\0link", "-rL", |ctx| {
+                ctx.config.flags.recursive = true;
+                ctx.config.flags.copy_links = true;
+            }),
+            (b"link/f\0link", "-rk", |ctx| {
+                ctx.config.flags.recursive = true;
+                ctx.config.flags.copy_dirlinks = true;
+            }),
+            (b"d/f\0d/", "no options", |_| {}),
+        ];
+        for (lines, options, configure) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            std::os::unix::fs::symlink("d", src.join("link")).unwrap();
+            std::fs::write(src.join("d/other"), "o").unwrap();
+
+            let label = format!("{:?} {options}", String::from_utf8_lossy(lines));
+            let (names, diagnostics, io_error) =
+                files_from_outcome_with(&src, lines, true, false, Vec::new(), configure);
+            let top = lines.split(|&b| b == b'/').next().unwrap();
+            let top = std::str::from_utf8(top).unwrap();
+            for name in ["f", "other", "sub"] {
+                let want = format!("{top}/{name}");
+                assert!(names.contains(&want), "{label}: no {want} in {names:?}");
+            }
+            assert!(diagnostics.is_empty(), "{label}: {diagnostics:?}");
+            assert_eq!(io_error, 0, "{label}");
+        }
+    }
+
+    /// The one stat of a line decides its filter check, its implied parents
+    /// and its send (flist.c:2948, :2969-2972, :2982-2998). `d/le/` follows
+    /// the link, so `--include=*/ --exclude=*` keeps it as a directory and
+    /// `d` goes out with it. Filtering the parents on the link's own type
+    /// sent `d/le` without `d`, and rsync 3.5.2 aborts on that with `invalid
+    /// path from sender`.
+    #[cfg(unix)]
+    #[test]
+    fn followed_symlink_line_keeps_its_parents_under_a_dir_only_filter_like_rsync_352() {
+        type Configure = fn(&mut GeneratorContext);
+        let cases: [(&[u8], &str, Configure); 3] = [
+            (b"d/le/", "no options", |_| {}),
+            (b"d/le", "-L", |ctx| ctx.config.flags.copy_links = true),
+            (b"d/le", "-k", |ctx| ctx.config.flags.copy_dirlinks = true),
+        ];
+        for (line, options, configure) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            std::os::unix::fs::symlink("../a", src.join("d/le")).unwrap();
+
+            let (names, _, _) =
+                files_from_outcome_with(&src, line, true, false, Vec::new(), |ctx| {
+                    configure(ctx);
+                    apply_filters(
+                        ctx,
+                        vec![
+                            FilterRuleWireFormat::include("*/".to_owned()),
+                            FilterRuleWireFormat::exclude("*".to_owned()),
+                        ],
+                    );
+                });
+            let label = format!("{:?} {options}", String::from_utf8_lossy(line));
+            assert_eq!(names.first().map(String::as_str), Some("d"), "{label}");
+            assert_eq!(names.get(1).map(String::as_str), Some("d/le"), "{label}");
+        }
+    }
+
+    /// change_dir() is a real chdir() (flist.c:690), so a directory part
+    /// without search permission fails its line, and the next line is sent as
+    /// if it had stood alone. Counting the directory as entered sent its mode
+    /// as the destination root's, and the receiver could then not create
+    /// `d/f`. Root may search any directory, so for root both lines go out.
+    #[cfg(unix)]
+    #[test]
+    fn unsearchable_dir_part_fails_only_its_line_like_rsync_352() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for line in ["nox/././f", "nox/./"] {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let nox = src.join("nox");
+            std::fs::create_dir(&nox).unwrap();
+            std::fs::set_permissions(&nox, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+            let lines = format!("{line}\0d/f");
+            let (names, diagnostics, io_error) =
+                files_from_outcome(&src, lines.as_bytes(), true, false, Vec::new());
+            if rustix::process::geteuid().is_root() {
+                assert_eq!(names.first().map(String::as_str), Some("."), "{line}");
+                assert!(names.contains(&"d/f".to_owned()), "{line}: {names:?}");
+                continue;
+            }
+            assert_eq!(names, vec!["d".to_owned(), "d/f".to_owned()], "{line}");
+            let shown = format!("\"{}\"", nox.display());
+            let eacces = rustix::io::Errno::ACCESS.raw_os_error();
+            assert_eq!(diagnostics, vec![change_dir_line(&shown, eacces)], "{line}");
+            assert_ne!(
+                io_error & super::super::io_error_flags::IOERR_GENERAL,
+                0,
+                "{line}"
+            );
+        }
+    }
+
+    /// send_implied_dirs() leaves out only the parents shared with the line
+    /// before (`lastpath`, flist.c:2477-2494), so a parent goes out again
+    /// once another line intervened, and `d` goes out again for `d/sub`
+    /// because `lastpath` ended there. The number of entries is what
+    /// `--stats` prints and what every later index counts from.
+    #[cfg(unix)]
+    #[test]
+    fn implied_parent_is_sent_again_after_another_line_like_rsync_352() {
+        let cases: [(&[u8], &[&str]); 4] = [
+            (b"d/f\0d/f", &["d", "d/f", "d/f"]),
+            (
+                b"d/f\0a/b/f\0d/f",
+                &["a", "a/b", "a/b/f", "d", "d", "d/f", "d/f"],
+            ),
+            (b"d/f\0d/sub/g", &["d", "d", "d/f", "d/sub", "d/sub/g"]),
+            (b"d/sub/g\0d/f", &["d", "d/f", "d/sub", "d/sub/g"]),
+        ];
+        for (lines, want) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let (names, _, _) = files_from_outcome(&src, lines, true, false, Vec::new());
+            assert_eq!(names, want, "{:?}", String::from_utf8_lossy(lines));
+        }
+    }
+
+    /// A plain `--files-from` line naming a symlink is a NORMAL_NAME: without
+    /// `-k` it is sent as the link itself (flist.c:2948), never followed.
+    #[cfg(unix)]
+    #[test]
+    fn plain_symlink_line_is_sent_as_a_link_like_rsync_352() {
+        for relative in [true, false] {
+            assert_eq!(
+                list_symlink_line(b"ln", relative),
+                vec![("ln".to_owned(), false, true)],
+                "relative={relative}"
+            );
+        }
+    }
+
     #[test]
     fn resolve_uses_dot_base_when_no_paths() {
         let handshake = test_handshake();
@@ -3572,7 +4372,10 @@ mod files_from {
         let wire_data = b"file.txt\0\0";
         let mut reader = Cursor::new(wire_data.to_vec());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].path, PathBuf::from("./file.txt"));
         assert_eq!(result[0].base, PathBuf::from("."));
@@ -3590,7 +4393,10 @@ mod files_from {
         let wire_data = b"only.txt\0\0";
         let mut reader = Cursor::new(wire_data.to_vec());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].path, PathBuf::from("/base/only.txt"));
         assert_eq!(result[0].base, PathBuf::from("/base"));
@@ -3610,7 +4416,10 @@ mod files_from {
         let paths = vec![PathBuf::from("/data")];
         let mut reader = Cursor::new(Vec::<u8>::new());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 3);
         assert_eq!(result[0].path, PathBuf::from("/data/alpha.txt"));
         assert_eq!(result[1].path, PathBuf::from("/data/beta.txt"));
@@ -3632,7 +4441,10 @@ mod files_from {
         let paths = vec![PathBuf::from("/root")];
         let mut reader = Cursor::new(Vec::<u8>::new());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].path, PathBuf::from("/root/one.txt"));
         assert_eq!(result[1].path, PathBuf::from("/root/two.txt"));
@@ -3656,7 +4468,10 @@ mod files_from {
         let paths = vec![PathBuf::from("/dir")];
         let mut reader = Cursor::new(Vec::<u8>::new());
 
-        let result = ctx.resolve_files_from_paths(&paths, &mut reader).unwrap();
+        let result = ctx
+            .resolve_files_from_paths(&paths, &mut reader)
+            .unwrap()
+            .unwrap();
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].path, PathBuf::from("/dir/file1.txt"));
         assert_eq!(result[1].path, PathBuf::from("/dir/file2.txt"));
@@ -3886,7 +4701,7 @@ mod files_from {
         let entry = super::filters::FilesFromEntry {
             base: src.clone(),
             path: src.join("foo"),
-            recurse: false,
+            name_type: crate::generator::file_list::NameType::Normal,
             implied_dot: true,
         };
         ctx.build_file_list_with_base(&src, std::slice::from_ref(&entry))
@@ -3926,7 +4741,7 @@ mod files_from {
         let entry = super::filters::FilesFromEntry {
             base: src.clone(),
             path: src.join("foo"),
-            recurse: false,
+            name_type: crate::generator::file_list::NameType::Normal,
             implied_dot: true,
         };
         ctx.build_file_list_with_base(&src, std::slice::from_ref(&entry))
@@ -4141,7 +4956,7 @@ mod files_from {
     fn build_file_list_with_base_dotdir_entry_scans_children() {
         // Upstream `files-from.test` regression: a `--files-from` entry of
         // the form `from/./` parses to a `FilesFromEntry` with
-        // `path == base` and `recurse == true` (upstream's DOTDIR_NAME
+        // `path == base` and `name_type == DotDir` (upstream's DOTDIR_NAME
         // case at `flist.c:3392`). With `--files-from` active,
         // `options.c:2313-2316` clears the global `recurse` flag, so
         // `walk_path_with_metadata` emits only the root entry; the
@@ -4160,15 +4975,15 @@ mod files_from {
         let mut config = test_config();
         config.args = vec![OsString::from(&src)];
         // Mirror upstream `options.c:2368-2371` - `--files-from` disables
-        // global recursion; the per-entry `recurse` flag drives the
-        // DOTDIR rescan instead.
+        // global recursion; the entry's DOTDIR_NAME type drives the rescan
+        // instead.
         config.flags.recursive = false;
         let mut ctx = GeneratorContext::new_for_test(&handshake, config);
 
         let dotdir_entry = super::filters::FilesFromEntry {
             base: from_dir.clone(),
             path: from_dir,
-            recurse: true,
+            name_type: crate::generator::file_list::NameType::DotDir,
             implied_dot: false,
         };
         ctx.build_file_list_with_base(&src, std::slice::from_ref(&dotdir_entry))
@@ -4534,7 +5349,7 @@ mod files_from {
 
             // Build the entry through the real non-relative split so the walk
             // base absorbs `sub` and the wire name flattens to `file`.
-            let entry = super::filters::split_files_from_entry(&src, b"sub/file", false, false);
+            let entry = super::filters::split_files_from_entry(&src, b"sub/file", false);
             ctx.build_file_list_with_base(&src, &[entry]).unwrap();
 
             ctx.file_list()
@@ -9024,6 +9839,387 @@ fn lazy_producer_applies_ancestor_dir_merge_rules() {
         lazy, eager,
         "lazy producer must filter like the whole-tree walk"
     );
+}
+
+/// Directory flags a sender puts on the wire, which decide what a receiver
+/// running `--delete` may sweep.
+///
+/// upstream: flist.c:2762 - `flags = recurse ? FLAG_CONTENT_DIR : 0`, and
+/// flist.c:3003-3021 - a top-level directory gets
+/// `FLAG_TOP_DIR | FLAG_CONTENT_DIR` only under `-r`, or under `-d` when its
+/// name ends in `/` or is `.` (`name_type != NORMAL_NAME`). flist.c:733-741
+/// writes a directory without `FLAG_CONTENT_DIR` as `XMIT_NO_CONTENT_DIR`
+/// (protocol 30+), and below protocol 30 only `XMIT_TOP_DIR` is sent, which
+/// the receiver turns into a content dir (flist.c:1486-1502). A receiver
+/// deletes extraneous files only inside content dirs (generator.c:1961-1966,
+/// :417), so a directory listed without its contents must never carry the
+/// content flag or every receiver empties it.
+mod dirs_content_dir_flags {
+    use super::*;
+    use protocol::flist::{FileEntry, FileFlags, FileListWriter};
+
+    /// Encodes `entry` as the first entry of a fresh list and returns the flag
+    /// bits a receiver reads back (flist.c send_file_entry / recv_file_entry).
+    fn wire_flags(entry: &FileEntry, protocol: u8) -> FileFlags {
+        let mut buf = Vec::new();
+        FileListWriter::new(ProtocolVersion::try_from(protocol).unwrap())
+            .write_entry(&mut buf, entry)
+            .unwrap();
+        let primary = FileFlags::new(buf[0], 0);
+        if primary.has_extended() {
+            FileFlags::new(buf[0], buf[1])
+        } else {
+            primary
+        }
+    }
+
+    /// Builds `src/{sub/keep, f}` and a generator listing it with `-d`
+    /// (`recursive == false`) or `-r`.
+    fn fixture(protocol: u8, recursive: bool) -> (TempDir, PathBuf, GeneratorContext) {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("sub").join("keep"), b"k").unwrap();
+        fs::write(src.join("f"), b"f").unwrap();
+        let handshake = test_handshake_with_protocol(protocol);
+        let mut config = test_config();
+        config.protocol = ProtocolVersion::try_from(protocol).unwrap();
+        config.args = vec![OsString::from(&src)];
+        config.flags.dirs = !recursive;
+        config.flags.recursive = recursive;
+        let ctx = GeneratorContext::new_for_test(&handshake, config);
+        (temp_dir, src, ctx)
+    }
+
+    /// Returns `(XMIT_TOP_DIR, XMIT_NO_CONTENT_DIR)` as sent for directory `name`.
+    fn dir_flags(ctx: &GeneratorContext, name: &str, protocol: u8) -> (bool, bool) {
+        let entry = ctx
+            .file_list()
+            .iter()
+            .find(|e| e.is_dir() && String::from_utf8_lossy(&e.name_bytes()) == name)
+            .unwrap_or_else(|| panic!("directory {name:?} must be listed"));
+        let flags = wire_flags(entry, protocol);
+        (flags.top_dir(), flags.no_content_dir())
+    }
+
+    fn names(ctx: &GeneratorContext) -> Vec<String> {
+        ctx.file_list()
+            .iter()
+            .map(|e| String::from_utf8_lossy(&e.name_bytes()).into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn dirs_slash_operand_child_dir_is_sent_without_content() {
+        // `-d --delete src/ dst/`: `.` is listed with its contents, `sub` is
+        // not. With the content flag on `sub` a receiver deletes dst/sub/keep
+        // although src/sub/keep exists (the data loss this pins).
+        let (_tmp, src, mut ctx) = fixture(32, false);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(
+            dir_flags(&ctx, ".", 32),
+            (true, false),
+            "slash operand `.` is FLAG_TOP_DIR | FLAG_CONTENT_DIR (flist.c:3003)"
+        );
+        assert_eq!(
+            dir_flags(&ctx, "sub", 32),
+            (false, true),
+            "a child dir under -d must go out as XMIT_NO_CONTENT_DIR (flist.c:2762, :740)"
+        );
+    }
+
+    #[test]
+    fn dirs_plain_operand_is_sent_without_content_or_top_dir() {
+        // `-d --delete src dst/`: a NORMAL_NAME operand is sent with `flags`
+        // alone - neither FLAG_TOP_DIR nor FLAG_CONTENT_DIR (flist.c:3003-3021) -
+        // so a receiver never sweeps dst/src.
+        let (_tmp, src, mut ctx) = fixture(32, false);
+        ctx.build_file_list(&[src]).unwrap();
+        assert_eq!(
+            names(&ctx),
+            ["src"],
+            "a NORMAL_NAME operand is listed alone"
+        );
+        assert_eq!(
+            dir_flags(&ctx, "src", 32),
+            (false, true),
+            "plain -d operand must go out as XMIT_NO_CONTENT_DIR without XMIT_TOP_DIR"
+        );
+    }
+
+    #[test]
+    fn dirs_below_protocol_30_marks_only_the_content_operand_top_dir() {
+        // Protocol 29 has no XMIT_NO_CONTENT_DIR: a receiver treats an
+        // XMIT_TOP_DIR entry as a content dir (flist.c:1486-1502), so only the
+        // slash operand may carry it.
+        let (_tmp, src, mut ctx) = fixture(29, false);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert!(
+            dir_flags(&ctx, ".", 29).0,
+            "slash operand keeps XMIT_TOP_DIR"
+        );
+        assert!(
+            !dir_flags(&ctx, "sub", 29).0,
+            "child dir has no XMIT_TOP_DIR"
+        );
+
+        let (_tmp, src, mut ctx) = fixture(29, false);
+        ctx.build_file_list(&[src]).unwrap();
+        assert!(
+            !dir_flags(&ctx, "src", 29).0,
+            "plain -d operand must not carry XMIT_TOP_DIR at protocol 29"
+        );
+    }
+
+    #[test]
+    fn recursive_listing_keeps_every_dir_a_content_dir() {
+        // Under -r every directory is FLAG_CONTENT_DIR (flist.c:2762): the
+        // -d fix must not drop the flag a recursive --delete depends on.
+        let (_tmp, src, mut ctx) = fixture(32, true);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(dir_flags(&ctx, ".", 32), (true, false));
+        assert_eq!(dir_flags(&ctx, "sub", 32), (false, false));
+
+        let (_tmp, src, mut ctx) = fixture(32, true);
+        ctx.build_file_list(&[src]).unwrap();
+        assert_eq!(dir_flags(&ctx, "src", 32), (true, false));
+    }
+
+    #[test]
+    fn files_from_dir_entry_is_content_dir_only_with_trailing_slash() {
+        // `--files-from` turns `-r` into xfer_dirs (options.c:2368-2384), so a
+        // listed directory follows the -d rule: `sub/` (SLASH_ENDING_NAME) is
+        // a content dir, `sub` (NORMAL_NAME) is not (flist.c:3003).
+        fn sub_flags(spelling: &[u8]) -> (bool, bool) {
+            let (_tmp, src, mut ctx) = fixture(32, false);
+            ctx.config.flags.relative = true;
+            let entry = super::super::filters::split_files_from_entry(&src, spelling, true);
+            ctx.build_file_list_with_base(&src, &[entry]).unwrap();
+            dir_flags(&ctx, "sub", 32)
+        }
+        assert_eq!(
+            sub_flags(b"sub"),
+            (false, true),
+            "files-from `sub` must go out as XMIT_NO_CONTENT_DIR"
+        );
+        assert_eq!(
+            sub_flags(b"sub/"),
+            (true, false),
+            "files-from `sub/` is FLAG_TOP_DIR | FLAG_CONTENT_DIR"
+        );
+    }
+
+    #[test]
+    fn files_from_slash_dir_lists_each_child_once() {
+        // upstream: flist.c:3003-3018 - a SLASH_ENDING_NAME entry is sent with
+        // FLAG_CONTENT_DIR and send_if_directory() reads it once (one level
+        // without -r, the whole subtree with it). Listing a child twice puts a
+        // duplicate on the wire for a non-incremental receiver, and each extra
+        // pass costs a readdir and a stat per entry.
+        for recursive in [false, true] {
+            let (_tmp, src, mut ctx) = fixture(32, recursive);
+            ctx.config.flags.relative = true;
+            let entry = super::super::filters::split_files_from_entry(&src, b"sub/", true);
+            ctx.build_file_list_with_base(&src, &[entry]).unwrap();
+            let listed = names(&ctx);
+            for name in ["sub", "sub/keep"] {
+                assert_eq!(
+                    listed.iter().filter(|n| *n == name).count(),
+                    1,
+                    "{name} must be listed once (recursive={recursive}), got {listed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dirs_relative_slash_operand_lists_its_children_without_content() {
+        // `-dR ./src/`: `src` is SLASH_ENDING_NAME, so send_file_list()
+        // expands it one level with send_if_directory() (flist.c:3017-3018).
+        // Listing `src` as a content dir without its children makes every
+        // receiver empty dst/src.
+        let (tmp, _src, mut ctx) = fixture(32, false);
+        ctx.config.flags.relative = true;
+        let operand = PathBuf::from(format!("{}/./src/", tmp.path().display()));
+        ctx.build_file_list(&[operand]).unwrap();
+        let listed = names(&ctx);
+        for child in ["src/f", "src/sub"] {
+            assert!(
+                listed.iter().any(|n| n == child),
+                "{child} must be listed under -dR ./src/, got {listed:?}"
+            );
+        }
+        assert!(
+            !listed.iter().any(|n| n == "src/sub/keep"),
+            "a child dir is not expanded without -r, got {listed:?}"
+        );
+        assert_eq!(dir_flags(&ctx, "src", 32), (true, false));
+        assert_eq!(dir_flags(&ctx, "src/sub", 32), (false, true));
+    }
+}
+
+/// `-x` / `-xx` on the sender's file-list walk.
+///
+/// upstream: flist.c:1716-1731 make_file() - a recursed content directory
+/// (FLAG_CONTENT_DIR set, FLAG_TOP_DIR clear) whose `st_dev` differs from
+/// `filesystem_dev` is a mount point. `-xx` drops it, printing
+/// `[sender] skipping mount-point dir NAME` at `--info=mount`; `-x` sends it
+/// without FLAG_CONTENT_DIR, so a receiver creates it empty and never sweeps
+/// it, and send_if_directory() (flist.c:2111-2112) does not descend. The
+/// reference device is the operand's (flist.c:3000-3001), or the expanded
+/// directory's on an incremental sub-list (flist.c:2584-2592). The tests place
+/// any path with a `mnt` component on device 2 through the device seam.
+mod one_file_system_mount_points {
+    use super::super::protocol_io::SenderDiagnostic;
+    use super::*;
+    use protocol::flist::{FileFlags, FileListWriter};
+
+    fn mnt_on_device_two(path: &Path) -> Option<u64> {
+        Some(if path.components().any(|c| c.as_os_str() == "mnt") {
+            2
+        } else {
+            1
+        })
+    }
+
+    /// Builds `src/{a/x, f, mnt/s, mnt/d/t}` and a generator with `-x` repeated
+    /// `level` times.
+    fn fixture(level: u8, recursive: bool) -> (TempDir, PathBuf, GeneratorContext) {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        fs::create_dir_all(src.join("a")).unwrap();
+        fs::create_dir_all(src.join("mnt").join("d")).unwrap();
+        fs::write(src.join("a").join("x"), b"x").unwrap();
+        fs::write(src.join("f"), b"f").unwrap();
+        fs::write(src.join("mnt").join("s"), b"s").unwrap();
+        fs::write(src.join("mnt").join("d").join("t"), b"t").unwrap();
+        let handshake = test_handshake_with_protocol(32);
+        let mut config = test_config();
+        config.args = vec![OsString::from(&src)];
+        config.flags.recursive = recursive;
+        config.flags.dirs = !recursive;
+        config.flags.one_file_system = level;
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        ctx.device_override = Some(mnt_on_device_two);
+        (temp_dir, src, ctx)
+    }
+
+    fn sorted_names(ctx: &GeneratorContext) -> Vec<String> {
+        let mut names: Vec<String> = ctx
+            .file_list()
+            .iter()
+            .map(|e| String::from_utf8_lossy(&e.name_bytes()).replace('\\', "/"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn sent_without_content(ctx: &GeneratorContext, name: &str) -> bool {
+        let entry = ctx
+            .file_list()
+            .iter()
+            .find(|e| e.is_dir() && String::from_utf8_lossy(&e.name_bytes()) == name)
+            .unwrap_or_else(|| panic!("directory {name:?} must be listed"));
+        let mut buf = Vec::new();
+        FileListWriter::new(ProtocolVersion::try_from(32).unwrap())
+            .write_entry(&mut buf, entry)
+            .unwrap();
+        let primary = FileFlags::new(buf[0], 0);
+        primary.has_extended() && FileFlags::new(buf[0], buf[1]).no_content_dir()
+    }
+
+    fn mount_notices(ctx: &GeneratorContext) -> Vec<String> {
+        ctx.pending_flist_diagnostics
+            .iter()
+            .filter(|(_, text)| text.contains("mount-point"))
+            .map(|(kind, text)| {
+                assert_eq!(*kind, SenderDiagnostic::Info, "the notice is FINFO");
+                text.clone()
+            })
+            .collect()
+    }
+
+    fn info_mount(level: u8) {
+        let mut cfg = logging::VerbosityConfig::from_verbose_level(0);
+        cfg.info.mount = level;
+        logging::init(cfg);
+    }
+
+    #[test]
+    fn single_x_sends_the_mount_point_without_its_contents() {
+        // A receiver creates `mnt` empty and, without FLAG_CONTENT_DIR, never
+        // deletes inside it; nothing below it is listed.
+        let (_tmp, src, mut ctx) = fixture(1, true);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(sorted_names(&ctx), [".", "a", "a/x", "f", "mnt"]);
+        assert!(
+            sent_without_content(&ctx, "mnt"),
+            "a -x mount point goes out as XMIT_NO_CONTENT_DIR (flist.c:1729-1730)"
+        );
+        assert!(
+            !sent_without_content(&ctx, "a"),
+            "a same-device directory stays a content dir"
+        );
+    }
+
+    #[test]
+    fn double_x_drops_the_mount_point_and_names_it_at_info_mount() {
+        info_mount(1);
+        let (_tmp, src, mut ctx) = fixture(2, true);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(sorted_names(&ctx), [".", "a", "a/x", "f"]);
+        assert_eq!(
+            mount_notices(&ctx),
+            ["[sender] skipping mount-point dir mnt\n"],
+            "upstream's FINFO text, named as on the wire (flist.c:1722-1724)"
+        );
+    }
+
+    #[test]
+    fn double_x_notice_is_silent_without_info_mount() {
+        info_mount(0);
+        let (_tmp, src, mut ctx) = fixture(2, true);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert!(!sorted_names(&ctx).contains(&"mnt".to_owned()));
+        assert!(
+            mount_notices(&ctx).is_empty(),
+            "INFO_GTE(MOUNT, 1) gates it"
+        );
+    }
+
+    #[test]
+    fn double_x_never_skips_an_operand_and_each_operand_is_the_reference() {
+        // `src/mnt` is an operand on device 2: it is sent whole, and its own
+        // subdirectory `d` is compared against device 2, not against the
+        // device of the operand listed before it.
+        let (_tmp, src, mut ctx) = fixture(2, true);
+        ctx.build_file_list(&[src.join("a"), src.join("mnt")])
+            .unwrap();
+        assert_eq!(
+            sorted_names(&ctx),
+            ["a", "a/x", "mnt", "mnt/d", "mnt/d/t", "mnt/s"]
+        );
+    }
+
+    #[test]
+    fn dirs_without_recursion_lists_a_child_on_another_device() {
+        // Under -d a child is not a content dir (flist.c:2762), so -x has
+        // nothing to act on: `mnt` is listed as any other child.
+        let (_tmp, src, mut ctx) = fixture(2, false);
+        build_file_list_for_contents(&mut ctx, &src);
+        assert_eq!(sorted_names(&ctx), [".", "a", "f", "mnt"]);
+    }
+
+    #[test]
+    fn incremental_sub_list_takes_its_reference_from_the_expanded_directory() {
+        // send1extra() re-stats each expanded directory under -x and makes
+        // it the reference, so `mnt/d` on the same device as `mnt` is kept.
+        let (_tmp, src, mut ctx) = fixture(2, true);
+        ctx.filesystem_dev = Some(1);
+        ctx.scan_extra_segment(&src, &src.join("mnt"), 0, 0)
+            .unwrap();
+        assert_eq!(sorted_names(&ctx), ["mnt/d", "mnt/s"]);
+    }
 }
 
 /// A sender with `--remove-source-files` whose list holds the contents of each

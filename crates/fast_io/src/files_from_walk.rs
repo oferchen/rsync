@@ -19,7 +19,7 @@
 //! - `rsync-3.5.2/flist.c:2273-2276` `secure_opendir()` - the directory scan.
 //! - `rsync-3.5.2/syscall.c:3685-3708` `do_open_checklinks()` - the content open.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
@@ -47,17 +47,38 @@ impl FilesFromBase {
     /// Open the base directory, following symlinks the way upstream's
     /// `chdir()` into it does.
     ///
+    /// Under a confinement root the entries are judged by the physical path, so
+    /// the held directory has to be the one that path names. The physical path
+    /// contains no symlink; one found while opening it was put there since, and
+    /// the base is refused.
+    ///
     /// # Errors
     ///
-    /// The `canonicalize` or `openat` error for the base.
+    /// The `canonicalize` or `openat` error for the base; `ELOOP` or `ENOTDIR`
+    /// when a component became a symlink in between.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/syscall.c:449-462` `ona_open()` - `getcwd()` after the
+    ///   `chdir()`, so upstream's path always is that of the directory it is in.
     pub fn open(path: &Path) -> io::Result<Self> {
+        Self::open_with(path, || {})
+    }
+
+    /// [`Self::open`], with `resolved` run between the two steps.
+    fn open_with(path: &Path, resolved: impl FnOnce()) -> io::Result<Self> {
         let physical = std::fs::canonicalize(path)?;
-        let dir = walk_openat(
-            rustix::fs::CWD,
-            physical.as_os_str(),
-            traversal_dir_flags(),
-            Mode::empty(),
-        )?;
+        resolved();
+        let dir = if crate::confinement::session_confinement_root().is_some() {
+            open_physical(&physical)?
+        } else {
+            walk_openat(
+                rustix::fs::CWD,
+                physical.as_os_str(),
+                traversal_dir_flags(),
+                Mode::empty(),
+            )?
+        };
         Ok(Self {
             path: path.to_path_buf(),
             physical,
@@ -76,7 +97,35 @@ impl FilesFromBase {
         path.strip_prefix(&self.path).unwrap_or(path)
     }
 
+    /// Refuses a base that its physical path no longer names.
+    ///
+    /// The entries are judged by that path, so a base moved out of the
+    /// confinement root would still look inside. One moved within the root is
+    /// refused too. Without a root nothing is judged and nothing is checked.
+    ///
+    /// upstream: `rsync-3.5.2/syscall.c:449-462` `ona_open()` reads `getcwd()`
+    /// for every walk, and refuses the entry once that is outside.
+    fn check_still_named(&self) -> io::Result<()> {
+        if crate::confinement::session_confinement_root().is_none() {
+            return Ok(());
+        }
+        let moved = || io::Error::from_raw_os_error(libc::ELOOP);
+        let named = open_physical(&self.physical).map_err(|error| match error.raw_os_error() {
+            Some(libc::ENOENT | libc::ENOTDIR | libc::EACCES) => moved(),
+            _ => error,
+        })?;
+        let (named, held) = (rustix::fs::fstat(&named)?, rustix::fs::fstat(&self.dir)?);
+        if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino) {
+            Ok(())
+        } else {
+            Err(moved())
+        }
+    }
+
+    /// Resolves `entry` from the held base. Every use of the base comes through
+    /// here.
     fn walk(&self, entry: &Path, flags: OFlags) -> io::Result<(OwnedFd, Option<PathBuf>)> {
+        self.check_still_named()?;
         let base = WalkBase {
             dir: self.dir.as_fd(),
             physical: &self.physical,
@@ -203,6 +252,19 @@ impl FilesFromBase {
     }
 }
 
+/// Open the directory a physical path names, refusing every symlink: such a
+/// path contains none unless one was put there since it was resolved.
+fn open_physical(physical: &Path) -> io::Result<OwnedFd> {
+    let start = walk_openat(
+        rustix::fs::CWD,
+        OsStr::new("/"),
+        traversal_dir_flags(),
+        Mode::empty(),
+    )?;
+    let below = physical.strip_prefix("/").unwrap_or(physical);
+    crate::dir_sandbox::open_dir_beneath_nofollow(start.as_fd(), below)
+}
+
 /// Hand back the path-based `meta` only when it names the inode the walk
 /// reached.
 fn same_inode(meta: Metadata, dev: u64, ino: u64) -> io::Result<Metadata> {
@@ -213,5 +275,115 @@ fn same_inode(meta: Metadata, dev: u64, ino: u64) -> io::Result<Metadata> {
             io::ErrorKind::NotFound,
             "files-from entry changed inode between the walk and the path stat",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FilesFromBase;
+    use crate::confinement::{LocalInsecureLinks, install_local_session};
+    use std::fs;
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::{Path, PathBuf};
+
+    /// `root/{src/f, up/src/f}` and `outside/{src/f}`, with `root` confining
+    /// the session.
+    fn confined() -> (tempfile::TempDir, PathBuf) {
+        let tmp = test_support::create_tempdir();
+        let top = tmp.path().canonicalize().expect("physical path");
+        for dir in ["root/src", "root/up/src", "outside/src"] {
+            fs::create_dir_all(top.join(dir)).expect("mkdir");
+            fs::write(top.join(dir).join("f"), dir).expect("write");
+        }
+        install_local_session(LocalInsecureLinks::default(), Some(top.join("root")));
+        (tmp, top)
+    }
+
+    /// Removes `f` below `base`, as the sender does with a source it has sent.
+    fn remove_f(base: &FilesFromBase, path: &Path) -> std::io::Result<()> {
+        let (parent, leaf) = base.parent_of(&path.join("f"))?;
+        crate::unlinkat(parent.as_fd(), &leaf, crate::UnlinkFlags::File)
+    }
+
+    /// WHY: whoever may write inside the root can replace the base while it is
+    /// entered. Holding the directory behind the new link under the old path
+    /// makes every entry look inside, and a removal then deletes a file
+    /// outside the root.
+    #[test]
+    fn a_base_replaced_while_it_is_entered_does_not_leave_the_root() {
+        for (source, replaced, target) in [
+            ("root/src", "root/src", "outside/src"),
+            ("root/up/src", "root/up", "outside"),
+        ] {
+            let (_tmp, top) = confined();
+            let source = top.join(source);
+            let replaced = top.join(replaced);
+            let base = FilesFromBase::open_with(&source, || {
+                fs::rename(&replaced, top.join("root/moved")).expect("move the base away");
+                symlink(top.join(target), &replaced).expect("link in its place");
+            });
+            let removed = base.as_ref().map(|base| remove_f(base, &source));
+            assert!(
+                top.join("outside/src/f").exists(),
+                "{replaced:?}: a file outside the root was removed: {removed:?}"
+            );
+            assert!(base.is_err(), "{replaced:?}: the base must be refused");
+        }
+    }
+
+    /// WHY: a base moved out of the root after it was entered is outside, and
+    /// its files may no longer be listed, read or removed through it.
+    #[test]
+    fn a_base_moved_after_it_was_entered_is_refused() {
+        for target in ["outside/moved", "root/elsewhere"] {
+            let (_tmp, top) = confined();
+            let source = top.join("root/src");
+            let file = source.join("f");
+            let base = FilesFromBase::open(&source).expect("enter the base");
+            base.symlink_metadata(&file, false).expect("stat in place");
+            base.open_read(&file, false).expect("open in place");
+            assert_eq!(base.read_dir(&source).expect("list in place"), ["f"]);
+
+            let moved = top.join(target);
+            fs::rename(&source, &moved).expect("move the base");
+            let removed = remove_f(&base, &source);
+            assert!(
+                moved.join("f").exists(),
+                "{target}: a file of a moved base was removed: {removed:?}"
+            );
+            for (what, result) in [
+                ("remove", removed),
+                ("stat", base.symlink_metadata(&file, false).map(drop)),
+                ("open", base.open_read(&file, false).map(drop)),
+                ("list", base.read_dir(&source).map(drop)),
+            ] {
+                let error = result.expect_err(what);
+                assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{target}: {what}");
+            }
+
+            fs::rename(&moved, &source).expect("move it back");
+            remove_f(&base, &source).expect("remove in place");
+            assert!(!file.exists());
+        }
+    }
+
+    /// WHY: only a link that appeared in between is refused. The operator's own
+    /// link to the base is followed, as `chdir()` follows it, and a parent that
+    /// may be searched but not read does not stop it.
+    #[test]
+    fn a_link_to_the_base_and_a_search_only_parent_still_work() {
+        let (_tmp, top) = confined();
+        symlink("up/src", top.join("root/link")).expect("link");
+        let up = top.join("root/up");
+        if cfg!(target_os = "linux") {
+            fs::set_permissions(&up, fs::Permissions::from_mode(0o311)).expect("chmod");
+        }
+        let link = top.join("root/link");
+        let removed = FilesFromBase::open(&link).and_then(|base| remove_f(&base, &link));
+        fs::set_permissions(&up, fs::Permissions::from_mode(0o755)).expect("restore mode");
+        removed.expect("the base is entered");
+        assert!(!up.join("src/f").exists());
+        assert!(top.join("root/src/f").exists());
     }
 }

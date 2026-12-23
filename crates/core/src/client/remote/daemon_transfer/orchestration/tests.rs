@@ -2132,7 +2132,9 @@ mod files_from_forwarding_tests {
 
         let data = read_files_from_for_forwarding(&config).unwrap().wire;
 
-        assert_eq!(data, b"\0\0");
+        // upstream: io.c:464 ends the list with `ff_lastchar ? 2 : 1` NULs, and
+        // `ff_lastchar` starts as NUL (io.c:132), so an empty list is one byte.
+        assert_eq!(data, b"\0");
 
         let mut reader = Cursor::new(&data);
         let filenames = protocol::read_files_from_stream(&mut reader, None).unwrap();

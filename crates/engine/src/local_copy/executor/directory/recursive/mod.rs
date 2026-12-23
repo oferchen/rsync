@@ -85,7 +85,30 @@ pub(crate) fn copy_directory_recursive(
         metadata,
         relative,
         root_device,
-        false,
+        ChildWalk::Recursive,
+    )
+}
+
+/// Copies a `-x` mount-point directory without its contents.
+///
+/// upstream: flist.c:1727-1728 make_file() clears FLAG_CONTENT_DIR and sets
+/// FLAG_MOUNT_DIR, so the receiver creates the directory, and
+/// send_if_directory() (flist.c:2111-2112) never lists what is below it.
+fn copy_mount_point_directory(
+    context: &mut CopyContext,
+    source: &Path,
+    destination: &Path,
+    metadata: &fs::Metadata,
+    relative: Option<&Path>,
+) -> Result<bool, LocalCopyError> {
+    copy_directory_recursive_inner(
+        context,
+        source,
+        destination,
+        metadata,
+        relative,
+        None,
+        ChildWalk::Never,
     )
 }
 
@@ -111,8 +134,20 @@ pub(crate) fn copy_directory_walk_one_level(
         metadata,
         relative,
         root_device,
-        true,
+        ChildWalk::OneLevel,
     )
+}
+
+/// Which children a directory frame lists.
+#[derive(Clone, Copy)]
+enum ChildWalk {
+    /// Every level, when `--recursive` is on.
+    Recursive,
+    /// One level even without `--recursive` (upstream flist.c:3003,
+    /// `xfer_dirs && name_type != NORMAL_NAME`).
+    OneLevel,
+    /// None: a `-x` mount point (upstream FLAG_MOUNT_DIR).
+    Never,
 }
 
 fn copy_directory_recursive_inner(
@@ -122,7 +157,7 @@ fn copy_directory_recursive_inner(
     metadata: &fs::Metadata,
     relative: Option<&Path>,
     root_device: Option<u64>,
-    force_walk_one_level: bool,
+    child_walk: ChildWalk,
 ) -> Result<bool, LocalCopyError> {
     // Bound recursion depth before allocating this frame's locals or recursing
     // further. The planner builds each child entry's `relative` as the parent's
@@ -255,7 +290,11 @@ fn copy_directory_recursive_inner(
     let pinned_root_error = context.pinned_anchor_error(source);
     let scans_operand_root = relative.is_none() && context.source_anchor() == Some(source);
     context.set_batch_listing_dir(Some(relative.unwrap_or(Path::new("."))));
-    let walks_children = context.recursive_enabled() || force_walk_one_level;
+    let walks_children = match child_walk {
+        ChildWalk::Recursive => context.recursive_enabled(),
+        ChildWalk::OneLevel => true,
+        ChildWalk::Never => false,
+    };
     let (readdir_buf, scan_root) = context.readdir_buf_with_confined_anchor();
     // Seeded here rather than at the entry loop so a failed enumeration can
     // carry its error to the same end-of-frame re-raise the per-entry failures
@@ -628,10 +667,11 @@ fn copy_directory_recursive_inner(
     };
 
     // upstream: flist.c:3003 - global recursion off AND not a trailing-slash
-    // / DOTDIR source: emit the directory entry only and stop. Trailing-slash
-    // sources (`force_walk_one_level`) fall through to walk one level so
-    // upstream's `(xfer_dirs && name_type != NORMAL_NAME)` semantics hold.
-    if !context.recursive_enabled() && !force_walk_one_level {
+    // / DOTDIR source, or a `-x` mount point (flist.c:2111-2112): emit the
+    // directory entry only and stop. Trailing-slash sources
+    // (`ChildWalk::OneLevel`) fall through to walk one level so upstream's
+    // `(xfer_dirs && name_type != NORMAL_NAME)` semantics hold.
+    if !walks_children {
         ensure_directory(context)?;
         if let Some(record) = pending_existing_dir_record.take() {
             context.record(record);

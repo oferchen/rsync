@@ -354,12 +354,16 @@ fn a_files_from_line_does_not_leave_the_source() {
         cells.push((ListRoute::Local, &["--ignore-missing-args"]));
     }
     for (route, options) in cells {
-        for shape in 0..8 {
+        for shape in 0..9 {
             let cell = Cell::new();
             cell.write("src/inside", "inside");
             cell.write(SECRET, SECRET);
             cell.write(&format!("cwd/{SECRET}"), SECRET);
-            let (label, line) = leaving_names(&cell.root, SECRET).swap_remove(shape);
+            cell.write(&format!("out/{SECRET}"), SECRET);
+            let mut lines = leaving_names(&cell.root, SECRET);
+            // The part before `/./` is a directory the sender enters.
+            lines.push((r"..\out/./x", format!(r"..\out/./{SECRET}")));
+            let (label, line) = lines.swap_remove(shape);
             let list = format!("{line}\ninside\n");
             cell.write("list", &list);
             cell.write("src/list", &list);
