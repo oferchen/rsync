@@ -455,7 +455,7 @@ pub fn open_sequential_read(path: &Path) -> io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)
-        .open(crate::win_path::to_extended_path(path))
+        .open(crate::literal_path(path)?)
 }
 
 /// Opens `path` read-only (non-Windows: a plain open; the read-ahead hint, if
