@@ -685,12 +685,13 @@ impl DestinationWriteGuard {
         destination: &Path,
         partial_file: &Path,
         partial_dir: &Path,
-        truncate: bool,
         dest_root: Option<&Path>,
     ) -> Result<(Self, fs::File), LocalCopyError> {
+        // The entry keeps its contents: it can be the delta basis, and an
+        // interrupted copy must not leave less than was there.
         let file = fast_io::open_inplace_output(
             partial_file,
-            truncate,
+            false,
             fast_io::InplaceResolution::OperatorWalk,
         )
         // upstream: receiver.c:1242-1244 - the `one_inplace` target is

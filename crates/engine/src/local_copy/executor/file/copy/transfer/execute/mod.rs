@@ -700,7 +700,6 @@ pub(in crate::local_copy) fn execute_transfer_once(
         context,
         destination,
         record_path,
-        delta_signature.as_ref(),
         append_offset,
         partial_enabled,
         strategy,
@@ -708,6 +707,42 @@ pub(in crate::local_copy) fn execute_transfer_once(
         &mut guard,
         &mut staging_path,
     )?;
+
+    // The length of the regular file being written in place, upstream's `size_r`
+    // under `inplace_sizing`; `None` for a new file and for a device.
+    // upstream: receiver.c:1283 passes `inplace || one_inplace`.
+    let mut in_place_len = match strategy {
+        WriteStrategy::Inplace | WriteStrategy::Append => existing_metadata
+            .filter(|existing| existing.is_file())
+            .map(fast_io::EntryMetadata::len),
+        WriteStrategy::InplacePartialDir => {
+            let target = one_inplace_partial_file.as_deref().unwrap_or(destination);
+            let opened = writer
+                .metadata()
+                .map_err(|error| LocalCopyError::io("copy file", target, error))?;
+            Some(opened.len())
+        }
+        _ => None,
+    };
+    let rewrites_whole = delta_signature.is_none()
+        && matches!(
+            strategy,
+            WriteStrategy::Inplace | WriteStrategy::InplacePartialDir
+        );
+    // upstream: receiver.c:501-503 - "The most compatible way to create a sparse
+    // file is to start with no length." Upstream does so even when the
+    // destination is the source, and then loses everything past the data it has
+    // already read. That file keeps its contents here, and its zero runs are
+    // punched as they are for a delta.
+    if rewrites_whole
+        && whole_file_enabled
+        && use_sparse_writes
+        && in_place_len.is_some()
+        && fast_io::same_fs::same_open_file(&reader, &writer) == Some(false)
+        && writer.set_len(0).is_ok()
+    {
+        in_place_len = Some(0);
+    }
 
     let preallocate_target = guard
         .as_ref()
@@ -719,37 +754,25 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // the file's size for the punch to reach it, so the sparse setting selects
     // the reservation upstream makes.
     // upstream: syscall.c:2807 - `sparse_files <= 0` selects FALLOC_FL_KEEP_SIZE.
+    // upstream: receiver.c:492 - in place, only a file that grows is reserved
+    // (`!inplace_sizing || total_size > size_r`).
     let mut preallocated_len = maybe_preallocate_destination(
         &mut writer,
         preallocate_target,
         file_size,
-        append_offset,
+        append_offset.max(in_place_len.unwrap_or(0)),
         context
             .preallocate_enabled()
             .then(|| Reservation::for_sparse(use_sparse_writes)),
     )?;
-    // upstream: receiver.c:506 - the inplace branch (`preallocated_len = size_r`)
-    // is an `else if` reached only when the preallocate branch (receiver.c:492) did
-    // NOT run. A non-zero reservation above IS that branch having run, so leave it
-    // alone. Otherwise the existing destination extent is already allocated and an
-    // interior zero run must be punched.
-    //
-    // The `!whole_file_enabled` guard keeps this to the delta case. A whole-file
-    // inplace copy is upstream's `sparse_files > 0 && whole_file` leg: it starts
-    // the destination empty (`do_ftruncate(fd, 0)`) and keeps `preallocated_len = 0`
-    // so interior zero runs are seeked over as genuine holes rather than punched.
-    // `open_destination_writer` realises that truncation at open time by opening
-    // the inplace destination with `O_TRUNC` whenever there is no delta basis
-    // (`should_truncate = delta_signature.is_none()`, which is exactly the
-    // whole-file case), so preallocated_len must stay 0 here.
-    // upstream: receiver.c:502-503 - `if (sparse_files > 0 && whole_file &&
-    // fd >= 0 && do_ftruncate(fd, 0) == 0) preallocated_len = 0;`
-    if preallocated_len == 0
-        && inplace_enabled
-        && !whole_file_enabled
-        && let Some(existing) = existing_metadata
-    {
-        preallocated_len = existing.len();
+    // upstream: receiver.c:499-506 - the inplace branch (`preallocated_len =
+    // size_r`) is an `else if` reached only when the preallocate branch
+    // (receiver.c:492) did NOT run. A non-zero reservation above IS that branch
+    // having run, so leave it alone. Otherwise an interior zero run inside the
+    // old contents must be punched; seeking over it would leave old bytes. A
+    // file emptied above has none left, so its zero runs are plain holes.
+    if preallocated_len == 0 {
+        preallocated_len = in_place_len.unwrap_or(0);
     }
 
     // Acquire the copy buffer lazily: paths that move no bytes through it
@@ -841,6 +864,18 @@ pub(in crate::local_copy) fn execute_transfer_once(
         start,
         basis_role,
     );
+    // upstream: receiver.c:664-671 - "inplace: New data could be shorter than
+    // old data." Only a copy that ran to its end is cut, so an interrupted one
+    // keeps the rest of the old file. The sparse writer and the delta loop set
+    // the length themselves.
+    let copy_result = copy_result.and_then(|outcome| {
+        if rewrites_whole && !use_sparse_writes && in_place_len.is_some() {
+            writer.set_len(outcome.literal_bytes()).map_err(|error| {
+                LocalCopyError::io("truncate destination file", destination, error)
+            })?;
+        }
+        Ok(outcome)
+    });
     if context.take_literal_latch()
         && let Some(existing_guard) = guard.as_mut()
     {
