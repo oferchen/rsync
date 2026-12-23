@@ -10,7 +10,7 @@
 //! When the 3.5.2 oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required
 //! under `OC_RSYNC_UPSTREAM_COMPAT=1`) the other cells also run with 3.5.2.
 
-#![cfg(unix)]
+#![cfg(all(unix, feature = "daemon"))]
 
 use std::fs;
 use std::io::{self, Read, Write};
