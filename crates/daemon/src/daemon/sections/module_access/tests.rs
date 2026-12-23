@@ -6387,6 +6387,7 @@ mod module_access_tests {
             (r"a\.\f", "C:/m/a/f"),
             (r"a\\f", "C:/m/a/f"),
             (r".\f", "C:/m/f"),
+            (r"a\", "C:/m/a"),
             (r"a\x\..\.\f", "C:/m/a/f"),
         ] {
             assert_eq!(text(name).as_os_str(), joined, "{name:?}");

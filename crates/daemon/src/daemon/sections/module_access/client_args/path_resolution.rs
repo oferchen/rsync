@@ -164,6 +164,10 @@ fn climbing_separators(name: &str) -> std::borrow::Cow<'_, str> {
 /// between two `/` stays for `sanitize_path()`, because `/./` is where
 /// `--relative` splits, and `\.\` must not become such a place. Not for a
 /// pattern, where `\` escapes.
+///
+/// A last `\` is dropped too: `dir\` names the directory and, unlike `dir/`,
+/// does not ask for its contents.
+/// upstream: flist.c:2831-2845 send_file_list()
 fn as_opened(name: &str) -> std::borrow::Cow<'_, str> {
     if !cfg!(windows) || !name.contains('\\') {
         return std::borrow::Cow::Borrowed(name);
