@@ -577,7 +577,8 @@ fn names_of_dots_and_spaces_are_kept_or_refused() {
 ///
 /// `keep` differs from the file the source has under that name only in its
 /// contents, which the quick check does not see. So it also shows when `keep`
-/// was deleted and copied again.
+/// was deleted and copied again. The whole root is compared, so a change next to
+/// the destination shows too.
 #[test]
 fn a_name_of_dots_and_spaces_does_not_empty_the_destination() {
     let mut report = Report::default();
@@ -605,19 +606,17 @@ fn a_name_of_dots_and_spaces_does_not_empty_the_destination() {
                     from: &placeholder,
                     to: name,
                 };
-                let out = fx.copy(route, &[option], &fx.arg("src/"), &fx.arg("dest/"), relay);
-                let mut expected = tree([
-                    (name, file(DELIVERED, DELIVERED_TIME)),
-                    ("keep", file(NEIGHBOUR, DELIVERED_TIME)),
-                ]);
-                if option != "--delete" {
-                    expected.insert("extra".to_owned(), None);
-                    expected.insert("extra/x".to_owned(), file(OLD, OLD_TIME));
+                let mut expected = fx.tree("");
+                expected.insert(format!("dest/{name}"), file(DELIVERED, DELIVERED_TIME));
+                if option == "--delete" {
+                    expected.remove("dest/extra");
+                    expected.remove("dest/extra/x");
                 }
+                let out = fx.copy(route, &[option], &fx.arg("src/"), &fx.arg("dest/"), relay);
                 report.check(
                     &format!("{route:?} | {option} | {name:?}"),
                     &out,
-                    &[("dest", &fx.tree("dest"), &expected)],
+                    &[("root", &fx.tree(""), &expected)],
                 );
             }
         }
