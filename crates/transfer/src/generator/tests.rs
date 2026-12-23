@@ -9165,7 +9165,7 @@ fn recorded_inodes_follow_every_reordering_of_the_list() {
 }
 
 /// An entry whose name cannot be converted leaves the list with its record.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(feature = "iconv", unix, not(target_os = "macos")))]
 #[test]
 fn recorded_inodes_follow_the_list_without_unconvertible_names() {
     let temp = create_test_files(&[("a", b"1"), ("\u{65e5}", b"2"), ("b", b"3"), ("c", b"4")]);

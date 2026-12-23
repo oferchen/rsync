@@ -99,8 +99,13 @@ fn a_listed_name_through_a_symlink_of_another_user_is_refused() {
         give_away(&root.join("src/link"));
         let (code, stderr) = push_the_list(root, extra);
         assert_eq!(code, 23, "{extra:?}: {stderr}");
+        // The text between the two parts is strerror(ELOOP), which differs
+        // between glibc and musl.
+        let refusal = format!("link_stat \"{}/src/link/f\" failed: ", root.display());
         assert!(
-            stderr.contains("Too many levels of symbolic links (40)"),
+            stderr
+                .lines()
+                .any(|line| line.contains(&refusal) && line.ends_with(" (40)")),
             "{extra:?}: {stderr}"
         );
         let sent: Vec<_> = fs::read_dir(root.join("dst"))
