@@ -4823,6 +4823,43 @@ mod files_from {
         );
     }
 
+    /// Under `-R` an operand with a drive is sent under its whole text. The
+    /// names in the list are the ones `-v` and `-i` print, so both spellings
+    /// of the operand give the same names, for its parents and contents too.
+    #[cfg(windows)]
+    #[test]
+    fn a_relative_operand_with_a_drive_has_slashes_in_all_its_names() {
+        let temp_dir = TempDir::new().unwrap();
+        let dir = temp_dir.path().join("out").join("d.d");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f"), b"payload").unwrap();
+        let native = dir.to_str().unwrap().to_owned();
+        let slashed = native.replace('\\', "/");
+        for operand in [&native, &slashed] {
+            let mut config = test_config();
+            config.flags.relative = true;
+            config.flags.recursive = true;
+            let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+            ctx.build_file_list(&[PathBuf::from(operand)]).unwrap();
+            let names: Vec<String> = ctx
+                .file_list()
+                .iter()
+                .map(|entry| entry.path().display().to_string())
+                .collect();
+            let parent = slashed.strip_suffix("/d.d").unwrap();
+            for wanted in [parent, &slashed, &format!("{slashed}/f")] {
+                assert!(
+                    names.iter().any(|name| name == wanted),
+                    "{operand}: {wanted} is not in {names:?}"
+                );
+            }
+            assert!(
+                !names.iter().any(|name| name.contains('\\')),
+                "{operand}: {names:?}"
+            );
+        }
+    }
+
     /// `/` sorts before `.` and `A`, `\` after them. The receiver numbers the
     /// files in the order of the bytes sent, so a name with `\` in it would
     /// give the wrong file. It also drops a repeated name, but only when both

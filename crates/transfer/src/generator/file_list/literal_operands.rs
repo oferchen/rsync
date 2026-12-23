@@ -8,6 +8,7 @@
 //! On other systems nothing is converted.
 
 use std::borrow::Cow;
+#[cfg(windows)]
 use std::ffi::OsString;
 use std::io;
 use std::ops::Range;
@@ -25,22 +26,28 @@ use super::super::filters::FilesFromEntry;
 /// A name has `/` between its parts on every platform, as on the wire and in
 /// messages. The literal form of a Windows path has `\`.
 pub(super) fn name_below<'a>(base: &Path, path: &'a Path) -> Cow<'a, Path> {
-    path.strip_prefix(base)
-        .map_or_else(|_| fast_io::plain_path(path), slashed)
+    path.strip_prefix(base).map_or_else(
+        |_| slashed(fast_io::plain_path(path)),
+        |name| slashed(name.into()),
+    )
 }
 
-fn slashed(name: &Path) -> Cow<'_, Path> {
-    if !cfg!(windows) || !name.as_os_str().as_encoded_bytes().contains(&b'\\') {
-        return Cow::Borrowed(name);
+/// `name` with `/` between its parts, also after a drive or a share.
+pub(super) fn slashed(name: Cow<'_, Path>) -> Cow<'_, Path> {
+    #[cfg(windows)]
+    if name.as_os_str().as_encoded_bytes().contains(&b'\\') {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+        const BACKSLASH: u16 = b'\\' as u16;
+        const SLASH: u16 = b'/' as u16;
+        let units: Vec<u16> = name
+            .as_os_str()
+            .encode_wide()
+            .map(|unit| if unit == BACKSLASH { SLASH } else { unit })
+            .collect();
+        return Cow::Owned(OsString::from_wide(&units).into());
     }
-    let mut slashed = OsString::with_capacity(name.as_os_str().len());
-    for part in name.components() {
-        if !slashed.is_empty() {
-            slashed.push("/");
-        }
-        slashed.push(part);
-    }
-    Cow::Owned(slashed.into())
+    name
 }
 
 /// The directory `path` is opened below, as the user wrote it, and the rest of
@@ -271,9 +278,13 @@ mod tests {
             split_at_base(Path::new("."), Path::new("C:f.")),
             Some((Path::new("C:"), Path::new("f.")))
         );
-        assert_eq!(
-            name_below(Path::new("/"), Path::new(r"\\?\C:\src\f.")),
-            Path::new(r"C:\src\f.")
-        );
+        // Compared as text: `Path` takes both separators for equal.
+        for (path, name) in [
+            (r"\\?\C:\src\f.", "C:/src/f."),
+            (r"\\?\UNC\server\share\d\f.", "//server/share/d/f."),
+        ] {
+            let below = name_below(Path::new("/"), Path::new(path));
+            assert_eq!(below.as_os_str(), name);
+        }
     }
 }

@@ -24,7 +24,7 @@ use super::super::io_error_flags;
 use super::super::protocol_io::SenderDiagnostic;
 use super::NameType;
 use super::batch_stat::{StatResult, batch_stat_dir_entries};
-use super::literal_operands::name_below;
+use super::literal_operands::{name_below, slashed};
 
 /// The error a failed per-directory filter scope ends the walk with.
 ///
@@ -476,7 +476,7 @@ impl GeneratorContext {
         };
         self.queue_flist_diagnostic(
             SenderDiagnostic::Info,
-            format!("skipping directory {}\n", name.display()),
+            format!("skipping directory {}\n", slashed(name.into()).display()),
         );
     }
 
