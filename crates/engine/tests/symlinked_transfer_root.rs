@@ -69,10 +69,6 @@ fn contents_of(dir: &Path) -> OsString {
     dir.join("").into_os_string()
 }
 
-fn copy(fx: &Fixture, sources: &[OsString], options: LocalCopyOptions) -> LocalCopyReport {
-    try_copy(&fx.dest, sources, options).expect("copy")
-}
-
 fn try_copy(
     dest: &Path,
     sources: &[OsString],
@@ -123,11 +119,6 @@ fn link_problem(fx: &Fixture) -> Option<String> {
     let kept = target.as_deref().is_ok_and(|to| to == Path::new("real"));
     (!kept || beside != ["dest", "real", "src"])
         .then(|| format!("the link reads {target:?}, beside it {beside:?}"))
-}
-
-#[cfg(unix)]
-fn assert_link_kept(fx: &Fixture, case: &str) {
-    assert_eq!(link_problem(fx), None, "{case}");
 }
 
 /// Every way to put a file or directory in place, with the link as the root.
@@ -218,6 +209,14 @@ mod attributes {
     use engine::local_copy::LocalCopyAction;
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, SystemTime};
+
+    fn copy(fx: &Fixture, sources: &[OsString], options: LocalCopyOptions) -> LocalCopyReport {
+        try_copy(&fx.dest, sources, options).expect("copy")
+    }
+
+    fn assert_link_kept(fx: &Fixture, case: &str) {
+        assert_eq!(link_problem(fx), None, "{case}");
+    }
 
     fn stamp(dir: &Path, mode: u32, hours: u64) {
         let time = SystemTime::UNIX_EPOCH + Duration::from_hours(hours);
