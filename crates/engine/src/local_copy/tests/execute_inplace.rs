@@ -1205,14 +1205,20 @@ fn an_interrupted_inplace_copy_keeps_the_rest_of_the_old_file() {
             Some(&mut stop),
         )
         .expect_err("the copy was asked to stop");
-    assert!(matches!(error.kind(), LocalCopyErrorKind::Interrupted), "{error:?}");
+    assert!(
+        matches!(error.kind(), LocalCopyErrorKind::Interrupted),
+        "{error:?}"
+    );
 
     let written = usize::try_from(stop.0.expect("a chunk was written")).expect("fits");
     assert!(written < new.len(), "the stop came before the end");
     let left = fs::read(&destination).expect("read");
     assert_eq!(left.len(), old.len(), "the old length stays");
     assert!(left[..written] == new[..written], "the new data so far");
-    assert!(left[written..] == old[written..], "the rest of the old file");
+    assert!(
+        left[written..] == old[written..],
+        "the rest of the old file"
+    );
 }
 
 /// A `--partial-dir` entry is rewritten in place too. An entry that is a hard
@@ -1253,7 +1259,10 @@ fn a_partial_dir_entry_is_rewritten_like_an_inplace_file() {
                     .expect("copy succeeds");
                 assert!(!entry.exists(), "{case}: the entry was not used");
                 assert!(fs::read(&source).expect("read") == new, "{case}: source");
-                assert!(fs::read(&destination).expect("read") == new, "{case}: destination");
+                assert!(
+                    fs::read(&destination).expect("read") == new,
+                    "{case}: destination"
+                );
             }
         }
     }
@@ -1271,7 +1280,11 @@ fn a_refused_length_keeps_the_source_of_remove_source_files() {
     let old = vec![0xCC_u8; new.len() + 4096];
     let variants = [
         ("plain", LocalCopyOptions::default(), true),
-        ("delta", LocalCopyOptions::default().whole_file(false), false),
+        (
+            "delta",
+            LocalCopyOptions::default().whole_file(false),
+            false,
+        ),
         ("sparse", LocalCopyOptions::default().sparse(true), false),
     ];
     for (name, options, goes_on) in variants {
@@ -1323,7 +1336,10 @@ fn a_refused_length_keeps_the_source_of_remove_source_files() {
             if goes_on {
                 let left = fs::read(dest.join("a")).expect("read");
                 assert!(left[..new.len()] == new[..], "{case}: the new data");
-                assert!(left[new.len()..] == old[new.len()..], "{case}: the old tail");
+                assert!(
+                    left[new.len()..] == old[new.len()..],
+                    "{case}: the old tail"
+                );
                 if names != "one name" {
                     assert!(
                         fs::read(dest.join("b")).expect("the run went on") == left,
@@ -1333,7 +1349,10 @@ fn a_refused_length_keeps_the_source_of_remove_source_files() {
             }
 
             run(options.clone()).expect("the next run succeeds");
-            assert!(fs::read(dest.join("a")).expect("read") == new, "{case}: next run");
+            assert!(
+                fs::read(dest.join("a")).expect("read") == new,
+                "{case}: next run"
+            );
             assert!(!source.join("a").exists(), "{case}: a is moved");
             assert!(!source.join("b").exists(), "{case}: b is moved");
         }
