@@ -55,7 +55,7 @@ impl List {
     /// upstream: flist.c `send_file_list()` - `RL_DUMP_COMMENTS` only when
     /// `!reading_remotely`.
     fn comments_taken_as_names(self, mode: Mode) -> Vec<String> {
-        let (List::File(bytes) | List::Stdin(bytes)) = self else {
+        let (Self::File(bytes) | Self::Stdin(bytes)) = self else {
             return Vec::new();
         };
         if !matches!(mode, Mode::Pull | Mode::DaemonPull) {
