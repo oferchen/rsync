@@ -64,7 +64,7 @@ fn a_foreign_owned_temp_dir_symlink_is_not_followed() {
     let (temp, partial_dest, decoy) = temp_dir_swapped_for_a_symlink(root.path());
     let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
 
-    finalize_partial(&temp, Some(&partial_dest), true);
+    finalize_partial(&temp, Some(&partial_dest), true, false);
 
     assert!(
         !partial_dest.exists(),
@@ -87,7 +87,7 @@ fn a_file_behind_a_foreign_owned_temp_dir_symlink_keeps_its_mtime() {
     fs::hard_link(&decoy, &second_name).unwrap();
     let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
 
-    finalize_partial(&temp, Some(&partial_dest), true);
+    finalize_partial(&temp, Some(&partial_dest), true, false);
 
     assert_eq!(mtime_secs(&second_name), DECOY_MTIME);
 }
@@ -102,7 +102,7 @@ fn a_symlink_at_the_temp_name_is_not_followed_by_the_stamp() {
     let temp = root.path().join("leaf");
     symlink(&decoy, &temp).unwrap();
 
-    finalize_partial(&temp, Some(&partial_dest), true);
+    finalize_partial(&temp, Some(&partial_dest), true, false);
 
     assert_eq!(fs::read_link(&partial_dest).unwrap(), decoy);
     assert_eq!(mtime_secs(&decoy), DECOY_MTIME);
@@ -115,7 +115,7 @@ fn the_receivers_own_temp_dir_symlink_is_followed() {
     let root = tempfile::tempdir().unwrap();
     let (temp, partial_dest, decoy) = temp_dir_swapped_for_a_symlink(root.path());
 
-    finalize_partial(&temp, Some(&partial_dest), true);
+    finalize_partial(&temp, Some(&partial_dest), true, false);
 
     assert!(!decoy.exists());
     assert_eq!(fs::read(&partial_dest).unwrap(), b"decoy");
@@ -138,7 +138,7 @@ fn the_insecure_links_optout_follows_a_foreign_owned_link() {
     );
     let _owner = fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid());
 
-    finalize_partial(&temp, Some(&partial_dest), true);
+    finalize_partial(&temp, Some(&partial_dest), true, false);
 
     assert_eq!(fs::read(&partial_dest).unwrap(), b"decoy");
 }
@@ -174,7 +174,7 @@ fn a_destination_dir_symlink_that_leaves_the_destination_is_not_followed() {
     let same_inode = root.path().join("same-inode");
     fs::hard_link(&temp, &same_inode).unwrap();
 
-    finalize_partial(&temp, Some(&partial_dest), true);
+    finalize_partial(&temp, Some(&partial_dest), true, false);
 
     assert_eq!(
         fs::read_dir(&outside).unwrap().count(),
@@ -197,7 +197,7 @@ fn a_destination_dir_symlink_inside_the_destination_is_followed() {
     let root = tempfile::tempdir().unwrap();
     let (temp, partial_dest) = destination_dir_swapped_for_a_symlink(root.path(), Path::new("e"));
 
-    finalize_partial(&temp, Some(&partial_dest), true);
+    finalize_partial(&temp, Some(&partial_dest), true, false);
 
     let kept = root.path().join("dest").join("e").join("f");
     assert_eq!(fs::read(&kept).unwrap(), b"partial");
@@ -242,4 +242,74 @@ fn a_refused_commit_from_a_foreign_owned_temp_dir_unlinks_the_temp_by_path() {
         !outside.join(&temp_name).exists(),
         "rsync 3.5.2 unlinks the temp by path after the failed rename"
     );
+}
+
+/// An outside `--temp-dir` combined with `--partial-dir=../out`: the partial
+/// dir is made, the move into it is refused, and the temp is unlinked where it
+/// stands. rsync 3.5.2 runs cleanup.c:170-171 handle_partial_dir(), whose
+/// ownership walk takes the `..`, then fails the rename (syscall.c:3377-3381)
+/// and unlinks the temp (rsync.c:923-925).
+#[test]
+fn an_outside_temp_is_unlinked_when_a_climbing_partial_dir_refuses_the_move() {
+    let root = tempfile::tempdir().unwrap();
+    let tmpd = root.path().join("tmpd");
+    let dest = root.path().join("dest");
+    fs::create_dir(&tmpd).unwrap();
+    fs::create_dir(&dest).unwrap();
+    let temp = tmpd.join(".f.tmp");
+    fs::write(&temp, b"partial").unwrap();
+    let partial_dest = dest.join("../out/f");
+
+    assert!(finalize_partial(&temp, Some(&partial_dest), false, true));
+
+    assert_eq!(
+        fs::read_dir(root.path().join("out")).unwrap().count(),
+        0,
+        "the partial dir is made and stays empty"
+    );
+    assert!(!temp.exists(), "the temp is unlinked");
+}
+
+/// `--delay-updates` staging from an outside `--temp-dir` into
+/// `--partial-dir=../out` fails with the error of the side the rename judges
+/// first: another user's symlink in the temp path gives ELOOP, a clean temp
+/// path leaves the `..` and EINVAL (syscall.c:2126-2141, then :3377-3381).
+#[test]
+fn a_refused_stage_from_an_outside_temp_dir_judges_the_temp_side_first() {
+    for (foreign, errno) in [
+        (true, fast_io::errno::ELOOP),
+        (false, fast_io::errno::EINVAL),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let dest_dir = root.path().join("dest");
+        let outside = root.path().join("outside");
+        fs::create_dir(&dest_dir).unwrap();
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, root.path().join("tmpd")).unwrap();
+        let (mut guard, file) = DestinationWriteGuard::new_confined(
+            &dest_dir.join("f"),
+            true,
+            Some(Path::new("../out")),
+            Some(&root.path().join("tmpd")),
+            Some(&dest_dir),
+        )
+        .unwrap();
+        drop(file);
+        let _owner =
+            foreign.then(|| fast_io::test_seams::judge_symlink_owner("tmpd", foreign_uid()));
+
+        let error = guard.stage_into_partial_dir().expect_err("refused");
+
+        let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
+        let mut found = None;
+        while let Some(current) = source {
+            found = current
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error)
+                .or(found);
+            source = current.source();
+        }
+        assert_eq!(found, Some(errno), "foreign temp dir: {foreign}, {error}");
+        assert_eq!(fs::read_dir(root.path().join("out")).unwrap().count(), 0);
+    }
 }
