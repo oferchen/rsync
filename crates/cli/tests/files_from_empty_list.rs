@@ -387,6 +387,34 @@ fn a_one_line_list_copies_that_file() {
     check(&["-r"], List::From0(b"a\0"), &ONE_COPIED);
 }
 
+/// WHY: a source argument may be a symlink to a directory, such as
+/// `current -> v1`. The sender enters it, so the line `./` lists what it leads
+/// to; it was refused with exit 23 and nothing was copied.
+///
+/// upstream: flist.c:2799-2803 `change_dir(argv[0])`, then `:2948` stats `.`.
+#[test]
+fn a_symlinked_source_argument_lists_its_directory() {
+    for (client, server) in pairings() {
+        for mode in MODES {
+            for source in ["link", "link/"] {
+                let fixture = Fixture::new();
+                symlink("src", fixture.root.join("link")).expect("symlink");
+                let mut command = fixture.command(&client, &server, mode);
+                command.arg("-r");
+                fixture.add_list(&mut command, List::File(b"./\n"));
+                command.args(fixture.operands(mode, source, "dst/"));
+                assert_eq!(
+                    fixture.outcome(command),
+                    expected(&["a=a", "d/", "d/extra=extra", "d/f=f", "z=z"]),
+                    "{mode:?} {source}: {} to {}",
+                    client.display(),
+                    server.display()
+                );
+            }
+        }
+    }
+}
+
 /// A pushing client reads a list on stdin from its own standard input. Reading
 /// it from the connection waited forever.
 ///

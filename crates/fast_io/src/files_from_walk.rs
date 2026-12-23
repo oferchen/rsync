@@ -258,7 +258,14 @@ impl FilesFromBase {
                 Err(error) => return Err(error),
             }
         }
-        same_inode(std::fs::symlink_metadata(path)?, lstat.dev(), lstat.ino())
+        // The base itself is `.` inside the directory it was entered as, while
+        // its path may end in the symlink that led there.
+        let named = if entry.as_os_str().is_empty() {
+            std::fs::metadata(path)?
+        } else {
+            std::fs::symlink_metadata(path)?
+        };
+        same_inode(named, lstat.dev(), lstat.ino())
     }
 
     /// The target of a list entry that is a symlink, read through the walk.
