@@ -77,6 +77,9 @@ pub struct ReceiverContext {
     /// - `flist.c:3314-3326` - the first list's `-1` rule.
     /// - `generator.c:2780-2801` - the per-directory delete it selects.
     pub(in crate::receiver) segment_parent_dir_ndx: Vec<Option<i32>>,
+    /// The file-list `io_error` bits known once each segment was read, aligned
+    /// 1:1 with `ndx_segments`. See [`Self::list_io_error_at`].
+    pub(in crate::receiver) segment_list_io_error: Vec<i32>,
     /// Flat indexes of the regular files cleared because `--iconv` could not
     /// convert their names. Read only to word a refusal.
     pub(in crate::receiver) unnamed_files: Vec<usize>,
@@ -815,6 +818,7 @@ impl ReceiverContext {
             checksum_seed: handshake.checksum_seed,
             ndx_segments: vec![(0, initial_ndx_start)],
             segment_parent_dir_ndx: vec![None],
+            segment_list_io_error: vec![0],
             unnamed_files: Vec::new(),
             first_segment_idx: 0,
             segments_released_mid_walk: 0,
@@ -1348,6 +1352,26 @@ impl ReceiverContext {
             | reader.map_or(0, protocol::flist::FileListReader::peer_io_error);
         let local = reader.map_or(0, protocol::flist::FileListReader::local_io_error);
         protocol::combine_flist_io_error(peer, local, self.config.deletion.ignore_errors)
+    }
+
+    /// File-list `io_error` bits that count when segment `segment_idx` is
+    /// walked: those of the lists up to and including it.
+    ///
+    /// A read for another purpose can take in sub-lists that are walked much
+    /// later. Upstream's generator reads the next list only after it finished
+    /// the current one, so an error in a later list's trailer does not stop
+    /// the deletions of an earlier directory. With `--hard-links` upstream
+    /// reads lists ahead, so every list received so far counts. The same holds
+    /// for a segment without a recorded value: too many errors keep a file, too
+    /// few would delete one.
+    ///
+    /// upstream: generator.c:2858-2864 (the `--hard-links` lookahead),
+    /// generator.c:2925-2926 `wait_for_receiver()`, flist.c:3190-3211.
+    pub(in crate::receiver) fn list_io_error_at(&self, segment_idx: usize) -> i32 {
+        match self.segment_list_io_error.get(segment_idx) {
+            Some(&known) if !self.config.flags.hard_links => known,
+            _ => self.flist_reader_io_error(),
+        }
     }
 
     /// The sender's xattr list for `entry`, brought up to what earlier
