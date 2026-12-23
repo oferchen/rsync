@@ -341,9 +341,13 @@ impl CopyContext<'_> {
         if !self.one_file_system_enabled() {
             return true;
         }
-        let Some(root) = self.delete_dir_device(self.destination_root()) else {
-            return true;
-        };
+        // Looked up for the first directory only: this runs for every one.
+        if devices.is_none() {
+            let Some(root) = self.delete_dir_device(self.destination_root()) else {
+                return true;
+            };
+            *devices = Some(crate::delete::DeleteDevices::new(root));
+        }
         let timing = self.options.delete_timing().unwrap_or(DeleteTiming::During);
         let top_dir = self.delete_top_dirs.get(destination).copied();
         let created = top_dir == Some(true) || self.delete_created_dirs.contains(destination);
@@ -365,9 +369,10 @@ impl CopyContext<'_> {
                 None => return true,
             }
         };
-        let devices = devices.get_or_insert_with(|| crate::delete::DeleteDevices::new(root));
-        let device = device.unwrap_or_else(|| devices.current());
-        devices.admits(top_dir.is_some(), device)
+        devices.as_mut().is_none_or(|devices| {
+            let device = device.unwrap_or_else(|| devices.current());
+            devices.admits(top_dir.is_some(), device)
+        })
     }
 
     /// No device ids to compare: every directory before a read error is
