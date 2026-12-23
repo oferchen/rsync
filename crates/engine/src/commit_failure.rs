@@ -110,6 +110,7 @@ impl CommitOp {
         reason: &str,
         offset: Option<u64>,
     ) -> Option<String> {
+        let target = target.map(|path| fast_io::plain_path(path).display().to_string());
         let line = match (self, target) {
             (Self::Mkstemp, _) => format!("rsync: [receiver] mkstemp {name} failed: {reason}"),
             (Self::Open, _) => format!("rsync: [receiver] open {name} failed: {reason}"),
@@ -123,18 +124,17 @@ impl CommitOp {
             (Self::Rename | Self::Copy, target) => format!(
                 "rsync: [receiver] {} {name} -> \"{}\": {reason}",
                 if self == Self::Copy { "copy" } else { "rename" },
-                target.map_or_else(String::new, |t| t.display().to_string())
+                target.unwrap_or_default()
             ),
-            (Self::Backup, Some(backup)) => format!(
-                "rsync: [receiver] keep_backup failed: {name} -> \"{}\": {reason}",
-                backup.display()
-            ),
+            (Self::Backup, Some(backup)) => {
+                format!("rsync: [receiver] keep_backup failed: {name} -> \"{backup}\": {reason}")
+            }
             (Self::Backup, None) => {
                 format!("rsync: [receiver] keep_backup failed: {name}: {reason}")
             }
             (Self::PartialDir, target) => format!(
                 "Unable to create partial-dir for {} -- discarding completed file.",
-                target.map_or_else(String::new, |t| t.display().to_string())
+                target.unwrap_or_default()
             ),
             (Self::BackupDir, _) => return None,
         };

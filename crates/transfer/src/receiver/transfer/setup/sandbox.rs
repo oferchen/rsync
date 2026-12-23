@@ -92,7 +92,7 @@ pub(super) fn open_sandbox_for_dest(dest_dir: &Path) -> Option<Arc<fast_io::DirS
                 Recv,
                 2,
                 "DirSandbox::open_root({}) failed: {err}; falling back to path-based syscalls",
-                dest_dir.display()
+                fast_io::plain_path(dest_dir).display()
             );
             None
         }

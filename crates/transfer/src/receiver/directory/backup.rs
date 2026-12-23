@@ -343,7 +343,7 @@ fn report_backup(
     backup_path: &Path,
     dest_dir: &Path,
 ) {
-    let existing_display = existing.display().to_string();
+    let existing_display = fast_io::plain_path(existing).display().to_string();
     match placement {
         // upstream: backup.c:201-202 - DEBUG_GTE(BACKUP, 1) HLINK success.
         BackupPlacement::Hardlinked => engine::trace_make_backup_hlink(&existing_display),
@@ -356,7 +356,8 @@ fn report_backup(
     }
     // upstream: backup.c:433-434 - INFO_GTE(BACKUP, 1) "backed up %s to %s".
     let file_rel = existing.strip_prefix(dest_dir).unwrap_or(existing);
-    let backup_rel = backup_path.strip_prefix(dest_dir).unwrap_or(backup_path);
+    let backup_plain = fast_io::plain_path(backup_path);
+    let backup_rel = backup_path.strip_prefix(dest_dir).unwrap_or(&backup_plain);
     logging::info_log!(
         Backup,
         1,

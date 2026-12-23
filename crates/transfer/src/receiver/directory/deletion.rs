@@ -1681,7 +1681,12 @@ impl ReceiverContext {
                 // upstream: generator.c:delete_in_dir() emits this at
                 // `DEBUG_GTE(DEL, 2)` for every destination directory whose
                 // contents are scanned for deletion.
-                debug_log!(Del, 2, "delete_in_dir({})", dest_path.display());
+                debug_log!(
+                    Del,
+                    2,
+                    "delete_in_dir({})",
+                    fast_io::plain_path(&dest_path).display()
+                );
 
                 #[cfg(unix)]
                 let mut listed: Vec<(std::ffi::OsString, bool, bool)> = read_dir_iter
@@ -1818,7 +1823,13 @@ impl ReceiverContext {
                     );
                     // upstream: delete.c:delete_item() emits this at
                     // `DEBUG_GTE(DEL, 2)` just before removing the entry.
-                    debug_log!(Del, 2, "delete_item({}) mode={:o}", path.display(), mode);
+                    debug_log!(
+                        Del,
+                        2,
+                        "delete_item({}) mode={:o}",
+                        fast_io::plain_path(&path).display(),
+                        mode
+                    );
 
                     plan.victims.push(PlannedVictim {
                         rel: entry_rel,

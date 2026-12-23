@@ -755,7 +755,7 @@ fn full_fname_as_given(path: &Path) -> String {
 /// before its fork.
 #[cold]
 pub(crate) fn validate_temp_dir(temp_dir: &Path) -> Result<(), ClientError> {
-    match std::fs::metadata(temp_dir) {
+    match fast_io::literal_path(temp_dir).and_then(std::fs::metadata) {
         Ok(metadata) if metadata.is_dir() => Ok(()),
         Ok(_) => Err(temp_dir_error(
             format!("The temp-dir is not a directory: {}", temp_dir.display()),

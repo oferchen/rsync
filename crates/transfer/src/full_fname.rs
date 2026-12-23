@@ -226,11 +226,13 @@ impl<'a> FullFnamePaths<'a> {
         // caller) or the operand spelling the user typed, which is already
         // relative to the working directory - so recover `fn` from both.
         let curr_dir = self.rooted(self.curr_dir);
+        let curr_dir = fast_io::plain_path(&curr_dir);
         let path = if self.full_paths {
             self.rooted(path)
         } else {
             Cow::Borrowed(path)
         };
+        let path = fast_io::plain_path(&path);
         let tail = if is_rooted(&path) {
             slash_path(path.strip_prefix(&*curr_dir).ok()?)
         } else {
@@ -250,7 +252,10 @@ impl<'a> FullFnamePaths<'a> {
     /// `curr_dir`. A `curr_dir` outside the module root is left out.
     #[must_use]
     pub(crate) fn wire_names(&self) -> protocol::iconv::FullFname {
-        let dir = self.prefix(&self.rooted(self.curr_dir)).unwrap_or_default();
+        let curr_dir = self.rooted(self.curr_dir);
+        let dir = self
+            .prefix(&fast_io::plain_path(&curr_dir))
+            .unwrap_or_default();
         protocol::iconv::FullFname::new(dir, self.module.map(str::to_owned))
     }
 
@@ -327,7 +332,10 @@ fn is_rooted(path: &Path) -> bool {
 /// rather than a panic inside a diagnostic.
 fn process_curr_dir() -> &'static Path {
     static CWD: OnceLock<PathBuf> = OnceLock::new();
-    CWD.get_or_init(|| std::env::current_dir().unwrap_or_default())
+    CWD.get_or_init(|| {
+        let dir = std::env::current_dir().unwrap_or_default();
+        fast_io::plain_path(&dir).into_owned()
+    })
 }
 
 /// Maps a module root of `/` to "strip nothing".
@@ -396,7 +404,10 @@ pub(crate) fn full_fname(fname: &str, paths: FullFnamePaths<'_>) -> String {
 pub(crate) fn full_fname_path(path: &Path, paths: FullFnamePaths<'_>) -> String {
     match paths.render(path) {
         Some(rendered) => quote(&rendered, paths.module),
-        None => quote(&path.display().to_string(), paths.module),
+        None => quote(
+            &fast_io::plain_path(path).display().to_string(),
+            paths.module,
+        ),
     }
 }
 
@@ -413,7 +424,7 @@ pub(crate) fn full_fname_path(path: &Path, paths: FullFnamePaths<'_>) -> String 
 pub(crate) fn full_fname_dot_entry(dir: &Path, paths: FullFnamePaths<'_>) -> String {
     let mut rendered = paths
         .render(dir)
-        .unwrap_or_else(|| dir.display().to_string());
+        .unwrap_or_else(|| fast_io::plain_path(dir).display().to_string());
     if rendered != "." && !rendered.ends_with("/.") {
         if !rendered.ends_with('/') {
             rendered.push('/');

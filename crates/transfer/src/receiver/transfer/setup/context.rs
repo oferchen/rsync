@@ -186,6 +186,7 @@ impl ReceiverContext {
 
         self.check_server_temp_dir(writer, &setup.dest_dir)?;
         self.check_server_backup_dir(writer, &setup.dest_dir)?;
+        self.open_option_dirs_literally()?;
 
         // upstream: main.c:820-821 - the receiver prints `created directory
         // <dest>` right after the file list arrives, before generate_files()
@@ -239,12 +240,9 @@ impl ReceiverContext {
         let Some(shown) = self.config.temp_dir.clone() else {
             return Ok(());
         };
-        let anchored = if shown.has_root() {
-            shown.clone()
-        } else {
-            dest_dir.join(&shown)
-        };
-        let failure = match std::fs::metadata(&anchored) {
+        // `join` keeps a rooted value as it is.
+        let anchored = dest_dir.join(&shown);
+        let failure = match fast_io::literal_path(&anchored).and_then(std::fs::metadata) {
             Ok(meta) if meta.is_dir() => {
                 self.config.temp_dir = Some(anchored);
                 return Ok(());
@@ -266,6 +264,38 @@ impl ReceiverContext {
         };
         let _ = self.emit_error_line(writer, &format!("{failure}\n"));
         Err(failure)
+    }
+
+    /// Gives `--temp-dir`, `--backup-dir` and `--partial-dir` the form that
+    /// opens exactly the directory they name.
+    ///
+    /// A relative `--backup-dir` or `--partial-dir` stays: it is joined to the
+    /// destination, which has that form already. Runs after the checks, whose
+    /// messages quote the options as given.
+    fn open_option_dirs_literally(&mut self) -> io::Result<()> {
+        let config = &mut self.config;
+        if config.connection.daemon_module_root.is_some() {
+            return Ok(());
+        }
+        if let Some(dir) = &mut config.temp_dir {
+            *dir = fast_io::literal_path(dir)?.into_owned();
+        }
+        if let Some(dir) = &mut config.partial_dir {
+            *dir = fast_io::literal_unless_relative(dir)?.into_owned();
+        }
+        if let Some(dir) = &mut config.backup_dir {
+            let literal = fast_io::literal_unless_relative(Path::new(dir))?;
+            *dir = literal
+                .to_str()
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "the current directory is not valid Unicode",
+                    )
+                })?
+                .to_owned();
+        }
+        Ok(())
     }
 
     /// Checks a server receiver's `--backup-dir` before any file moves.
@@ -353,7 +383,8 @@ impl ReceiverContext {
         // upstream lops the operand's single trailing slash (main.c:801-802);
         // mirror that here so `dest/` renders as `dest`, while keeping a bare
         // separator (a root path) intact.
-        let shown = dest_dir.to_string_lossy();
+        let shown = self.shown(dest_dir);
+        let shown = shown.to_string_lossy();
         let trimmed = shown.trim_end_matches('/');
         let trimmed = if trimmed.is_empty() {
             shown.as_ref()
@@ -782,7 +813,7 @@ impl ReceiverContext {
 
         let dest_arg = self.config.args.first();
         let trailing_slash = dest_arg.is_some_and(|arg| dest_arg_has_trailing_slash(arg));
-        let dest_dir = dest_arg.map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let dest = dest_arg.map_or_else(|| PathBuf::from("."), PathBuf::from);
         // upstream: main.c:720-723 get_local_name() - NS() renders a missing
         // destination as `<NULL>`.
         debug_log!(
@@ -793,7 +824,7 @@ impl ReceiverContext {
             dest_arg.map_or_else(|| "<NULL>".into(), |arg| arg.to_string_lossy())
         );
 
-        self.reject_daemon_excluded_destination(&dest_dir)?;
+        self.reject_daemon_excluded_destination(&dest)?;
 
         // upstream: main.c:1259-1288 - the daemon receiver vets the client's
         // alternate-basis directories against the module filter list right after
@@ -807,6 +838,15 @@ impl ReceiverContext {
         // other two module-filter refusals so a rejected session never reaches
         // the transfer.
         self.reject_daemon_excluded_staging_dirs()?;
+
+        // The one conversion of the destination: every name below it is joined
+        // to the result.
+        // A daemon's destination has to stay below the module root as spelled.
+        let dest = if self.config.connection.daemon_module_root.is_some() {
+            fast_io::LiteralRoot::unconverted(dest)
+        } else {
+            fast_io::LiteralRoot::new(dest)?
+        };
 
         // upstream: main.c:753-870 get_local_name() - vet the operand as given,
         // before a lone file's name is split off it below, and create the
@@ -832,14 +872,14 @@ impl ReceiverContext {
             EnteredRoot::unentered(DestRoot::Present)
         } else {
             ensure_dest_root(
-                &dest_dir,
+                &dest,
                 file_count,
                 trailing_slash,
                 self.config.flags.skip_dest_writes(),
                 self.config.flags.mkpath,
                 self.destination_entry(),
             )
-            .map_err(|e| self.dest_root_refusal(e, &dest_dir, trailing_slash))?
+            .map_err(|e| self.dest_root_refusal(e, dest.given(), trailing_slash))?
         };
         let dest_root = entered.root;
 
@@ -861,7 +901,9 @@ impl ReceiverContext {
         // sandbox open below still anchors at the parent directory, so
         // SEC-1.{e..s} symlink-race defences continue to apply at the
         // same dirfd they always did.
-        let dest_dir = self.apply_single_file_rename(dest_dir, file_count, trailing_slash);
+        let dest = self.apply_single_file_rename(dest, file_count, trailing_slash);
+        let dest_dir = dest.open().to_path_buf();
+        self.literal_dest = Some(dest);
         // get_local_name() above still reads the lone entry's mode
         // (main.c:791); every pass after it must see an unnamed entry as cleared.
         self.clear_unnamed_entries_from(0);
@@ -888,7 +930,9 @@ impl ReceiverContext {
         if self.config.connection.daemon_module_root.is_none() {
             let dest_dir_pending = self.config.flags.skip_dest_writes() && !dest_dir.is_dir();
             for reference in &mut self.config.reference_directories {
-                *reference = reference.anchored_at(&dest_dir, dest_dir_pending);
+                *reference = reference
+                    .literal()?
+                    .anchored_at(&dest_dir, dest_dir_pending);
             }
         }
         // The `created directory <dest>` notice is emitted by
@@ -1307,44 +1351,36 @@ impl ReceiverContext {
     /// - `receiver.c:722` - `fname = local_name ? local_name : f_name(...)`
     fn apply_single_file_rename(
         &mut self,
-        dest_dir: PathBuf,
+        dest: fast_io::LiteralRoot,
         file_count: usize,
         trailing_slash: bool,
-    ) -> PathBuf {
+    ) -> fast_io::LiteralRoot {
         use std::path::Path;
 
         if file_count != 1 || trailing_slash {
-            return dest_dir;
+            return dest;
         }
         if self.config.flags.skip_dest_writes() {
             // Dry-run and list-only never touch disk, so the directory-vs-file
             // ambiguity does not change observable output. Keep behaviour stable.
-            return dest_dir;
+            return dest;
         }
         // An existing directory at the operand keeps the directory branch
         // (mirrors upstream's `S_ISDIR(st.st_mode)` path in
         // `get_local_name()`). `metadata()` follows symlinks, matching
         // upstream's `do_stat()`.
-        if dest_dir.metadata().is_ok_and(|m| m.is_dir()) {
-            return dest_dir;
+        if dest.open().metadata().is_ok_and(|m| m.is_dir()) {
+            return dest;
         }
         let entry_is_dir = self
             .file_list
             .first()
             .is_some_and(protocol::flist::FileEntry::is_dir);
         if entry_is_dir {
-            return dest_dir;
+            return dest;
         }
-        let Some(target_basename) = dest_dir.file_name().map(std::ffi::OsString::from) else {
-            return dest_dir;
-        };
-        // Skip the rewrite when the dest operand is just a bare name with
-        // no parent component (e.g. dest = "legit.txt" relative to cwd).
-        // `Path::parent()` returns `Some("")` for that shape, which the
-        // join chain treats as `cwd`.
-        let parent = match dest_dir.parent() {
-            Some(p) if !p.as_os_str().is_empty() => Some(p.to_path_buf()),
-            _ => None,
+        let Some(target_basename) = dest.open().file_name().map(std::ffi::OsString::from) else {
+            return dest;
         };
         // Belt-and-suspenders: never let the rewritten basename escape its
         // parent. `file_name()` already strips separators, but a defensive
@@ -1352,7 +1388,7 @@ impl ReceiverContext {
         // the SEC-1 sandbox guard.
         let basename_path = Path::new(&target_basename);
         if basename_path.components().count() != 1 {
-            return dest_dir;
+            return dest;
         }
         // An entry whose name was emptied stays inactive (generator.c:2892), so
         // it is not given the operand's name.
@@ -1360,7 +1396,8 @@ impl ReceiverContext {
             self.single_file_renamed_from = Some(entry.path().clone());
             entry.set_name(PathBuf::from(&target_basename));
         }
-        parent.unwrap_or_else(|| PathBuf::from("."))
+        // A bare name (`legit.txt`) has no parent component: dest is the cwd.
+        dest.parent()
     }
 
     /// Builds the cross-host ACL id remapper from the received id-lists.

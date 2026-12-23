@@ -325,7 +325,7 @@ impl ReceiverContext {
         format!(
             "rsync: [receiver] rename failed for {} (from {}): {}\n",
             self.full_fname(&relative(&update.final_path), Some(dest_dir)),
-            relative(&update.staging).display(),
+            fast_io::plain_path(&relative(&update.staging)).display(),
             logging::upstream_errno_text(error)
         )
     }
@@ -1049,7 +1049,7 @@ pub(in crate::receiver) fn handle_delayed_updates(
                     // got_xfer_error, so upstream still exits 0 here.
                     eprintln!(
                         "rsync: backup failed for {}: {}",
-                        final_path.display(),
+                        fast_io::plain_path(final_path).display(),
                         logging::upstream_errno_text(&e)
                     );
                     continue;
@@ -1062,8 +1062,8 @@ pub(in crate::receiver) fn handle_delayed_updates(
             Recv,
             1,
             "renaming {} to {}",
-            staging_path.display(),
-            final_path.display()
+            fast_io::plain_path(staging_path).display(),
+            fast_io::plain_path(final_path).display()
         );
 
         // upstream: receiver.c:562 - do_rename(partialptr, fname)

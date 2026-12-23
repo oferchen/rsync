@@ -138,6 +138,17 @@ impl Fixture {
     /// Copies `src` to `dest`. On a push or pull the relay replaces `from` in
     /// the file list by `to`; a local copy has no stream to change.
     fn copy(&self, route: Route, args: &[&str], src: &str, dest: &str, relay: Relay) -> Outcome {
+        run(self.copy_command(route, args, src, dest, relay))
+    }
+
+    fn copy_command(
+        &self,
+        route: Route,
+        args: &[&str],
+        src: &str,
+        dest: &str,
+        relay: Relay,
+    ) -> Command {
         let mut command = self.command(&["-rt"]);
         command.args(args);
         if route == Route::Local {
@@ -169,7 +180,7 @@ impl Fixture {
                     .args([&format!("host:{src}"), dest]);
             }
         }
-        run(command)
+        command
     }
 }
 
@@ -853,6 +864,165 @@ fn an_option_directory_keeps_its_last_dot() {
     report.finish();
 }
 
+/// The delete pass lists a doomed directory again when `--backup-dir` lies
+/// inside the destination, because earlier victims were moved there. It knows
+/// that from comparing the two paths, which must then have the same form.
+#[test]
+fn a_backup_directory_inside_the_destination_keeps_its_backups() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        let fx = Fixture::new();
+        write_source(&fx, "src");
+        fx.write("dest/a", OLD, OLD_TIME);
+        fx.write("dest/z/f", OLD, OLD_TIME);
+        fx.dir("dest/bak");
+        let flag = format!("--backup-dir={}", fx.arg("dest/bak"));
+        let out = fx.copy(
+            route,
+            &["--delete", "--backup", &flag],
+            "src/",
+            "dest/",
+            CARRIER,
+        );
+        // rsync 3.5.2 moves `z/f` to `bak` and then, with `bak` itself doomed,
+        // on to `bak/bak`; `a` comes last.
+        let mut files = fx.tree("dest");
+        files.retain(|_, entry| entry.is_some());
+        let expected = tree([
+            ("f", file(DELIVERED, DELIVERED_TIME)),
+            (carried(route), file(DELIVERED, DELIVERED_TIME)),
+            ("bak/a", file(OLD, OLD_TIME)),
+            ("bak/bak/z/f", file(OLD, OLD_TIME)),
+        ]);
+        report.check(&format!("{route:?}"), &out, &[("dest", &files, &expected)]);
+    }
+    report.finish();
+}
+
+/// `n.` as the name of a single file, and below directories made for it.
+#[test]
+fn a_new_name_for_one_file_keeps_its_last_dot() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for below in ["", "d./e."] {
+            for spelling in [0, 1] {
+                let fx = Fixture::new();
+                // The relay replaces the name; the receiver uses its own.
+                fx.write(&format!("src/{PLACEHOLDER}"), DELIVERED, DELIVERED_TIME);
+                fx.write("n", NEIGHBOUR, NEIGHBOUR_TIME);
+                fx.write("d/e/n", NEIGHBOUR, NEIGHBOUR_TIME);
+                let mut expected = fx.tree("");
+                let name = format!("{below}{}n.", if below.is_empty() { "" } else { "/" });
+                let args: &[&str] = if below.is_empty() {
+                    &[]
+                } else {
+                    expected.extend(tree([("d.", None), ("d./e.", None)]));
+                    &["--mkpath"]
+                };
+                expected.insert(name.clone(), file(DELIVERED, DELIVERED_TIME));
+                let out = fx.copy(
+                    route,
+                    args,
+                    &format!("src/{PLACEHOLDER}"),
+                    &spellings(&fx, &name)[spelling],
+                    CARRIER,
+                );
+                report.check(
+                    &format!("{route:?} | absolute: {} | {name}", spelling == 1),
+                    &out,
+                    &[("all", &fx.tree(""), &expected)],
+                );
+            }
+        }
+    }
+    report.finish();
+}
+
+/// The form of a path that opens it is no concern of the user or the peer:
+/// not in a message, a row, a log, a trace or a batch file.
+#[test]
+fn no_output_shows_a_literal_path() {
+    let mut failed = Vec::new();
+    for route in ROUTES {
+        let fx = Fixture::new();
+        write_source(&fx, "src");
+        fx.write("src/blocked", DELIVERED, DELIVERED_TIME);
+        fx.write("src/reference", DELIVERED, DELIVERED_TIME);
+        fx.write("src/fuzzy-2", DELIVERED, DELIVERED_TIME);
+        fx.write("src/sub/f", DELIVERED, DELIVERED_TIME);
+        // An update with a backup, a directory in the way that may not go, a
+        // match in a reference directory, a basis of a similar name, and an
+        // extra entry.
+        fx.write("dest/f", OLD, OLD_TIME);
+        fx.write("dest/blocked/x", OLD, OLD_TIME);
+        fx.write("dest/fuzzy-1", OLD, OLD_TIME);
+        fx.write("dest/extra/x", OLD, OLD_TIME);
+        fx.write("ref/reference", DELIVERED, DELIVERED_TIME);
+        for dir in ["bk", "tmp"] {
+            fx.dir(dir);
+        }
+        let [log, batch, backup, temp, partial, reference] = [
+            ("log-file", "log"),
+            ("write-batch", "batch"),
+            ("backup-dir", "bk"),
+            ("temp-dir", "tmp"),
+            ("partial-dir", "pd"),
+            ("copy-dest", "ref"),
+        ]
+        .map(|(option, name)| format!("--{option}={}", fx.arg(name)));
+        let mut command = fx.copy_command(
+            route,
+            &[
+                "-vvvi",
+                "--fuzzy",
+                "--debug=ALL,HASH0",
+                "--info=ALL",
+                "--backup",
+                "--filter=P /blocked/x",
+                "--delete",
+                &log,
+                &batch,
+                &backup,
+                &temp,
+                &partial,
+                &reference,
+            ],
+            &fx.arg("src/"),
+            &fx.arg("dest/"),
+            CARRIER,
+        );
+        let Deadlined::Finished { stdout, stderr, .. } =
+            run_deadlined(&mut command, BUDGET).expect("spawn oc-rsync")
+        else {
+            panic!("the transfer stalled: {command:?}");
+        };
+        let read = |name: &str| fs::read(fx.root.join(name)).expect(name);
+        assert_eq!(read("bk/f"), OLD.as_bytes(), "{route:?}: no backup made");
+        let text = String::from_utf8_lossy(&stderr) + String::from_utf8_lossy(&stdout);
+        assert!(text.contains("blocked"), "{route:?}: no refusal in {text}");
+        for (place, bytes) in [
+            ("stdout", stdout.clone()),
+            ("stderr", stderr.clone()),
+            ("log", read("log")),
+            ("batch", read("batch")),
+            ("batch.sh", read("batch.sh")),
+        ] {
+            assert!(
+                !bytes.is_empty() || place == "stderr",
+                "{route:?}: empty {place}"
+            );
+            let shown = String::from_utf8_lossy(&bytes);
+            failed.extend(
+                shown
+                    .lines()
+                    .filter(|line| line.contains(r"\\?\"))
+                    .map(|line| format!("{route:?} | {place}: {line}")),
+            );
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// The two names stay apart however the user writes the path to them.
 #[cfg(windows)]
 #[test]
@@ -868,6 +1038,8 @@ fn every_form_of_a_windows_path_keeps_the_names_apart() {
         r"x\..\x",
         r"\\?\C:\x",
         r"\\server\share\x",
+        "//?/C:/x",
+        r"\\.\C:\x",
     ] {
         let fx = Fixture::new();
         fx.write("src/victim", NEIGHBOUR, NEIGHBOUR_TIME);
@@ -884,6 +1056,8 @@ fn every_form_of_a_windows_path_keeps_the_names_apart() {
             r".\x" => format!(r".\{name}"),
             r"x\..\x" => format!(r"{name}\..\{name}"),
             r"\\?\C:\x" => format!(r"\\?\{root}\{name}"),
+            "//?/C:/x" => format!("//?/{}", fx.arg(name)),
+            r"\\.\C:\x" => format!(r"\\.\{root}\{name}"),
             // The administrative share of the drive.
             _ => format!(
                 r"\\localhost\{}$\{}\{name}",

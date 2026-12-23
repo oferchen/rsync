@@ -397,7 +397,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to create symlink {} -> {}: {}",
-                    link_path.display(),
+                    self.shown(&link_path).display(),
                     target.display(),
                     e
                 );
@@ -722,7 +722,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to create symlink {} -> {}: {}",
-                    link_path.display(),
+                    self.shown(&link_path).display(),
                     target.display(),
                     e
                 );
@@ -993,7 +993,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to resolve deferred hardlink {}: {}",
-                    path.display(),
+                    self.shown(&path).display(),
                     err
                 );
             }
@@ -1212,7 +1212,7 @@ impl ReceiverContext {
                     &entry_name,
                     leader_idx as i32,
                     leader_idx as i32,
-                    &leader_path.display().to_string(),
+                    &self.shown(&leader_path).display().to_string(),
                 );
 
                 if linked_at_once.is_none() {
@@ -1434,7 +1434,7 @@ impl ReceiverContext {
                     1,
                     "{} => {}",
                     relative_path.display(),
-                    leader_path.display()
+                    self.shown(&leader_path).display()
                 );
             }
 

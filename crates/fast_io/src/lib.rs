@@ -597,7 +597,7 @@ pub use temp_file_strategy::{
 pub use win_atomic_commit::is_cross_device;
 #[cfg(windows)]
 pub use win_atomic_commit::{create_new_no_follow, rename_no_follow};
-pub use win_path::{LiteralRoot, literal_path, plain_path};
+pub use win_path::{LiteralRoot, literal_path, literal_unless_relative, plain_path};
 pub use win_sparse::mark_file_sparse;
 pub use win_symlink::{
     WindowsDirLink, create_directory_symlink_or_junction, create_file_symlink,

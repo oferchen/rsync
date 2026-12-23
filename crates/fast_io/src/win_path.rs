@@ -20,7 +20,7 @@
 
 use std::borrow::Cow;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The form of `path` that opens exactly the file it names.
 ///
@@ -59,6 +59,19 @@ pub fn literal_path(path: &Path) -> io::Result<Cow<'_, Path>> {
     }
 }
 
+/// [`literal_path`] for a directory that is joined to the destination when it
+/// is relative, and is unchanged then.
+///
+/// # Errors
+///
+/// Same as [`literal_path`].
+pub fn literal_unless_relative(dir: &Path) -> io::Result<Cow<'_, Path>> {
+    match dir.components().next() {
+        Some(Component::Prefix(_) | Component::RootDir) => literal_path(dir),
+        _ => Ok(Cow::Borrowed(dir)),
+    }
+}
+
 /// The inverse of [`literal_path`] for text: `\\?\C:\a` as `C:\a` and
 /// `\\?\UNC\server\share\a` as `\\server\share\a`. Other paths are unchanged.
 ///
@@ -69,7 +82,7 @@ pub fn plain_path(path: &Path) -> Cow<'_, Path> {
     {
         use std::ffi::OsString;
         use std::os::windows::ffi::{OsStrExt, OsStringExt};
-        use std::path::{Component, Prefix};
+        use std::path::Prefix;
 
         if matches!(
             path.components().next(),
@@ -542,6 +555,24 @@ mod tests {
                 literal_path(Path::new(path)),
                 Ok(Cow::Borrowed(same)) if same == Path::new(path)
             ));
+        }
+    }
+
+    /// `\d` and `C:d` name no directory below the destination either.
+    #[cfg(windows)]
+    #[test]
+    fn only_a_relative_option_directory_is_left_to_be_joined() {
+        for relative in ["bk.", r"..\bk.", "./bk "] {
+            let found = literal_unless_relative(Path::new(relative)).expect("path");
+            assert_eq!(found, Path::new(relative));
+        }
+        for rooted in [r"C:\bk.", "C:/bk.", r"\bk.", "C:bk.", r"\\server\share\bk."] {
+            let found = literal_unless_relative(Path::new(rooted)).expect("path");
+            let text = found.to_string_lossy();
+            assert!(
+                text.starts_with(r"\\?\") && text.ends_with(r"\bk."),
+                "{text}"
+            );
         }
     }
 

@@ -256,7 +256,7 @@ pub(super) fn commit_file(
             Recv,
             1,
             "renaming {} to {}",
-            dest_relative(config, cleanup_guard.path()).display(),
+            fast_io::plain_path(dest_relative(config, cleanup_guard.path())).display(),
             dest_relative(config, &begin.file_path).display()
         );
         let result = commit_rename(
@@ -468,7 +468,12 @@ pub(super) fn retain_partial_file(
             }
             match rename_config_sandboxed(config, cleanup_guard.path(), dest_path) {
                 Ok(_) => {
-                    logging::debug_log!(Io, 1, "retained partial file: {}", dest_path.display());
+                    logging::debug_log!(
+                        Io,
+                        1,
+                        "retained partial file: {}",
+                        fast_io::plain_path(dest_path).display()
+                    );
                     CleanupManager::global().unregister_temp_file(&temp_path);
                     cleanup_guard.keep();
                 }
@@ -493,7 +498,7 @@ pub(super) fn retain_partial_file(
                     Io,
                     1,
                     "failed to create partial-dir {}: {}",
-                    dir.display(),
+                    fast_io::plain_path(dir).display(),
                     e
                 );
                 return Ok(backup_notice);
@@ -508,7 +513,7 @@ pub(super) fn retain_partial_file(
                         Io,
                         1,
                         "retained partial file in partial-dir: {}",
-                        partial_path.display()
+                        fast_io::plain_path(&partial_path).display()
                     );
                 }
                 Err(e) => {
@@ -562,7 +567,7 @@ pub(super) fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
             Io,
             1,
             "failed to set mtime=0 on partial file {}: {}",
-            temp_path.display(),
+            fast_io::plain_path(temp_path).display(),
             e
         );
     }
@@ -1493,7 +1498,7 @@ pub(crate) fn make_backup(
         // original is deliberately left in place (upstream returns 2 and
         // finish_transfer does not redirect fnamecmp); the temp->destination
         // rename that follows replaces it.
-        trace_make_backup_hlink(&file_path.display().to_string());
+        trace_make_backup_hlink(&fast_io::plain_path(file_path).display().to_string());
         return Ok(Some(backup_notice(backup_config, file_path, &backup_path)));
     }
 
@@ -1501,16 +1506,17 @@ pub(crate) fn make_backup(
     if was_copy {
         // upstream: backup.c:414 - DEBUG_GTE(BACKUP, 1) "make_backup: COPY %s
         // successful." when the cross-device copy tier moved the pre-image.
-        trace_make_backup_copy(&file_path.display().to_string());
+        trace_make_backup_copy(&fast_io::plain_path(file_path).display().to_string());
     } else {
         // upstream: backup.c:255-256 - DEBUG_GTE(BACKUP, 1) on the RENAME success
         // branch of link_or_rename.
-        trace_make_backup_rename(&file_path.display().to_string());
+        trace_make_backup_rename(&fast_io::plain_path(file_path).display().to_string());
     }
     Ok(Some(backup_notice(backup_config, file_path, &backup_path)))
 }
 
-/// Builds the destination-relative [`BackupNotice`] for a completed backup.
+/// Builds the destination-relative [`BackupNotice`] for a completed backup. A
+/// path outside the destination is named without a literal Windows prefix.
 ///
 /// upstream: `backup.c:432` - INFO_GTE(BACKUP, 1) fires on the `success:` label
 /// for every successful backup, whichever mechanism ran. Paths are displayed
@@ -1522,15 +1528,13 @@ fn backup_notice(
     file_path: &Path,
     backup_path: &Path,
 ) -> BackupNotice {
+    let shown = |path: &Path| match path.strip_prefix(&backup_config.dest_dir) {
+        Ok(relative) => relative.to_path_buf(),
+        Err(_) => fast_io::plain_path(path).into_owned(),
+    };
     BackupNotice {
-        original: file_path
-            .strip_prefix(&backup_config.dest_dir)
-            .unwrap_or(file_path)
-            .to_path_buf(),
-        backup: backup_path
-            .strip_prefix(&backup_config.dest_dir)
-            .unwrap_or(backup_path)
-            .to_path_buf(),
+        original: shown(file_path),
+        backup: shown(backup_path),
     }
 }
 
@@ -1599,22 +1603,10 @@ pub(crate) fn make_backup_copy(
     apply_copied_backup_metadata(&backup_path, &source_meta, env);
 
     // upstream: generator.c:2491-2493 - INFO_GTE(BACKUP, 1) "backed up X to Y".
-    // Paths are relative to the destination root to match test assertions; the
-    // `info_log!` emission happens on the session thread (see
+    // The `info_log!` emission happens on the session thread (see
     // `crate::pipeline::receiver::PipelinedReceiver::queue_backup_notice` for the disk-thread
     // caller and the request loop for the delta-basis caller).
-    let file_rel = file_path
-        .strip_prefix(&backup_config.dest_dir)
-        .unwrap_or(file_path)
-        .to_path_buf();
-    let backup_rel = backup_path
-        .strip_prefix(&backup_config.dest_dir)
-        .unwrap_or(&backup_path)
-        .to_path_buf();
-    let notice = BackupNotice {
-        original: file_rel,
-        backup: backup_rel,
-    };
+    let notice = backup_notice(backup_config, file_path, &backup_path);
     Ok(Some((backup_path, notice)))
 }
 
