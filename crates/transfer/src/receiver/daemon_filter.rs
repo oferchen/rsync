@@ -422,7 +422,7 @@ mod tests {
     fn a_fifo_under_the_merge_files_name_stops_the_run() {
         let dest = tempfile::tempdir().expect("tempdir");
         fs::create_dir(dest.path().join("sub")).expect("create sub");
-        fast_io::mkfifo(&dest.path().join("sub/.rsync-filter"), 0o600).expect("mkfifo");
+        fast_io::mkfifo(&dest.path().join("sub/.rsync-filter"), 0o600_u32).expect("mkfifo");
         let mut gate = DaemonFilterGate::new(None, &merge_configs(), dest.path(), None)
             .expect("a live merge rule needs a gate");
         assert!(gate.allows("sub", true).unwrap());

@@ -3423,7 +3423,7 @@ mod scanned_file_tests {
         std::fs::write(at("file"), "- secret\n").expect("write");
         std::fs::create_dir(at("dir")).expect("mkdir");
         for name in ["idle", "written"] {
-            crate::mkfifo(&at(name), 0o600).expect("mkfifo");
+            crate::mkfifo(&at(name), 0o600_u32).expect("mkfifo");
         }
         let _socket = std::os::unix::net::UnixListener::bind(at("socket")).expect("bind");
         let _writer = std::fs::OpenOptions::new()

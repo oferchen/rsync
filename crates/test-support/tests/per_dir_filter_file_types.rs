@@ -134,7 +134,7 @@ fn unblocking(fifo: PathBuf, run: impl FnOnce() -> Output) -> (Output, bool) {
 /// Receives the daemon's exit status once its parent has collected it.
 fn daemon_end(root: &Path) -> mpsc::Receiver<String> {
     let ended = root.join("ended");
-    fast_io::mkfifo(&ended, 0o600).expect("mkfifo");
+    fast_io::mkfifo(&ended, 0o600_u32).expect("mkfifo");
     let (send, status) = mpsc::channel();
     // Not joined: without a daemon the open never returns.
     thread::spawn(move || send.send(fs::read_to_string(ended).expect("read status")));
@@ -161,7 +161,7 @@ fn check_fifo(route: Route) {
                 } else {
                     rules
                 };
-                fast_io::mkfifo(&fifo, 0o600).expect("mkfifo");
+                fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
                 let mut options = vec![mode];
                 if route != Route::ModuleRule {
                     options.push("--filter=: .rules");
@@ -243,7 +243,7 @@ fn rules_are_read_from_a_pipe_the_user_names() {
                 let dir = fixture();
                 let root = dir.path();
                 let pipe = root.join("pipe");
-                fast_io::mkfifo(&pipe, 0o600).expect("mkfifo");
+                fast_io::mkfifo(&pipe, 0o600_u32).expect("mkfifo");
                 let named = format!("{option}{}", pipe.display());
                 // Blocks until the program opens the pipe; not joined, as a
                 // program that never does would then hang the test.

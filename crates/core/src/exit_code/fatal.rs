@@ -268,7 +268,7 @@ mod tests {
     fn a_per_directory_fifo_is_named_before_the_trailer() {
         let dir = tempfile::tempdir().expect("tempdir");
         let fifo = dir.path().join(".rules");
-        fast_io::mkfifo(&fifo, 0o600).expect("mkfifo");
+        fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
         let error = filters::read_per_dir_merge_file(&fifo).expect_err("a FIFO");
         assert_eq!(cause_line_exit_code(&error), Some(ExitCode::FileIo));
         let lines = fatal_report_lines(&error, ExitCode::FileIo, Role::Generator, Brand::Upstream);

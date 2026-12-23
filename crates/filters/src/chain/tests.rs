@@ -1409,7 +1409,7 @@ fn a_fifo_under_a_merge_files_name_stops_the_run() {
     let sub = dir.path().join("sub");
     std::fs::create_dir(&sub).unwrap();
     std::fs::write(sub.join(".more"), "- secret\n").unwrap();
-    fast_io::mkfifo(&sub.join(".rules"), 0o600).unwrap();
+    fast_io::mkfifo(&sub.join(".rules"), 0o600_u32).unwrap();
 
     let mut chain = FilterChain::empty();
     chain.add_merge_config(DirMergeConfig::new(".rules"));
