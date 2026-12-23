@@ -301,19 +301,35 @@ fn a_list_on_standard_input_is_read_by_the_client() {
 }
 
 /// The server sends or receives; the client names a list on the other host.
+///
+/// On a push the receiving server forwards the list in the raw stream, so one
+/// byte too many after an empty one breaks the next message. Below protocol 31
+/// that ends the run whoever the client is.
+///
+/// upstream: io.c:464 `forward_filesfrom_data()`.
 #[test]
 fn an_empty_remote_list_copies_nothing() {
     for (client, server) in pairings() {
         for mode in [Mode::Push, Mode::Pull] {
-            let fixture = Fixture::new();
-            let list = fixture.root.join("list");
-            fs::write(&list, b"").expect("write list");
-            let mut command = fixture.command(&client, &server, mode);
-            command
-                .arg("-r")
-                .arg(format!("--files-from=:{}", list.display()))
-                .args(fixture.operands(mode, "src/", "dst/"));
-            assert_eq!(fixture.outcome(command), expected(&DESTINATION), "{mode:?}");
+            for protocol in ["--protocol=28", "--protocol=30", "--protocol=33"] {
+                for bytes in [&b""[..], b"\n\n"] {
+                    let fixture = Fixture::new();
+                    let list = fixture.root.join("list");
+                    fs::write(&list, bytes).expect("write list");
+                    let mut command = fixture.command(&client, &server, mode);
+                    command
+                        .args(["-r", protocol])
+                        .arg(format!("--files-from=:{}", list.display()))
+                        .args(fixture.operands(mode, "src/", "dst/"));
+                    assert_eq!(
+                        fixture.outcome(command),
+                        expected(&DESTINATION),
+                        "{mode:?} {protocol} {bytes:?}: {} to {}",
+                        client.display(),
+                        server.display()
+                    );
+                }
+            }
         }
     }
 }
