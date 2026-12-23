@@ -494,6 +494,7 @@ impl ReceiverContext {
             metadata::am_root(),
         );
         protocol::flist::trace_recv_file_list_done();
+        self.clear_unnamed_entries_from(flat_start);
 
         // upstream: acls.c:1016-1024 receive_acl() - a sub-list's new ACLs
         // join the one list every later index names, so the appliers must see

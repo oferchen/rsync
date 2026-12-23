@@ -100,8 +100,14 @@ impl<'a> ParentWalk<'a> {
 ///   `secure_relative_dirfd()`.
 /// - The root entry itself (a single-file root): its parent is opened the way
 ///   the root is entered, see [`crate::DestinationRoot::open_dir`].
-/// - No root, or a destination outside it: the strict
-///   [`fast_io::secure_open_dir`] walk over the whole parent.
+/// - A destination outside `root` (an absolute `--temp-dir`): the ownership
+///   walk, which follows a symlink owned by root or the receiving user and
+///   refuses any other with `ELOOP`; the `--insecure-links` opt-out makes it a
+///   plain open. Upstream resolves such a path through `do_open_at()` under
+///   `operator_path_resolve`, because no held dirfd covers it (rsync.c:616-634
+///   `op_pin`, set by rsync.c:905-913 `finish_transfer()`).
+/// - No root: the strict [`fast_io::secure_open_dir`] walk over the whole
+///   parent.
 #[cfg(unix)]
 pub(crate) fn confined_parent(
     destination: &Path,
@@ -122,6 +128,9 @@ pub(crate) fn confined_parent(
         {
             return root.open_dir(parent).map(|fd| Some(Arc::new(fd)));
         }
+        let kind = fast_io::confinement::PathKind::Confined;
+        return fast_io::owner_trusted_parent_kind(destination, kind)
+            .map(|(fd, _leaf)| Some(Arc::new(fd)));
     }
     fast_io::secure_open_dir(parent).map(|fd| Some(Arc::new(fd)))
 }

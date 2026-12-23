@@ -3148,6 +3148,91 @@ mod leading_slash_parity {
             std::io::ErrorKind::Unsupported
         );
     }
+
+    const LEAVES_WINDOWS_DESTINATION: [&str; 11] = [
+        r"C:\x",
+        "C:/x",
+        r"\\srv\share\x",
+        r"\\?\C:\x",
+        r"\x",
+        r"..\x",
+        r"..",
+        r"a\..\..\x",
+        r"a/..\..\x",
+        r"a\..",
+        r"a\../x",
+    ];
+    const STAYS_IN_WINDOWS_DESTINATION: [&str; 7] = [
+        "C:foo", "C:", "f:stream", "d/C:/x", r"a\b", r"a\..b\c", "1:/x",
+    ];
+
+    #[test]
+    fn windows_check_tells_leaving_names_from_ordinary_ones() {
+        use crate::flist::read::name::leaves_windows_destination;
+        for name in LEAVES_WINDOWS_DESTINATION {
+            assert!(leaves_windows_destination(name.as_bytes()), "{name}");
+        }
+        for name in STAYS_IN_WINDOWS_DESTINATION {
+            assert!(!leaves_windows_destination(name.as_bytes()), "{name}");
+        }
+    }
+
+    /// This check is the only one that runs when the sender is trusted, so it
+    /// must refuse every name that makes `Path::join` drop the destination or
+    /// climb out of it, and no other.
+    #[cfg(windows)]
+    #[test]
+    fn windows_names_that_leave_the_destination_are_refused() {
+        let refused = |name: &str, relative| {
+            run(name.as_bytes(), relative) == Err(std::io::ErrorKind::Unsupported)
+        };
+        for relative in [false, true] {
+            let accepted: Vec<&str> = LEAVES_WINDOWS_DESTINATION
+                .into_iter()
+                .chain(["./C:/x", r"./\x"])
+                .filter(|name| !refused(name, relative))
+                .collect();
+            assert!(accepted.is_empty(), "relative {relative}: {accepted:?}");
+            for name in STAYS_IN_WINDOWS_DESTINATION {
+                assert_eq!(run(name.as_bytes(), relative).unwrap(), name.as_bytes());
+            }
+        }
+        // `--relative` strips the slash that hides the drive or the root.
+        assert!(refused("/C:/x", true));
+        assert!(refused(r"/\x", true));
+    }
+
+    /// Both sides number the files in sorted order, so a colon that is stored
+    /// as another character must still sort as the colon the sender sorted by.
+    #[cfg(windows)]
+    #[test]
+    fn a_stored_colon_keeps_the_senders_order_and_name() {
+        use crate::flist::{flist_find_name, sort_file_list};
+        let read = |name: &str, mode| {
+            FileEntry::from_raw_bytes(
+                name.as_bytes().to_vec(),
+                0,
+                mode,
+                0,
+                0,
+                FileFlags::default(),
+            )
+        };
+        let mut list = vec![
+            read("az", 0o100644),
+            read("a:b", 0o100644),
+            read("d:e", 0o040755),
+            read("d:e/f", 0o100644),
+            read("dz", 0o040755),
+        ];
+        sort_file_list(&mut list, false, false);
+        let names: Vec<&[u8]> = list.iter().map(FileEntry::wire_name).collect();
+        assert_eq!(names, [&b"a:b"[..], b"az", b"d:e", b"d:e/f", b"dz"]);
+        assert_eq!(list[0].path().to_str(), Some("a\u{f03a}b"));
+        // The parent of `d:e/f` is looked up by its local path.
+        let parent = flist_find_name(&list, list[3].dirname(), false);
+        assert!(parent.is_some_and(FileEntry::is_dir));
+    }
 }
 
 /// Serializes a single entry with an arbitrary name and mode.
@@ -3218,6 +3303,37 @@ fn read_entry_rejects_non_directory_transfer_root() {
                 .contains("rejecting non-directory transfer-root entry"),
             "diagnostic must name the rule, got: {err}",
         );
+    }
+}
+
+/// A name that `--iconv` cannot convert is emptied. On a sanitizing daemon it
+/// then becomes `.` (upstream: flist.c:1086-1087): a directory stands for the
+/// transfer root and anything else is refused. Elsewhere the slot is inactive.
+#[cfg(feature = "iconv")]
+#[test]
+fn read_entry_turns_an_unconvertible_name_into_the_root_only_when_sanitizing() {
+    use crate::iconv::FilenameConverter;
+
+    let protocol = test_protocol();
+    let read = |mode, sanitize| {
+        let data = entry_bytes_named(protocol, "\u{65e5}\u{672c}", mode);
+        FileListReader::new(protocol)
+            .with_iconv(FilenameConverter::new("ISO-8859-1", "UTF-8").unwrap())
+            .with_sanitize_paths(sanitize)
+            .read_entry(&mut Cursor::new(&data[..]))
+            .map(|entry| entry.expect("entry, not end-of-list"))
+    };
+
+    for mode in [0o100644u32, 0o120777, 0o010644] {
+        let err = read(mode, true).expect_err("a sanitizing daemon refuses the entry");
+        assert_eq!(
+            err.to_string(),
+            "ERROR: rejecting non-directory transfer-root entry: ."
+        );
+    }
+    assert_eq!(read(0o040755, true).expect("root directory").name(), ".");
+    for mode in [0o100644, 0o040755] {
+        assert!(!read(mode, false).expect("accepted").is_active());
     }
 }
 

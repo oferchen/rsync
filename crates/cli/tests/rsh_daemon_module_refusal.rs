@@ -10,7 +10,10 @@
 //! exits 255 with nothing on stderr. After `@RSYNCD: OK` a refused option or a
 //! failed `pre-xfer exec` ends in `exit_cleanup(RERR_UNSUPPORTED)`
 //! (clientserver.c:1276), exit 4, and a push into a read-only module in
-//! `exit_cleanup(RERR_SYNTAX)` (main.c:1203), exit 1.
+//! `exit_cleanup(RERR_SYNTAX)` (main.c:1203), exit 1. Those refusals go to the
+//! daemon's own stderr, because only a listening daemon clears `msgs2stderr`
+//! (clientserver.c:1181-1182), so a pulling client sees no more than the end of
+//! the stream and exits 12.
 //!
 //! Every cell asserts the 3.5.2 result measured on glibc. When the 3.5.2
 //! oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under
@@ -179,30 +182,184 @@ const REFUSALS: [Refusal; 14] = [
 /// The client's half of the checksum negotiation: one name, length-prefixed.
 const NEGOTIATION: &str = "\x03md5";
 
-/// A refusal made after `@RSYNCD: OK`: the `[mod]` section, the server
-/// arguments the client sends, and the exit code.
-///
-/// Only the exit code is compared. rsync 3.5.2 writes these messages to the
-/// daemon's own stderr; oc sends them to the client in the stream.
-const POST_HANDSHAKE: [(&str, &str, &str, i32); 3] = [
-    (
-        "refused option",
-        "path = {dir}/mod\nrefuse options = checksum\n",
-        "--server\0--sender\0-rce.LsfxCIvu\0.\0mod/\0\0",
-        4,
-    ),
-    (
-        "pre-xfer exec that fails",
-        "path = {dir}/mod\npre-xfer exec = false\n",
-        "--server\0--sender\0-re.LsfxCIvu\0.\0mod/\0\0",
-        4,
-    ),
-    (
-        "push into a read-only module",
-        "path = {dir}/mod\n",
-        "--server\0-re.LsfxCIvu\0.\0mod/\0\0",
-        1,
-    ),
+/// A refusal made after `@RSYNCD: OK`, as a raw server argv.
+struct PostOkRefusal {
+    name: &'static str,
+    module: &'static str,
+    /// The NUL-separated server arguments the client sends.
+    arguments: &'static str,
+    exit: i32,
+    cause: &'static str,
+    /// The `who_am_i()` name in the trailer.
+    role: &'static str,
+    /// The daemon ends the stream with `MSG_ERROR_EXIT`. Only a receiving
+    /// daemon flushes it before it exits (cleanup.c:243-257).
+    announces_exit: bool,
+}
+
+const POST_HANDSHAKE: [PostOkRefusal; 4] = [
+    PostOkRefusal {
+        name: "refused option on a pull",
+        module: "path = {dir}/mod\nrefuse options = checksum\n",
+        arguments: "--server\0--sender\0-rce.LsfxCIvu\0.\0mod/\0\0",
+        exit: 4,
+        cause: "rsync: The server is configured to refuse --checksum (-c)",
+        role: "sender",
+        announces_exit: false,
+    },
+    PostOkRefusal {
+        name: "refused option on a push",
+        module: "path = {dir}/mod\nread only = no\nrefuse options = checksum\n",
+        arguments: "--server\0-rce.LsfxCIvu\0.\0mod/\0\0",
+        exit: 4,
+        cause: "rsync: The server is configured to refuse --checksum (-c)",
+        role: "Receiver",
+        announces_exit: true,
+    },
+    PostOkRefusal {
+        name: "pre-xfer exec that fails",
+        module: "path = {dir}/mod\npre-xfer exec = false\n",
+        arguments: "--server\0--sender\0-re.LsfxCIvu\0.\0mod/\0\0",
+        exit: 4,
+        cause: "pre-xfer exec returned failure (256)",
+        role: "sender",
+        announces_exit: false,
+    },
+    PostOkRefusal {
+        name: "push into a read-only module",
+        module: "path = {dir}/mod\n",
+        arguments: "--server\0-re.LsfxCIvu\0.\0mod/\0\0",
+        exit: 1,
+        cause: "ERROR: module is read only",
+        role: "Receiver",
+        announces_exit: true,
+    },
+];
+
+/// Which way the client in a [`ClientCell`] transfers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Pull,
+    Push,
+}
+
+/// A refused transfer run by a real client through a remote shell.
+struct ClientCell {
+    name: &'static str,
+    module: &'static str,
+    direction: Direction,
+    options: &'static [&'static str],
+    client_exit: i32,
+    cause: &'static str,
+    /// The code and role in the daemon's trailer.
+    code: i32,
+    role: &'static str,
+    /// The report travels to the client in the stream, not to the daemon's
+    /// stderr.
+    framed: bool,
+}
+
+const CLIENT_CELLS: [ClientCell; 9] = [
+    ClientCell {
+        name: "refused option, pull",
+        module: "path = {dir}/mod\nrefuse options = checksum\n",
+        direction: Direction::Pull,
+        options: &["-c"],
+        client_exit: 12,
+        cause: "rsync: The server is configured to refuse --checksum (-c)",
+        code: 4,
+        role: "sender",
+        framed: false,
+    },
+    ClientCell {
+        name: "refused option, push",
+        module: "path = {dir}/mod\nread only = no\nrefuse options = delete\n",
+        direction: Direction::Push,
+        options: &["--delete"],
+        client_exit: 4,
+        cause: "rsync: The server is configured to refuse --delete",
+        code: 4,
+        role: "Receiver",
+        framed: false,
+    },
+    ClientCell {
+        name: "failed pre-xfer exec, pull",
+        module: "path = {dir}/mod\npre-xfer exec = false\n",
+        direction: Direction::Pull,
+        options: &[],
+        client_exit: 12,
+        cause: "pre-xfer exec returned failure (256)",
+        code: 4,
+        role: "sender",
+        framed: false,
+    },
+    ClientCell {
+        name: "read-only push",
+        module: "path = {dir}/mod\n",
+        direction: Direction::Push,
+        options: &[],
+        client_exit: 1,
+        cause: "ERROR: module is read only",
+        code: 1,
+        role: "Receiver",
+        framed: false,
+    },
+    ClientCell {
+        name: "read-only push, protocol 30",
+        module: "path = {dir}/mod\n",
+        direction: Direction::Push,
+        options: &["--protocol=30"],
+        client_exit: 12,
+        cause: "ERROR: module is read only",
+        code: 1,
+        role: "Receiver",
+        framed: false,
+    },
+    ClientCell {
+        name: "write-only pull",
+        module: "path = {dir}/mod\nwrite only = yes\n",
+        direction: Direction::Pull,
+        options: &[],
+        client_exit: 12,
+        cause: "ERROR: module is write only",
+        code: 1,
+        role: "sender",
+        framed: false,
+    },
+    ClientCell {
+        name: "source removal from a read-only module",
+        module: "path = {dir}/mod\n",
+        direction: Direction::Pull,
+        options: &["--remove-source-files"],
+        client_exit: 12,
+        cause: "ERROR: --remove-source-files cannot be used with a read-only module",
+        code: 1,
+        role: "sender",
+        framed: false,
+    },
+    // The server flag `--stderr=client` stands for (options.c:3023-3026).
+    ClientCell {
+        name: "read-only push that asks for frames",
+        module: "path = {dir}/mod\n",
+        direction: Direction::Push,
+        options: &["-M--no-msgs2stderr"],
+        client_exit: 1,
+        cause: "ERROR: module is read only",
+        code: 1,
+        role: "Receiver",
+        framed: true,
+    },
+    ClientCell {
+        name: "write-only pull that asks for frames",
+        module: "path = {dir}/mod\nwrite only = yes\n",
+        direction: Direction::Pull,
+        options: &["-M--no-msgs2stderr"],
+        client_exit: 1,
+        cause: "ERROR: module is write only",
+        code: 1,
+        role: "sender",
+        framed: true,
+    },
 ];
 
 /// A daemon configuration with one module, `mod`.
@@ -281,6 +438,47 @@ impl Fixture {
                 child.wait_with_output().expect("wait for daemon")
             }
         }
+    }
+
+    /// Runs an oc client against `daemon` through a fake remote shell that
+    /// keeps the daemon's stderr apart. Returns the client's output and that
+    /// stderr.
+    fn run_client(&self, daemon: &Path, cell: &ClientCell) -> (Output, String) {
+        let root = self.dir.path();
+        let daemon_stderr = root.join("daemon.stderr");
+        let rsh = root.join("rsh.sh");
+        fs::write(
+            &rsh,
+            format!(
+                "#!/bin/sh\nshift\nexec sh -c \"$*\" 2>'{}'\n",
+                daemon_stderr.display()
+            ),
+        )
+        .expect("write rsh");
+        fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod rsh");
+        fs::create_dir_all(root.join("local")).expect("mkdir local");
+        fs::write(root.join("local/f"), "x\n").expect("write local/f");
+        let local = format!("{}/", root.join("local").display());
+        let remote = "localhost::mod/".to_owned();
+        let operands = match cell.direction {
+            Direction::Pull => [remote, local],
+            Direction::Push => [local, remote],
+        };
+        let output = Command::new(oc_rsync_bin())
+            .arg("-r")
+            .args(cell.options)
+            .arg("-e")
+            .arg(&rsh)
+            .arg(format!(
+                "--rsync-path={} --config={}",
+                daemon.display(),
+                root.join("rsyncd.conf").display()
+            ))
+            .args(operands)
+            .output()
+            .expect("run client");
+        let stderr = fs::read_to_string(&daemon_stderr).expect("read daemon stderr");
+        (output, stderr)
     }
 
     /// Starts a session that selects `mod` and keeps its connection slot: it
@@ -385,20 +583,116 @@ fn check_connection_limit(stdin: Stdin) {
     );
 }
 
+/// Asserts that `report` is `cause` and then one `rsync error:` trailer with
+/// `code` and `role`. The program name, source location and version in the
+/// trailer are each implementation's own.
+fn assert_report(report: &str, cause: &str, code: i32, role: &str, cell: &str) {
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines.len(), 2, "{cell}: {report:?}");
+    assert_eq!(lines[0], cause, "{cell}: {report:?}");
+    let description = match code {
+        1 => "syntax or usage error",
+        _ => "requested action not supported",
+    };
+    assert!(
+        lines[1].contains(&format!("rsync error: {description} (code {code}) at "))
+            && lines[1].contains(&format!(" [{role}=")),
+        "{cell}: {report:?}"
+    );
+}
+
+/// Asserts one daemon's result for `refusal`: the exit code, the report on its
+/// stderr, none of it in the stream, and `MSG_ERROR_EXIT` only on a push.
+fn assert_post_handshake(output: &Output, refusal: &PostOkRefusal, cell: &str) {
+    assert_eq!(
+        output.status.code(),
+        Some(refusal.exit),
+        "{cell}: {output:?}"
+    );
+    assert_report(
+        &String::from_utf8_lossy(&output.stderr),
+        refusal.cause,
+        refusal.exit,
+        refusal.role,
+        cell,
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains(refusal.cause),
+        "{cell}: {output:?}"
+    );
+    // upstream: io.c:1190 send_msg_int() - a 4-byte frame, tag 7 + 86.
+    let mut exit_frame = vec![4, 0, 0, 93];
+    exit_frame.extend_from_slice(&refusal.exit.to_le_bytes());
+    assert_eq!(
+        output.stdout.ends_with(&exit_frame),
+        refusal.announces_exit,
+        "{cell}: {output:?}"
+    );
+}
+
 fn check_post_handshake(stdin: Stdin) {
     let upstream = require_upstream_rsync(UpstreamVersion::V3_5_2);
-    for (name, module, arguments, expected) in POST_HANDSHAKE {
-        let fixture = Fixture::new("", module);
-        let input = format!("{GREETING}mod\n{arguments}{NEGOTIATION}");
-        let cell = format!("{stdin:?} / {name}");
+    for refusal in &POST_HANDSHAKE {
+        let fixture = Fixture::new("", refusal.module);
+        let input = format!("{GREETING}mod\n{}{NEGOTIATION}", refusal.arguments);
+        let cell = format!("{stdin:?} / {}", refusal.name);
         let oc = fixture.run(&oc_rsync_bin(), stdin, input.as_bytes());
-        assert_eq!(oc.status.code(), Some(expected), "{cell}: {oc:?}");
+        assert_post_handshake(&oc, refusal, &cell);
         if let Some(upstream) = upstream.as_ref() {
             let reference = fixture.run(upstream.binary(), stdin, input.as_bytes());
-            assert_eq!(
-                oc.status.code(),
-                reference.status.code(),
-                "{cell}: oc differs from rsync 3.5.2: {reference:?}"
+            assert_post_handshake(&reference, refusal, &format!("{cell} / rsync 3.5.2"));
+        }
+    }
+}
+
+fn assert_client_cell(output: &Output, daemon_stderr: &str, expected: &ClientCell, cell: &str) {
+    let client = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(expected.client_exit),
+        "{cell}: {output:?}, daemon: {daemon_stderr:?}"
+    );
+    let report = if expected.framed {
+        assert_eq!(daemon_stderr, "", "{cell}");
+        &client
+    } else {
+        assert!(!client.contains(expected.cause), "{cell}: {client:?}");
+        daemon_stderr
+    };
+    assert_report(report, expected.cause, expected.code, expected.role, cell);
+    if expected.client_exit == 12 {
+        let who = match expected.direction {
+            Direction::Pull => "Receiver",
+            Direction::Push => "sender",
+        };
+        assert!(
+            client.contains(&format!(
+                "connection unexpectedly closed (0 bytes received so far) [{who}]\n"
+            )),
+            "{cell}: {client:?}"
+        );
+    } else if !expected.framed {
+        assert_eq!(client, "", "{cell}");
+    }
+}
+
+/// The client's side of the same refusals: a pull ends on end-of-file, a push
+/// exits silently with the daemon's code, and only a client that asks for
+/// frames prints the report itself.
+#[test]
+fn a_client_sees_a_refusal_as_with_rsync_3_5_2() {
+    let upstream = require_upstream_rsync(UpstreamVersion::V3_5_2);
+    for expected in &CLIENT_CELLS {
+        let fixture = Fixture::new("", expected.module);
+        let (output, daemon_stderr) = fixture.run_client(&oc_rsync_bin(), expected);
+        assert_client_cell(&output, &daemon_stderr, expected, expected.name);
+        if let Some(upstream) = upstream.as_ref() {
+            let (output, daemon_stderr) = fixture.run_client(upstream.binary(), expected);
+            assert_client_cell(
+                &output,
+                &daemon_stderr,
+                expected,
+                &format!("{} / rsync 3.5.2 daemon", expected.name),
             );
         }
     }
@@ -425,11 +719,11 @@ fn pipe_stdin_connection_limit_exits_255() {
 }
 
 #[test]
-fn socket_stdin_post_handshake_refusal_exits_with_its_code() {
+fn socket_stdin_post_handshake_refusal_reports_on_stderr() {
     check_post_handshake(Stdin::Socketpair);
 }
 
 #[test]
-fn pipe_stdin_post_handshake_refusal_exits_with_its_code() {
+fn pipe_stdin_post_handshake_refusal_reports_on_stderr() {
     check_post_handshake(Stdin::Pipe);
 }

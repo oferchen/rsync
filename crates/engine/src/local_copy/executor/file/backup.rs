@@ -646,7 +646,10 @@ fn create_backup_symlink(target: &Path, source: &Path, backup_path: &Path) -> io
 /// the preserve gates decline it (upstream `make_backup` returns 3 without
 /// placing a backup). Under `--fake-super` the node is virtualised as a `0600`
 /// placeholder carrying the `%stat` xattr, matching `syscall.c:do_mknod_at()`'s
-/// `am_root < 0` branch.
+/// `am_root < 0` branch. The node may itself be such a placeholder, so under
+/// `--fake-super` its type and device number are read from its `%stat` record:
+/// the inode is a regular file and would be declined.
+/// upstream: backup.c:275 `x_lstat(fname, &sx.st, NULL)`.
 ///
 /// `backup_path` is operator-named - it is `--backup-dir` plus the transfer's
 /// relative path - so the node is created through the ownership walk bound to
@@ -668,10 +671,12 @@ fn copy_special_to_backup(
     specials_enabled: bool,
     fake_super: bool,
 ) -> Result<Option<BackupStrategy>, LocalCopyError> {
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
-
-    let source_meta = fs::symlink_metadata(source)
+    let mut source_meta = fs::symlink_metadata(source)
+        .map(fast_io::EntryMetadata::from)
         .map_err(|error| LocalCopyError::io("stat backup source", source, error))?;
+    if fake_super {
+        source_meta = crate::local_copy::fake_super_destination_stat(source, source_meta)?;
+    }
     let source_type = source_meta.file_type();
     let is_device = source_type.is_char_device() || source_type.is_block_device();
 

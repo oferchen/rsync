@@ -269,6 +269,23 @@ pub(crate) fn copy_file(
         return Ok(false);
     }
 
+    // upstream: generator.c:2189-2194 recv_generator() - the remaining entry
+    // types of the make-way condition, tested after the size limits. No option
+    // keeps a symlink, FIFO or socket under an arriving regular file, so an
+    // in-place write can never reach what a symlink points at.
+    if let Some(obstacle) = existing_metadata
+        .as_ref()
+        .filter(|existing| crate::local_copy::link_or_special_blocks_regular_file(existing))
+        .map(fast_io::EntryMetadata::file_type)
+    {
+        if !crate::local_copy::clear_device_obstacle(context, destination, relative, obstacle)? {
+            return Ok(true);
+        }
+        destination_previously_existed = false;
+        existing_metadata = None;
+        context.record_batch_is_new(true);
+    }
+
     // Dry-run check must precede parent directory preparation: in dry-run mode
     // no filesystem mutations occur, so materializing the parent is
     // unnecessary and would create real directories.
