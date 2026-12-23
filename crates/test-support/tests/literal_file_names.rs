@@ -41,6 +41,9 @@ const NEIGHBOUR: &str = "neighbour";
 const DELIVERED: &str = "delivered";
 const OLD: &str = "old";
 
+/// The only entry of the tree of a directory that does not exist.
+const MISSING: &str = "<no such directory>";
+
 const NEIGHBOUR_TIME: i64 = 1_100_000_000;
 const DELIVERED_TIME: i64 = 1_200_000_000;
 const OLD_TIME: i64 = 1_050_000_000;
@@ -97,9 +100,14 @@ impl Fixture {
         set_file_mtime(&path, FileTime::from_unix_time(time, 0)).expect("set fixture time");
     }
 
+    /// A missing directory is a result of its own, not the same as an empty one.
     fn tree(&self, name: &str) -> Tree {
         let base = self.root.join(name);
         let mut found = Tree::new();
+        if fs::symlink_metadata(&base).is_err() {
+            found.insert(MISSING.to_owned(), None);
+            return found;
+        }
         walk(&base, &base, &mut found);
         found
     }
@@ -558,6 +566,60 @@ fn names_of_dots_and_spaces_are_kept_or_refused() {
             ".. .",
         ] {
             receive_alone(&mut report, route, name);
+        }
+    }
+    report.finish();
+}
+
+/// Win32 path functions make `dest` of `dest\...`. A receiver that looks for
+/// the file `...` then finds a directory in its way, the destination itself,
+/// and with `--force` or `--delete` it empties what is in the way.
+///
+/// `keep` differs from the file the source has under that name only in its
+/// contents, which the quick check does not see. So it also shows when `keep`
+/// was deleted and copied again.
+#[test]
+fn a_name_of_dots_and_spaces_does_not_empty_the_destination() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for name in ["...", ". .", ".. "] {
+            for option in ["--no-force", "--force", "--delete"] {
+                let fx = Fixture::new();
+                let placeholder = "Q".repeat(name.len());
+                let source = if route == Route::Local {
+                    name
+                } else {
+                    &placeholder
+                };
+                fx.write(&format!("src/{source}"), DELIVERED, DELIVERED_TIME);
+                fx.write("src/keep", DELIVERED, DELIVERED_TIME);
+                // As in `receive_alone`.
+                set_file_mtime(
+                    fx.root.join("src"),
+                    FileTime::from_unix_time(1_000_000_000, 0),
+                )
+                .expect("set source time");
+                fx.write("dest/keep", NEIGHBOUR, DELIVERED_TIME);
+                fx.write("dest/extra/x", OLD, OLD_TIME);
+                let relay = Relay {
+                    from: &placeholder,
+                    to: name,
+                };
+                let out = fx.copy(route, &[option], &fx.arg("src/"), &fx.arg("dest/"), relay);
+                let mut expected = tree([
+                    (name, file(DELIVERED, DELIVERED_TIME)),
+                    ("keep", file(NEIGHBOUR, DELIVERED_TIME)),
+                ]);
+                if option != "--delete" {
+                    expected.insert("extra".to_owned(), None);
+                    expected.insert("extra/x".to_owned(), file(OLD, OLD_TIME));
+                }
+                report.check(
+                    &format!("{route:?} | {option} | {name:?}"),
+                    &out,
+                    &[("dest", &fx.tree("dest"), &expected)],
+                );
+            }
         }
     }
     report.finish();
