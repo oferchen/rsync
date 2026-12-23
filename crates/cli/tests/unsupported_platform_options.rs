@@ -7,7 +7,7 @@
 //!
 //! Every cell asserts the rsync 3.5.2 result. When a 3.5.2 build resolves, it
 //! runs the same cells and must meet the same assertions.
-#![cfg(all(unix, not(target_vendor = "apple")))]
+#![cfg(all(unix, not(target_os = "macos")))]
 
 use std::ffi::OsStr;
 use std::fs;
@@ -182,6 +182,23 @@ fn a_server_refuses_the_argv_of_a_client_that_supports_it() {
     }
 }
 
+/// A value joined to the option is popt's own error, as on the client.
+#[test]
+fn a_server_names_a_joined_value_first() {
+    for program in programs() {
+        let dir = fixture(&program);
+        let args = ["--server", "-tre.iLsfxCIvu", "--crtimes=1", ".", "dst/"];
+        let (code, stderr) = run(&dir, &program, &args);
+        assert_eq!(code, Some(1), "{}: {stderr:?}", program.display());
+        assert_eq!(
+            stderr[0],
+            "rsync: on remote machine: --crtimes=1: option does not take an argument",
+            "{}",
+            program.display()
+        );
+    }
+}
+
 /// `-M` hands the option to the far side only: the server of a remote shell,
 /// or the forked half of a local copy.
 #[test]
@@ -210,28 +227,35 @@ fn a_forwarded_option_is_refused_by_the_far_side() {
     }
 }
 
+/// WHY: 3.5.2 refuses it after it has read the module's own list
+/// (options.c:1079, then :1123-1125), so `!crtimes` does not allow it.
 #[test]
 fn a_daemon_refuses_it_and_takes_the_negation() {
     for (client, daemon) in pairs() {
-        for option in ["-M-N", "-M--crtimes", "-M--no-N"] {
-            for (from, to, copied) in [
-                ("src/", "lh::mod/", "module/a"),
-                ("lh::mod/", "dst/", "dst/m"),
-            ] {
-                let dir = fixture(&daemon);
-                let shell = dir.path().join("daemon-rsh").display().to_string();
-                let args = ["-r", option, "-e", &shell, from, to];
-                let (code, stderr) = run(&dir, &client, &args);
-                let cell = format!(
-                    "{} to {}, {option} {from} {to}: {stderr:?}",
-                    client.display(),
-                    daemon.display()
-                );
-                let refused = option != "-M--no-N";
-                assert_eq!(code != Some(0), refused, "{cell}");
-                assert_eq!(dir.path().join(copied).exists(), !refused, "{cell}");
-                if refused {
-                    assert!(stderr.iter().any(|line| line == DAEMON), "{cell}");
+        for rule in ["", "refuse options = !crtimes\n"] {
+            for option in ["-M-N", "-M--crtimes", "-M--no-N"] {
+                for (from, to, copied, refusal) in [
+                    ("src/", "lh::mod/", "module/a", 4),
+                    ("lh::mod/", "dst/", "dst/m", 12),
+                ] {
+                    let dir = fixture(&daemon);
+                    let config = dir.path().join("rsyncd.conf");
+                    let text = fs::read_to_string(&config).expect("read config");
+                    fs::write(&config, text + rule).expect("add the rule");
+                    let shell = dir.path().join("daemon-rsh").display().to_string();
+                    let args = ["-r", option, "-e", &shell, from, to];
+                    let (code, stderr) = run(&dir, &client, &args);
+                    let cell = format!(
+                        "{} to {}, {rule:?} {option} {from} {to}: {stderr:?}",
+                        client.display(),
+                        daemon.display()
+                    );
+                    let refused = option != "-M--no-N";
+                    assert_eq!(code, Some(if refused { refusal } else { 0 }), "{cell}");
+                    assert_eq!(dir.path().join(copied).exists(), !refused, "{cell}");
+                    if refused {
+                        assert!(stderr.iter().any(|line| line == DAEMON), "{cell}");
+                    }
                 }
             }
         }

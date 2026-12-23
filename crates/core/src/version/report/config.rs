@@ -447,7 +447,7 @@ mod tests {
         assert!(config.supports_stop_at);
         assert_eq!(
             config.supports_crtimes,
-            cfg!(any(target_vendor = "apple", windows))
+            cfg!(any(target_os = "macos", windows))
         );
         assert!(!config.supports_simd_roll);
         assert!(!config.supports_asm_roll);

@@ -19,11 +19,11 @@ impl fmt::Display for PlatformOption {
     }
 }
 
-/// Whether a file's creation time can be set here.
+/// Whether `metadata::set_crtime()` can set a file's creation time here.
 ///
 /// upstream: rsync.h:644-646 defines `SUPPORT_CRTIMES` with `getattrlist()`
-/// (Apple) or on Cygwin.
-pub const SUPPORTS_CRTIMES: bool = cfg!(any(target_vendor = "apple", windows));
+/// (macOS) or on Cygwin.
+pub const SUPPORTS_CRTIMES: bool = cfg!(any(target_os = "macos", windows));
 
 /// The options every role refuses on this platform.
 ///
