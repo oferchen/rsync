@@ -93,7 +93,7 @@ impl GeneratorContext {
         &mut self,
         base_dir: &'a Path,
         entries: &'a [FilesFromEntry],
-    ) -> io::Result<(Cow<'a, Path>, Cow<'a, [FilesFromEntry]>, Vec<usize>)> {
+    ) -> io::Result<OpenedList<'a>> {
         if !cfg!(windows) {
             return Ok((Cow::Borrowed(base_dir), Cow::Borrowed(entries), Vec::new()));
         }
@@ -191,6 +191,10 @@ impl GeneratorContext {
             .into()
     }
 }
+
+/// The source directory of a list, its entries, and the indices of those that
+/// do not lie below it.
+type OpenedList<'a> = (Cow<'a, Path>, Cow<'a, [FilesFromEntry]>, Vec<usize>);
 
 /// `path`, which is spelled below the given form of `root`, below its open
 /// form.

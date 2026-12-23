@@ -1334,7 +1334,7 @@ impl ReceiverContext {
                     Misc,
                     1,
                     "warning: metadata error for {}: {}",
-                    self.shown(&dir_path).display(),
+                    self.shown(dir_path).display(),
                     e
                 );
             }
@@ -1362,7 +1362,7 @@ impl ReceiverContext {
                     Misc,
                     1,
                     "warning: xattr error for {}: {}",
-                    self.shown(&dir_path).display(),
+                    self.shown(dir_path).display(),
                     e
                 );
             }
@@ -1383,7 +1383,7 @@ impl ReceiverContext {
                 Misc,
                 1,
                 "warning: ACL error for {}: {}",
-                self.shown(&dir_path).display(),
+                self.shown(dir_path).display(),
                 e
             );
         }
