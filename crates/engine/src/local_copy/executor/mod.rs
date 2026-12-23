@@ -13,7 +13,8 @@ mod util;
 
 pub(crate) use cleanup::{
     decide_and_defer_delayed_deletions, delete_extraneous_entries, delete_named_entry,
-    execute_decided_deletion, record_directory_subtree, remove_source_entry_if_requested,
+    execute_decided_deletion, record_directory_subtree, remove_opened_source_if_requested,
+    remove_source_entry_if_requested,
 };
 #[cfg(unix)]
 pub(crate) use create_failure::report_mknod_failure;
@@ -51,7 +52,8 @@ pub(crate) use iconv::{
 };
 pub(crate) use obstacle::{
     MakeWayFor, clear_device_obstacle, clear_directory_obstacle,
-    device_destination_blocks_regular_file, refuse_populated_directory,
+    device_destination_blocks_regular_file, link_or_special_blocks_regular_file,
+    refuse_populated_directory,
 };
 pub(crate) use reference::{
     AltCopySource, AltDestBasis, ReferenceDecision, ReferenceQuery, find_compare_dest_symlink,
