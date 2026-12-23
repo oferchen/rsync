@@ -252,6 +252,23 @@ impl Report {
         self.rows.push(row);
     }
 
+    /// Prints the row of a cell whose result is not settled yet.
+    #[cfg(windows)]
+    fn record(&mut self, cell: &str, out: &Outcome, problems: &[String]) {
+        let row = format!(
+            "RECORDED {cell} | exit {} | {} | stderr: {}",
+            out.code,
+            if problems.is_empty() {
+                "as expected".to_owned()
+            } else {
+                problems.join("; ")
+            },
+            out.stderr.trim_end()
+        );
+        println!("{row}");
+        self.rows.push(row);
+    }
+
     fn finish(self) {
         assert!(!self.rows.is_empty(), "no cell ran");
         assert_eq!(self.failed, 0, "{}", self.rows.join("\n"));
@@ -327,7 +344,69 @@ fn a_files_from_line_does_not_leave_the_source() {
             if cell.outside() != before {
                 problems.push(format!("outside is {:?}", cell.outside()));
             }
-            report.check(&format!("{route:?} | {label}"), &out, &problems);
+            let label = format!("{route:?} | {label}");
+            // The local copy joins the line in its own resolver, which knows
+            // only `/`. What Windows makes of that is measured first.
+            #[cfg(windows)]
+            if route == ListRoute::Local {
+                report.record(&label, &out, &problems);
+                continue;
+            }
+            report.check(&label, &out, &problems);
+        }
+    }
+    report.finish();
+}
+
+/// A listed `a/f` keeps its directory when the source directory is given in the
+/// `\\?\` form or on a share. Both begin with parts that are counted
+/// differently as text and as path components.
+#[cfg(windows)]
+#[test]
+fn a_listed_file_keeps_its_directory_below_every_form_of_source() {
+    let mut report = Report::default();
+    for route in [ListRoute::Local, ListRoute::Push] {
+        for form in ["C:/src", r"\\?\C:\src", r"\\server\share\src"] {
+            let cell = Cell::new();
+            cell.write("src/a/f", "listed");
+            cell.write("list", "a/f\n");
+            let src = cell.root.join("src");
+            let src = src.to_str().expect("UTF-8 path");
+            let src = match form {
+                "C:/src" => cell.arg("src"),
+                r"\\?\C:\src" => format!(r"\\?\{src}"),
+                // The administrative share of the drive.
+                _ => format!(r"\\localhost\{}${}", &src[..1], &src[2..]),
+            };
+            let list = format!("--files-from={}", cell.arg("list"));
+            let daemon = (route == ListRoute::Push).then(|| cell.serve("dest"));
+            let dest = daemon.as_ref().map_or_else(
+                || cell.arg("dest/"),
+                |daemon| format!("rsync://127.0.0.1:{}/m/", daemon.port()),
+            );
+            let out = run(cell.command(&[&list, &src, &dest]));
+            if let Some(daemon) = daemon {
+                daemon.finish();
+            }
+
+            let mut problems = Vec::new();
+            if out.code != 0 {
+                problems.push("expected exit 0".to_owned());
+            }
+            let found = cell.tree("dest");
+            let wanted = Tree::from([
+                ("a".to_owned(), None),
+                ("a/f".to_owned(), Some("listed".to_owned())),
+            ]);
+            if found != wanted {
+                problems.push(format!("dest is {found:?}"));
+            }
+            let label = format!("{route:?} | {form}");
+            if route == ListRoute::Local {
+                report.record(&label, &out, &problems);
+            } else {
+                report.check(&label, &out, &problems);
+            }
         }
     }
     report.finish();

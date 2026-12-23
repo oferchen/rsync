@@ -40,9 +40,10 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 # Generate JUnit XML for CI dashboards (optional, not currently used)
 # junit.path = "junit.xml"
 
-# What a FAT32 or exFAT volume does with the names is a measurement: the log
-# must show it when the test passes too.
+# What a FAT32 or exFAT volume does with the names, and a local copy with a
+# --files-from line, is a measurement: the log must show it when the test
+# passes too.
 [[profile.ci.overrides]]
 platform = 'cfg(windows)'
-filter = 'test(=a_volume_without_such_names_keeps_the_neighbour)'
+filter = 'test(=a_volume_without_such_names_keeps_the_neighbour) + test(=a_files_from_line_does_not_leave_the_source) + test(=a_listed_file_keeps_its_directory_below_every_form_of_source)'
 success-output = "immediate"

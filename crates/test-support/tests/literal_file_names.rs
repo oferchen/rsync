@@ -1072,6 +1072,105 @@ fn no_output_shows_a_literal_path() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// A rule with an absolute path hides a file, however the source is opened. A
+/// rule compared with `//?/C:/src/f` would match nothing and `f` be copied.
+///
+/// upstream: exclude.c:1022-1027 rule_matches() - FILTRULE_ABS_PATH
+#[test]
+fn a_rule_with_an_absolute_path_hides_the_file() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        let fx = Fixture::new();
+        write_source(&fx, "src");
+        let rule = format!("--filter=-/ /{}", fx.arg("src/f").trim_start_matches('/'));
+        let out = fx.copy(route, &[&rule], &fx.arg("src/"), &fx.arg("dest/"), CARRIER);
+        report.check(
+            &format!("{route:?}"),
+            &out,
+            &[(
+                "dest",
+                &fx.tree("dest"),
+                &tree([(carried(route), file(DELIVERED, DELIVERED_TIME))]),
+            )],
+        );
+    }
+    report.finish();
+}
+
+/// A message names the path as the user wrote it. The file is locked, so the
+/// sender can list it but not open it.
+#[cfg(windows)]
+#[test]
+fn a_source_that_cannot_be_opened_is_named_as_the_user_wrote_it() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    for route in [Route::Push, Route::Pull] {
+        let fx = Fixture::new();
+        write_source(&fx, "src");
+        fx.write("src/locked", DELIVERED, DELIVERED_TIME);
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(fx.root.join("src/locked"))
+            .expect("lock the source file");
+        let mut command = fx.copy_command(route, &[], &fx.arg("src/"), &fx.arg("dest/"), CARRIER);
+        // A message rebuilds a path below the working directory from that
+        // directory; one outside it is printed as given.
+        command.current_dir(Path::new(fx.plain_root()).join("dest"));
+        let out = run(command);
+        assert_eq!(out.code, 23, "{route:?}: {}", out.stderr);
+        let expected = format!("failed to open \"{}\"", fx.arg("src/locked"));
+        assert!(out.stderr.contains(&expected), "{route:?}: {}", out.stderr);
+    }
+}
+
+/// `Q:x` starts at the directory kept in the variable `=Q:`. Win32 would cut
+/// its last dot and use the neighbour.
+#[cfg(windows)]
+#[test]
+fn a_path_on_another_drive_starts_at_the_directory_of_that_drive() {
+    struct Drive;
+    impl Drop for Drive {
+        fn drop(&mut self) {
+            let _ = Command::new("subst").args(["Q:", "/D"]).status();
+        }
+    }
+
+    let mut report = Report::default();
+    for route in [Route::Push, Route::Pull] {
+        let fx = Fixture::new();
+        write_source(&fx, "src");
+        fx.dir("cur");
+        fx.dir("cur.");
+        let status = Command::new("subst")
+            .args(["Q:", fx.plain_root()])
+            .status()
+            .expect("run subst");
+        assert!(status.success(), "subst: {status}");
+        let _drive = Drive;
+        let mut command = fx.copy_command(route, &[], &fx.arg("src/"), "Q:out", CARRIER);
+        command.env("=Q:", r"Q:\cur.");
+        let out = run(command);
+        report.check(
+            &format!("{route:?}"),
+            &out,
+            &[
+                (
+                    "cur.",
+                    &fx.tree("cur."),
+                    &tree([
+                        ("out", None),
+                        ("out/f", file(DELIVERED, DELIVERED_TIME)),
+                        (&format!("out/{CARRIED}"), file(DELIVERED, DELIVERED_TIME)),
+                    ]),
+                ),
+                ("cur", &fx.tree("cur"), &tree([])),
+            ],
+        );
+    }
+    report.finish();
+}
+
 /// The two names stay apart however the user writes the path to them.
 #[cfg(windows)]
 #[test]
