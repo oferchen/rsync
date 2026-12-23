@@ -170,13 +170,28 @@ impl FileEntry {
         };
         // Non-Unix targets cannot hold arbitrary bytes in an `OsStr`: a UTF-8
         // name moves in unchanged, and any other keeps a lossy display copy
-        // with the received bytes stored beside it for `wire_name`.
+        // with the received bytes stored beside it for `wire_name`. So does a
+        // Windows name with a colon, which no file there can carry.
         #[cfg(not(unix))]
         let (path, raw_name) = match String::from_utf8(name) {
-            Ok(utf8) => (PathBuf::from(utf8), None),
+            Ok(utf8) => {
+                #[cfg(windows)]
+                let stored = super::super::wire_path::colons_to_private_use(&utf8);
+                #[cfg(not(windows))]
+                let stored: Option<String> = None;
+                match stored {
+                    Some(stored) => (
+                        PathBuf::from(stored),
+                        Some(utf8.into_bytes().into_boxed_slice()),
+                    ),
+                    None => (PathBuf::from(utf8), None),
+                }
+            }
             Err(error) => {
                 let raw = error.into_bytes();
                 let lossy = String::from_utf8_lossy(&raw).into_owned();
+                #[cfg(windows)]
+                let lossy = super::super::wire_path::colons_to_private_use(&lossy).unwrap_or(lossy);
                 (PathBuf::from(lossy), Some(raw.into_boxed_slice()))
             }
         };

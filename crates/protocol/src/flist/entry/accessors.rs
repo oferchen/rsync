@@ -166,6 +166,10 @@ impl FileEntry {
     /// presents `/`-separated paths). When the input already contains no
     /// `\` byte, the borrow path is taken without allocation.
     ///
+    /// A received name the local path cannot hold (see [`Self::wire_name`])
+    /// is returned as received: both sides number the files in the sorted
+    /// order of these bytes.
+    ///
     /// # Upstream Reference
     ///
     /// - `flist.c:854-890` `send_file_entry()` filename emission.
@@ -174,6 +178,14 @@ impl FileEntry {
     #[inline]
     #[must_use]
     pub fn name_bytes(&self) -> Cow<'_, [u8]> {
+        #[cfg(not(unix))]
+        if let Some(received) = self
+            .extras
+            .as_ref()
+            .and_then(|extras| extras.wire_name.as_deref())
+        {
+            return Cow::Borrowed(received);
+        }
         path_bytes_to_wire(&self.name)
     }
 
@@ -183,8 +195,9 @@ impl FileEntry {
     /// Never folded or converted, on every platform, and always borrowed. On
     /// Unix these are the name's own bytes. On other targets a valid-UTF-8
     /// name's encoded bytes are the received bytes; a name that is not valid
-    /// UTF-8 is stored lossily, so the received bytes are kept beside it and
-    /// returned here. A name rewritten after it was read (`set_name`,
+    /// UTF-8 is stored lossily, and one with a colon under another name on
+    /// Windows, so the received bytes are kept beside it and returned here. A
+    /// name rewritten after it was read (`set_name`,
     /// `prepend_dir`) returns its new bytes. Unlike [`Self::name_bytes`],
     /// no `\` is translated to `/`.
     ///
