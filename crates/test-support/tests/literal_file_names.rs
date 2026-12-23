@@ -831,7 +831,7 @@ fn a_local_copy_resolves_a_parent_dir() {
             if cfg!(windows) {
                 fs::write(fx.root.join("s/b").join("k:note"), "stream").expect("write a stream");
                 set_file_mtime(
-                    &fx.root.join("s/b/k"),
+                    fx.root.join("s/b/k"),
                     FileTime::from_unix_time(DELIVERED_TIME, 0),
                 )
                 .expect("set fixture time");
