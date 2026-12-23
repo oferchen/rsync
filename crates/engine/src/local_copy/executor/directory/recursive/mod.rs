@@ -203,6 +203,9 @@ fn copy_directory_recursive_inner(
         return Ok(false);
     }
     let destination_missing = destination_state.is_missing();
+    if destination_missing {
+        context.note_dry_missing_dir(destination);
+    }
     context.note_delete_created_dir(destination);
     // Box the owned metadata so it lives on the heap, not on this stack frame.
     // `copy_directory_recursive_inner` recurses once per directory level; an
@@ -533,7 +536,11 @@ fn copy_directory_recursive_inner(
         }
 
         if context.mode().is_dry_run() {
+            // upstream: generator.c:1716, :1882-1886 - nothing below a directory
+            // the dry run did not create is looked up. Preparing its parent
+            // would record a missing or replaced level as a real directory.
             if !context.implied_dirs_enabled()
+                && !context.below_dry_missing_dir(destination)
                 && let Some(parent) = destination.parent()
             {
                 context.prepare_parent_directory(parent)?;

@@ -112,6 +112,7 @@ impl<'a> CopyContext<'a> {
             claimed_destinations: HashSet::new(),
             backup_dir_cache: BackupDirCache::default(),
             verified_parents: HashMap::new(),
+            dry_missing_dir: None,
             emitted_implied_dirs: HashSet::new(),
             expanded_source_roots: Vec::new(),
             sender_names_rooted: false,

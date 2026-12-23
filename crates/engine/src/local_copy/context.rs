@@ -398,6 +398,10 @@ pub(crate) struct CopyContext<'a> {
     /// path's same-filesystem gate. `None` means verified but device not yet
     /// resolved.
     verified_parents: HashMap<PathBuf, Option<u64>>,
+    /// The outermost directory a dry run found missing, or held by a
+    /// non-directory: everything below it is missing too and is not looked up.
+    /// upstream: generator.c:1651 `dry_missing_dir`.
+    dry_missing_dir: Option<PathBuf>,
     /// Relative paths of implied parent directories already surfaced as flist
     /// entries during this transfer (`--relative`). Upstream's
     /// `send_implied_dirs()` (flist.c:2444) relies on `lastpath` plus

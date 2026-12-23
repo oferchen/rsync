@@ -184,11 +184,6 @@ impl CopyContext<'_> {
         if allow_creation {
             return self.clear_obstructing_non_directory(parent, existing);
         }
-        // upstream: generator.c:1882-1886 - outside --relative a directory below
-        // the root is its own earlier entry, which took the obstacle's place.
-        if !self.relative_paths_enabled() && self.parent_relative_to_destination(parent).is_some() {
-            return Ok(());
-        }
         self.replace_parent_entry_forbidden(parent, existing)
     }
 
@@ -406,6 +401,9 @@ impl CopyContext<'_> {
         let Some(parent) = destination.parent() else {
             return false;
         };
+        if self.below_dry_missing_dir(destination) {
+            return true;
+        }
         if parent.as_os_str().is_empty()
             || !parent.starts_with(self.destination_root())
             || self.verified_parents.contains_key(parent)
@@ -430,6 +428,32 @@ impl CopyContext<'_> {
                     Err(error) => error.kind() == io::ErrorKind::NotFound,
                 },
             )
+    }
+
+    /// Remembers `directory` as one a dry run would have created, unless it
+    /// lies below the one already remembered.
+    ///
+    /// `--relative` parents are not remembered: they are prepared one by one.
+    ///
+    /// upstream: generator.c:1882-1886
+    pub(in crate::local_copy) fn note_dry_missing_dir(&mut self, directory: &Path) {
+        if self.mode.is_dry_run()
+            && !self.relative_paths_enabled()
+            && !self.below_dry_missing_dir(directory)
+        {
+            self.dry_missing_dir = Some(directory.to_path_buf());
+        }
+    }
+
+    /// Whether `destination` lies below a directory the dry run did not create.
+    ///
+    /// upstream: generator.c:1716 `is_below(file, dry_missing_dir)`
+    pub(in crate::local_copy) fn below_dry_missing_dir(&self, destination: &Path) -> bool {
+        self.dry_missing_dir.as_deref().is_some_and(|missing| {
+            destination
+                .parent()
+                .is_some_and(|parent| parent.starts_with(missing))
+        })
     }
 
     /// Records a directory entered before the transfer as a verified parent.
