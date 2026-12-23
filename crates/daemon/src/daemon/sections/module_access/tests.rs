@@ -6295,10 +6295,8 @@ mod module_access_tests {
             let args = vec![".".to_owned(), format!("mod/{tail}")];
             let stored = tail.replace(':', "\u{f03a}");
             let wanted = std::path::PathBuf::from(format!(r"C:\srv\mod/{stored}"));
-            assert_eq!(
-                resolve_sender_sources(module, &args, "mod", false),
-                [wanted.clone()]
-            );
+            let sources = resolve_sender_sources(module, &args, "mod", false);
+            assert_eq!(sources, std::slice::from_ref(&wanted));
             assert_eq!(resolve_receiver_dest(module, &args, "mod", false), wanted);
         }
     }
