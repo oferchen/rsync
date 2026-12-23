@@ -1,0 +1,47 @@
+# Temporary: runs one test file on Windows to measure it. Not for master.
+name: Windows linked destination (temporary)
+
+on:
+  push:
+    branches: [test/windows-linked-destination]
+
+concurrency:
+  group: windows-linked-destination-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUSTFLAGS: "-D warnings"
+  RUST_BACKTRACE: "0"
+
+jobs:
+  measure:
+    name: Windows linked destination
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      - name: Install cargo-nextest (Windows)
+        uses: ./.github/actions/install-cargo-nextest-windows
+
+      - name: Build oc-rsync
+        run: cargo build --locked -p bin --bin oc-rsync
+
+      - name: Run the linked destination tests
+        env:
+          NEXTEST_SUCCESS_OUTPUT: immediate
+          NEXTEST_FAILURE_OUTPUT: immediate
+        run: cargo nextest run --locked -p bin --test windows_linked_destination --no-fail-fast --retries 0
