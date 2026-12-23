@@ -287,7 +287,16 @@ mod wide {
         }
         let below_current = |drive| -> io::Result<Vec<u16>> {
             let dir = current_dir(drive)?;
-            Ok(absolute(&dir).unwrap_or(dir))
+            // A process can be started in a literal directory. Its prefix must
+            // not be read as the start of a share.
+            let found = match &dir[..] {
+                literal if literal.starts_with(&LITERAL) => None,
+                [a, b, DOT | QUERY, c, names @ ..] if is_sep(*a) && is_sep(*b) && is_sep(*c) => {
+                    below_device(names)
+                }
+                other => absolute(other),
+            };
+            Ok(found.unwrap_or(dir))
         };
         let (mut out, rest) = match path {
             [a, b, DOT | QUERY, c, names @ ..] if is_sep(*a) && is_sep(*b) && is_sep(*c) => {
@@ -519,10 +528,50 @@ mod tests {
         for (path, current, expected) in [
             ("d", r"\\?\C:\cur", r"\\?\C:\cur\d"),
             (r"\d", r"\\?\C:\cur", r"\\?\C:\d"),
+            ("..", r"\\?\C:\cur", r"\\?\C:\"),
+            ("d", r"\\?\C:\", r"\\?\C:\d"),
+            ("C:d", r"\\?\C:\cur.", r"\\?\C:\cur.\d"),
+            (
+                "d",
+                r"\\?\UNC\server\share\cur",
+                r"\\?\UNC\server\share\cur\d",
+            ),
+            (
+                r"\d",
+                r"\\?\UNC\server\share\cur",
+                r"\\?\UNC\server\share\d",
+            ),
+            (
+                "../../d",
+                r"\\?\UNC\server\share\cur",
+                r"\\?\UNC\server\share\d",
+            ),
+            ("d", r"\\?\UNC\server\share", r"\\?\UNC\server\share\d"),
+            ("d", r"\\?\Volume{1}\cur", r"\\?\Volume{1}\cur\d"),
+            ("d", r"\\.\C:\cur", r"\\?\C:\cur\d"),
             ("..", r"\\server\share\cur", r"\\?\UNC\server\share\"),
             (r"\d", r"\\server\share\cur", r"\\?\UNC\server\share\d"),
         ] {
             assert_eq!(convert(path, current), expected, "{path} in {current}");
+        }
+    }
+
+    /// The directory kept for another drive can be a literal path as well.
+    #[test]
+    fn a_literal_directory_of_another_drive_is_kept() {
+        let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        for (path, kept, expected) in [
+            ("D:d", r"\\?\D:\cur", r"\\?\D:\cur\d"),
+            ("D:d.", r"\\?\d:\cur.", r"\\?\d:\cur.\d."),
+            ("D:..", r"\\?\D:\cur", r"\\?\D:\"),
+            ("D:d", r"D:\cur", r"\\?\D:\cur\d"),
+        ] {
+            let found = wide::literal(&units(path), |drive| {
+                let drive = drive.expect("the path names a drive");
+                Ok(wide::dir_of_drive(drive, Some(units(kept))).expect("on this drive"))
+            })
+            .expect("current directory");
+            assert_eq!(found, Some(units(expected)), "{path} in {kept}");
         }
     }
 
