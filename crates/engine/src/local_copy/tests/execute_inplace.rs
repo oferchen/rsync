@@ -1097,12 +1097,7 @@ fn inplace_keeps_a_file_that_is_its_own_source() {
         ),
     ];
     for (name, options) in variants {
-        let layouts: &[&str] = if cfg!(unix) {
-            &["hard link", "linked dest", "same dir", "same file"]
-        } else {
-            &["hard link", "same dir", "same file"]
-        };
-        for &layout in layouts {
+        for layout in ["hard link", "linked dest", "same dir", "same file"] {
             let temp = tempdir().expect("tempdir");
             let source_dir = temp.path().join("src");
             let dest_dir = temp.path().join("dest");
@@ -1120,6 +1115,8 @@ fn inplace_keeps_a_file_that_is_its_own_source() {
                 "linked dest" => {
                     #[cfg(unix)]
                     std::os::unix::fs::symlink("src", &dest_dir).expect("symlink");
+                    #[cfg(windows)]
+                    std::os::windows::fs::symlink_dir("src", &dest_dir).expect("symlink");
                     rewrite_in_place([&contents, &dest_dir], options.clone());
                 }
                 "same dir" => rewrite_in_place([&contents, &source_dir], options.clone()),
