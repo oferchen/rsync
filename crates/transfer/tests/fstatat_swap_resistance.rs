@@ -14,11 +14,9 @@
 //! 2. When the entry is a regular file, both the sandbox-anchored and
 //!    path-based stats agree on `dev` / `ino`.
 //! 3. When the relative path has multiple components, the helper anchors
-//!    its parent beneath the sandbox root wherever anchoring is available
-//!    (`openat2(RESOLVE_BENEATH)` on Linux 5.6+, the per-component walk
-//!    elsewhere) and degrades to `std::fs::symlink_metadata` only on a
-//!    Linux kernel without openat2; either way the reported dev/ino match
-//!    the real entry.
+//!    its parent beneath the sandbox root (`openat2(RESOLVE_BENEATH)` on
+//!    Linux 5.6+, the per-component walk elsewhere), and the reported
+//!    dev/ino match the real entry.
 
 #![cfg(unix)]
 
@@ -86,16 +84,10 @@ fn sandbox_anchored_lstat_dev_ino_matches_path_lstat() {
 }
 
 #[test]
-fn multi_component_path_anchors_or_falls_back_lstat() {
+fn multi_component_lstat_is_anchored() {
     // A multi-component relative path resolves its parent beneath the
-    // sandbox anchor wherever anchoring is available - via
-    // openat2(RESOLVE_BENEATH) on Linux, via the portable per-component
-    // walk (upstream `ds_descend`, syscall.c:3103-3174) elsewhere - and
-    // degrades to the path-based fallback only on a Linux kernel without
-    // openat2. Gate on fast_io's own predicate rather than re-deriving it
-    // from openat2_supported(): anchoring off Linux does not follow from
-    // that probe, and a site spelling the old formula would assert the
-    // pre-change contract while looking correct.
+    // sandbox anchor, via openat2(RESOLVE_BENEATH) or the portable
+    // per-component walk (upstream `ds_descend`, syscall.c:3103-3174).
     let (_keep, root) = test_support::create_canonical_tempdir();
     std::fs::create_dir(root.join("sub")).expect("mkdir sub");
     let file_path = root.join("sub/file");
@@ -107,17 +99,10 @@ fn multi_component_path_anchors_or_falls_back_lstat() {
     let outcome = lstat_via_sandbox_or_fallback(Some(&sandbox), &root, rel, &file_path)
         .expect("multi-comp lstat");
 
-    if fast_io::nested_parent_anchoring_supported() {
-        assert!(
-            matches!(outcome, EntryMetadata::At(_)),
-            "multi-component paths must anchor beneath the sandbox root wherever anchoring is available"
-        );
-    } else {
-        assert!(
-            matches!(outcome, EntryMetadata::Std(_)),
-            "multi-component paths degrade to the path-based fallback on a Linux kernel without openat2"
-        );
-    }
+    assert!(
+        matches!(outcome, EntryMetadata::At(_)),
+        "multi-component paths must anchor beneath the sandbox root"
+    );
 
     let std_meta = std::fs::symlink_metadata(&file_path).expect("std stat");
     assert_eq!(
