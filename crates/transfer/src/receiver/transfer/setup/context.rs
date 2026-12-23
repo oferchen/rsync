@@ -1279,9 +1279,16 @@ impl ReceiverContext {
     /// the single flist entry's name in place to match the operand
     /// basename and points `dest_dir` at the operand's parent. Every
     /// downstream `dest_dir.join(entry.path())` then resolves to the
-    /// operand path the client requested. Behaviour is unchanged when:
+    /// operand path the client requested.
     ///
-    /// - `file_count != 1` (multi-file transfer goes into a directory).
+    /// An empty list takes the same branch with no entry to rename: upstream
+    /// enters the operand's parent, dry run or not, and neither creates nor
+    /// looks into the operand. A client never gets there with an empty list
+    /// (`main.c:1443`).
+    ///
+    /// Behaviour is unchanged when:
+    ///
+    /// - `file_count > 1` (multi-file transfer goes into a directory).
     /// - `trailing_slash` (caller asked for directory semantics).
     /// - The lone entry is a directory.
     /// - The operand already exists as a directory (treat as directory).
@@ -1313,10 +1320,10 @@ impl ReceiverContext {
     ) -> PathBuf {
         use std::path::Path;
 
-        if file_count != 1 || trailing_slash {
+        if file_count > 1 || trailing_slash || self.is_empty_client_flist(file_count) {
             return dest_dir;
         }
-        if self.config.flags.skip_dest_writes() {
+        if file_count == 1 && self.config.flags.skip_dest_writes() {
             // Dry-run and list-only never touch disk, so the directory-vs-file
             // ambiguity does not change observable output. Keep behaviour stable.
             return dest_dir;

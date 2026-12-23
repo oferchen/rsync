@@ -448,6 +448,52 @@ fn a_daemon_source_that_leaves_the_module_is_refused() {
     }
 }
 
+/// Without a trailing slash and without a file to write, a destination that is
+/// not a directory is neither created nor entered; only its parent is. An
+/// existing file keeps its content, and `--delete` finds no directory to clean
+/// in the parent.
+///
+/// upstream: main.c:845-872 `get_local_name()` with `file_total` 0.
+#[test]
+fn nothing_to_send_leaves_a_lone_destination_name_alone() {
+    let option_sets: [&[&str]; 5] = [
+        &["-r"],
+        &["-r", "-n"],
+        &["-r", "--mkpath"],
+        &["-r", "-n", "--mkpath"],
+        &["-r", "--delete"],
+    ];
+    for (client, server) in pairings() {
+        for mode in [Mode::Local, Mode::Push, Mode::DaemonPush] {
+            for options in option_sets {
+                for destination in ["new", "file"] {
+                    for (source, listed) in [("src/", true), ("src/missing", false)] {
+                        let fixture = Fixture::new();
+                        fs::write(fixture.root.join("file"), "old").expect("write file");
+                        let mut command = fixture.command(&client, &server, mode);
+                        command.args(options);
+                        if listed {
+                            fixture.add_list(&mut command, List::File(b""));
+                        }
+                        command.args(fixture.operands(mode, source, destination));
+                        let before = tree(&fixture.root);
+                        let (code, stdout, stderr) = Fixture::run(command);
+                        let cell = format!(
+                            "{mode:?} {options:?} {source} {destination}, {} to {}: {stderr}",
+                            client.display(),
+                            server.display()
+                        );
+                        assert_eq!(code, Some(if listed { 0 } else { 23 }), "{cell}");
+                        assert_eq!(stdout, "", "{cell}");
+                        assert_eq!(stderr.is_empty(), listed, "{cell}");
+                        assert_eq!(tree(&fixture.root), before, "{cell}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A local copy and a push still look at the destination: `new/` is created,
 /// `new` is not, and a missing parent is exit 3. A pull client skips all of it
 /// when the list is empty (main.c:1443).
