@@ -23,7 +23,9 @@ fn script(path: &Path, body: &str) {
 }
 
 /// Each option value exists either in the working directory or in `dst`. The
-/// module root is the working directory too, so the daemon starts there.
+/// module root is the client's working directory too. The daemon is started in
+/// another directory, `empty`, which holds none of the values: a listing must
+/// look in the module root, not where the daemon happens to run.
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::TempDir::new().expect("temp dir");
     let root = dir.path();
@@ -46,9 +48,9 @@ fn fixture() -> tempfile::TempDir {
     script(
         &root.join("daemon"),
         &format!(
-            "shift 2\nexec \"{}\" --server --daemon \"--config={}/d.conf\" \"$@\"",
-            oc_rsync().display(),
-            root.display()
+            "shift 2\ncd \"{0}/empty\" || exit 9\nexec \"{1}\" --server --daemon \"--config={0}/d.conf\" \"$@\"",
+            root.display(),
+            oc_rsync().display()
         ),
     );
     let recorded = run(root, &["-r", "--write-batch=B", "src/", "empty/"]);

@@ -144,14 +144,7 @@ impl ReceiverContext {
         };
         let reader = crate::reader::ServerReader::new_plain(input);
         let mut sink = crate::writer::DiscardSink::new();
-        let result = self.run_replay(reader, &mut sink);
-        if result.is_err() && self.replay_stage.past_file_list() {
-            // upstream logs each row as it reads it, so the ones before the
-            // damage are already out.
-            self.flush_names_all()?;
-            self.flush_itemize_rows(&mut sink)?;
-        }
-        result.map_err(|error| {
+        self.run_replay(reader, &mut sink).map_err(|error| {
             ReplayStreamError::wrap(
                 error,
                 self.replay_stage,

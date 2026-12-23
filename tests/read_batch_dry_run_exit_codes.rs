@@ -236,7 +236,13 @@ fn crafted_values() -> Vec<Crafted> {
         (
             "index above the list",
             TRANSFER_ROW,
-            after_update(b"\xfe\x7f\xff\x10\x00\xff\xff"),
+            after_update(b"\xfe\x7f\xff\x00\x80"),
+        ),
+        // The index is refused before the name is looked at (rsync.c:394).
+        (
+            "index above the list, long name",
+            TRANSFER_ROW,
+            after_update(b"\xfe\x7f\xff\x00\x10\xff\xff"),
         ),
         (
             "largest index",
@@ -262,8 +268,19 @@ fn crafted_values() -> Vec<Crafted> {
             [b"\x90".to_vec(), ints(&[-6])].concat(),
         ),
         ("early end", TRANSFER_ROW, empty_update()),
+        // cleanup.c:254 keeps code 12 from the generator, which then finds the
+        // pipe closed and says so.
+        (
+            COMPRESSED,
+            TRANSFER_ROW,
+            [ints(&[0; 4]), b"\x40\x20".to_vec(), vec![0xff; 32]].concat(),
+        ),
     ]
 }
+
+/// The value that is read as compressed data, so its batch is recorded and
+/// replayed with `-z`.
+const COMPRESSED: &str = "damaged compressed data";
 
 /// Four files and a directory. `f0` carries the crafted value; `f1` is the file
 /// the damaged row lands on, up to date or not.
@@ -320,6 +337,7 @@ fn a_dry_run_replay_that_loses_its_place_fails_like_upstream() {
                             let protocol = protocol.map(protocol_flag);
                             let flags: Vec<&str> = std::iter::once("-rlptX")
                                 .chain(protocol.as_deref())
+                                .chain((*name == COMPRESSED).then_some("-z"))
                                 .collect();
                             let record = format!("--only-write-batch=B{cell}");
                             let recorded = run(
