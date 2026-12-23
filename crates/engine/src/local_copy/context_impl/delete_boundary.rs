@@ -115,8 +115,7 @@ impl CopyContext<'_> {
     /// error is known first.
     pub(super) const fn read_errors_arrive_early(&self) -> bool {
         self.options.hard_links_enabled()
-            || (self.options.remove_source_files_enabled()
-                && !self.mode.is_dry_run())
+            || (self.options.remove_source_files_enabled() && !self.mode.is_dry_run())
     }
 
     /// Ends the delete pass at the directory `name`, below the destination
