@@ -1165,4 +1165,45 @@ mod delete_one_file_system {
             fixture.check(&["gone/m/f"], &[], level);
         }
     }
+
+    /// `-x` on one half only, as `-M-x` and `-x -M--no-x` give it: the sender's
+    /// option decides whether the source directory `c/mnt`, a mount point with
+    /// a dangling link in it, is read. An error the sender meets must stop the
+    /// deletions, and one it never meets must not.
+    ///
+    /// upstream: pipe.c:146-153 `local_child()` applies `-M` to the receiver
+    /// only; flist.c:1719 tests the sender's `one_file_system`.
+    #[test]
+    fn the_senders_option_decides_which_source_errors_count() {
+        const EXTRA: [&str; 4] = ["a/old", "c/mnt/old", "c/old", "z/old"];
+        for (sender, timings) in [(false, &TIMINGS[..1]), (true, &TIMINGS[..])] {
+            for &timing in timings {
+                let mut fixture = Fixture::new(&["a/k", "c/k", "c/mnt/k", "z/k"], &EXTRA, &[]);
+                let mount = fixture.temp.path().join("s/c/mnt");
+                std::os::unix::fs::symlink("gone", mount.join("link")).expect("dangling link");
+                fixture.mounts.push((mount, OTHER));
+                let half = |one_file_system| {
+                    options(timing)
+                        .recursive(true)
+                        .relative_paths(true)
+                        .copy_links(true)
+                        .one_file_system(one_file_system)
+                };
+                let result = fixture.try_run(
+                    &["a", "c", "z"],
+                    LocalCopyExecution::Apply,
+                    half(!sender).with_local_sender(half(sender)),
+                );
+                let cell = (sender, timing);
+                if sender {
+                    result.expect("the link is never read");
+                    fixture.check(&["c/mnt/old"], &["a/old", "c/old", "z/old"], cell);
+                } else {
+                    let error = result.expect_err("dangling link");
+                    assert!([23, 24].contains(&error.exit_code()), "{cell:?}: {error}");
+                    fixture.check(&EXTRA, &[], cell);
+                }
+            }
+        }
+    }
 }

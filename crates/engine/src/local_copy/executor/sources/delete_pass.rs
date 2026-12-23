@@ -120,7 +120,7 @@ fn walks_in_list_order(context: &CopyContext, plan: &LocalCopyPlan) -> bool {
     !context.sender_options().relative_paths_enabled()
         && (contents == 0
             || contents == plan.sources().len()
-                && !context.one_file_system_enabled()
+                && !context.sender_options().one_file_system_enabled()
                 && context.options().get_batch_writer().is_none())
 }
 
@@ -153,13 +153,7 @@ fn find_read_errors(
     let follows = context.copy_links_enabled()
         || context.copy_unsafe_links_enabled()
         || context.copy_dirlinks_enabled();
-    let device = if context.one_file_system_enabled() {
-        fs::metadata(source)
-            .ok()
-            .and_then(|metadata| device_identifier(source, &metadata))
-    } else {
-        None
-    };
+    let device = sender_boundary(context, source);
     // No entry of a directory that cannot be searched can be examined, so one
     // that can be stands for the others that need no look at their target.
     let mut searchable = false;
@@ -186,9 +180,7 @@ fn find_read_errors(
             Ok(Some(metadata)) if context.recursive_enabled() => {
                 // upstream: flist.c:1719-1733 lists a mount point without
                 // contents.
-                if context.one_file_system_enabled()
-                    && device_identifier(&path, &metadata) != device
-                {
+                if device.is_some() && device_identifier(&path, &metadata) != device {
                     continue;
                 }
                 let name = name.join(&*transcode_filename_component(
@@ -207,6 +199,23 @@ fn find_read_errors(
         failed.push(name);
     }
     Ok(())
+}
+
+/// The filesystem the sender stays on below `source`, `None` when it enters
+/// mount points.
+///
+/// With `-M` only one half may have `-x`. The source is read by the sender, so
+/// its option counts here; the receiver's decides what may be deleted.
+///
+/// upstream: pipe.c:146-153 gives `-M` to the receiver only; flist.c:3000 and
+/// flist.c:1719 are the sender's.
+fn sender_boundary(context: &CopyContext, source: &Path) -> Option<u64> {
+    if !context.sender_options().one_file_system_enabled() {
+        return None;
+    }
+    fs::metadata(source)
+        .ok()
+        .and_then(|metadata| device_identifier(source, &metadata))
 }
 
 /// The name of `entry` in the file list, below the directory `relative`.
@@ -300,9 +309,7 @@ pub(super) fn note_delete_pass_dirs(
         || context.reads_dir_merge_files()
     {
         for (own, operand) in expanded.iter().enumerate() {
-            let source_device = fs::metadata(&operand.path)
-                .ok()
-                .and_then(|metadata| device_identifier(&operand.path, &metadata));
+            let source_device = sender_boundary(context, &operand.path);
             list_below(
                 context,
                 &operand.path,
@@ -383,7 +390,9 @@ fn list_below(
             }
         };
         // upstream: flist.c:1719-1733 lists a mount point without contents.
-        if !context.recursive_enabled() || device_identifier(&path, &metadata) != source_device {
+        if !context.recursive_enabled()
+            || source_device.is_some() && device_identifier(&path, &metadata) != source_device
+        {
             continue;
         }
         let name = dirs[own].name.join(&*transcode_filename_component(
