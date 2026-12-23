@@ -31,6 +31,7 @@
 //!   CI even though the classifier only consults it when built for Windows.
 
 use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 
 /// The three ways a transfer operand can resolve, per upstream
 /// `check_for_hostspec()`.
@@ -190,6 +191,74 @@ pub fn operand_is_remote(path: &OsStr) -> bool {
     classify_operand(path).is_remote()
 }
 
+/// The name rsync refuses a `--relative` operand by, or `None` when it accepts
+/// the operand.
+///
+/// The part after the first `/./`, or the whole operand without one, is the
+/// name the file list would hold. A `..` component there is refused; one ahead
+/// of the `/./` only says where to start from and is not. The name comes back
+/// cleaned, as the message prints it.
+///
+/// A `--files-from` line has its `..` components removed before it gets this
+/// far (flist.c:2822), so callers check command-line operands only.
+///
+/// # Upstream Reference
+///
+/// - `flist.c:2874-2896` - the split at the first `/./`, and `clean_fname()`
+/// - `flist.c:2909-2918` - `found ".." dir in relative path: %s`, then
+///   `exit_cleanup(RERR_SYNTAX)`
+#[must_use]
+pub fn refused_relative_name(operand: &OsStr) -> Option<PathBuf> {
+    let mut parts = Path::new(operand).components();
+    let is_parent = |part: Component<'_>| part == Component::ParentDir;
+    // Most operands have no `..` at all.
+    if !parts.any(is_parent) {
+        return None;
+    }
+    let (_, active) = split_at_dot_dir(operand);
+    let name: PathBuf = path_from_bytes(active)
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .collect();
+    name.components().any(is_parent).then_some(name)
+}
+
+/// Splits a `--relative` operand at its first `/./`.
+///
+/// The first half is the directory to start from, empty when the operand begins
+/// with the `/./`, or `None` without one. The second half is what follows the
+/// `/./`, with the separators at its start skipped, or the whole operand, which
+/// keeps a leading separator.
+///
+/// upstream: flist.c:2874-2888
+pub(crate) fn split_at_dot_dir(operand: &OsStr) -> (Option<&[u8]>, &[u8]) {
+    let bytes = operand.as_encoded_bytes();
+    let is_separator = |byte: u8| std::path::is_separator(char::from(byte));
+    let split = bytes
+        .windows(3)
+        .position(|part| is_separator(part[0]) && part[1] == b'.' && is_separator(part[2]));
+    let Some(at) = split else {
+        return (None, bytes);
+    };
+    let rest = &bytes[at + 3..];
+    let separators = rest.iter().take_while(|&&byte| is_separator(byte)).count();
+    (Some(&bytes[..at]), &rest[separators..])
+}
+
+/// Rebuilds a path from a part of an operand that was cut at an ASCII
+/// separator, which is always a valid split point of the operand's encoding.
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(OsStr::from_bytes(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,5 +386,54 @@ mod tests {
         assert!(operand_is_remote(OsStr::new("rsync://h/m")));
         assert!(!operand_is_remote(OsStr::new("./local")));
         assert!(!operand_is_remote(OsStr::new("/foo:bar")));
+    }
+
+    /// upstream: flist.c:2874-2918, each name as rsync 3.5.2 prints it.
+    #[test]
+    fn a_parent_dir_is_refused_in_the_active_part_of_a_relative_operand_only() {
+        for (operand, name) in [
+            ("..", ".."),
+            ("a/..", "a/.."),
+            ("a/../", "a/.."),
+            ("a/../.", "a/.."),
+            ("a//../b", "a/../b"),
+            ("./../x", "../x"),
+            ("s/./a/../b", "a/../b"),
+            ("s/.//..//b", "../b"),
+            ("s/../t/./a/../b", "a/../b"),
+            ("/s/../b", "/s/../b"),
+        ] {
+            assert_eq!(
+                refused_relative_name(OsStr::new(operand)),
+                Some(PathBuf::from(name)),
+                "{operand}"
+            );
+        }
+        for operand in [
+            "a",
+            "a/b",
+            "a..b/..c/d..",
+            "a/.././b",
+            "../s/./b",
+            "s/.././/b",
+            "/a/.",
+        ] {
+            assert_eq!(
+                refused_relative_name(OsStr::new(operand)),
+                None,
+                "{operand}"
+            );
+        }
+    }
+
+    /// The name keeps the bytes of the operand.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_relative_name_keeps_its_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(
+            refused_relative_name(OsStr::from_bytes(b"s/./\xe9/../b")),
+            Some(PathBuf::from(OsStr::from_bytes(b"\xe9/../b")))
+        );
     }
 }

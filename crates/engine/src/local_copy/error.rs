@@ -334,6 +334,15 @@ impl LocalCopyError {
         })
     }
 
+    /// Constructs the refusal of a `--relative` operand whose `name` in the file
+    /// list would hold a `..` (exit code 1, `RERR_SYNTAX`).
+    ///
+    /// upstream: flist.c:2909-2918 `send_file_list()`.
+    #[must_use]
+    pub fn parent_dir_in_relative_path(name: impl Into<PathBuf>) -> Self {
+        Self::new(LocalCopyErrorKind::ParentDirInRelativePath { name: name.into() })
+    }
+
     /// Constructs the failure of a `--copy-as` identity switch.
     #[must_use]
     pub fn copy_as(error: ::metadata::CopyAsError) -> Self {
@@ -368,9 +377,9 @@ impl LocalCopyError {
                 TIMEOUT_EXIT_CODE
             }
             LocalCopyErrorKind::DeleteLimitExceeded { .. } => MAX_DELETE_EXIT_CODE,
-            LocalCopyErrorKind::FilterSyntax { .. } | LocalCopyErrorKind::CopyAs(_) => {
-                MISSING_OPERANDS_EXIT_CODE
-            }
+            LocalCopyErrorKind::FilterSyntax { .. }
+            | LocalCopyErrorKind::ParentDirInRelativePath { .. }
+            | LocalCopyErrorKind::CopyAs(_) => MISSING_OPERANDS_EXIT_CODE,
             LocalCopyErrorKind::FileIo { .. }
             | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => FILE_IO_EXIT_CODE,
@@ -403,9 +412,9 @@ impl LocalCopyError {
                 "RERR_TIMEOUT"
             }
             LocalCopyErrorKind::DeleteLimitExceeded { .. } => "RERR_DEL_LIMIT",
-            LocalCopyErrorKind::FilterSyntax { .. } | LocalCopyErrorKind::CopyAs(_) => {
-                "RERR_SYNTAX"
-            }
+            LocalCopyErrorKind::FilterSyntax { .. }
+            | LocalCopyErrorKind::ParentDirInRelativePath { .. }
+            | LocalCopyErrorKind::CopyAs(_) => "RERR_SYNTAX",
             LocalCopyErrorKind::FileIo { .. }
             | LocalCopyErrorKind::BackupDirFailed
             | LocalCopyErrorKind::DestinationMkdirFailed { .. } => "RERR_FILEIO",
@@ -514,6 +523,14 @@ impl LocalCopyError {
     #[must_use]
     pub const fn is_link_stat_failed(&self) -> bool {
         matches!(self.kind, LocalCopyErrorKind::LinkStatFailed { .. })
+    }
+    /// Reports whether a source argument does not exist, which stops no
+    /// deletion, unlike one that cannot be examined.
+    ///
+    /// upstream: flist.c:2951-2955.
+    pub(crate) fn is_missing_operand(&self) -> bool {
+        matches!(&self.kind, LocalCopyErrorKind::LinkStatFailed { source, .. }
+            if source.kind() == io::ErrorKind::NotFound)
     }
     /// Reports whether a source argument's directory could not be entered
     /// (upstream `change_dir ... failed`). Handled like a failed `link_stat`.
@@ -650,6 +667,15 @@ pub enum LocalCopyErrorKind {
     FilterSyntax {
         /// Human-readable error message (already formatted to match upstream).
         message: String,
+    },
+    /// A `--relative` operand names a `..` directory in the part that goes into
+    /// the file list.
+    ///
+    /// upstream: flist.c:2909-2918 - `exit_cleanup(RERR_SYNTAX)` (1).
+    #[error("found \"..\" dir in relative path: {}", name.display())]
+    ParentDirInRelativePath {
+        /// The cleaned name upstream prints.
+        name: PathBuf,
     },
     /// The `--copy-as` identity switch was refused or failed.
     ///

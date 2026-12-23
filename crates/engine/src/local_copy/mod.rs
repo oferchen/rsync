@@ -111,6 +111,8 @@ pub(crate) use wire_tally::WireTally;
 pub use wire_tally::WireTotals;
 
 pub(crate) use context::DataMover;
+#[cfg(unix)]
+use context::DeletePassDir;
 pub(crate) use context::{
     CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, FinalizeMetadataParams,
     InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext, SourceAttrs,
@@ -158,7 +160,9 @@ pub(crate) use metadata_sync::sync_xattrs_if_requested;
 #[cfg(all(unix, feature = "xattr"))]
 pub(crate) use metadata_sync::sync_nfsv4_acls_if_requested;
 
-pub(crate) use operands::{DestinationSpec, SourceSpec, operand_is_remote};
+pub(crate) use operands::{
+    DestinationSpec, SourceSpec, operand_is_remote, relative_operand_change_dir_failure,
+};
 pub use operands::{
     excluded_operand_is_skipped, operand_change_dir_failure, operand_parent_change_dir_failure,
 };

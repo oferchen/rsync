@@ -599,6 +599,11 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
         LocalCopyErrorKind::FilterSyntax { message } => {
             fatal_with_cause(message, ExitCode::Syntax, Role::Sender)
         }
+        // upstream: flist.c:2909-2918 - printed bare by the half that builds the
+        // file list, then exit_cleanup(RERR_SYNTAX).
+        kind @ LocalCopyErrorKind::ParentDirInRelativePath { .. } => {
+            fatal_with_cause(kind.to_string(), ExitCode::Syntax, Role::Sender)
+        }
         // upstream: main.c:1393 - the local client is the sender when it
         // switches identity.
         LocalCopyErrorKind::CopyAs(failed) => copy_as_error(&failed, Role::Sender),
@@ -1221,6 +1226,21 @@ mod tests {
             let error = map_local_copy_error(LocalCopyError::filter_syntax(cause));
             assert_eq!(error.code(), ExitCode::Syntax);
             assert_eq!(error.cause_line(), Some(cause));
+            assert_eq!(error.message().text(), ExitCode::Syntax.description());
+            assert_eq!(error.message().role(), Some(Role::Sender));
+        }
+
+        /// upstream: flist.c:2909-2918 - the refusal is printed bare by the
+        /// sender, then exit_cleanup(RERR_SYNTAX) adds the trailer.
+        #[test]
+        fn a_parent_dir_in_a_relative_path_prints_its_name_then_the_syntax_trailer() {
+            let error =
+                map_local_copy_error(LocalCopyError::parent_dir_in_relative_path("c/../no"));
+            assert_eq!(error.code(), ExitCode::Syntax);
+            assert_eq!(
+                error.cause_line(),
+                Some("found \"..\" dir in relative path: c/../no")
+            );
             assert_eq!(error.message().text(), ExitCode::Syntax.description());
             assert_eq!(error.message().role(), Some(Role::Sender));
         }

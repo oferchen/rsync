@@ -11,6 +11,8 @@ mod sources;
 mod special;
 mod util;
 
+#[cfg(unix)]
+pub(crate) use cleanup::decide_deletion;
 pub(crate) use cleanup::{
     decide_and_defer_delayed_deletions, delete_extraneous_entries, delete_named_entry,
     execute_decided_deletion, record_directory_subtree, remove_source_entry_if_requested,

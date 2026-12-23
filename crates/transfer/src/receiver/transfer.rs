@@ -839,10 +839,15 @@ impl ReceiverContext {
         let Some(dir_ndx) = self.segment_parent_dir_ndx[segment_idx] else {
             return Ok(());
         };
-        let Some(DirSlot::Active { name, content_dir }) = self.dir_flist.resolve(dir_ndx) else {
+        let Some(DirSlot::Active {
+            name,
+            content_dir,
+            top_dir,
+        }) = self.dir_flist.resolve(dir_ndx)
+        else {
             return Ok(());
         };
-        let content_dir = *content_dir;
+        let (content_dir, top_dir) = (*content_dir, *top_dir);
         let dir = crate::receiver::file_list::strip_leading_slashes(name).to_path_buf();
         // upstream: generator.c:2877 `!(fp->flags & FLAG_MISSING_DIR)` - the
         // parent could not be created, so there is nothing to scan.
@@ -862,6 +867,7 @@ impl ReceiverContext {
 
         let scope = DeleteScope::Dir {
             dir: &dir,
+            top_dir,
             range: self.ndx_segments[segment_idx].0..self.segment_end(segment_idx),
         };
         let collect_only = self.config.deletion.late_delete;

@@ -26,6 +26,9 @@ use super::super::refuse_populated_directory;
 use super::super::{
     emit_cannot_convert_filename, name_is_convertible, transcode_filename_component,
 };
+#[cfg(unix)]
+use super::delete_pass::note_delete_pass_dirs;
+use super::delete_pass::note_operand_read_errors;
 use super::destination::{
     created_destination_entry, ensure_destination_directory, enter_destination,
     make_single_entry_parent, query_destination_state,
@@ -598,6 +601,8 @@ pub(crate) fn copy_sources(
     let destination_root = plan.destination_spec().path().to_path_buf();
     let mut context = CopyContext::new(mode, options, handler, destination_root);
     context.set_multi_source(plan.sources().len() > 1);
+    #[cfg(unix)]
+    context.set_operands_out_of_list_order(plan.sources());
 
     // upstream: generator.c:2850-2851 - the generator prints the
     // delta-transmission status once at DEBUG_GTE(FLIST, 1) (first active at
@@ -609,6 +614,7 @@ pub(crate) fn copy_sources(
     let result = {
         let context = &mut context;
         (|| -> Result<Option<LocalCopyError>, LocalCopyError> {
+            refuse_parent_dir_operands(context.options(), plan)?;
             let multiple_sources = plan.sources().len() > 1;
             let destination_path = plan.destination_spec().path();
             // upstream: main.c:725 get_local_name() returns NULL under list_only,
@@ -790,6 +796,8 @@ pub(crate) fn copy_sources(
                 }
             }
 
+            note_operand_read_errors(context, plan, &operands)?;
+
             // Build the ordered work list. Upstream accumulates every source into
             // ONE file list and sorts it globally (flist.c:3059
             // flist_sort_and_clean) before the generator itemizes it, so the
@@ -826,6 +834,9 @@ pub(crate) fn copy_sources(
                         context.sender_options().relative_paths_enabled(),
                     ),
                 };
+
+            #[cfg(unix)]
+            note_delete_pass_dirs(context, &operands)?;
 
             let mut first_io_error: Option<LocalCopyError> = None;
             for source in &worklist {
@@ -876,16 +887,20 @@ pub(crate) fn copy_sources(
                         }
                     } else if error.is_link_stat_failed() || error.is_change_dir_failed() {
                         // upstream: flist.c send_file_list() - a missing source
-                        // argument prints `link_stat "%s" failed: %s` to stderr,
-                        // sets IOERR_GENERAL (exit 23), and the transfer
-                        // continues with the remaining sources. log.c:476 /
+                        // argument prints `link_stat "%s" failed: %s` to stderr
+                        // as a transfer error (exit 23), and the transfer
+                        // continues with the remaining sources. Only an error
+                        // other than ENOENT sets IOERR_GENERAL and with it stops
+                        // the deletions (flist.c:2951-2955). log.c:476 /
                         // log.c:499 escape the name like any other line. A
                         // `skipping directory` notice of an earlier operand is
                         // still buffered and upstream has written it by now
                         // (flist.c:2975, log.c:499-501), so it goes out first.
                         logging::flush_buffered();
                         logging::escape::eprint_terminal_fmt(format_args!("{error}"));
-                        context.record_io_error();
+                        if !error.is_missing_operand() {
+                            context.record_io_error();
+                        }
                         if first_io_error.is_none() {
                             first_io_error = Some(error);
                         }
@@ -965,6 +980,27 @@ pub(crate) fn copy_sources(
             Err(error)
         }
     }
+}
+
+/// Refuses a `--relative` operand whose name would hold a `..`, before anything
+/// is deleted, copied or created: upstream's sender exits while the receiver
+/// still waits for the first file list. A `--files-from` line has lost its `..`
+/// components by now.
+///
+/// upstream: flist.c:2909-2918, and flist.c:2822 for the lines.
+fn refuse_parent_dir_operands(
+    options: &LocalCopyOptions,
+    plan: &LocalCopyPlan,
+) -> Result<(), LocalCopyError> {
+    if !options.relative_paths_enabled() || options.files_from_enabled() {
+        return Ok(());
+    }
+    plan.sources()
+        .iter()
+        .find_map(|source| crate::operand::refused_relative_name(source.path().as_os_str()))
+        .map_or(Ok(()), |name| {
+            Err(LocalCopyError::parent_dir_in_relative_path(name))
+        })
 }
 
 /// Holds a failure to enter the destination for the end of the operand loop and
@@ -1836,7 +1872,8 @@ pub(super) fn delete_missing_source_entry(
     // `DEL_RECURSE` only for `delete_mode || force_delete` (generator.c:1629).
     // Without it a populated directory is kept, even under `--dry-run`.
     let recurse = context.force_replacements_enabled() || context.options().delete_extraneous();
-    if file_type.is_dir() && refuse_populated_directory(&target, Some(relative.as_path()), recurse)?
+    if file_type.is_dir()
+        && refuse_populated_directory(context, &target, Some(relative.as_path()), recurse)?
     {
         return Ok(());
     }

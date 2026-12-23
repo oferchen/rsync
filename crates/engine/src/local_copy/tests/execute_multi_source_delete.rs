@@ -423,3 +423,555 @@ fn named_operands_without_contents_copy_leave_destination_root_alone() {
     assert!(dest.join("srcB/b.txt").exists());
     assert_eq!(report.summary().items_deleted(), 0);
 }
+
+/// `--delete` with several operands when one of them cannot be read: what is
+/// left of the extra files in the directories of the others.
+///
+/// upstream: generator.c:339-347 deletes nothing once IOERR_GENERAL is known.
+mod delete_with_a_failing_operand {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Timing {
+        Before,
+        During,
+        Delay,
+        After,
+    }
+
+    const TIMINGS: [Timing; 4] = [Timing::Before, Timing::During, Timing::Delay, Timing::After];
+
+    fn options(timing: Timing) -> LocalCopyOptions {
+        let options = LocalCopyOptions::default();
+        match timing {
+            Timing::Before => options.delete_before(true),
+            Timing::During => options.delete_during(),
+            Timing::Delay => options.delete_delay(true),
+            Timing::After => options.delete_after(true),
+        }
+    }
+
+    /// The source files `s/{a,b,z}/k` and `s/q/b/k`, and `old` in the
+    /// destination `d` and in each of its directories.
+    fn fixture() -> tempfile::TempDir {
+        let temp = tempdir().expect("tempdir");
+        for dir in ["s/a", "s/b", "s/z", "s/q/b"] {
+            fs::create_dir_all(temp.path().join(dir)).expect("source directory");
+            fs::write(temp.path().join(dir).join("k"), b"k").expect("source file");
+        }
+        for dir in ["d", "d/a", "d/b", "d/z"] {
+            fs::create_dir_all(temp.path().join(dir)).expect("destination directory");
+            fs::write(temp.path().join(dir).join("old"), b"old").expect("extra file");
+        }
+        temp
+    }
+
+    /// Copies `operands`, which must fail, and returns the names of the
+    /// directories whose `old` is left, `.` for the destination itself.
+    #[track_caller]
+    fn left(
+        temp: &tempfile::TempDir,
+        operands: &[&str],
+        options: LocalCopyOptions,
+    ) -> Vec<&'static str> {
+        let source = temp.path().join("s");
+        let mut args: Vec<OsString> = operands
+            .iter()
+            .map(|operand| {
+                // The dot marks where a --relative name starts, unless the
+                // operand has its own.
+                let mut arg = source.clone().into_os_string();
+                arg.push(if operand.contains("/./") { "/" } else { "/./" });
+                arg.push(operand);
+                arg
+            })
+            .collect();
+        args.push(temp.path().join("d").into_os_string());
+        let copy_links = options.copy_links_enabled();
+        let plan = LocalCopyPlan::from_operands(&args).expect("plan");
+        let error = plan
+            .execute_with_options(LocalCopyExecution::Apply, options)
+            .expect_err("an operand fails");
+        // A symlink without a referent among merged contents still exits 24.
+        let codes: &[i32] = if copy_links { &[23, 24] } else { &[23] };
+        assert!(codes.contains(&error.exit_code()), "{operands:?}: {error}");
+        [".", "a", "b", "z"]
+            .into_iter()
+            .filter(|dir| temp.path().join("d").join(dir).join("old").exists())
+            .collect()
+    }
+
+    /// upstream: flist.c:2951-2955 - ENOENT is a transfer error only.
+    #[test]
+    fn a_missing_operand_stops_no_deletion() {
+        for timing in TIMINGS {
+            for inc_recurse in [false, true] {
+                for (operands, expected) in [
+                    (["b", "nosuch"], vec![".", "a", "z"]),
+                    (["nosuch", "b"], vec![".", "a", "z"]),
+                    (["b/", "nosuch"], vec![]),
+                ] {
+                    let temp = fixture();
+                    let left = left(&temp, &operands, options(timing).inc_recurse(inc_recurse));
+                    // `b/` names its contents: `a`, `b` and `z` are extra.
+                    assert_eq!(left, expected, "{operands:?} {timing:?} {inc_recurse}");
+                }
+            }
+        }
+    }
+
+    /// The missing operand hides no read error further down: where upstream has
+    /// the whole list first, or reads ahead for hard links, nothing is deleted.
+    ///
+    /// upstream: generator.c:339-347 and generator.c:2858-2864.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_operand_hides_no_later_read_error() {
+        let whole_list_first = [
+            options(Timing::Before),
+            options(Timing::Before).inc_recurse(true),
+            options(Timing::During).inc_recurse(false),
+            options(Timing::Delay).inc_recurse(false),
+            options(Timing::During).inc_recurse(true).hard_links(true),
+            options(Timing::After),
+        ];
+        for (index, options) in whole_list_first.into_iter().enumerate() {
+            for operands in [["a", "b", "nosuch"], ["nosuch", "a", "b"]] {
+                let temp = fixture();
+                let sub = temp.path().join("s/b/sub");
+                fs::create_dir(&sub).expect("source directory");
+                std::os::unix::fs::symlink("gone", sub.join("link")).expect("dangling link");
+                let options = options.clone().recursive(true).copy_links(true);
+                assert_eq!(
+                    left(&temp, &operands, options),
+                    [".", "a", "b", "z"],
+                    "{operands:?} {index}"
+                );
+            }
+        }
+    }
+
+    /// Copies `s/b` and `s/q/b` with the merge file `s/q/b/.rules` holding
+    /// `rules`, which must end the run before anything is deleted or copied and
+    /// without a notice that deletions were skipped. `check` gets the error.
+    #[track_caller]
+    fn fatal_merge_file(rules: &str, check: impl Fn(&LocalCopyError, &str)) {
+        use logging::{DiagnosticEvent, VerbosityConfig, drain_events, init};
+
+        for timing in TIMINGS {
+            for inc_recurse in [false, true] {
+                for mode in [LocalCopyExecution::DryRun, LocalCopyExecution::Apply] {
+                    let cell = format!("{timing:?} {inc_recurse} {mode:?}");
+                    let temp = fixture();
+                    let (source, dest) = (temp.path().join("s"), temp.path().join("d"));
+                    fs::write(source.join("q/b/.rules"), rules).expect("merge file");
+                    let args = [source.join("b"), source.join("q/b"), dest.clone()]
+                        .map(PathBuf::into_os_string);
+                    init(VerbosityConfig::from_verbose_level(0));
+                    drain_events();
+                    let error = LocalCopyPlan::from_operands(&args)
+                        .expect("plan")
+                        .execute_with_options(
+                            mode,
+                            options(timing)
+                                .inc_recurse(inc_recurse)
+                                .with_filter_program(Some(rules_program())),
+                        )
+                        .expect_err("fatal merge file");
+                    check(&error, &cell);
+                    for dir in [".", "a", "b", "z"] {
+                        assert!(dest.join(dir).join("old").exists(), "{cell}: {dir}/old");
+                        assert!(!dest.join(dir).join("k").exists(), "{cell}: {dir}/k");
+                    }
+                    let notice = drain_events().into_iter().any(|event| {
+                        matches!(event, DiagnosticEvent::Info { message, .. }
+                                if message.contains("skipping file deletion"))
+                    });
+                    assert!(!notice, "{cell}");
+                }
+            }
+        }
+    }
+
+    /// Reads `.rules` in every directory.
+    fn rules_program() -> FilterProgram {
+        FilterProgram::new([FilterProgramEntry::DirMerge(DirMergeRule::new(
+            ".rules",
+            DirMergeOptions::default(),
+        ))])
+        .expect("program compiles")
+    }
+
+    /// A rule that cannot be parsed is no read error. The sender exits on it
+    /// while the receiver still waits for the list, so nothing is deleted or
+    /// copied, and nobody is told that deletions were skipped.
+    ///
+    /// upstream: exclude.c:132-136 exits without setting `io_error`, so
+    /// generator.c:339-347 has nothing to report.
+    #[test]
+    fn a_bad_merge_file_in_a_later_operand_ends_the_run() {
+        fatal_merge_file("bogus rule\n", |error, cell| {
+            assert_eq!(error.exit_code(), 1, "{cell}: {error}");
+            let text = error.to_string();
+            assert!(
+                text.contains("Unknown filter rule: <rule from ")
+                    && text.contains(".rules line 1>"),
+                "{cell}: {text}"
+            );
+        });
+    }
+
+    /// The same for a merge file that names a file which does not exist.
+    ///
+    /// upstream: exclude.c:1703-1719. The exit code there is 11 (#9308).
+    #[test]
+    fn a_missing_nested_merge_file_in_a_later_operand_ends_the_run() {
+        fatal_merge_file(". missing\n", |_, _| {});
+    }
+
+    /// Runs `s/b`, `extra` with `--relative` in every delete mode and asserts
+    /// that the run is refused by `name` with nothing deleted or copied.
+    #[track_caller]
+    fn refused_relative_operand(
+        extra: &str,
+        name: &str,
+        options: impl Fn(LocalCopyOptions) -> LocalCopyOptions,
+    ) {
+        for timing in TIMINGS {
+            for inc_recurse in [false, true] {
+                for mode in [LocalCopyExecution::DryRun, LocalCopyExecution::Apply] {
+                    let cell = format!("{extra} {timing:?} {inc_recurse} {mode:?}");
+                    let temp = fixture();
+                    let root = |operand: &str| {
+                        let mut arg = temp.path().join("s").into_os_string();
+                        arg.push("/./");
+                        arg.push(operand);
+                        arg
+                    };
+                    let dest = temp.path().join("d");
+                    let args = [root("b"), root(extra), dest.clone().into_os_string()];
+                    let error = LocalCopyPlan::from_operands_with_relative(&args, true)
+                        .expect("plan")
+                        .execute_with_options(
+                            mode,
+                            options(
+                                self::options(timing)
+                                    .inc_recurse(inc_recurse)
+                                    .relative_paths(true),
+                            ),
+                        )
+                        .expect_err("refused operand");
+                    assert_eq!(error.exit_code(), 1, "{cell}: {error}");
+                    assert_eq!(
+                        error.to_string(),
+                        format!("found \"..\" dir in relative path: {name}"),
+                        "{cell}"
+                    );
+                    for dir in [".", "a", "b", "z"] {
+                        assert!(dest.join(dir).join("old").exists(), "{cell}: {dir}/old");
+                        assert!(!dest.join(dir).join("k").exists(), "{cell}: {dir}/k");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The sender exits on such an operand while it builds the first file list,
+    /// so the operands ahead of it are neither swept nor copied, whether or not
+    /// the name exists and whatever a missing argument would do.
+    ///
+    /// upstream: flist.c:2909-2918.
+    #[test]
+    fn a_parent_dir_in_a_later_relative_operand_ends_the_run() {
+        refused_relative_operand("b/../no", "b/../no", |options| options);
+        refused_relative_operand("q/../b/", "q/../b", |options| options);
+        refused_relative_operand("b/../no", "b/../no", |options| {
+            options.ignore_missing_args(true)
+        });
+        refused_relative_operand("b/../no", "b/../no", |options| {
+            options.delete_missing_args(true)
+        });
+    }
+
+    /// A `..` ahead of the `/./` only says where the name starts, and the
+    /// source directory of `--files-from` is no name at all.
+    ///
+    /// upstream: flist.c:2822 and flist.c:2874-2884.
+    #[test]
+    fn a_parent_dir_outside_the_relative_name_is_accepted() {
+        let run = |operand: &str, files_from: bool| {
+            let temp = fixture();
+            let args =
+                [temp.path().join(operand), temp.path().join("d")].map(PathBuf::into_os_string);
+            let result = LocalCopyPlan::from_operands_with_relative(&args, true)
+                .expect("plan")
+                .execute_with_options(
+                    LocalCopyExecution::Apply,
+                    LocalCopyOptions::default()
+                        .relative_paths(true)
+                        .files_from(files_from),
+                );
+            (temp, result)
+        };
+        let (temp, result) = run("s/q/.././b", false);
+        result.expect("the name is `b`");
+        assert!(temp.path().join("d/b/k").exists());
+
+        // The source directory `s/./q/..` with the line `b`.
+        let (_temp, result) = run("s/./q/.././b", true);
+        if let Err(error) = result {
+            assert!(
+                !matches!(
+                    error.kind(),
+                    LocalCopyErrorKind::ParentDirInRelativePath { .. }
+                ),
+                "{error}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    mod read_errors {
+        use super::*;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        /// A referent that cannot be followed makes listing `s/<dir>` fail for
+        /// every user under `--copy-links`.
+        fn dangle(temp: &tempfile::TempDir, dir: &str) {
+            symlink("nowhere", temp.path().join("s").join(dir).join("gone")).expect("symlink");
+        }
+
+        /// The second operand supplies the same destination directory as the
+        /// first, so its error is known before that directory is swept.
+        ///
+        /// upstream: flist.c:2682-2700 reads directories of one name into one
+        /// list; flist.c:3010-3018 reads those of `b/` with the first list.
+        #[test]
+        fn a_merged_operand_with_a_read_error_ends_the_pass() {
+            for timing in TIMINGS {
+                for inc_recurse in [false, true] {
+                    for operands in [["b", "q/b"], ["b/", "q/b/"]] {
+                        let temp = fixture();
+                        dangle(&temp, "q/b");
+                        let options = options(timing).copy_links(true).inc_recurse(inc_recurse);
+                        assert_eq!(
+                            left(&temp, &operands, options),
+                            [".", "a", "b", "z"],
+                            "{operands:?} {timing:?} {inc_recurse}"
+                        );
+                    }
+                }
+            }
+        }
+
+        /// Directories that cannot be opened, or opened but not searched.
+        #[test]
+        fn a_merged_operand_without_permission_ends_the_pass() {
+            if rustix::process::geteuid().is_root() {
+                return;
+            }
+            for timing in TIMINGS {
+                for mode in [0o000, 0o444] {
+                    for operands in [["b", "q/b"], ["b/", "q/b/"]] {
+                        let temp = fixture();
+                        let closed = temp.path().join("s/q/b");
+                        fs::set_permissions(&closed, fs::Permissions::from_mode(mode))
+                            .expect("close");
+                        let left = left(&temp, &operands, options(timing).inc_recurse(true));
+                        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755))
+                            .expect("reopen");
+                        assert_eq!(
+                            left,
+                            [".", "a", "b", "z"],
+                            "{operands:?} {timing:?} {mode:o}"
+                        );
+                    }
+                }
+            }
+        }
+
+        /// With incremental recursion the error arrives with the contents of
+        /// `b`, so `a`, which sorts ahead of it, is swept and `z` is not, in
+        /// whatever order the operands are given. Known from the start, it
+        /// stops every deletion. With hard links to keep, upstream reads more
+        /// lists ahead and nothing is deleted in a tree as small as this one.
+        ///
+        /// upstream: generator.c:2839-2840, :2858-2864 and :2877-2886.
+        #[test]
+        fn a_read_error_ends_the_pass_at_its_directory() {
+            let all = vec![".", "a", "b", "z"];
+            let from_b = vec![".", "b", "z"];
+            for (timing, inc_recurse, relative, hard_links, expected) in [
+                (Timing::During, true, false, false, &from_b),
+                (Timing::During, true, true, false, &from_b),
+                (Timing::Delay, true, false, false, &from_b),
+                (Timing::Delay, true, true, false, &from_b),
+                (Timing::During, true, true, true, &all),
+                (Timing::Delay, true, false, true, &all),
+                (Timing::Delay, true, true, true, &all),
+                (Timing::During, false, true, false, &all),
+                (Timing::Delay, false, true, false, &all),
+                (Timing::Before, true, false, false, &all),
+                (Timing::Before, true, true, false, &all),
+                (Timing::After, true, true, false, &all),
+            ] {
+                for operands in [
+                    ["a", "b", "z"],
+                    ["a", "z", "b"],
+                    ["b", "a", "z"],
+                    ["b", "z", "a"],
+                    ["z", "a", "b"],
+                    ["z", "b", "a"],
+                ] {
+                    let temp = fixture();
+                    dangle(&temp, "b");
+                    let options = options(timing)
+                        .relative_paths(relative)
+                        .hard_links(hard_links)
+                        .copy_links(true)
+                        .inc_recurse(inc_recurse);
+                    assert_eq!(
+                        &left(&temp, &operands, options),
+                        expected,
+                        "{operands:?} {timing:?} {inc_recurse} {relative} {hard_links}"
+                    );
+                }
+            }
+        }
+
+        /// The error is in `sub` below the last operand. The walk reaches it
+        /// only after it has swept the directories named here, which come later
+        /// in the one sorted list: `b/sub` and `b/z` are supplied by the first
+        /// operand too, and `z` sorts behind `b` and behind `sub`.
+        ///
+        /// upstream: flist.c:2682-2700, generator.c:339-347.
+        #[test]
+        fn a_read_error_below_an_operand_ends_the_pass_at_its_directory() {
+            for timing in [Timing::Before, Timing::During, Timing::Delay] {
+                for inc_recurse in [false, true] {
+                    for (relative, operands, failing, later) in [
+                        (false, ["b", "q/b"], "q/b/sub", vec!["b/sub", "b/z"]),
+                        (true, ["z", "b"], "b/sub", vec!["b/sub", "z"]),
+                        (false, ["z", "b/"], "b/sub", vec!["sub", "z"]),
+                    ] {
+                        let temp = fixture();
+                        for dir in ["s/b/sub", "s/b/z", "s/q/b/sub", "d/b/sub", "d/b/z", "d/sub"] {
+                            fs::create_dir_all(temp.path().join(dir)).expect("directory");
+                        }
+                        for dir in &later {
+                            fs::write(temp.path().join("d").join(dir).join("old"), b"old")
+                                .expect("extra file");
+                        }
+                        dangle(&temp, failing);
+                        let options = options(timing)
+                            .relative_paths(relative)
+                            .copy_links(true)
+                            .inc_recurse(inc_recurse);
+                        left(&temp, &operands, options);
+                        for dir in &later {
+                            assert!(
+                                temp.path().join("d").join(dir).join("old").exists(),
+                                "{dir}: {operands:?} {timing:?} {inc_recurse}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        /// An operand whose directory cannot be entered is a read error, with
+        /// or without `--delete-missing-args`; `--ignore-errors` lets the pass
+        /// go on.
+        ///
+        /// upstream: flist.c:686-694 and flist.c:2951-2955.
+        #[test]
+        fn an_unreachable_operand_stops_every_deletion() {
+            for timing in TIMINGS {
+                for inc_recurse in [false, true] {
+                    for (relative, missing_args, operand) in [
+                        (true, false, "loop/x"),
+                        (false, false, "loop/x/"),
+                        (false, true, "loop/x/"),
+                        (false, true, "nowhere/x/"),
+                    ] {
+                        for (ignore_errors, expected) in [
+                            (false, vec![".", "a", "b", "z"]),
+                            (true, vec![".", "a", "z"]),
+                        ] {
+                            let temp = fixture();
+                            symlink("loop", temp.path().join("s/loop")).expect("symlink");
+                            let options = options(timing)
+                                .relative_paths(relative)
+                                .delete_missing_args(missing_args)
+                                .ignore_errors(ignore_errors)
+                                .inc_recurse(inc_recurse);
+                            assert_eq!(
+                                left(&temp, &["b", operand], options),
+                                expected,
+                                "{operand} {relative} {missing_args} {timing:?} {inc_recurse}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        /// With `--relative` the part before the first `/./` is entered first,
+        /// so when it does not exist the operand is no missing argument.
+        /// Without a `/./`, or with one behind an existing directory, it is.
+        ///
+        /// upstream: flist.c:2874-2881 and flist.c:2927-2938.
+        #[test]
+        fn a_missing_directory_before_the_relative_pivot_stops_every_deletion() {
+            let missing_args: [fn(LocalCopyOptions) -> LocalCopyOptions; 3] = [
+                |options| options,
+                |options| options.ignore_missing_args(true),
+                |options| options.delete_missing_args(true),
+            ];
+            for (mode, with_mode) in missing_args.into_iter().enumerate() {
+                for timing in TIMINGS {
+                    for operand in ["nowhere/./x", "nowhere/./", "b/nowhere/./x", "b/k/./x"] {
+                        let options = with_mode(options(timing)).relative_paths(true);
+                        assert_eq!(
+                            left(&fixture(), &["b", operand], options),
+                            [".", "a", "b", "z"],
+                            "{operand} {mode} {timing:?}"
+                        );
+                    }
+                }
+            }
+            for operand in ["nowhere/x", "b/./nowhere"] {
+                let options = options(Timing::During).relative_paths(true);
+                assert_eq!(
+                    left(&fixture(), &["b", operand], options),
+                    [".", "a", "z"],
+                    "{operand}"
+                );
+            }
+        }
+
+        /// An entry the rules exclude is not examined, so it is no error.
+        ///
+        /// upstream: flist.c:1656-1701.
+        #[test]
+        fn an_excluded_entry_with_a_read_error_does_not_end_the_pass() {
+            let temp = fixture();
+            dangle(&temp, "q/b");
+            let rules = FilterSet::from_rules([FilterRule::exclude("gone")]).expect("rules");
+            let options = options(Timing::During)
+                .copy_links(true)
+                .filters(Some(rules));
+            let source = temp.path().join("s");
+            let args: Vec<OsString> = vec![
+                source.join("b").into_os_string(),
+                source.join("q/b").into_os_string(),
+                temp.path().join("d").into_os_string(),
+            ];
+            LocalCopyPlan::from_operands(&args)
+                .expect("plan")
+                .execute_with_options(LocalCopyExecution::Apply, options)
+                .expect("nothing fails");
+            assert!(!temp.path().join("d/b/old").exists(), "b is swept");
+        }
+    }
+}

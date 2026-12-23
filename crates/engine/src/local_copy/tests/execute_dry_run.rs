@@ -1241,3 +1241,63 @@ fn dry_run_skips_up_to_date_and_window_absorbed_destinations() {
         "a window-absorbed mtime difference must not report a time change"
     );
 }
+
+/// A destination file in the way of a source directory ends no dry run, also
+/// when the directory holds directories: the real run replaces the file, so a
+/// refusal or a "file has vanished" error would announce a failure that never
+/// comes.
+///
+/// upstream: generator.c:1882-1886 - the obstacle only marks the directory as
+/// missing, and the entries below it are listed as new.
+#[test]
+fn dry_run_lists_a_nested_directory_over_a_destination_file() {
+    for force in [false, true] {
+        for contents_operand in [false, true] {
+            let temp = tempdir().expect("tempdir");
+            let source = temp.path().join("source");
+            fs::create_dir_all(source.join("b/q")).expect("create source");
+            fs::write(source.join("b/f"), b"one").expect("write b/f");
+            fs::write(source.join("b/q/g"), b"two").expect("write b/q/g");
+            fs::create_dir(source.join("b/q/r")).expect("create b/q/r");
+            fs::write(source.join("b/q/r/h"), b"three").expect("write b/q/r/h");
+            let dest = temp.path().join("dest");
+            fs::create_dir_all(&dest).expect("create dest");
+            fs::write(dest.join("b"), b"obstacle").expect("write obstacle");
+
+            let mut operand = if contents_operand {
+                source.into_os_string()
+            } else {
+                source.join("b").into_os_string()
+            };
+            if contents_operand {
+                operand.push("/");
+            }
+            let plan = LocalCopyPlan::from_operands(&[operand, dest.clone().into_os_string()])
+                .expect("plan");
+            // The command line turns implied directories off without --relative
+            // (options.c:2388-2389); the library default would hide the failure.
+            let options = LocalCopyOptions::default()
+                .implied_dirs(false)
+                .force_replacements(force);
+            let label = format!("force {force}, contents operand {contents_operand}");
+
+            let summary = plan
+                .execute_with_options(LocalCopyExecution::DryRun, options.clone())
+                .unwrap_or_else(|error| panic!("{label}: dry run failed: {error}"));
+            assert_eq!(summary.files_copied(), 3, "{label}");
+            assert_eq!(
+                fs::read(dest.join("b")).expect("obstacle kept"),
+                b"obstacle",
+                "{label}"
+            );
+
+            plan.execute_with_options(LocalCopyExecution::Apply, options)
+                .unwrap_or_else(|error| panic!("{label}: copy failed: {error}"));
+            assert_eq!(
+                fs::read(dest.join("b/q/g")).expect("nested file copied"),
+                b"two",
+                "{label}"
+            );
+        }
+    }
+}

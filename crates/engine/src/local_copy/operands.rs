@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use super::{LocalCopyArgumentError, LocalCopyError};
+use crate::operand::{path_from_bytes, split_at_dot_dir};
 
 /// Source operand within a [`LocalCopyPlan`](super::LocalCopyPlan).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -233,39 +234,17 @@ fn detect_dot_dir_marker(operand: &OsStr) -> bool {
 ///
 /// upstream: flist.c:2873-2892.
 fn implied_dot_dir_anchor(operand: &OsStr) -> Option<PathBuf> {
-    #[cfg(unix)]
-    let bytes = {
-        use std::os::unix::ffi::OsStrExt;
-        operand.as_bytes()
-    };
     #[cfg(not(unix))]
-    let bytes = operand.to_str()?.as_bytes();
-    let is_sep = |byte: u8| byte == b'/' || (cfg!(windows) && byte == b'\\');
-    let split = (0..bytes.len().saturating_sub(2))
-        .find(|&i| is_sep(bytes[i]) && bytes[i + 1] == b'.' && is_sep(bytes[i + 2]));
-    let (anchor, remainder) = match split {
-        Some(0) => (PathBuf::from("/"), &bytes[3..]),
-        Some(i) => (path_from_bytes(&bytes[..i]), &bytes[i + 3..]),
-        None => (PathBuf::from("."), bytes),
-    };
-    let start = remainder.iter().take_while(|&&byte| is_sep(byte)).count();
-    let remainder = &remainder[start..];
-    let begins_with_dot_slash = remainder.len() > 2 && remainder[0] == b'.' && is_sep(remainder[1]);
-    begins_with_dot_slash.then_some(anchor)
-}
-
-/// Rebuilds a path from a prefix of an operand that ends just before an ASCII
-/// separator, which is always a valid split point of the operand's encoding.
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(OsStr::from_bytes(bytes))
-    }
-    #[cfg(not(unix))]
-    {
-        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
-    }
+    operand.to_str()?;
+    let (start, remainder) = split_at_dot_dir(operand);
+    let begins_with_dot_slash = remainder.len() > 2
+        && remainder[0] == b'.'
+        && std::path::is_separator(char::from(remainder[1]));
+    begins_with_dot_slash.then(|| match start {
+        Some([]) => PathBuf::from("/"),
+        Some(start) => path_from_bytes(start),
+        None => PathBuf::from("."),
+    })
 }
 
 fn detect_relative_prefix_components(operand: &OsStr) -> Option<usize> {
@@ -496,20 +475,17 @@ pub(crate) fn has_trailing_separator(path: &OsStr) -> bool {
 ///
 /// # Scope: NOT under `--relative`
 ///
-/// The rule sits in the arm `--relative` never reaches. `flist.c:2821-2823`
+/// The rule sits in the arm `--relative` never reaches. `flist.c:2832-2834`
 /// short-circuits the whole marker chain to `NORMAL_NAME` when
 /// `relative_paths` is set, and a `..` in the ACTIVE part of a `--relative`
-/// operand is instead rejected outright at `flist.c:2898-2907`
-/// (`found ".." dir in relative path: %s`, `exit_cleanup(RERR_SYNTAX)`).
-/// Callers must gate on `!--relative`; oc does not yet implement that
-/// rejection, so under `--relative` such an operand keeps its existing
-/// (divergent) handling rather than silently gaining contents semantics.
+/// operand is instead refused, see [`crate::operand::refused_relative_name`].
+/// Callers must gate on `!--relative`.
 ///
 /// # Upstream Reference
 ///
 /// - `flist.c:2835-2842` - the append and the `DOTDIR_NAME` assignment.
-/// - `flist.c:2821-2823` - the `--relative` short-circuit above it.
-/// - `flist.c:2898-2907` - the `--relative` `..` rejection.
+/// - `flist.c:2832-2834` - the `--relative` short-circuit above it.
+/// - `flist.c:2909-2918` - the `--relative` `..` refusal.
 pub(crate) fn operand_ends_in_parent_dir(path: &OsStr) -> bool {
     #[cfg(unix)]
     {
@@ -673,6 +649,37 @@ pub fn operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)
 pub fn operand_parent_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
     let dir = operand.parent().filter(|dir| !dir.as_os_str().is_empty())?;
     chdir_error(&dir.join(".")).map(|error| (dir.to_path_buf(), error))
+}
+
+/// Reports the directory upstream's sender cannot `chdir` into for a
+/// `--relative` operand with a `/./` in it, with the error.
+///
+/// Everything before the first `/./` is entered before the rest is stat'd, so
+/// a failure there never reaches the `--missing-args` handling. `None` for an
+/// operand without a `/./`, which is stat'd by its whole name. The directory is
+/// spelled as upstream prints it, cleaned but for `..`.
+///
+/// Call this only after the operand's own stat failed, like
+/// [`operand_parent_change_dir_failure`].
+///
+/// # Upstream Reference
+///
+/// - `flist.c:2874-2881` - the split at the first `/./`, and `clean_fname()`
+/// - `flist.c:2927-2938` - a failed `change_pathname()` skips the operand
+pub(crate) fn relative_operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
+    let start = split_at_dot_dir(operand.as_os_str()).0?;
+    let mut dir: PathBuf = if start.is_empty() {
+        PathBuf::from("/")
+    } else {
+        path_from_bytes(start)
+            .components()
+            .filter(|part| !matches!(part, Component::CurDir))
+            .collect()
+    };
+    if dir.as_os_str().is_empty() {
+        dir.push(".");
+    }
+    chdir_error(&dir.join(".")).map(|error| (dir, error))
 }
 
 /// The error `chdir` reports for the directory `probe` (`<dir>/.`) names.

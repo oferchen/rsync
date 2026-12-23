@@ -1,38 +1,41 @@
 //! The destination-directory decision of upstream's `get_local_name()`.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyPlan};
 
 use super::metadata::{
-    compute_relative_paths, operand_link_stat, operand_stat_path, resolve_effective_metadata,
+    compute_relative_paths, operand_dir_failure, operand_link_stat, operand_stat_path,
+    resolve_effective_metadata,
 };
 
 /// One operand that reaches upstream's first file list.
 pub(super) struct ListedOperand {
     /// Its index in `plan.sources()`.
     pub(super) index: usize,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     occurrences: usize,
     /// Whether it is a directory; a `--delete-missing-args` entry is not.
     pub(super) is_dir: bool,
     /// Whether the walk descends into it: a directory under `-r`, or a
     /// trailing-slash directory under `-d`.
-    expands: bool,
+    pub(super) expands: bool,
     /// Whether it names its contents (`src/`, `.`) rather than itself.
     copy_contents: bool,
     /// Whether `--relative` lists its leading directories with it
     /// (flist.c:2979-2997; protocol 30+ forces `implied_dirs`, flist.c:2780-2781).
     has_implied_dirs: bool,
     /// Its name in the file list, the prefix of its children.
-    listed: Option<PathBuf>,
+    pub(super) listed: Option<PathBuf>,
 }
 
 /// The operands of upstream's first file list (flist.c:2948-2966), in order:
 /// every operand `link_stat()` can read, minus those the filter rules or the
 /// `skipping directory` gate drop. A missing operand is listed only under
-/// `--delete-missing-args`, as a mode-0 entry (flist.c:2952-2955).
+/// `--delete-missing-args`, as a mode-0 entry (flist.c:2952-2966); one that
+/// cannot be reached for another reason is a read error.
 pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Vec<ListedOperand> {
     let mut operands = Vec::new();
     for (index, (source, &occurrences)) in plan
@@ -51,7 +54,13 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
                     Err(_) => continue,
                 }
             }
-            Err(_) if context.delete_missing_args_enabled() => None,
+            Err(error)
+                if context.delete_missing_args_enabled()
+                    && error.kind() == io::ErrorKind::NotFound
+                    && operand_dir_failure(context, source).is_none() =>
+            {
+                None
+            }
             Err(_) => continue,
         };
         let is_dir = file_type.is_some_and(|file_type| file_type.is_dir());

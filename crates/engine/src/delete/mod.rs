@@ -33,6 +33,7 @@
 mod cohort_batcher;
 mod cohort_index;
 mod context;
+mod devices;
 pub mod emitter;
 mod error;
 mod extras;
@@ -46,6 +47,7 @@ mod traversal;
 pub use cohort_batcher::{CohortBatch, CohortBatchEntry, CohortBatcher};
 pub use cohort_index::CohortIndex;
 pub use context::{DeleteContext, DrainOutcome, EmitterTiming};
+pub use devices::DeleteDevices;
 pub use emitter::{
     CohortDeleteRecord, DeleteEmitter, DeleteEvent, DeleteFailure, DeleteFs,
     EMITTER_PARTIAL_EXIT_CODE, EMITTER_VANISHED_EXIT_CODE, EmitterErrorPolicy, RealDeleteFs,

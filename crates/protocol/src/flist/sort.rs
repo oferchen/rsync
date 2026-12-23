@@ -412,16 +412,22 @@ pub(super) fn resolve_duplicate(
         // flags from the dropped duplicate. upstream: flist.c:3628-3632
         // (!am_sender) `fp->flags |= file->flags & (FLAG_TOP_DIR|FLAG_CONTENT_DIR)`.
         // TOP_DIR scopes --delete, so a surviving duplicate that lost it could
-        // wrongly become delete-eligible. (oc collapses upstream's separate
-        // FLAG_IMPLIED_DIR into the top_dir/content_dir state at read time, so
-        // only these two flags are represented here.)
+        // wrongly become delete-eligible.
+        //
+        // There is no separate FLAG_IMPLIED_DIR here: a top directory without
+        // content is an implied parent (flist.c:1480-1485), not FLAG_TOP_DIR.
+        // Merged with its recursed copy it must not turn into a top directory,
+        // which would open its filesystem to `-x --delete`. Without content on
+        // either side it stays implied only if both are (flist.c:3632).
         (true, true) => {
-            if read.top_dir() {
-                write.set_top_dir(true);
-            }
-            if read.content_dir() {
-                write.set_content_dir(true);
-            }
+            let content = write.content_dir() || read.content_dir();
+            let top = if content {
+                (write.top_dir() && write.content_dir()) || (read.top_dir() && read.content_dir())
+            } else {
+                write.top_dir() && read.top_dir()
+            };
+            write.set_top_dir(top);
+            write.set_content_dir(content);
             stats.flags_merged += 1;
             false
         }
@@ -845,6 +851,40 @@ mod tests {
         assert!(cleaned[0].is_active());
         assert!(cleaned[0].top_dir(), "survivor must inherit TOP_DIR");
         assert!(!cleaned[1].is_active());
+    }
+
+    /// `-R d/ d/a/b/` lists `d/a` twice: implied by the second operand and
+    /// recursed into from the first. Neither names it on the command line, so
+    /// the survivor has content but is no top directory, in either order.
+    ///
+    /// upstream: flist.c:1480-1485 with the merge at flist.c:3628-3632.
+    #[test]
+    fn flist_clean_keeps_an_implied_parent_out_of_the_top_dirs() {
+        // (top, content) of the pair, and of the survivor. (true, false) is an
+        // implied parent.
+        for (first, second, merged) in [
+            ((true, false), (false, true), (false, true)),
+            ((false, true), (true, false), (false, true)),
+            ((true, false), (true, true), (true, true)),
+            ((true, true), (true, false), (true, true)),
+            ((true, false), (true, false), (true, false)),
+            ((true, false), (false, false), (false, false)),
+        ] {
+            let entries = [first, second]
+                .map(|(top, content)| {
+                    let mut dir = make_dir("d/a");
+                    dir.set_top_dir(top);
+                    dir.set_content_dir(content);
+                    dir
+                })
+                .to_vec();
+            let (cleaned, _) = flist_clean(entries, false, false);
+            assert_eq!(
+                (cleaned[0].top_dir(), cleaned[0].content_dir()),
+                merged,
+                "{first:?} then {second:?}"
+            );
+        }
     }
 
     #[test]

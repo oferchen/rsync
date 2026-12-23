@@ -28,6 +28,7 @@ use super::sync_xattrs_if_requested;
 #[cfg(all(any(unix, windows), feature = "acl"))]
 use super::{apply_source_acls_if_requested, sync_acls_if_requested};
 
+use super::executor::non_empty_path;
 use super::{
     BackupCopyError, BackupCopyStep, BackupDirCache, BackupFailure, CopyComparison, DeleteTiming,
     DestinationWriteGuard, HardLinkTracker, LiteralLatch, LocalCopyAction, LocalCopyArgumentError,
@@ -351,6 +352,33 @@ pub(crate) struct CopyContext<'a> {
     /// once (generator.c:1924-1927), so the second visit must not re-sweep -
     /// under `--dry-run` a re-sweep would even report the same deletion twice.
     swept_directories: HashSet<PathBuf>,
+    /// Destinations of the command-line directories under `-x --delete`, each
+    /// with whether this run creates it. See `note_delete_top_dir`.
+    #[cfg(unix)]
+    delete_top_dirs: HashMap<PathBuf, bool>,
+    /// The other directories this run creates under `-x --delete`. See
+    /// `note_delete_created_dir`.
+    #[cfg(unix)]
+    delete_created_dirs: HashSet<PathBuf>,
+    /// Filesystems the `-x` delete pass has opened, once it has begun.
+    #[cfg(unix)]
+    delete_devices: Option<crate::delete::DeleteDevices>,
+    /// The same rule advanced as the walk reaches each directory, also where
+    /// the deletions themselves are put off. See `make_room_device`.
+    #[cfg(unix)]
+    delete_walk_devices: Option<crate::delete::DeleteDevices>,
+    /// The directories of the delete pass in file-list order, each with the
+    /// device the pass is on after it. See `set_delete_pass_dirs`.
+    #[cfg(unix)]
+    delete_pass_replay: Option<Vec<(protocol::flist::FileEntry, u64)>>,
+    /// The directory a source read error ends the delete pass at. See
+    /// `stop_delete_pass_at`.
+    delete_pass_stop: Option<protocol::flist::FileEntry>,
+    /// `true` when the operands are not walked in file-list order. An operand
+    /// then opens its filesystem to its own directories only, so that the
+    /// order can never make the pass delete more than upstream does.
+    #[cfg(unix)]
+    operands_out_of_list_order: bool,
     /// Absolute destination paths already produced by an earlier source
     /// operand in this multi-source run. upstream: flist.c:3618-3636
     /// flist_sort_and_clean() drops a later duplicate name from the merged
@@ -370,6 +398,10 @@ pub(crate) struct CopyContext<'a> {
     /// path's same-filesystem gate. `None` means verified but device not yet
     /// resolved.
     verified_parents: HashMap<PathBuf, Option<u64>>,
+    /// The outermost directory a dry run found missing, or held by a
+    /// non-directory: everything below it is missing too and is not looked up.
+    /// upstream: generator.c:1651 `dry_missing_dir`.
+    dry_missing_dir: Option<PathBuf>,
     /// Relative paths of implied parent directories already surfaced as flist
     /// entries during this transfer (`--relative`). Upstream's
     /// `send_implied_dirs()` (flist.c:2444) relies on `lastpath` plus
@@ -930,6 +962,7 @@ pub(crate) enum BackupStrategy {
 }
 
 include!("context_impl/state.rs");
+include!("context_impl/delete_boundary.rs");
 include!("context_impl/batch_setup.rs");
 include!("context_impl/token_stream.rs");
 include!("context_impl/link_dest.rs");
@@ -1122,14 +1155,6 @@ impl DirectoryFilterGuard {
             dynamic_active,
             cleared_restores: Vec::new(),
         }
-    }
-
-    /// Attaches the pre-clear layer contents captured during a
-    /// destination-deletion load so drop can restore them after the per-index
-    /// pop. Empty on the source-side path.
-    fn with_cleared_restores(mut self, cleared_restores: Vec<ClearedLayerRestore>) -> Self {
-        self.cleared_restores = cleared_restores;
-        self
     }
 
     /// Number of static layer indices this guard will restore on drop because a
