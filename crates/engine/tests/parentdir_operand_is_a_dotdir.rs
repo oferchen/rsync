@@ -16,8 +16,8 @@
 //! # Scope: NOT under `--relative`
 //!
 //! The rule sits in the arm `--relative` short-circuits past
-//! (`flist.c:2821-2823`); a `..` in the ACTIVE part of a `--relative` operand is
-//! rejected instead, at `flist.c:2898-2907`. `parent_dir_rule_is_scoped_to_non_relative`
+//! (`flist.c:2832-2834`); a `..` in the ACTIVE part of a `--relative` operand is
+//! rejected instead, at `flist.c:2909-2918`. `parent_dir_rule_is_scoped_to_non_relative`
 //! pins that boundary.
 //!
 //! # Upstream Reference
@@ -270,14 +270,9 @@ fn a_basename_ending_in_two_dots_is_not_a_parent_dir_component() {
 }
 
 /// The rule is scoped to NON-relative operands, because upstream's marker chain
-/// is: `flist.c:2821-2823` forces `NORMAL_NAME` under `--relative` before the
-/// `..` arm is reached, and `flist.c:2898-2907` rejects the operand outright
+/// is: `flist.c:2832-2834` forces `NORMAL_NAME` under `--relative` before the
+/// `..` arm is reached, and `flist.c:2909-2918` rejects the operand outright
 /// with `found ".." dir in relative path: %s` / `exit_cleanup(RERR_SYNTAX)`.
-///
-/// oc does not implement that rejection yet (MEASURED: rsync 3.5.1 exits 1,
-/// oc exits 23 - a KNOWN residual divergence, unchanged by this fix). What this
-/// cell pins is only the SCOPE: `--relative` must not quietly acquire contents
-/// semantics, which upstream never grants it.
 #[test]
 fn parent_dir_rule_is_scoped_to_non_relative() {
     let (_temp, base, to) = fixture();
@@ -290,11 +285,14 @@ fn parent_dir_rule_is_scoped_to_non_relative() {
 
     let result = plan.execute_with_report(LocalCopyExecution::Apply, relative);
 
+    let error = result.err().expect("a `..` operand is refused");
+    assert_eq!(error.exit_code(), 1, "{error}");
     assert!(
-        result.is_err(),
-        "under `--relative` upstream REJECTS a `..` operand (flist.c:2909-2918); \
-         it must not be granted the DOTDIR contents semantics of the \
-         non-relative arm. Destination held: {:?}",
-        snapshot(&to),
+        matches!(
+            error.kind(),
+            LocalCopyErrorKind::ParentDirInRelativePath { .. }
+        ),
+        "{error}"
     );
+    assert_eq!(snapshot(&to), Vec::<String>::new());
 }

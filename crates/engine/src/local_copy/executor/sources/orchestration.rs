@@ -614,6 +614,7 @@ pub(crate) fn copy_sources(
     let result = {
         let context = &mut context;
         (|| -> Result<Option<LocalCopyError>, LocalCopyError> {
+            refuse_parent_dir_operands(context.options(), plan)?;
             let multiple_sources = plan.sources().len() > 1;
             let destination_path = plan.destination_spec().path();
             // upstream: main.c:725 get_local_name() returns NULL under list_only,
@@ -979,6 +980,27 @@ pub(crate) fn copy_sources(
             Err(error)
         }
     }
+}
+
+/// Refuses a `--relative` operand whose name would hold a `..`, before anything
+/// is deleted, copied or created: upstream's sender exits while the receiver
+/// still waits for the first file list. A `--files-from` line has lost its `..`
+/// components by now.
+///
+/// upstream: flist.c:2909-2918, and flist.c:2822 for the lines.
+fn refuse_parent_dir_operands(
+    options: &LocalCopyOptions,
+    plan: &LocalCopyPlan,
+) -> Result<(), LocalCopyError> {
+    if !options.relative_paths_enabled() || options.files_from_enabled() {
+        return Ok(());
+    }
+    plan.sources()
+        .iter()
+        .find_map(|source| crate::operand::refused_relative_name(source.path().as_os_str()))
+        .map_or(Ok(()), |name| {
+            Err(LocalCopyError::parent_dir_in_relative_path(name))
+        })
 }
 
 /// Holds a failure to enter the destination for the end of the operand loop and

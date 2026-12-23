@@ -598,6 +598,107 @@ mod delete_with_a_failing_operand {
         fatal_merge_file(". missing\n", |_, _| {});
     }
 
+    /// Runs `s/b`, `extra` with `--relative` in every delete mode and asserts
+    /// that the run is refused by `name` with nothing deleted or copied.
+    #[track_caller]
+    fn refused_relative_operand(
+        extra: &str,
+        name: &str,
+        options: impl Fn(LocalCopyOptions) -> LocalCopyOptions,
+    ) {
+        for timing in TIMINGS {
+            for inc_recurse in [false, true] {
+                for mode in [LocalCopyExecution::DryRun, LocalCopyExecution::Apply] {
+                    let cell = format!("{extra} {timing:?} {inc_recurse} {mode:?}");
+                    let temp = fixture();
+                    let root = |operand: &str| {
+                        let mut arg = temp.path().join("s").into_os_string();
+                        arg.push("/./");
+                        arg.push(operand);
+                        arg
+                    };
+                    let dest = temp.path().join("d");
+                    let args = [root("b"), root(extra), dest.clone().into_os_string()];
+                    let error = LocalCopyPlan::from_operands_with_relative(&args, true)
+                        .expect("plan")
+                        .execute_with_options(
+                            mode,
+                            options(
+                                self::options(timing)
+                                    .inc_recurse(inc_recurse)
+                                    .relative_paths(true),
+                            ),
+                        )
+                        .expect_err("refused operand");
+                    assert_eq!(error.exit_code(), 1, "{cell}: {error}");
+                    assert_eq!(
+                        error.to_string(),
+                        format!("found \"..\" dir in relative path: {name}"),
+                        "{cell}"
+                    );
+                    for dir in [".", "a", "b", "z"] {
+                        assert!(dest.join(dir).join("old").exists(), "{cell}: {dir}/old");
+                        assert!(!dest.join(dir).join("k").exists(), "{cell}: {dir}/k");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The sender exits on such an operand while it builds the first file list,
+    /// so the operands ahead of it are neither swept nor copied, whether or not
+    /// the name exists and whatever a missing argument would do.
+    ///
+    /// upstream: flist.c:2909-2918.
+    #[test]
+    fn a_parent_dir_in_a_later_relative_operand_ends_the_run() {
+        refused_relative_operand("b/../no", "b/../no", |options| options);
+        refused_relative_operand("q/../b/", "q/../b", |options| options);
+        refused_relative_operand("b/../no", "b/../no", |options| {
+            options.ignore_missing_args(true)
+        });
+        refused_relative_operand("b/../no", "b/../no", |options| {
+            options.delete_missing_args(true)
+        });
+    }
+
+    /// A `..` ahead of the `/./` only says where the name starts, and the
+    /// source directory of `--files-from` is no name at all.
+    ///
+    /// upstream: flist.c:2822 and flist.c:2874-2884.
+    #[test]
+    fn a_parent_dir_outside_the_relative_name_is_accepted() {
+        let run = |operand: &str, files_from: bool| {
+            let temp = fixture();
+            let args =
+                [temp.path().join(operand), temp.path().join("d")].map(PathBuf::into_os_string);
+            let result = LocalCopyPlan::from_operands_with_relative(&args, true)
+                .expect("plan")
+                .execute_with_options(
+                    LocalCopyExecution::Apply,
+                    LocalCopyOptions::default()
+                        .relative_paths(true)
+                        .files_from(files_from),
+                );
+            (temp, result)
+        };
+        let (temp, result) = run("s/q/.././b", false);
+        result.expect("the name is `b`");
+        assert!(temp.path().join("d/b/k").exists());
+
+        // The source directory `s/./q/..` with the line `b`.
+        let (_temp, result) = run("s/./q/.././b", true);
+        if let Err(error) = result {
+            assert!(
+                !matches!(
+                    error.kind(),
+                    LocalCopyErrorKind::ParentDirInRelativePath { .. }
+                ),
+                "{error}"
+            );
+        }
+    }
+
     #[cfg(unix)]
     mod read_errors {
         use super::*;
