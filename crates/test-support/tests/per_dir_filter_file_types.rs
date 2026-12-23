@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use tempfile::TempDir;
@@ -282,10 +282,10 @@ fn a_fifo_ends_a_daemon_session_at_every_protocol() {
 
 /// Passes one connection on to `daemon`, and nothing the client sends once the
 /// daemon has printed `text`. The daemon's side stays open until it closes it.
-fn silencing_relay(daemon: u16, text: &'static str) -> u16 {
+fn silencing_relay(daemon: u16, text: &'static str) -> (u16, JoinHandle<io::Result<bool>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind relay");
     let port = listener.local_addr().expect("relay address").port();
-    thread::spawn(move || -> io::Result<()> {
+    let relay = thread::spawn(move || -> io::Result<bool> {
         let (mut client, _) = listener.accept()?;
         let mut server = TcpStream::connect(("127.0.0.1", daemon))?;
         let silent = Arc::new(AtomicBool::new(false));
@@ -308,7 +308,9 @@ fn silencing_relay(daemon: u16, text: &'static str) -> u16 {
         loop {
             let count = server.read(&mut buffer).unwrap_or(0);
             if count == 0 {
-                return client.shutdown(Shutdown::Both);
+                // Fails when the client has already gone.
+                let _ = client.shutdown(Shutdown::Both);
+                return Ok(silent.load(Ordering::SeqCst));
             }
             seen.extend_from_slice(&buffer[..count]);
             if seen.windows(text.len()).any(|part| part == text.as_bytes()) {
@@ -318,7 +320,7 @@ fn silencing_relay(daemon: u16, text: &'static str) -> u16 {
             let _ = client.write_all(&buffer[..count]);
         }
     });
-    port
+    (port, relay)
 }
 
 /// A client that neither answers nor hangs up does not hold a stopped session.
@@ -342,12 +344,12 @@ fn a_silent_client_does_not_hold_a_stopped_session() {
             ),
         );
         let daemon = OcDaemon::builder(&conf).spawn().expect("spawn daemon");
-        let relay = silencing_relay(daemon.port(), "it is a FIFO");
+        let (port, relay) = silencing_relay(daemon.port(), "it is a FIFO");
         let mut client = Command::new(oc_rsync_bin())
             .args(["-r", "--delete"])
             .arg(format!("--protocol={protocol}"))
             .arg(format!("{at}/src/"))
-            .arg(format!("rsync://127.0.0.1:{relay}/dst/"))
+            .arg(format!("rsync://127.0.0.1:{port}/dst/"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -358,6 +360,9 @@ fn a_silent_client_does_not_hold_a_stopped_session() {
         client.wait().expect("reap client");
         let status = status.unwrap_or_else(|error| panic!("{protocol}: session runs: {error}"));
         assert_eq!(status.trim(), "11", "{protocol}");
+        // Without this a client that was never silenced would pass too.
+        let silenced = relay.join().expect("join relay").expect("relay runs");
+        assert!(silenced, "{protocol}: the client was still heard");
         assert_eq!(left(root), ENTRIES, "{protocol}");
     }
 }
