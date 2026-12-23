@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tempfile::TempDir;
+use test_support::inetd_server::{InetdCommand, InetdServer, reserve_port};
 use test_support::{UpstreamVersion, create_tempdir, oc_rsync_bin, require_upstream_rsync};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +48,29 @@ enum List {
     Stdin(&'static [u8]),
 }
 
+impl List {
+    /// The comment lines the sender takes for names. A server that sends reads
+    /// the list from the connection, where a comment is a name like any other.
+    ///
+    /// upstream: flist.c `send_file_list()` - `RL_DUMP_COMMENTS` only when
+    /// `!reading_remotely`.
+    fn comments_taken_as_names(self, mode: Mode) -> Vec<String> {
+        let (List::File(bytes) | List::Stdin(bytes)) = self else {
+            return Vec::new();
+        };
+        if !matches!(mode, Mode::Pull | Mode::DaemonPull) {
+            return Vec::new();
+        }
+        let text = std::str::from_utf8(bytes).expect("list is utf-8");
+        text.lines()
+            .filter(|line| line.starts_with(['#', ';']))
+            .map(|line| format!("/src/{line}"))
+            .collect()
+    }
+}
+
+/// A comment line names nothing where the client sends. On a pull it is the
+/// name of a missing file.
 const EMPTY_LISTS: [List; 5] = [
     List::File(b""),
     List::File(b"\n\n"),
@@ -60,6 +84,8 @@ const EMPTY_LISTS: [List; 5] = [
 struct Outcome {
     code: Option<i32>,
     stdout: String,
+    /// The names of the `link_stat` failures, below the fixture's root.
+    missing: Vec<String>,
     source: Vec<String>,
     destination: Vec<String>,
 }
@@ -74,6 +100,7 @@ fn expected(destination: &[&str]) -> Outcome {
     Outcome {
         code: Some(0),
         stdout: String::new(),
+        missing: Vec::new(),
         source: owned(&SOURCE),
         destination: owned(destination),
     }
@@ -129,6 +156,46 @@ impl Fixture {
         }
     }
 
+    /// The config of a daemon whose module `m` is the whole fixture.
+    fn daemon_config(&self) -> PathBuf {
+        let conf = self.root.join("rsyncd.conf");
+        fs::write(
+            &conf,
+            format!(
+                "use chroot = no\n[m]\npath = {}\nread only = no\n",
+                self.root.display()
+            ),
+        )
+        .expect("write config");
+        conf
+    }
+
+    /// Pulls `source` with an empty list from a daemon on a TCP socket.
+    ///
+    /// The transport decides the exit code of a refusal: over TCP the client
+    /// gets the sender's own code, over a remote shell rsync 3.5.2 may only see
+    /// the connection close (cleanup.c, io.c `noop_io_until_death()`).
+    fn pull_nothing_over_tcp(
+        &self,
+        client: &Path,
+        server: &Path,
+        source: &str,
+        destination: &str,
+    ) -> (Option<i32>, String, String) {
+        let port = reserve_port().expect("reserve a port");
+        let daemon = InetdCommand::discarding_stderr(server)
+            .expect("daemon command")
+            .arg(format!("--config={}", self.daemon_config().display()));
+        let _daemon = InetdServer::start_reserved(port, daemon).expect("start daemon");
+        let mut command = Command::new(client);
+        command.current_dir(&self.root).arg("-r");
+        self.add_list(&mut command, List::File(b""));
+        command
+            .arg(format!("rsync://127.0.0.1:{port}/m/{source}"))
+            .arg(destination);
+        Self::run(command)
+    }
+
     /// The command for `mode`, up to but without the list and the operands.
     fn command(&self, client: &Path, server: &Path, mode: Mode) -> Command {
         let mut command = Command::new(client);
@@ -141,15 +208,7 @@ impl Fixture {
                 command.arg(format!("--rsync-path={}", server.display()));
             }
             Mode::DaemonPush | Mode::DaemonPull => {
-                let conf = self.root.join("rsyncd.conf");
-                fs::write(
-                    &conf,
-                    format!(
-                        "use chroot = no\n[m]\npath = {}\nread only = no\n",
-                        self.root.display()
-                    ),
-                )
-                .expect("write config");
+                let conf = self.daemon_config();
                 script(
                     &shell,
                     &format!(
@@ -202,9 +261,19 @@ impl Fixture {
     fn outcome(&self, command: Command) -> Outcome {
         let (code, stdout, stderr) = Self::run(command);
         eprintln!("exit {code:?}, stderr: {stderr}");
+        let missing = stderr
+            .lines()
+            .filter_map(|line| line.split_once("link_stat \"")?.1.split_once('"'))
+            .filter(|(_, cause)| cause.ends_with(" failed: No such file or directory (2)"))
+            .map(|(name, _)| {
+                let root = self.root.to_str().expect("utf-8 root");
+                name.strip_prefix(root).unwrap_or(name).to_owned()
+            })
+            .collect();
         Outcome {
             code,
             stdout,
+            missing,
             source: tree(&self.root.join("src")),
             destination: tree(&self.root.join("dst")),
         }
@@ -232,9 +301,14 @@ fn check(options: &[&str], list: List, destination: &[&str]) {
             command.args(options);
             fixture.add_list(&mut command, list);
             command.args(fixture.operands(mode, "src/", "dst/"));
+            let mut expected = expected(destination);
+            expected.missing = list.comments_taken_as_names(mode);
+            if !expected.missing.is_empty() {
+                expected.code = Some(23);
+            }
             assert_eq!(
                 fixture.outcome(command),
-                expected(destination),
+                expected,
                 "{mode:?} {options:?} {list:?}: {} to {}",
                 client.display(),
                 server.display()
@@ -371,7 +445,8 @@ fn a_remote_list_is_refused_for_a_local_copy() {
 }
 
 /// The source argument is still entered before the list is read, so a missing
-/// one ends the run with exit 3 and the destination is not created.
+/// one ends the run with exit 3 and nothing is created, copied or deleted. The
+/// daemon is asked over TCP; see [`Fixture::pull_nothing_over_tcp`].
 ///
 /// upstream: flist.c:2799-2803.
 #[test]
@@ -383,18 +458,19 @@ fn an_empty_list_still_needs_an_enterable_source() {
                 ("src/a", "Not a directory (20)"),
             ] {
                 let fixture = Fixture::new();
-                let mut command = fixture.command(&client, &server, mode);
-                command.arg("-r");
-                fixture.add_list(&mut command, List::File(b""));
-                command.args(fixture.operands(mode, source, "new/"));
-                let (code, _, stderr) = Fixture::run(command);
-                let cell = format!("{mode:?} {source}: {stderr}");
-                // On a pull the sender is the other process, and its client
-                // only sees the connection close.
-                let expected = match mode {
-                    Mode::Local | Mode::Push | Mode::DaemonPush => 3,
-                    Mode::Pull | Mode::DaemonPull => 12,
+                let (code, _, stderr) = if mode == Mode::DaemonPull {
+                    fixture.pull_nothing_over_tcp(&client, &server, source, "new/")
+                } else {
+                    let mut command = fixture.command(&client, &server, mode);
+                    command.arg("-r");
+                    fixture.add_list(&mut command, List::File(b""));
+                    command.args(fixture.operands(mode, source, "new/"));
+                    Fixture::run(command)
                 };
+                let cell = format!("{mode:?} {source}: {stderr}");
+                // On a pull over a remote shell the sender is the other
+                // process, and its client only sees the connection close.
+                let expected = if mode == Mode::Pull { 12 } else { 3 };
                 assert_eq!(code, Some(expected), "{cell}");
                 assert!(
                     stderr.contains("[sender] change_dir \"")
@@ -405,6 +481,7 @@ fn an_empty_list_still_needs_an_enterable_source() {
                 );
                 assert!(!fixture.root.join("new").exists(), "{cell}");
                 assert_eq!(tree(&fixture.root.join("src")), SOURCE, "{cell}");
+                assert_eq!(tree(&fixture.root.join("dst")), DESTINATION, "{cell}");
             }
         }
     }
@@ -429,13 +506,9 @@ fn a_daemon_source_that_leaves_the_module_is_refused() {
             fs::create_dir(outside.path().join("there")).expect("mkdir outside");
             symlink(outside.path(), fixture.root.join("out")).expect("symlink out");
             symlink("src", fixture.root.join("in")).expect("symlink in");
-            let mut command = fixture.command(&client, &server, Mode::DaemonPull);
-            command.arg("-r");
-            fixture.add_list(&mut command, List::File(b""));
-            command.args(fixture.operands(Mode::DaemonPull, source, "dst/"));
-            let (code, _, stderr) = Fixture::run(command);
+            let (code, _, stderr) = fixture.pull_nothing_over_tcp(&client, &server, source, "dst/");
             let cell = format!("{source}: {stderr}");
-            assert_eq!(code, Some(if refused { 12 } else { 0 }), "{cell}");
+            assert_eq!(code, Some(if refused { 3 } else { 0 }), "{cell}");
             assert_eq!(
                 stderr.contains(&format!(
                     "[sender] change_dir \"{source}\" (in m) failed: Too many levels of symbolic links ("
@@ -443,6 +516,7 @@ fn a_daemon_source_that_leaves_the_module_is_refused() {
                 refused,
                 "{cell}"
             );
+            assert_eq!(tree(&fixture.root.join("src")), SOURCE, "{cell}");
             assert_eq!(tree(&fixture.root.join("dst")), DESTINATION, "{cell}");
         }
     }
