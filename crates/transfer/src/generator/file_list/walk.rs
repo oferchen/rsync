@@ -16,10 +16,11 @@ use std::path::{Path, PathBuf};
 use logging::{debug_log, info_log};
 use protocol::flist::ProcessRole;
 
-use crate::full_fname::full_fname_path;
+use crate::full_fname::{full_fname_dot_entry, full_fname_path};
 use crate::role_trailer::error_location;
 
 use super::super::GeneratorContext;
+use super::super::LineDir;
 use super::super::io_error_flags;
 use super::super::protocol_io::SenderDiagnostic;
 use super::NameType;
@@ -369,15 +370,15 @@ impl GeneratorContext {
         self.add_io_error(io_error_flags::IOERR_GENERAL);
     }
 
-    /// Enters the directory part of a `--files-from` line and returns that
-    /// directory's attributes.
+    /// Enters the directory part of a `--files-from` line.
     ///
     /// A daemon module rule that hides the directory, or any directory above
-    /// it, fails it with `ENOENT`. Under a confinement root every component is
-    /// resolved beneath the root, so a symlink leading out of it fails with
-    /// `ELOOP`; otherwise the path is followed as a plain `chdir()` follows
-    /// it. The attributes come from the opened directory itself, which is what
-    /// upstream's later stat of `.` reads.
+    /// it, fails it with `ENOENT`. A daemon resolves every component beneath
+    /// the module, so a symlink leading out of it fails with `ELOOP`. Any other
+    /// sender follows the path as a plain `chdir()` does; while the ownership
+    /// walk is active under `--confine-root` the directory is held, and its
+    /// stat of `.` fails with `ELOOP` when it lies outside the root, however
+    /// the source argument is spelled.
     ///
     /// # Upstream Reference
     ///
@@ -386,14 +387,17 @@ impl GeneratorContext {
     /// - `util1.c:1430-1446` `change_dir()` - a daemon resolves a relative
     ///   directory through `secure_relative_dirfd()`; a sender otherwise
     ///   calls plain `chdir()` (`util1.c:1394`)
-    pub(in crate::generator) fn enter_files_from_dir(
-        &self,
-        dir: &Path,
-    ) -> io::Result<fast_io::EntryMetadata> {
+    /// - `syscall.c:449-462` `ona_open()` - the later stat of `.` judges
+    ///   `getcwd()`
+    pub(in crate::generator) fn enter_files_from_dir(&self, dir: &Path) -> io::Result<LineDir> {
         if self.filter_chain.daemon_hides_operand(dir, true, true) {
             // ENOENT is 2 on every Unix this builds for, and raw 2 is
             // ERROR_FILE_NOT_FOUND on Windows; both map to `NotFound`.
             return Err(io::Error::from_raw_os_error(2));
+        }
+        #[cfg(unix)]
+        if self.filesfrom_owner_walk_active() && self.confine_root().is_some() {
+            return fast_io::FilesFromBase::enter(dir).map(LineDir::Held);
         }
         #[cfg(unix)]
         if let Some(root) = self.confine_root()
@@ -406,16 +410,36 @@ impl GeneratorContext {
                 fast_io::dir_sandbox::ConfinePolicy::operator_trusted(),
             )?;
             return fast_io::fstatat_follow(entered.root_dirfd(), std::ffi::OsStr::new("."))
-                .map(fast_io::EntryMetadata::At);
+                .map(|metadata| LineDir::Entered(fast_io::EntryMetadata::At(metadata)));
         }
         // `dir/.` resolves only when `dir` may be searched, which is what
         // `chdir()` requires; a stat of `dir` itself does not ask for it.
         let metadata = std::fs::metadata(dir.join("."))?;
         if metadata.is_dir() {
-            Ok(metadata.into())
+            Ok(LineDir::Entered(metadata.into()))
         } else {
             Err(not_a_directory())
         }
+    }
+
+    /// Reports a failed stat of `.` inside the entered directory `dir`.
+    ///
+    /// `call` is upstream's text ahead of the name: `link_stat ` for a dot-dir
+    /// line, `readlink_stat(` for the implied `.`.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2954-2955` `send_file_list()` - `link_stat %s failed`
+    /// - `flist.c:1697` `make_file()` - `readlink_stat(%s) failed`
+    pub(super) fn report_dot_stat_error(&mut self, call: &str, dir: &Path, error: &io::Error) {
+        let close = if call.ends_with('(') { ")" } else { "" };
+        let text = format!(
+            "rsync: [sender] {call}{}{close} failed: {}\n",
+            full_fname_dot_entry(dir, self.full_fname_paths()),
+            engine::local_copy::upstream_io_error(error),
+        );
+        self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
+        self.add_io_error(io_error_flags::IOERR_GENERAL);
     }
 
     /// Upstream's `xfer_dirs` gate on a top-level directory argument.
@@ -511,11 +535,17 @@ impl GeneratorContext {
         // the directory change_pathname() just entered, so the attributes
         // taken while entering it are the answer.
         let entered = self.files_from_dir_metadata.take();
+        let names_dot = entered.is_some();
+        #[cfg(unix)]
+        let names_dot = names_dot
+            || self
+                .files_from_base
+                .as_deref()
+                .is_some_and(|held| held.path() == path);
         let resolved = entered
-            .map_or_else(
-                || self.resolve_symlink_metadata(path, base, name_type.follows_symlink()),
-                Ok,
-            )
+            .unwrap_or_else(|| {
+                self.resolve_symlink_metadata(path, base, name_type.follows_symlink())
+            })
             .and_then(|metadata| {
                 if !name_type.is_dotdir()
                     && self.filter_chain.daemon_hides_operand(
@@ -616,6 +646,12 @@ impl GeneratorContext {
                         Ok(false)
                     }
                 }
+            }
+            // upstream: flist.c:2954-2955 - a dot-dir line is reported as `.`
+            // inside the directory it entered.
+            Err(e) if names_dot => {
+                self.report_dot_stat_error("link_stat ", path, &e);
+                Ok(false)
             }
             Err(e) => {
                 // Non-ENOENT error: log as link_stat failure and record.
@@ -1292,6 +1328,11 @@ impl GeneratorContext {
         // `--copy-dirlinks`.
         #[cfg(unix)]
         if let Some(base) = self.files_from_base.as_deref() {
+            // upstream: flist.c:2948 - the base has been entered, so the line
+            // that names it is `.`; its path may end in a symlink.
+            if path == base.path() {
+                return base.dot_metadata();
+            }
             return base
                 .symlink_metadata(path, follow_dirlinks)
                 .map(fast_io::EntryMetadata::from);

@@ -114,6 +114,7 @@ pub(crate) use self::context::SenderFstatError;
 pub(crate) use self::context::sender_fstat_error;
 pub use self::diagnostics::{ndx_convert_totals, prepare_acl_totals, segment_dispatch_totals};
 pub use self::files_from_base::FilesFromBaseError;
+use self::files_from_base::LineDir;
 pub use self::item_flags::ItemFlags;
 pub use self::protocol_io::{
     calculate_duration_ms, read_signature_blocks, read_signature_blocks_keepalive,

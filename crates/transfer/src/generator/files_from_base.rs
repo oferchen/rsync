@@ -1,7 +1,33 @@
-//! The failure to enter the source argument of a `--files-from` transfer.
+//! The directories a `--files-from` transfer enters, and the failure to enter
+//! its source argument.
 
 use std::fmt;
 use std::io;
+
+/// The directory part of a `--files-from` line, entered.
+pub(in crate::generator) enum LineDir {
+    /// Entered as `chdir()` does; the confinement root judges it when `.` is
+    /// looked at.
+    #[cfg(unix)]
+    Held(fast_io::FilesFromBase),
+    /// The attributes read while entering it.
+    Entered(fast_io::EntryMetadata),
+}
+
+impl LineDir {
+    /// The attributes of `.` in this directory.
+    ///
+    /// # Errors
+    ///
+    /// `ELOOP` when the directory lies outside the confinement root.
+    pub(in crate::generator) fn dot(&self) -> io::Result<fast_io::EntryMetadata> {
+        match self {
+            #[cfg(unix)]
+            Self::Held(dir) => dir.dot_metadata(),
+            Self::Entered(metadata) => Ok(metadata.clone()),
+        }
+    }
+}
 
 /// A `--files-from` source argument the sender cannot enter.
 ///

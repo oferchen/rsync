@@ -86,6 +86,44 @@ impl FilesFromBase {
         })
     }
 
+    /// Enter the directory part of a list line.
+    ///
+    /// As [`Self::open`], and like `chdir()` it needs search permission. Where
+    /// the directory lies is judged by [`Self::dot_metadata`], not here.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`], plus the error of looking up `.` in the directory.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/util1.c:1394` `change_dir()` - a sender that is no daemon
+    ///   takes the plain `chdir()`.
+    pub fn enter(dir: &Path) -> io::Result<Self> {
+        let entered = Self::open(dir)?;
+        crate::fstatat_follow(entered.dir.as_fd(), OsStr::new("."))?;
+        Ok(entered)
+    }
+
+    /// The attributes of the held directory itself, as upstream's stat of `.`
+    /// reads them after its `chdir()`.
+    ///
+    /// They come from the descriptor: the path may end in a symlink to it.
+    ///
+    /// # Errors
+    ///
+    /// `ELOOP` when the directory lies outside the confinement root; otherwise
+    /// the stat's errno.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/flist.c:403-436` `filesfrom_link_stat()` of `.`
+    /// - `rsync-3.5.2/syscall.c:449-462` `ona_open()` - `getcwd()` is judged
+    pub fn dot_metadata(&self) -> io::Result<crate::EntryMetadata> {
+        let (dir, dot) = self.parent(Path::new(""))?;
+        crate::fstatat_follow(dir.as_fd(), &dot).map(crate::EntryMetadata::At)
+    }
+
     /// The base path this handle was opened for, as the operand spells it.
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -221,6 +259,18 @@ impl FilesFromBase {
             }
         }
         same_inode(std::fs::symlink_metadata(path)?, lstat.dev(), lstat.ino())
+    }
+
+    /// The target of a list entry that is a symlink, read through the walk.
+    ///
+    /// upstream: `rsync-3.5.2/flist.c:438-455` `filesfrom_readlink()`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::symlink_metadata`], plus the `readlinkat` error.
+    pub fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
+        let (parent, leaf) = self.parent(self.entry(path))?;
+        crate::readlinkat(parent.as_fd(), &leaf)
     }
 
     /// Open a list entry's content: the parent through the walk, the leaf
