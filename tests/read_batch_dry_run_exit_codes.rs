@@ -268,7 +268,7 @@ fn crafted_values() -> Vec<Crafted> {
             [b"\x90".to_vec(), ints(&[-6])].concat(),
         ),
         ("early end", TRANSFER_ROW, empty_update()),
-        // cleanup.c:254 keeps code 12 from the generator, which then finds the
+        // cleanup.c:243 keeps code 12 from the generator, which then finds the
         // pipe closed and says so.
         (
             COMPRESSED,
