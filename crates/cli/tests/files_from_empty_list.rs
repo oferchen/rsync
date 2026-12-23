@@ -90,6 +90,9 @@ struct Outcome {
     destination: Vec<String>,
 }
 
+/// The errno of a refused symlink. Its text differs between C libraries.
+const ELOOP: i32 = if cfg!(target_os = "linux") { 40 } else { 62 };
+
 const SOURCE: [&str; 4] = ["a=a", "d/", "d/f=f", "z=z"];
 const DESTINATION: [&str; 2] = ["d/", "d/extra=extra"];
 /// `DESTINATION` after the file `a` was copied into it.
@@ -139,6 +142,13 @@ struct Fixture {
     root: PathBuf,
 }
 
+impl Drop for Fixture {
+    /// The directory of [`Fixture::lock`] could not be removed as it is.
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(self.root.join("locked"), fs::Permissions::from_mode(0o755));
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         let guard = create_tempdir();
@@ -156,6 +166,14 @@ impl Fixture {
         }
     }
 
+    /// Adds the directory `locked`, of mode 000.
+    fn lock(&self) -> PathBuf {
+        let dir = self.root.join("locked");
+        fs::create_dir(&dir).expect("mkdir locked");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+        dir
+    }
+
     /// The config of a daemon whose module `m` is the whole fixture.
     fn daemon_config(&self) -> PathBuf {
         let conf = self.root.join("rsyncd.conf");
@@ -170,7 +188,8 @@ impl Fixture {
         conf
     }
 
-    /// Pulls `source` with an empty list from a daemon on a TCP socket.
+    /// Pulls `source` from a daemon on a TCP socket. `list` names an empty file
+    /// beside the module's `src`, as `list` on the client or `:/list`.
     ///
     /// The transport decides the exit code of a refusal: over TCP the client
     /// gets the sender's own code, over a remote shell rsync 3.5.2 may only see
@@ -179,6 +198,7 @@ impl Fixture {
         &self,
         client: &Path,
         server: &Path,
+        list: &str,
         source: &str,
         destination: &str,
     ) -> (Option<i32>, String, String) {
@@ -188,9 +208,11 @@ impl Fixture {
             .arg(format!("--config={}", self.daemon_config().display()));
         let _daemon = InetdServer::start_reserved(port, daemon).expect("start daemon");
         let mut command = Command::new(client);
-        command.current_dir(&self.root).arg("-r");
-        self.add_list(&mut command, List::File(b""));
+        fs::write(self.root.join("list"), b"").expect("write list");
         command
+            .current_dir(&self.root)
+            .arg("-r")
+            .arg(format!("--files-from={list}"))
             .arg(format!("rsync://127.0.0.1:{port}/m/{source}"))
             .arg(destination);
         Self::run(command)
@@ -444,30 +466,44 @@ fn a_remote_list_is_refused_for_a_local_copy() {
     }
 }
 
-/// The source argument is still entered before the list is read, so a missing
-/// one ends the run with exit 3 and nothing is created, copied or deleted. The
-/// daemon is asked over TCP; see [`Fixture::pull_nothing_over_tcp`].
+/// Runs an empty list, on the client and on the other host, against a source
+/// that cannot be entered. The daemon is asked over TCP; see
+/// [`Fixture::pull_nothing_over_tcp`].
 ///
-/// upstream: flist.c:2799-2803.
-#[test]
-fn an_empty_list_still_needs_an_enterable_source() {
+/// One pairing is left out: a daemon of oc-rsync does not read the list that a
+/// 3.5.2 client names on it (#9275).
+fn check_unenterable(source: &str, cause: &str) {
+    let oc = oc_rsync_bin();
     for (client, server) in pairings() {
         for mode in MODES {
-            for (source, cause) in [
-                ("gone", "No such file or directory (2)"),
-                ("src/a", "Not a directory (20)"),
-            ] {
+            for list_on_server in [false, true] {
+                let unread = mode == Mode::DaemonPull && client != oc && server == oc;
+                if list_on_server && (mode == Mode::Local || unread) {
+                    continue;
+                }
                 let fixture = Fixture::new();
+                fixture.lock();
+                fs::write(fixture.root.join("list"), b"").expect("write list");
+                let list = match mode {
+                    _ if !list_on_server => "list".to_owned(),
+                    Mode::DaemonPush | Mode::DaemonPull => ":/list".to_owned(),
+                    _ => format!(":{}/list", fixture.root.display()),
+                };
                 let (code, _, stderr) = if mode == Mode::DaemonPull {
-                    fixture.pull_nothing_over_tcp(&client, &server, source, "new/")
+                    fixture.pull_nothing_over_tcp(&client, &server, &list, source, "new/")
                 } else {
                     let mut command = fixture.command(&client, &server, mode);
-                    command.arg("-r");
-                    fixture.add_list(&mut command, List::File(b""));
-                    command.args(fixture.operands(mode, source, "new/"));
+                    command
+                        .arg("-r")
+                        .arg(format!("--files-from={list}"))
+                        .args(fixture.operands(mode, source, "new/"));
                     Fixture::run(command)
                 };
-                let cell = format!("{mode:?} {source}: {stderr}");
+                let cell = format!(
+                    "{mode:?} {source} {list}: {} to {}: {stderr}",
+                    client.display(),
+                    server.display()
+                );
                 // On a pull over a remote shell the sender is the other
                 // process, and its client only sees the connection close.
                 let expected = if mode == Mode::Pull { 12 } else { 3 };
@@ -485,6 +521,30 @@ fn an_empty_list_still_needs_an_enterable_source() {
             }
         }
     }
+}
+
+/// The source argument is still entered before the list is read, so a missing
+/// one ends the run with exit 3 and nothing is created, copied or deleted.
+///
+/// upstream: flist.c:2799-2803.
+#[test]
+fn an_empty_list_still_needs_an_enterable_source() {
+    check_unenterable("gone", "No such file or directory (2)");
+    check_unenterable("src/a", "Not a directory (20)");
+}
+
+/// The same for a directory of mode 000. root enters every directory, so this
+/// needs a normal user.
+#[test]
+fn an_empty_list_needs_permission_to_enter_the_source() {
+    if fs::read_dir(Fixture::new().lock()).is_ok() {
+        eprintln!(
+            "SKIPPED an_empty_list_needs_permission_to_enter_the_source: \
+             this user can enter a directory of mode 000 (root?)"
+        );
+        return;
+    }
+    check_unenterable("locked", "Permission denied (13)");
 }
 
 /// A daemon resolves the source argument below its module. A symlink that leads
@@ -506,13 +566,15 @@ fn a_daemon_source_that_leaves_the_module_is_refused() {
             fs::create_dir(outside.path().join("there")).expect("mkdir outside");
             symlink(outside.path(), fixture.root.join("out")).expect("symlink out");
             symlink("src", fixture.root.join("in")).expect("symlink in");
-            let (code, _, stderr) = fixture.pull_nothing_over_tcp(&client, &server, source, "dst/");
+            let (code, _, stderr) =
+                fixture.pull_nothing_over_tcp(&client, &server, "list", source, "dst/");
             let cell = format!("{source}: {stderr}");
             assert_eq!(code, Some(if refused { 3 } else { 0 }), "{cell}");
+            let prefix = format!("[sender] change_dir \"{source}\" (in m) failed: ");
             assert_eq!(
-                stderr.contains(&format!(
-                    "[sender] change_dir \"{source}\" (in m) failed: Too many levels of symbolic links ("
-                )),
+                stderr
+                    .lines()
+                    .any(|line| line.contains(&prefix) && line.ends_with(&format!(" ({ELOOP})"))),
                 refused,
                 "{cell}"
             );
