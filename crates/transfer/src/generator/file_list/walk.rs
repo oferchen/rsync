@@ -926,32 +926,8 @@ impl GeneratorContext {
         let filter_level = if is_top_level { 0 } else { 2 };
         let mut entry = match self.create_entry(&path, relative, &metadata, filter_level) {
             Ok(e) => e,
-            // upstream: xattrs.c:1253-1258 - a corrupt %stat ends the run.
-            Err(e) if metadata::is_corrupt_fake_super(&e) => return Err(e),
             Err(e) => {
-                // upstream: flist.c:2062-2067 - a failed get_xattr() drops the
-                // entry under IOERR_GENERAL after get_xattr_names() or
-                // get_xattr_data() named the call; any other failure is
-                // make_file()'s.
-                let xattr_text = e
-                    .get_ref()
-                    .and_then(|inner| inner.downcast_ref::<metadata::MetadataError>())
-                    .and_then(|error| {
-                        error.get_xattr_text(&full_fname_path(&path, self.full_fname_paths()))
-                    });
-                let text = match xattr_text {
-                    Some((call, source)) => format!(
-                        "rsync: [sender] {call}: {}\n",
-                        engine::local_copy::upstream_io_error(source),
-                    ),
-                    None => format!(
-                        "rsync: [sender] make_file failed for \"{}\": {}\n",
-                        path.display(),
-                        engine::local_copy::upstream_io_error(&e),
-                    ),
-                };
-                self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
-                self.add_io_error(io_error_flags::IOERR_GENERAL);
+                self.report_entry_error(&path, e)?;
                 return Ok(None);
             }
         };
@@ -1203,6 +1179,42 @@ impl GeneratorContext {
         }
 
         Some((path, meta))
+    }
+
+    /// Reports an entry that [`Self::create_entry`] could not make, and records
+    /// its `io_error` bit.
+    ///
+    /// # Errors
+    ///
+    /// Hands a corrupt `%stat` value back: it ends the run (upstream:
+    /// xattrs.c:1253-1258).
+    pub(super) fn report_entry_error(&mut self, path: &Path, e: io::Error) -> io::Result<()> {
+        if metadata::is_corrupt_fake_super(&e) {
+            return Err(e);
+        }
+        // upstream: flist.c:2062-2067 - a failed get_xattr() drops the entry
+        // under IOERR_GENERAL after get_xattr_names() or get_xattr_data() named
+        // the call; any other failure is make_file()'s.
+        let xattr_text = e
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<metadata::MetadataError>())
+            .and_then(|error| {
+                error.get_xattr_text(&full_fname_path(path, self.full_fname_paths()))
+            });
+        let text = match xattr_text {
+            Some((call, source)) => format!(
+                "rsync: [sender] {call}: {}\n",
+                engine::local_copy::upstream_io_error(source),
+            ),
+            None => format!(
+                "rsync: [sender] make_file failed for \"{}\": {}\n",
+                path.display(),
+                engine::local_copy::upstream_io_error(&e),
+            ),
+        };
+        self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
+        self.add_io_error(io_error_flags::IOERR_GENERAL);
+        Ok(())
     }
 
     /// Reports a failed stat of a walked entry and records its `io_error` bit.

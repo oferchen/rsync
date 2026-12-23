@@ -493,16 +493,21 @@ impl GeneratorContext {
     /// Sends the parents of the line whose entries start at `line_start`, ahead
     /// of them.
     ///
-    /// When a parent cannot be looked at or is no directory any more, the line's
-    /// own entries are dropped too: a receiver aborts the whole transfer on a
-    /// name whose parent is not in the list.
+    /// When a parent cannot be sent, the line's own entries are dropped too: a
+    /// receiver aborts the whole transfer on a name whose parent is not in the
+    /// list. The next line looks at its parents afresh.
     ///
     /// # Upstream Reference
     ///
     /// - `flist.c:2536-2537`, `:2990-2991` - under INC_RECURSE the line is sent
     ///   from its parent's list, so without that parent it is not sent
-    /// - `flist.c:1672-1697` `make_file()` - otherwise the line is looked at
-    ///   once more after its parents, and fails like they did
+    /// - `flist.c:1672-1697` `make_file()` - without INC_RECURSE a file is
+    ///   looked at once more after its parents, which is where the second
+    ///   message comes from. A directory is not (`:1656-1660`).
+    ///
+    /// Without INC_RECURSE rsync 3.5.2 sends a line that it can still look at,
+    /// or that is a directory, without the parent, and the receiver aborts with
+    /// exit 2. That failure is not copied.
     pub(in crate::generator) fn put_parents_ahead_of_line(
         &mut self,
         entry: &super::filters::FilesFromEntry,
@@ -515,24 +520,19 @@ impl GeneratorContext {
         if complete {
             return Ok(());
         }
-        if self.inc_recurse() {
-            *last_parent = None;
-        } else if self.line_still_found(entry) {
-            return Ok(());
+        if !self.inc_recurse() {
+            self.report_line_if_gone(entry);
         }
+        *last_parent = None;
         self.truncate_file_list(self.file_list.len() - walked);
         Ok(())
     }
 
     /// Looks at a `--files-from` line once more, and reports it when that fails.
-    fn line_still_found(&mut self, entry: &super::filters::FilesFromEntry) -> bool {
+    fn report_line_if_gone(&mut self, entry: &super::filters::FilesFromEntry) {
         let follow = entry.name_type.follows_symlink();
-        match self.resolve_symlink_metadata(&entry.path, &entry.base, follow) {
-            Ok(_) => true,
-            Err(error) => {
-                self.report_child_stat_error(&entry.path, &error, false);
-                false
-            }
+        if let Err(error) = self.resolve_symlink_metadata(&entry.path, &entry.base, follow) {
+            self.report_child_stat_error(&entry.path, &error, false);
         }
     }
 
@@ -540,8 +540,8 @@ impl GeneratorContext {
     /// passed its checks, except those shared with the previous line that
     /// sent any.
     ///
-    /// Returns whether every parent is a directory that could be looked at; any
-    /// other is not sent, and a failure is reported.
+    /// Returns whether every parent was sent. One that is no directory, or that
+    /// fails, is not, and neither is any parent below it.
     ///
     /// `last_parent` is that previous line's base and parent directory. A
     /// parent sent for an older line goes out again, and the receiver merges
@@ -603,7 +603,7 @@ impl GeneratorContext {
                 Ok(_) => {
                     complete = false;
                     if self.inc_recurse() {
-                        self.line_still_found(entry);
+                        self.report_line_if_gone(entry);
                         break;
                     }
                     continue;
@@ -617,9 +617,20 @@ impl GeneratorContext {
                     continue;
                 }
             };
-            // upstream: flist.c:2512 - implied dirs are sent with ALL_FILTERS (2).
-            let Ok(mut file_entry) = self.create_entry(&full, ancestor.clone(), &meta, 2) else {
+            if !complete {
                 continue;
+            }
+            // upstream: flist.c:2512 - implied dirs are sent with ALL_FILTERS (2).
+            let mut file_entry = match self.create_entry(&full, ancestor.clone(), &meta, 2) {
+                Ok(file_entry) => file_entry,
+                Err(error) => {
+                    self.report_entry_error(&full, error)?;
+                    complete = false;
+                    if self.inc_recurse() {
+                        break;
+                    }
+                    continue;
+                }
             };
             // upstream: flist.c:2467 - implied parents clear FLAG_CONTENT_DIR so
             // a real upstream receiver does not scan them for --delete.

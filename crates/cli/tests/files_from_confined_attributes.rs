@@ -63,12 +63,15 @@ const ABOVE: Attributes = (0o711, 1_400_000_000);
 /// symlinks to `root/in` (absolute), to `outside` and to `above`, the last one
 /// also in `d`; `root/link` leads to `root/src` and `alias` to `root`.
 struct Fixture {
+    server: PathBuf,
     _guard: TempDir,
     top: PathBuf,
 }
 
 /// What a run printed and left behind.
 struct Outcome {
+    /// The program that sent.
+    server: PathBuf,
     code: Option<i32>,
     stderr: String,
     /// The destination directory itself.
@@ -145,7 +148,11 @@ impl Fixture {
                 server.display()
             ),
         );
-        Self { _guard: guard, top }
+        Self {
+            server: server.to_path_buf(),
+            _guard: guard,
+            top,
+        }
     }
 
     /// The root as `spelling` names it, and as messages show it.
@@ -185,6 +192,7 @@ impl Fixture {
             .expect("spawn client");
         let dot = fs::metadata(&destination).expect("stat dst");
         Outcome {
+            server: self.server.clone(),
             code: output.status.code(),
             stderr: String::from_utf8(output.stderr).expect("stderr is utf-8"),
             dot: (dot.mode() & 0o7777, dot.mtime()),
@@ -320,20 +328,30 @@ fn a_parent_above_the_root_is_not_sent() {
     );
 }
 
-/// WHY: the same below a listed directory, where incremental recursion sends
-/// the parents from the list of that directory. Without it 3.5.2 sends `in`,
-/// which lies inside, without the directories above it, and the receiver ends
-/// the run on that name.
+/// WHY: the same below a listed directory, where the line itself can still be
+/// looked at. A receiver ends the whole run on a name whose parent is not in
+/// the list, so neither the line nor `in` may be sent without `up`, and a second
+/// line may not take that parent for sent. Without incremental recursion a 3.5.2
+/// server does send them, and the run ends with exit 2.
 #[test]
 fn a_parent_above_the_root_on_the_second_level_is_not_sent() {
-    let line = "d/up/root/in/f";
-    for (options, code, refused) in [
-        (&[][..], 23, &["src/d/up"][..]),
-        (&["--no-inc-recursive"], 2, &["src/d/up", "src/d/up/root"]),
+    let (up, root_again) = ("src/d/up", "src/d/up/root");
+    let oc = oc_rsync_bin();
+    for (options, list, refused) in [
+        (&[][..], "d/up/root/in/f", &[up][..]),
+        (&[], "d/up/root/in/f\nd/up/root/in/l", &[up, up]),
+        (&["--no-inc-recursive"], "d/up/root/in/f", &[up, root_again]),
+        (
+            &["--no-inc-recursive"],
+            "d/up/root/in/f\nd/up/root/in/l",
+            &[up, root_again, up, root_again],
+        ),
     ] {
-        each_run(options, "src", line, |root, outcome, cell| {
+        each_run(options, "src", list, |root, outcome, cell| {
             assert_eq!(outcome.names, ["d"], "{cell}");
-            assert_eq!(outcome.code, Some(code), "{cell}");
+            let aborts = !options.is_empty() && outcome.server != oc;
+            assert_eq!(outcome.code, Some(if aborts { 2 } else { 23 }), "{cell}");
+            let refused = if aborts { &refused[..2] } else { refused };
             let printed: Vec<&str> = outcome
                 .stderr
                 .lines()

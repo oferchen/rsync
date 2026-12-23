@@ -4329,15 +4329,16 @@ mod files_from {
             File,
         }
 
-        for (now, inc_recurse) in [Now::LinkOutside, Now::Gone, Now::File]
+        for (now, inc_recurse, name) in [Now::LinkOutside, Now::Gone, Now::File]
             .into_iter()
             .flat_map(|now| [(now, false), (now, true)])
+            .flat_map(|(now, inc)| [(now, inc, "d/f"), (now, inc, "d/sub")])
         {
-            let cell = format!("{now:?}, inc_recurse {inc_recurse}");
+            let cell = format!("{now:?}, inc_recurse {inc_recurse}, line {name}");
             let temp_dir = TempDir::new().unwrap();
             let top = temp_dir.path().canonicalize().unwrap();
             let (root, src) = (top.join("root"), top.join("root/src"));
-            std::fs::create_dir_all(src.join("d")).unwrap();
+            std::fs::create_dir_all(src.join("d/sub")).unwrap();
             std::fs::write(src.join("d/f"), "f").unwrap();
             std::fs::create_dir(top.join("outside")).unwrap();
             std::fs::write(top.join("outside/f"), "outside").unwrap();
@@ -4346,6 +4347,7 @@ mod files_from {
             let mut config = test_config();
             config.file_selection.files_from_path = Some("-".to_owned());
             config.flags.relative = true;
+            config.flags.dirs = true;
             config.connection.confine_root = Some(root.clone());
             install_local_session(LocalInsecureLinks::default(), Some(root));
             let mut ctx = GeneratorContext::new_for_test(&handshake, config);
@@ -4354,7 +4356,7 @@ mod files_from {
             let entries = ctx
                 .resolve_files_from_paths(
                     std::slice::from_ref(&src),
-                    &mut Cursor::new(b"d/f\0\0".to_vec()),
+                    &mut Cursor::new(format!("{name}\0\0").into_bytes()),
                 )
                 .unwrap()
                 .expect("the list is active");
@@ -4371,12 +4373,15 @@ mod files_from {
                 Now::Gone => {}
                 Now::File => std::fs::write(src.join("d"), "a file").unwrap(),
             }
-            ctx.put_parents_ahead_of_line(line, 0, &mut None).unwrap();
+            let mut last_parent = None;
+            ctx.put_parents_ahead_of_line(line, 0, &mut last_parent)
+                .unwrap();
             assert_eq!(ctx.file_list().len(), 0, "{cell}");
-            let failed: &[&str] = match (now, inc_recurse) {
-                (Now::File, _) => &["d/f"],
-                (_, true) => &["d"],
-                (_, false) => &["d", "d/f"],
+            assert_eq!(last_parent, None, "the next line looks again: {cell}");
+            let failed = match (now, inc_recurse) {
+                (Now::File, _) => vec![name],
+                (_, true) => vec!["d"],
+                (_, false) => vec!["d", name],
             };
             let error = match now {
                 Now::File => io::Error::from_raw_os_error(fast_io::errno::ENOTDIR),
