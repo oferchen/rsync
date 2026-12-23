@@ -81,12 +81,12 @@ fn is_delete_mount_point(
     boundary_dev: Option<u64>,
     held: &HeldDir,
     path: &Path,
-    file_type: fs::FileType,
+    file_type: impl Into<fast_io::EntryFileType>,
 ) -> io::Result<bool> {
     let Some(boundary) = boundary_dev else {
         return Ok(false);
     };
-    if !file_type.is_dir() {
+    if !file_type.into().is_dir() {
         return Ok(false);
     }
     let metadata = held.symlink_metadata(path)?;
@@ -103,7 +103,7 @@ fn is_delete_mount_point(
     _boundary_dev: Option<u64>,
     _held: &HeldDir,
     _path: &Path,
-    _file_type: fs::FileType,
+    _file_type: impl Into<fast_io::EntryFileType>,
 ) -> io::Result<bool> {
     Ok(false)
 }
@@ -610,6 +610,7 @@ fn remove_plan_capped(
             &mut skipped,
             Reach::TopLevel,
             boundary_dev,
+            Some(entry.kind),
         )?;
     }
 
@@ -660,15 +661,19 @@ pub(crate) fn owner_write_grant(metadata: &fs::Metadata, am_root: bool) -> Optio
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let mode = metadata.mode();
-        let owned = metadata.uid() == ::metadata::identity::effective_uid();
-        (mode & 0o200 == 0 && !am_root && owned).then_some(mode | 0o200)
+        owner_write_mode(metadata.mode(), metadata.uid(), am_root)
     }
     #[cfg(not(unix))]
     {
         let _ = (metadata, am_root);
         None
     }
+}
+
+#[cfg(unix)]
+fn owner_write_mode(mode: u32, uid: u32, am_root: bool) -> Option<u32> {
+    let owned = uid == ::metadata::identity::effective_uid();
+    (mode & 0o200 == 0 && !am_root && owned).then_some(mode | 0o200)
 }
 
 /// Sets the `grant` [`owner_write_grant`] decided on `path` before it is
@@ -782,12 +787,18 @@ fn stat_children(
 struct Victim<'a> {
     path: &'a Path,
     relative: &'a Path,
-    file_type: fs::FileType,
+    file_type: fast_io::EntryFileType,
     owner_write_grant: Option<u32>,
 }
 
-/// `lstat`s a top-level entry and removes it through the capped walk; an entry
-/// that vanished first is left alone.
+/// `lstat`s a top-level entry in the directory the run entered and removes it
+/// through the capped walk; an entry that vanished first is left alone.
+///
+/// `listed_as` is the kind the listing gave the entry, `None` for one that was
+/// not listed. The mount check belongs to the listing and only looks at
+/// directories, so one that was listed as something else is not entered. Its
+/// `unlink` fails and is reported, as upstream's does: delete.c:236 goes by the
+/// listed mode.
 fn remove_top_entry_capped(
     context: &mut CopyContext,
     path: &Path,
@@ -795,19 +806,36 @@ fn remove_top_entry_capped(
     skipped: &mut u64,
     reach: Reach,
     boundary_dev: Option<u64>,
+    listed_as: Option<DeleteEntryKind>,
 ) -> Result<(), LocalCopyError> {
-    let metadata = match fs::symlink_metadata(path) {
+    let metadata = match fast_io::destination_at::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) => {
             report_unstatable_entry(context, path, &error);
             return Ok(());
         }
     };
+    if metadata.is_dir() && listed_as.is_some_and(|kind| !matches!(kind, DeleteEntryKind::Dir)) {
+        if !context.mode().is_dry_run()
+            && let Err(error) = RealDeleteFs::default().unlink_file(path)
+        {
+            step_over_delete_failure(context, false, relative, &error);
+        }
+        return Ok(());
+    }
+    #[cfg(unix)]
+    let owner_write_grant = owner_write_mode(
+        metadata.mode(),
+        metadata.uid(),
+        context.options().am_root_nonzero(),
+    );
+    #[cfg(not(unix))]
+    let owner_write_grant = None;
     let victim = Victim {
         path,
         relative,
         file_type: metadata.file_type(),
-        owner_write_grant: owner_write_grant(&metadata, context.options().am_root_nonzero()),
+        owner_write_grant,
     };
     remove_entry_capped(
         context,
@@ -1008,7 +1036,8 @@ impl HeldDir {
     /// A non-directory that fails through the held descriptor is retried by
     /// full path (upstream delete.c:71-77 `del_unlink`); a directory is not
     /// (delete.c:226).
-    fn remove(&self, path: &Path, file_type: fs::FileType) -> io::Result<()> {
+    fn remove(&self, path: &Path, file_type: impl Into<fast_io::EntryFileType>) -> io::Result<()> {
+        let file_type = file_type.into();
         let fs = RealDeleteFs::default();
         #[cfg(unix)]
         if let (Some(dir), Some(name)) = (&self.fd, path.file_name()) {
@@ -1225,7 +1254,7 @@ fn remove_children_capped(
         let victim = Victim {
             path: &child_path,
             relative: &child_relative,
-            file_type: child.file_type,
+            file_type: child.file_type.into(),
             owner_write_grant: child.owner_write_grant,
         };
         if !remove_entry_capped(context, &held, victim, skipped, Reach::Nested, boundary_dev)? {
@@ -1286,6 +1315,7 @@ pub(crate) fn delete_named_entry(
         &mut skipped,
         Reach::MissingArg,
         boundary_dev,
+        None,
     )?;
     context.record_skipped_deletes(skipped);
     Ok(())
@@ -1315,7 +1345,7 @@ fn delete_leaf(
     held: &HeldDir,
     path: &Path,
     entry_relative: &Path,
-    file_type: fs::FileType,
+    file_type: fast_io::EntryFileType,
 ) -> Result<bool, LocalCopyError> {
     let is_dir = file_type.is_dir();
 
@@ -1618,7 +1648,8 @@ struct DeletionCandidate {
 /// `crate::delete::extras::compute_extras`: regular files, dirs,
 /// symlinks, devices, FIFOs/sockets each fall into their own
 /// [`DeleteEntryKind`] bucket; anything else collapses to `File`.
-fn classify_kind(file_type: fs::FileType) -> DeleteEntryKind {
+fn classify_kind(file_type: impl Into<fast_io::EntryFileType>) -> DeleteEntryKind {
+    let file_type = file_type.into();
     if file_type.is_symlink() {
         return DeleteEntryKind::Symlink;
     }
@@ -1630,7 +1661,6 @@ fn classify_kind(file_type: fs::FileType) -> DeleteEntryKind {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::FileTypeExt;
         if file_type.is_block_device() || file_type.is_char_device() {
             return DeleteEntryKind::Device;
         }
@@ -2271,6 +2301,39 @@ mod mount_boundary_tests {
             crosses_mount_boundary(ROOT_DEV, 0),
             "device 0 still differs from the boundary and must be preserved",
         );
+    }
+
+    /// The mount check looks only at entries listed as directories. One that
+    /// was listed as a file and is a directory at its removal was not checked,
+    /// so it is not entered.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_was_listed_as_a_file_is_not_emptied() {
+        use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
+
+        for (kind, emptied) in [(DeleteEntryKind::File, false), (DeleteEntryKind::Dir, true)] {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let entry = temp.path().join("x");
+            fs::create_dir(&entry).expect("directory");
+            fs::write(entry.join("inside"), "keep").expect("file");
+            let mut context = CopyContext::new(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default(),
+                None,
+                temp.path().to_path_buf(),
+            );
+            remove_top_entry_capped(
+                &mut context,
+                &entry,
+                Path::new("x"),
+                &mut 0,
+                Reach::TopLevel,
+                None,
+                Some(kind),
+            )
+            .expect("a refusal is reported, not raised");
+            assert_eq!(!entry.join("inside").exists(), emptied, "{kind:?}");
+        }
     }
 
     /// Nothing is known about an entry whose `lstat` fails, so the check must
