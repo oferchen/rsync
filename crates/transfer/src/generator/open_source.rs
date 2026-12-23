@@ -143,7 +143,7 @@ impl SourceOpen {
     pub(crate) fn prefetch(
         &self,
         requests: &[fast_io::PrefetchRequest<'_>],
-    ) -> Vec<Option<Vec<u8>>> {
+    ) -> Vec<Option<fast_io::PrefetchedSource>> {
         // A walked `--files-from` entry has no batched equivalent; leaving
         // every request to the synchronous open keeps the walk the only
         // resolver.
@@ -158,6 +158,20 @@ impl SourceOpen {
         }
         let (open, noatime) = self.prefetch_open();
         fast_io::prefetch_sources(open, noatime, requests)
+    }
+
+    /// Enters the operand directory `base` beneath the module root and holds
+    /// it.
+    ///
+    /// upstream: `util1.c:1430-1450` - `secure_relative_dirfd()`, `fchdir()`.
+    #[cfg(unix)]
+    pub(crate) fn enter_operand_dir(&self, base: &Path) -> io::Result<fast_io::EnteredDir> {
+        if let Some(root) = self.confine_root.as_deref()
+            && let Ok(relative) = base.strip_prefix(root.root())
+        {
+            return root.enter_dir(relative);
+        }
+        fast_io::EnteredDir::enter(base)
     }
 
     /// Opens `path` under this policy.
@@ -231,7 +245,7 @@ fn prefetch_beneath_roots(
     uncovered: fast_io::PrefetchOpen<'_>,
     noatime: bool,
     requests: &[fast_io::PrefetchRequest<'_>],
-) -> Vec<Option<Vec<u8>>> {
+) -> Vec<Option<fast_io::PrefetchedSource>> {
     use std::os::fd::AsFd;
     let mut out = vec![None; requests.len()];
     let mut plain = Vec::new();
@@ -282,7 +296,11 @@ fn prefetch_beneath_roots(
 
 /// Writes each batched result back to its slot in the caller's request order.
 #[cfg(unix)]
-fn scatter(out: &mut [Option<Vec<u8>>], slots: &[usize], data: Vec<Option<Vec<u8>>>) {
+fn scatter(
+    out: &mut [Option<fast_io::PrefetchedSource>],
+    slots: &[usize],
+    data: Vec<Option<fast_io::PrefetchedSource>>,
+) {
     for (&slot, data) in slots.iter().zip(data) {
         out[slot] = data;
     }

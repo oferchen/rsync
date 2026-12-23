@@ -1457,24 +1457,36 @@ pub fn operator_open_dir(path: &Path) -> io::Result<OwnedFd> {
     )
 }
 
-/// [`operator_open_dir`], with the directory it lands on also judged against
-/// the session's confinement root.
+/// Open the source directory `path` for a session with a confinement root:
+/// the ownership walk, then the root judges where it landed.
 ///
-/// For a directory a daemon's client names: a module's own symlink that leads
-/// out of the module has a trusted owner, so the ownership rule alone would
-/// follow it.
+/// The ownership rule alone would follow a module's own symlink that leads out
+/// of the module, because its owner is trusted.
 ///
 /// # Errors
 ///
 /// `ELOOP` when a component is an untrusted-owner symlink or the resolved path
 /// lies outside the confinement root; otherwise as for [`operator_open_dir`].
-pub fn operator_open_dir_confined(path: &Path) -> io::Result<OwnedFd> {
-    owner_walk_open(
+pub fn enter_confined_dir(path: &Path) -> io::Result<OwnedFd> {
+    let mut landed = None;
+    let dir = owner_walk_open_tracked(
         path,
         traversal_dir_flags(),
         Mode::empty(),
         crate::confinement::PathKind::Confined,
-    )
+        None,
+        &mut landed,
+    )?;
+    if landed.is_some_and(|abs| {
+        crate::confinement::outside_session_root(
+            &abs,
+            crate::confinement::PathKind::Confined,
+            crate::confinement::Arrival::Final,
+        )
+    }) {
+        return Err(io::Error::from_raw_os_error(libc::ELOOP));
+    }
+    Ok(dir)
 }
 
 /// Open the destination a non-daemon receiver enters, through the ownership

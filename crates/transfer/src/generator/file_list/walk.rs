@@ -338,7 +338,8 @@ impl GeneratorContext {
             self.config.flags.recursive || self.config.flags.dirs || self.config.flags.list_only;
         // upstream: flist.c:2978 - only a non-daemon sender reading explicit
         // operands (never a --files-from list, `use_ff_fd`) pins source roots.
-        let remember_root = !self.config.connection.is_daemon_connection;
+        // A client pushing to a daemon is not `am_daemon` and pins them too.
+        let remember_root = self.config.connection.served_module_root().is_none();
         self.walk_source_entry(base, path, xfer_dirs, name_type, remember_root)
     }
 
@@ -936,6 +937,7 @@ impl GeneratorContext {
             && scope.descends_into_subdirs())
         .then(|| path.clone());
         self.push_file_item(entry, path);
+        self.note_listed_source(&metadata);
         Ok(descend)
     }
 

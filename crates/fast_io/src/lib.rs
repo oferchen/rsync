@@ -124,6 +124,11 @@ pub mod device_size;
 /// path TOCTOU naturally (see the SEC-1.l audit).
 #[cfg(unix)]
 pub mod dir_sandbox;
+/// Unix-only: a directory entered once and held, in place of `chdir()`.
+#[cfg(unix)]
+mod entered_dir;
+#[cfg(unix)]
+pub use entered_dir::{EnteredDir, source_parent_beneath};
 /// Metadata from whichever stat answered: `fstatat` or the path-based call.
 pub mod entry_metadata;
 /// Unix-only: errno values for classifying `raw_os_error()`.
@@ -208,6 +213,9 @@ pub mod readonly_inplace;
 pub mod refusal_errno;
 /// Same-filesystem (device) detection for reflink / copy-on-write gating.
 pub mod same_fs;
+pub use same_fs::InodeId;
+#[cfg(unix)]
+pub use same_fs::is_fuse;
 
 /// Strict-resolution directory open for the SEC-1 dirfd sandbox.
 ///
@@ -529,17 +537,17 @@ pub use linux_capabilities::openat2_supported;
 pub use nofollow_open::{open_basis_nofollow, open_basis_secure};
 #[cfg(unix)]
 pub use owner_walk::{
-    OperatorBasisEntry, operator_basis_entry, operator_create_dir_all,
+    OperatorBasisEntry, enter_confined_dir, operator_basis_entry, operator_create_dir_all,
     operator_create_dir_all_confined, operator_link_confined, operator_link_confined_at,
     operator_make_path, operator_mkdir, operator_mknod_confined, operator_open_append,
     operator_open_basis_read, operator_open_create_new, operator_open_create_new_confined,
-    operator_open_destination, operator_open_dir, operator_open_dir_confined, operator_open_read,
-    operator_open_read_confined, operator_open_read_confined_at, operator_open_recv,
-    operator_open_rw_create, operator_open_write_create, operator_open_write_create_confined,
-    operator_read_to_string, operator_read_to_string_confined, operator_remove_file_confined,
-    operator_rename, operator_rename_confined, operator_rename_confined_at,
-    operator_symlink_confined, operator_symlink_metadata, operator_symlink_metadata_confined,
-    owner_trusted_parent, owner_trusted_parent_kind, symlink_owner_is_trusted,
+    operator_open_destination, operator_open_dir, operator_open_read, operator_open_read_confined,
+    operator_open_read_confined_at, operator_open_recv, operator_open_rw_create,
+    operator_open_write_create, operator_open_write_create_confined, operator_read_to_string,
+    operator_read_to_string_confined, operator_remove_file_confined, operator_rename,
+    operator_rename_confined, operator_rename_confined_at, operator_symlink_confined,
+    operator_symlink_metadata, operator_symlink_metadata_confined, owner_trusted_parent,
+    owner_trusted_parent_kind, symlink_owner_is_trusted,
 };
 #[cfg(unix)]
 pub use path_node::{mkfifo, mknod};
@@ -733,7 +741,9 @@ pub use policy::{
     server_zero_copy_policy,
 };
 pub use send_zc_stats::{SendZcStats, send_zc_stats};
-pub use source_prefetch::{PREFETCH_MAX_FILE_LEN, PrefetchOpen, PrefetchRequest, prefetch_sources};
+pub use source_prefetch::{
+    PREFETCH_MAX_FILE_LEN, PrefetchOpen, PrefetchRequest, PrefetchedSource, prefetch_sources,
+};
 pub use sqpoll_basis::{
     MAX_WIRED_WINDOW_BYTES, MlockError, WiredBasisWindow, mlock_attempts, mlock_downgrades,
 };
