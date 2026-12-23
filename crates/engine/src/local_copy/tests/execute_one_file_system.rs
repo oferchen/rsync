@@ -234,6 +234,40 @@ fn one_file_system_with_prune_empty_dirs_keeps_a_file_at_the_name_of_a_mount_poi
 }
 
 #[test]
+fn one_file_system_with_prune_empty_dirs_keeps_an_entry_without_recursion() {
+    // upstream: flist.c:3677-3741 - with `-d` the contents of a directory are
+    // not listed, so `-m` prunes the mount point there as well and an entry of
+    // its name in the destination stays.
+    for source in ["source/", "source/d/"] {
+        let temp = tempdir().expect("tempdir");
+        for dir in ["source/mount_point", "source/d/mount_point", "dest"] {
+            fs::create_dir_all(temp.path().join(dir)).expect("mkdir");
+        }
+        let entry = temp.path().join("dest/mount_point");
+        let copy = || {
+            copy_with_pruned_mount_points(
+                temp.path().join(source),
+                &temp.path().join("dest"),
+                LocalCopyOptions::default().recursive(false).dirs(true),
+            );
+        };
+
+        fs::write(&entry, b"keep").expect("write file");
+        copy();
+        assert_eq!(fs::read(&entry).expect("read file"), b"keep", "{source}");
+
+        #[cfg(unix)]
+        {
+            fs::remove_file(&entry).expect("remove file");
+            std::os::unix::fs::symlink("elsewhere", &entry).expect("symlink");
+            copy();
+            let target = fs::read_link(&entry).expect("read link");
+            assert_eq!(target, Path::new("elsewhere"), "{source}");
+        }
+    }
+}
+
+#[test]
 fn one_file_system_with_prune_empty_dirs_creates_no_implied_parent_for_a_mount_point() {
     // upstream: flist.c:3677-3741 - `-R` parents that hold only a pruned mount
     // point are pruned with it.

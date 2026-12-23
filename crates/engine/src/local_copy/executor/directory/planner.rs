@@ -477,8 +477,11 @@ pub(crate) fn plan_directory_entries<'a>(
         // upstream: flist.c:1716-1731 make_file() - only a recursed content
         // dir (FLAG_CONTENT_DIR set, so `-r`, flist.c:2762) on another device
         // is a mount point: `-xx` drops it, `-x` sends it without contents.
+        // Without `-r` it is an ordinary directory, but its contents are not
+        // listed either, so `-m` prunes it all the same (flist.c:3677-3741).
+        let recursive = context.recursive_enabled();
         if matches!(action, EntryAction::CopyDirectory)
-            && context.recursive_enabled()
+            && (recursive || context.prune_empty_dirs_enabled())
             && context.sender_options().one_file_system_enabled()
             && let Some(root) = root_device
             && let Some(entry_device) = crate::local_copy::overrides::device_identifier(
@@ -487,7 +490,7 @@ pub(crate) fn plan_directory_entries<'a>(
             )
             && entry_device != root
         {
-            action = if context.sender_options().one_file_system_level() > 1 {
+            action = if recursive && context.sender_options().one_file_system_level() > 1 {
                 EntryAction::SkipMountPoint
             } else {
                 EntryAction::CopyMountPoint
