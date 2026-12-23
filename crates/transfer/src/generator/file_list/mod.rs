@@ -454,9 +454,8 @@ impl GeneratorContext {
                         };
                         // upstream: flist.c:2627 - implied dirs are sent with
                         // ALL_FILTERS (2).
-                        let Ok(mut file_entry) =
-                            self.create_entry(&full, ancestor.clone(), &meta, 2)
-                        else {
+                        let name = name_below(&entry.base, &full).into_owned();
+                        let Ok(mut file_entry) = self.create_entry(&full, name, &meta, 2) else {
                             continue;
                         };
                         // upstream: flist.c:2467 - implied parents clear

@@ -3972,8 +3972,8 @@ mod files_from {
             *counts.entry(entry.name().to_string()).or_insert(0) += 1;
         }
 
-        let subdir_name = nested.strip_prefix(&src).unwrap().to_string_lossy();
-        let subdir_count = counts.get(subdir_name.as_ref()).copied().unwrap_or(0);
+        // A listed name has `/` on every platform, so both spell it alike.
+        let subdir_count = counts.get("dir/subdir").copied().unwrap_or(0);
         assert_eq!(
             subdir_count, 2,
             "explicit dir that is also an implied parent must emit twice like \
@@ -3981,14 +3981,8 @@ mod files_from {
         );
 
         // The child file must still be present so the receiver can transfer it.
-        let child_name = nested
-            .join("child.txt")
-            .strip_prefix(&src)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
         assert!(
-            counts.contains_key(&child_name),
+            counts.contains_key("dir/subdir/child.txt"),
             "child.txt must remain in the file list, got {counts:?}"
         );
     }
@@ -4567,26 +4561,19 @@ mod files_from {
         let mut ctx = GeneratorContext::new_for_test(&handshake, config);
         ctx.build_file_list(&[src_dir]).unwrap();
 
-        // The stored `name()` uses native OS separators; compare against
-        // a platform-appropriate join so Windows backslashes do not trip
-        // the assertion. The on-wire form is normalised to `/` by
-        // `name_bytes()`, but `name()` returns the raw `PathBuf`.
+        // A listed name has `/` on every platform, as in messages.
         let names: Vec<&str> = ctx
             .file_list()
             .iter()
             .map(protocol::flist::FileEntry::name)
             .collect();
-        let expected_child = std::path::PathBuf::from("payload")
-            .join("file.txt")
-            .to_string_lossy()
-            .into_owned();
         assert!(
             names.contains(&"payload"),
             "expected 'payload' entry in {names:?}"
         );
         assert!(
-            names.contains(&expected_child.as_str()),
-            "expected {expected_child:?} in {names:?}"
+            names.contains(&"payload/file.txt"),
+            "expected 'payload/file.txt' in {names:?}"
         );
         assert!(
             !names.contains(&"."),
