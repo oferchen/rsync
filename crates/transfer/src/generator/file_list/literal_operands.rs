@@ -170,6 +170,11 @@ impl GeneratorContext {
             .map_or_else(|| self.shown(path), |(_, root)| root.shown(path))
     }
 
+    /// [`Self::shown_source`] as text, built only when a message names it.
+    pub(in crate::generator) fn source_display(&self, ndx: usize, path: &Path) -> String {
+        self.shown_source(ndx, path).display().to_string()
+    }
+
     /// The source bases of `range` for the file-list trace.
     pub(in crate::generator) fn shown_source_bases(
         &self,
