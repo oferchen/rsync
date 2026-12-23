@@ -310,7 +310,7 @@ impl ReceiverContext {
             .filter(|&(idx, e)| {
                 !is_hardlink_follower(e) || self.hardlink_follower_stands_in(idx, e)
             })
-            .filter(|&(idx, e)| {
+            .filter_map(|(idx, e)| {
                 self.admits_candidate(
                     idx,
                     e,
@@ -320,8 +320,10 @@ impl ReceiverContext {
                     &mut *stats,
                     verbose_client,
                 )
+                .map(|admitted| admitted.then_some((idx, e)))
+                .transpose()
             })
-            .collect();
+            .collect::<io::Result<_>>()?;
 
         // upstream: generator.c:2319 - dry_run (!do_xfers) skips stat and data
         // transfer but still builds the candidate list so NDX requests are sent
@@ -786,7 +788,7 @@ impl ReceiverContext {
                     daemon_filters.as_mut(),
                     stats,
                     verbose_client,
-                );
+                )?;
                 stood_in |= !pending.is_empty();
             }
         }
@@ -800,6 +802,10 @@ impl ReceiverContext {
     /// Applies the checks that drop a regular file before its destination is
     /// looked at: a directory above it that was skipped or failed, and the
     /// daemon's filter.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::daemon_refuses_non_dir`].
     #[allow(clippy::too_many_arguments)]
     fn admits_candidate<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
@@ -810,14 +816,14 @@ impl ReceiverContext {
         writer: &mut W,
         stats: &mut TransferStats,
         verbose_client: bool,
-    ) -> bool {
+    ) -> io::Result<bool> {
         // upstream: generator.c:1685-1695 - a file below a directory
         // --existing skipped returns early and silently, before the daemon
         // filter check; it is neither refused nor counted. A hard-linked one
         // is skipped as such.
         if failed_dirs.is_some_and(|fd| fd.is_missing_or_below(entry.path())) {
             self.note_hardlink_skipped(idx, entry);
-            return false;
+            return Ok(false);
         }
         // upstream: generator.c:1699-1713 - check_filter(&daemon_filter_list, ...)
         // rejects daemon-excluded files before accepting transfer data.
@@ -828,10 +834,10 @@ impl ReceiverContext {
         // without that frame would let a push of module-excluded files
         // exit 0 with no diagnostic at all. A refused hard-linked file is
         // skipped as such first (generator.c:1703-1706).
-        if self.daemon_refuses_non_dir(daemon_filters, writer, entry) {
+        if self.daemon_refuses_non_dir(daemon_filters, writer, entry)? {
             self.note_hardlink_skipped(idx, entry);
             stats.files_skipped += 1;
-            return false;
+            return Ok(false);
         }
         if let Some(failed_parent) = failed_dirs.and_then(|fd| fd.failed_ancestor(entry.path())) {
             if verbose_client {
@@ -847,9 +853,9 @@ impl ReceiverContext {
             if is_hardlink_follower(entry) {
                 self.note_hardlink_follower_decided(idx, entry, false);
             }
-            return false;
+            return Ok(false);
         }
-        true
+        Ok(true)
     }
 
     /// Stats the followers in `range` that now stand in for the skipped
@@ -868,7 +874,7 @@ impl ReceiverContext {
         mut daemon_filters: Option<&mut crate::receiver::daemon_filter::DaemonFilterGate>,
         stats: &mut TransferStats,
         verbose_client: bool,
-    ) -> Vec<(usize, PathBuf, std::io::Result<fast_io::EntryMetadata>)> {
+    ) -> io::Result<Vec<(usize, PathBuf, std::io::Result<fast_io::EntryMetadata>)>> {
         let mut standing_in = Vec::new();
         for idx in range {
             let entry = &self.file_list[idx];
@@ -883,7 +889,7 @@ impl ReceiverContext {
                     writer,
                     stats,
                     verbose_client,
-                )
+                )?
             {
                 continue;
             }
@@ -899,7 +905,7 @@ impl ReceiverContext {
             let meta = fs::metadata(&file_path).map(fast_io::EntryMetadata::from);
             standing_in.push((idx, file_path, meta));
         }
-        standing_in
+        Ok(standing_in)
     }
 
     /// Reports a `--dry-run` receive and returns the items whose NDX + iflags

@@ -4,6 +4,7 @@
 use std::io;
 
 use engine::local_copy::upstream_io_error;
+use filters::PerDirMergeStop;
 use transfer::{DestRootMkdirError, DestRootSelectError, ForkPoint, PeerWriteError, ServerRole};
 
 use crate::branding::Brand;
@@ -46,7 +47,10 @@ pub fn server_who(role: ServerRole, fork_point: &ForkPoint, error: &io::Error) -
 /// (RERR_MALLOC), and every RERR_PROTOCOL refusal, e.g. exclude.c:1924-1926
 #[must_use]
 pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
-    if metadata::is_corrupt_fake_super(error) || DestRootMkdirError::of(error).is_some() {
+    if metadata::is_corrupt_fake_super(error)
+        || DestRootMkdirError::of(error).is_some()
+        || PerDirMergeStop::of(error).is_some()
+    {
         Some(ExitCode::FileIo)
     } else if DestRootSelectError::of(error).is_some() {
         Some(ExitCode::FileSelect)
@@ -113,6 +117,10 @@ pub fn fatal_report_lines(
         // call, so the same pre-fork role and rsyserr() program prefix as the
         // mkdir above.
         lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
+    } else if let Some(stop) = PerDirMergeStop::of(error) {
+        // upstream: exclude.c:1711-1716 - rsyserr() for a filter file that
+        // cannot be opened.
+        lines.push(format!("{}: [{role}] {stop}\n", brand.client_program_name()).into_bytes());
     } else if let Some(failed) = PeerWriteError::of(error) {
         // upstream: io.c:961-967 perform_io() - `rsyserr(FERROR_SOCKET, errno,
         // "write error")` with `msgs2stderr = 1`, so the server's own stderr
@@ -251,6 +259,26 @@ mod tests {
             lines[0].starts_with(b"rsync error: protocol incompatibility (code 2) at "),
             "{}",
             String::from_utf8_lossy(&lines[0])
+        );
+    }
+
+    /// The operator has to learn which file ended the run.
+    #[cfg(unix)]
+    #[test]
+    fn a_per_directory_fifo_is_named_before_the_trailer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo = dir.path().join(".rules");
+        fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
+        let error = filters::read_per_dir_merge_file(&fifo).expect_err("a FIFO");
+        assert_eq!(cause_line_exit_code(&error), Some(ExitCode::FileIo));
+        let lines = fatal_report_lines(&error, ExitCode::FileIo, Role::Generator, Brand::Upstream);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            String::from_utf8_lossy(&lines[0]),
+            format!(
+                "rsync: [generator] failed to open exclude file {}: it is a FIFO\n",
+                fifo.display()
+            )
         );
     }
 

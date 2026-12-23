@@ -11,6 +11,25 @@ pub(crate) fn take_limiter_bytes_charged() -> u64 {
     LIMITER_BYTES_CHARGED.with(|charged| charged.replace(0))
 }
 
+/// Words a per-directory merge file that ends the run as rsync words a filter
+/// file it cannot open, with exit code 11. Any other error passes unchanged.
+///
+/// upstream: exclude.c:1711-1716 parse_filter_file().
+fn name_merge_stop(error: LocalCopyError, side: LocalCopySide) -> LocalCopyError {
+    let role = match side {
+        LocalCopySide::Sender => "sender",
+        LocalCopySide::Generator => "generator",
+        LocalCopySide::Receiver => "receiver",
+    };
+    let line = match error.kind() {
+        LocalCopyErrorKind::Io { source, .. } => {
+            filters::PerDirMergeStop::of(source).map(|stop| format!("rsync: [{role}] {stop}"))
+        }
+        _ => None,
+    };
+    line.map_or(error, |line| LocalCopyError::file_io(side, line))
+}
+
 impl CopyContext<'_> {
     /// Returns an interrupt-signal error once a shutdown signal has been
     /// received.
@@ -54,6 +73,7 @@ impl CopyContext<'_> {
         relative_dir: Option<&Path>,
     ) -> Result<DirectoryFilterGuard, LocalCopyError> {
         self.enter_directory_for_path(source, relative_dir, false, &self.dir_merge)
+            .map_err(|error| name_merge_stop(error, LocalCopySide::Sender))
     }
 
     /// Loads per-dir-merge filter files from the destination directory before a
@@ -97,6 +117,7 @@ impl CopyContext<'_> {
         relative_dir: Option<&Path>,
     ) -> Result<DirectoryFilterGuard, LocalCopyError> {
         self.enter_directory_for_path(destination, relative_dir, true, &self.delete_dir_merge)
+            .map_err(|error| name_merge_stop(error, LocalCopySide::Generator))
     }
 
     /// Advances the persistent destination delete-filter chain to `destination`.
@@ -221,18 +242,7 @@ impl CopyContext<'_> {
             // merge would want redacting, but `FilterRuleSpec` cannot say so
             // yet; the rules this scan discovers *inside* merge files take the
             // file-sourced arm below.)
-            let present = match dir_merge_file_present(
-                &candidate,
-                rule.pattern(),
-                filters::RuleSource::Argument,
-            ) {
-                Ok(present) => present,
-                Err(error) => {
-                    ephemeral_stack.pop();
-                    return Err(error);
-                }
-            };
-            if !present {
+            if !dir_merge_file_present(&candidate, rule.pattern(), filters::RuleSource::Argument) {
                 continue;
             }
 
@@ -400,7 +410,7 @@ impl CopyContext<'_> {
             &candidate,
             &rule.pattern,
             filters::RuleSource::FileReadEarlier,
-        )? {
+        ) {
             return Ok(None);
         }
 
