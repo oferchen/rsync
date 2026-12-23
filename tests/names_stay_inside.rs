@@ -362,8 +362,11 @@ fn a_files_from_line_does_not_leave_the_source() {
             let list = format!("{line}\ninside\n");
             cell.write("list", &list);
             cell.write("src/list", &list);
+            // Outside Windows a local copy takes `C:x` for a remote host and
+            // copies nothing (#9491). There the border is all that is settled.
+            let settled = route != ListRoute::Local || cfg!(windows) || !label.starts_with("C:");
             let mut before = cell.outside();
-            if options.contains(&"--remove-source-files") {
+            if settled && options.contains(&"--remove-source-files") {
                 before.remove("src/inside");
             }
 
@@ -394,10 +397,6 @@ fn a_files_from_line_does_not_leave_the_source() {
             // Cygwin resolves a `\` in the line itself, so the exit code of a
             // client that sends such a name is not settled on Windows. The
             // border is, and so is the refusal by a daemon.
-            //
-            // Outside Windows a local copy takes `C:x` for a remote host and
-            // copies nothing (#9491). There the border is all that is settled.
-            let settled = route != ListRoute::Local || cfg!(windows) || !label.starts_with("C:");
             let refused = settled
                 && (cfg!(unix) || route != ListRoute::Push || matches!(label, "C:/abs/x" | "C:x"));
             if refused && out.code != 23 {
