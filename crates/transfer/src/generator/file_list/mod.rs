@@ -76,6 +76,15 @@ pub(in crate::generator) enum LineParents {
     NotADirectory,
 }
 
+/// The parents of the last `--files-from` line that looked at any.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::generator) struct LastParent {
+    base: PathBuf,
+    dir: PathBuf,
+    /// Not all of them are in the list; the line was a name to delete.
+    incomplete: bool,
+}
+
 impl GeneratorContext {
     /// Builds the file list from the specified paths.
     ///
@@ -516,19 +525,36 @@ impl GeneratorContext {
     ///   looked at once more after its parents, which is where the second
     ///   message comes from. A directory is not (`:1656-1660`).
     ///
-    /// Without INC_RECURSE rsync 3.5.2 sends a line that it can still look at,
-    /// or that is a directory, without the parent, and the receiver aborts with
-    /// exit 2. That failure is not copied.
+    /// - `flist.c:2962-2966`, `:1656-1660`, `generator.c:1746-1751` - without
+    ///   INC_RECURSE a name to delete (`--delete-missing-args`) is sent whether
+    ///   its parents are there or not, and the receiver accepts it
+    ///
+    /// Without INC_RECURSE rsync 3.5.2 sends any other line that it can still
+    /// look at, or that is a directory, without the parent, and the receiver
+    /// aborts with exit 2. That failure is not copied.
     pub(in crate::generator) fn put_parents_ahead_of_line(
         &mut self,
         entry: &super::filters::FilesFromEntry,
         line_start: usize,
-        last_parent: &mut Option<(PathBuf, PathBuf)>,
+        last_parent: &mut Option<LastParent>,
     ) -> io::Result<()> {
         let walked = self.file_list.len() - line_start;
+        let to_delete = self
+            .file_list
+            .get(line_start)
+            .is_some_and(|line| line.mode() == 0);
+        if !to_delete && last_parent.as_ref().is_some_and(|last| last.incomplete) {
+            *last_parent = None;
+        }
         let parents = self.emit_files_from_parents(entry, last_parent)?;
         self.move_tail_ahead_of(line_start, walked);
         if parents == LineParents::Sent {
+            return Ok(());
+        }
+        if to_delete && parents == LineParents::Failed && !self.inc_recurse() {
+            if let Some(last) = last_parent {
+                last.incomplete = true;
+            }
             return Ok(());
         }
         self.report_line_without_parent(entry, parents);
@@ -587,7 +613,7 @@ impl GeneratorContext {
     pub(in crate::generator) fn emit_files_from_parents(
         &mut self,
         entry: &super::filters::FilesFromEntry,
-        last_parent: &mut Option<(PathBuf, PathBuf)>,
+        last_parent: &mut Option<LastParent>,
     ) -> io::Result<LineParents> {
         let Some(parent) = entry
             .path
@@ -603,7 +629,11 @@ impl GeneratorContext {
             return Ok(LineParents::Sent);
         };
         let mut parents = LineParents::Sent;
-        *last_parent = Some((entry.base.clone(), parent.to_path_buf()));
+        *last_parent = Some(LastParent {
+            base: entry.base.clone(),
+            dir: parent.to_path_buf(),
+            incomplete: false,
+        });
         let mut ancestor = PathBuf::new();
         for (depth, component) in parent.components().enumerate() {
             ancestor.push(component);
@@ -686,19 +716,19 @@ impl GeneratorContext {
     ///   `d/sub` after `d` sends `d` again
     fn shared_parent_depth(
         &self,
-        last: Option<&(PathBuf, PathBuf)>,
+        last: Option<&LastParent>,
         base: &Path,
         parent: &Path,
     ) -> Option<usize> {
-        let Some((last_base, last_parent)) = last else {
+        let Some(last) = last else {
             return Some(0);
         };
-        if self.inc_recurse() && last_base != base {
+        if self.inc_recurse() && last.base != base {
             return Some(0);
         }
         let common = parent
             .components()
-            .zip(last_parent.components())
+            .zip(last.dir.components())
             .take_while(|(a, b)| a == b)
             .count();
         if common == parent.components().count() {
@@ -707,7 +737,7 @@ impl GeneratorContext {
         if self.inc_recurse() {
             return Some(common);
         }
-        Some(common.min(last_parent.components().count() - 1))
+        Some(common.min(last.dir.components().count() - 1))
     }
 
     /// Moves the last `tail` entries ahead of the `len` entries before them,

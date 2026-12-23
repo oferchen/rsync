@@ -4122,6 +4122,86 @@ mod files_from {
         assert!(names.contains(&"d/x/nofile".to_owned()), "sent {names:?}");
     }
 
+    /// A name to delete below a directory that is gone as well. WHY: without
+    /// INC_RECURSE the receiver deletes it although the parent is not in the
+    /// list, so the line must be sent; dropping it leaves the file in the
+    /// destination. The missing parent is reported once for both names. Under
+    /// INC_RECURSE rsync 3.5.2 sends neither name and reports it for each.
+    ///
+    /// upstream: generator.c:1746-1751; flist.c:2536-2537
+    #[cfg(unix)]
+    #[test]
+    fn a_name_to_delete_is_sent_without_its_missing_parent_like_rsync_352() {
+        use super::super::io_error_flags::IOERR_VANISHED;
+        use protocol::CompatibilityFlags;
+
+        let cases: [(bool, &[&str], usize); 2] = [
+            (false, &["d", "d/gone/a", "d/gone/b"], 1),
+            (true, &["d"], 2),
+        ];
+        for (inc_recurse, sent, reports) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let (names, lines, io_error) = files_from_outcome_with(
+                &src,
+                b"d/gone/a\0d/gone/b",
+                true,
+                false,
+                Vec::new(),
+                |ctx| {
+                    ctx.config.file_selection.delete_missing_args = true;
+                    ctx.compat_flags = inc_recurse.then_some(CompatibilityFlags::INC_RECURSE);
+                },
+            );
+            let cell = format!("inc_recurse {inc_recurse}");
+            assert_eq!(names, sent, "{cell}");
+            let vanished = format!("file has vanished: \"{}\"\n", src.join("d/gone").display());
+            assert_eq!(lines, vec![vanished; reports], "{cell}");
+            assert_eq!(io_error, IOERR_VANISHED, "{cell}");
+        }
+    }
+
+    /// WHY: a name to delete may go out without its parent, any other line may
+    /// not. When the directory is back for the next line, that line has to look
+    /// at it, or the receiver aborts the whole transfer.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_after_a_name_to_delete_sends_the_parent_that_is_back() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().canonicalize().unwrap();
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.file_selection.delete_missing_args = true;
+        config.flags.relative = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        let entries = ctx
+            .resolve_files_from_paths(
+                std::slice::from_ref(&src),
+                &mut Cursor::new(b"d/gone\0d/f\0\0".to_vec()),
+            )
+            .unwrap()
+            .expect("the list is active");
+        let mut last_parent = None;
+        for entry in &entries {
+            let start = ctx.file_list().len();
+            let sent =
+                ctx.walk_source_entry(&entry.base, &entry.path, true, entry.name_type, false);
+            assert!(sent.unwrap());
+            ctx.put_parents_ahead_of_line(entry, start, &mut last_parent)
+                .unwrap();
+            if start == 0 {
+                std::fs::create_dir(src.join("d")).unwrap();
+                std::fs::write(src.join("d/f"), "f").unwrap();
+            }
+        }
+        let names: Vec<_> = ctx
+            .file_list()
+            .iter()
+            .map(|e| e.name().to_owned())
+            .collect();
+        assert_eq!(names, ["d/gone", "d", "d/f"]);
+    }
+
     /// A line beneath a directory the daemon module hides is a missing
     /// line: `path_is_daemon_excluded(fbuf, 1)` fails it at flist.c:2948-2950
     /// with ENOENT, so rsync 3.5.2 prints `link_stat "d/f" (in mymod)

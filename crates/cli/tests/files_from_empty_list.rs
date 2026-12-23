@@ -415,6 +415,46 @@ fn a_symlinked_source_argument_lists_its_directory() {
     }
 }
 
+/// WHY: `--delete-missing-args` turns a listed name the source does not have
+/// into a deletion. When its directory is missing too, rsync 3.5.2 deletes the
+/// name without incremental recursion and leaves it with it. Both runs report
+/// the directory, exit 24 and copy the other line.
+///
+/// upstream: generator.c:1746-1751; flist.c:2536-2537
+#[test]
+fn a_name_to_delete_below_a_missing_directory() {
+    for (client, server) in pairings() {
+        for mode in [Mode::Push, Mode::Pull] {
+            for (option, left) in [
+                ("--inc-recursive", &["gone/k=k", "gone/x=x", "gone/y=y"][..]),
+                ("--no-inc-recursive", &["gone/k=k"]),
+            ] {
+                let fixture = Fixture::new();
+                let gone = fixture.root.join("dst/gone");
+                fs::create_dir(&gone).expect("mkdir gone");
+                for name in ["k", "x", "y"] {
+                    fs::write(gone.join(name), name).expect("write");
+                }
+                let mut command = fixture.command(&client, &server, mode);
+                command.args(["-r", "--delete-missing-args", option]);
+                fixture.add_list(&mut command, List::File(b"gone/x\ngone/y\na\n"));
+                command.args(fixture.operands(mode, "src/", "dst/"));
+                let mut names = [&ONE_COPIED[..], &["gone/"], left].concat();
+                names.sort_unstable();
+                let mut expected = expected(&names);
+                expected.code = Some(24);
+                assert_eq!(
+                    fixture.outcome(command),
+                    expected,
+                    "{mode:?} {option}: {} to {}",
+                    client.display(),
+                    server.display()
+                );
+            }
+        }
+    }
+}
+
 /// A pushing client reads a list on stdin from its own standard input. Reading
 /// it from the connection waited forever.
 ///
