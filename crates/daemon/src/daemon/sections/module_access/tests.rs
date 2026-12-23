@@ -6250,6 +6250,174 @@ mod module_access_tests {
         assert_eq!(dest, std::path::Path::new(r"C:\srv\mod./x"));
     }
 
+    /// A wildcard anywhere in the operand sends it through the expansion, which
+    /// joins one segment at a time. The segment before the wildcard names a
+    /// real directory outside the module here.
+    #[cfg(windows)]
+    #[test]
+    fn a_wildcard_operand_does_not_leave_the_module() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let module = temp.path().join("mod");
+        let outside = temp.path().join("outside");
+        for dir in [&module, &outside] {
+            std::fs::create_dir(dir).expect("create directory");
+        }
+        std::fs::write(outside.join("f"), "f").expect("write outside");
+        std::fs::write(module.join("f"), "f").expect("write inside");
+        let outside = outside.to_str().expect("UTF-8 path");
+        let expand = |tail: &str| {
+            let args = vec![".".to_owned(), format!("mod/{tail}/*")];
+            resolve_sender_sources(&module, &args, "mod", false)
+        };
+        assert_eq!(expand("."), [module.join("f")], "the expansion works");
+        for tail in [
+            outside,
+            &outside[2..],
+            &format!(r"\\localhost\{}${}", &outside[..1], &outside[2..]),
+            &outside.replace('\\', "/"),
+            "C:",
+            r"..\outside",
+        ] {
+            for source in expand(tail) {
+                assert!(source.starts_with(&module), "{tail}: {source:?}");
+                assert!(!source.is_file(), "{tail}: {source:?}");
+            }
+        }
+    }
+
+    /// `f::$DATA` is another name for the contents of `f`, which a rule that
+    /// hides `f` does not match.
+    #[cfg(windows)]
+    #[test]
+    fn an_operand_names_no_data_stream() {
+        let module = std::path::Path::new(r"C:\srv\mod");
+        for tail in ["f::$DATA", "C:x", "a/C:/x"] {
+            let args = vec![".".to_owned(), format!("mod/{tail}")];
+            let stored = tail.replace(':', "\u{f03a}");
+            let wanted = std::path::PathBuf::from(format!(r"C:\srv\mod/{stored}"));
+            assert_eq!(
+                resolve_sender_sources(module, &args, "mod", false),
+                [wanted.clone()]
+            );
+            assert_eq!(resolve_receiver_dest(module, &args, "mod", false), wanted);
+        }
+    }
+
+    /// Every option that names a directory or a list goes through one
+    /// function. None of these values may name the drive.
+    #[cfg(windows)]
+    #[test]
+    fn an_option_directory_does_not_name_a_drive() {
+        use std::path::Path;
+
+        let root = Path::new(r"\\?\C:\srv\mod.");
+        let dest = Path::new("C:/srv/mod./sub/");
+        for given in [
+            r"C:\x",
+            "C:x",
+            r"\x",
+            r"\\srv\share\x",
+            "/C:/x",
+            "/a/C:/x",
+            "a/C:/x",
+            "./C:/x",
+            "x/../C:/y",
+            r"a\C:\x",
+            "file::$DATA",
+        ] {
+            let given = Path::new(given);
+            for path in [
+                clamp_basis_to_module(given, dest, root),
+                sanitize_files_from(given, root),
+            ] {
+                assert!(path.starts_with(root), "{given:?}: {path:?}");
+            }
+            for path in [
+                clamp_basis_to_module(given, dest, root),
+                sanitize_files_from(given, root),
+                sanitize_partial_dir(given, dest, root),
+                sanitize_backup_dir(given, root),
+            ] {
+                // A value that is not below the module is a relative one.
+                let below = path.strip_prefix(root).unwrap_or(&path);
+                assert!(!below.has_root(), "{given:?}: {path:?}");
+                assert!(
+                    !below.to_string_lossy().contains(':'),
+                    "{given:?}: {path:?}"
+                );
+            }
+        }
+    }
+
+    /// The one join of a client's name onto the module, for a root in either
+    /// form.
+    #[cfg(windows)]
+    #[test]
+    fn a_joined_name_stays_below_the_module() {
+        for root in [r"C:\srv\mod.", r"\\?\C:\srv\mod."] {
+            let root = std::path::Path::new(root);
+            for (name, below) in [
+                ("a/f", r"a\f"),
+                (r"C:\x", "C\u{f03a}\\x"),
+                ("C:x", "C\u{f03a}x"),
+                (r"\x", "x"),
+                (r"\\srv\share\x", r"srv\share\x"),
+                (r"..\x", "x"),
+                (r"a\..\..\x", "x"),
+                (r"\\?\/..\/..\/..\x", "x"),
+                ("f::$DATA", "f\u{f03a}\u{f03a}$DATA"),
+                ("", ""),
+            ] {
+                assert_eq!(
+                    join_module_relative(root, name),
+                    root.join(below),
+                    "{name:?} below {root:?}"
+                );
+            }
+        }
+    }
+
+    /// Outside Windows `:` and `\` are bytes of a name, and the join adds
+    /// nothing but one `/`.
+    #[cfg(unix)]
+    #[test]
+    fn a_joined_name_keeps_its_bytes_on_unix() {
+        use std::os::unix::ffi::OsStrExt;
+
+        for name in [&b"C:\\x"[..], b"f::$DATA", b"a\\..\\x/", b"\xff"] {
+            let joined = join_module_relative(
+                std::path::Path::new("/srv/mod"),
+                std::ffi::OsStr::from_bytes(name),
+            );
+            assert_eq!(
+                joined.as_os_str().as_bytes(),
+                [&b"/srv/mod/"[..], name].concat()
+            );
+        }
+    }
+
+    /// A rule that hides a file also hides it from an option that names it in
+    /// a way only Windows resolves.
+    #[cfg(windows)]
+    #[test]
+    fn a_hidden_rule_file_is_refused_under_every_spelling() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(temp.path().join("hid")).expect("create directory");
+        std::fs::write(temp.path().join("hid/rules"), "- x\n").expect("write rules");
+        let root = fast_io::literal_path(temp.path()).expect("literal root");
+        let hide = [FilterRuleWireFormat::exclude("/hid/rules".to_owned())];
+        for name in [r"hid/rules", r"hid\rules", r"x\..\hid\rules"] {
+            let args = [format!("--exclude-from={name}")];
+            assert!(
+                matches!(
+                    build_argv_filter_rules(&args, &hide, &root),
+                    Err(ArgvFilterRefusal::Rejected)
+                ),
+                "{name}"
+            );
+        }
+    }
+
     /// The canonical root is a `\\?\` path and the operand is not. Compared as
     /// they stand, a destination that does not exist yet would count as the
     /// module root, and `../01` would name another directory.
@@ -6280,7 +6448,11 @@ mod module_access_tests {
         std::fs::write(&outside, "- out\n").expect("write outside");
         let root = fast_io::literal_path(&module).expect("literal root");
         assert!(open_module_file(&root, "rules").is_ok());
-        for name in [r"..\outside", outside.to_str().expect("UTF-8 path")] {
+        for name in [
+            r"..\outside",
+            outside.to_str().expect("UTF-8 path"),
+            "rules::$DATA",
+        ] {
             let refused = open_module_file(&root, name)
                 .err()
                 .map(|error| error.kind());

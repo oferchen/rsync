@@ -113,7 +113,9 @@ impl core::client::filter_args::FilterFileSource for ModuleArgvFiles<'_> {
         use core::client::filter_args::FilterFileKind;
         // A merge name arrives joined onto `base_dir`; a `-from` name as sent.
         let name = path.strip_prefix(self.root).unwrap_or(path);
-        let relative = filters::sanitize_path::sanitize_path(&name.to_string_lossy());
+        // The rules must see the name that is opened: on Windows `x\..\f` is `f`.
+        let relative =
+            filters::sanitize_path::sanitize_path(&climbing_separators(&name.to_string_lossy()));
         let hidden = !self.daemon_rules.is_empty()
             && ((kind == FilterFileKind::RuleList && relative.is_empty())
                 || merge_file_hidden_by_daemon_rules(
@@ -211,9 +213,8 @@ fn build_argv_filter_rules(
 ///
 /// On Unix the open is upstream's: the ownership walk from the module root,
 /// judged against the module (exclude.c:1677-1690), so a `..` that climbs out
-/// or a symlink that points out is refused with `ELOOP`. Elsewhere the
-/// sanitized name is joined onto the root. On Windows it can still climb
-/// through `\\` or replace the root through a drive, which is refused.
+/// or a symlink that points out is refused with `ELOOP`. Elsewhere
+/// [`join_module_relative`] keeps the name below the root.
 fn open_module_file(root: &Path, relative: &str) -> io::Result<Box<dyn std::io::Read>> {
     #[cfg(unix)]
     {
@@ -222,16 +223,9 @@ fn open_module_file(root: &Path, relative: &str) -> io::Result<Box<dyn std::io::
     }
     #[cfg(not(unix))]
     {
-        use std::path::Component;
-
-        let relative = Path::new(relative);
-        let stays_below = relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
-        if !stays_below {
-            return Err(io::Error::from(io::ErrorKind::NotFound));
-        }
-        Ok(Box::new(fs::File::open(root.join(relative))?))
+        Ok(Box::new(fs::File::open(join_module_relative(
+            root, relative,
+        ))?))
     }
 }
 

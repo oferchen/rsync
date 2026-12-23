@@ -1043,6 +1043,20 @@ mod tests {
         }
     }
 
+    /// A client may write `\` in an operand of a Windows daemon. The rules must
+    /// judge it as the same name with `/`.
+    #[cfg(windows)]
+    #[test]
+    fn a_backslash_separates_a_name_for_a_rule() {
+        for pattern in ["/hid/secret", "/hid/***", "hid/s*"] {
+            let set = FilterSet::from_rules([FilterRule::exclude(pattern)]).unwrap();
+            for name in ["hid/secret", r"hid\secret"] {
+                assert!(!set.allows_name(Path::new(name), false), "{pattern} {name}");
+                assert!(!set.allows(Path::new(name), false), "{pattern} {name}");
+            }
+        }
+    }
+
     /// A daemon module rule with an interior slash carries FILTRULE_ABS_PATH
     /// but no anchor (exclude.c:297-306). rule_matches() tests it against the
     /// module-relative path, `curr_dir + module_dirlen + 1` joined to the name

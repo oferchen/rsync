@@ -62,6 +62,19 @@ pub(crate) fn path_bytes_to_wire(p: &Path) -> Cow<'_, [u8]> {
     }
 }
 
+/// Returns the name under which this platform stores the peer's `name`.
+///
+/// Only Windows differs: see `colons_to_private_use`. A path built from the
+/// result names no drive, and no data stream of a file that a filter hides.
+#[must_use]
+pub fn stored_name(name: &str) -> Cow<'_, str> {
+    #[cfg(windows)]
+    if let Some(stored) = colons_to_private_use(name) {
+        return Cow::Owned(stored);
+    }
+    Cow::Borrowed(name)
+}
+
 /// Returns `name` with each `:` replaced by U+F03A, or `None` without one.
 ///
 /// Windows reads a colon in a file name as a drive (`C:foo`) or as a hidden

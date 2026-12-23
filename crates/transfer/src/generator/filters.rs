@@ -433,6 +433,16 @@ impl GeneratorContext {
             // byte variant keeps non-UTF-8 names intact (upstream carries the
             // name as raw `char*`).
             let sanitized = crate::sanitize_path::sanitize_path_keep_dot_dirs_bytes(name);
+            // A daemon opens the line as this platform stores the name: on
+            // Windows `f::$DATA` would read `f` past the rule that hides it.
+            #[cfg(windows)]
+            let sanitized = if self.config.connection.served_module_root().is_some() {
+                protocol::flist::stored_name(&String::from_utf8_lossy(&sanitized))
+                    .into_owned()
+                    .into_bytes()
+            } else {
+                sanitized
+            };
             // upstream: flist.c:2834 - a raw trailing slash flags the entry
             // as SLASH_ENDING_NAME, which forces recursion even when global
             // `-r` is off. Capture it from the original (pre-sanitisation)

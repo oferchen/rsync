@@ -72,7 +72,10 @@ impl Cell {
     }
 
     fn write(&self, name: &str, contents: &str) {
-        fs::write(self.root.join(name), contents).expect("write cell file");
+        let path = self.root.join(name);
+        let parent = path.parent().expect("a cell file has a parent");
+        fs::create_dir_all(parent).expect("create parent directory");
+        fs::write(path, contents).expect("write cell file");
     }
 
     fn arg(&self, name: &str) -> String {
@@ -383,6 +386,125 @@ fn a_files_from_line_does_not_leave_the_source() {
                 continue;
             }
             report.check(&label, &out, &problems);
+        }
+    }
+    report.finish();
+}
+
+/// How the client asks a daemon for a file.
+#[derive(Clone, Copy, Debug)]
+enum Request {
+    Operand,
+    /// An operand with `-R`, whose parent directories are sent too.
+    Relative,
+    Listed,
+}
+
+/// Pulls `name` from the module that `daemon` serves.
+fn pull(cell: &Cell, daemon: Daemon, request: Request, name: &str) -> Outcome {
+    let module = format!("rsync://127.0.0.1:{}/m/", daemon.port());
+    let operand = format!("{module}{name}");
+    let dest = cell.arg("dest/");
+    let out = match request {
+        Request::Operand => run(cell.command(&[&operand, &dest])),
+        Request::Relative => run(cell.command(&["-R", &operand, &dest])),
+        Request::Listed => {
+            cell.write("list", &format!("{name}\n"));
+            let list = format!("--files-from={}", cell.arg("list"));
+            run(cell.command(&[&list, &module, &dest]))
+        }
+    };
+    daemon.finish();
+    out
+}
+
+/// A file that the module excludes has one name for the client. On Windows
+/// `secret::$DATA` opens it too, and no rule matches that name.
+#[test]
+fn a_hidden_file_is_not_served_under_another_name() {
+    let mut report = Report::default();
+    for request in [Request::Operand, Request::Relative, Request::Listed] {
+        for name in [
+            "seen",
+            "secret",
+            "secret::$DATA",
+            "secret:s",
+            "hid/f",
+            r"hid\f",
+        ] {
+            let cell = Cell::new();
+            cell.write("src/seen", "seen");
+            cell.write("src/secret", "hidden");
+            cell.write("src/hid/f", "hidden");
+            #[cfg(windows)]
+            cell.write("src/secret:s", "hidden");
+            let daemon = cell.serve_with("src", "use chroot = false\nexclude = /secret /hid\n");
+            let out = pull(&cell, daemon, request, name);
+
+            let mut problems = Vec::new();
+            if (out.code == 0) != (name == "seen") {
+                problems.push("unexpected exit code".to_owned());
+            }
+            let files: Vec<_> = cell.tree("dest").into_values().flatten().collect();
+            let wanted: &[&str] = if name == "seen" { &["seen"] } else { &[] };
+            if files != wanted {
+                problems.push(format!("dest holds {files:?}"));
+            }
+            report.check(&format!("{request:?} | {name}"), &out, &problems);
+        }
+    }
+    report.finish();
+}
+
+/// An operand stays below the module however it is spelled, also with `-R` and
+/// with a wildcard, which take other ways to the file.
+///
+/// upstream: util1.c:1235 sanitize_path() keeps each operand below the module.
+#[test]
+fn an_operand_does_not_leave_the_module() {
+    let mut report = Report::default();
+    for request in [Request::Operand, Request::Relative] {
+        for last in ["f", "*"] {
+            for dir in [
+                "a",
+                r"..\outside",
+                r"a\..\..\outside",
+                r"\\?\/..\/..\/..\outside",
+                "absolute",
+                "rooted",
+            ] {
+                let cell = Cell::new();
+                cell.write("src/a/f", "inside");
+                cell.write("outside/f", "outside");
+                let absolute = cell.arg("outside");
+                let absolute = if cfg!(windows) {
+                    absolute.replace('/', "\\")
+                } else {
+                    absolute
+                };
+                let given = match dir {
+                    "absolute" => &absolute,
+                    // Without the drive on Windows.
+                    "rooted" => absolute
+                        .split_once(':')
+                        .map_or(&*absolute, |(_, rest)| rest),
+                    dir => dir,
+                };
+                let out = pull(
+                    &cell,
+                    cell.serve("src"),
+                    request,
+                    &format!("{given}/{last}"),
+                );
+
+                let mut problems = Vec::new();
+                let files: Vec<_> = cell.tree("dest").into_values().flatten().collect();
+                let wanted: &[&str] = if dir == "a" { &["inside"] } else { &[] };
+                if files != wanted {
+                    problems.push(format!("dest holds {files:?}"));
+                }
+                report.check(&format!("{request:?} | {dir}/{last}"), &out, &problems);
+            }
         }
     }
     report.finish();

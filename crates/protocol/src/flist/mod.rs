@@ -88,4 +88,5 @@ pub use trace::{
     trace_recv_file_name, trace_send_file_list_done,
 };
 pub use wire_mode::{from_wire_mode, to_wire_mode};
+pub use wire_path::stored_name;
 pub use write::{FileListWriter, PreserveFlags, write_file_entry};
