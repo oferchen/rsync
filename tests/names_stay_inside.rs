@@ -707,6 +707,10 @@ fn a_hidden_directory_is_no_basis_under_another_name() {
             (r"x\..\secret", cfg!(windows)),
             ("C:secret", cfg!(windows)),
             (r"\\?\C:\secret", cfg!(windows)),
+            // Everywhere `secret`: `..` drops the name before it.
+            (r"\\?\C:\x/../secret", true),
+            // Names `x/y/secret`, which is missing. It must not open `secret`.
+            (r"\\?\C:\/x/y/secret", false),
             ("open", false),
             ("x/../open", false),
         ] {
