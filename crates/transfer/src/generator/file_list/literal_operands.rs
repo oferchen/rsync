@@ -105,9 +105,10 @@ impl GeneratorContext {
     /// Converts the source directory of a `--files-from` list once and joins
     /// its entries to it.
     ///
-    /// The entries at the returned indices do not lie below it. Only Windows
-    /// has such lines: `C:/x`, `\x` and `..\x` replace or leave the directory
-    /// they are joined to, where 3.5.2 sees a plain name. They are not opened.
+    /// The entries at the returned indices do not lie below it. The indices are
+    /// in ascending order. Only Windows has such lines: `C:/x`, `\x` and `..\x`
+    /// replace or leave the directory they are joined to, where 3.5.2 sees a
+    /// plain name. They are not opened.
     pub(super) fn open_list_literally<'a>(
         &mut self,
         base_dir: &'a Path,

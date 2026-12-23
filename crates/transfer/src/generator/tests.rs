@@ -4860,6 +4860,50 @@ mod files_from {
         }
     }
 
+    /// The list is opened below the `\\?\` form of the source directory. The
+    /// messages name the directory as the user wrote it, with `/`.
+    #[cfg(windows)]
+    #[test]
+    fn a_listed_directory_that_cannot_be_entered_is_named_in_its_plain_form() {
+        const MISSING: &str = "No such file or directory (2)";
+        let temp_dir = TempDir::new().unwrap();
+        std::fs::create_dir(temp_dir.path().join("src")).unwrap();
+        let native = temp_dir.path().to_str().unwrap().to_owned();
+        let slashed = native.replace('\\', "/");
+        for root in [&native, &slashed] {
+            let build = |src: PathBuf| {
+                let mut config = test_config();
+                config.flags.relative = true;
+                let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+                let entry = super::filters::split_files_from_entry(&src, b"nodir/./f", true);
+                let built = ctx.build_file_list_with_base(&src, &[entry]);
+                (built, ctx.pending_flist_diagnostics)
+            };
+
+            // The source directory itself: the run ends.
+            let (built, _) = build(Path::new(root).join("nosrc"));
+            let error = built.expect_err("the source directory is missing");
+            let failed = super::FilesFromBaseError::of(&error).expect("a change_dir failure");
+            assert_eq!(
+                failed.to_string(),
+                format!("change_dir \"{slashed}/nosrc\" failed: {MISSING}"),
+                "{root}"
+            );
+
+            // The directory part of a line: the line is skipped.
+            let (built, diagnostics) = build(Path::new(root).join("src"));
+            assert_eq!(built.expect("the run goes on"), 0, "{root}");
+            let lines: Vec<&str> = diagnostics.iter().map(|(_, text)| &**text).collect();
+            assert_eq!(
+                lines,
+                [format!(
+                    "rsync: [sender] change_dir \"{slashed}/src/nodir\" failed: {MISSING}\n"
+                )],
+                "{root}"
+            );
+        }
+    }
+
     /// `/` sorts before `.` and `A`, `\` after them. The receiver numbers the
     /// files in the order of the bytes sent, so a name with `\` in it would
     /// give the wrong file. It also drops a repeated name, but only when both

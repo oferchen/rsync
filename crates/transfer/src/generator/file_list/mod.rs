@@ -38,7 +38,7 @@ use fast_io::EntryMetadata;
 use logging::PhaseTimer;
 use protocol::flist::FileEntry;
 
-use self::literal_operands::name_below;
+use self::literal_operands::{name_below, slashed};
 use super::GeneratorContext;
 use super::context::{join_source_path, reorder_source_inodes};
 
@@ -263,7 +263,8 @@ impl GeneratorContext {
         // upstream: flist.c:2799-2803 - the source argument is entered even
         // when the list names nothing.
         if let Err(error) = self.enter_files_from_base(base_dir) {
-            let fname = crate::full_fname::full_fname_path(base_dir, self.full_fname_paths());
+            let dir = slashed(self.shown(base_dir));
+            let fname = crate::full_fname::full_fname_path(&dir, self.full_fname_paths());
             return Err(super::FilesFromBaseError::into_io(fname, error));
         }
 
@@ -314,7 +315,8 @@ impl GeneratorContext {
             // upstream: flist.c:2927-2932 - a line whose directory part
             // cannot be entered goes to bad_path before its name is stat'd.
             if let Some(error) = dir_failures.get(&index) {
-                self.report_change_dir_failure(&entry.base, error);
+                let dir = slashed(self.shown(&entry.base)).into_owned();
+                self.report_change_dir_failure(&dir, error);
                 continue;
             }
             // upstream: flist.c:2891-2892, :2940-2943 - the first
