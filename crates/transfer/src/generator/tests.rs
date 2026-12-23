@@ -4038,17 +4038,19 @@ mod files_from {
         )
         .unwrap();
 
-        let names: Vec<&str> = ctx
+        // The bytes on the wire: `name()` spells a separator as the platform
+        // does.
+        let names: Vec<String> = ctx
             .file_list()
             .iter()
-            .map(protocol::flist::FileEntry::name)
+            .map(|e| String::from_utf8_lossy(&e.name_bytes()).into_owned())
             .collect();
         assert!(
-            names.contains(&"dir/file"),
+            names.iter().any(|n| n == "dir/file"),
             "the requested file must stay in the list: {names:?}"
         );
         assert!(
-            names.contains(&"dir"),
+            names.iter().any(|n| n == "dir"),
             "an --exclude matching an implied parent must not remove it: \
              upstream never filters implied dirs (flist.c:2179) and a real \
              receiver aborts on the orphaned child: {names:?}"

@@ -91,7 +91,8 @@ impl Fixture {
     /// directories themselves count too: a name such as `...` could replace one.
     fn outside(&self) -> BTreeMap<String, Vec<u8>> {
         let mut found = BTreeMap::new();
-        walk(&self.root, &self.root, &["src", "dest"], &mut found);
+        let root = literal(&self.root);
+        walk(&root, &root, &["src", "dest"], &mut found);
         found
     }
 
@@ -100,6 +101,7 @@ impl Fixture {
         let dest = self.root.join("dest");
         // A destination that is gone is reported as a change outside.
         if dest.is_dir() {
+            let dest = literal(&dest);
             walk(&dest, &dest, &[], &mut found);
         }
         found
@@ -113,6 +115,12 @@ fn slashed(path: &Path) -> String {
     } else {
         text.to_owned()
     }
+}
+
+/// `dir` in the form that opens the names below it as they are listed. On
+/// Windows that is `\\?\C:\...`; any other form takes `.. ` for `..`.
+fn literal(dir: &Path) -> PathBuf {
+    dir.canonicalize().expect("canonical directory")
 }
 
 fn walk(base: &Path, dir: &Path, skip: &[&str], found: &mut BTreeMap<String, Vec<u8>>) {

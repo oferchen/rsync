@@ -5161,15 +5161,20 @@ mod module_access_tests {
         assert_eq!(dest.as_os_str(), std::ffi::OsStr::new("/srv/upload/y/"));
     }
 
+    // Not on Windows: a `\` separates there, and comparing `Path`s would hide
+    // the difference. `a_backslash_does_not_carry_an_operand_out_of_the_module`
+    // has the Windows rule.
+    #[cfg(not(windows))]
     #[test]
     fn resolve_receiver_dest_keeps_a_backslash_as_a_filename_byte() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/a\\b".to_owned()];
         let dest = resolve_receiver_dest(module_path, &args, "upload", false);
         // The whole `a\b` is ONE component. Splitting would give `/srv/upload/a/b`.
-        assert_eq!(dest, std::path::Path::new("/srv/upload/a\\b"));
+        assert_eq!(dest.as_os_str(), "/srv/upload/a\\b");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn resolve_receiver_dest_keeps_a_trailing_backslash() {
         let module_path = std::path::Path::new("/srv/upload");
@@ -5177,7 +5182,7 @@ mod module_access_tests {
         let dest = resolve_receiver_dest(module_path, &args, "upload", false);
         // Treating the trailing `\` as a separator silently stripped it,
         // yielding `/srv/upload/sub` for a peer that asked for `sub\`.
-        assert_eq!(dest, std::path::Path::new("/srv/upload/sub\\"));
+        assert_eq!(dest.as_os_str(), "/srv/upload/sub\\");
     }
 
     // Non-vacuity companion: `/` MUST still split, and `..` must still collapse
@@ -5193,13 +5198,16 @@ mod module_access_tests {
 
     // A `\` must not smuggle a traversal past the `..` collapse either: the
     // collapse sees ONE component named `..\..`, which is not `..`, so it is
-    // kept as a literal name rather than popping two levels.
+    // kept as a literal name rather than popping two levels. Windows climbs at
+    // such a name when it opens the path, so there the `..` are collapsed; see
+    // `a_backslash_does_not_carry_an_operand_out_of_the_module`.
+    #[cfg(not(windows))]
     #[test]
     fn resolve_receiver_dest_backslash_does_not_form_a_dotdot_component() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/..\\..\\etc".to_owned()];
         let dest = resolve_receiver_dest(module_path, &args, "upload", false);
-        assert_eq!(dest, std::path::Path::new("/srv/upload/..\\..\\etc"));
+        assert_eq!(dest.as_os_str(), "/srv/upload/..\\..\\etc");
         assert!(dest.starts_with(module_path));
     }
 

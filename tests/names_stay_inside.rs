@@ -179,10 +179,16 @@ fn run(mut command: Command) -> Outcome {
     else {
         panic!("the transfer stalled: {command:?}");
     };
+    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+    // Nothing leaves a module that nobody serves, so such a cell proves nothing.
+    assert!(
+        !stderr.contains("failed to connect"),
+        "the daemon was not reached: {command:?}\n{stderr}"
+    );
     Outcome {
         code: status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        stderr,
     }
 }
 
@@ -238,6 +244,9 @@ impl Daemon {
                 OsString::from("--no-detach"),
             ])
             .pre_bound_listener(listener)
+            // The console handler can be registered once in a process, and a
+            // test runs one daemon after the other.
+            .signal_flags(platform::signal::SignalFlags::new())
             .session_executable(env!("CARGO_BIN_EXE_oc-rsync"))
             .build();
         let thread = thread::spawn(move || {

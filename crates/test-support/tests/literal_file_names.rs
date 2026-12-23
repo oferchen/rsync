@@ -811,6 +811,13 @@ fn a_source_keeps_its_last_dot() {
     report.finish();
 }
 
+/// The stream `note` of a file. `join("k:note")` would read `k:` as a drive.
+fn stream_of(fx: &Fixture, file: &str) -> PathBuf {
+    let mut path = fx.root.join(file).into_os_string();
+    path.push(":note");
+    path.into()
+}
+
 /// `..` in the source and in the destination of a local copy. After `\\?\` it
 /// is an ordinary name that Windows refuses, so it has to be resolved first.
 /// Listing the named streams of a file is the step that used to fail.
@@ -829,7 +836,7 @@ fn a_local_copy_resolves_a_parent_dir() {
             fx.dir("dest/x");
             fx.write("s/b/k", DELIVERED, DELIVERED_TIME);
             if cfg!(windows) {
-                fs::write(fx.root.join("s/b").join("k:note"), "stream").expect("write a stream");
+                fs::write(stream_of(&fx, "s/b/k"), "stream").expect("write a stream");
                 set_file_mtime(
                     fx.root.join("s/b/k"),
                     FileTime::from_unix_time(DELIVERED_TIME, 0),
@@ -843,7 +850,7 @@ fn a_local_copy_resolves_a_parent_dir() {
             let expected = tree([("x", None), ("k", file(DELIVERED, DELIVERED_TIME))]);
             report.check(&cell, &out, &[("dest", &fx.tree("dest"), &expected)]);
             if cfg!(windows) {
-                let stream = fs::read_to_string(fx.root.join("dest").join("k:note")).ok();
+                let stream = fs::read_to_string(stream_of(&fx, "dest/k")).ok();
                 let wanted = (!options.is_empty()).then(|| "stream".to_owned());
                 assert_eq!(stream, wanted, "{cell}: the named stream");
             }
@@ -1315,7 +1322,10 @@ fn a_share_as_destination_keeps_the_names_apart() {
             fx.write(&format!("dest/{VICTIM}"), NEIGHBOUR, NEIGHBOUR_TIME);
             // The administrative share of the drive.
             let dest = format!("//localhost/{}", fx.arg("dest").replacen(':', "$", 1));
-            let out = fx.copy(route, &[], &fx.arg("src/"), &dest, into_special(special));
+            // The relay starts the server without a shell, which would take the
+            // `\` away that the client puts before the `$`.
+            let args = ["--old-args"];
+            let out = fx.copy(route, &args, &fx.arg("src/"), &dest, into_special(special));
             let expected = tree([
                 (VICTIM, file(NEIGHBOUR, NEIGHBOUR_TIME)),
                 (special, file(DELIVERED, DELIVERED_TIME)),
