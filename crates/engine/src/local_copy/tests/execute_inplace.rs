@@ -1268,6 +1268,12 @@ fn a_partial_dir_entry_is_rewritten_like_an_inplace_file() {
     }
 }
 
+/// Whether `--hard-links` links the second name of a file that was written in
+/// place. Off Unix the first name is not recorded there, because
+/// `fs::Metadata` holds no file identity to record it under, so the second
+/// name gets a full copy of its own.
+const INPLACE_COPY_IS_LINKED: bool = cfg!(unix);
+
 /// A destination whose length could not be set is not a copy of its source, so
 /// `--remove-source-files` keeps the source and every name linked to that
 /// destination. A name that got a full copy of its own may go.
@@ -1290,6 +1296,11 @@ fn a_refused_length_keeps_the_source_of_remove_source_files() {
     for (name, options, goes_on) in variants {
         for names in ["one name", "two names", "two names, linked before"] {
             let case = format!("{name}, {names}");
+            let one_file = match names {
+                "one name" => false,
+                "two names" => INPLACE_COPY_IS_LINKED,
+                _ => true,
+            };
             let temp = tempdir().expect("tempdir");
             let source = temp.path().join("src");
             let dest = temp.path().join("dest");
@@ -1331,7 +1342,7 @@ fn a_refused_length_keeps_the_source_of_remove_source_files() {
                 let kept = source.join("b").exists();
                 let delivered = fs::read(dest.join("b")).is_ok_and(|data| data == new);
                 assert!(kept || delivered, "{case}: b is lost");
-                assert!(kept || !goes_on, "{case}: b is a link of a");
+                assert!(kept || !(goes_on && one_file), "{case}: b is a link of a");
             }
             if goes_on {
                 let left = fs::read(dest.join("a")).expect("read");
@@ -1340,7 +1351,7 @@ fn a_refused_length_keeps_the_source_of_remove_source_files() {
                     left[new.len()..] == old[new.len()..],
                     "{case}: the old tail"
                 );
-                if names != "one name" {
+                if one_file {
                     assert!(
                         fs::read(dest.join("b")).expect("the run went on") == left,
                         "{case}: b has the data of a"
