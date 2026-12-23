@@ -4318,6 +4318,7 @@ mod files_from {
     #[test]
     fn a_line_whose_parent_is_replaced_or_gone_is_not_sent() {
         use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+        use protocol::CompatibilityFlags;
 
         use super::super::io_error_flags::{IOERR_GENERAL, IOERR_VANISHED};
 
