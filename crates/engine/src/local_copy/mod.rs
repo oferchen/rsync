@@ -375,6 +375,11 @@ where
 }
 
 #[cfg(test)]
+pub(crate) fn with_refused_output_length<R>(action: impl FnOnce() -> R) -> R {
+    overrides::with_refused_output_length(action)
+}
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

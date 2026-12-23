@@ -38,6 +38,34 @@ pub fn files_same_device(_a: &File, _b: &File) -> Option<bool> {
     None
 }
 
+/// Returns whether two open files are one file: the same name, or hard links.
+///
+/// `None` when an identity cannot be read. A caller about to destroy one file's
+/// contents must treat that as "may be the same file".
+#[must_use]
+pub fn same_open_file(a: &File, b: &File) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        Some(InodeId::of(&a.metadata().ok()?)? == InodeId::of(&b.metadata().ok()?)?)
+    }
+
+    #[cfg(windows)]
+    {
+        let (a, b) = (windows_handle_info(a).ok()?, windows_handle_info(b).ok()?);
+        Some(
+            a.dwVolumeSerialNumber == b.dwVolumeSerialNumber
+                && a.nFileIndexHigh == b.nFileIndexHigh
+                && a.nFileIndexLow == b.nFileIndexLow,
+        )
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (a, b);
+        None
+    }
+}
+
 /// Returns whether two paths reside on the same filesystem device.
 ///
 /// Stats both paths and compares their POSIX `st_dev`. Use this when the
@@ -261,13 +289,10 @@ fn windows_file_info(
 ) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
 
-    use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        GetFileInformationByHandle,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
 
     let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
@@ -280,6 +305,20 @@ fn windows_file_info(
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(flags)
         .open(path)?;
+    windows_handle_info(&file)
+}
+
+/// Windows helper: the `BY_HANDLE_FILE_INFORMATION` of an open file.
+#[cfg(windows)]
+fn windows_handle_info(
+    file: &File,
+) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
 
     // SAFETY: `BY_HANDLE_FILE_INFORMATION` is plain-old-data with no invalid
     // bit patterns, so a zeroed value is valid before the call fills it. `file`
@@ -329,6 +368,23 @@ mod tests {
 #[cfg(all(test, any(unix, windows)))]
 mod volume_tests {
     use super::*;
+
+    #[test]
+    fn hard_links_are_one_open_file_and_a_copy_is_not() {
+        let dir = test_support::create_tempdir();
+        let (name, link, copy) = (
+            dir.path().join("name"),
+            dir.path().join("link"),
+            dir.path().join("copy"),
+        );
+        std::fs::write(&name, b"same bytes").expect("write");
+        std::fs::hard_link(&name, &link).expect("link");
+        std::fs::copy(&name, &copy).expect("copy");
+        let open = |path: &Path| File::open(path).expect("open");
+        assert_eq!(same_open_file(&open(&name), &open(&name)), Some(true));
+        assert_eq!(same_open_file(&open(&name), &open(&link)), Some(true));
+        assert_eq!(same_open_file(&open(&name), &open(&copy)), Some(false));
+    }
 
     #[test]
     fn volume_id_agrees_for_a_file_and_its_parent() {

@@ -20,6 +20,7 @@ use crate::local_copy::{
 };
 
 use super::super::delete_named_entry;
+use super::super::destination_directory_metadata;
 use super::super::non_empty_path;
 use super::super::refuse_populated_directory;
 use super::super::{
@@ -549,7 +550,7 @@ fn emit_merged_transfer_root(
         // Existing root: itemize the source "." against the on-disk destination
         // root so an unchanged pair yields an all-dot `.d` row (shown only under
         // -vv / --list-only), exactly as the recursive root frame does.
-        let dest_meta = fast_io::destination_at::symlink_metadata(destination_path)
+        let dest_meta = destination_directory_metadata(context.entered_root(), destination_path)
             .map_err(|error| LocalCopyError::io("inspect destination", destination_path, error))?;
         let change_set = LocalCopyChangeSet::for_existing_directory(
             &source_meta,
@@ -712,6 +713,15 @@ pub(crate) fn copy_sources(
                 && !context.list_only_enabled()
             {
                 entry_error = enter_destination(destination_path, DestinationEntry::Existing).err();
+            }
+            if entry_error.is_none()
+                && enters_root(&destination_state, destination_root_created, context.mode())
+                && !context.list_only_enabled()
+            {
+                entry_error = context.mark_root_entered().err().map(|error| {
+                    let entry = DestinationEntry::Existing;
+                    LocalCopyError::destination_entry_failed(entry, destination_path, error)
+                });
             }
             // upstream: main.c:1248-1250 do_server_recv() - a local copy's
             // receiver runs get_local_name(), then check_alt_basis_dirs(), on
@@ -990,6 +1000,15 @@ pub(crate) fn copy_sources(
             Err(error)
         }
     }
+}
+
+/// Whether the destination itself is entered, so that it is `.` from then on.
+///
+/// upstream: main.c:775-781 and :826-834 - a directory that exists or was made
+/// is entered. A dry run only pretends to make it (`CD_SKIP_CHDIR`), and a lone
+/// entry is written from the destination's parent (main.c:839-868).
+const fn enters_root(state: &DestinationState, created: bool, mode: LocalCopyExecution) -> bool {
+    state.is_dir && !(created && mode.is_dry_run())
 }
 
 /// Holds a failure to enter the destination for the end of the operand loop and
@@ -1489,7 +1508,7 @@ fn emit_relative_implied_parents(
                             .with_creation(true),
                         )
                     } else if let Ok(existing) =
-                        fast_io::destination_at::symlink_metadata(destination_path)
+                        destination_directory_metadata(context.entered_root(), destination_path)
                         && existing.file_type().is_dir()
                     {
                         // Pre-existing transfer root: upstream still placed the
@@ -1677,7 +1696,12 @@ fn retouch_relative_implied_dirs(
     // `src/./f` re-roots the relative path without that entry, so the
     // destination root keeps its own attributes.
     if let Some(anchor) = source.implied_dot_dir() {
-        stamp_directory_from_source(destination_path, anchor, &metadata_options)?;
+        stamp_directory_from_source(
+            context.entered_root(),
+            destination_path,
+            anchor,
+            &metadata_options,
+        )?;
     }
 
     // Phase 2: walk every implied parent dir along the relative chain and
@@ -1708,7 +1732,12 @@ fn retouch_relative_implied_dirs(
         accumulated.push(component);
         let src_dir = source_root.join(&accumulated);
         let dst_dir = destination_root.join(&accumulated);
-        stamp_directory_from_source(&dst_dir, &src_dir, &metadata_options)?;
+        stamp_directory_from_source(
+            context.entered_root(),
+            &dst_dir,
+            &src_dir,
+            &metadata_options,
+        )?;
     }
 
     Ok(())
@@ -1720,6 +1749,7 @@ fn retouch_relative_implied_dirs(
 /// transfer is allowed to proceed even when an implied parent is unstable
 /// (vanished or replaced with a non-dir between phases).
 fn stamp_directory_from_source(
+    entered_root: Option<&Path>,
     dest_dir: &Path,
     source_dir: &Path,
     metadata_options: &::metadata::MetadataOptions,
@@ -1728,7 +1758,7 @@ fn stamp_directory_from_source(
         Ok(meta) if meta.file_type().is_dir() => meta,
         _ => return Ok(()),
     };
-    let dest_meta = match fast_io::destination_at::symlink_metadata(dest_dir) {
+    let dest_meta = match destination_directory_metadata(entered_root, dest_dir) {
         Ok(meta) if meta.file_type().is_dir() => meta,
         _ => return Ok(()),
     };
@@ -1905,6 +1935,27 @@ mod tests {
             ]
             .map(PathBuf::from)
         );
+    }
+
+    /// A destination that exists or was made is entered. A dry run only
+    /// pretends to make it, and a lone entry takes its name instead.
+    #[test]
+    fn only_a_real_directory_is_entered() {
+        use LocalCopyExecution::{Apply, DryRun};
+        for (is_dir, created, mode, entered) in [
+            (true, false, Apply, true),
+            (true, false, DryRun, true),
+            (true, true, Apply, true),
+            (true, true, DryRun, false),
+            (false, false, Apply, false),
+        ] {
+            let state = DestinationState {
+                is_dir,
+                ..DestinationState::default()
+            };
+            let case = (is_dir, created, mode);
+            assert_eq!(enters_root(&state, created, mode), entered, "{case:?}");
+        }
     }
 
     /// A listed operand keeps upstream's duplicate removal: it is transferred
