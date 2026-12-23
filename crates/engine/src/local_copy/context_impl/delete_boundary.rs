@@ -440,21 +440,26 @@ impl CopyContext<'_> {
 
     /// The device of a destination directory, or `None` if there is none.
     ///
+    /// The lookup starts from the directory the run entered, as the removals
+    /// do, so a destination symlink that is swapped during the run cannot give
+    /// the device of another tree. `--insecure-links` holds no directory; there
+    /// the lookup goes by path.
+    ///
     /// upstream: generator.c:425, :1782 - both stats follow a symlink only
     /// under `--keep-dirlinks`; the root was entered with chdir().
     #[cfg(unix)]
     pub(super) fn delete_dir_device(&self, destination: &Path) -> Option<u64> {
         let follow = self.keep_dirlinks_enabled() || destination == self.destination_root();
         let metadata = if follow {
-            fs::metadata(destination)
+            fast_io::destination_at::metadata(destination)
         } else {
-            fs::symlink_metadata(destination)
+            fast_io::destination_at::symlink_metadata(destination)
         }
         .ok()?;
         if !metadata.is_dir() {
             return None;
         }
-        crate::local_copy::overrides::device_identifier(destination, &metadata)
+        crate::local_copy::overrides::destination_device(destination, &metadata)
     }
 
     /// Puts a deferred pass into file-list order, on which the `-x` rule

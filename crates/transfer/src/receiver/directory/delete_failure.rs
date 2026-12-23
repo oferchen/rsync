@@ -90,6 +90,13 @@ pub(in crate::receiver) enum DeleteNotice {
         /// The error the listing returned.
         error: io::Error,
     },
+    /// An entry that could not be stat'ed and so is left alone.
+    StatFailed {
+        /// Absolute path of the entry.
+        path: PathBuf,
+        /// The error the `lstat` returned.
+        error: io::Error,
+    },
 }
 
 impl DeleteNotice {
@@ -100,6 +107,17 @@ impl DeleteNotice {
     /// `ENOENT` (`get_dirlist()` passes no `FLAG_PERHAPS_DIR`).
     pub(in crate::receiver) fn list_failed(path: &Path, error: io::Error) -> Option<Self> {
         (error.kind() != io::ErrorKind::NotFound).then(|| Self::ListFailed {
+            path: path.to_path_buf(),
+            error,
+        })
+    }
+
+    /// The notice for an entry at `path` whose `lstat` failed with `error`, or
+    /// `None` when the entry is simply gone.
+    ///
+    /// upstream: flist.c:1696-1699 `make_file()`.
+    pub(in crate::receiver) fn stat_failed(path: &Path, error: io::Error) -> Option<Self> {
+        (error.kind() != io::ErrorKind::NotFound).then(|| Self::StatFailed {
             path: path.to_path_buf(),
             error,
         })
@@ -176,6 +194,7 @@ impl ReceiverContext {
     ///
     /// - `flist.c:2384-2385` - `io_error |= IOERR_GENERAL; rsyserr(FERROR_XFER,
     ///   errno, "opendir %s failed", full_fname(fbuf))`
+    /// - `flist.c:1696-1699` - the same for `readlink_stat(%s) failed`
     /// - `delete.c:178-180` - `cannot delete non-empty directory: %s`
     pub(in crate::receiver) fn report_delete_notices<W>(
         &self,
@@ -197,6 +216,17 @@ impl ReceiverContext {
                         writer,
                         &format!(
                             "opendir {} failed",
+                            self.full_fname_in_dest(dest_dir, &path)
+                        ),
+                        &error,
+                    );
+                }
+                DeleteNotice::StatFailed { path, error } => {
+                    bits |= IOERR_GENERAL;
+                    let _ = self.emit_generator_error_xfer(
+                        writer,
+                        &format!(
+                            "readlink_stat({}) failed",
                             self.full_fname_in_dest(dest_dir, &path)
                         ),
                         &error,

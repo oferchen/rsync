@@ -68,19 +68,32 @@ fn crosses_mount_boundary(boundary_dev: u64, entry_dev: u64) -> bool {
 /// Only directories can be mount points (upstream restricts `FLAG_MOUNT_DIR` to
 /// `S_ISDIR`). A `None` boundary (no `-x`) short-circuits to `false` so the
 /// common delete pass is unchanged and pays no extra `stat`.
+///
+/// The entry is looked up where it would be removed: through `held` when its
+/// directory is held, else below the directory the run entered.
+///
+/// # Errors
+///
+/// The `lstat` failed, so nothing is known about the entry and it must stay.
+/// [`report_unstatable_entry`] says so.
 #[cfg(unix)]
-fn is_delete_mount_point(boundary_dev: Option<u64>, path: &Path, file_type: fs::FileType) -> bool {
+fn is_delete_mount_point(
+    boundary_dev: Option<u64>,
+    held: &HeldDir,
+    path: &Path,
+    file_type: fs::FileType,
+) -> io::Result<bool> {
     let Some(boundary) = boundary_dev else {
-        return false;
+        return Ok(false);
     };
     if !file_type.is_dir() {
-        return false;
+        return Ok(false);
     }
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => crate::local_copy::overrides::device_identifier(path, &metadata)
+    let metadata = held.symlink_metadata(path)?;
+    Ok(
+        crate::local_copy::overrides::destination_device(path, &metadata)
             .is_some_and(|dev| crosses_mount_boundary(boundary, dev)),
-        Err(_) => false,
-    }
+    )
 }
 
 /// Non-unix no-op: without POSIX device ids there is no mount-point boundary to
@@ -88,10 +101,28 @@ fn is_delete_mount_point(boundary_dev: Option<u64>, path: &Path, file_type: fs::
 #[cfg(not(unix))]
 fn is_delete_mount_point(
     _boundary_dev: Option<u64>,
+    _held: &HeldDir,
     _path: &Path,
     _file_type: fs::FileType,
-) -> bool {
-    false
+) -> io::Result<bool> {
+    Ok(false)
+}
+
+/// Reports an entry of the delete pass whose `lstat` failed. The entry is left
+/// alone, and the error stops later deletions. One that is gone needs no report.
+///
+/// upstream: flist.c:1696-1699 `make_file()` - `io_error |= IOERR_GENERAL` and
+/// `readlink_stat(%s) failed`; the entry never enters the dirlist.
+fn report_unstatable_entry(context: &mut CopyContext, path: &Path, error: &io::Error) {
+    if error.kind() == io::ErrorKind::NotFound {
+        return;
+    }
+    report_generator_failure(
+        context,
+        &format!("readlink_stat({}) failed", full_fname(path)),
+        error,
+    );
+    context.record_delete_listing_error();
 }
 
 /// Whether the delete pass's listing leaves out the mount points it meets.
@@ -106,14 +137,19 @@ pub(super) fn listing_omits_mount_points(context: &CopyContext) -> bool {
 /// Whether `path` is a mount point that the listing leaves out.
 ///
 /// Such a directory is neither entered nor removed, and it does not mark its
-/// parent as non-empty: the parent's own `rmdir` meets it.
+/// parent as non-empty: the parent's own `rmdir` meets it. An entry that
+/// cannot be looked up stays listed, and the check before its removal reports it.
 pub(super) fn is_unlisted_mount_point(
     context: &CopyContext,
     boundary_dev: Option<u64>,
     path: &Path,
     file_type: fs::FileType,
 ) -> bool {
-    listing_omits_mount_points(context) && is_delete_mount_point(boundary_dev, path, file_type)
+    listing_omits_mount_points(context)
+        && matches!(
+            is_delete_mount_point(boundary_dev, &HeldDir::default(), path, file_type),
+            Ok(true)
+        )
 }
 
 /// upstream: flist.c:1722-1725 - `[%s] skipping mount-point dir %s`; the
@@ -733,15 +769,9 @@ fn stat_children(
                         owner_write_grant,
                     },
                 ),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    report_generator_failure(
-                        context,
-                        &format!("readlink_stat({}) failed", full_fname(&dir.join(&name))),
-                        &error,
-                    );
-                    context.record_delete_listing_error();
-                    complete = false;
+                    complete &= error.kind() == io::ErrorKind::NotFound;
+                    report_unstatable_entry(context, &dir.join(&name), &error);
                 }
             }
         }
@@ -768,13 +798,9 @@ fn remove_top_entry_capped(
 ) -> Result<(), LocalCopyError> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
-            return Err(LocalCopyError::io(
-                "inspect extraneous destination entry",
-                path.to_path_buf(),
-                error,
-            ));
+            report_unstatable_entry(context, path, &error);
+            return Ok(());
         }
     };
     let victim = Victim {
@@ -835,7 +861,20 @@ fn remove_entry_capped(
     // another boundary than the listing did. A missing argument was never
     // listed, and generator.c:1786-1790 does not check it either. Under -xx the
     // listing left the mount point out, so none arrives here.
-    if reach == Reach::Nested && is_delete_mount_point(boundary_dev, path, file_type) {
+    let mount_point = match reach {
+        Reach::Nested => is_delete_mount_point(boundary_dev, held, path, file_type),
+        _ => Ok(false),
+    };
+    let mount_point = match mount_point {
+        Ok(mount_point) => mount_point,
+        // The entry is left out of the listing; the rmdir of its directory
+        // finds what is still there.
+        Err(error) => {
+            report_unstatable_entry(context, path, &error);
+            return Ok(true);
+        }
+    };
+    if mount_point {
         // upstream: delete.c:144-149 - inside delete_dir_contents() the mount
         // point is only a DEBUG_GTE(DEL, 1) note.
         debug_log!(
@@ -920,6 +959,19 @@ pub(crate) struct HeldDir {
 }
 
 impl HeldDir {
+    /// `lstat`s the child `path` through the held descriptor, or below the
+    /// directory the run entered when nothing is held.
+    #[cfg(unix)]
+    fn symlink_metadata(&self, path: &Path) -> io::Result<fast_io::EntryMetadata> {
+        use std::os::fd::AsFd;
+        match (&self.fd, path.file_name()) {
+            (Some(dir), Some(name)) => {
+                fast_io::fstatat_nofollow(dir.as_fd(), name).map(fast_io::EntryMetadata::At)
+            }
+            _ => fast_io::destination_at::symlink_metadata(path),
+        }
+    }
+
     /// Holds `path` open. Holds nothing when confinement is opted out or the
     /// open is refused; removals then go by full path and refuse on their own,
     /// as upstream's `-1` from `open_dir_secure()` does.
@@ -1466,7 +1518,22 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
         // is neither unlinked nor `remove_dir_all`'d. Its parent is the
         // source-present scanned directory, which is never a deletion candidate,
         // so the parent is left in place (delete.c:144-152 parent pinning).
-        if is_delete_mount_point(boundary_dev, &destination.join(&name_path), file_type) {
+        let path = destination.join(&name_path);
+        let mount_point =
+            match is_delete_mount_point(boundary_dev, &HeldDir::default(), &path, file_type) {
+                Ok(mount_point) => mount_point,
+                Err(error) => {
+                    // upstream: flist.c:1664-1671 - a filter that keeps the name
+                    // is asked before the error is reported.
+                    if context.allows_deletion(&entry_relative, false)
+                        && context.allows_deletion(&entry_relative, true)
+                    {
+                        report_unstatable_entry(context, &path, &error);
+                    }
+                    continue;
+                }
+            };
+        if mount_point {
             info_log!(
                 Mount,
                 1,
@@ -2206,6 +2273,20 @@ mod mount_boundary_tests {
         );
     }
 
+    /// Nothing is known about an entry whose `lstat` fails, so the check must
+    /// not answer "not a mount point", which would let the entry be deleted.
+    #[test]
+    fn an_entry_that_cannot_be_looked_up_is_not_cleared_for_deletion() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir_type = fs::symlink_metadata(temp.path()).expect("stat").file_type();
+        let missing = temp.path().join("missing");
+        let answer = is_delete_mount_point(Some(1), &HeldDir::default(), &missing, dir_type);
+        assert_eq!(
+            answer.expect_err("no answer").kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
     /// The planner-level decision function `is_delete_mount_point` - the exact
     /// gate `build_plan_for_directory` and `remove_entry_capped` consult -
     /// exercised with injected device ids via `with_device_id_override` so no
@@ -2239,23 +2320,32 @@ mod mount_boundary_tests {
 
                 // `-x` off (no boundary): never a mount point, deletion proceeds.
                 assert!(
-                    !is_delete_mount_point(None, &mnt_dir, mnt_ft),
+                    !is_delete_mount_point(None, &HeldDir::default(), &mnt_dir, mnt_ft)
+                        .expect("stat"),
                     "with no boundary nothing is a mount point",
                 );
                 // Foreign-device directory: a mount point, preserved.
                 assert!(
-                    is_delete_mount_point(Some(ROOT_DEV), &mnt_dir, mnt_ft),
+                    is_delete_mount_point(Some(ROOT_DEV), &HeldDir::default(), &mnt_dir, mnt_ft)
+                        .expect("stat"),
                     "a foreign-device directory must be treated as a mount point",
                 );
                 // Same-device directory: ordinary extraneous entry, deletable.
                 assert!(
-                    !is_delete_mount_point(Some(ROOT_DEV), &same_dir, same_ft),
+                    !is_delete_mount_point(Some(ROOT_DEV), &HeldDir::default(), &same_dir, same_ft)
+                        .expect("stat"),
                     "a same-device directory must remain deletable",
                 );
                 // A non-directory on a foreign device is not a mount point:
                 // upstream restricts FLAG_MOUNT_DIR to S_ISDIR (flist.c:1729).
                 assert!(
-                    !is_delete_mount_point(Some(ROOT_DEV), &foreign_file, file_ft),
+                    !is_delete_mount_point(
+                        Some(ROOT_DEV),
+                        &HeldDir::default(),
+                        &foreign_file,
+                        file_ft
+                    )
+                    .expect("stat"),
                     "only directories can be mount points",
                 );
             },

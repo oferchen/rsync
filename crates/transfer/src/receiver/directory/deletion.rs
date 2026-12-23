@@ -2208,25 +2208,38 @@ impl ReceiverContext {
         }
     }
 
-    /// The device of the destination entry at `path`, or `None` when it cannot
-    /// be stat'd. `follow` resolves a symlink at `path` itself.
+    /// The device of the destination directory at `path`, or `None` when it is
+    /// not one or cannot be stat'd. `follow` resolves a symlink at `path` itself.
     #[cfg(unix)]
     fn dest_device(&self, path: &Path, follow: bool) -> Option<u64> {
-        use std::os::unix::fs::MetadataExt;
+        self.stat_dest_device(path, follow).ok().flatten()
+    }
+
+    /// The device of the destination directory at `path`, or `None` when it is
+    /// not a directory.
+    ///
+    /// The lookup starts from the directory the run entered, as the removals
+    /// do, so a destination symlink that is swapped during the run cannot give
+    /// the device of another tree. `--insecure-links` holds no directory; there
+    /// the lookup goes by path.
+    ///
+    /// upstream: generator.c:425 `link_stat()` takes a name relative to the
+    /// directory main.c:777 entered.
+    #[cfg(unix)]
+    fn stat_dest_device(&self, path: &Path, follow: bool) -> io::Result<Option<u64>> {
         let meta = if follow {
-            std::fs::metadata(path)
+            fast_io::destination_at::metadata(path)
         } else {
-            std::fs::symlink_metadata(path)
-        }
-        .ok()?;
+            fast_io::destination_at::symlink_metadata(path)
+        }?;
         #[cfg(test)]
         if let Some(device) = path
             .ancestors()
             .find_map(|mount| self.mounted_devices.get(mount))
         {
-            return Some(*device);
+            return Ok(Some(*device));
         }
-        meta.is_dir().then(|| meta.dev())
+        Ok(meta.is_dir().then(|| meta.dev()))
     }
 
     /// Applies the `--one-file-system` rule to the next directory of the delete
@@ -2607,14 +2620,18 @@ impl ReceiverContext {
                 // upstream: generator.c:372-377 delete_in_dir() - a mount point
                 // is passed over before the remember-or-delete choice, so a
                 // delayed run reports it during the walk.
-                if state.is_mount_point(&path, candidate.is_dir, candidate.is_symlink) {
-                    info_log!(
-                        Mount,
-                        1,
-                        "cannot delete mount point: {}",
-                        candidate.rel.display()
-                    );
-                    continue;
+                match state.mount_check(&path, candidate.is_dir, candidate.is_symlink) {
+                    MountCheck::Delete => {}
+                    MountCheck::MountPoint => {
+                        info_log!(
+                            Mount,
+                            1,
+                            "cannot delete mount point: {}",
+                            candidate.rel.display()
+                        );
+                        continue;
+                    }
+                    MountCheck::Unknown => continue,
                 }
                 // upstream: generator.c:386-390 - `delete_during == 2` hands the
                 // candidate to remember_delete(), every other mode to
@@ -2785,6 +2802,16 @@ pub(in crate::receiver) struct RememberedDir {
     candidates: Vec<CappedCandidate>,
 }
 
+/// What the `--one-file-system` check says about an entry to delete.
+enum MountCheck {
+    /// Nothing in the way of its removal.
+    Delete,
+    /// A mount point, which stays.
+    MountPoint,
+    /// It could not be stat'ed, so upstream's listing leaves it out.
+    Unknown,
+}
+
 /// Mutable bookkeeping threaded through the recursive capped deletion walk.
 struct CappedDeleteState<'w, W: ?Sized> {
     /// Deletion root. Anchors the Unix sandbox-anchored scan path and the
@@ -2852,7 +2879,12 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
         let mut entries = self.read_entries(relative, target_path)?;
         if self.omits_mount_points() {
             entries.retain(|(name, is_dir, is_symlink)| {
-                let mounted = self.is_mount_point(&target_path.join(name), *is_dir, *is_symlink);
+                // An entry that cannot be looked up stays listed; the check
+                // before its removal reports it.
+                let mounted = matches!(
+                    self.is_mount_point(&target_path.join(name), *is_dir, *is_symlink),
+                    Ok(true)
+                );
                 if mounted {
                     info_log!(
                         Mount,
@@ -2976,15 +3008,20 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
             }
             // upstream: delete.c:144-152 - a mount point is left alone and
             // keeps every directory above it.
-            if self.is_mount_point(&child_path, child_is_dir, child_is_symlink) {
-                debug_log!(
-                    Del,
-                    1,
-                    "mount point, {}, pins parent directory",
-                    child_rel.display()
-                );
-                all_removed = false;
-                continue;
+            match self.mount_check(&child_path, child_is_dir, child_is_symlink) {
+                MountCheck::Delete => {}
+                MountCheck::MountPoint => {
+                    debug_log!(
+                        Del,
+                        1,
+                        "mount point, {}, pins parent directory",
+                        child_rel.display()
+                    );
+                    all_removed = false;
+                    continue;
+                }
+                // The rmdir of this directory finds what is still there.
+                MountCheck::Unknown => continue,
             }
             // upstream: delete.c:158-161 - a subdirectory is emptied first.
             let emptied = !child_is_dir
@@ -3084,20 +3121,40 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     ///
     /// upstream: flist.c:1719-1729 sets `FLAG_MOUNT_DIR` on such a dirlist
     /// entry; the delete pass never removes it.
-    fn is_mount_point(&self, path: &Path, is_dir: bool, is_symlink: bool) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// The `lstat` failed, so nothing is known about the entry and it must stay.
+    fn is_mount_point(&self, path: &Path, is_dir: bool, is_symlink: bool) -> io::Result<bool> {
         #[cfg(unix)]
         if is_dir
             && !is_symlink
             && let Some(boundary) = self.boundary_dev
         {
-            return self
+            return Ok(self
                 .receiver
-                .dest_device(path, false)
-                .is_some_and(|device| crosses_mount_boundary(boundary, device));
+                .stat_dest_device(path, false)?
+                .is_some_and(|device| crosses_mount_boundary(boundary, device)));
         }
         #[cfg(not(unix))]
         let _ = (path, is_dir, is_symlink);
-        false
+        Ok(false)
+    }
+
+    /// Whether the pass leaves the entry at `path` alone: a mount point, or an
+    /// entry whose `lstat` failed, which is reported here.
+    fn mount_check(&mut self, path: &Path, is_dir: bool, is_symlink: bool) -> MountCheck {
+        match self.is_mount_point(path, is_dir, is_symlink) {
+            Ok(false) => MountCheck::Delete,
+            Ok(true) => MountCheck::MountPoint,
+            Err(error) => {
+                let notices = DeleteNotice::stat_failed(path, error).into_iter().collect();
+                self.io_err_bits |=
+                    self.receiver
+                        .report_delete_notices(&mut *self.writer, self.dest_dir, notices);
+                MountCheck::Unknown
+            }
+        }
     }
 
     /// Names a directory the pass could not empty, relative to the destination

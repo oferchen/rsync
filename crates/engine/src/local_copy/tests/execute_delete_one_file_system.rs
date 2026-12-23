@@ -1206,4 +1206,74 @@ mod delete_one_file_system {
             }
         }
     }
+
+    /// The destination is a symlink that is pointed at another tree while the
+    /// run looks up a device. `a/mnt` is a mount point, `b/mnt` an ordinary
+    /// directory with the same contents: whichever lookup the swap comes
+    /// before, the mounted files stay.
+    ///
+    /// upstream: main.c:777 enters the destination, and generator.c:425 stats
+    /// every directory of the pass relative to it.
+    #[test]
+    fn a_swapped_destination_link_does_not_open_a_mount_point() {
+        use std::cell::Cell;
+        use std::os::unix::fs::{MetadataExt, symlink};
+        use std::rc::Rc;
+
+        struct Unpin;
+        impl Drop for Unpin {
+            fn drop(&mut self) {
+                fast_io::confinement::clear_destination_root();
+            }
+        }
+
+        for timing in TIMINGS {
+            let mut swaps = 0;
+            for swap_before in 1..=40 {
+                let temp = tempdir().expect("tempdir");
+                let root = temp.path().to_path_buf();
+                fs::create_dir(root.join("s")).expect("source");
+                fs::write(root.join("s/k"), "k").expect("source file");
+                for tree in ["a", "b"] {
+                    fs::create_dir_all(root.join(tree).join("mnt/sub")).expect("tree");
+                    fs::write(root.join(tree).join("mnt/old"), "old").expect("file");
+                    fs::write(root.join(tree).join("mnt/sub/old"), "old").expect("file");
+                }
+                symlink("a", root.join("d")).expect("link");
+                symlink("b", root.join("d.new")).expect("link");
+                let mount = fs::metadata(root.join("a/mnt")).expect("stat").ino();
+
+                let calls = Rc::new(Cell::new(0));
+                let seen = Rc::clone(&calls);
+                let link = root.clone();
+                let args = [
+                    root.join("s/").into_os_string(),
+                    root.join("d/").into_os_string(),
+                ];
+                let plan = LocalCopyPlan::from_operands(&args).expect("plan");
+                let _unpin = Unpin;
+                let result = with_device_id_override(
+                    move |_, inode| {
+                        seen.set(seen.get() + 1);
+                        if seen.get() == swap_before {
+                            fs::rename(link.join("d.new"), link.join("d")).expect("swap");
+                        }
+                        Some(if inode == Some(mount) { MOUNT } else { ROOT })
+                    },
+                    || plan.execute_with_options(LocalCopyExecution::Apply, options(timing)),
+                );
+                for kept in ["a/mnt/old", "a/mnt/sub/old"] {
+                    assert!(
+                        root.join(kept).exists(),
+                        "{kept} must survive: {timing:?}, swap before lookup {swap_before}, {result:?}"
+                    );
+                }
+                if calls.get() < swap_before {
+                    break;
+                }
+                swaps += 1;
+            }
+            assert!(swaps > 1, "the run must look devices up: {timing:?}");
+        }
+    }
 }

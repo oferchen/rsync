@@ -96,6 +96,16 @@ fn receiver(config: ServerConfig, list: Vec<FileEntry>) -> ReceiverContext {
 
 /// Runs the whole-list sweep at the phase or phases `timing` uses.
 fn sweep(ctx: &mut ReceiverContext, dest: &Path, timing: Timing) -> TransferStats {
+    sweep_in(ctx, dest, timing, None)
+}
+
+/// [`sweep`] with the held destination directory of a real run.
+fn sweep_in(
+    ctx: &mut ReceiverContext,
+    dest: &Path,
+    timing: Timing,
+    sandbox: Option<&std::sync::Arc<fast_io::DirSandbox>>,
+) -> TransferStats {
     let phases: &[DeletePassPhase] = match timing {
         Timing::Before | Timing::During => &[DeletePassPhase::Early],
         Timing::Delay => &[DeletePassPhase::Early, DeletePassPhase::Late],
@@ -103,7 +113,7 @@ fn sweep(ctx: &mut ReceiverContext, dest: &Path, timing: Timing) -> TransferStat
     };
     let mut stats = TransferStats::default();
     for phase in phases {
-        ctx.run_receiver_delete_pass(*phase, dest, None, &mut TestDeletionWriter, &mut stats)
+        ctx.run_receiver_delete_pass(*phase, dest, sandbox, &mut TestDeletionWriter, &mut stats)
             .unwrap();
     }
     stats
@@ -776,5 +786,46 @@ fn a_doubled_x_missing_operand_is_left_to_its_rmdir() {
         let cell = (level, dry_run);
         assert_eq!(ctx.effective_del_stats().dirs, deleted, "{cell:?}");
         assert!(exists(dest, "zz/m/f"), "{cell:?}");
+    }
+}
+
+/// The destination is a symlink that is pointed at another tree after the run
+/// entered it. The mount point is found in the directory that was entered, so
+/// it stays, although the path now leads to a tree without it.
+///
+/// upstream: main.c:777 enters the destination, and generator.c:425 stats every
+/// directory of the pass relative to it.
+#[test]
+fn a_swapped_destination_link_does_not_open_a_mount_point() {
+    struct Unpin;
+    impl Drop for Unpin {
+        fn drop(&mut self) {
+            fast_io::confinement::clear_destination_root();
+        }
+    }
+
+    for timing in TIMINGS {
+        let temp = tempfile::tempdir().unwrap();
+        let (entered, other) = (temp.path().join("a"), temp.path().join("b"));
+        populate(&entered, &["gone", "mnt/old", "mnt/sub/old"]);
+        populate(&other, &["gone"]);
+        let dest = temp.path().join("d");
+        std::os::unix::fs::symlink(&entered, &dest).unwrap();
+        let anchor = fast_io::operator_open_destination(&dest).unwrap();
+        fast_io::confinement::pin_destination_root(&dest, anchor).unwrap();
+        let _unpin = Unpin;
+        let sandbox = std::sync::Arc::new(fast_io::DirSandbox::open_root(&dest).unwrap());
+
+        let mut ctx = receiver(config(&dest, timing), vec![top(".")]);
+        mount(&mut ctx, &dest, &[("mnt", MOUNT)]);
+        std::fs::remove_file(&dest).unwrap();
+        std::os::unix::fs::symlink(&other, &dest).unwrap();
+
+        sweep_in(&mut ctx, &dest, timing, Some(&sandbox));
+
+        assert!(!exists(&entered, "gone"), "{timing:?}: the pass must run");
+        for kept in ["mnt/old", "mnt/sub/old"] {
+            assert!(exists(&entered, kept), "{timing:?}: {kept} must survive");
+        }
     }
 }
