@@ -568,6 +568,55 @@ fn nothing_to_send_leaves_a_lone_destination_name_alone() {
     }
 }
 
+/// With nothing to send, the parent of `gone/new` must still exist, in a dry
+/// run too. `--mkpath` creates that parent and nothing below it; its dry run
+/// goes on without creating anything.
+///
+/// upstream: main.c:757-773 and :845-872 `get_local_name()`.
+#[test]
+fn nothing_to_send_needs_the_parent_of_the_destination() {
+    for (client, server) in pairings() {
+        for mode in [Mode::Local, Mode::Push, Mode::DaemonPush] {
+            for (options, enters, creates) in [
+                (&["-r"][..], false, false),
+                (&["-r", "-n"], false, false),
+                (&["-r", "--mkpath"], true, true),
+                (&["-r", "-n", "--mkpath"], true, false),
+            ] {
+                for (source, listed) in [("src/", true), ("src/missing", false)] {
+                    let fixture = Fixture::new();
+                    let mut command = fixture.command(&client, &server, mode);
+                    command.args(options);
+                    if listed {
+                        fixture.add_list(&mut command, List::File(b""));
+                    }
+                    command.args(fixture.operands(mode, source, "gone/new"));
+                    let mut after = tree(&fixture.root);
+                    if creates {
+                        after.push("gone/".to_owned());
+                        after.sort();
+                    }
+                    let (got, stdout, stderr) = Fixture::run(command);
+                    let cell = format!(
+                        "{mode:?} {options:?} {source}, {} to {}: {stderr}",
+                        client.display(),
+                        server.display()
+                    );
+                    let code = match (enters, listed) {
+                        (false, _) => 3,
+                        (true, true) => 0,
+                        (true, false) => 23,
+                    };
+                    assert_eq!(got, Some(code), "{cell}");
+                    assert_eq!(stdout, "", "{cell}");
+                    assert_eq!(stderr.contains("change_dir#3"), !enters, "{cell}");
+                    assert_eq!(tree(&fixture.root), after, "{cell}");
+                }
+            }
+        }
+    }
+}
+
 /// A listing never looks at the destination: a missing parent, a file and a
 /// name below a file are all fine, with or without an entry to list.
 ///
