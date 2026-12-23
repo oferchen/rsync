@@ -135,6 +135,50 @@ fn one_file_system_copies_mount_point_directory_without_its_contents() {
 }
 
 #[test]
+fn one_file_system_with_prune_empty_dirs_leaves_out_mount_points() {
+    // upstream: flist.c:3676-3741 - `-m` drops a directory with nothing below
+    // it from the list. A `-x` mount point has no contents there, so neither it
+    // nor a parent that holds nothing else is created.
+    let temp = tempdir().expect("tempdir");
+    let source_root = temp.path().join("source");
+    for dir in ["kept/mount_point", "only/mount_point"] {
+        fs::create_dir_all(source_root.join(dir)).expect("mkdir");
+        fs::write(source_root.join(dir).join("inside.txt"), b"other fs").expect("write");
+    }
+    fs::write(source_root.join("kept/local.txt"), b"same fs").expect("write local");
+
+    let dest_root = temp.path().join("dest");
+    let operands = vec![
+        source_root.into_os_string(),
+        dest_root.clone().into_os_string(),
+    ];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+
+    with_device_id_override(
+        |path, _metadata| {
+            let mounted = path
+                .components()
+                .any(|c| c.as_os_str() == std::ffi::OsStr::new("mount_point"));
+            Some(if mounted { 2 } else { 1 })
+        },
+        || {
+            plan.execute_with_options(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default()
+                    .one_file_system(true)
+                    .prune_empty_dirs(true),
+            )
+        },
+    )
+    .expect("copy executes");
+
+    let copied = dest_root.join("source");
+    assert!(copied.join("kept/local.txt").exists());
+    assert!(!copied.join("kept/mount_point").exists());
+    assert!(!copied.join("only").exists());
+}
+
+#[test]
 fn one_file_system_transfers_files_on_same_filesystem() {
     // Verify that files on the same filesystem are transferred even in deep trees
     let temp = tempdir().expect("tempdir");
