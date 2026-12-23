@@ -412,3 +412,76 @@ fn listed_metadata(
     }
     resolve_effective_metadata(context, path, metadata, metadata.file_type())
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::local_copy::{
+        DirMergeOptions, DirMergeRule, FilterProgram, FilterProgramEntry, LocalCopyExecution,
+        LocalCopyOptions,
+    };
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The directories below `source`, named `b`, that cannot be read when each
+    /// may hold a merge file.
+    fn failed_below(source: &Path) -> Vec<PathBuf> {
+        let program = FilterProgram::new([FilterProgramEntry::DirMerge(DirMergeRule::new(
+            ".rules",
+            DirMergeOptions::default(),
+        ))])
+        .expect("program compiles");
+        let context = CopyContext::new(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default()
+                .recursive(true)
+                .with_filter_program(Some(program)),
+            None,
+            source.with_file_name("dst"),
+        );
+        let mut failed = Vec::new();
+        find_read_errors(&context, source, None, "b".into(), true, &mut failed)
+            .expect("a read error does not end the run");
+        failed
+    }
+
+    /// A closed directory also hides its merge file. That is one read error, at
+    /// this directory, and never the fatal error of a bad merge file.
+    #[test]
+    fn a_closed_directory_is_a_read_error() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        for (mode, rules_mode, expected) in [
+            (0o000, 0o644, vec![PathBuf::from("b/sub")]),
+            (0o444, 0o644, vec![PathBuf::from("b/sub")]),
+            (0o311, 0o644, vec![PathBuf::from("b/sub")]),
+            // A merge file that cannot be opened is passed over.
+            (0o755, 0o000, Vec::new()),
+        ] {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let closed = temp.path().join("src/sub");
+            fs::create_dir_all(&closed).expect("source directory");
+            fs::write(closed.join("k"), b"k").expect("source file");
+            fs::write(closed.join(".rules"), b"- none\n").expect("merge file");
+            let chmod = |path: &Path, mode| {
+                fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+            };
+            chmod(&closed.join(".rules"), rules_mode);
+            chmod(&closed, mode);
+            let failed = failed_below(&temp.path().join("src"));
+            chmod(&closed, 0o755);
+            assert_eq!(failed, expected, "{mode:o} {rules_mode:o}");
+        }
+    }
+
+    /// A directory that is gone when it is listed stops neither the run nor the
+    /// delete pass.
+    ///
+    /// upstream: flist.c:2377-2381 reports it as vanished, which is not the
+    /// general error generator.c:339 tests.
+    #[test]
+    fn a_vanished_directory_is_no_read_error() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        assert!(failed_below(&temp.path().join("gone")).is_empty());
+    }
+}

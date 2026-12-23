@@ -520,14 +520,11 @@ mod delete_with_a_failing_operand {
         }
     }
 
-    /// A rule that cannot be parsed is no read error. The sender exits on it
-    /// while the receiver still waits for the list, so nothing is deleted or
-    /// copied, and nobody is told that deletions were skipped.
-    ///
-    /// upstream: exclude.c:132-136 exits without setting `io_error`, so
-    /// generator.c:339-347 has nothing to report.
-    #[test]
-    fn a_bad_merge_file_in_a_later_operand_ends_the_run() {
+    /// Copies `s/b` and `s/q/b` with the merge file `s/q/b/.rules` holding
+    /// `rules`, which must end the run before anything is deleted or copied and
+    /// without a notice that deletions were skipped. `check` gets the error.
+    #[track_caller]
+    fn fatal_merge_file(rules: &str, check: impl Fn(&LocalCopyError, &str)) {
         use logging::{DiagnosticEvent, VerbosityConfig, drain_events, init};
 
         for timing in TIMINGS {
@@ -536,11 +533,7 @@ mod delete_with_a_failing_operand {
                     let cell = format!("{timing:?} {inc_recurse} {mode:?}");
                     let temp = fixture();
                     let (source, dest) = (temp.path().join("s"), temp.path().join("d"));
-                    fs::write(source.join("q/b/.rules"), b"bogus rule\n").expect("merge file");
-                    let program = FilterProgram::new([FilterProgramEntry::DirMerge(
-                        DirMergeRule::new(".rules", DirMergeOptions::default()),
-                    )])
-                    .expect("program compiles");
+                    fs::write(source.join("q/b/.rules"), rules).expect("merge file");
                     let args = [source.join("b"), source.join("q/b"), dest.clone()]
                         .map(PathBuf::into_os_string);
                     init(VerbosityConfig::from_verbose_level(0));
@@ -551,10 +544,10 @@ mod delete_with_a_failing_operand {
                             mode,
                             options(timing)
                                 .inc_recurse(inc_recurse)
-                                .with_filter_program(Some(program)),
+                                .with_filter_program(Some(rules_program())),
                         )
-                        .expect_err("bad rule");
-                    assert_eq!(error.exit_code(), 1, "{cell}: {error}");
+                        .expect_err("fatal merge file");
+                    check(&error, &cell);
                     for dir in [".", "a", "b", "z"] {
                         assert!(dest.join(dir).join("old").exists(), "{cell}: {dir}/old");
                         assert!(!dest.join(dir).join("k").exists(), "{cell}: {dir}/k");
@@ -567,6 +560,42 @@ mod delete_with_a_failing_operand {
                 }
             }
         }
+    }
+
+    /// Reads `.rules` in every directory.
+    fn rules_program() -> FilterProgram {
+        FilterProgram::new([FilterProgramEntry::DirMerge(DirMergeRule::new(
+            ".rules",
+            DirMergeOptions::default(),
+        ))])
+        .expect("program compiles")
+    }
+
+    /// A rule that cannot be parsed is no read error. The sender exits on it
+    /// while the receiver still waits for the list, so nothing is deleted or
+    /// copied, and nobody is told that deletions were skipped.
+    ///
+    /// upstream: exclude.c:132-136 exits without setting `io_error`, so
+    /// generator.c:339-347 has nothing to report.
+    #[test]
+    fn a_bad_merge_file_in_a_later_operand_ends_the_run() {
+        fatal_merge_file("bogus rule\n", |error, cell| {
+            assert_eq!(error.exit_code(), 1, "{cell}: {error}");
+            let text = error.to_string();
+            assert!(
+                text.contains("Unknown filter rule: <rule from ")
+                    && text.contains(".rules line 1>"),
+                "{cell}: {text}"
+            );
+        });
+    }
+
+    /// The same for a merge file that names a file which does not exist.
+    ///
+    /// upstream: exclude.c:1703-1719. The exit code there is 11 (#9308).
+    #[test]
+    fn a_missing_nested_merge_file_in_a_later_operand_ends_the_run() {
+        fatal_merge_file(". missing\n", |_, _| {});
     }
 
     #[cfg(unix)]
