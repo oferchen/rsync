@@ -755,8 +755,8 @@ fn remove_source_copy_with_change(
 ) -> Result<LocalCopySummary, LocalCopyError> {
     let mut source = root.join("op").into_os_string();
     source.push("/");
-    let plan = LocalCopyPlan::from_operands(&[source, root.join("dst").into_os_string()])
-        .expect("plan");
+    let plan =
+        LocalCopyPlan::from_operands(&[source, root.join("dst").into_os_string()]).expect("plan");
     let mut change = Some(change);
     let mut handler = |record: LocalCopyRecord| {
         if record.relative_path() == Path::new("a")
@@ -807,7 +807,10 @@ fn remove_source_files_keeps_to_the_operand_directory_it_listed() {
     for name in ["a", "b", "sub/f"] {
         assert!(root.join("other").join(name).exists(), "other/{name}");
         assert!(!root.join("moved").join(name).exists(), "moved/{name}");
-        assert_eq!(fs::read(root.join("dst").join(name)).expect("copy"), b"listed");
+        assert_eq!(
+            fs::read(root.join("dst").join(name)).expect("copy"),
+            b"listed"
+        );
     }
     assert_eq!(summary.sources_removed(), 3);
 }
@@ -858,10 +861,7 @@ fn remove_source_files_with_copy_links_removes_the_link() {
 #[cfg(unix)]
 fn copy_with_second_operand_replaced(
     operands: [&str; 2],
-) -> (
-    tempfile::TempDir,
-    Result<LocalCopySummary, LocalCopyError>,
-) {
+) -> (tempfile::TempDir, Result<LocalCopySummary, LocalCopyError>) {
     let temp = twin_source_trees();
     let root = temp.path().to_path_buf();
     fs::create_dir(root.join("first")).expect("create first");
