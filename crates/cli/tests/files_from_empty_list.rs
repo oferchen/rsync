@@ -578,6 +578,8 @@ fn a_listing_does_not_look_at_the_destination() {
         for (mode, destinations) in [
             (Mode::Local, &["new", "no/new", "file", "file/x"][..]),
             (Mode::Push, &["new", "no/new", "file", "file/x"][..]),
+            (Mode::Pull, &["new", "no/new", "file", "file/x"][..]),
+            (Mode::DaemonPull, &["new", "no/new", "file", "file/x"][..]),
             (Mode::DaemonPush, &["new", "no/new"][..]),
         ] {
             for destination in destinations {
