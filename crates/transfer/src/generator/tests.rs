@@ -3993,6 +3993,51 @@ mod files_from {
         );
     }
 
+    /// `/` sorts before `.` and `A`, `\` after them. The receiver numbers the
+    /// files in the order of the bytes sent, so a name with `\` in it would
+    /// give the wrong file, and a file listed twice would be sent twice.
+    #[test]
+    fn a_listed_name_has_a_slash_in_the_list_and_on_the_wire() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        std::fs::create_dir_all(src.join("dir/sub")).unwrap();
+        for name in ["dir/file", "dir/sub/f", "dir.x", "dirA"] {
+            std::fs::write(src.join(name), name).unwrap();
+        }
+        let mut config = test_config();
+        config.args = vec![OsString::from(&src)];
+        config.flags.relative = true;
+        config.flags.recursive = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        // `dir/file` comes from the list and from the walk of `dir`.
+        let mut entries = files_from_entries(
+            &src,
+            ["dirA", "dir/file", "dir.x", "dir"]
+                .map(|name| src.join(name))
+                .to_vec(),
+        );
+        entries[3].recurse = true;
+        ctx.build_file_list_with_base(&src, &entries).unwrap();
+
+        let names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
+        assert_eq!(
+            names,
+            ["dir.x", "dirA", "dir", "dir/file", "dir/sub", "dir/sub/f"]
+        );
+
+        let mut wire = Vec::new();
+        ctx.send_file_list(&mut wire).unwrap();
+        // Each entry leaves out the prefix it shares with the one before.
+        let sent = |part: &[u8]| wire.windows(part.len()).any(|bytes| bytes == part);
+        assert!(sent(b"/file"), "{wire:?}");
+        assert!(sent(b"sub"), "{wire:?}");
+        assert!(!wire.contains(&b'\\'), "{wire:?}");
+    }
+
     #[test]
     fn build_file_list_with_base_emits_implied_parent_matched_by_exclude() {
         // WHY: upstream's `send_implied_dirs()` clears the filter list before
@@ -4038,19 +4083,17 @@ mod files_from {
         )
         .unwrap();
 
-        // The bytes on the wire: `name()` spells a separator as the platform
-        // does.
-        let names: Vec<String> = ctx
+        let names: Vec<&str> = ctx
             .file_list()
             .iter()
-            .map(|e| String::from_utf8_lossy(&e.name_bytes()).into_owned())
+            .map(protocol::flist::FileEntry::name)
             .collect();
         assert!(
-            names.iter().any(|n| n == "dir/file"),
+            names.contains(&"dir/file"),
             "the requested file must stay in the list: {names:?}"
         );
         assert!(
-            names.iter().any(|n| n == "dir"),
+            names.contains(&"dir"),
             "an --exclude matching an implied parent must not remove it: \
              upstream never filters implied dirs (flist.c:2179) and a real \
              receiver aborts on the orphaned child: {names:?}"

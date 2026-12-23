@@ -8,21 +8,39 @@
 //! On other systems nothing is converted.
 
 use std::borrow::Cow;
+use std::ffi::OsString;
 use std::io;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use fast_io::LiteralRoot;
+use fast_io::{LiteralRoot, stays_below};
 
 use super::super::GeneratorContext;
 use super::super::filters::FilesFromEntry;
 
 /// The name `path` is transferred under: what follows `base`, or all of it when
 /// it does not lie below `base`, as an operand with a drive under `--relative`.
+///
+/// A name has `/` between its parts on every platform, as on the wire and in
+/// messages. The literal form of a Windows path has `\`.
 pub(super) fn name_below<'a>(base: &Path, path: &'a Path) -> Cow<'a, Path> {
     path.strip_prefix(base)
-        .map_or_else(|_| fast_io::plain_path(path), Cow::Borrowed)
+        .map_or_else(|_| fast_io::plain_path(path), slashed)
+}
+
+fn slashed(name: &Path) -> Cow<'_, Path> {
+    if !cfg!(windows) || !name.as_os_str().as_encoded_bytes().contains(&b'\\') {
+        return Cow::Borrowed(name);
+    }
+    let mut slashed = OsString::with_capacity(name.as_os_str().len());
+    for part in name.components() {
+        if !slashed.is_empty() {
+            slashed.push("/");
+        }
+        slashed.push(part);
+    }
+    Cow::Owned(slashed.into())
 }
 
 /// The directory `path` is opened below, as the user wrote it, and the rest of
@@ -40,12 +58,6 @@ fn split_at_base<'a>(base: &'a Path, path: &'a Path) -> Option<(&'a Path, &'a Pa
         }
         _ => Some((Path::new(""), path)),
     }
-}
-
-/// Whether `rest`, joined to a directory, stays below it.
-fn stays_below(rest: &Path) -> bool {
-    rest.components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
 impl GeneratorContext {
@@ -241,6 +253,8 @@ mod tests {
         for name in [r"C:\f", "C:/f", "C:f", r"\f", r"..\f", r"a\..\..\f"] {
             assert!(!stays_below(Path::new(name)), "{name}");
         }
+        // Joined part by part, `C:x` would replace `a`.
+        assert!(!stays_below(Path::new("a/C:x")));
         let root = LiteralRoot::new(PathBuf::from(r"C:\src")).expect("root");
         let below = |name: &str| literal_below(&root, &Path::new(r"C:\src").join(name));
         assert_eq!(below("d./f "), Some(PathBuf::from(r"\\?\C:\src\d.\f ")));

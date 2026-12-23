@@ -113,6 +113,23 @@ pub fn plain_path(path: &Path) -> Cow<'_, Path> {
     Cow::Borrowed(path)
 }
 
+/// Whether `name`, joined to a directory, stays below it.
+///
+/// On Windows a drive, a share, a leading separator and a `..` between `\`
+/// lead out of the directory, and so does a part such as `C:x` further on:
+/// joined by itself it replaces everything before it.
+#[must_use]
+pub fn stays_below(name: &Path) -> bool {
+    name.components().all(|part| match part {
+        Component::CurDir => true,
+        Component::Normal(text) => matches!(
+            Path::new(text).components().next(),
+            Some(Component::Normal(_))
+        ),
+        _ => false,
+    })
+}
+
 /// The current directory, or that of `drive` when one is given.
 ///
 /// Win32 has one current directory. The command processor keeps those of the
