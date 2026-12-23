@@ -520,6 +520,36 @@ mod delete_with_a_failing_operand {
         }
     }
 
+    /// The missing operand hides no read error further down: where upstream has
+    /// the whole list first, or reads ahead for hard links, nothing is deleted.
+    ///
+    /// upstream: generator.c:339-347 and generator.c:2858-2864.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_operand_hides_no_later_read_error() {
+        let whole_list_first = [
+            options(Timing::Before),
+            options(Timing::Before).inc_recurse(true),
+            options(Timing::During).inc_recurse(false),
+            options(Timing::Delay).inc_recurse(false),
+            options(Timing::During).inc_recurse(true).hard_links(true),
+        ];
+        for (index, options) in whole_list_first.into_iter().enumerate() {
+            for operands in [["a", "b", "nosuch"], ["nosuch", "a", "b"]] {
+                let temp = fixture();
+                let sub = temp.path().join("s/b/sub");
+                fs::create_dir(&sub).expect("source directory");
+                std::os::unix::fs::symlink("gone", sub.join("link")).expect("dangling link");
+                let options = options.clone().recursive(true).copy_links(true);
+                assert_eq!(
+                    left(&temp, &operands, options),
+                    [".", "a", "b", "z"],
+                    "{operands:?} {index}"
+                );
+            }
+        }
+    }
+
     /// Copies `s/b` and `s/q/b` with the merge file `s/q/b/.rules` holding
     /// `rules`, which must end the run before anything is deleted or copied and
     /// without a notice that deletions were skipped. `check` gets the error.

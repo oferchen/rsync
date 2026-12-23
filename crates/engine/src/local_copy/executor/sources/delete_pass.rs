@@ -54,7 +54,14 @@ fn pass_dir_name(context: &CopyContext, operand: &ListedOperand) -> PathBuf {
 /// or of an operand `src`, arrive just before the pass reaches it, together
 /// with those of every other directory of that name.
 ///
-/// upstream: flist.c:2682-2700 and flist.c:3010-3018.
+/// An operand that is not listed, such as a missing one, does not end the pass
+/// by itself. Where upstream has the whole list before the first deletion, the
+/// directories below the others are then read first, and an error in any of them
+/// ends the pass. With hard links to keep, upstream reads about 500 entries
+/// ahead; here the error counts however far away it is.
+///
+/// upstream: flist.c:2682-2700, flist.c:2951-2955, flist.c:3010-3018 and
+/// generator.c:2858-2864.
 pub(super) fn note_operand_read_errors(
     context: &mut CopyContext,
     plan: &LocalCopyPlan,
@@ -70,11 +77,14 @@ pub(super) fn note_operand_read_errors(
         context.record_delete_listing_error();
         return Ok(());
     }
-    let in_list_order = walks_in_list_order(context, plan);
+    let knows_errors = context.delete_pass_knows_read_errors();
+    let reads_ahead = operands.len() < plan.sources().len()
+        && (knows_errors || context.options().hard_links_enabled());
+    let reads_all = reads_ahead || !walks_in_list_order(context, plan);
     let mut failed = Vec::new();
     for operand in operands.iter().filter(|operand| operand.expands) {
         let name = pass_dir_name(context, operand);
-        let descend = !in_list_order || !name.as_os_str().is_empty() && context.is_shared(&name);
+        let descend = reads_all || !name.as_os_str().is_empty() && context.is_shared(&name);
         find_read_errors(
             context,
             &operand.path,
@@ -84,8 +94,8 @@ pub(super) fn note_operand_read_errors(
             &mut failed,
         )?;
     }
-    let known_first = context.delete_pass_knows_read_errors()
-        || failed.iter().any(|name| name.as_os_str().is_empty());
+    let known_first =
+        knows_errors || reads_ahead || failed.iter().any(|name| name.as_os_str().is_empty());
     if known_first && !failed.is_empty() {
         context.record_delete_listing_error();
         return Ok(());
