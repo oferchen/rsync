@@ -27,6 +27,7 @@ use std::sync::Arc;
 use logging::debug_log;
 use protocol::flist::FileEntry;
 
+use super::super::context::reorder_source_inodes;
 use super::super::io_error_flags;
 use super::super::protocol_io::SenderDiagnostic;
 use super::super::{GeneratorContext, LazyFlistProducer, PendingSegment};
@@ -107,6 +108,7 @@ impl GeneratorContext {
             .map(Some)
             .collect();
         let positions = std::mem::take(&mut self.send_positions);
+        let inodes = std::mem::take(&mut self.source_inodes);
         let total = file_entries.len();
         self.file_list = protocol::flist::DualFileList::with_capacity(total);
         self.source_bases = Vec::with_capacity(total);
@@ -125,6 +127,7 @@ impl GeneratorContext {
                     .expect("each source base is planned exactly once"),
             );
             ctx.send_positions.extend(positions.get(i).copied());
+            ctx.source_inodes.extend(inodes.get(i).copied());
             flat
         };
         for &i in &plan.initial {
@@ -227,6 +230,7 @@ impl GeneratorContext {
         );
         // Only the order within this sub-list matters, so the tail's own
         // offsets serve as its send positions.
+        reorder_source_inodes(&mut self.source_inodes, flist_start, &positions);
         self.send_positions.resize(flist_start, 0);
         self.send_positions.extend(positions);
         let count = self.file_list.len() - flist_start;

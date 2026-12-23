@@ -1942,6 +1942,8 @@ fn collect_directory_subtree(
 /// 3. **Changed file**: refuse to remove a source whose size or modification
 ///    time changed since it was copied (`recorded`), so a file the user
 ///    modified mid-transfer is never removed.
+/// 4. **Other file** (Unix): refuse to remove a file that is not the one that
+///    was copied, by device and inode. rsync 3.5.2 has no such guard.
 ///
 /// Directories are never removed (upstream only removes files). A guard refusal
 /// or an unlink failure records a soft error so the run finishes `RERR_PARTIAL`
@@ -1960,12 +1962,53 @@ pub(crate) fn remove_source_entry_if_requested(
     record_path: Option<&Path>,
     file_type: fs::FileType,
 ) -> Result<(), LocalCopyError> {
+    remove_opened_source_if_requested(
+        context,
+        source,
+        destination,
+        recorded,
+        None,
+        record_path,
+        file_type,
+    )
+}
+
+/// As [`remove_source_entry_if_requested`], for an entry whose data was read
+/// from the file `opened`; with `None` the listed file is the one compared.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn remove_opened_source_if_requested(
+    context: &mut CopyContext,
+    source: &Path,
+    destination: &Path,
+    recorded: &fs::Metadata,
+    opened: Option<fast_io::InodeId>,
+    record_path: Option<&Path>,
+    file_type: fs::FileType,
+) -> Result<(), LocalCopyError> {
     if !context.remove_source_files_enabled() || context.mode().is_dry_run() {
         return Ok(());
     }
 
-    // upstream: sender.c:435-437 - re-stat the source before removing it.
-    let current = match fs::symlink_metadata(source) {
+    let target = match RemovalTarget::resolve(context, source) {
+        Ok(target) => target,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // upstream: sender.c:430-434,467-468 - a parent that cannot be resolved
+        // is reported and nothing is removed.
+        Err(error) => {
+            logging::escape::eprint_terminal_fmt(format_args!(
+                "rsync: [sender] sender failed to secure-open-parent {}: {}",
+                record_path.unwrap_or(source).display(),
+                crate::local_copy::upstream_io_error(&error),
+            ));
+            context.record_sender_remove_error();
+            return Ok(());
+        }
+    };
+
+    // upstream: sender.c:435-437 - re-stat the source before removing it,
+    // through the link under --copy-links.
+    let follow = context.sender_options().copy_links_enabled();
+    let current = match target.stat(follow) {
         Ok(metadata) => metadata,
         // upstream: sender.c:466-467 - ENOENT is the benign "already removed" case.
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -2018,8 +2061,26 @@ pub(crate) fn remove_source_entry_if_requested(
         return Ok(());
     }
 
+    // Unlike upstream: a file of the same size and time that took the name
+    // since was never copied. Off Unix a file has no identity to compare.
+    #[cfg(not(unix))]
+    let _ = opened;
+    #[cfg(unix)]
+    if !target.is_still(
+        opened.or_else(|| fast_io::InodeId::of(recorded)),
+        &current,
+        fast_io::is_fuse,
+    ) {
+        logging::escape::eprint_terminal_fmt(format_args!(
+            "ERROR: Skipping sender remove for changed file: {}",
+            source.display()
+        ));
+        context.record_sender_remove_error();
+        return Ok(());
+    }
+
     // upstream: sender.c:462 - do_unlink(fname) once every guard passed.
-    match fs::remove_file(source) {
+    match target.unlink() {
         Ok(()) => {
             info_log!(Remove, 1, "removing source {}", source.display());
             context.summary_mut().record_source_removed();
@@ -2052,6 +2113,77 @@ pub(crate) fn remove_source_entry_if_requested(
     }
 }
 
+/// The source entry a removal acts on: its parent directory and leaf name, so
+/// the entry checked is the entry removed.
+#[cfg(unix)]
+struct RemovalTarget {
+    parent: std::os::fd::OwnedFd,
+    leaf: OsString,
+}
+
+#[cfg(unix)]
+impl RemovalTarget {
+    fn resolve(context: &CopyContext, source: &Path) -> io::Result<Self> {
+        let (parent, leaf) = context.source_removal_parent(source)?;
+        Ok(Self { parent, leaf })
+    }
+
+    fn stat(&self, follow: bool) -> io::Result<fast_io::EntryMetadata> {
+        use std::os::fd::AsFd;
+        let dir = self.parent.as_fd();
+        if follow {
+            fast_io::fstatat_follow(dir, &self.leaf)
+        } else {
+            fast_io::fstatat_nofollow(dir, &self.leaf)
+        }
+        .map(fast_io::EntryMetadata::At)
+    }
+
+    /// Whether `current` is the file `copied`. On a FUSE file system, which may
+    /// renumber a file, the size and time compared before are all there is.
+    fn is_still(
+        &self,
+        copied: Option<fast_io::InodeId>,
+        current: &fast_io::EntryMetadata,
+        on_fuse: fn(std::os::fd::BorrowedFd<'_>) -> bool,
+    ) -> bool {
+        use std::os::fd::AsFd;
+        copied
+            .zip(fast_io::InodeId::of_entry(current))
+            .is_some_and(|(copied, now)| copied.is_still(now, || on_fuse(self.parent.as_fd())))
+    }
+
+    fn unlink(&self) -> io::Result<()> {
+        use std::os::fd::AsFd;
+        fast_io::unlinkat(self.parent.as_fd(), &self.leaf, fast_io::UnlinkFlags::File)
+    }
+}
+
+/// Windows has no `*at` family, so the entry is named by path.
+#[cfg(not(unix))]
+struct RemovalTarget(PathBuf);
+
+#[cfg(not(unix))]
+impl RemovalTarget {
+    #[allow(clippy::unnecessary_wraps)]
+    fn resolve(_context: &CopyContext, source: &Path) -> io::Result<Self> {
+        Ok(Self(source.to_path_buf()))
+    }
+
+    fn stat(&self, follow: bool) -> io::Result<fast_io::EntryMetadata> {
+        if follow {
+            fs::metadata(&self.0)
+        } else {
+            fs::symlink_metadata(&self.0)
+        }
+        .map(Into::into)
+    }
+
+    fn unlink(&self) -> io::Result<()> {
+        fs::remove_file(&self.0)
+    }
+}
+
 /// Returns true when a freshly re-stat'd source no longer matches the identity
 /// recorded when it was copied, mirroring the changed-file guard in upstream
 /// `successful_send`: size, whole-second mtime, and sub-second mtime compared
@@ -2060,7 +2192,7 @@ pub(crate) fn remove_source_entry_if_requested(
 ///
 /// upstream: sender.c:451-460
 #[cfg(unix)]
-fn source_identity_changed(recorded: &fs::Metadata, current: &fs::Metadata) -> bool {
+fn source_identity_changed(recorded: &fs::Metadata, current: &fast_io::EntryMetadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     recorded.len() != current.len()
         || recorded.mtime() != current.mtime()
@@ -2073,7 +2205,7 @@ fn source_identity_changed(recorded: &fs::Metadata, current: &fs::Metadata) -> b
 ///
 /// upstream: sender.c:443-448 `(int64)st.st_dev == IVAL64(num_dev_ino_buf, 4)`
 #[cfg(unix)]
-fn is_destination_inode(source: &fs::Metadata, destination: &fs::Metadata) -> bool {
+fn is_destination_inode(source: &fast_io::EntryMetadata, destination: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     source.dev() == destination.dev() && source.ino() == destination.ino()
 }
@@ -2084,7 +2216,7 @@ fn is_destination_inode(source: &fs::Metadata, destination: &fs::Metadata) -> bo
 ///
 /// upstream: sender.c:451-460
 #[cfg(not(unix))]
-fn source_identity_changed(recorded: &fs::Metadata, current: &fs::Metadata) -> bool {
+fn source_identity_changed(recorded: &fs::Metadata, current: &fast_io::EntryMetadata) -> bool {
     if recorded.len() != current.len() {
         return true;
     }
@@ -2096,7 +2228,7 @@ fn source_identity_changed(recorded: &fs::Metadata, current: &fs::Metadata) -> b
 
 #[cfg(all(test, unix))]
 mod sender_remove_guard_tests {
-    use super::{is_destination_inode, source_identity_changed};
+    use super::{RemovalTarget, is_destination_inode, source_identity_changed};
     use ::test_support::file_times::set_file_mtime;
     use filetime::FileTime;
     use std::fs;
@@ -2110,7 +2242,7 @@ mod sender_remove_guard_tests {
         fs::write(&path, b"data").expect("write");
         let recorded = fs::symlink_metadata(&path).expect("stat");
         let current = fs::symlink_metadata(&path).expect("stat");
-        assert!(!source_identity_changed(&recorded, &current));
+        assert!(!source_identity_changed(&recorded, &current.into()));
     }
 
     #[test]
@@ -2123,7 +2255,7 @@ mod sender_remove_guard_tests {
         let recorded = fs::symlink_metadata(&path).expect("stat");
         fs::write(&path, b"data-and-more").expect("grow");
         let current = fs::symlink_metadata(&path).expect("stat");
-        assert!(source_identity_changed(&recorded, &current));
+        assert!(source_identity_changed(&recorded, &current.into()));
     }
 
     #[test]
@@ -2137,7 +2269,35 @@ mod sender_remove_guard_tests {
         let recorded = fs::symlink_metadata(&path).expect("stat");
         set_file_mtime(&path, FileTime::from_unix_time(1_700_000_000, 0)).expect("set mtime");
         let current = fs::symlink_metadata(&path).expect("stat");
-        assert!(source_identity_changed(&recorded, &current));
+        assert!(source_identity_changed(&recorded, &current.into()));
+    }
+
+    /// A FUSE file system may renumber a file while it exists, so other numbers
+    /// refuse the removal everywhere else, and always on another device.
+    #[test]
+    fn renumbered_source_is_removable_only_on_fuse() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("f"), b"data").expect("write");
+        let target = RemovalTarget {
+            parent: fs::File::open(dir.path()).expect("open").into(),
+            leaf: "f".into(),
+        };
+        let current = target.stat(false).expect("stat");
+        let now = fast_io::InodeId::of_entry(&current).expect("identity");
+        let renumbered = fast_io::InodeId {
+            ino: now.ino ^ 1,
+            ..now
+        };
+        let elsewhere = fast_io::InodeId {
+            dev: now.dev ^ 1,
+            ..now
+        };
+
+        assert!(target.is_still(Some(now), &current, |_| false));
+        assert!(target.is_still(Some(renumbered), &current, |_| true));
+        assert!(!target.is_still(Some(renumbered), &current, |_| false));
+        assert!(!target.is_still(Some(elsewhere), &current, |_| true));
+        assert!(!target.is_still(None, &current, |_| true));
     }
 
     #[test]
@@ -2152,7 +2312,7 @@ mod sender_remove_guard_tests {
         fs::hard_link(&source, &destination).expect("hardlink");
         let source_meta = fs::symlink_metadata(&source).expect("stat src");
         let dest_meta = fs::symlink_metadata(&destination).expect("stat dst");
-        assert!(is_destination_inode(&source_meta, &dest_meta));
+        assert!(is_destination_inode(&source_meta.into(), &dest_meta));
     }
 
     #[test]
@@ -2166,7 +2326,7 @@ mod sender_remove_guard_tests {
         fs::write(&destination, b"data").expect("write dst");
         let source_meta = fs::symlink_metadata(&source).expect("stat src");
         let dest_meta = fs::symlink_metadata(&destination).expect("stat dst");
-        assert!(!is_destination_inode(&source_meta, &dest_meta));
+        assert!(!is_destination_inode(&source_meta.into(), &dest_meta));
     }
 }
 

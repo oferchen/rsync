@@ -8456,14 +8456,10 @@ mod files_from_owner_walk {
         GeneratorContext::new_for_test(&test_handshake(), config)
     }
 
-    #[test]
-    fn an_entry_below_an_escaping_parent_is_not_listed() {
-        let (_temp, src) = fixture();
-        let mut ctx = files_from_sender(&src);
-
+    fn assert_escaping_entry_is_not_listed(src: &Path, mut ctx: GeneratorContext) {
         ctx.build_file_list_with_base(
-            &src,
-            &files_from_entries(&src, vec![src.join("plain"), src.join("esc/secret")]),
+            src,
+            &files_from_entries(src, vec![src.join("plain"), src.join("esc/secret")]),
         )
         .unwrap();
 
@@ -8480,6 +8476,23 @@ mod files_from_owner_walk {
             !names.iter().any(|name| name.starts_with("esc")),
             "neither the refused entry nor its implied parent may be listed: {names:?}"
         );
+    }
+
+    #[test]
+    fn an_entry_below_an_escaping_parent_is_not_listed() {
+        let (_temp, src) = fixture();
+        assert_escaping_entry_is_not_listed(&src, files_from_sender(&src));
+    }
+
+    /// A client that pushes to a daemon is connected to one but is not one, so
+    /// the walk stays active: upstream tests `!am_daemon`.
+    #[test]
+    fn a_push_to_a_daemon_walks_the_entry_parent_too() {
+        let (_temp, src) = fixture();
+        let mut ctx = files_from_sender(&src);
+        ctx.config.connection.is_daemon_connection = true;
+        ctx.config.connection.client_mode = true;
+        assert_escaping_entry_is_not_listed(&src, ctx);
     }
 
     #[test]
@@ -8883,4 +8896,298 @@ fn lazy_producer_applies_ancestor_dir_merge_rules() {
         lazy, eager,
         "lazy producer must filter like the whole-tree walk"
     );
+}
+
+/// A sender with `--remove-source-files` whose list holds the contents of each
+/// directory in `operands`.
+#[cfg(unix)]
+fn remove_source_sender_for_dirs(operands: &[PathBuf]) -> GeneratorContext {
+    let paths: Vec<PathBuf> = operands
+        .iter()
+        .map(|dir| {
+            let mut with_slash = dir.as_os_str().to_owned();
+            with_slash.push("/");
+            PathBuf::from(with_slash)
+        })
+        .collect();
+    let (_h, mut ctx) = test_generator_for_path(&paths[0], true);
+    ctx.config.args = paths.iter().map(OsString::from).collect();
+    ctx.config.flags.remove_source_files = true;
+    ctx.build_file_list(&paths).expect("build the file list");
+    ctx
+}
+
+/// The wire index of the entry whose source is `path`.
+#[cfg(unix)]
+fn wire_ndx_of(ctx: &GeneratorContext, path: &Path) -> i32 {
+    let flat = (0..ctx.file_list.len())
+        .find(|&flat| ctx.reconstruct_source_path(flat) == path)
+        .unwrap_or_else(|| panic!("{} is not listed", path.display()));
+    ctx.flat_to_wire_ndx(flat)
+}
+
+/// Gives every file one mtime, so only the directory tells two trees apart.
+#[cfg(unix)]
+fn same_mtime(root: &Path, names: &[&str]) {
+    let stamp = filetime::FileTime::from_unix_time(1_700_000_000, 0);
+    for name in names {
+        test_support::file_times::set_file_mtime(root.join(name), stamp).expect("set mtime");
+    }
+}
+
+/// upstream: sender.c:421 - the operand is the directory already entered, so
+/// a symlink that took its name since does not redirect the removal.
+#[cfg(unix)]
+#[test]
+fn a_confirmed_source_is_removed_from_the_operand_directory_that_was_listed() {
+    let temp = create_test_files(&[("op/sub/f", b"listed"), ("other/sub/f", b"unsent")]);
+    let root = temp.path();
+    same_mtime(root, &["op/sub/f", "other/sub/f"]);
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("op")]);
+    let wire = wire_ndx_of(&ctx, &root.join("op/sub/f"));
+    std::fs::rename(root.join("op"), root.join("moved")).unwrap();
+    std::os::unix::fs::symlink("other", root.join("op")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(wire).expect("a live entry");
+
+    assert!(root.join("other/sub/f").exists(), "never copied");
+    assert!(!root.join("moved/sub/f").exists(), "copied and confirmed");
+    assert_eq!(outcome.io_error, 0, "{:?}", outcome.error_xfer);
+}
+
+/// upstream: sender.c:83-204 - below the operand the parent is resolved again,
+/// and a symlink that leaves the operand is refused.
+#[cfg(unix)]
+#[test]
+fn a_directory_below_the_operand_replaced_by_a_leaving_link_is_refused() {
+    let temp = create_test_files(&[("op/sub/f", b"listed"), ("other/sub/f", b"unsent")]);
+    let root = temp.path();
+    same_mtime(root, &["op/sub/f", "other/sub/f"]);
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("op")]);
+    let wire = wire_ndx_of(&ctx, &root.join("op/sub/f"));
+    std::fs::rename(root.join("op/sub"), root.join("op/moved")).unwrap();
+    std::os::unix::fs::symlink("../other/sub", root.join("op/sub")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(wire).expect("a live entry");
+
+    assert!(root.join("other/sub/f").exists(), "never copied");
+    let text = outcome.error_xfer.expect("a refusal is reported");
+    assert!(
+        text.contains("sender failed to secure-open-parent sub/f: "),
+        "{text:?}"
+    );
+}
+
+/// A confirmation can arrive after the next operand was entered: the operand
+/// of the confirmed file is entered again, not the one held.
+#[cfg(unix)]
+#[test]
+fn a_late_confirmation_removes_from_its_own_operand() {
+    let temp = create_test_files(&[
+        ("one/a", b"alpha"),
+        ("two/b", b"bravo"),
+        ("two/a", b"alpha"),
+    ]);
+    let root = temp.path();
+    same_mtime(root, &["one/a", "two/a", "two/b"]);
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("one"), root.join("two")]);
+    let first = wire_ndx_of(&ctx, &root.join("one/a"));
+    let second = wire_ndx_of(&ctx, &root.join("two/b"));
+
+    for wire in [second, first] {
+        let outcome = ctx.confirm_source_removal(wire).expect("a live entry");
+        assert_eq!(outcome.io_error, 0, "{:?}", outcome.error_xfer);
+    }
+
+    assert!(!root.join("one/a").exists());
+    assert!(!root.join("two/b").exists());
+    assert!(root.join("two/a").exists(), "two/a was not confirmed");
+}
+
+/// upstream: sender.c:421-422 - an operand that cannot be entered is reported
+/// by change_pathname() (flist.c:690-697) and nothing is removed.
+#[cfg(unix)]
+#[test]
+fn an_operand_that_cannot_be_entered_again_is_reported_and_removes_nothing() {
+    let temp = create_test_files(&[("one/a", b"alpha"), ("two/b", b"bravo")]);
+    let root = temp.path();
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("one"), root.join("two")]);
+    let first = wire_ndx_of(&ctx, &root.join("one/a"));
+    std::fs::rename(root.join("one"), root.join("moved")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(first).expect("a live entry");
+
+    assert_eq!(outcome.error_xfer, None, "one line only");
+    assert!(root.join("moved/a").exists());
+    let lines: Vec<&str> = ctx
+        .pending_flist_diagnostics
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("rsync: [sender] change_dir ")
+            && lines[0].contains("/one\" failed: No such file or directory (2)"),
+        "{lines:?}"
+    );
+}
+
+/// upstream: flist.c:2836-2868 - an operand ending in `/` gains a `.` and is
+/// split at its last `/`, so the line names `one//` as `one/`.
+#[cfg(unix)]
+#[test]
+fn a_change_dir_line_drops_one_slash_of_the_operand() {
+    let temp = create_test_files(&[("one/a", b"alpha"), ("two/b", b"bravo")]);
+    let root = temp.path();
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("one/"), root.join("two")]);
+    let first = wire_ndx_of(&ctx, &root.join("one/a"));
+    std::fs::rename(root.join("one"), root.join("moved")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(first).expect("a live entry");
+
+    assert_eq!(outcome.error_xfer, None, "one line only");
+    assert_eq!(outcome.io_error, 0);
+    assert_eq!(ctx.pending_flist_diagnostics.len(), 1);
+    let (_, line) = &ctx.pending_flist_diagnostics[0];
+    assert!(line.contains("/one/\" failed: "), "{line:?}");
+}
+
+/// 3.5.2 enters the first of two operands again by its name (sender.c:421) and
+/// compares only size and time, so it removes a file that was never copied. A
+/// deliberate difference: the file is not the one listed, so it is kept.
+#[cfg(unix)]
+#[test]
+fn a_confirmed_source_of_a_replaced_first_operand_is_kept() {
+    let temp = create_test_files(&[("one/a", b"alpha"), ("two/b", b"b"), ("other/a", b"other")]);
+    let root = temp.path();
+    same_mtime(root, &["one/a", "other/a"]);
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("one"), root.join("two")]);
+    let first = wire_ndx_of(&ctx, &root.join("one/a"));
+    std::fs::rename(root.join("one"), root.join("moved")).unwrap();
+    std::os::unix::fs::symlink("other", root.join("one")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(first).expect("a live entry");
+
+    assert!(root.join("other/a").exists(), "never copied");
+    assert!(root.join("moved/a").exists());
+    assert_ne!(outcome.io_error, 0);
+    assert_eq!(
+        outcome.error_xfer.as_deref(),
+        Some("ERROR: Skipping sender remove for changed file: a\n")
+    );
+}
+
+/// The same rule for a file renamed over in place: equal size and time do not
+/// make it the file that was listed or sent.
+#[cfg(unix)]
+#[test]
+fn a_file_renamed_over_a_confirmed_source_is_kept() {
+    let temp = create_test_files(&[("op/f", b"listed"), ("new", b"unsent")]);
+    let root = temp.path();
+    same_mtime(root, &["op/f", "new"]);
+    let mut ctx = remove_source_sender_for_dirs(&[root.join("op")]);
+    let wire = wire_ndx_of(&ctx, &root.join("op/f"));
+    std::fs::rename(root.join("new"), root.join("op/f")).unwrap();
+
+    let outcome = ctx.confirm_source_removal(wire).expect("a live entry");
+
+    assert_eq!(std::fs::read(root.join("op/f")).unwrap(), b"unsent");
+    assert_eq!(
+        outcome.error_xfer.as_deref(),
+        Some("ERROR: Skipping sender remove for changed file: f\n")
+    );
+}
+
+/// Asserts that every listed file is recorded with its own inode.
+#[cfg(unix)]
+fn assert_inodes_follow_the_list(ctx: &GeneratorContext, files: usize, cell: &str) {
+    assert_eq!(ctx.source_inodes.len(), ctx.file_list.len(), "{cell}");
+    let mut seen = 0;
+    for flat in (0..ctx.file_list.len()).filter(|&flat| ctx.file_list[flat].is_file()) {
+        let path = ctx.reconstruct_source_path(flat);
+        let metadata = std::fs::metadata(&path).expect("stat");
+        assert_eq!(
+            Some(ctx.source_inodes[flat]),
+            fast_io::InodeId::of(&metadata),
+            "{cell}: {}",
+            path.display()
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, files, "{cell}");
+}
+
+/// The list is sorted, split into sub-lists and scanned lazily after its
+/// entries were recorded. A record left behind would keep a copied file, or
+/// match it against another entry's.
+#[cfg(unix)]
+#[test]
+fn recorded_inodes_follow_every_reordering_of_the_list() {
+    use protocol::CompatibilityFlags;
+    let temp = create_test_files(&[
+        ("t/z", b"1"),
+        ("t/a/y", b"2"),
+        ("t/a/b/x", b"3"),
+        ("t/a.c", b"4"),
+        ("t/m/n", b"5"),
+        ("t/m/a", b"6"),
+        ("s/z", b"7"),
+        ("s/k/l", b"8"),
+    ]);
+    let root = temp.path();
+    for lazy in [None, Some(false), Some(true)] {
+        let mut handshake = test_handshake_with_protocol(32);
+        if lazy.is_some() {
+            handshake.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
+        }
+        let mut config = test_config();
+        config.flags.recursive = true;
+        config.flags.remove_source_files = true;
+        let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+        ctx.lazy_flist_override = lazy;
+        build_file_list_for_contents(&mut ctx, &root.join("t"));
+        if lazy.is_some() {
+            ctx.partition_file_list_for_inc_recurse();
+            while ctx.produce_next_lazy_segment().expect("scan").is_some() {}
+        }
+        assert_inodes_follow_the_list(&ctx, 6, &format!("lazy={lazy:?}"));
+    }
+
+    // upstream: flist.c:2983-2998 - implied parents move ahead of their operand.
+    let mut config = test_config();
+    config.flags.recursive = true;
+    config.flags.relative = true;
+    config.flags.remove_source_files = true;
+    let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+    ctx.build_file_list(&[root.join("t/m"), root.join("s")])
+        .expect("build the file list");
+    assert_inodes_follow_the_list(&ctx, 4, "-R");
+}
+
+/// An entry whose name cannot be converted leaves the list with its record.
+#[cfg(all(feature = "iconv", unix, not(target_os = "macos")))]
+#[test]
+fn recorded_inodes_follow_the_list_without_unconvertible_names() {
+    let temp = create_test_files(&[("a", b"1"), ("\u{65e5}", b"2"), ("b", b"3"), ("c", b"4")]);
+    let (_h, mut ctx) = test_generator_for_path(temp.path(), true);
+    ctx.config.flags.remove_source_files = true;
+    ctx.config.connection.iconv = Some(
+        protocol::iconv::FilenameConverter::new("UTF-8", "ISO-8859-1").expect("known charsets"),
+    );
+    build_file_list_for_contents(&mut ctx, temp.path());
+    assert_inodes_follow_the_list(&ctx, 3, "--iconv");
+}
+
+/// Without the option, and in a dry run, nothing is recorded.
+#[cfg(unix)]
+#[test]
+fn inodes_are_recorded_only_for_a_removal() {
+    let temp = create_test_files(&[("a", b"1")]);
+    for (remove, dry_run) in [(false, false), (true, true)] {
+        let (_h, mut ctx) = test_generator_for_path(temp.path(), true);
+        ctx.config.flags.remove_source_files = remove;
+        ctx.config.flags.dry_run = dry_run;
+        build_file_list_for_contents(&mut ctx, temp.path());
+        assert!(ctx.source_inodes.is_empty(), "{remove} {dry_run}");
+    }
 }
