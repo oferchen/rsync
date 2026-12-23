@@ -59,6 +59,9 @@ fn pass_dir_name(context: &CopyContext, operand: &ListedOperand) -> PathBuf {
 /// ahead; here the error counts however far away it is. `--delete-after` needs
 /// no such reading: the walk has met every error before the first deletion.
 ///
+/// The test for an operand that is not listed is temporary: one rule for when a
+/// read error is known, with one source or several, replaces it (#9301).
+///
 /// upstream: flist.c:2682-2700, flist.c:2951-2955, flist.c:3010-3018 and
 /// generator.c:2858-2864.
 pub(super) fn note_operand_read_errors(
