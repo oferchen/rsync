@@ -578,7 +578,7 @@ fn execute_transfer(
             hostname: ctx.host_display().to_string(),
             remote_addr: ctx.peer.to_string(),
             module_name: ctx.request.to_string(),
-            module_path: module.path.display().to_string(),
+            module_path: fast_io::plain_path(&module.path).display().to_string(),
             // upstream: log.c `case 'u': n = auth_user;` - the name that passed
             // auth_server(), empty for an anonymous module.
             username: auth_user.unwrap_or_default().to_owned(),

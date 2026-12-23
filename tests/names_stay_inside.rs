@@ -86,6 +86,14 @@ impl Cell {
         found
     }
 
+    /// [`Self::tree`] of a directory whose names may end in a dot.
+    fn exact_tree(&self, name: &str) -> Tree {
+        let base = self.exact(name);
+        let mut found = Tree::new();
+        walk(&base, &base, &mut found);
+        found
+    }
+
     /// Everything but the destination and what the daemon itself writes.
     fn outside(&self) -> Tree {
         let mut found = self.tree("");
@@ -99,12 +107,28 @@ impl Cell {
         command
     }
 
+    /// The path that opens exactly `name`, which Win32 would cut at the end.
+    fn exact(&self, name: &str) -> PathBuf {
+        let path = self.root.join(name);
+        if cfg!(windows) {
+            let text = path.to_str().expect("UTF-8 path").replace('/', "\\");
+            PathBuf::from(format!(r"\\?\{text}"))
+        } else {
+            path
+        }
+    }
+
     /// Serves `name` as the module `m` for one connection.
     fn serve(&self, name: &str) -> Daemon {
+        self.serve_with(name, "use chroot = false\n")
+    }
+
+    /// [`Self::serve`] with these further lines for the module.
+    fn serve_with(&self, name: &str, module: &str) -> Daemon {
         self.write(
             "daemon.conf",
             &format!(
-                "log file = {}\n[m]\npath = {}\nuse chroot = false\nread only = false\n",
+                "log file = {}\n[m]\npath = {}\nread only = false\n{module}",
                 self.root.join("daemon.log").display(),
                 self.root.join(name).display()
             ),
@@ -334,7 +358,13 @@ fn a_files_from_line_does_not_leave_the_source() {
             }
 
             let mut problems = Vec::new();
-            if out.code != 23 {
+            // Cygwin resolves a `\` in the line itself, so the exit code of a
+            // client that sends such a name is not settled on Windows. The
+            // border is, and so is the refusal by a daemon.
+            let refused = cfg!(unix)
+                || matches!(route, ListRoute::Pull | ListRoute::PullWithModuleList)
+                || matches!(label, "C:/abs/x" | "C:x");
+            if refused && out.code != 23 {
                 problems.push("expected exit 23".to_owned());
             }
             let found = cell.tree("dest");
@@ -407,6 +437,95 @@ fn a_listed_file_keeps_its_directory_below_every_form_of_source() {
             } else {
                 report.check(&label, &out, &problems);
             }
+        }
+    }
+    report.finish();
+}
+
+/// A module whose path ends in a dot is served itself, not the directory whose
+/// name lacks the dot. That holds for the module's own rule file and for the
+/// marker `/./`, and no `\\?\` shows up in a message or in the log.
+///
+/// upstream: under Cygwin such a name reaches the file system unchanged
+/// (path.cc:467-501 get_nt_native_path()).
+#[test]
+fn a_module_that_ends_in_a_dot_is_not_its_neighbour() {
+    let mut shapes = vec![("mod.", "mod", "mod.", "use chroot = false\n")];
+    // Elsewhere a chroot needs root.
+    if cfg!(windows) {
+        shapes.push(("out./in.", "out/in", "out././in.", "use chroot = true\n"));
+    }
+    let mut report = Report::default();
+    for (own, neighbour, path, chroot) in shapes {
+        for route in ["pull", "pull of a missing name", "push"] {
+            let cell = Cell::new();
+            for (dir, text, hidden) in [(own, "own", "own.log"), (neighbour, "other", "f.")] {
+                let dir = cell.exact(dir);
+                fs::create_dir_all(dir.join("d.")).expect("create module");
+                fs::write(dir.join("f."), text).expect("write module file");
+                fs::write(dir.join("own.log"), text).expect("write hidden file");
+                fs::write(dir.join("d.").join("rules"), format!("- {hidden}\n"))
+                    .expect("write rules");
+            }
+            cell.write("src/new", "new");
+            let before = cell.exact_tree(neighbour);
+            let daemon = cell.serve_with(
+                path,
+                &format!(
+                    "{chroot}filter = merge d./rules\ntransfer logging = true\nlog format = %P|%f\n"
+                ),
+            );
+            let module = format!("rsync://127.0.0.1:{}/m/", daemon.port());
+            let (src, dest) = (cell.arg("src/new"), cell.arg("dest/"));
+            let missing = format!("{module}missing.");
+            let args = match route {
+                "pull" => ["-r", &module, &dest],
+                "push" => ["-r", &src, &module],
+                _ => ["-r", &missing, &dest],
+            };
+            let out = run(cell.command(&args));
+            daemon.finish();
+
+            let mut problems = Vec::new();
+            let code = if route == "pull of a missing name" {
+                23
+            } else {
+                0
+            };
+            if out.code != code {
+                problems.push(format!("expected exit {code}"));
+            }
+            let (found, wanted) = match route {
+                "push" => (
+                    cell.exact_tree(own).remove("new"),
+                    Some(Some("new".to_owned())),
+                ),
+                "pull" => {
+                    let mut found = cell.exact_tree("dest");
+                    if found.remove("own.log").is_some() {
+                        problems.push("the module's rule file was not read".to_owned());
+                    }
+                    (found.remove("f."), Some(Some("own".to_owned())))
+                }
+                _ => (
+                    cell.exact_tree("dest").pop_first().map(|(_, text)| text),
+                    None,
+                ),
+            };
+            if found != wanted {
+                problems.push(format!("found {found:?}"));
+            }
+            if cell.exact_tree(neighbour) != before {
+                problems.push("the neighbour changed".to_owned());
+            }
+            let log = fs::read_to_string(cell.root.join("daemon.log")).unwrap_or_default();
+            if out.stderr.contains(r"\\?\") || log.contains(r"\\?\") {
+                problems.push(format!("a literal path is shown, log: {log}"));
+            }
+            if route != "pull of a missing name" && !log.contains(own.rsplit('/').next().unwrap()) {
+                problems.push(format!("the log does not name the module path: {log}"));
+            }
+            report.check(&format!("{path} | {route}"), &out, &problems);
         }
     }
     report.finish();

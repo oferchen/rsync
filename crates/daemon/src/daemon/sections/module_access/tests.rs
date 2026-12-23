@@ -6237,6 +6237,57 @@ mod module_access_tests {
         );
     }
 
+    /// A `\` before `..` separates once Windows opens the path. The operand
+    /// must stay in the module as one with `/` does.
+    #[cfg(windows)]
+    #[test]
+    fn a_backslash_does_not_carry_an_operand_out_of_the_module() {
+        let module_path = std::path::Path::new(r"C:\srv\mod.");
+        let args = vec![".".to_owned(), r"mod/a\..\..\x".to_owned()];
+        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        assert_eq!(sources, [std::path::PathBuf::from(r"C:\srv\mod./x")]);
+        let dest = resolve_receiver_dest(module_path, &args, "mod", false);
+        assert_eq!(dest, std::path::Path::new(r"C:\srv\mod./x"));
+    }
+
+    /// The canonical root is a `\\?\` path and the operand is not. Compared as
+    /// they stand, a destination that does not exist yet would count as the
+    /// module root, and `../01` would name another directory.
+    #[cfg(windows)]
+    #[test]
+    fn a_new_destination_is_found_below_the_literal_module_root() {
+        let root = std::path::Path::new(r"\\?\C:\srv\mod.");
+        let dest = std::path::Path::new("C:/srv/mod./sub/new/");
+        assert_eq!(
+            destination_below_root(dest, root),
+            std::path::Path::new(r"sub\new")
+        );
+        assert_eq!(
+            clamp_basis_to_module(std::path::Path::new("../01"), dest, root),
+            std::path::Path::new(r"\\?\C:\srv\mod.\sub\01")
+        );
+    }
+
+    /// A name from the client's options reads no file outside the module.
+    #[cfg(windows)]
+    #[test]
+    fn a_client_filter_file_does_not_leave_the_module() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let module = temp.path().join("mod");
+        std::fs::create_dir(&module).expect("create module");
+        std::fs::write(module.join("rules"), "- in\n").expect("write rules");
+        let outside = temp.path().join("outside");
+        std::fs::write(&outside, "- out\n").expect("write outside");
+        let root = fast_io::literal_path(&module).expect("literal root");
+        assert!(open_module_file(&root, "rules").is_ok());
+        for name in [r"..\outside", outside.to_str().expect("UTF-8 path")] {
+            let refused = open_module_file(&root, name)
+                .err()
+                .map(|error| error.kind());
+            assert_eq!(refused, Some(std::io::ErrorKind::NotFound), "{name}");
+        }
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     fn resolve_receiver_dest_joins_subpath_with_windows_module_root() {

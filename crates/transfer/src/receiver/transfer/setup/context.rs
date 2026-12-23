@@ -274,9 +274,6 @@ impl ReceiverContext {
     /// messages quote the options as given.
     fn open_option_dirs_literally(&mut self) -> io::Result<()> {
         let config = &mut self.config;
-        if config.connection.daemon_module_root.is_some() {
-            return Ok(());
-        }
         if let Some(dir) = &mut config.temp_dir {
             *dir = fast_io::literal_path(dir)?.into_owned();
         }
@@ -545,6 +542,8 @@ impl ReceiverContext {
     /// lands, so there is no path here that needs a fabricated name.
     fn daemon_filter_name(&self, path: &Path) -> PathBuf {
         let cleaned = filters::sanitize_path::sanitize_path_rooted(path, Path::new("/"), 0);
+        // The operand and the options are still plain here, the roots are not.
+        let cleaned = fast_io::plain_path(&cleaned);
         let connection = &self.config.connection;
         let served = connection.served_root.as_ref();
         [
@@ -554,7 +553,7 @@ impl ReceiverContext {
         ]
         .into_iter()
         .flatten()
-        .find_map(|root| cleaned.strip_prefix(root).ok())
+        .find_map(|root| cleaned.strip_prefix(fast_io::plain_path(root)).ok())
         .unwrap_or(&cleaned)
         .components()
         .collect()
@@ -830,13 +829,8 @@ impl ReceiverContext {
         self.reject_daemon_excluded_staging_dirs()?;
 
         // The one conversion of the destination: every name below it is joined
-        // to the result.
-        // A daemon's destination has to stay below the module root as spelled.
-        let dest = if self.config.connection.daemon_module_root.is_some() {
-            fast_io::LiteralRoot::unconverted(dest)
-        } else {
-            fast_io::LiteralRoot::new(dest)?
-        };
+        // to the result. A daemon's module root has the same form already.
+        let dest = fast_io::LiteralRoot::new(dest)?;
 
         // upstream: main.c:753-870 get_local_name() - vet the operand as given,
         // before a lone file's name is split off it below, and create the
@@ -1769,6 +1763,37 @@ mod basis_dir_warning_tests {
         let mut writer = CaptureWriter::default();
         ctx.warn_unusable_basis_dirs(&mut writer).expect("warn");
         writer.warnings
+    }
+
+    /// The options are plain when the module's rules judge them, and the module
+    /// root is literal. A name that kept the root would match no rule.
+    #[cfg(windows)]
+    #[test]
+    fn a_plain_option_directory_is_judged_below_a_literal_module_root() {
+        let mut config = ServerConfig {
+            role: ServerRole::Receiver,
+            protocol: ProtocolVersion::try_from(32u8).unwrap(),
+            ..Default::default()
+        };
+        config.connection.daemon_module_root = Some(PathBuf::from(r"\\?\C:\srv\mod."));
+        let hs = HandshakeResult {
+            protocol: ProtocolVersion::try_from(32u8).unwrap(),
+            buffered: Vec::new(),
+            compat_exchanged: false,
+            client_args: None,
+            io_timeout: None,
+            negotiated_algorithms: None,
+            compat_flags: None,
+            checksum_seed: 0,
+        };
+        let ctx = ReceiverContext::new_for_test(&hs, config);
+        for spelling in [r"C:\srv\mod.\tmp", r"\\?\C:\srv\mod.\tmp"] {
+            assert_eq!(
+                ctx.daemon_filter_name(Path::new(spelling)),
+                Path::new("tmp"),
+                "{spelling}"
+            );
+        }
     }
 
     /// The fixture of the report: `basis` beside a `dst` that does not exist

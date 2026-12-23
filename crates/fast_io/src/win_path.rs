@@ -180,15 +180,6 @@ impl LiteralRoot {
         })
     }
 
-    /// A root that is used as `path` stands.
-    #[must_use]
-    pub fn unconverted(path: PathBuf) -> Self {
-        Self {
-            open: path.clone(),
-            given: path,
-        }
-    }
-
     /// The path for the file system.
     #[must_use]
     pub fn open(&self) -> &Path {
@@ -574,11 +565,15 @@ mod tests {
     /// `.` in place of a root would be the current directory.
     #[test]
     fn a_root_is_its_own_parent() {
+        let same = |path: &str| LiteralRoot {
+            open: PathBuf::from(path),
+            given: PathBuf::from(path),
+        };
         let root = if cfg!(windows) { r"\\?\C:\" } else { "/" };
-        let parent = LiteralRoot::unconverted(PathBuf::from(root)).parent();
+        let parent = same(root).parent();
         assert_eq!(parent.open(), Path::new(root));
         assert_eq!(parent.given(), Path::new(root));
-        let nameless = LiteralRoot::unconverted(PathBuf::new()).parent();
+        let nameless = same("").parent();
         assert_eq!(nameless.open(), Path::new("."));
     }
 

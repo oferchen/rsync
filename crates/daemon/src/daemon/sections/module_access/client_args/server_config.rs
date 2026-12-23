@@ -251,24 +251,18 @@ fn build_server_config(
     // here rather than duplicating the diagnostic.
     let relative_paths =
         core::server::ParsedServerFlags::parse(&flag_string).is_ok_and(|parsed| parsed.relative);
+    // The operands are spelled as a user would write them. `/`, `/.` and `/./`
+    // are markers in that spelling and ordinary characters in a literal path;
+    // the transfer converts the operand once it has read them.
+    let module_path = fast_io::plain_path(&module.path);
     let positional_args: Vec<OsString> = if role == ServerRole::Receiver {
-        let dest = resolve_receiver_dest(
-            std::path::Path::new(&module.path),
-            client_args,
-            &module.name,
-            relative_paths,
-        );
+        let dest = resolve_receiver_dest(&module_path, client_args, &module.name, relative_paths);
         vec![OsString::from(dest.as_os_str())]
     } else {
-        resolve_sender_sources(
-            std::path::Path::new(&module.path),
-            client_args,
-            &module.name,
-            relative_paths,
-        )
-        .into_iter()
-        .map(|p| OsString::from(p.as_os_str()))
-        .collect()
+        resolve_sender_sources(&module_path, client_args, &module.name, relative_paths)
+            .into_iter()
+            .map(|p| OsString::from(p.as_os_str()))
+            .collect()
     };
 
     match ServerConfig::from_flag_string_and_args(role, flag_string, positional_args) {
@@ -434,7 +428,7 @@ fn build_server_config(
                 // loop. Warn-only; the exit code is untouched.
                 if role == ServerRole::Receiver {
                     let reported = if arg_was_absolute {
-                        clamped.clone()
+                        fast_io::plain_path(&clamped).into_owned()
                     } else {
                         clamped
                             .strip_prefix(&module_root_canonical)
@@ -463,8 +457,11 @@ fn build_server_config(
             // (generator.c:2477-2479 `if (!make_backup(...)) return 0`), so the
             // failure SKIPPED the entry entirely, leaving the destination stale
             // while still exiting 0.
+            // These options are quoted in messages, so they stay plain until the
+            // receiver opens them.
+            let option_root = fast_io::plain_path(&module_root_canonical);
             if let Some(dir) = cfg.backup_dir.as_deref() {
-                let sanitized = sanitize_backup_dir(dir, &module_root_canonical);
+                let sanitized = sanitize_backup_dir(dir, &option_root);
                 cfg.backup_dir = Some(sanitized);
             }
             // upstream: main.c:1252-1258 - the server receiver runs the very
@@ -486,11 +483,7 @@ fn build_server_config(
             // anchors per file, so the value stays relative - see
             // `sanitize_partial_dir`.
             if let Some(dir) = cfg.partial_dir.as_deref() {
-                cfg.partial_dir = Some(sanitize_partial_dir(
-                    dir,
-                    &resolve_base,
-                    &module_root_canonical,
-                ));
+                cfg.partial_dir = Some(sanitize_partial_dir(dir, &resolve_base, &option_root));
             }
 
             // upstream: clientserver.c:1141-1149 sets `tmpdir` from the
@@ -506,7 +499,7 @@ fn build_server_config(
                 cfg.temp_dir = Some(std::path::PathBuf::from(dir));
             }
             if let Some(dir) = cfg.temp_dir.take() {
-                cfg.temp_dir = Some(sanitize_backup_dir(&dir, &module_root_canonical));
+                cfg.temp_dir = Some(sanitize_backup_dir(&dir, &option_root));
             }
             // upstream: options.c:2696-2697 - a server-local `--files-from`
             // goes through the same `sanitize_path(NULL, files_from, NULL, 0,

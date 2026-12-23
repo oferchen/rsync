@@ -113,7 +113,7 @@ impl GeneratorContext {
             .config
             .connection
             .served_module_root()
-            .map(Path::to_path_buf);
+            .map(|root| fast_io::plain_path(root).into_owned());
         // upstream: flist.c:send_implied_dirs() - every parent directory of a
         // --relative source must be present in the file list so the receiver
         // can find it via flist_find_name() (generator.c:1702). We track

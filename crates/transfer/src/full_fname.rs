@@ -266,7 +266,7 @@ impl<'a> FullFnamePaths<'a> {
         // `curr_dir`, so `module_dirlen == 0` leaves the whole of it.
         let p1 = match self.module_root {
             Some(root) => {
-                let below = slash_path(curr_dir.strip_prefix(root).ok()?);
+                let below = slash_path(curr_dir.strip_prefix(fast_io::plain_path(root)).ok()?);
                 if below.is_empty() {
                     String::new()
                 } else {
@@ -451,6 +451,23 @@ mod tests {
     use super::{FullFnamePaths, full_fname, full_fname_dot_entry, full_fname_path};
     use crate::config::ServedRoot;
     use std::path::{Path, PathBuf};
+
+    /// The module root and the directory entered below it are literal paths. A
+    /// root compared as it stands would not be found in the plain directory,
+    /// and the message would show the server's own path.
+    #[cfg(windows)]
+    #[test]
+    fn a_literal_module_root_is_stripped_from_a_message() {
+        let root = r"\\?\C:\srv\mod.";
+        let paths = |dir| FullFnamePaths::daemon("m", served(root, false), Path::new(dir));
+        assert_eq!(full_fname("f.", paths(root)), "\"f.\" (in m)");
+        let below = r"\\?\C:\srv\mod.\d.";
+        assert_eq!(full_fname("f.", paths(below)), "\"/d./f.\" (in m)");
+        assert_eq!(
+            full_fname_path(Path::new(r"\\?\C:\srv\mod.\d.\f."), paths(below)),
+            "\"/d./f.\" (in m)"
+        );
+    }
 
     /// A served module root that lives for the test, so a context can borrow it.
     fn served(module_root: &str, from_cwd: bool) -> &'static ServedRoot {

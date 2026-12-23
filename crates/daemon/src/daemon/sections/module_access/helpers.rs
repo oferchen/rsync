@@ -326,6 +326,20 @@ struct ModuleConfigFiles<'a> {
     root: &'a Path,
 }
 
+impl ModuleConfigFiles<'_> {
+    /// The form in which `path` is opened. A file in the module is opened under
+    /// exactly its name. Any other is the operator's own path, which may be a
+    /// device.
+    fn opened<'p>(&self, path: &'p Path) -> io::Result<Cow<'p, Path>> {
+        if cfg!(windows) && path.starts_with(self.root) {
+            let resolved = crate::posix_path::resolve_daemon_path(path)?;
+            Ok(Cow::Owned(fast_io::literal_path(&resolved)?.into_owned()))
+        } else {
+            Ok(Cow::Borrowed(path))
+        }
+    }
+}
+
 impl core::client::filter_args::FilterFileSource for ModuleConfigFiles<'_> {
     fn base_dir(&self) -> PathBuf {
         self.root.to_path_buf()
@@ -351,7 +365,7 @@ impl core::client::filter_args::FilterFileSource for ModuleConfigFiles<'_> {
                 return Ok(Box::new(io::empty()));
             }
         }
-        let content = read_filter_file_contents(path)?;
+        let content = read_filter_file_contents(&self.opened(path)?)?;
         Ok(Box::new(io::Cursor::new(content.into_bytes())))
     }
 }

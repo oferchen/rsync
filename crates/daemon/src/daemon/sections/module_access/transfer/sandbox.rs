@@ -526,11 +526,13 @@ fn validate_module_path(
     // A path that exists but is not a directory fails chroot() and chdir()
     // with ENOTDIR; opening it as a directory yields that same errno.
     let reachable = |path: &Path| {
-        let resolved = crate::posix_path::resolve_module_path(path)?;
-        if fs::metadata(&resolved)?.is_dir() {
+        let resolved = crate::posix_path::resolve_module_path(path, use_chroot)?;
+        let (outer, inner) = split_chroot_path(&resolved);
+        let dir = anchor_below(&outer, &inner);
+        if fs::metadata(&dir)?.is_dir() {
             return Ok(resolved);
         }
-        fs::read_dir(&resolved).map(|_| resolved)
+        fs::read_dir(&dir).map(|_| resolved)
     };
     let (failure, error) = if use_chroot {
         let (outer, inner) = split_chroot_path(&module.path);

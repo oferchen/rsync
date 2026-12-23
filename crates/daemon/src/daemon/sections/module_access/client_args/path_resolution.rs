@@ -130,10 +130,22 @@ fn collapse_module_relative(tail: &str, relative_paths: bool) -> String {
     // upstream: `util1.c:1238` `drop_dot_dirs = !relative_paths || !(flags &
     // SP_KEEP_DOT_DIRS)`. The daemon's `options.c:2414` call always passes
     // `SP_KEEP_DOT_DIRS`, so the surviving condition is `!relative_paths`.
-    let collapsed = if relative_paths {
-        filters::sanitize_path::sanitize_path_keep_dot_dirs(tail)
+    //
+    // On Windows a `..` behind a `\` would climb once the path is opened, so
+    // such a tail is collapsed with `\` as a separator too.
+    let climbs = cfg!(windows)
+        && std::path::Path::new(tail)
+            .components()
+            .any(|part| part == std::path::Component::ParentDir);
+    let tail = if climbs {
+        std::borrow::Cow::Owned(tail.replace('\\', "/"))
     } else {
-        filters::sanitize_path::sanitize_path(tail)
+        std::borrow::Cow::Borrowed(tail)
+    };
+    let collapsed = if relative_paths {
+        filters::sanitize_path::sanitize_path_keep_dot_dirs(&tail)
+    } else {
+        filters::sanitize_path::sanitize_path(&tail)
     };
     if collapsed == "." {
         String::new()
@@ -431,7 +443,7 @@ fn expand_relative_glob(base: &std::path::Path, tail: &str) -> Vec<std::path::Pa
         let mut next = Vec::new();
         if tail_has_glob_metachar(segment) {
             for dir in &current {
-                let entries = match std::fs::read_dir(dir) {
+                let entries = match fast_io::literal_path(dir).and_then(std::fs::read_dir) {
                     Ok(it) => it,
                     Err(_) => continue,
                 };
@@ -716,18 +728,21 @@ fn destination_below_root(
             .filter(|c| matches!(c, std::path::Component::Normal(_)))
             .collect();
     }
-    if let Ok(relative) = resolve_base.strip_prefix(module_root_canonical) {
+    // Both sides in the plain form: the canonical root is a `\\?\` path on
+    // Windows and the destination is not, which would never be a prefix.
+    let root = fast_io::plain_path(module_root_canonical);
+    if let Ok(relative) = fast_io::plain_path(resolve_base).strip_prefix(&root) {
         return relative.to_path_buf();
     }
     // `resolve_base` can carry an uncanonicalised spelling of the same tree
     // when the module path is reached through a symlink, so compare canonical
     // forms before giving up.
-    resolve_base
-        .canonicalize()
+    fast_io::literal_path(resolve_base)
+        .and_then(std::fs::canonicalize)
         .ok()
         .and_then(|canonical| {
-            canonical
-                .strip_prefix(module_root_canonical)
+            fast_io::plain_path(&canonical)
+                .strip_prefix(&root)
                 .map(std::path::Path::to_path_buf)
                 .ok()
         })

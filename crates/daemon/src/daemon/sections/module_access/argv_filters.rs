@@ -67,8 +67,10 @@ fn normalized_client_options(client_args: &[String]) -> Vec<std::ffi::OsString> 
 /// open (`exclude.c:1639-1664`). Every other open is confined beneath the
 /// module root.
 struct ModuleArgvFiles<'a> {
-    /// The module root every name resolves beneath.
+    /// The module root every name resolves beneath, as messages show it.
     root: &'a Path,
+    /// The same root in the form that opens it.
+    open_root: &'a Path,
     /// The module's own rules: upstream's `daemon_filter_list`.
     daemon_rules: &'a [FilterRuleWireFormat],
     /// Set when a hidden `-from` name rejected the options.
@@ -140,7 +142,7 @@ impl core::client::filter_args::FilterFileSource for ModuleArgvFiles<'_> {
         } else {
             relative
         };
-        open_module_file(self.root, &open_name)
+        open_module_file(self.open_root, &open_name)
     }
 }
 
@@ -175,8 +177,10 @@ fn build_argv_filter_rules(
 ) -> Result<Vec<FilterRuleWireFormat>, ArgvFilterRefusal> {
     let options = normalized_client_options(client_args);
     let from0 = options.iter().any(|arg| arg == "--from0");
+    let shown_root = fast_io::plain_path(module_root);
     let files = ModuleArgvFiles {
-        root: module_root,
+        root: &shown_root,
+        open_root: module_root,
         daemon_rules,
         rejected: std::cell::Cell::new(false),
         who: argv_parse_role(client_args),
@@ -208,8 +212,8 @@ fn build_argv_filter_rules(
 /// On Unix the open is upstream's: the ownership walk from the module root,
 /// judged against the module (exclude.c:1677-1690), so a `..` that climbs out
 /// or a symlink that points out is refused with `ELOOP`. Elsewhere the
-/// sanitized name, which can no longer be absolute or climb, is joined onto
-/// the root.
+/// sanitized name is joined onto the root. On Windows it can still climb
+/// through `\\` or replace the root through a drive, which is refused.
 fn open_module_file(root: &Path, relative: &str) -> io::Result<Box<dyn std::io::Read>> {
     #[cfg(unix)]
     {
@@ -218,6 +222,15 @@ fn open_module_file(root: &Path, relative: &str) -> io::Result<Box<dyn std::io::
     }
     #[cfg(not(unix))]
     {
+        use std::path::Component;
+
+        let relative = Path::new(relative);
+        let stays_below = relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+        if !stays_below {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
         Ok(Box::new(fs::File::open(root.join(relative))?))
     }
 }
@@ -384,6 +397,7 @@ mod merge_path_tests {
     fn files(root: &Path) -> ModuleArgvFiles<'_> {
         ModuleArgvFiles {
             root,
+            open_root: root,
             daemon_rules: &[],
             rejected: std::cell::Cell::new(false),
             who: Role::Sender,

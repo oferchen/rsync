@@ -5,7 +5,7 @@
 //! is then converted once with [`fast_io::literal_path`], and every name of the
 //! walk is joined to it, so `f.` opens `f.` and not its neighbour `f`.
 //!
-//! On other systems, and for a daemon module, nothing is converted.
+//! On other systems nothing is converted.
 
 use std::borrow::Cow;
 use std::io;
@@ -49,11 +49,6 @@ fn stays_below(rest: &Path) -> bool {
 }
 
 impl GeneratorContext {
-    /// Whether this sender opens its operands in the literal form.
-    fn opens_literally(&self) -> bool {
-        cfg!(windows) && self.config.connection.served_module_root().is_none()
-    }
-
     /// Converts the walk base and the path of an operand.
     ///
     /// A name with `..` stays as it is: a literal path would resolve it, and
@@ -63,7 +58,7 @@ impl GeneratorContext {
         base: PathBuf,
         path: PathBuf,
     ) -> io::Result<(PathBuf, PathBuf)> {
-        if !self.opens_literally() {
+        if !cfg!(windows) {
             return Ok((base, path));
         }
         let Some((given, rest)) = split_at_base(&base, &path) else {
@@ -102,11 +97,7 @@ impl GeneratorContext {
         if !cfg!(windows) {
             return Ok((Cow::Borrowed(base_dir), Cow::Borrowed(entries), Vec::new()));
         }
-        let root = if self.opens_literally() {
-            LiteralRoot::new(base_dir.to_path_buf())?
-        } else {
-            LiteralRoot::unconverted(base_dir.to_path_buf())
-        };
+        let root = LiteralRoot::new(base_dir.to_path_buf())?;
         let mut outside = Vec::new();
         let mut opened = entries.to_vec();
         for (index, entry) in opened.iter_mut().enumerate() {
