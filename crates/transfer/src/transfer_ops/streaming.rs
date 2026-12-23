@@ -11,13 +11,12 @@
 
 use std::io::{self, Read};
 
-use protocol::codec::NdxCodec;
-
 use crate::delta_apply::ChecksumVerifier;
 use crate::pipeline::PendingTransfer;
 use crate::pipeline::messages::{BeginMessage, FileMessage};
 use crate::pipeline::spsc;
 use crate::reader::ServerReader;
+use crate::receiver::SenderAttrs;
 use crate::token_reader::{DeltaToken, TokenReader};
 
 use super::token_loop::{literal_to_buf, process_remaining_tokens};
@@ -53,36 +52,11 @@ pub struct StreamingResult {
     pub data_read: u64,
 }
 
-/// Outcome of reading one pipelined response.
-///
-/// Either the awaited file's delta was received and dispatched, or the sender
-/// declined a file with `MSG_NO_SEND`. On a decline the front request is handed
-/// back untouched (`pending`) so the caller can retire the declined entry by
-/// NDX: against an upstream sender the declined index may name a later, still
-/// outstanding request rather than the awaited front, and that front's response
-/// is still on its way.
-///
-/// upstream: io.c:1232-1281 `got_flist_entry_status(FES_NO_SEND, ndx)`.
-pub enum ResponseProgress {
-    /// The awaited file's delta arrived and was streamed to the disk thread.
-    Received(StreamingResult),
-    /// The sender declined a file.
-    Declined {
-        /// The unconsumed front request, to restore if the decline named a
-        /// different, still-outstanding entry.
-        pending: PendingTransfer,
-        /// The declined file's wire NDX, from the `MSG_NO_SEND` payload.
-        ndx: i32,
-    },
-    /// The sender ended the phase (`NDX_DONE`) instead of answering.
-    PhaseEnd,
-}
-
 /// Processes a file transfer response, streaming chunks to the disk thread.
 ///
-/// Reads the echoed attributes and delta tokens and, rather than writing to
-/// disk itself, sends `FileMessage::Chunk` items through `file_tx` for the
-/// disk commit thread.
+/// Reads the sum head and delta tokens and, rather than writing to disk itself,
+/// sends `FileMessage::Chunk` items through `file_tx` for the disk commit
+/// thread.
 ///
 /// Checksum computation is deferred to the disk thread. The expected checksum
 /// read from the wire is returned in [`StreamingResult`] for the caller to
@@ -91,12 +65,11 @@ pub enum ResponseProgress {
 /// # Arguments
 ///
 /// * `reader` - Input stream from sender
-/// * `ndx_codec` - NDX decoder (maintains delta decoding state)
-/// * `pending` - The pending transfer to process
+/// * `pending` - The request this reply answers
+/// * `sender_attrs` - The attributes read with the reply's index
 /// * `ctx` - Response processing context
-/// * `receiver` - The receiver context, supplied as the file-list marker sink
-///   so an INC_RECURSE sub-list arriving between responses is received into its
-///   own file list instead of aborting the transfer
+/// * `receiver` - The receiver context, which records the xattr values that
+///   came with the attributes
 /// * `checksum_verifier` - Reusable checksum verifier (reset per call)
 /// * `file_tx` - Channel sender to the disk commit thread
 /// * `buf_return_rx` - Return channel for recycled buffers from the disk thread
@@ -114,8 +87,8 @@ pub enum ResponseProgress {
 #[allow(clippy::too_many_arguments)]
 pub fn process_file_response_streaming<R: Read>(
     reader: &mut ServerReader<R>,
-    ndx_codec: &mut impl NdxCodec,
     pending: PendingTransfer,
+    sender_attrs: SenderAttrs,
     ctx: &ResponseContext<'_>,
     receiver: &mut crate::receiver::ReceiverContext,
     checksum_verifier: &mut ChecksumVerifier,
@@ -127,14 +100,8 @@ pub fn process_file_response_streaming<R: Read>(
     xattr_list: Option<protocol::xattr::XattrList>,
     log_name: Option<String>,
     token_reader: &mut TokenReader,
-) -> io::Result<ResponseProgress> {
-    let header = match read_response_header(reader, ndx_codec, pending, ctx, receiver)? {
-        super::HeaderOutcome::Header(header) => header,
-        super::HeaderOutcome::Declined { pending, ndx } => {
-            return Ok(ResponseProgress::Declined { pending, ndx });
-        }
-        super::HeaderOutcome::PhaseEnd => return Ok(ResponseProgress::PhaseEnd),
-    };
+) -> io::Result<StreamingResult> {
+    let header = read_response_header(reader, pending, sender_attrs, ctx)?;
 
     let is_inplace = header.use_inplace;
     let data_read_start = header.data_read_start;
@@ -288,7 +255,7 @@ pub fn process_file_response_streaming<R: Read>(
                         io::Error::new(io::ErrorKind::BrokenPipe, "disk commit thread disconnected")
                     })?;
 
-                return Ok(ResponseProgress::Received(StreamingResult {
+                return Ok(StreamingResult {
                     total_bytes,
                     literal_bytes: total_bytes,
                     matched_bytes: 0,
@@ -296,7 +263,7 @@ pub fn process_file_response_streaming<R: Read>(
                     checksum_len,
                     is_inplace,
                     data_read: reader.data_read() - data_read_start,
-                }));
+                });
             }
 
             // Not a single-chunk file - send Begin + first Chunk,
@@ -354,7 +321,7 @@ pub fn process_file_response_streaming<R: Read>(
         }
     };
     result.data_read = reader.data_read() - data_read_start;
-    Ok(ResponseProgress::Received(result))
+    Ok(result)
 }
 
 /// The basis stat `dest_mode()` reads: an `fstat` of the mapped basis's own

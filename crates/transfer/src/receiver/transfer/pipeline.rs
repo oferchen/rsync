@@ -23,6 +23,7 @@ use crate::delta_apply::ChecksumVerifier;
 use crate::pipeline::receiver::DelayedUpdate;
 use crate::pipeline::{PipelineConfig, PipelineState};
 use crate::receiver::basis::{BasisFileConfig, find_basis_file_with_config};
+use crate::receiver::ndx_stream::{Reply, read_reply};
 use crate::receiver::{PipelineSetup, ReceiverContext};
 
 use super::candidate_feed::{CandidateFeed, CandidateQueue};
@@ -78,13 +79,11 @@ fn destination_is_device(_path: &std::path::Path) -> bool {
 ///
 /// [`PipelineState`] tracks the outstanding wire requests, while the response
 /// handler additionally needs an [`InFlightFile`] per request. Upstream needs
-/// no such pairing: its receiver is NDX-ADDRESSED, reading the index off the
-/// wire and then looking the file up by it (`rsync.c:322-431`), so the two can
-/// never disagree. oc's pipelined driver is instead FIFO-POSITIONAL, which
-/// makes two parallel queues a standing hazard - and a live one, because an
-/// entry can be dropped out of band when the sender declines a file
-/// (`MSG_NO_SEND`). A single missed drop does not fail loudly; it silently
-/// pairs every later response with the wrong file.
+/// no such pairing: its receiver reads the index off the wire and then looks
+/// the file up by it (`rsync.c:322-431`), so the two can never disagree. Two
+/// parallel queues can, because an entry is dropped out of band when the sender
+/// declines a file (`MSG_NO_SEND`). A single missed drop does not fail loudly;
+/// it silently pairs every later response with the wrong file.
 ///
 /// Owning push, pop and eviction here is what makes that unrepresentable at a
 /// call site, rather than a rule each of the three sites has to remember.
@@ -115,12 +114,33 @@ impl InFlightRequests {
         Some((pending, file))
     }
 
-    /// Re-inserts a popped front request together with its file state at the
-    /// head of the window. Used when an out-of-order `MSG_NO_SEND` retired a
-    /// later entry and the popped front is still awaited.
-    fn restore_front(&mut self, pending: crate::pipeline::PendingTransfer, file: InFlightFile) {
-        self.wire.restore_front(pending);
-        self.files.push_front(file);
+    /// Removes the request that a reply for `ndx` answers, with its file state.
+    ///
+    /// The sender works through the requests in the order it reads them
+    /// (sender.c:556 `send_files()`), so that is the oldest one.
+    ///
+    /// # Errors
+    ///
+    /// A reply for any other index is a protocol violation.
+    fn take_answered(
+        &mut self,
+        ndx: i32,
+    ) -> io::Result<(crate::pipeline::PendingTransfer, InFlightFile)> {
+        let expected = self.oldest_ndx();
+        if ndx != expected {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("sender echoed NDX {ndx} but expected {expected} - protocol violation"),
+            ));
+        }
+        Ok(self.pop().expect("the oldest request was just seen"))
+    }
+
+    /// The wire NDX of the oldest request, which the next reply answers.
+    fn oldest_ndx(&self) -> i32 {
+        self.wire
+            .expected_ndx()
+            .expect("an answer is only read while a request is outstanding")
     }
 
     /// Retires the request whose wire NDX equals `ndx` from anywhere in the
@@ -140,47 +160,25 @@ impl InFlightRequests {
         }
     }
 
-    /// Retires the request a sender declined (`MSG_NO_SEND`) while the popped
-    /// `front` was awaited, whichever read the decline interrupted.
-    ///
-    /// A decline for `awaited` drops the front, which is already popped. A
-    /// decline for a later request retires that entry and puts the front back,
-    /// because the front's own reply is still coming: an upstream sender emits
-    /// `MSG_NO_SEND` the moment an open fails (sender.c:678,733,761), ahead of
-    /// the replies it has yet to write.
+    /// Retires the request a sender declined (`MSG_NO_SEND`), wherever it sits
+    /// in the window: the sender emits the message the moment an open fails
+    /// (sender.c:678,733,761), ahead of replies it has yet to write.
     ///
     /// The sender has already set its I/O error, which is what makes the run
     /// exit 23, so dropping the file is correct and not fatal.
     ///
     /// # Errors
     ///
-    /// A decline for an index that was never requested is a desync. upstream
-    /// aborts with `RERR_PROTOCOL` when `ndx < flist->ndx_start`
-    /// (io.c:1228-1229).
+    /// A decline for an index that was never requested, see
+    /// [`unrequested_decline`].
     ///
     /// upstream: io.c:1854-1863 -> `got_flist_entry_status(FES_NO_SEND, ndx)`
     /// retires the entry by index, not by any window front.
-    fn retire_declined(
-        &mut self,
-        ndx: i32,
-        awaited: i32,
-        pending: crate::pipeline::PendingTransfer,
-        front: InFlightFile,
-    ) -> io::Result<()> {
-        if ndx == awaited {
-            return Ok(());
-        }
+    fn retire_declined(&mut self, ndx: i32) -> io::Result<()> {
         if self.retire_by_ndx(ndx) {
-            self.restore_front(pending, front);
             return Ok(());
         }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "sender declined NDX {ndx} while the receiver awaited NDX {awaited} - \
-                 request stream desynchronised"
-            ),
-        ))
+        Err(unrequested_decline(ndx, self.oldest_ndx()))
     }
 
     fn is_empty(&self) -> bool {
@@ -194,6 +192,19 @@ impl InFlightRequests {
     fn available_slots(&self) -> usize {
         self.wire.available_slots()
     }
+}
+
+/// The error for a decline that names no outstanding request: the two ends no
+/// longer agree on what was asked for. upstream aborts with `RERR_PROTOCOL`
+/// when `ndx < flist->ndx_start` (io.c:1228-1229).
+fn unrequested_decline(ndx: i32, awaited: i32) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "sender declined NDX {ndx} while the receiver awaited NDX {awaited} - \
+             request stream desynchronised"
+        ),
+    )
 }
 
 /// Result type for the pipelined transfer closure:
@@ -945,67 +956,51 @@ impl ReceiverContext {
                     flushed_pending = pipeline.outstanding();
                 }
 
-                // Process one response from a previously flushed request.
+                // Process one answer to a previously flushed request. Read
+                // marker-aware: an INC_RECURSE sub-list segment can arrive just
+                // before any reply, and this receiver, as the sink, takes it in.
+                // upstream: rsync.c:322-431 read_ndx_and_attrs().
+                let reply = read_reply(
+                    &mut *reader,
+                    &mut *ndx_read_codec,
+                    self,
+                    request_config.preserve_xattrs,
+                    request_config.want_xattr_optim,
+                )?;
+                let (wire_ndx, sender_attrs) = match reply {
+                    Reply::Item(ndx, attrs) => (ndx, attrs),
+                    Reply::Declined(ndx) => {
+                        pipeline.retire_declined(ndx)?;
+                        flushed_pending = flushed_pending.saturating_sub(1);
+                        continue;
+                    }
+                    // upstream: receiver.c:852-876 - the sender ended the phase
+                    // with requests unanswered. Upstream's receiver tracks no
+                    // outstanding requests and takes the NDX_DONE as the phase
+                    // advance, so the pass ends here and the rest of the window
+                    // is abandoned; nothing reached the disk thread for it.
+                    Reply::PhaseEnd => {
+                        self.note_early_sender_ndx_done();
+                        break;
+                    }
+                };
                 let (pending, (file_idx, file_path, file_entry, base_iflags)) =
-                    pipeline.pop().expect("pipeline not empty");
+                    pipeline.take_answered(wire_ndx)?;
                 flushed_pending = flushed_pending.saturating_sub(1);
 
                 // upstream: sender.c:303-305 - a non-transfer item is logged by
-                // the sender and echoed back via write_ndx_and_attrs(); consume
-                // the echo here so the response stream stays aligned with the
-                // transfer replies that follow it in FIFO order.
-                //
-                // Read through the marker-aware primitive, exactly as the main
-                // reply read does at the bottom of this loop
-                // (read_response_header -> read_ndx_and_attrs). An INC_RECURSE
-                // sub-list segment marker can interleave immediately before this
-                // echo once the eager flist drain is removed (RS-3b): the
-                // metadata-only rows are merged into the same request stream as
-                // the transfers, so the sender may emit a segment header between
-                // two replies. The receiver sink receives such a marker rather
-                // than misreading it as this echo's NDX and desyncing. Without
-                // INC_RECURSE (flist_eof set on entry) no marker ever arrives and
-                // this reads the identical bytes it did before - byte-neutral on
-                // the live path. upstream: rsync.c:322-431 read_ndx_and_attrs().
+                // the sender and echoed back via write_ndx_and_attrs(); nothing
+                // follows its attributes.
                 if base_iflags & crate::generator::ItemFlags::ITEM_TRANSFER == 0 {
-                    let echo = crate::receiver::ndx_stream::read_ndx_and_attrs(
-                        &mut *reader,
-                        &mut *ndx_read_codec,
-                        self,
-                        request_config.preserve_xattrs,
-                        request_config.want_xattr_optim,
+                    self.trace_recv_files(wire_ndx);
+                    self.apply_non_transfer_echo(
+                        writer,
+                        &setup.dest_dir,
+                        &setup.metadata_opts,
+                        &file_entry,
+                        &sender_attrs,
+                        metadata_errors,
                     );
-                    match echo {
-                        Ok(Some((ndx, attrs))) => {
-                            self.trace_recv_files(ndx);
-                            self.apply_non_transfer_echo(
-                                writer,
-                                &setup.dest_dir,
-                                &setup.metadata_opts,
-                                &file_entry,
-                                &attrs,
-                                metadata_errors,
-                            );
-                        }
-                        // upstream: rsync.c:334-335 + receiver.c:852-876 - the
-                        // sender's NDX_DONE is its phase boundary, whatever is
-                        // still outstanding.
-                        Ok(None) => {
-                            self.note_early_sender_ndx_done();
-                            break;
-                        }
-                        // A sender that cannot open a later file says so while
-                        // this echo is awaited; the echo is still coming.
-                        Err(err) => {
-                            let Some(ndx) = crate::reader::FileDeclinedError::declined_ndx(&err)
-                            else {
-                                return Err(err);
-                            };
-                            let awaited = self.flat_to_wire_ndx(file_idx);
-                            let front = (file_idx, file_path, file_entry, base_iflags);
-                            pipeline.retire_declined(ndx, awaited, pending, front)?;
-                        }
-                    }
                     continue;
                 }
 
@@ -1029,10 +1024,10 @@ impl ReceiverContext {
                 let is_device_target =
                     self.config.write.write_devices && destination_is_device(&file_path);
                 let log_name = self.client_name_line(file_idx, &file_entry, is_redo_pass);
-                let response = process_file_response_streaming(
+                let result = process_file_response_streaming(
                     reader,
-                    &mut *ndx_read_codec,
                     pending,
+                    sender_attrs,
                     &response_ctx,
                     self,
                     &mut checksum_verifier,
@@ -1044,25 +1039,7 @@ impl ReceiverContext {
                     xattr_list,
                     log_name,
                     &mut token_reader,
-                );
-                let result = match response? {
-                    crate::transfer_ops::ResponseProgress::Received(result) => result,
-                    // upstream: receiver.c:852-876 - the sender ended the phase
-                    // with this request unanswered. Upstream's receiver tracks no
-                    // outstanding requests and takes the NDX_DONE as the phase
-                    // advance, so the pass ends here and the rest of the window
-                    // is abandoned; nothing reached the disk thread for it.
-                    crate::transfer_ops::ResponseProgress::PhaseEnd => {
-                        self.note_early_sender_ndx_done();
-                        break;
-                    }
-                    crate::transfer_ops::ResponseProgress::Declined { pending, ndx } => {
-                        let awaited = self.flat_to_wire_ndx(file_idx);
-                        let front = (file_idx, file_path, file_entry, base_iflags);
-                        pipeline.retire_declined(ndx, awaited, pending, front)?;
-                        continue;
-                    }
-                };
+                )?;
 
                 // upstream: receiver.c:687 - the sum read here stays in
                 // `sender_file_sum` for the log_item() that follows.
@@ -1447,12 +1424,15 @@ impl ReceiverContext {
                     // never opens a file for it, and a dry-run sender has
                     // do_xfers clear and echoes a transfer the same way
                     // (sender.c:647-651), so no decline can arrive here.
-                    self.read_non_transfer_echo(
+                    if let Some(declined) = self.read_non_transfer_echo(
                         reader,
                         ndx_read_codec,
                         preserve_xattrs,
                         want_xattr_optim,
-                    )?;
+                    )? {
+                        let awaited = self.itemize_wire_ndx(file_idx);
+                        return Err(unrequested_decline(declined, awaited));
+                    }
                     true
                 }
             };
@@ -1482,7 +1462,8 @@ impl ReceiverContext {
     }
 
     /// Reads the sender's `write_ndx_and_attrs()` echo of one non-transfer-mode
-    /// request (`--dry-run`, `--only-write-batch`).
+    /// request (`--dry-run`, `--only-write-batch`), or the index of a file it
+    /// declined instead.
     ///
     /// Marker-aware, with this receiver as the sink: once INC_RECURSE sub-lists
     /// are consumed lazily, the sender may put the next sub-list
@@ -1498,21 +1479,22 @@ impl ReceiverContext {
         ndx_read_codec: &mut NdxCodecEnum,
         preserve_xattrs: bool,
         want_xattr_optim: bool,
-    ) -> io::Result<()> {
-        match crate::receiver::ndx_stream::read_ndx_and_attrs(
+    ) -> io::Result<Option<i32>> {
+        match read_reply(
             reader,
             ndx_read_codec,
             self,
             preserve_xattrs,
             want_xattr_optim,
         )? {
-            Some((ndx, _)) => {
+            Reply::Item(ndx, _) => {
                 self.trace_recv_files(ndx);
-                Ok(())
+                Ok(None)
             }
+            Reply::Declined(ndx) => Ok(Some(ndx)),
             // upstream: rsync.c:334-335 - NDX_DONE ends the phase; an echo still
             // outstanding means the sender dropped it.
-            None => Err(io::Error::new(
+            Reply::PhaseEnd => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "sender ended the phase (NDX_DONE) while a non-transfer echo was \
                  still outstanding - protocol violation",
@@ -1658,10 +1640,6 @@ impl ReceiverContext {
             request_config,
             token_reader,
             discard_checksum_len,
-            // One request is outstanding at a time, so this window is empty
-            // whenever an echo is read and a decline can only name the file
-            // being awaited.
-            in_flight: InFlightRequests::new(PipelineConfig::synchronous()),
         };
         // upstream: generator.c:625-630 - itemize() writes NDX + iflags for
         // every entry with significant flags whatever write_batch says, so the
@@ -1696,7 +1674,6 @@ pub(in crate::receiver) struct OnlyWriteBatchRequests<'a> {
     /// Present on a pull, where the sender's delta has to be drained.
     token_reader: Option<crate::token_reader::TokenReader>,
     discard_checksum_len: usize,
-    in_flight: InFlightRequests,
 }
 
 impl OnlyWriteBatchRequests<'_> {
@@ -1759,7 +1736,7 @@ impl OnlyWriteBatchRequests<'_> {
         let basis = find_basis_file_with_config(&basis_config);
 
         // upstream: generator.c:1976 write_ndx + write_sum_head(f_out, s).
-        let pending = send_file_request(
+        send_file_request(
             writer,
             &mut *ndx_write_codec,
             ctx.flat_to_wire_ndx(file_idx),
@@ -1783,24 +1760,18 @@ impl OnlyWriteBatchRequests<'_> {
         // after do_xfers is computed), so it opens the file before the echo
         // and answers one it cannot send with MSG_NO_SEND instead
         // (sender.c:678, 733, 761). No echo follows; the file is skipped.
-        if let Err(err) = ctx.read_non_transfer_echo(
+        // One request is outstanding at a time, so it is the only one a
+        // decline can name.
+        if let Some(declined) = ctx.read_non_transfer_echo(
             reader,
             ndx_read_codec,
             self.request_config.preserve_xattrs,
             self.request_config.want_xattr_optim,
-        ) {
-            let Some(ndx) = crate::reader::FileDeclinedError::declined_ndx(&err) else {
-                return Err(err);
-            };
+        )? {
             let awaited = ctx.flat_to_wire_ndx(file_idx);
-            let front = (
-                file_idx,
-                file_path.to_path_buf(),
-                ctx.file_list[file_idx].clone(),
-                iflags,
-            );
-            self.in_flight
-                .retire_declined(ndx, awaited, pending, front)?;
+            if declined != awaited {
+                return Err(unrequested_decline(declined, awaited));
+            }
             return Ok(false);
         }
 
@@ -1824,7 +1795,75 @@ impl OnlyWriteBatchRequests<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::sparse_enabled_for_pass;
+    use super::*;
+    use crate::pipeline::PendingTransfer;
+
+    /// A window holding one request per index, oldest first.
+    fn window(indices: &[i32]) -> InFlightRequests {
+        let mut requests = InFlightRequests::new(PipelineConfig::default());
+        for &ndx in indices {
+            let path = PathBuf::from(format!("f{ndx}"));
+            requests.push(
+                PendingTransfer::new_full_transfer(ndx, path.clone(), 0),
+                (
+                    ndx as usize,
+                    path.clone(),
+                    FileEntry::new_file(path, 0, 0o100644),
+                    0,
+                ),
+            );
+        }
+        requests
+    }
+
+    /// The wire index and the file index of the request a reply was matched to.
+    /// They are equal in [`window`], so a pair that differs means the two
+    /// queues have slipped against each other.
+    fn answered(requests: &mut InFlightRequests, ndx: i32) -> (i32, usize) {
+        let (pending, file) = requests.take_answered(ndx).expect("the reply is expected");
+        (pending.ndx(), file.0)
+    }
+
+    /// WHY: a reply carries data for one file. Written to any other file it is
+    /// corruption, so a reply for a request that is not the oldest is refused.
+    #[test]
+    fn a_reply_that_is_not_for_the_oldest_request_is_refused() {
+        let mut requests = window(&[0, 1]);
+        let Err(err) = requests.take_answered(1) else {
+            panic!("an out-of-order reply must be refused");
+        };
+        assert_eq!(
+            err.to_string(),
+            "sender echoed NDX 1 but expected 0 - protocol violation"
+        );
+        assert_eq!(answered(&mut requests, 0), (0, 0));
+    }
+
+    /// WHY: the sender declines a file ahead of the replies it still owes, so
+    /// the entry can sit anywhere in the window. The replies around it must keep
+    /// their own files.
+    #[test]
+    fn a_declined_file_leaves_the_others_paired_with_their_replies() {
+        let mut requests = window(&[0, 1, 2, 3]);
+        requests.retire_declined(2).expect("a later request");
+        requests.retire_declined(0).expect("the oldest request");
+        assert_eq!(answered(&mut requests, 1), (1, 1));
+        assert_eq!(answered(&mut requests, 3), (3, 3));
+        assert!(requests.is_empty());
+    }
+
+    /// WHY: a decline for a file that was not asked for means the two ends no
+    /// longer agree on the requests; carrying on could pair replies wrongly.
+    #[test]
+    fn a_decline_for_a_file_never_requested_is_refused() {
+        let mut requests = window(&[4]);
+        let err = requests.retire_declined(9).expect_err("never requested");
+        assert_eq!(
+            err.to_string(),
+            "sender declined NDX 9 while the receiver awaited NDX 4 - \
+             request stream desynchronised"
+        );
+    }
 
     // upstream: receiver.c:recv_files negates sparse_files on the redo pass only
     // when append_mode was set, because the redo rewrites the file from scratch
