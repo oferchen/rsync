@@ -4,8 +4,7 @@
 //! 3.5.2 follows a symlink into them with a plain `chdir()` and then judges
 //! where it stands before it looks at `.`, at a parent or at a name. A
 //! directory outside the root must not give its mode or time to the
-//! destination, however the source argument is spelled: `rrsync` always passes
-//! a relative one.
+//! destination, however the source argument is spelled.
 //!
 //! Every cell asserts the rsync 3.5.2 result. When the 3.5.2 oracle resolves
 //! (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required under
@@ -28,6 +27,28 @@ use test_support::{UpstreamVersion, create_tempdir, oc_rsync_bin, require_upstre
 
 /// The errno of a refused symlink. Its text differs between C libraries.
 const ELOOP: i32 = if cfg!(target_os = "linux") { 40 } else { 62 };
+
+/// How the source argument names a directory below the root. What a directory
+/// gives away must not depend on it.
+#[derive(Clone, Copy, Debug)]
+enum Spelling {
+    /// Relative to the root, the server's working directory, as `rrsync` does.
+    Relative,
+    Absolute,
+    /// Absolute, through a symlink to the root.
+    Alias,
+    /// Through a descriptor of the root the server inherits.
+    #[cfg(target_os = "linux")]
+    Descriptor,
+}
+
+const SPELLINGS: &[Spelling] = &[
+    Spelling::Relative,
+    Spelling::Absolute,
+    Spelling::Alias,
+    #[cfg(target_os = "linux")]
+    Spelling::Descriptor,
+];
 
 /// Mode and modification time of a directory.
 type Attributes = (u32, i64);
@@ -108,6 +129,7 @@ impl Fixture {
         symlink("../../../outside", root.join("src/out")).expect("symlink out");
         symlink("../..", root.join("src/up")).expect("symlink up");
         symlink("src", root.join("link")).expect("symlink link");
+        symlink("above/root", top.join("alias")).expect("symlink alias");
         set(&root.join("src/d"), INSIDE);
         set(&root.join("in"), INSIDE);
         set(&root.join("src"), SOURCE);
@@ -117,7 +139,7 @@ impl Fixture {
         script(
             &top.join("rsh"),
             &format!(
-                "#!/bin/sh\nshift 3\ncd \"{0}\" || exit 9\nexec \"{1}\" --server --confine-root=\"{0}\" \"$@\"\n",
+                "#!/bin/sh\nshift 3\ncd \"{0}\" || exit 9\nexec 9<.\nexec \"{1}\" --server --confine-root=\"{0}\" \"$@\"\n",
                 root.display(),
                 server.display()
             ),
@@ -125,12 +147,23 @@ impl Fixture {
         Self { _guard: guard, top }
     }
 
+    /// The root as `spelling` names it, and as messages show it.
+    fn root(&self, spelling: Spelling) -> String {
+        match spelling {
+            Spelling::Relative | Spelling::Absolute => {
+                format!("{}/above/root", self.top.display())
+            }
+            Spelling::Alias => format!("{}/alias", self.top.display()),
+            #[cfg(target_os = "linux")]
+            Spelling::Descriptor => "/proc/self/fd/9".to_owned(),
+        }
+    }
+
     /// The source argument `source` as the server gets it.
-    fn argument(&self, source: &str, absolute: bool) -> String {
-        if absolute {
-            format!("{}/above/root/{source}", self.top.display())
-        } else {
-            source.to_owned()
+    fn argument(&self, source: &str, spelling: Spelling) -> String {
+        match spelling {
+            Spelling::Relative => source.to_owned(),
+            _ => format!("{}/{source}", self.root(spelling)),
         }
     }
 
@@ -170,21 +203,21 @@ fn pairings() -> Vec<(PathBuf, PathBuf)> {
     pairs
 }
 
-/// Runs `line` below `source` for every pairing and both spellings of the
-/// source argument.
-fn each_run(source: &str, line: &str, check: impl Fn(&Fixture, &Outcome, &str)) {
+/// Runs `line` below `source` for every pairing and every spelling of the
+/// source argument; `check` gets the root as messages show it.
+fn each_run(source: &str, line: &str, check: impl Fn(&str, &Outcome, &str)) {
     for (client, server) in pairings() {
-        for absolute in [false, true] {
+        for &spelling in SPELLINGS {
             let fixture = Fixture::new(&server);
-            let outcome = fixture.pull(&client, &fixture.argument(source, absolute), line);
+            let outcome = fixture.pull(&client, &fixture.argument(source, spelling), line);
             let cell = format!(
-                "{source} {line}, absolute {absolute}, {} from {}: exit {:?}, {}",
+                "{source} {line}, {spelling:?}, {} from {}: exit {:?}, {}",
                 client.display(),
                 server.display(),
                 outcome.code,
                 outcome.stderr
             );
-            check(&fixture, &outcome, &cell);
+            check(&fixture.root(spelling), &outcome, &cell);
         }
     }
 }
@@ -192,15 +225,14 @@ fn each_run(source: &str, line: &str, check: impl Fn(&Fixture, &Outcome, &str)) 
 /// The run sends nothing, leaves the destination as it was and prints exactly
 /// `refusals`, each a call and a name below the root.
 fn refuses(source: &str, line: &str, refusals: &[(&str, &str)]) {
-    each_run(source, line, |fixture, outcome, cell| {
+    each_run(source, line, |root, outcome, cell| {
         assert_eq!(outcome.dot, DESTINATION, "mode and time leaked: {cell}");
         assert_eq!(outcome.names, [""; 0], "{cell}");
         assert_eq!(outcome.code, Some(23), "{cell}");
-        let root = fixture.top.join("above/root");
         let expected: Vec<String> = refusals
             .iter()
             .map(|(call, name)| {
-                let name = format!("\"{}/{name}\"", root.display());
+                let name = format!("\"{root}/{name}\"");
                 match *call {
                     "readlink_stat" => format!("rsync: [sender] readlink_stat({name}) failed: "),
                     call => format!("rsync: [sender] {call} {name} failed: "),
