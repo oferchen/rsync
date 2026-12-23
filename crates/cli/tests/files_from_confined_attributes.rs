@@ -32,12 +32,12 @@ const ELOOP: i32 = if cfg!(target_os = "linux") { 40 } else { 62 };
 /// gives away must not depend on it.
 #[derive(Clone, Copy, Debug)]
 enum Spelling {
-    /// Relative to the root, the server's working directory, as `rrsync` does.
+    /// Relative to the root, the server's working directory.
     Relative,
     Absolute,
     /// Absolute, through a symlink to the root.
     Alias,
-    /// Through a descriptor of the root the server inherits.
+    /// Through a descriptor of the root the server inherits, as `rrsync` does.
     #[cfg(target_os = "linux")]
     Descriptor,
 }
@@ -60,8 +60,8 @@ const OUTSIDE: Attributes = (0o751, 1_300_000_000);
 const ABOVE: Attributes = (0o711, 1_400_000_000);
 
 /// `above/root` confines the server. `root/src` holds the directory `d`, and
-/// symlinks to `root/in` (absolute), to `outside` and to `above`; `root/link`
-/// leads to `root/src`.
+/// symlinks to `root/in` (absolute), to `outside` and to `above`, the last one
+/// also in `d`; `root/link` leads to `root/src` and `alias` to `root`.
 struct Fixture {
     _guard: TempDir,
     top: PathBuf,
@@ -128,6 +128,7 @@ impl Fixture {
         symlink(root.join("in"), root.join("src/in")).expect("symlink in");
         symlink("../../../outside", root.join("src/out")).expect("symlink out");
         symlink("../..", root.join("src/up")).expect("symlink up");
+        symlink("../../..", root.join("src/d/up")).expect("symlink d/up");
         symlink("src", root.join("link")).expect("symlink link");
         symlink("above/root", top.join("alias")).expect("symlink alias");
         set(&root.join("src/d"), INSIDE);
@@ -167,16 +168,18 @@ impl Fixture {
         }
     }
 
-    fn pull(&self, client: &Path, source: &str, line: &str) -> Outcome {
+    fn pull(&self, client: &Path, options: &[&str], source: &str, line: &str) -> Outcome {
         let destination = self.top.join("dst");
         fs::create_dir(&destination).expect("mkdir dst");
         set(&destination, DESTINATION);
         fs::write(self.top.join("list"), format!("{line}\n")).expect("write list");
         let output = Command::new(client)
             .current_dir(&self.top)
-            .args(["-rtpl", "--files-from=list", "-e"])
+            .args(["-rtpl", "--files-from=list"])
+            .args(options)
+            .arg("-e")
             .arg(self.top.join("rsh"))
-            .arg(format!("h:{source}"))
+            .arg(source)
             .arg("dst/")
             .output()
             .expect("spawn client");
@@ -205,13 +208,14 @@ fn pairings() -> Vec<(PathBuf, PathBuf)> {
 
 /// Runs `line` below `source` for every pairing and every spelling of the
 /// source argument; `check` gets the root as messages show it.
-fn each_run(source: &str, line: &str, check: impl Fn(&str, &Outcome, &str)) {
+fn each_run(options: &[&str], source: &str, line: &str, check: impl Fn(&str, &Outcome, &str)) {
     for (client, server) in pairings() {
         for &spelling in SPELLINGS {
             let fixture = Fixture::new(&server);
-            let outcome = fixture.pull(&client, &fixture.argument(source, spelling), line);
+            let argument = format!("h:{}", fixture.argument(source, spelling));
+            let outcome = fixture.pull(&client, options, &argument, line);
             let cell = format!(
-                "{source} {line}, {spelling:?}, {} from {}: exit {:?}, {}",
+                "{options:?} {source} {line}, {spelling:?}, {} from {}: exit {:?}, {}",
                 client.display(),
                 server.display(),
                 outcome.code,
@@ -225,7 +229,7 @@ fn each_run(source: &str, line: &str, check: impl Fn(&str, &Outcome, &str)) {
 /// The run sends nothing, leaves the destination as it was and prints exactly
 /// `refusals`, each a call and a name below the root.
 fn refuses(source: &str, line: &str, refusals: &[(&str, &str)]) {
-    each_run(source, line, |root, outcome, cell| {
+    each_run(&[], source, line, |root, outcome, cell| {
         assert_eq!(outcome.dot, DESTINATION, "mode and time leaked: {cell}");
         assert_eq!(outcome.names, [""; 0], "{cell}");
         assert_eq!(outcome.code, Some(23), "{cell}");
@@ -255,7 +259,7 @@ fn refuses(source: &str, line: &str, refusals: &[(&str, &str)]) {
 /// The run succeeds and copies exactly `expected`; `dot` is what the
 /// destination directory takes from the source, if the list sends it.
 fn copies(source: &str, line: &str, dot: Option<Attributes>, expected: &[&str]) {
-    each_run(source, line, |_, outcome, cell| {
+    each_run(&[], source, line, |_, outcome, cell| {
         assert_eq!(outcome.code, Some(0), "{cell}");
         assert_eq!(outcome.names, expected, "{cell}");
         if let Some(dot) = dot {
@@ -314,6 +318,70 @@ fn a_parent_above_the_root_is_not_sent() {
         None,
         &["src", "src/d", "src/d/f"],
     );
+}
+
+/// WHY: the same below a listed directory, where incremental recursion sends
+/// the parents from the list of that directory. Without it 3.5.2 sends `in`,
+/// which lies inside, without the directories above it, and the receiver ends
+/// the run on that name.
+#[test]
+fn a_parent_above_the_root_on_the_second_level_is_not_sent() {
+    let line = "d/up/root/in/f";
+    for (options, code, refused) in [
+        (&[][..], 23, &["src/d/up"][..]),
+        (&["--no-inc-recursive"], 2, &["src/d/up", "src/d/up/root"]),
+    ] {
+        each_run(options, "src", line, |root, outcome, cell| {
+            assert_eq!(outcome.names, ["d"], "{cell}");
+            assert_eq!(outcome.code, Some(code), "{cell}");
+            let printed: Vec<&str> = outcome
+                .stderr
+                .lines()
+                .filter(|line| line.starts_with("rsync: [sender] "))
+                .collect();
+            assert_eq!(printed.len(), refused.len(), "{cell}");
+            for (line, name) in printed.iter().zip(refused) {
+                let expected = format!("rsync: [sender] readlink_stat(\"{root}/{name}\") failed: ");
+                assert!(line.starts_with(&expected), "{expected}: {cell}");
+                assert!(line.ends_with(&format!(" ({ELOOP})")), "{cell}");
+            }
+        });
+    }
+}
+
+/// WHY: a module is named by its path, and that path may lead through a
+/// symlink. The files below it are inside the module all the same.
+#[test]
+fn a_module_path_through_a_symlink_serves_its_files() {
+    for (client, server) in pairings() {
+        let fixture = Fixture::new(&server);
+        let config = fixture.top.join("rsyncd.conf");
+        fs::write(
+            &config,
+            format!(
+                "use chroot = no\n[m]\npath = {}/alias\n",
+                fixture.top.display()
+            ),
+        )
+        .expect("write config");
+        script(
+            &fixture.top.join("rsh"),
+            &format!(
+                "#!/bin/sh\nexec \"{}\" --config=\"{}\" --server --daemon .\n",
+                server.display(),
+                config.display()
+            ),
+        );
+        let outcome = fixture.pull(&client, &[], "h::m/src", "d/f");
+        let cell = format!(
+            "{} from {}: {}",
+            client.display(),
+            server.display(),
+            outcome.stderr
+        );
+        assert_eq!(outcome.code, Some(0), "{cell}");
+        assert_eq!(outcome.names, ["d", "d/f"], "{cell}");
+    }
 }
 
 /// WHY: the root is a boundary, not a ban on symlinks. One that stays inside,

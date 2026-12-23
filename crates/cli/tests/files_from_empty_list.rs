@@ -615,7 +615,7 @@ fn a_daemon_source_that_leaves_the_module_is_refused() {
 /// A server under `--confine-root` whose source is a symlink out of the root
 /// enters it like any `chdir()` and then refuses each listed name; a daemon
 /// refuses the source itself. An empty list has nothing to refuse. The source
-/// is given as an absolute path and, as `rrsync` does, relative to the root;
+/// is given as an absolute path and relative to the root;
 /// `files_from_confined_attributes.rs` covers the lines that enter a directory.
 ///
 /// upstream: util1.c `change_dir()` - a sender that is no daemon takes the plain

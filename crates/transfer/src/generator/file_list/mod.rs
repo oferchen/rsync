@@ -493,9 +493,9 @@ impl GeneratorContext {
     /// Sends the parents of the line whose entries start at `line_start`, ahead
     /// of them.
     ///
-    /// When a parent cannot be looked at, the line's own entries are dropped
-    /// too: a receiver aborts the whole transfer on a name whose parent is not
-    /// in the list.
+    /// When a parent cannot be looked at or is no directory any more, the line's
+    /// own entries are dropped too: a receiver aborts the whole transfer on a
+    /// name whose parent is not in the list.
     ///
     /// # Upstream Reference
     ///
@@ -517,23 +517,31 @@ impl GeneratorContext {
         }
         if self.inc_recurse() {
             *last_parent = None;
-        } else {
-            let follow = entry.name_type.follows_symlink();
-            match self.resolve_symlink_metadata(&entry.path, &entry.base, follow) {
-                Ok(_) => return Ok(()),
-                Err(error) => self.report_child_stat_error(&entry.path, &error, false),
-            }
+        } else if self.line_still_found(entry) {
+            return Ok(());
         }
         self.truncate_file_list(self.file_list.len() - walked);
         Ok(())
+    }
+
+    /// Looks at a `--files-from` line once more, and reports it when that fails.
+    fn line_still_found(&mut self, entry: &super::filters::FilesFromEntry) -> bool {
+        let follow = entry.name_type.follows_symlink();
+        match self.resolve_symlink_metadata(&entry.path, &entry.base, follow) {
+            Ok(_) => true,
+            Err(error) => {
+                self.report_child_stat_error(&entry.path, &error, false);
+                false
+            }
+        }
     }
 
     /// Sends the implied parent directories of a `--files-from` line that
     /// passed its checks, except those shared with the previous line that
     /// sent any.
     ///
-    /// Returns whether every parent could be looked at; one that could not is
-    /// reported and not sent.
+    /// Returns whether every parent is a directory that could be looked at; any
+    /// other is not sent, and a failure is reported.
     ///
     /// `last_parent` is that previous line's base and parent directory. A
     /// parent sent for an older line goes out again, and the receiver merges
@@ -587,7 +595,19 @@ impl GeneratorContext {
             let stat = std::fs::metadata(&full);
             let meta = match stat.map(EntryMetadata::from) {
                 Ok(m) if m.is_dir() => m,
-                Ok(_) => continue,
+                // upstream: flist.c:2520-2522 - under INC_RECURSE a parent that
+                // is no directory drops the line. rsync 3.5.2 sends the entry in
+                // its place, which nobody listed: a pull then ends with exit 4.
+                // Here the line is reported instead, as 3.5.2 does without
+                // INC_RECURSE, where the caller looks at it once more.
+                Ok(_) => {
+                    complete = false;
+                    if self.inc_recurse() {
+                        self.line_still_found(entry);
+                        break;
+                    }
+                    continue;
+                }
                 Err(error) => {
                     self.report_child_stat_error(&full, &error, true);
                     complete = false;

@@ -4307,9 +4307,9 @@ mod files_from {
 
     /// The parents of a line are looked at after the line itself. WHY: one that
     /// was replaced in between must not give the mode and time of a directory
-    /// outside the confinement root, and one that is gone must not leave the
-    /// line behind without its parent: the receiver aborts the whole transfer
-    /// on that. Each is reported, and nothing is sent.
+    /// outside the confinement root, and one that is gone or a file by now must
+    /// not leave the line behind without its parent: the receiver aborts the
+    /// whole transfer on that. Each is reported, and nothing is sent.
     ///
     /// upstream: flist.c:2501-2519 - the ownership walk stays on for the
     /// parents; flist.c:1672-1697 `make_file()` reports the failed stat of each
@@ -4322,9 +4322,18 @@ mod files_from {
 
         use super::super::io_error_flags::{IOERR_GENERAL, IOERR_VANISHED};
 
-        for (replaced, inc_recurse) in [(true, false), (true, true), (false, false), (false, true)]
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Now {
+            LinkOutside,
+            Gone,
+            File,
+        }
+
+        for (now, inc_recurse) in [Now::LinkOutside, Now::Gone, Now::File]
+            .into_iter()
+            .flat_map(|now| [(now, false), (now, true)])
         {
-            let cell = format!("replaced {replaced}, inc_recurse {inc_recurse}");
+            let cell = format!("{now:?}, inc_recurse {inc_recurse}");
             let temp_dir = TempDir::new().unwrap();
             let top = temp_dir.path().canonicalize().unwrap();
             let (root, src) = (top.join("root"), top.join("root/src"));
@@ -4343,7 +4352,10 @@ mod files_from {
             ctx.compat_flags = inc_recurse.then_some(CompatibilityFlags::INC_RECURSE);
             ctx.hold_files_from_base(&src).unwrap();
             let entries = ctx
-                .resolve_files_from_paths(&[src.clone()], &mut Cursor::new(b"d/f\0\0".to_vec()))
+                .resolve_files_from_paths(
+                    std::slice::from_ref(&src),
+                    &mut Cursor::new(b"d/f\0\0".to_vec()),
+                )
                 .unwrap()
                 .expect("the list is active");
             let line = &entries[0];
@@ -4352,22 +4364,33 @@ mod files_from {
             assert_eq!(ctx.file_list().len(), 1, "{cell}");
 
             std::fs::rename(src.join("d"), top.join("moved")).unwrap();
-            if replaced {
-                std::os::unix::fs::symlink(top.join("outside"), src.join("d")).unwrap();
+            match now {
+                Now::LinkOutside => {
+                    std::os::unix::fs::symlink(top.join("outside"), src.join("d")).unwrap();
+                }
+                Now::Gone => {}
+                Now::File => std::fs::write(src.join("d"), "a file").unwrap(),
             }
             ctx.put_parents_ahead_of_line(line, 0, &mut None).unwrap();
             assert_eq!(ctx.file_list().len(), 0, "{cell}");
-            let failed: &[&str] = if inc_recurse { &["d"] } else { &["d", "d/f"] };
-            let eloop = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
-            let cause = engine::local_copy::upstream_io_error(&eloop);
+            let failed: &[&str] = match (now, inc_recurse) {
+                (Now::File, _) => &["d/f"],
+                (_, true) => &["d"],
+                (_, false) => &["d", "d/f"],
+            };
+            let error = match now {
+                Now::File => io::Error::from_raw_os_error(fast_io::errno::ENOTDIR),
+                _ => io::Error::from_raw_os_error(fast_io::errno::ELOOP),
+            };
+            let cause = engine::local_copy::upstream_io_error(&error);
             let expected: Vec<_> = failed
                 .iter()
                 .map(|name| {
                     let shown = src.join(name).display().to_string();
-                    if replaced {
-                        format!("rsync: [sender] readlink_stat(\"{shown}\") failed: {cause}\n")
-                    } else {
+                    if now == Now::Gone {
                         format!("file has vanished: \"{shown}\"\n")
+                    } else {
+                        format!("rsync: [sender] readlink_stat(\"{shown}\") failed: {cause}\n")
                     }
                 })
                 .collect();
@@ -4377,13 +4400,50 @@ mod files_from {
                 .map(|(_, text)| text.clone())
                 .collect();
             assert_eq!(printed, expected, "{cell}");
-            let io_error = if replaced {
-                IOERR_GENERAL
-            } else {
+            let io_error = if now == Now::Gone {
                 IOERR_VANISHED
+            } else {
+                IOERR_GENERAL
             };
             assert_eq!(ctx.io_error, io_error, "{cell}");
         }
+    }
+
+    /// A listed symlink is looked at first and read afterwards. WHY: when its
+    /// directory is replaced in between, the target of a symlink outside the
+    /// confinement root must not be told. The source argument names the root
+    /// through a symlink, so the path alone does not show where it leads.
+    ///
+    /// upstream: flist.c:438-455 `filesfrom_readlink()`
+    #[cfg(unix)]
+    #[test]
+    fn a_listed_symlink_is_not_read_outside_the_root() {
+        use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+        use std::os::unix::fs::symlink;
+
+        let temp_dir = TempDir::new().unwrap();
+        let top = temp_dir.path().canonicalize().unwrap();
+        let root = top.join("root");
+        std::fs::create_dir_all(root.join("src/d")).unwrap();
+        std::fs::create_dir(top.join("outside")).unwrap();
+        symlink("inside", root.join("src/d/l")).unwrap();
+        symlink("secret", top.join("outside/l")).unwrap();
+        symlink("root", top.join("alias")).unwrap();
+        let src = top.join("alias/src");
+
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.connection.confine_root = Some(root.clone());
+        install_local_session(LocalInsecureLinks::default(), Some(root.clone()));
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        ctx.hold_files_from_base(&src).unwrap();
+        let link = src.join("d/l");
+        assert_eq!(ctx.read_source_link(&link).unwrap(), Path::new("inside"));
+
+        std::fs::rename(root.join("src/d"), top.join("moved")).unwrap();
+        symlink(top.join("outside"), root.join("src/d")).unwrap();
+        let error = ctx.read_source_link(&link).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
     }
 
     /// send_implied_dirs() leaves out only the parents shared with the line
