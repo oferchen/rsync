@@ -134,6 +134,27 @@ fn one_file_system_copies_mount_point_directory_without_its_contents() {
     );
 }
 
+/// Copies with `-m -x`; every path below a `mount_point` is on another device.
+fn copy_with_pruned_mount_points(source: PathBuf, dest: &Path, options: LocalCopyOptions) {
+    let operands = vec![source.into_os_string(), dest.as_os_str().to_owned()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    with_device_id_override(
+        |path, _metadata| {
+            let mounted = path
+                .components()
+                .any(|c| c.as_os_str() == OsStr::new("mount_point"));
+            Some(if mounted { 2 } else { 1 })
+        },
+        || {
+            plan.execute_with_options(
+                LocalCopyExecution::Apply,
+                options.one_file_system(true).prune_empty_dirs(true),
+            )
+        },
+    )
+    .expect("copy executes");
+}
+
 #[test]
 fn one_file_system_with_prune_empty_dirs_leaves_out_mount_points() {
     // upstream: flist.c:3677-3741 - `-m` drops a directory with nothing below
@@ -146,31 +167,9 @@ fn one_file_system_with_prune_empty_dirs_leaves_out_mount_points() {
         fs::write(source_root.join(dir).join("inside.txt"), b"other fs").expect("write");
     }
     fs::write(source_root.join("kept/local.txt"), b"same fs").expect("write local");
-
     let dest_root = temp.path().join("dest");
-    let operands = vec![
-        source_root.into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
-    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
-    with_device_id_override(
-        |path, _metadata| {
-            let mounted = path
-                .components()
-                .any(|c| c.as_os_str() == std::ffi::OsStr::new("mount_point"));
-            Some(if mounted { 2 } else { 1 })
-        },
-        || {
-            plan.execute_with_options(
-                LocalCopyExecution::Apply,
-                LocalCopyOptions::default()
-                    .one_file_system(true)
-                    .prune_empty_dirs(true),
-            )
-        },
-    )
-    .expect("copy executes");
+    copy_with_pruned_mount_points(source_root, &dest_root, LocalCopyOptions::default());
 
     let copied = dest_root.join("source");
     assert!(copied.join("kept/local.txt").exists());
@@ -188,44 +187,19 @@ fn one_file_system_with_prune_empty_dirs_keeps_an_existing_directory_as_it_is() 
     let temp = tempdir().expect("tempdir");
     let mount = temp.path().join("source/mount_point");
     let existing = temp.path().join("dest/source/mount_point");
-    for (dir, mode) in [(&mount, 0o700), (&existing, 0o755)] {
+    for (dir, mode, name) in [(&mount, 0o700, "inside.txt"), (&existing, 0o755, "old.txt")] {
         fs::create_dir_all(dir).expect("mkdir");
-        fs::write(dir.join("inside.txt"), b"content").expect("write");
+        fs::write(dir.join(name), b"content").expect("write");
         fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("chmod");
     }
-    fs::rename(existing.join("inside.txt"), existing.join("old.txt")).expect("rename");
     set_file_mtime(&existing, FileTime::from_unix_time(1_000_000_000, 0)).expect("mtime");
     fs::write(temp.path().join("source/local.txt"), b"same fs").expect("write local");
-    // A file of the name is not in the way of a directory that is never sent.
-    let file = temp.path().join("dest/source/sub/mount_point");
-    fs::create_dir_all(temp.path().join("source/sub/mount_point")).expect("mkdir");
-    fs::create_dir_all(temp.path().join("dest/source/sub")).expect("mkdir");
-    fs::write(&file, b"keep").expect("write file");
 
-    let operands = vec![
-        temp.path().join("source").into_os_string(),
-        temp.path().join("dest").into_os_string(),
-    ];
-    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
-    with_device_id_override(
-        |path, _metadata| {
-            let mounted = path
-                .components()
-                .any(|c| c.as_os_str() == std::ffi::OsStr::new("mount_point"));
-            Some(if mounted { 2 } else { 1 })
-        },
-        || {
-            plan.execute_with_options(
-                LocalCopyExecution::Apply,
-                LocalCopyOptions::default()
-                    .one_file_system(true)
-                    .prune_empty_dirs(true)
-                    .permissions(true)
-                    .times(true),
-            )
-        },
-    )
-    .expect("copy executes");
+    copy_with_pruned_mount_points(
+        temp.path().join("source"),
+        &temp.path().join("dest"),
+        LocalCopyOptions::default().permissions(true).times(true),
+    );
 
     assert!(temp.path().join("dest/source/local.txt").exists());
     let metadata = fs::metadata(&existing).expect("stat existing");
@@ -236,6 +210,26 @@ fn one_file_system_with_prune_empty_dirs_keeps_an_existing_directory_as_it_is() 
     );
     assert!(existing.join("old.txt").exists());
     assert!(!existing.join("inside.txt").exists());
+}
+
+#[test]
+fn one_file_system_with_prune_empty_dirs_keeps_a_file_at_the_name_of_a_mount_point() {
+    // upstream: flist.c:3677-3741 - a file is not in the way of a directory
+    // that never reaches the generator.
+    let temp = tempdir().expect("tempdir");
+    fs::create_dir_all(temp.path().join("source/mount_point")).expect("mkdir source");
+    fs::write(temp.path().join("source/local.txt"), b"same fs").expect("write local");
+    let file = temp.path().join("dest/source/mount_point");
+    fs::create_dir_all(temp.path().join("dest/source")).expect("mkdir dest");
+    fs::write(&file, b"keep").expect("write file");
+
+    copy_with_pruned_mount_points(
+        temp.path().join("source"),
+        &temp.path().join("dest"),
+        LocalCopyOptions::default(),
+    );
+
+    assert!(temp.path().join("dest/source/local.txt").exists());
     assert_eq!(fs::read(&file).expect("read file"), b"keep");
 }
 
@@ -248,29 +242,11 @@ fn one_file_system_with_prune_empty_dirs_creates_no_implied_parent_for_a_mount_p
     let dest_root = temp.path().join("dest");
     fs::create_dir(&dest_root).expect("mkdir dest");
 
-    let operands = vec![
-        temp.path().join("source/./top/only").into_os_string(),
-        dest_root.clone().into_os_string(),
-    ];
-    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
-    with_device_id_override(
-        |path, _metadata| {
-            let mounted = path
-                .components()
-                .any(|c| c.as_os_str() == std::ffi::OsStr::new("mount_point"));
-            Some(if mounted { 2 } else { 1 })
-        },
-        || {
-            plan.execute_with_options(
-                LocalCopyExecution::Apply,
-                LocalCopyOptions::default()
-                    .one_file_system(true)
-                    .prune_empty_dirs(true)
-                    .relative_paths(true),
-            )
-        },
-    )
-    .expect("copy executes");
+    copy_with_pruned_mount_points(
+        temp.path().join("source/./top/only"),
+        &dest_root,
+        LocalCopyOptions::default().relative_paths(true),
+    );
 
     assert!(!dest_root.join("top").exists());
 }
