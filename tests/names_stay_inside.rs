@@ -428,6 +428,57 @@ fn a_files_from_line_does_not_leave_the_source() {
     report.finish();
 }
 
+/// The source has a marker of its own, so the line is no longer what follows
+/// the first one, and `\x` can count as a name below the source. Where the
+/// other file lands is not settled (#9484), nor is the exit code. Nothing
+/// outside may be read or changed.
+#[cfg(windows)]
+#[test]
+fn a_rooted_line_stays_below_a_source_with_a_marker() {
+    let mut report = Report::default();
+    let variants: [&[&str]; 3] = [&[], &["--remove-source-files"], &["-n"]];
+    for source in ["./src", "C:/a/./src"] {
+        for options in variants {
+            let cell = Cell::new();
+            cell.write("src/inside", "inside");
+            cell.write(SECRET, SECRET);
+            let (label, line) = leaving_names(&cell.root, SECRET)
+                .into_iter()
+                .find(|(label, _)| *label == r"\abs\x")
+                .expect("the rooted line");
+            cell.write("list", &format!("{line}\ninside\n"));
+            let before = cell.outside();
+            let mut moved = before.clone();
+            if options.contains(&"--remove-source-files") {
+                moved.remove("src/inside");
+            }
+
+            let list = format!("--files-from={}", cell.arg("list"));
+            let src = if source == "./src" {
+                source.to_owned()
+            } else {
+                format!("{}/./src", slashed(&cell.root))
+            };
+            let mut command = cell.command(&[&list, &src, &cell.arg("dest/")]);
+            command.current_dir(&cell.root).args(options);
+            let out = run(command);
+
+            let mut problems = Vec::new();
+            // The harmless file may stay when the run ends early.
+            let found = cell.outside();
+            if found != before && found != moved {
+                problems.push(format!("outside is {found:?}"));
+            }
+            let copied = cell.tree("dest");
+            if copied.values().flatten().any(|text| text == SECRET) {
+                problems.push(format!("dest is {copied:?}"));
+            }
+            report.check(&format!("{source} {options:?} | {label}"), &out, &problems);
+        }
+    }
+    report.finish();
+}
+
 /// `-R` keeps the directories of an operand, so its name is joined to the
 /// destination too. There `a\..\..\x` can lead back to the source file, and
 /// clearing the way for the copy would delete it.
