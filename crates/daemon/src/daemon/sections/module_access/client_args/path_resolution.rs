@@ -567,6 +567,18 @@ fn glob_match_segment(pattern: &str, name: &str) -> bool {
     filters::wildmatch(pattern.as_bytes(), name.as_bytes())
 }
 
+/// A client's alt-basis directory in the spelling this platform opens.
+///
+/// On Windows `x\..\secret` and `C:secret` open `secret` below the module, and
+/// a rule must be asked about that name. Elsewhere the value is unchanged.
+fn basis_as_opened(given: &std::path::Path) -> std::path::PathBuf {
+    let spelled = filters::pattern_path(&wire_spelling(given)).into_owned();
+    #[cfg(windows)]
+    let spelled =
+        std::path::PathBuf::from(&*protocol::flist::stored_name(&spelled.to_string_lossy()));
+    spelled
+}
+
 /// Clamps a client-supplied alt-basis path (`--link-dest` / `--copy-dest` /
 /// `--compare-dest`) to the served module through upstream's own
 /// `sanitize_path()`.

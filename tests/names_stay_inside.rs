@@ -619,6 +619,73 @@ fn a_hidden_file_is_not_served_under_another_name() {
     report.finish();
 }
 
+/// A client may not name a directory that the module excludes as its basis.
+/// `--copy-dest` would copy the hidden file to a place the client can read.
+///
+/// The basis holds a file with the size and time of the client's, so it is
+/// used as it is and the module shows whose contents arrived.
+///
+/// upstream: main.c:1261-1288 refuses the session with this text.
+#[test]
+fn a_hidden_directory_is_no_basis_under_another_name() {
+    let mut report = Report::default();
+    for option in ["--copy-dest", "--link-dest", "--compare-dest"] {
+        for (name, hidden) in [
+            ("secret", true),
+            ("/secret", true),
+            ("x/../secret", true),
+            // Elsewhere these two are the names of missing directories.
+            (r"x\..\secret", cfg!(windows)),
+            ("C:secret", cfg!(windows)),
+            ("open", false),
+            ("x/../open", false),
+        ] {
+            let cell = Cell::new();
+            let time = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+            for (file, contents) in [
+                ("src/f", "client"),
+                ("mod/secret/f", "hidden"),
+                ("mod/open/f", "opened"),
+            ] {
+                cell.write(file, contents);
+                fs::File::options()
+                    .write(true)
+                    .open(cell.root.join(file))
+                    .and_then(|file| file.set_modified(time))
+                    .expect("set the time");
+            }
+            let daemon = cell.serve_with("mod", "use chroot = false\nexclude = /secret\n");
+            let module = format!("rsync://127.0.0.1:{}/m/", daemon.port());
+            let basis = format!("{option}={name}");
+            let out = run(cell.command(&["-t", &basis, &cell.arg("src/f"), &module]));
+            daemon.finish();
+
+            let mut problems = Vec::new();
+            let found = cell.tree("mod").remove("f").flatten();
+            let wanted = match (hidden, name.ends_with("open"), option) {
+                (true, ..) | (_, true, "--compare-dest") => None,
+                (_, true, _) => Some("opened"),
+                _ => Some("client"),
+            };
+            if found.as_deref() != wanted {
+                problems.push(format!("f is {found:?}, not {wanted:?}"));
+            }
+            if hidden != (out.code != 0) {
+                problems.push("unexpected exit code".to_owned());
+            }
+            if hidden
+                && !out
+                    .stderr
+                    .contains("Your options have been rejected by the server.")
+            {
+                problems.push("the refusal is not reported".to_owned());
+            }
+            report.check(&basis, &out, &problems);
+        }
+    }
+    report.finish();
+}
+
 /// An operand stays below the module however it is spelled, also with `-R` and
 /// with a wildcard, which take other ways to the file.
 ///
