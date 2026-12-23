@@ -400,6 +400,16 @@ impl GeneratorContext {
             return fast_io::FilesFromBase::enter(dir).map(LineDir::Held);
         }
         #[cfg(unix)]
+        if self.config.connection.is_daemon_connection
+            && self
+                .confine_root()
+                .is_some_and(|root| !dir.starts_with(root))
+        {
+            // Every name of a daemon lies below its module. One that does not
+            // cannot be resolved beneath it, and is not followed.
+            return Err(io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+        }
+        #[cfg(unix)]
         if let Some(root) = self.confine_root()
             && let Ok(relative) = dir.strip_prefix(&root)
             && !relative.as_os_str().is_empty()
