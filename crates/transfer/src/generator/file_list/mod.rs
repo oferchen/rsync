@@ -275,7 +275,8 @@ impl GeneratorContext {
             .map(|&index| {
                 (
                     entries[index].path.clone(),
-                    io::Error::from(io::ErrorKind::NotFound),
+                    // ENOENT, and ERROR_FILE_NOT_FOUND on Windows.
+                    io::Error::from_raw_os_error(2),
                 )
             })
             .collect();

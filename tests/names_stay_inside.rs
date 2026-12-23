@@ -348,9 +348,10 @@ fn a_files_from_line_does_not_leave_the_source() {
         (ListRoute::Local, &["-r", "--delete"]),
         (ListRoute::Local, &["-n"]),
     ];
-    // Elsewhere the lines are names of missing files, so this deletes them.
+    // Elsewhere the lines are names of missing files, which these two accept.
     if cfg!(windows) {
         cells.push((ListRoute::Local, &["--delete-missing-args"]));
+        cells.push((ListRoute::Local, &["--ignore-missing-args"]));
     }
     for (route, options) in cells {
         for shape in 0..8 {
@@ -401,6 +402,9 @@ fn a_files_from_line_does_not_leave_the_source() {
                 && (cfg!(unix) || route != ListRoute::Push || matches!(label, "C:/abs/x" | "C:x"));
             if refused && out.code != 23 {
                 problems.push("expected exit 23".to_owned());
+            }
+            if refused && !out.stderr.contains("failed: No such file or directory (2)") {
+                problems.push("the line is not reported".to_owned());
             }
             let found = cell.tree("dest");
             let wanted = if options.contains(&"-n") {

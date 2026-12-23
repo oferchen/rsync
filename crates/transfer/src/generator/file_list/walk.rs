@@ -205,14 +205,16 @@ impl GeneratorContext {
     /// stat failure.
     ///
     /// upstream: `flist.c:2951-2957` - `rsyserr(FERROR_XFER, errno, "link_stat
-    /// %s failed", ...)` with `io_error |= IOERR_GENERAL`.
+    /// %s failed", ...)` with `io_error |= IOERR_GENERAL`. The flag inhibits
+    /// deletions, because the refused line may name an existing file.
     pub(in crate::generator) fn report_files_from_refusal(
         &mut self,
         path: &Path,
         error: &io::Error,
     ) {
-        self.log_stat_error(path, error);
-        self.record_io_error(error);
+        let text = self.link_stat_failure(path, error);
+        self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
+        self.add_io_error(io_error_flags::IOERR_GENERAL);
     }
 
     /// Enumerates a source directory, confined beneath this transfer's root
@@ -1158,8 +1160,8 @@ impl GeneratorContext {
     /// types: the vanished notice is an `FWARNING`, the stat failure an
     /// `FERROR_XFER`.
     fn log_stat_error(&mut self, path: &Path, e: &io::Error) {
-        let fname = full_fname_path(path, self.full_fname_paths());
         let (kind, text) = if e.kind() == io::ErrorKind::NotFound {
+            let fname = full_fname_path(path, self.full_fname_paths());
             // upstream: flist.c:1692-1696 - rprintf(FWARNING, "file has vanished: %s\n", ...)
             (
                 SenderDiagnostic::Warning,
@@ -1167,15 +1169,18 @@ impl GeneratorContext {
             )
         } else {
             // upstream: flist.c:2240 - rsyserr(FERROR_XFER, errno, "link_stat %s failed", ...)
-            (
-                SenderDiagnostic::ErrorXfer,
-                format!(
-                    "rsync: [sender] link_stat {fname} failed: {}\n",
-                    engine::local_copy::upstream_io_error(e),
-                ),
-            )
+            (SenderDiagnostic::ErrorXfer, self.link_stat_failure(path, e))
         };
         self.queue_flist_diagnostic(kind, text);
+    }
+
+    /// upstream: `flist.c:2956` - `"link_stat %s failed"`.
+    fn link_stat_failure(&self, path: &Path, error: &io::Error) -> String {
+        format!(
+            "rsync: [sender] link_stat {} failed: {}\n",
+            full_fname_path(path, self.full_fname_paths()),
+            engine::local_copy::upstream_io_error(error),
+        )
     }
 
     /// Resolves symlink metadata following upstream `flist.c:readlink_stat()`.

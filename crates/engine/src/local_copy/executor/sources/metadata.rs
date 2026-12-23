@@ -153,9 +153,11 @@ pub(super) fn fetch_source_metadata(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             context.record_file_list_generation(metadata_start.elapsed());
 
-            // The name of an operand that leaves its base names nothing below the
-            // destination either, so nothing is deleted for it.
-            if context.delete_missing_args_enabled() && !source.leaves_base() {
+            // An operand that leaves its base is refused, not missing. It names
+            // nothing below the destination either, so nothing is deleted for it.
+            if source.leaves_base() {
+                Ok(SourceMetadataResult::NotFoundError(error))
+            } else if context.delete_missing_args_enabled() {
                 delete_missing_source_entry(
                     context,
                     source,

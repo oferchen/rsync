@@ -3033,6 +3033,27 @@ fn del_stats_late_with_delete_and_stats() {
     assert!(ctx.should_send_del_stats());
 }
 
+/// upstream: flist.c:2951-2957 - a list entry that is refused fails its
+/// `link_stat`. It did not vanish: that would give exit 24 and let `--delete`
+/// remove the copy of a file the line may name.
+#[test]
+fn a_refused_list_entry_is_a_failed_link_stat() {
+    let mut ctx = GeneratorContext::new_for_test(&test_handshake(), test_config());
+    let missing = io::Error::from_raw_os_error(2);
+    ctx.report_files_from_refusal(Path::new("/src/x"), &missing);
+
+    let [(super::protocol_io::SenderDiagnostic::ErrorXfer, text)] =
+        &ctx.pending_flist_diagnostics[..]
+    else {
+        panic!("one FERROR_XFER line");
+    };
+    assert_eq!(
+        text,
+        "rsync: [sender] link_stat \"/src/x\" failed: No such file or directory (2)\n"
+    );
+    assert_eq!(ctx.io_error(), io_error_flags::IOERR_GENERAL);
+}
+
 #[test]
 fn record_io_error_not_found_sets_vanished() {
     let handshake = test_handshake();
