@@ -71,7 +71,9 @@ impl GeneratorContext {
     /// Converts the walk base and the path of an operand.
     ///
     /// A name with `..` stays as it is: a literal path would resolve it, and
-    /// the peer must see and refuse the name the user wrote.
+    /// the peer must see and refuse the name the user wrote. The run ends there
+    /// (#9148), so nothing is read from the path. A `..` before a `/./` is in
+    /// the base and is resolved.
     pub(in crate::generator) fn open_literally(
         &mut self,
         base: PathBuf,

@@ -544,6 +544,75 @@ fn a_relative_operand_does_not_leave_the_destination() {
     report.finish();
 }
 
+/// A `..` in a `-R` operand does not make a push take `f` for `f.`.
+///
+/// Before `/./` it is part of the directory the sender enters, and the file
+/// opened there is exactly the one named. After it, or without a `/./`, the
+/// `..` is part of the name: the run fails before any file is read or removed.
+///
+/// upstream: flist.c:2874-2918 send_file_list() refuses only the second kind.
+/// oc-rsync leaves the refusal to the receiver (#9148).
+#[test]
+fn a_parent_dir_in_a_relative_operand_names_no_neighbour() {
+    let mut report = Report::default();
+    let before = |removed: &str| {
+        let mut tree: Tree = [("f", "neighbour"), ("f.", "wanted")]
+            .map(|(name, text)| (name.to_owned(), Some(text.to_owned())))
+            .into();
+        tree.insert("q".to_owned(), None);
+        tree.remove(removed);
+        tree
+    };
+    for option in ["-t", "--remove-source-files"] {
+        for (operand, sent) in [
+            ("q/.././f.", true),
+            ("ROOT/src/q/.././f.", true),
+            ("q/../f.", false),
+            ("./q/../f.", false),
+            (r"q\..\f.", false),
+        ] {
+            let cell = Cell::new();
+            fs::remove_dir(cell.root.join("src/a")).expect("remove the unused directory");
+            fs::create_dir(cell.root.join("src/q")).expect("create src/q");
+            fs::write(cell.exact("src/f"), "neighbour").expect("write f");
+            fs::write(cell.exact("src/f."), "wanted").expect("write f.");
+            let daemon = cell.serve("dest");
+            let module = format!("rsync://127.0.0.1:{}/m/", daemon.port());
+            let given = operand.replace("ROOT", &slashed(&cell.root));
+            let mut command = cell.command(&["-R", option, &given, &module]);
+            command.current_dir(cell.root.join("src"));
+            let out = run(command);
+            daemon.finish();
+
+            let mut problems = Vec::new();
+            let mut arrived = cell.exact_tree("dest");
+            // The receiver may have made directories before it refused.
+            arrived.retain(|_, contents| contents.is_some());
+            let wanted = if sent {
+                Tree::from([("f.".to_owned(), Some("wanted".to_owned()))])
+            } else {
+                Tree::new()
+            };
+            if arrived != wanted {
+                problems.push(format!("dest holds {arrived:?}"));
+            }
+            let removed = if sent && option == "--remove-source-files" {
+                "f."
+            } else {
+                ""
+            };
+            if cell.exact_tree("src") != before(removed) {
+                problems.push(format!("src is {:?}", cell.exact_tree("src")));
+            }
+            if sent != (out.code == 0) {
+                problems.push("unexpected exit code".to_owned());
+            }
+            report.check(&format!("{option} | {operand}"), &out, &problems);
+        }
+    }
+    report.finish();
+}
+
 /// How the client asks a daemon for a file.
 #[derive(Clone, Copy, Debug)]
 enum Request {
