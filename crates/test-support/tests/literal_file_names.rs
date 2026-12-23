@@ -1345,8 +1345,12 @@ impl Drop for Volume {
 /// FAT32 and exFAT may cut the last dot or space even from a literal path.
 /// Such a name is then refused; it is never written to the neighbour. Cygwin
 /// stores it with a private-use character there (cygwin: path.cc:502-521).
+///
+/// Ignored so that it never attaches a disk to a developer's machine. A step of
+/// the Windows CI job runs it by name, and fails when diskpart has no rights.
 #[cfg(windows)]
 #[test]
+#[ignore = "attaches disk images with diskpart; needs administrator rights"]
 fn a_volume_without_such_names_keeps_the_neighbour() {
     let mut report = Report::default();
     for filesystem in ["fat32", "exfat"] {

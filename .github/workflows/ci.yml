@@ -551,6 +551,13 @@ jobs:
       run: |
         cargo nextest run --locked --profile ci --workspace --all-features --no-fail-fast 2>&1 | tee nextest-run.log
         bash tools/ci/nextest_flaky_summary.sh nextest-run.log
+    # Attaches small disk images, so the test is ignored everywhere else. It
+    # also prints what each file system does with the names.
+    - name: Names ending in a dot or space on FAT32 and exFAT
+      if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+      timeout-minutes: 10
+      shell: bash
+      run: cargo nextest run --locked --profile ci --workspace --all-features --no-capture --run-ignored ignored-only -E 'binary(=literal_file_names) and test(=a_volume_without_such_names_keeps_the_neighbour)'
     - name: Report UDP offload capabilities
       if: needs.changes.outputs.docs_only != 'true'
       timeout-minutes: 10
