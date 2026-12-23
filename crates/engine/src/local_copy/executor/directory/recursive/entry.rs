@@ -71,6 +71,11 @@ pub(super) fn process_planned_entry(
             context.record_skipped_mount_point(record_relative);
             return Ok(false);
         }
+        // upstream: flist.c:3677-3741 - `-m` drops every directory with nothing
+        // below it from the list, and a `-x` mount point is listed without its
+        // contents. It never reaches the generator, so neither its parent nor
+        // an entry of its name in the destination is touched.
+        EntryAction::CopyMountPoint if context.prune_empty_dirs_enabled() => return Ok(false),
         _ => {}
     }
 

@@ -666,12 +666,6 @@ fn copy_directory_recursive_inner(
         )
     };
 
-    // upstream: flist.c:3677-3741 - `-m` drops every directory with nothing
-    // below it from the list, and a `-x` mount point is sent without contents.
-    if prune_enabled && matches!(child_walk, ChildWalk::Never) {
-        return Ok(false);
-    }
-
     // upstream: flist.c:3003 - global recursion off AND not a trailing-slash
     // / DOTDIR source, or a `-x` mount point (flist.c:2111-2112): emit the
     // directory entry only and stop. Trailing-slash sources

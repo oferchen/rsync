@@ -196,6 +196,11 @@ fn one_file_system_with_prune_empty_dirs_keeps_an_existing_directory_as_it_is() 
     fs::rename(existing.join("inside.txt"), existing.join("old.txt")).expect("rename");
     set_file_mtime(&existing, FileTime::from_unix_time(1_000_000_000, 0)).expect("mtime");
     fs::write(temp.path().join("source/local.txt"), b"same fs").expect("write local");
+    // A file of the name is not in the way of a directory that is never sent.
+    let file = temp.path().join("dest/source/sub/mount_point");
+    fs::create_dir_all(temp.path().join("source/sub/mount_point")).expect("mkdir");
+    fs::create_dir_all(temp.path().join("dest/source/sub")).expect("mkdir");
+    fs::write(&file, b"keep").expect("write file");
 
     let operands = vec![
         temp.path().join("source").into_os_string(),
@@ -231,6 +236,43 @@ fn one_file_system_with_prune_empty_dirs_keeps_an_existing_directory_as_it_is() 
     );
     assert!(existing.join("old.txt").exists());
     assert!(!existing.join("inside.txt").exists());
+    assert_eq!(fs::read(&file).expect("read file"), b"keep");
+}
+
+#[test]
+fn one_file_system_with_prune_empty_dirs_creates_no_implied_parent_for_a_mount_point() {
+    // upstream: flist.c:3677-3741 - `-R` parents that hold only a pruned mount
+    // point are pruned with it.
+    let temp = tempdir().expect("tempdir");
+    fs::create_dir_all(temp.path().join("source/top/only/mount_point")).expect("mkdir");
+    let dest_root = temp.path().join("dest");
+    fs::create_dir(&dest_root).expect("mkdir dest");
+
+    let operands = vec![
+        temp.path().join("source/./top/only").into_os_string(),
+        dest_root.clone().into_os_string(),
+    ];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    with_device_id_override(
+        |path, _metadata| {
+            let mounted = path
+                .components()
+                .any(|c| c.as_os_str() == std::ffi::OsStr::new("mount_point"));
+            Some(if mounted { 2 } else { 1 })
+        },
+        || {
+            plan.execute_with_options(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default()
+                    .one_file_system(true)
+                    .prune_empty_dirs(true)
+                    .relative_paths(true),
+            )
+        },
+    )
+    .expect("copy executes");
+
+    assert!(!dest_root.join("top").exists());
 }
 
 #[test]
