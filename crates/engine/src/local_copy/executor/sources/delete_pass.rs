@@ -7,10 +7,8 @@ use std::path::{Component, Path, PathBuf};
 
 #[cfg(unix)]
 use crate::local_copy::DeletePassDir;
-#[cfg(unix)]
-use crate::local_copy::DeleteTiming;
 use crate::local_copy::overrides::device_identifier;
-use crate::local_copy::{CopyContext, LocalCopyError, LocalCopyPlan};
+use crate::local_copy::{CopyContext, DeleteTiming, LocalCopyError, LocalCopyPlan};
 
 use super::super::{
     follow_symlink_metadata, name_is_convertible, symlink_target_is_safe,
@@ -58,7 +56,8 @@ fn pass_dir_name(context: &CopyContext, operand: &ListedOperand) -> PathBuf {
 /// by itself. Where upstream has the whole list before the first deletion, the
 /// directories below the others are then read first, and an error in any of them
 /// ends the pass. With hard links to keep, upstream reads about 500 entries
-/// ahead; here the error counts however far away it is.
+/// ahead; here the error counts however far away it is. `--delete-after` needs
+/// no such reading: the walk has met every error before the first deletion.
 ///
 /// upstream: flist.c:2682-2700, flist.c:2951-2955, flist.c:3010-3018 and
 /// generator.c:2858-2864.
@@ -79,6 +78,7 @@ pub(super) fn note_operand_read_errors(
     }
     let knows_errors = context.delete_pass_knows_read_errors();
     let reads_ahead = operands.len() < plan.sources().len()
+        && context.options().delete_timing() != Some(DeleteTiming::After)
         && (knows_errors || context.options().hard_links_enabled());
     let reads_all = reads_ahead || !walks_in_list_order(context, plan);
     let mut failed = Vec::new();

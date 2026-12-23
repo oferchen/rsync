@@ -533,6 +533,7 @@ mod delete_with_a_failing_operand {
             options(Timing::During).inc_recurse(false),
             options(Timing::Delay).inc_recurse(false),
             options(Timing::During).inc_recurse(true).hard_links(true),
+            options(Timing::After),
         ];
         for (index, options) in whole_list_first.into_iter().enumerate() {
             for operands in [["a", "b", "nosuch"], ["nosuch", "a", "b"]] {
