@@ -811,6 +811,47 @@ fn a_source_keeps_its_last_dot() {
     report.finish();
 }
 
+/// `..` in the source and in the destination of a local copy. After `\\?\` it
+/// is an ordinary name that Windows refuses, so it has to be resolved first.
+/// Listing the named streams of a file is the step that used to fail.
+#[test]
+fn a_local_copy_resolves_a_parent_dir() {
+    let with_streams: &[&[&str]] = if cfg!(windows) {
+        &[&[], &["-X"]]
+    } else {
+        &[&[]]
+    };
+    let mut report = Report::default();
+    for options in with_streams {
+        for spelling in [0, 1] {
+            let fx = Fixture::new();
+            fx.dir("s/q");
+            fx.dir("dest/x");
+            fx.write("s/b/k", DELIVERED, DELIVERED_TIME);
+            if cfg!(windows) {
+                fs::write(fx.root.join("s/b").join("k:note"), "stream").expect("write a stream");
+                set_file_mtime(
+                    &fx.root.join("s/b/k"),
+                    FileTime::from_unix_time(DELIVERED_TIME, 0),
+                )
+                .expect("set fixture time");
+            }
+            let source = &spellings(&fx, "s/q/../b/k")[spelling];
+            let dest = &spellings(&fx, "dest/x/../")[spelling];
+            let out = fx.copy(Route::Local, options, source, dest, CARRIER);
+            let cell = format!("{options:?} | absolute: {}", spelling == 1);
+            let expected = tree([("x", None), ("k", file(DELIVERED, DELIVERED_TIME))]);
+            report.check(&cell, &out, &[("dest", &fx.tree("dest"), &expected)]);
+            if cfg!(windows) {
+                let stream = fs::read_to_string(fx.root.join("dest").join("k:note")).ok();
+                let wanted = (!options.is_empty()).then(|| "stream".to_owned());
+                assert_eq!(stream, wanted, "{cell}: the named stream");
+            }
+        }
+    }
+    report.finish();
+}
+
 /// Every option that names a directory gets `o.`, next to a directory `o` that
 /// must be neither used nor changed. A relative value starts at the
 /// destination, so both directories are in it then.
