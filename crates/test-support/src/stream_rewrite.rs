@@ -13,9 +13,10 @@ fn partial_tail(data: &[u8], pattern: &[u8]) -> usize {
 }
 
 /// Copies `from` into `to`, replacing the first `pattern` with
-/// `replacement` (unchanged when `pattern` is empty). `rewrote` is set
-/// before the rewritten bytes are written, so it is set by the time the
-/// receiving side has read them.
+/// `replacement` (unchanged when `pattern` is empty).
+///
+/// `rewrote` is set before the rewritten bytes are written, so it is set by
+/// the time the receiving side has read them.
 ///
 /// Bytes that could start the pattern are held back until more input
 /// arrives or the stream ends; there is no timer. That cannot stall the
