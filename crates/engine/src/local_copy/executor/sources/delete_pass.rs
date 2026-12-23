@@ -116,6 +116,10 @@ fn walks_in_list_order(context: &CopyContext, plan: &LocalCopyPlan) -> bool {
 /// that cannot be listed in full: `source` itself and, with `descend`, those
 /// below it. Without `descend` only those that several operands share are
 /// entered. The walk reports the errors.
+///
+/// A merge file that cannot be parsed, or that names one that cannot be opened,
+/// is no read error but ends the run: upstream's sender exits on it
+/// (exclude.c:136 and :1719) and never sets `io_error`.
 fn find_read_errors(
     context: &CopyContext,
     source: &Path,
@@ -124,10 +128,7 @@ fn find_read_errors(
     descend: bool,
     failed: &mut Vec<PathBuf>,
 ) -> Result<(), LocalCopyError> {
-    let Ok(_rules) = context.enter_directory_for_listing(source, relative) else {
-        failed.push(name);
-        return Ok(());
-    };
+    let _rules = context.enter_directory_for_listing(source, relative)?;
     let entries = match fs::read_dir(source) {
         Ok(entries) => entries,
         Err(error) => {

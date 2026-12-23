@@ -520,6 +520,55 @@ mod delete_with_a_failing_operand {
         }
     }
 
+    /// A rule that cannot be parsed is no read error. The sender exits on it
+    /// while the receiver still waits for the list, so nothing is deleted or
+    /// copied, and nobody is told that deletions were skipped.
+    ///
+    /// upstream: exclude.c:132-136 exits without setting `io_error`, so
+    /// generator.c:339-347 has nothing to report.
+    #[test]
+    fn a_bad_merge_file_in_a_later_operand_ends_the_run() {
+        use logging::{DiagnosticEvent, VerbosityConfig, drain_events, init};
+
+        for timing in TIMINGS {
+            for inc_recurse in [false, true] {
+                for mode in [LocalCopyExecution::DryRun, LocalCopyExecution::Apply] {
+                    let cell = format!("{timing:?} {inc_recurse} {mode:?}");
+                    let temp = fixture();
+                    let (source, dest) = (temp.path().join("s"), temp.path().join("d"));
+                    fs::write(source.join("q/b/.rules"), b"bogus rule\n").expect("merge file");
+                    let program = FilterProgram::new([FilterProgramEntry::DirMerge(
+                        DirMergeRule::new(".rules", DirMergeOptions::default()),
+                    )])
+                    .expect("program compiles");
+                    let args = [source.join("b"), source.join("q/b"), dest.clone()]
+                        .map(PathBuf::into_os_string);
+                    init(VerbosityConfig::from_verbose_level(0));
+                    drain_events();
+                    let error = LocalCopyPlan::from_operands(&args)
+                        .expect("plan")
+                        .execute_with_options(
+                            mode,
+                            options(timing)
+                                .inc_recurse(inc_recurse)
+                                .with_filter_program(Some(program)),
+                        )
+                        .expect_err("bad rule");
+                    assert_eq!(error.exit_code(), 1, "{cell}: {error}");
+                    for dir in [".", "a", "b", "z"] {
+                        assert!(dest.join(dir).join("old").exists(), "{cell}: {dir}/old");
+                        assert!(!dest.join(dir).join("k").exists(), "{cell}: {dir}/k");
+                    }
+                    let notice = drain_events().into_iter().any(|event| {
+                        matches!(event, DiagnosticEvent::Info { message, .. }
+                                if message.contains("skipping file deletion"))
+                    });
+                    assert!(!notice, "{cell}");
+                }
+            }
+        }
+    }
+
     #[cfg(unix)]
     mod read_errors {
         use super::*;
