@@ -653,13 +653,17 @@ pub fn apple_double_exclusion_rules(perishable: bool) -> impl Iterator<Item = Fi
 /// module's directory, whose prefix upstream strips. `None` when nothing is
 /// left - the root itself, or the module root - where upstream prepends
 /// nothing (`curr_dir_len > module_dirlen + 1` fails).
+///
+/// On Windows `dir` may carry the `\\?\` prefix, from `canonicalize` or from a
+/// root opened in the literal form. A rule is matched against `C:/dir`, which
+/// is what its author can write.
 #[must_use]
 pub fn abs_rule_root(dir: &Path, module_root: Option<&Path>) -> Option<Arc<Path>> {
     let relative = match module_root {
         Some(module) => dir.strip_prefix(module).ok()?,
         None => dir.strip_prefix("/").unwrap_or(dir),
     };
-    (!relative.as_os_str().is_empty()).then(|| Arc::from(relative))
+    (!relative.as_os_str().is_empty()).then(|| Arc::from(fast_io::plain_path(relative).as_ref()))
 }
 
 #[cfg(test)]
@@ -1014,6 +1018,29 @@ mod tests {
             .unwrap()
             .with_abs_root(root.as_ref());
         !set.allows(Path::new(name), is_dir)
+    }
+
+    /// An absolute-path rule names the directory as its author writes it. The
+    /// root reaches the matcher from `canonicalize` or from a literal root, both
+    /// of which add the `\\?\` prefix on Windows; a rule that saw it would
+    /// match nothing, and the file it excludes would be copied.
+    #[cfg(windows)]
+    #[test]
+    fn an_abs_path_rule_does_not_see_the_literal_prefix() {
+        for (dir, pattern) in [
+            (r"C:\src", "/C:/src/f"),
+            (r"\\?\C:\src", "/C:/src/f"),
+            (r"\\?\C:\src\d.", "/C:/src/d./f"),
+        ] {
+            let root = abs_rule_root(Path::new(dir), None).expect("a directory below the root");
+            let root = root.to_str().expect("UTF-8");
+            assert!(!root.contains('?'), "{dir} gave {root}");
+            assert!(
+                abs_rule_excludes(pattern, Some(root), "f", false),
+                "{pattern} below {dir}"
+            );
+            assert!(!abs_rule_excludes("/C:/other/f", Some(root), "f", false));
+        }
     }
 
     /// A daemon module rule with an interior slash carries FILTRULE_ABS_PATH

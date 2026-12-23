@@ -89,7 +89,7 @@ pub struct GeneratorContext {
     /// Consecutive entries from the same source argument derive the identical
     /// base, so caching the last `Arc<Path>` collapses them onto a single shared
     /// allocation without the overhead of a full interning map.
-    last_source_base: Option<Arc<Path>>,
+    pub(in crate::generator) last_source_base: Option<Arc<Path>>,
     /// One-entry interning cache for the entry dirname, used by
     /// [`Self::push_file_item`].
     ///
@@ -232,7 +232,11 @@ pub struct GeneratorContext {
     pub(crate) curr_dir: Option<PathBuf>,
     /// The source directories opened in the literal form, with the user's
     /// spelling. Empty except on Windows.
-    pub(crate) literal_sources: Vec<fast_io::LiteralRoot>,
+    ///
+    /// Each comes with the base its entries share in `source_bases`: two
+    /// spellings of one directory open the same path, so only the identity of
+    /// the base tells which of them an entry was named by.
+    pub(crate) literal_sources: Vec<(Arc<Path>, fast_io::LiteralRoot)>,
     /// Transfer pipeline FSM tracking the current protocol phase.
     ///
     /// Enforces the linear phase progression through the transfer lifecycle.
@@ -991,7 +995,7 @@ impl GeneratorContext {
     /// both empty when the entry has no pathname.
     pub(crate) fn send_trace_name(&self, ndx: usize) -> String {
         let name = self.file_list[ndx].path().display();
-        let base = self.shown(&self.source_bases[ndx]);
+        let base = self.shown_base(&self.source_bases[ndx]);
         let base = base.to_string_lossy();
         let base = base.trim_end_matches('/');
         if base.is_empty() {
@@ -1195,7 +1199,7 @@ impl GeneratorContext {
         if ndx >= self.source_bases.len() {
             return None;
         }
-        let mut path = self.shown(&self.source_bases[ndx]).into_owned();
+        let mut path = self.shown_base(&self.source_bases[ndx]).into_owned();
         path.extend(self.file_list[ndx].path().components());
         Some(path)
     }

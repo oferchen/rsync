@@ -7907,6 +7907,42 @@ fn entry_names(ctx: &GeneratorContext) -> Vec<String> {
     names
 }
 
+/// Two operands can name one directory in two spellings. Both open the same
+/// literal path, so an entry must be shown through the operand it came from:
+/// otherwise a row or an error names a path the user never typed.
+#[cfg(windows)]
+#[test]
+fn each_spelling_of_one_source_directory_is_shown_for_its_own_files() {
+    let handshake = test_handshake_with_protocol(32);
+    let mut ctx = GeneratorContext::new_for_test(&handshake, test_config());
+    let absolute = std::env::current_dir().unwrap().join("src");
+    let slashes = PathBuf::from(absolute.to_str().unwrap().replace('\\', "/"));
+    let spellings = [PathBuf::from("src"), absolute, slashes];
+
+    for (given, name) in spellings.iter().zip(["a.", "b.", "c."]) {
+        let (_, path) = ctx.open_literally(given.clone(), given.join(name)).unwrap();
+        assert!(path.to_str().unwrap().starts_with(r"\\?\"), "{path:?}");
+        assert_eq!(ctx.shown(&path).as_os_str(), given.join(name).as_os_str());
+        ctx.push_file_item(
+            protocol::flist::FileEntry::new_file(name.into(), 1, 0o644),
+            path,
+        );
+    }
+
+    for (ndx, (given, name)) in spellings.iter().zip(["a.", "b.", "c."]).enumerate() {
+        assert_eq!(
+            ctx.source_prefix_for(ndx).unwrap().as_os_str(),
+            given.join(name).as_os_str()
+        );
+        assert!(
+            ctx.reconstruct_source_path(ndx)
+                .to_str()
+                .unwrap()
+                .ends_with(name)
+        );
+    }
+}
+
 /// The fixture both scan tests use: one file and one subdirectory at the top,
 /// and two levels of content underneath it. Two levels, because a one-level
 /// scan and a two-level scan would otherwise be indistinguishable.

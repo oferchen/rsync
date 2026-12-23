@@ -58,7 +58,7 @@ impl GeneratorContext {
     ///
     /// A name with `..` stays as it is: a literal path would resolve it, and
     /// the peer must see and refuse the name the user wrote.
-    pub(super) fn open_literally(
+    pub(in crate::generator) fn open_literally(
         &mut self,
         base: PathBuf,
         path: PathBuf,
@@ -126,23 +126,45 @@ impl GeneratorContext {
         Ok((Cow::Owned(open), Cow::Owned(opened), outside))
     }
 
+    /// Makes `root` the source directory of the entries that follow.
     fn remember_literal_source(&mut self, root: LiteralRoot) {
-        if !self.literal_sources.contains(&root) {
-            self.literal_sources.push(root);
-        }
+        let known = self
+            .literal_sources
+            .iter()
+            .find(|(_, known)| {
+                known.open() == root.open() && known.given().as_os_str() == root.given().as_os_str()
+            })
+            .map(|(base, _)| Arc::clone(base));
+        let base = known.unwrap_or_else(|| {
+            let base: Arc<Path> = Arc::from(root.open());
+            self.literal_sources.push((Arc::clone(&base), root));
+            base
+        });
+        self.last_source_base = Some(base);
     }
 
-    /// `path` of the walk as the user would write it.
-    ///
-    /// Two operands that name one directory in two spellings are both shown in
-    /// the first.
+    /// `path` of the walk as the user would write it: below the source
+    /// directory being walked, else below the longest one that holds it.
     pub(in crate::generator) fn shown<'a>(&self, path: &'a Path) -> Cow<'a, Path> {
+        let walked = self.last_source_base.as_ref();
         self.literal_sources
             .iter()
-            .rev()
-            .filter(|root| path.starts_with(root.open()))
-            .max_by_key(|root| root.open().as_os_str().len())
-            .map_or_else(|| fast_io::plain_path(path), |root| root.shown(path))
+            .filter(|(_, root)| path.starts_with(root.open()))
+            .max_by_key(|(base, root)| {
+                (
+                    walked.is_some_and(|walked| Arc::ptr_eq(walked, base)),
+                    root.open().as_os_str().len(),
+                )
+            })
+            .map_or_else(|| fast_io::plain_path(path), |(_, root)| root.shown(path))
+    }
+
+    /// A base from `source_bases` as the user wrote it for its own entries.
+    pub(in crate::generator) fn shown_base<'a>(&self, base: &'a Arc<Path>) -> Cow<'a, Path> {
+        self.literal_sources
+            .iter()
+            .find(|(known, _)| Arc::ptr_eq(known, base))
+            .map_or_else(|| self.shown(base), |(_, root)| root.shown(base))
     }
 
     /// The source bases of `range` for the file-list trace.
@@ -156,7 +178,7 @@ impl GeneratorContext {
         }
         bases
             .iter()
-            .map(|base| Arc::from(self.shown(base).as_ref()))
+            .map(|base| Arc::from(self.shown_base(base).as_ref()))
             .collect::<Vec<_>>()
             .into()
     }
