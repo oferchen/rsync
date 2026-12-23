@@ -14,6 +14,7 @@
 //! sender alone, the relay does the reverse. A local copy has both halves.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -242,10 +243,11 @@ impl Report {
         let mut good = code_is_right;
         for (label, found, expected) in wanted {
             if found == expected {
-                row.push_str(&format!(" | {label} as expected"));
+                write!(row, " | {label} as expected").expect("write to a string");
             } else {
                 good = false;
-                row.push_str(&format!(" | {label} is {found:?}, expected {expected:?}"));
+                write!(row, " | {label} is {found:?}, expected {expected:?}")
+                    .expect("write to a string");
             }
         }
         if !good {
@@ -270,7 +272,7 @@ impl Report {
 }
 
 /// The name the source gets: a local copy has no relay to rename it.
-fn sent_as<'a>(route: Route, special: &'a str) -> &'a str {
+fn sent_as(route: Route, special: &str) -> &str {
     if route == Route::Local {
         special
     } else {
