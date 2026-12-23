@@ -474,6 +474,15 @@ mod tests {
         }
     }
 
+    /// A directory at the name of the merge file holds no rules. It is passed
+    /// over, like a merge file that cannot be opened.
+    #[test]
+    fn a_directory_at_the_merge_file_name_is_no_read_error() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(temp.path().join("src/sub/.rules")).expect("source directory");
+        assert!(failed_below(&temp.path().join("src")).is_empty());
+    }
+
     /// A directory that is gone when it is listed stops neither the run nor the
     /// delete pass.
     ///
