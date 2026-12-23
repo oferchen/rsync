@@ -68,4 +68,6 @@ pub(crate) use special::{
 // non-Unix fallback in `file::backup` and the Windows symlink cells.
 #[cfg(not(unix))]
 pub(crate) use special::create_symlink;
-pub(crate) use util::{follow_symlink_metadata, non_empty_path};
+pub(crate) use util::{
+    destination_directory_metadata, follow_symlink_metadata, follow_transfer_root, non_empty_path,
+};

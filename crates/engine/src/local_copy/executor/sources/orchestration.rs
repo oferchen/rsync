@@ -21,6 +21,7 @@ use crate::local_copy::{
 };
 
 use super::super::delete_named_entry;
+use super::super::destination_directory_metadata;
 use super::super::non_empty_path;
 use super::super::refuse_populated_directory;
 use super::super::{
@@ -550,8 +551,10 @@ fn emit_merged_transfer_root(
         // Existing root: itemize the source "." against the on-disk destination
         // root so an unchanged pair yields an all-dot `.d` row (shown only under
         // -vv / --list-only), exactly as the recursive root frame does.
-        let dest_meta = fast_io::destination_at::symlink_metadata(destination_path)
-            .map_err(|error| LocalCopyError::io("inspect destination", destination_path, error))?;
+        let dest_meta =
+            destination_directory_metadata(context.destination_root(), destination_path).map_err(
+                |error| LocalCopyError::io("inspect destination", destination_path, error),
+            )?;
         let change_set = LocalCopyChangeSet::for_existing_directory(
             &source_meta,
             &dest_meta,
@@ -1513,7 +1516,7 @@ fn emit_relative_implied_parents(
                             .with_creation(true),
                         )
                     } else if let Ok(existing) =
-                        fast_io::destination_at::symlink_metadata(destination_path)
+                        destination_directory_metadata(context.destination_root(), destination_path)
                         && existing.file_type().is_dir()
                     {
                         // Pre-existing transfer root: upstream still placed the
@@ -1701,7 +1704,12 @@ fn retouch_relative_implied_dirs(
     // `src/./f` re-roots the relative path without that entry, so the
     // destination root keeps its own attributes.
     if let Some(anchor) = source.implied_dot_dir() {
-        stamp_directory_from_source(destination_path, anchor, &metadata_options)?;
+        stamp_directory_from_source(
+            context.destination_root(),
+            destination_path,
+            anchor,
+            &metadata_options,
+        )?;
     }
 
     // Phase 2: walk every implied parent dir along the relative chain and
@@ -1732,7 +1740,12 @@ fn retouch_relative_implied_dirs(
         accumulated.push(component);
         let src_dir = source_root.join(&accumulated);
         let dst_dir = destination_root.join(&accumulated);
-        stamp_directory_from_source(&dst_dir, &src_dir, &metadata_options)?;
+        stamp_directory_from_source(
+            context.destination_root(),
+            &dst_dir,
+            &src_dir,
+            &metadata_options,
+        )?;
     }
 
     Ok(())
@@ -1744,6 +1757,7 @@ fn retouch_relative_implied_dirs(
 /// transfer is allowed to proceed even when an implied parent is unstable
 /// (vanished or replaced with a non-dir between phases).
 fn stamp_directory_from_source(
+    root: &Path,
     dest_dir: &Path,
     source_dir: &Path,
     metadata_options: &::metadata::MetadataOptions,
@@ -1752,7 +1766,7 @@ fn stamp_directory_from_source(
         Ok(meta) if meta.file_type().is_dir() => meta,
         _ => return Ok(()),
     };
-    let dest_meta = match fast_io::destination_at::symlink_metadata(dest_dir) {
+    let dest_meta = match destination_directory_metadata(root, dest_dir) {
         Ok(meta) if meta.file_type().is_dir() => meta,
         _ => return Ok(()),
     };

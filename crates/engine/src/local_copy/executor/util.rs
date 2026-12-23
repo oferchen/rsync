@@ -1,6 +1,7 @@
 //! Shared filesystem helpers for local copy execution.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use crate::local_copy::LocalCopyError;
@@ -17,6 +18,39 @@ pub(crate) fn non_empty_path(path: &Path) -> Option<&Path> {
 /// Follows a symlink and returns the metadata of its target.
 pub(crate) fn follow_symlink_metadata(path: &Path) -> Result<fs::Metadata, LocalCopyError> {
     fs::metadata(path).map_err(|error| LocalCopyError::io("inspect symlink target", path, error))
+}
+
+/// `lstat` of a destination directory, with the transfer root followed.
+///
+/// See [`follow_transfer_root`].
+pub(crate) fn destination_directory_metadata(
+    root: &Path,
+    path: &Path,
+) -> io::Result<fast_io::EntryMetadata> {
+    let existing = fast_io::destination_at::symlink_metadata(path)?;
+    Ok(follow_transfer_root(root, path, existing))
+}
+
+/// Replaces the `lstat` of the transfer root by the stat of the directory it
+/// leads to; every other entry keeps its `lstat`.
+///
+/// upstream: main.c:753 stats the destination with `do_stat()`, which follows a
+/// symlink, and main.c:775-781 enters it with `change_dir()`. The root is `.`
+/// from then on: the directory itself, with or without `--keep-dirlinks`. A
+/// pinned root already names that directory. Without a pin (`--insecure-links`,
+/// and always on Windows) its path still names the symlink.
+pub(crate) fn follow_transfer_root(
+    root: &Path,
+    path: &Path,
+    existing: fast_io::EntryMetadata,
+) -> fast_io::EntryMetadata {
+    if path != root || !existing.file_type().is_symlink() {
+        return existing;
+    }
+    match fast_io::destination_at::metadata(path) {
+        Ok(entered) if entered.is_dir() => entered,
+        _ => existing,
+    }
 }
 
 #[cfg(test)]
