@@ -672,9 +672,9 @@ pub enum LocalCopyErrorKind {
     /// the file list.
     ///
     /// upstream: flist.c:2909-2918 - `exit_cleanup(RERR_SYNTAX)` (1).
-    #[error("found \"..\" dir in relative path: {}", name.display())]
+    #[error("found \"..\" dir in relative path: {}", logging::slash_path(name))]
     ParentDirInRelativePath {
-        /// The cleaned name upstream prints.
+        /// The cleaned name upstream prints, always with `/` as a file list has it.
         name: PathBuf,
     },
     /// The `--copy-as` identity switch was refused or failed.
