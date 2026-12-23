@@ -764,7 +764,8 @@ impl DestinationWriteGuard {
         }
     }
 
-    /// The path the commit rename gives the temp file.
+    /// The path every step of the commit writes: the rename, the removal of what
+    /// is in its way, and the copy across filesystems. Messages use `final_path`.
     fn rename_target(&self) -> &Path {
         #[cfg(windows)]
         if let Some(resolved) = &self.resolved_path {
@@ -1067,7 +1068,7 @@ impl DestinationWriteGuard {
             match hardened_rename(&temp_path, self.rename_target(), self.dest_root.as_deref()) {
                 Ok(()) => return Ok(false),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    remove_existing_destination(&self.final_path)?;
+                    self.clear_rename_target()?;
                     hardened_rename(&temp_path, self.rename_target(), self.dest_root.as_deref())
                         .map_err(|rename_error| self.rename_failure(&temp_path, rename_error))?;
                     return Ok(false);
@@ -1077,10 +1078,10 @@ impl DestinationWriteGuard {
                     if tries == 0 {
                         return Err(self.rename_failure(&temp_path, error));
                     }
-                    remove_existing_destination(&self.final_path)?;
+                    self.clear_rename_target()?;
                 }
                 Err(error) if fast_io::is_cross_device(&error) => {
-                    cross_device_move(&temp_path, &self.final_path, self.dest_root.as_deref())
+                    cross_device_move(&temp_path, self.rename_target(), self.dest_root.as_deref())
                         .map_err(|copy_error| {
                             // upstream: rsync.c:919-921 - `copy %s -> "%s"`
                             // when robust_rename() fell back to a copy.
@@ -1100,6 +1101,19 @@ impl DestinationWriteGuard {
                 }
                 Err(error) => return Err(self.rename_failure(&temp_path, error)),
             }
+        }
+    }
+
+    /// Removes what holds the final name, at the path the rename uses; an error
+    /// names the destination as the user gave it.
+    fn clear_rename_target(&self) -> Result<(), LocalCopyError> {
+        match fs::remove_file(self.rename_target()) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(LocalCopyError::io(
+                "remove existing destination",
+                self.final_path.clone(),
+                error,
+            )),
+            _ => Ok(()),
         }
     }
 
@@ -1871,23 +1885,50 @@ mod tests {
     }
 
     /// A symlinked transfer root that was entered is the one reparse point a
-    /// commit goes through, by the path found on entry. A link at any other
-    /// directory is refused, and so is a junction that took the place of the
-    /// entered directory. No message shows the resolved path.
+    /// commit goes through, by the path found on entry: a root link that leads
+    /// elsewhere by then changes nothing, also for the copy across filesystems.
+    /// A link at any other directory is refused, and so is a junction that took
+    /// the place of the entered directory. No message shows the resolved path.
     #[cfg(windows)]
     #[test]
     fn a_commit_goes_through_the_entered_root_only() {
+        #[derive(PartialEq)]
+        enum Swap {
+            None,
+            Link,
+            Directory,
+        }
         let mut failures = Vec::new();
-        for (case, file, entered, swapped, commits) in [
-            ("entered", "f", true, false, true),
-            ("not entered", "f", false, false, false),
-            ("a link below the root", "sub/f", true, false, false),
-            ("entered, then swapped", "f", true, true, false),
+        for (case, file, entered, swap, exdev, commits) in [
+            ("entered", "f", true, Swap::None, false, true),
+            ("not entered", "f", false, Swap::None, false, false),
+            (
+                "link below the root",
+                "sub/f",
+                true,
+                Swap::None,
+                false,
+                false,
+            ),
+            (
+                "directory swapped",
+                "f",
+                true,
+                Swap::Directory,
+                false,
+                false,
+            ),
+            ("link swapped", "f", true, Swap::Link, false, true),
+            ("copy", "f", true, Swap::None, true, true),
+            ("copy, link swapped", "f", true, Swap::Link, true, true),
         ] {
             let temp = tempdir().expect("tempdir");
-            let [real, link, other] = ["real", "dest", "other"].map(|name| temp.path().join(name));
-            fs::create_dir(&real).expect("real");
-            fs::create_dir(&other).expect("other");
+            let [real, link, other, stage] =
+                ["real", "dest", "other", "stage"].map(|name| temp.path().join(name));
+            for dir in [&real, &other, &stage] {
+                fs::create_dir(dir).expect("create dir");
+            }
+            fs::write(other.join("f"), b"outside").expect("outside file");
             let plant = |target: &Path, at: &Path| {
                 fast_io::create_directory_symlink_or_junction(target, at).expect("plant a link");
             };
@@ -1895,23 +1936,38 @@ mod tests {
             plant(&other, &real.join("sub"));
             let resolved = fs::canonicalize(&link).expect("resolve");
 
+            // A temp file elsewhere is found whatever the root leads to, so only
+            // the path of the final name decides.
             let (mut guard, mut out) =
-                DestinationWriteGuard::new(&link.join(file), false, None, None).expect("guard");
+                DestinationWriteGuard::new(&link.join(file), false, None, Some(&stage))
+                    .expect("guard");
             if entered {
                 guard.resolve_parent(&link, &resolved);
             }
             out.write_all(b"new").expect("write");
             drop(out);
-            if swapped {
-                // The temp file is found behind the junction too, so only the
-                // check of the parent directory can refuse the commit.
-                let staged = guard.staging_path().file_name().expect("temp name");
-                fs::copy(real.join(staged), other.join(staged)).expect("plant the temp");
-                fs::rename(&real, temp.path().join("aside")).expect("move aside");
-                plant(&other, &real);
+            let aside = temp.path().join("aside");
+            let root = if swap == Swap::Directory {
+                &aside
+            } else {
+                &real
+            };
+            match swap {
+                Swap::None => {}
+                Swap::Link => {
+                    fs::rename(&link, &aside).expect("move the link aside");
+                    plant(&other, &link);
+                }
+                Swap::Directory => {
+                    fs::rename(&real, &aside).expect("move the directory aside");
+                    plant(&other, &real);
+                }
             }
 
-            let result = guard.commit();
+            let result = {
+                let _force = exdev.then(ForceExdev::new);
+                guard.commit()
+            };
             if result.is_ok() != commits {
                 failures.push(format!("{case}: {result:?}"));
             }
@@ -1920,12 +1976,13 @@ mod tests {
             {
                 failures.push(format!("{case}: the resolved path is shown: {error:?}"));
             }
-            let landed = fs::read(real.join("f")).ok();
+            let landed = fs::read(root.join("f")).ok();
             if landed.as_deref() != commits.then_some(b"new".as_slice()) {
                 failures.push(format!("{case}: the root holds {landed:?}"));
             }
-            if other.join("f").exists() {
-                failures.push(format!("{case}: written outside"));
+            let outside = fs::read(other.join("f")).ok();
+            if outside.as_deref() != Some(b"outside".as_slice()) {
+                failures.push(format!("{case}: the outside file is {outside:?}"));
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
