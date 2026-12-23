@@ -513,14 +513,20 @@ impl<'a> CopyContext<'a> {
     /// Records that the destination itself was entered as a directory.
     ///
     /// Windows pins no root, so a symlink is resolved here, once, as
-    /// `change_dir()` resolves it. A root that cannot be resolved stays without
-    /// a path, and the commit below it is refused.
-    pub(in crate::local_copy) fn mark_root_entered(&mut self) {
-        self.root_entered = true;
+    /// `change_dir()` resolves it. A later lookup would follow a link that was
+    /// planted during the run. The path is used for the commit only, never in
+    /// a message.
+    ///
+    /// # Errors
+    ///
+    /// The root is a symlink that cannot be resolved.
+    pub(in crate::local_copy) fn mark_root_entered(&mut self) -> io::Result<()> {
         #[cfg(windows)]
-        if fs::symlink_metadata(&self.destination_root).is_ok_and(|found| found.is_symlink()) {
-            self.resolved_root = fs::canonicalize(&self.destination_root).ok();
+        if fs::symlink_metadata(&self.destination_root)?.is_symlink() {
+            self.resolved_root = Some(fs::canonicalize(&self.destination_root)?);
         }
+        self.root_entered = true;
+        Ok(())
     }
 
     /// Lets `guard` commit a file directly below an entered, symlinked root.

@@ -711,7 +711,10 @@ pub(crate) fn copy_sources(
                 && enters_root(&destination_state, destination_root_created, context.mode())
                 && !context.list_only_enabled()
             {
-                context.mark_root_entered();
+                entry_error = context.mark_root_entered().err().map(|error| {
+                    let entry = DestinationEntry::Existing;
+                    LocalCopyError::destination_entry_failed(entry, destination_path, error)
+                });
             }
             // upstream: main.c:1443 - an empty first file list never reaches
             // get_local_name(), so nothing is entered and nothing is refused.

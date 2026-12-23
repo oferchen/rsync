@@ -1871,47 +1871,64 @@ mod tests {
     }
 
     /// A symlinked transfer root that was entered is the one reparse point a
-    /// commit goes through, by the path found on entry. When that directory is
-    /// itself swapped for a junction afterwards, the commit is still refused.
+    /// commit goes through, by the path found on entry. A link at any other
+    /// directory is refused, and so is a junction that took the place of the
+    /// entered directory. No message shows the resolved path.
     #[cfg(windows)]
     #[test]
     fn a_commit_goes_through_the_entered_root_only() {
-        for (case, entered, swapped, commits) in [
-            ("entered", true, false, true),
-            ("not entered", false, false, false),
-            ("entered, then swapped", true, true, false),
+        let mut failures = Vec::new();
+        for (case, file, entered, swapped, commits) in [
+            ("entered", "f", true, false, true),
+            ("not entered", "f", false, false, false),
+            ("a link below the root", "sub/f", true, false, false),
+            ("entered, then swapped", "f", true, true, false),
         ] {
             let temp = tempdir().expect("tempdir");
             let [real, link, other] = ["real", "dest", "other"].map(|name| temp.path().join(name));
             fs::create_dir(&real).expect("real");
             fs::create_dir(&other).expect("other");
-            fast_io::create_directory_symlink_or_junction(&real, &link).expect("link the root");
+            let plant = |target: &Path, at: &Path| {
+                fast_io::create_directory_symlink_or_junction(target, at).expect("plant a link");
+            };
+            plant(&real, &link);
+            plant(&other, &real.join("sub"));
             let resolved = fs::canonicalize(&link).expect("resolve");
 
-            let (mut guard, mut file) =
-                DestinationWriteGuard::new(&link.join("f"), false, None, None).expect("guard");
+            let (mut guard, mut out) =
+                DestinationWriteGuard::new(&link.join(file), false, None, None).expect("guard");
             if entered {
                 guard.resolve_parent(&link, &resolved);
             }
-            file.write_all(b"new").expect("write");
-            drop(file);
+            out.write_all(b"new").expect("write");
+            drop(out);
             if swapped {
                 // The temp file is found behind the junction too, so only the
                 // check of the parent directory can refuse the commit.
                 let staged = guard.staging_path().file_name().expect("temp name");
                 fs::copy(real.join(staged), other.join(staged)).expect("plant the temp");
                 fs::rename(&real, temp.path().join("aside")).expect("move aside");
-                fast_io::create_directory_symlink_or_junction(&other, &real).expect("swap");
+                plant(&other, &real);
             }
 
-            assert_eq!(guard.commit().is_ok(), commits, "{case}");
-            assert_eq!(
-                fs::read(real.join("f")).ok().as_deref(),
-                commits.then_some(b"new".as_slice()),
-                "{case}"
-            );
-            assert!(!other.join("f").exists(), "{case}: written outside");
+            let result = guard.commit();
+            if result.is_ok() != commits {
+                failures.push(format!("{case}: {result:?}"));
+            }
+            if let Err(error) = &result
+                && format!("{error} {error:?}").contains(r"\\?\")
+            {
+                failures.push(format!("{case}: the resolved path is shown: {error:?}"));
+            }
+            let landed = fs::read(real.join("f")).ok();
+            if landed.as_deref() != commits.then_some(b"new".as_slice()) {
+                failures.push(format!("{case}: the root holds {landed:?}"));
+            }
+            if other.join("f").exists() {
+                failures.push(format!("{case}: written outside"));
+            }
         }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]

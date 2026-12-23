@@ -11,7 +11,9 @@
 //! - `rsync-3.5.2/main.c:753` - `do_stat(dest_path)` follows the link.
 //! - `rsync-3.5.2/main.c:775-781` - `change_dir()` enters the directory.
 
-use engine::local_copy::{LocalCopyExecution, LocalCopyOptions, LocalCopyPlan, LocalCopyReport};
+use engine::local_copy::{
+    LocalCopyError, LocalCopyExecution, LocalCopyOptions, LocalCopyPlan, LocalCopyReport,
+};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
@@ -68,12 +70,19 @@ fn contents_of(dir: &Path) -> OsString {
 }
 
 fn copy(fx: &Fixture, sources: &[OsString], options: LocalCopyOptions) -> LocalCopyReport {
+    try_copy(fx, sources, options).expect("copy")
+}
+
+fn try_copy(
+    fx: &Fixture,
+    sources: &[OsString],
+    options: LocalCopyOptions,
+) -> Result<LocalCopyReport, LocalCopyError> {
     let mut operands = sources.to_vec();
     operands.push(fx.dest.clone().into_os_string());
     LocalCopyPlan::from_operands(&operands)
         .expect("plan")
         .execute_with_report(LocalCopyExecution::Apply, options.collect_events(true))
-        .expect("copy")
 }
 
 /// Every file below `dir` with its contents, and every directory.
@@ -103,69 +112,94 @@ fn expected(files: &[(&str, &str)], directories: &[&str]) -> BTreeMap<String, Op
     files.chain(directories).collect()
 }
 
-fn assert_link_kept(fx: &Fixture, case: &str) {
-    assert_eq!(
-        fs::read_link(&fx.dest).expect("the destination is still a symlink"),
-        Path::new("real"),
-        "{case}"
-    );
+/// What became of the link, if it is not as it was, or what appeared beside it.
+fn link_problem(fx: &Fixture) -> Option<String> {
+    let target = fs::read_link(&fx.dest);
     let mut beside: Vec<_> = fs::read_dir(fx.temp.path())
         .expect("list")
         .map(|entry| entry.expect("entry").file_name())
         .collect();
     beside.sort();
-    assert_eq!(beside, ["dest", "real", "src"], "{case}");
+    let kept = target.as_deref().is_ok_and(|to| to == Path::new("real"));
+    (!kept || beside != ["dest", "real", "src"])
+        .then(|| format!("the link reads {target:?}, beside it {beside:?}"))
 }
 
-/// Without the followed stat the link was removed, a new directory took its
-/// name, and `real` got nothing.
+#[cfg(unix)]
+fn assert_link_kept(fx: &Fixture, case: &str) {
+    assert_eq!(link_problem(fx), None, "{case}");
+}
+
+/// Every way to put a file or directory in place, with the link as the root.
+///
+/// Each case runs, and one message names all that failed: a Windows job that
+/// stops at the first failing test still reports every place that treats the
+/// link as an obstacle or refuses it.
 #[test]
-fn the_link_stays_and_the_files_land_behind_it() {
-    let recursive = || LocalCopyOptions::default().recursive(true);
-    let both = expected(
-        &[
-            ("f", "new"),
-            ("sub/g", "g"),
-            ("keep", "keep"),
-            ("gone/x", "x"),
-        ],
-        &["sub", "gone"],
-    );
-    let cleaned = expected(&[("f", "new"), ("sub/g", "g")], &["sub"]);
-    for (case, options, after) in [
-        ("-r", recursive(), &both),
-        ("-rtp", recursive().times(true).permissions(true), &both),
-        ("-rK", recursive().keep_dirlinks(true), &both),
-        ("--delete", recursive().delete(true), &cleaned),
-        ("--delete-before", recursive().delete_before(true), &cleaned),
-        ("--delete-after", recursive().delete_after(true), &cleaned),
-        ("--delete-delay", recursive().delete_delay(true), &cleaned),
-        ("--inplace", recursive().inplace(true), &both),
-        ("--partial", recursive().partial(true), &both),
-        ("--delay-updates", recursive().delay_updates(true), &both),
+fn every_kind_of_write_lands_behind_the_link() {
+    let base = || LocalCopyOptions::default().recursive(true);
+    let written = [("f", "new"), ("n", "n"), ("sub/g", "g")];
+    let kept = [("keep", "keep"), ("gone/x", "x")];
+    let all = [&written[..], &kept[..]].concat();
+    let backed_up = [&all[..], &[("f~", "older")]].concat();
+    let linked = [&all[..], &[("h", "new")]].concat();
+    let (both, only) = (&["sub", "gone"][..], &["sub"][..]);
+    let mut failures = Vec::new();
+    for (case, options, files, directories) in [
+        ("-r", base(), &all[..], both),
+        ("-rtp", base().times(true).permissions(true), &all, both),
+        ("-rK", base().keep_dirlinks(true), &all, both),
+        ("--inplace", base().inplace(true), &all, both),
+        ("--no-whole-file", base().whole_file(false), &all, both),
+        ("--backup", base().backup(true), &backed_up, both),
+        ("--partial", base().partial(true), &all, both),
+        ("--delay-updates", base().delay_updates(true), &all, both),
+        (
+            "--partial-dir",
+            base().partial(true).with_partial_directory(Some(".pd")),
+            &all,
+            both,
+        ),
+        ("--temp-dir", base(), &all, both),
+        ("-H", base().hard_links(true), &linked, both),
+        ("--delete", base().delete(true), &written, only),
+        (
+            "--delete-before",
+            base().delete_before(true),
+            &written,
+            only,
+        ),
+        ("--delete-after", base().delete_after(true), &written, only),
+        ("--delete-delay", base().delete_delay(true), &written, only),
     ] {
         let fx = fixture();
-        copy(&fx, &[contents_of(&fx.src)], options);
-        assert_eq!(&tree(&fx.real), after, "{case}");
-        assert_link_kept(&fx, case);
-    }
-}
+        fs::write(fx.src.join("n"), "n").expect("a new file");
+        if case == "-H" {
+            fs::hard_link(fx.src.join("f"), fx.src.join("h")).expect("hard link");
+        }
+        let staging = tempdir().expect("staging");
+        let options = if case == "--temp-dir" {
+            options.with_temp_directory(Some(staging.path()))
+        } else {
+            options
+        };
 
-/// `--backup` saves the replaced file and never the link itself.
-#[test]
-fn a_backup_leaves_the_link_alone() {
-    let fx = fixture();
-    let options = LocalCopyOptions::default().recursive(true).backup(true);
-    copy(&fx, &[contents_of(&fx.src)], options);
-    let files = [
-        ("f", "new"),
-        ("f~", "older"),
-        ("sub/g", "g"),
-        ("keep", "keep"),
-        ("gone/x", "x"),
-    ];
-    assert_eq!(tree(&fx.real), expected(&files, &["sub", "gone"]));
-    assert_link_kept(&fx, "--backup");
+        match try_copy(&fx, &[contents_of(&fx.src)], options) {
+            Err(error) => failures.push(format!("{case}: {error}")),
+            Ok(report) if report.destination_root() != fx.dest => {
+                failures.push(format!("{case}: root {:?}", report.destination_root()));
+            }
+            Ok(_) => {}
+        }
+        let (found, wanted) = (tree(&fx.real), expected(files, directories));
+        if found != wanted {
+            failures.push(format!("{case}: {found:?} is not {wanted:?}"));
+        }
+        if let Some(problem) = link_problem(&fx) {
+            failures.push(format!("{case}: {problem}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[cfg(unix)]

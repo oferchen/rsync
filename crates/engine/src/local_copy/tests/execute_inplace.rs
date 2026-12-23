@@ -1067,7 +1067,10 @@ fn dense_with_a_zero_run(tag: u8) -> Vec<u8> {
 }
 
 /// Runs `operands` with `--ignore-times --inplace` plus `options`.
-fn rewrite_in_place(operands: [&Path; 2], options: LocalCopyOptions) {
+fn rewrite_in_place(
+    operands: [&Path; 2],
+    options: LocalCopyOptions,
+) -> Result<LocalCopySummary, LocalCopyError> {
     let operands = operands.map(|operand| operand.as_os_str().to_os_string());
     LocalCopyPlan::from_operands(&operands)
         .expect("plan")
@@ -1075,7 +1078,6 @@ fn rewrite_in_place(operands: [&Path; 2], options: LocalCopyOptions) {
             LocalCopyExecution::Apply,
             options.inplace(true).ignore_times(true),
         )
-        .expect("copy succeeds");
 }
 
 /// A file that is source and destination at once keeps its contents: the
@@ -1096,6 +1098,7 @@ fn inplace_keeps_a_file_that_is_its_own_source() {
             LocalCopyOptions::default().sparse(true).preallocate(true),
         ),
     ];
+    let mut failures = Vec::new();
     for (name, options) in variants {
         for layout in ["hard link", "linked dest", "same dir", "same file"] {
             let temp = tempdir().expect("tempdir");
@@ -1106,28 +1109,31 @@ fn inplace_keeps_a_file_that_is_its_own_source() {
             fs::write(&file, &data).expect("write source");
             // The trailing separator copies the contents of the directory.
             let contents = source_dir.join("");
-            match layout {
+            let result = match layout {
                 "hard link" => {
                     fs::create_dir(&dest_dir).expect("create dest");
                     fs::hard_link(&file, dest_dir.join("f")).expect("link");
-                    rewrite_in_place([&contents, &dest_dir], options.clone());
+                    rewrite_in_place([&contents, &dest_dir], options.clone())
                 }
                 "linked dest" => {
                     #[cfg(unix)]
                     std::os::unix::fs::symlink("src", &dest_dir).expect("symlink");
                     #[cfg(windows)]
                     std::os::windows::fs::symlink_dir("src", &dest_dir).expect("symlink");
-                    rewrite_in_place([&contents, &dest_dir], options.clone());
+                    rewrite_in_place([&contents, &dest_dir], options.clone())
                 }
                 "same dir" => rewrite_in_place([&contents, &source_dir], options.clone()),
                 _ => rewrite_in_place([&file, &file], options.clone()),
+            };
+            if let Err(error) = result {
+                failures.push(format!("{name}, {layout}: {error}"));
             }
-            assert!(
-                fs::read(&file).expect("read") == data,
-                "{name}, {layout}: the file lost data"
-            );
+            if fs::read(&file).expect("read") != data {
+                failures.push(format!("{name}, {layout}: the file lost data"));
+            }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// The final length is the new file's, whichever way the size changes and
@@ -1148,7 +1154,8 @@ fn inplace_sets_the_length_of_the_new_file() {
                 LocalCopyOptions::default()
                     .sparse(sparse)
                     .preallocate(preallocate),
-            );
+            )
+            .expect("copy succeeds");
             assert!(
                 fs::read(&destination).expect("read") == new,
                 "old length {old_len}, sparse {sparse}, preallocate {preallocate}"
