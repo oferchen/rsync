@@ -1058,7 +1058,8 @@ fn a_replay_reports_the_deletions_max_delete_refused() {
                 }
                 let before = tree(&cwd.join(&dest));
                 let mode: &[&str] = if dry { &["-n"] } else { &[] };
-                let args = [&["-rlpt"], mode, flags, &[&read(batch), &dest]].concat();
+                let replay = read(batch);
+                let args = [&["-rlpt"], mode, flags, &[&replay, &dest]].concat();
                 let out = run(bin, cwd, &args);
                 let what = format!("{name} {args:?}: {out:?}");
                 assert_eq!(out.code, Some(code), "{what}");
