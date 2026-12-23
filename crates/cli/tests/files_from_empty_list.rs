@@ -584,6 +584,63 @@ fn a_daemon_source_that_leaves_the_module_is_refused() {
     }
 }
 
+/// A server under `--confine-root` whose source is a symlink out of the root
+/// enters it like any `chdir()` and then refuses each listed name; a daemon
+/// refuses the source itself. An empty list has nothing to refuse.
+///
+/// upstream: util1.c `change_dir()` - a sender that is no daemon takes the plain
+/// `chdir()`; syscall.c `ona_open()` judges the names under `confine_root`.
+#[test]
+fn a_confined_server_refuses_the_names_behind_a_leaving_source() {
+    for (client, server) in pairings() {
+        for (list, expected) in [(&b"a\n"[..], 23), (b"", 0)] {
+            let fixture = Fixture::new();
+            let outside = create_tempdir();
+            fs::write(outside.path().join("a"), "outside").expect("write outside");
+            let confine = fixture.root.join("confine");
+            fs::create_dir(&confine).expect("mkdir confine");
+            let source = confine.join("source");
+            symlink(outside.path(), &source).expect("symlink source");
+            let wrapper = fixture.root.join("confined-server");
+            script(
+                &wrapper,
+                &format!(
+                    "#!/bin/sh\nshift\nexec \"{}\" --server --confine-root={} \"$@\"\n",
+                    server.display(),
+                    confine.display()
+                ),
+            );
+            let shell = fixture.root.join("rsh");
+            script(&shell, "#!/bin/sh\nshift\nexec \"$@\"\n");
+            fs::write(fixture.root.join("list"), list).expect("write list");
+            let mut command = Command::new(&client);
+            command
+                .current_dir(&fixture.root)
+                .args(["-r", "--files-from=list", "-e"])
+                .arg(&shell)
+                .arg(format!("--rsync-path={}", wrapper.display()))
+                .arg(format!("h:{}/", source.display()))
+                .arg("dst/");
+            let (code, _, stderr) = Fixture::run(command);
+            let cell = format!(
+                "{list:?}: {} to {}: {stderr}",
+                client.display(),
+                server.display()
+            );
+            assert_eq!(code, Some(expected), "{cell}");
+            let refusal = format!("link_stat \"{}/a\" failed: ", source.display());
+            assert_eq!(
+                stderr
+                    .lines()
+                    .any(|line| line.contains(&refusal) && line.ends_with(&format!(" ({ELOOP})"))),
+                !list.is_empty(),
+                "{cell}"
+            );
+            assert_eq!(tree(&fixture.root.join("dst")), DESTINATION, "{cell}");
+        }
+    }
+}
+
 /// Without a trailing slash and without a file to write, a destination that is
 /// not a directory is neither created nor entered; only its parent is. An
 /// existing file keeps its content, and `--delete` finds no directory to clean

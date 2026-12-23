@@ -1154,18 +1154,23 @@ impl GeneratorContext {
     /// Checks that the `--files-from` base can be entered, and holds it for the
     /// entries when the ownership walk is active.
     ///
-    /// Under a confinement root the base is resolved through the confined walk
-    /// first, so a module symlink that leads out of the module is refused with
-    /// `ELOOP` and nothing about its target is reported.
+    /// A daemon resolves the base through the confined walk first, so a module
+    /// symlink that leads out of the module is refused with `ELOOP` and nothing
+    /// about its target is reported. Any other sender enters it as it stands;
+    /// under `--confine-root` each entry is then judged and refused.
     ///
-    /// upstream: `rsync-3.5.2/flist.c:2799-2803` `change_dir(argv[0])`.
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/flist.c:2799-2803` - `change_dir(argv[0])`
+    /// - `rsync-3.5.2/util1.c:1351-1470` `change_dir()` - the `am_daemon` arms,
+    ///   and the plain `chdir()` of a sender
     ///
     /// # Errors
     ///
     /// The error `chdir` would report for the base.
     pub(in crate::generator) fn enter_files_from_base(&mut self, base: &Path) -> io::Result<()> {
         #[cfg(unix)]
-        if self.confine_root().is_some() {
+        if self.config.connection.served_module_root().is_some() && self.confine_root().is_some() {
             fast_io::enter_confined_dir(base)?;
         }
         if let Some(error) = engine::local_copy::files_from_base_failure(base) {
