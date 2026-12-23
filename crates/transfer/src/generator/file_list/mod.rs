@@ -65,6 +65,17 @@ fn mark_implied_dir(entry: &mut FileEntry) {
     entry.set_content_dir(false);
 }
 
+/// What became of the implied parents of a `--files-from` line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::generator) enum LineParents {
+    /// All of them are in the list.
+    Sent,
+    /// One could not be sent, and was reported.
+    Failed,
+    /// One is no directory any more. Nothing was reported.
+    NotADirectory,
+}
+
 impl GeneratorContext {
     /// Builds the file list from the specified paths.
     ///
@@ -515,33 +526,52 @@ impl GeneratorContext {
         last_parent: &mut Option<(PathBuf, PathBuf)>,
     ) -> io::Result<()> {
         let walked = self.file_list.len() - line_start;
-        let complete = self.emit_files_from_parents(entry, last_parent)?;
+        let parents = self.emit_files_from_parents(entry, last_parent)?;
         self.move_tail_ahead_of(line_start, walked);
-        if complete {
+        if parents == LineParents::Sent {
             return Ok(());
         }
-        if !self.inc_recurse() {
-            self.report_line_if_gone(entry);
-        }
+        self.report_line_without_parent(entry, parents);
         *last_parent = None;
         self.truncate_file_list(self.file_list.len() - walked);
         Ok(())
     }
 
-    /// Looks at a `--files-from` line once more, and reports it when that fails.
-    fn report_line_if_gone(&mut self, entry: &super::filters::FilesFromEntry) {
-        let follow = entry.name_type.follows_symlink();
-        if let Err(error) = self.resolve_symlink_metadata(&entry.path, &entry.base, follow) {
-            self.report_child_stat_error(&entry.path, &error, false);
-        }
+    /// Reports a `--files-from` line that is dropped for want of a parent.
+    ///
+    /// A line below something that is no directory is reported with that cause
+    /// and not looked at again: the directory may be back by now, and the line
+    /// would be missing without a message. A failed parent has its own message;
+    /// without INC_RECURSE the line adds the one of its second look.
+    pub(in crate::generator) fn report_line_without_parent(
+        &mut self,
+        entry: &super::filters::FilesFromEntry,
+        parents: LineParents,
+    ) {
+        let error = if parents == LineParents::NotADirectory {
+            #[cfg(unix)]
+            let error = io::Error::from_raw_os_error(fast_io::errno::ENOTDIR);
+            #[cfg(not(unix))]
+            let error = io::Error::from(io::ErrorKind::NotADirectory);
+            error
+        } else if self.inc_recurse() {
+            return;
+        } else {
+            let follow = entry.name_type.follows_symlink();
+            match self.resolve_symlink_metadata(&entry.path, &entry.base, follow) {
+                Ok(_) => return,
+                Err(error) => error,
+            }
+        };
+        self.report_child_stat_error(&entry.path, &error, false);
     }
 
     /// Sends the implied parent directories of a `--files-from` line that
     /// passed its checks, except those shared with the previous line that
     /// sent any.
     ///
-    /// Returns whether every parent was sent. One that is no directory, or that
-    /// fails, is not, and neither is any parent below it.
+    /// One that is no directory, or that fails, is not sent, and neither is any
+    /// parent below it.
     ///
     /// `last_parent` is that previous line's base and parent directory. A
     /// parent sent for an older line goes out again, and the receiver merges
@@ -554,11 +584,11 @@ impl GeneratorContext {
     ///   filter list (:2468), sets `copy_links = xfer_dirs = 1` (:2506) so each
     ///   component is stat'd following symlinks, and sends each component with
     ///   ALL_FILTERS (:2512, :2519)
-    fn emit_files_from_parents(
+    pub(in crate::generator) fn emit_files_from_parents(
         &mut self,
         entry: &super::filters::FilesFromEntry,
         last_parent: &mut Option<(PathBuf, PathBuf)>,
-    ) -> io::Result<bool> {
+    ) -> io::Result<LineParents> {
         let Some(parent) = entry
             .path
             .strip_prefix(&entry.base)
@@ -566,13 +596,13 @@ impl GeneratorContext {
             .and_then(Path::parent)
             .filter(|parent| !parent.as_os_str().is_empty())
         else {
-            return Ok(true);
+            return Ok(LineParents::Sent);
         };
         let Some(shared) = self.shared_parent_depth(last_parent.as_ref(), &entry.base, parent)
         else {
-            return Ok(true);
+            return Ok(LineParents::Sent);
         };
-        let mut complete = true;
+        let mut parents = LineParents::Sent;
         *last_parent = Some((entry.base.clone(), parent.to_path_buf()));
         let mut ancestor = PathBuf::new();
         for (depth, component) in parent.components().enumerate() {
@@ -598,26 +628,21 @@ impl GeneratorContext {
                 // upstream: flist.c:2520-2522 - under INC_RECURSE a parent that
                 // is no directory drops the line. rsync 3.5.2 sends the entry in
                 // its place, which nobody listed: a pull then ends with exit 4.
-                // Here the line is reported instead, as 3.5.2 does without
-                // INC_RECURSE, where the caller looks at it once more.
+                // That is not copied; the caller reports the line instead.
                 Ok(_) => {
-                    complete = false;
-                    if self.inc_recurse() {
-                        self.report_line_if_gone(entry);
-                        break;
-                    }
-                    continue;
+                    parents = LineParents::NotADirectory;
+                    break;
                 }
                 Err(error) => {
                     self.report_child_stat_error(&full, &error, true);
-                    complete = false;
+                    parents = LineParents::Failed;
                     if self.inc_recurse() {
                         break;
                     }
                     continue;
                 }
             };
-            if !complete {
+            if parents != LineParents::Sent {
                 continue;
             }
             // upstream: flist.c:2512 - implied dirs are sent with ALL_FILTERS (2).
@@ -625,7 +650,7 @@ impl GeneratorContext {
                 Ok(file_entry) => file_entry,
                 Err(error) => {
                     self.report_entry_error(&full, error)?;
-                    complete = false;
+                    parents = LineParents::Failed;
                     if self.inc_recurse() {
                         break;
                     }
@@ -637,7 +662,7 @@ impl GeneratorContext {
             mark_implied_dir(&mut file_entry);
             self.push_file_item(file_entry, full);
         }
-        Ok(complete)
+        Ok(parents)
     }
 
     /// Drops every entry from `len` on, keeping the parallel columns aligned.

@@ -4414,6 +4414,63 @@ mod files_from {
         }
     }
 
+    /// WHY: a dropped line must never go missing without a message, or the run
+    /// ends with exit 0 and `--delete` removes the destination's copy. Here the
+    /// parent is a file when it is looked at and a directory again right after,
+    /// so a second look at the line would find nothing wrong.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_whose_parent_was_a_file_for_a_moment_is_reported() {
+        use super::super::file_list::LineParents;
+        use super::super::io_error_flags::IOERR_GENERAL;
+        use protocol::CompatibilityFlags;
+
+        for inc_recurse in [false, true] {
+            let temp_dir = TempDir::new().unwrap();
+            let src = temp_dir.path().canonicalize().unwrap().join("src");
+            std::fs::create_dir_all(src.join("d")).unwrap();
+            std::fs::write(src.join("d/f"), "f").unwrap();
+            let mut config = test_config();
+            config.file_selection.files_from_path = Some("-".to_owned());
+            config.flags.relative = true;
+            let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+            ctx.compat_flags = inc_recurse.then_some(CompatibilityFlags::INC_RECURSE);
+            let entries = ctx
+                .resolve_files_from_paths(
+                    std::slice::from_ref(&src),
+                    &mut Cursor::new(b"d/f\0\0".to_vec()),
+                )
+                .unwrap()
+                .expect("the list is active");
+
+            std::fs::rename(src.join("d"), src.join("aside")).unwrap();
+            std::fs::write(src.join("d"), "a file").unwrap();
+            let parents = ctx.emit_files_from_parents(&entries[0], &mut None).unwrap();
+            assert_eq!(parents, LineParents::NotADirectory);
+            assert_eq!(ctx.pending_flist_diagnostics.len(), 0);
+
+            std::fs::remove_file(src.join("d")).unwrap();
+            std::fs::rename(src.join("aside"), src.join("d")).unwrap();
+            ctx.report_line_without_parent(&entries[0], parents);
+            let printed: Vec<_> = ctx
+                .pending_flist_diagnostics
+                .iter()
+                .map(|(_, text)| text.clone())
+                .collect();
+            let cause = io::Error::from_raw_os_error(fast_io::errno::ENOTDIR);
+            assert_eq!(
+                printed,
+                [format!(
+                    "rsync: [sender] readlink_stat(\"{}\") failed: {}\n",
+                    src.join("d/f").display(),
+                    engine::local_copy::upstream_io_error(&cause)
+                )],
+                "inc_recurse {inc_recurse}"
+            );
+            assert_eq!(ctx.io_error, IOERR_GENERAL, "inc_recurse {inc_recurse}");
+        }
+    }
+
     /// A listed symlink is looked at first and read afterwards. WHY: when its
     /// directory is replaced in between, the target of a symlink outside the
     /// confinement root must not be told. The source argument names the root

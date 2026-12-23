@@ -332,12 +332,13 @@ fn a_parent_above_the_root_is_not_sent() {
 /// looked at. A receiver ends the whole run on a name whose parent is not in
 /// the list, so neither the line nor `in` may be sent without `up`, and a second
 /// line may not take that parent for sent. Without incremental recursion a 3.5.2
-/// server does send them, and the run ends with exit 2.
+/// server does send them: the run ends with exit 2, and the good line `d/f` is
+/// lost as well. From our server it arrives.
 #[test]
 fn a_parent_above_the_root_on_the_second_level_is_not_sent() {
     let (up, root_again) = ("src/d/up", "src/d/up/root");
     let oc = oc_rsync_bin();
-    for (options, list, refused) in [
+    for (options, lines, refused) in [
         (&[][..], "d/up/root/in/f", &[up][..]),
         (&[], "d/up/root/in/f\nd/up/root/in/l", &[up, up]),
         (&["--no-inc-recursive"], "d/up/root/in/f", &[up, root_again]),
@@ -347,9 +348,11 @@ fn a_parent_above_the_root_on_the_second_level_is_not_sent() {
             &[up, root_again, up, root_again],
         ),
     ] {
-        each_run(options, "src", list, |root, outcome, cell| {
-            assert_eq!(outcome.names, ["d"], "{cell}");
+        let list = format!("{lines}\nd/f");
+        each_run(options, "src", &list, |root, outcome, cell| {
             let aborts = !options.is_empty() && outcome.server != oc;
+            let copied: &[&str] = if aborts { &["d"] } else { &["d", "d/f"] };
+            assert_eq!(outcome.names, copied, "{cell}");
             assert_eq!(outcome.code, Some(if aborts { 2 } else { 23 }), "{cell}");
             let refused = if aborts { &refused[..2] } else { refused };
             let printed: Vec<&str> = outcome
