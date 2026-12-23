@@ -70,16 +70,16 @@ fn contents_of(dir: &Path) -> OsString {
 }
 
 fn copy(fx: &Fixture, sources: &[OsString], options: LocalCopyOptions) -> LocalCopyReport {
-    try_copy(fx, sources, options).expect("copy")
+    try_copy(&fx.dest, sources, options).expect("copy")
 }
 
 fn try_copy(
-    fx: &Fixture,
+    dest: &Path,
     sources: &[OsString],
     options: LocalCopyOptions,
 ) -> Result<LocalCopyReport, LocalCopyError> {
     let mut operands = sources.to_vec();
-    operands.push(fx.dest.clone().into_os_string());
+    operands.push(dest.into());
     LocalCopyPlan::from_operands(&operands)
         .expect("plan")
         .execute_with_report(LocalCopyExecution::Apply, options.collect_events(true))
@@ -163,6 +163,10 @@ fn every_kind_of_write_lands_behind_the_link() {
         ("--temp-dir", base(), &all, both),
         ("-H", base().hard_links(true), &linked, both),
         ("--delete", base().delete(true), &written, only),
+        ("-r to dest/", base(), &all, both),
+        ("-r to dest/.", base(), &all, both),
+        ("--inplace to dest/", base().inplace(true), &all, both),
+        ("--delete to dest/", base().delete(true), &written, only),
         (
             "--delete-before",
             base().delete_before(true),
@@ -184,7 +188,13 @@ fn every_kind_of_write_lands_behind_the_link() {
             options
         };
 
-        match try_copy(&fx, &[contents_of(&fx.src)], options) {
+        let dest = match case.rsplit_once(" to dest") {
+            Some((_, "/.")) => fx.dest.join("."),
+            Some(_) => fx.dest.join(""),
+            None => fx.dest.clone(),
+        };
+
+        match try_copy(&dest, &[contents_of(&fx.src)], options) {
             Err(error) => failures.push(format!("{case}: {error}")),
             Ok(report) if report.destination_root() != fx.dest => {
                 failures.push(format!("{case}: root {:?}", report.destination_root()));

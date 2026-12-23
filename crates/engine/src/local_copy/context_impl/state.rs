@@ -522,8 +522,13 @@ impl<'a> CopyContext<'a> {
     /// The root is a symlink that cannot be resolved.
     pub(in crate::local_copy) fn mark_root_entered(&mut self) -> io::Result<()> {
         #[cfg(windows)]
-        if fs::symlink_metadata(&self.destination_root)?.is_symlink() {
-            self.resolved_root = Some(fs::canonicalize(&self.destination_root)?);
+        {
+            // `lstat` of `dest/` or `dest/.` may answer for the target, but the
+            // commit opens `dest`, the parent of a file in it.
+            let root = self.destination_root.components().as_path();
+            if fs::symlink_metadata(root)?.is_symlink() {
+                self.resolved_root = Some(fs::canonicalize(root)?);
+            }
         }
         self.root_entered = true;
         Ok(())
