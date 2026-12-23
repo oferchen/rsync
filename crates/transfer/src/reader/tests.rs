@@ -469,67 +469,130 @@ fn msg_io_error_round_trip_through_multiplex_layer() {
     assert_eq!(exit_code, multiplex::RERR_PARTIAL);
 }
 
-#[test]
-fn multiplex_reader_surfaces_each_msg_no_send_before_the_data_after_it() {
-    // The sender emits MSG_NO_SEND and moves straight on to the next file
-    // without answering, so the decline must INTERRUPT the read that awaits
-    // that file. Recording it and continuing to wait is an unconditional hang.
-    //
-    // Consecutive declines surface one per read, in order: a receiver awaits
-    // exactly one file at a time, so draining them together would report the
-    // first and silently strand the rest.
-    //
-    // upstream: io.c:1854-1863 - MSG_NO_SEND retires the entry on the generator
-    // upstream: sender.c:678,725,753 - each emitter `continue`s, writing no response
-    let mut stream = Vec::new();
-    let ndx1: i32 = 42;
-    protocol::send_msg(
-        &mut stream,
-        protocol::MessageCode::NoSend,
-        &ndx1.to_le_bytes(),
-    )
-    .unwrap();
-    protocol::send_msg(&mut stream, protocol::MessageCode::Data, b"hello").unwrap();
-    let ndx2: i32 = 99;
-    protocol::send_msg(
-        &mut stream,
-        protocol::MessageCode::NoSend,
-        &ndx2.to_le_bytes(),
-    )
-    .unwrap();
-    protocol::send_msg(&mut stream, protocol::MessageCode::Data, b"world").unwrap();
-
-    let mut mux = MultiplexReader::new(Cursor::new(stream));
-    let mut buf = [0u8; 5];
-
-    let err = mux
-        .read(&mut buf)
-        .expect_err("the first decline must surface, not be swallowed");
-    assert_eq!(declined_ndx(&err), 42);
-
-    // The decline is consumed, so the data behind it is now deliverable.
-    assert_eq!(mux.read(&mut buf).unwrap(), 5);
-    assert_eq!(&buf, b"hello");
-
-    let err = mux
-        .read(&mut buf)
-        .expect_err("the second decline must surface independently");
-    assert_eq!(declined_ndx(&err), 99);
-
-    assert_eq!(mux.read(&mut buf).unwrap(), 5);
-    assert_eq!(&buf, b"world");
-
-    // Each index is reported exactly once and leaves no residue behind.
-    assert!(mux.no_send_indices.is_empty());
+/// One frame per item: a data payload or the index of a declined file.
+enum Frame<'a> {
+    Data(&'a [u8]),
+    NoSend(i32),
 }
 
-/// Extracts the declined file index from a surfaced `MSG_NO_SEND` error,
-/// asserting the typed inner error survives the `io::Error` wrapper.
-fn declined_ndx(err: &std::io::Error) -> i32 {
-    err.get_ref()
-        .and_then(|inner| inner.downcast_ref::<multiplex::FileDeclinedError>())
-        .expect("inner FileDeclinedError must survive the io::Error wrapper")
-        .ndx
+fn wire(frames: &[Frame<'_>]) -> Cursor<Vec<u8>> {
+    let mut stream = Vec::new();
+    for frame in frames {
+        match frame {
+            Frame::Data(bytes) => {
+                protocol::send_msg(&mut stream, protocol::MessageCode::Data, bytes).unwrap();
+            }
+            Frame::NoSend(ndx) => protocol::send_msg(
+                &mut stream,
+                protocol::MessageCode::NoSend,
+                &ndx.to_le_bytes(),
+            )
+            .unwrap(),
+        }
+    }
+    Cursor::new(stream)
+}
+
+/// WHY: a sender that cannot open a later file says so while the data of an
+/// earlier one is still buffered on its side, so the message lands in the
+/// middle of that file. The read of the earlier file must not fail and must not
+/// be handed the message's payload as file data.
+///
+/// upstream: io.c:1854-1863 - the message is handled and the read continues.
+#[test]
+fn a_decline_in_the_middle_of_a_files_data_does_not_disturb_the_read() {
+    let mut mux = MultiplexReader::new(wire(&[
+        Frame::Data(b"hel"),
+        Frame::NoSend(42),
+        Frame::Data(b"lo"),
+    ]));
+    let mut buf = [0u8; 5];
+    mux.read_exact(&mut buf).expect("the file's data");
+    assert_eq!(&buf, b"hello");
+    assert_eq!(mux.next_declined().unwrap(), Some(42));
+}
+
+/// The same for the zero-copy read, which has its own frame loop.
+#[test]
+fn a_decline_before_a_borrowed_token_does_not_disturb_the_read() {
+    let mut mux = MultiplexReader::new(wire(&[Frame::NoSend(42), Frame::Data(b"token")]));
+    assert_eq!(
+        mux.try_borrow_exact(5).expect("the token"),
+        Some(&b"token"[..])
+    );
+    assert_eq!(mux.next_declined().unwrap(), Some(42));
+}
+
+/// WHY: no reply follows a declined file. When it is the only one outstanding
+/// the stream carries nothing after the message, so waiting for data instead of
+/// returning the index would hang (here: fail at the end of the input).
+///
+/// upstream: sender.c:678,733,761 - each emitter `continue`s without a reply.
+#[test]
+fn next_declined_returns_each_index_without_waiting_for_data() {
+    let mut mux = MultiplexReader::new(wire(&[Frame::NoSend(42), Frame::NoSend(99)]));
+    assert_eq!(mux.next_declined().unwrap(), Some(42));
+    assert_eq!(mux.next_declined().unwrap(), Some(99));
+    let err = mux.next_declined().expect_err("the input has ended");
+    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+}
+
+/// WHY: one frame can end a file and start the next reply. That reply is
+/// already here, so asking for a declined file must not wait for another frame:
+/// the sender may have nothing more to send until it gets a request.
+#[test]
+fn next_declined_does_not_wait_when_a_reply_shares_the_last_frame() {
+    let mut mux = MultiplexReader::new(wire(&[Frame::Data(b"abNEXT")]));
+    let mut end_of_file = [0u8; 2];
+    mux.read_exact(&mut end_of_file).expect("the file's data");
+
+    let declined = mux.next_declined().expect("no read past the last frame");
+    assert_eq!(declined, None);
+    let mut next = [0u8; 4];
+    mux.read_exact(&mut next).expect("the next reply");
+    assert_eq!(&next, b"NEXT");
+}
+
+/// WHY: an index recorded while a file was read must be reported although data
+/// is buffered: that data may answer a request behind the declined one.
+#[test]
+fn next_declined_reports_a_recorded_index_before_buffered_data() {
+    let mut mux = MultiplexReader::new(wire(&[
+        Frame::Data(b"a"),
+        Frame::NoSend(7),
+        Frame::Data(b"bNEXT"),
+    ]));
+    let mut end_of_file = [0u8; 2];
+    mux.read_exact(&mut end_of_file).expect("the file's data");
+    assert_eq!(&end_of_file, b"ab");
+
+    assert_eq!(mux.next_declined().unwrap(), Some(7));
+    assert_eq!(mux.next_declined().unwrap(), None);
+    let mut next = [0u8; 4];
+    mux.read_exact(&mut next).expect("the next reply");
+    assert_eq!(&next, b"NEXT");
+}
+
+/// WHY: a message's payload is staged in the same buffer as stream data. It
+/// must not be taken for data, and an empty data frame is not data either
+/// (io.c `io_start_multiplex_out()` sends one).
+#[test]
+fn next_declined_skips_other_messages_and_empty_data_frames() {
+    let mut stream = Vec::new();
+    protocol::send_msg(
+        &mut stream,
+        protocol::MessageCode::Redo,
+        &3i32.to_le_bytes(),
+    )
+    .unwrap();
+    stream.extend(wire(&[Frame::Data(b""), Frame::Data(b"x")]).into_inner());
+
+    let mut mux = MultiplexReader::new(Cursor::new(stream));
+    assert_eq!(mux.next_declined().unwrap(), None);
+    assert_eq!(mux.redo_indices, vec![3]);
+    let mut buf = [0u8; 1];
+    mux.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"x");
 }
 
 #[test]
@@ -553,31 +616,22 @@ fn multiplex_reader_no_send_wrong_payload_length_aborts() {
     assert!(mux.no_send_indices.is_empty());
 }
 
+/// The receiver reads through `ServerReader`; a plain stream carries no
+/// messages, so asking it must neither block nor consume.
 #[test]
-fn server_reader_surfaces_msg_no_send_through_the_multiplex_arm() {
-    // The same contract must hold through `ServerReader`, which is the type
-    // the receiver actually reads from.
-    let mut stream = Vec::new();
-    let ndx: i32 = 7;
-    protocol::send_msg(
-        &mut stream,
-        protocol::MessageCode::NoSend,
-        &ndx.to_le_bytes(),
-    )
-    .unwrap();
-    protocol::send_msg(&mut stream, protocol::MessageCode::Data, b"data").unwrap();
-
-    let mut reader = ServerReader::new_plain(Cursor::new(stream))
+fn server_reader_next_declined_follows_the_reader_mode() {
+    let mut reader = ServerReader::new_plain(wire(&[Frame::NoSend(7), Frame::Data(b"data")]))
         .activate_multiplex()
         .unwrap();
-
+    assert_eq!(reader.next_declined().unwrap(), Some(7));
+    assert_eq!(reader.next_declined().unwrap(), None);
     let mut buf = [0u8; 4];
-    let err = reader
-        .read(&mut buf)
-        .expect_err("the decline must surface through ServerReader too");
-    assert_eq!(declined_ndx(&err), 7);
+    reader.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"data");
 
-    assert_eq!(reader.read(&mut buf).unwrap(), 4);
+    let mut plain = ServerReader::new_plain(Cursor::new(b"data".to_vec()));
+    assert_eq!(plain.next_declined().unwrap(), None);
+    plain.read_exact(&mut buf).unwrap();
     assert_eq!(&buf, b"data");
 }
 
@@ -673,39 +727,6 @@ fn server_reader_take_redo_indices_multiplex_accumulates() {
     assert_eq!(indices, vec![13]);
 
     assert!(reader.take_redo_indices().is_empty());
-}
-
-#[test]
-fn multiplex_reader_redo_and_no_send_interleaved() {
-    // A redo index is still accumulated for later collection; only the
-    // no-send decline interrupts the read, because only it means a response
-    // the caller is waiting for will never arrive.
-    let mut stream = Vec::new();
-    let redo_ndx: i32 = 3;
-    protocol::send_msg(
-        &mut stream,
-        protocol::MessageCode::Redo,
-        &redo_ndx.to_le_bytes(),
-    )
-    .unwrap();
-    let no_send_ndx: i32 = 7;
-    protocol::send_msg(
-        &mut stream,
-        protocol::MessageCode::NoSend,
-        &no_send_ndx.to_le_bytes(),
-    )
-    .unwrap();
-    protocol::send_msg(&mut stream, protocol::MessageCode::Data, b"x").unwrap();
-
-    let mut mux = MultiplexReader::new(Cursor::new(stream));
-    let mut buf = [0u8; 1];
-
-    let err = mux.read(&mut buf).expect_err("the decline must surface");
-    assert_eq!(declined_ndx(&err), 7);
-    assert_eq!(mux.redo_indices, vec![3]);
-
-    assert_eq!(mux.read(&mut buf).unwrap(), 1);
-    assert_eq!(&buf, b"x");
 }
 
 #[test]
