@@ -62,10 +62,30 @@ pub(crate) fn path_bytes_to_wire(p: &Path) -> Cow<'_, [u8]> {
     }
 }
 
+/// Returns `name` with each `:` replaced by U+F03A, or `None` without one.
+///
+/// Windows reads a colon in a file name as a drive (`C:foo`) or as a hidden
+/// data stream of another file (`f:stream`). Cygwin, on which upstream's
+/// Windows build runs, stores it as U+F000 plus the character, so a tree
+/// written by either program holds the same names.
+#[cfg(any(windows, test))]
+pub(crate) fn colons_to_private_use(name: &str) -> Option<String> {
+    name.contains(':').then(|| name.replace(':', "\u{f03a}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn only_colons_move_to_the_private_use_area() {
+        assert_eq!(
+            colons_to_private_use("C:d/f:s").as_deref(),
+            Some("C\u{f03a}d/f\u{f03a}s")
+        );
+        assert_eq!(colons_to_private_use(r"a\b/c"), None);
+    }
 
     #[test]
     fn forward_slash_path_is_identity() {

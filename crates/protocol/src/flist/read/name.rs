@@ -126,10 +126,15 @@ impl FileListReader {
         match converter.remote_to_local(&name) {
             Ok(converted) => Ok(converted.into_owned()),
             Err(_) => {
-                // upstream: flist.c:1071-1074 - the FERROR_UTF8 message, then
-                // `outbuf.len = 0` empties the name.
-                logging::escape::eprint_terminal_line_bytes(
-                    &crate::iconv::cannot_convert_filename_message("receiver", &name),
+                // upstream: flist.c:1071-1074 - the FERROR_UTF8 message, which
+                // a server sends to its client, then `outbuf.len = 0` empties
+                // the name.
+                logging::emit_line(
+                    logging::LogCode::ErrorUtf8,
+                    &crate::iconv::cannot_convert_filename_message(
+                        self.list_role().as_str(),
+                        &name,
+                    ),
                 );
                 // upstream: flist.c:1070 sets `io_error |= IOERR_GENERAL` with
                 // no `ignore_errors` check, so this is a LOCAL error and is
@@ -159,6 +164,8 @@ impl FileListReader {
     /// - Rejects any `..` path component (always, regardless of mode)
     /// - Rejects leading `/` when `relative_paths` is false
     /// - Strips leading slashes when `relative_paths` is true
+    /// - On Windows, rejects a name that would leave the destination there
+    ///   (see `leaves_windows_destination`), always
     ///
     /// # Upstream Reference
     ///
@@ -174,13 +181,11 @@ impl FileListReader {
             if !self.relative_paths && name[0] == b'/' {
                 // upstream: flist.c:1083 exit_cleanup(RERR_UNSUPPORTED); the
                 // `Unsupported` kind maps to exit 4, not StreamIo(12).
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    format!(
-                        "ABORTING due to unsafe pathname from sender: {}",
-                        String::from_utf8_lossy(&name)
-                    ),
-                ));
+                return Err(unsafe_pathname(&name));
+            }
+            #[cfg(windows)]
+            if leaves_windows_destination(&name) {
+                return Err(unsafe_pathname(&name));
             }
             return Ok(name);
         }
@@ -192,13 +197,7 @@ impl FileListReader {
         // upstream: flist.c:1081 - reject absolute paths when not --relative
         if anchored && !self.relative_paths {
             // upstream: flist.c:1083 exit_cleanup(RERR_UNSUPPORTED) -> exit 4.
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!(
-                    "ABORTING due to unsafe pathname from sender: {}",
-                    String::from_utf8_lossy(&name)
-                ),
-            ));
+            return Err(unsafe_pathname(&name));
         }
 
         // Skip all leading slashes for --relative mode.
@@ -231,13 +230,7 @@ impl FileListReader {
                     let after = name.get(i + 2).copied();
                     if after == Some(b'/') || after.is_none() {
                         // upstream: flist.c:1083 exit_cleanup(RERR_UNSUPPORTED) -> exit 4.
-                        return Err(io::Error::new(
-                            io::ErrorKind::Unsupported,
-                            format!(
-                                "ABORTING due to unsafe pathname from sender: {}",
-                                String::from_utf8_lossy(&name)
-                            ),
-                        ));
+                        return Err(unsafe_pathname(&name));
                     }
                 }
             }
@@ -260,8 +253,48 @@ impl FileListReader {
             out.push(b'.');
         }
 
+        // Tested on the cleaned name: `./C:/x`, or `/C:/x` under `--relative`,
+        // has its drive in front only now.
+        #[cfg(windows)]
+        if leaves_windows_destination(&out) {
+            return Err(unsafe_pathname(&name));
+        }
+
         Ok(out)
     }
+}
+
+/// upstream: flist.c:1082-1083 - the refusal, then
+/// `exit_cleanup(RERR_UNSUPPORTED)`; the `Unsupported` kind maps to exit 4.
+fn unsafe_pathname(name: &[u8]) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!(
+            "ABORTING due to unsafe pathname from sender: {}",
+            String::from_utf8_lossy(name)
+        ),
+    )
+}
+
+/// Whether Windows would resolve a cleaned name outside the destination.
+///
+/// Win32 paths take `\` as a separator too, so a `..` between any two
+/// separators climbs, and joining a name that starts with `\` (rooted, UNC,
+/// `\\?\`) or with a drive and a separator drops the destination. `a\b` stays
+/// below it. A drive letter without a separator (`C:foo`) is an ordinary name:
+/// `FileEntry::from_raw_bytes` stores its colon as a private-use character.
+///
+/// upstream: no counterpart. Its Windows build runs on Cygwin, which treats
+/// `C:\x` and `\\srv\x` as absolute and `C:foo` as a file name.
+#[cfg(any(windows, test))]
+pub(super) fn leaves_windows_destination(name: &[u8]) -> bool {
+    let is_separator = |b: &u8| matches!(b, b'/' | b'\\');
+    let absolute = match name {
+        [b'\\', ..] => true,
+        [drive, b':', next, ..] => drive.is_ascii_alphabetic() && is_separator(next),
+        _ => false,
+    };
+    absolute || name.split(is_separator).any(|part| part == b"..")
 }
 
 /// Returns true if a filename needs normalization or contains unsafe components.

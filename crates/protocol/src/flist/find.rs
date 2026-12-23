@@ -26,6 +26,21 @@ pub fn flist_find_name<'a, E: Borrow<FileEntry>>(
     name: &Path,
     protocol_pre29: bool,
 ) -> Option<&'a FileEntry> {
+    // A name received with a colon has another path here than the bytes the
+    // list is sorted by, so only a scan of the paths finds it.
+    #[cfg(windows)]
+    if name.to_string_lossy().contains('\u{f03a}') {
+        let mut same_path = sorted
+            .iter()
+            .map(Borrow::borrow)
+            .filter(|entry| entry.is_active() && entry.path().as_path() == name);
+        let first = same_path.next()?;
+        return if first.is_dir() {
+            same_path.find(|entry| !entry.is_dir()).or(Some(first))
+        } else {
+            Some(first)
+        };
+    }
     let name = path_bytes_to_wire(name);
     find_sorted(sorted, &name, false, protocol_pre29)
         .or_else(|| find_sorted(sorted, &name, true, protocol_pre29))

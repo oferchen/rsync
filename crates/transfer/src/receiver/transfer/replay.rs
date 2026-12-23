@@ -24,6 +24,7 @@ use metadata::apply_metadata_with_cached_stat;
 use engine::CleanupManager;
 
 use crate::delta_apply::ChecksumVerifier;
+use crate::receiver::ndx_stream::FlistMarkerSink;
 use crate::receiver::replay_error::ReplayStage;
 use crate::receiver::stats::TransferStats;
 use crate::receiver::wire::{SenderAttrs, SumHead};
@@ -479,6 +480,12 @@ impl ReceiverContext {
                 debug_log!(Recv, 1, "recv_files phase={}", phase);
                 continue;
             };
+
+            // upstream: receiver.c:887-897 - a row naming a cleared entry ends
+            // the run. The recording receiver could name what this one cannot.
+            if !self.ndx_is_active(ndx) {
+                return Err(crate::receiver::ndx_stream::cleared_file_index(ndx));
+            }
 
             if attrs.iflags & SenderAttrs::ITEM_TRANSFER == 0 {
                 // upstream: receiver.c:919 maybe_log_item(file, iflags, ...) - a
@@ -1017,8 +1024,7 @@ impl ReceiverContext {
         // upstream: generator.c:1675-1681 - under --list-only the replaying
         // generator lists every entry instead of generating it.
         if self.config.flags.list_only {
-            stats.list_only_entries =
-                self.collect_list_only_entries_in_range(0..self.file_list.len());
+            self.list_only_rows = self.collect_list_only_entries_in_range(0..self.file_list.len());
             self.publish_list_only_entries(&mut stats, writer)?;
         }
 
@@ -1200,11 +1206,7 @@ impl ReceiverContext {
             .is_some_and(|f| f.contains(protocol::CompatibilityFlags::INC_RECURSE));
         let entries = (0..end)
             .filter(|idx| !inc_recurse || !self.file_list[*idx].is_dir() || heads.contains(idx))
-            .flat_map(|idx| {
-                self.collect_list_only_entries_in_range(idx..idx + 1)
-                    .into_iter()
-                    .map(move |entry| (idx, entry))
-            });
+            .flat_map(|idx| self.collect_list_only_entries_in_range(idx..idx + 1));
         self.in_generator_walk_order(entries).collect()
     }
 

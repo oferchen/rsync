@@ -180,6 +180,21 @@ pub(crate) trait FlistMarkerSink {
     ///   `i < 0 || !S_ISREG(cur_flist->files[i]->mode)`.
     fn ndx_is_regular_file(&self, ndx: i32) -> bool;
 
+    /// Whether `ndx` names a regular file cleared because its name could not be
+    /// converted.
+    ///
+    /// Selects the text of a refusal that happens either way: upstream keeps
+    /// the mode of such an entry, so it passes the `S_ISREG` test and is
+    /// refused as cleared, while a cleared duplicate has no mode and fails it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:1069-1078` - a failed conversion empties only the name.
+    /// - `receiver.c:887-897` - the refusal such an entry reaches.
+    fn ndx_is_unnamed_file(&self, _ndx: i32) -> bool {
+        false
+    }
+
     /// Captures [`Self::FrameMark`] before the NDX is read.
     fn begin_frame(&mut self) -> Self::FrameMark;
 
@@ -647,7 +662,11 @@ where
         // fault the sink cannot resolve at all is deferred to the guard that
         // owns it (see `FlistMarkerSink::ndx_is_regular_file`).
         if attrs.iflags & SenderAttrs::ITEM_TRANSFER != 0 && !sink.ndx_is_regular_file(ndx) {
-            return Err(non_regular_transfer_request(ndx, sink.role()));
+            return Err(if sink.ndx_is_unnamed_file(ndx) {
+                cleared_file_index(ndx)
+            } else {
+                non_regular_transfer_request(ndx, sink.role())
+            });
         }
 
         // upstream: receiver.c:913-915 - read by the caller of
@@ -710,6 +729,11 @@ impl FlistMarkerSink for ReceiverContext {
         self.wire_to_flat_ndx(ndx)
             .and_then(|flat| self.file_list.get(flat))
             .is_none_or(protocol::flist::FileEntry::is_file)
+    }
+
+    fn ndx_is_unnamed_file(&self, ndx: i32) -> bool {
+        self.wire_to_flat_ndx(ndx)
+            .is_some_and(|flat| self.unnamed_files.contains(&flat))
     }
 
     fn begin_frame(&mut self) -> u64 {
