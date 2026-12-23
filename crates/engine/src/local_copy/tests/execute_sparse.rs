@@ -267,9 +267,7 @@ fn execute_inplace_sparse_keeps_offsets_after_block_ending_in_zero() {
 /// left holding the pre-existing dense basis bytes.
 ///
 /// This is upstream's `sparse_files > 0 && whole_file` leg of `receive_data`:
-/// `do_ftruncate(fd, 0)` then `preallocated_len = 0`. oc realises the truncation
-/// by opening the inplace destination with `O_TRUNC` when there is no delta basis
-/// (whole-file), keeping `preallocated_len = 0`. The decisive, syscall-count-free
+/// `do_ftruncate(fd, 0)` then `preallocated_len = 0`. The decisive, syscall-count-free
 /// proof is the hole region: without the zeroing truncate a seek would leave the
 /// old `0xCC` bytes in place, so reading them back as zeros shows the whole-file
 /// rewrite started from an empty file.
