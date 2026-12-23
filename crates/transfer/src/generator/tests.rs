@@ -3995,7 +3995,11 @@ mod files_from {
 
     /// `/` sorts before `.` and `A`, `\` after them. The receiver numbers the
     /// files in the order of the bytes sent, so a name with `\` in it would
-    /// give the wrong file, and a file listed twice would be sent twice.
+    /// give the wrong file. It also drops a repeated name, but only when both
+    /// stand side by side.
+    ///
+    /// upstream: flist.c:3587-3598 - without incremental recursion the sender
+    /// leaves the repeated name in the list.
     #[test]
     fn a_listed_name_has_a_slash_in_the_list_and_on_the_wire() {
         let temp_dir = TempDir::new().unwrap();
@@ -4026,7 +4030,15 @@ mod files_from {
             .collect();
         assert_eq!(
             names,
-            ["dir.x", "dirA", "dir", "dir/file", "dir/sub", "dir/sub/f"]
+            [
+                "dir.x",
+                "dirA",
+                "dir",
+                "dir/file",
+                "dir/file",
+                "dir/sub",
+                "dir/sub/f"
+            ]
         );
 
         let mut wire = Vec::new();

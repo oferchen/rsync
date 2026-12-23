@@ -640,6 +640,63 @@ fn a_dot_part_in_an_operand_keeps_its_meaning() {
     report.finish();
 }
 
+/// A file that comes from the list and from the walk of its directory is sent
+/// once, and its row shows the name with `/`.
+///
+/// upstream: flist.c:3587-3598 - the receiver drops the repeated name.
+#[test]
+fn a_file_listed_twice_is_sent_once() {
+    let mut report = Report::default();
+    for route in [ListRoute::Push, ListRoute::Pull] {
+        for recursion in ["--inc-recursive", "--no-inc-recursive"] {
+            let cell = Cell::new();
+            for name in ["dir/file", "dir/sub/f", "dir.x", "dirA"] {
+                cell.write(&format!("src/{name}"), name);
+            }
+            cell.write("list", "dirA\ndir/file\ndir.x\ndir\n");
+            let list = format!("--files-from={}", cell.arg("list"));
+            let daemon = cell.serve(if route == ListRoute::Push {
+                "dest"
+            } else {
+                "src"
+            });
+            let module = format!("rsync://127.0.0.1:{}/m/", daemon.port());
+            let (from, to) = if route == ListRoute::Push {
+                (cell.arg("src/"), module)
+            } else {
+                (module, cell.arg("dest/"))
+            };
+            let out = run(cell.command(&["-r", "-i", recursion, &list, &from, &to]));
+            daemon.finish();
+
+            let mut problems = Vec::new();
+            if out.code != 0 {
+                problems.push("expected exit 0".to_owned());
+            }
+            let mut files: Vec<&str> = out
+                .stdout
+                .lines()
+                .filter(|row| row.get(1..2) == Some("f"))
+                .filter_map(|row| row.split_once(' ').map(|(_, name)| name))
+                .collect();
+            files.sort_unstable();
+            if files != ["dir.x", "dir/file", "dir/sub/f", "dirA"] {
+                problems.push(format!("rows: {}", out.stdout));
+            }
+            let found = cell.tree("dest");
+            let mut wanted: Tree = ["dir/file", "dir/sub/f", "dir.x", "dirA"]
+                .map(|name| (name.to_owned(), Some(name.to_owned())))
+                .into();
+            wanted.extend(["dir", "dir/sub"].map(|name| (name.to_owned(), None)));
+            if found != wanted {
+                problems.push(format!("dest is {found:?}"));
+            }
+            report.check(&format!("{route:?} {recursion}"), &out, &problems);
+        }
+    }
+    report.finish();
+}
+
 /// A listed `a/f` keeps its directory when the source directory is given in the
 /// `\\?\` form or on a share. Both begin with parts that are counted
 /// differently as text and as path components.
