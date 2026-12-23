@@ -72,9 +72,8 @@ pub fn collapse_dot_dot_dirs(path: &Path) -> PathBuf {
 /// `curr_dir`, which upstream points at the same place.
 #[must_use]
 pub fn per_dir_merge_report_name(path: &Path) -> PathBuf {
-    let path = std::path::absolute(path)
-        .map_or_else(|_| path.to_path_buf(), |abs| collapse_dot_dot_dirs(&abs));
-    fast_io::plain_path(&path).into_owned()
+    fast_io::absolute_path(path)
+        .map_or_else(|_| path.to_path_buf(), |abs| collapse_dot_dot_dirs(&abs))
 }
 
 #[cfg(test)]
@@ -100,6 +99,20 @@ mod tests {
                 "clean_fname collapse case {input:?}"
             );
         }
+    }
+
+    /// The name in a message must be the name of the file that was read.
+    #[cfg(windows)]
+    #[test]
+    fn a_reported_merge_file_keeps_its_last_dot() {
+        for path in [r"C:\src\d.\rules.", r"\\?\C:\src\d.\rules."] {
+            assert_eq!(
+                super::per_dir_merge_report_name(Path::new(path)).as_os_str(),
+                r"C:\src\d.\rules."
+            );
+        }
+        let below = super::per_dir_merge_report_name(Path::new("rules."));
+        assert_eq!(below, std::env::current_dir().unwrap().join("rules."));
     }
 
     /// The boundary arms `clean_fname` documents, measured against a real

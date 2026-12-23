@@ -72,6 +72,21 @@ pub fn literal_unless_relative(dir: &Path) -> io::Result<Cow<'_, Path>> {
     }
 }
 
+/// `path` joined to the current directory when it is relative, as text to show.
+///
+/// On Windows this keeps the names `std::path::absolute` cuts.
+///
+/// # Errors
+///
+/// Returns the error of reading the current directory.
+pub fn absolute_path(path: &Path) -> io::Result<PathBuf> {
+    if cfg!(windows) {
+        literal_path(path).map(|literal| plain_path(&literal).into_owned())
+    } else {
+        std::path::absolute(path)
+    }
+}
+
 /// The inverse of [`literal_path`] for text: `\\?\C:\a` as `C:\a` and
 /// `\\?\UNC\server\share\a` as `\\server\share\a`. Other paths are unchanged.
 ///
@@ -100,9 +115,12 @@ pub fn plain_path(path: &Path) -> Cow<'_, Path> {
 
 /// The current directory, or that of `drive` when one is given.
 ///
-/// The directory of another drive comes from `GetFullPathNameW`, the only call
-/// that returns it. A dot or space at its end may be cut there: a relative path
-/// on another drive (`D:x`) is not handled when that directory's name ends so.
+/// Win32 has one current directory. The command processor keeps those of the
+/// other drives in environment variables such as `=D:`, where
+/// `GetFullPathNameW` looks for them too, but it cuts dots and spaces off the
+/// end. The variable has the uncut text. Without one it is the drive's root.
+///
+/// See <https://devblogs.microsoft.com/oldnewthing/20100506-00/?p=14133>.
 #[cfg(windows)]
 fn current_dir(drive: Option<u16>) -> io::Result<Vec<u16>> {
     use std::ffi::OsString;
@@ -111,9 +129,13 @@ fn current_dir(drive: Option<u16>) -> io::Result<Vec<u16>> {
     let current: Vec<u16> = std::env::current_dir()?.as_os_str().encode_wide().collect();
     match drive {
         Some(drive) if !wide::is_on_drive(&current, drive) => {
-            let drive = OsString::from_wide(&[drive, u16::from(b':')]);
-            let dir = std::path::absolute(Path::new(&drive))?;
-            Ok(dir.as_os_str().encode_wide().collect())
+            let name = OsString::from_wide(&[u16::from(b'='), drive, u16::from(b':')]);
+            let kept = std::env::var_os(name).map(|dir| dir.encode_wide().collect());
+            wide::dir_of_drive(drive, kept).ok_or_else(|| {
+                io::Error::from_raw_os_error(
+                    windows_sys::Win32::Foundation::ERROR_PATH_NOT_FOUND.cast_signed(),
+                )
+            })
         }
         _ => Ok(current),
     }
@@ -180,12 +202,14 @@ impl LiteralRoot {
     }
 
     /// The directory that holds this one. It is `.` when the user named no
-    /// directory.
+    /// directory, and a root holds itself.
     #[must_use]
     pub fn parent(&self) -> Self {
         let of = |path: &Path| match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-            _ => PathBuf::from("."),
+            Some(parent) if parent.as_os_str().is_empty() => PathBuf::from("."),
+            Some(parent) => parent.to_path_buf(),
+            None if path.as_os_str().is_empty() => PathBuf::from("."),
+            None => path.to_path_buf(),
         };
         Self {
             open: of(&self.open),
@@ -249,6 +273,16 @@ mod wide {
         let path = path.strip_prefix(&LITERAL).unwrap_or(path);
         let lower = |unit: u16| if is_letter(unit) { unit | 0x20 } else { unit };
         split_drive(path).is_some_and(|(letter, _)| lower(letter) == lower(drive))
+    }
+
+    /// The current directory of `drive`, given the text that was `kept` for it.
+    /// `None` when that text is no absolute path on this drive.
+    pub(super) fn dir_of_drive(drive: u16, kept: Option<Vec<u16>>) -> Option<Vec<u16>> {
+        let Some(dir) = kept else {
+            return Some(vec![drive, COLON, SEP]);
+        };
+        let path = dir.strip_prefix(&LITERAL).unwrap_or(&dir);
+        (is_on_drive(path, drive) && absolute(path).is_some()).then_some(dir)
     }
 
     /// The literal form of `path`, or `None` when it is to be used as it is.
@@ -535,6 +569,57 @@ mod tests {
         let parent = root.parent();
         assert_eq!(parent.open(), Path::new("/cur"));
         assert_eq!(parent.given(), Path::new("."));
+    }
+
+    /// `.` in place of a root would be the current directory.
+    #[test]
+    fn a_root_is_its_own_parent() {
+        let root = if cfg!(windows) { r"\\?\C:\" } else { "/" };
+        let parent = LiteralRoot::unconverted(PathBuf::from(root)).parent();
+        assert_eq!(parent.open(), Path::new(root));
+        assert_eq!(parent.given(), Path::new(root));
+        let nameless = LiteralRoot::unconverted(PathBuf::new()).parent();
+        assert_eq!(nameless.open(), Path::new("."));
+    }
+
+    /// `D:x` must not open the neighbour of the directory it names.
+    #[test]
+    fn the_directory_of_another_drive_keeps_its_last_dot() {
+        let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        for (kept, dir) in [
+            (Some(r"D:\other."), Some(r"D:\other.")),
+            (Some(r"\\?\d:\other "), Some(r"\\?\d:\other ")),
+            (None, Some(r"D:\")),
+            (Some(r"E:\other"), None),
+            (Some("D:other"), None),
+            (Some(""), None),
+        ] {
+            assert_eq!(
+                wide::dir_of_drive(u16::from(b'D'), kept.map(units)),
+                dir.map(units),
+                "{kept:?}"
+            );
+        }
+    }
+
+    /// A root is converted once. A path below it must not read the current
+    /// directory again, or a transfer would pay for it with every file.
+    #[test]
+    fn a_path_below_a_converted_root_reads_no_current_directory() {
+        let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let reads = |path: &str| {
+            let count = std::cell::Cell::new(0);
+            wide::literal(&units(path), |_| {
+                count.set(count.get() + 1);
+                Ok(units(r"C:\cur"))
+            })
+            .expect("current directory");
+            count.get()
+        };
+        assert_eq!(reads(r"\\?\C:\cur\dest\f."), 0);
+        assert_eq!(reads(r"C:\dest\f."), 0);
+        assert_eq!(reads(r"\\server\share\f."), 0);
+        assert_eq!(reads(r"dest\f."), 1);
     }
 
     #[test]
