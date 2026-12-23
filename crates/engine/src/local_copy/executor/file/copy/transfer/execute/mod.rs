@@ -868,14 +868,13 @@ pub(in crate::local_copy) fn execute_transfer_once(
     // old data." Only a copy that ran to its end is cut, so an interrupted one
     // keeps the rest of the old file. The sparse writer and the delta loop set
     // the length themselves.
-    let copy_result = copy_result.and_then(|outcome| {
-        if rewrites_whole && !use_sparse_writes && in_place_len.is_some() {
-            writer.set_len(outcome.literal_bytes()).map_err(|error| {
-                LocalCopyError::io("truncate destination file", destination, error)
-            })?;
-        }
-        Ok(outcome)
-    });
+    if let Ok(outcome) = &copy_result
+        && rewrites_whole
+        && !use_sparse_writes
+        && in_place_len.is_some()
+    {
+        cut_to_written_length(context, &writer, destination, outcome.literal_bytes());
+    }
     if context.take_literal_latch()
         && let Some(existing_guard) = guard.as_mut()
     {
@@ -1145,6 +1144,30 @@ pub(in crate::local_copy) fn execute_transfer_once(
     } else {
         TransferOutcome::Complete
     })
+}
+
+/// Sets the length of a file that was written in place, through the descriptor
+/// the data went to.
+///
+/// A refusal is one line for this file: the run goes on, the file still gets
+/// its attributes, and the exit code becomes 23.
+///
+/// upstream: receiver.c:668-671 - `rsyserr(FERROR_XFER, errno, "ftruncate
+/// failed on %s", full_fname(fname))`, with no `goto` after it.
+pub(super) fn cut_to_written_length(
+    context: &mut CopyContext,
+    writer: &fs::File,
+    destination: &Path,
+    written: u64,
+) {
+    if let Err(error) = writer.set_len(written) {
+        logging::escape::eprint_terminal_fmt(format_args!(
+            "rsync: [receiver] ftruncate failed on {}: {}",
+            full_fname(destination),
+            crate::local_copy::upstream_io_error(&error)
+        ));
+        context.record_create_error();
+    }
 }
 
 /// Finds a fuzzy delta basis for `destination` when the exact destination is

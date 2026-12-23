@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use ::metadata::MetadataOptions;
 
 use super::TransferFlags;
-use super::execute::execute_transfer_once;
+use super::execute::{cut_to_written_length, execute_transfer_once};
 use crate::local_copy::{
     CopyContext, DeltaBasis, LocalCopyExecution, LocalCopyOptions, LocalCopyProgress,
     LocalCopyRecord, LocalCopyRecordHandler,
@@ -1074,4 +1074,36 @@ fn append_sum_head_round_trips_the_kept_prefix_length() {
             "head {head:?} for a {length}-byte prefix"
         );
     }
+}
+
+/// A refused final cut marks the run as incomplete and does not stop it.
+/// A descriptor that is not open for writing makes the system refuse it.
+// upstream: receiver.c:668-671 `rsyserr(FERROR_XFER, ...)`, then the file goes on.
+#[test]
+fn a_refused_final_cut_is_reported_and_the_run_goes_on() {
+    let temp = TempDir::new().expect("tempdir");
+    let path = temp.path().join("f");
+    fs::write(&path, b"0123456789").expect("write");
+    let mut context = CopyContext::new(
+        LocalCopyExecution::Apply,
+        LocalCopyOptions::default(),
+        None,
+        temp.path().to_path_buf(),
+    );
+
+    let writable = OpenOptions::new().write(true).open(&path).expect("open");
+    cut_to_written_length(&mut context, &writable, &path, 4);
+    assert_eq!(fs::read(&path).expect("read"), b"0123");
+    assert!(
+        !context.create_error_occurred(),
+        "a cut that worked is no error"
+    );
+
+    let read_only = File::open(&path).expect("open");
+    cut_to_written_length(&mut context, &read_only, &path, 2);
+    assert_eq!(fs::read(&path).expect("read"), b"0123");
+    assert!(
+        context.create_error_occurred(),
+        "the refusal must give exit 23"
+    );
 }
