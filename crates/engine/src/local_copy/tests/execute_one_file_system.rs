@@ -136,7 +136,7 @@ fn one_file_system_copies_mount_point_directory_without_its_contents() {
 
 #[test]
 fn one_file_system_with_prune_empty_dirs_leaves_out_mount_points() {
-    // upstream: flist.c:3676-3741 - `-m` drops a directory with nothing below
+    // upstream: flist.c:3677-3741 - `-m` drops a directory with nothing below
     // it from the list. A `-x` mount point has no contents there, so neither it
     // nor a parent that holds nothing else is created.
     let temp = tempdir().expect("tempdir");
@@ -176,6 +176,61 @@ fn one_file_system_with_prune_empty_dirs_leaves_out_mount_points() {
     assert!(copied.join("kept/local.txt").exists());
     assert!(!copied.join("kept/mount_point").exists());
     assert!(!copied.join("only").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn one_file_system_with_prune_empty_dirs_keeps_an_existing_directory_as_it_is() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // upstream: flist.c:3677-3741 - the pruned mount point is not in the list,
+    // so a directory of its name in the destination never gets its attributes.
+    let temp = tempdir().expect("tempdir");
+    let mount = temp.path().join("source/mount_point");
+    let existing = temp.path().join("dest/source/mount_point");
+    for (dir, mode) in [(&mount, 0o700), (&existing, 0o755)] {
+        fs::create_dir_all(dir).expect("mkdir");
+        fs::write(dir.join("inside.txt"), b"content").expect("write");
+        fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+    fs::rename(existing.join("inside.txt"), existing.join("old.txt")).expect("rename");
+    set_file_mtime(&existing, FileTime::from_unix_time(1_000_000_000, 0)).expect("mtime");
+    fs::write(temp.path().join("source/local.txt"), b"same fs").expect("write local");
+
+    let operands = vec![
+        temp.path().join("source").into_os_string(),
+        temp.path().join("dest").into_os_string(),
+    ];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    with_device_id_override(
+        |path, _metadata| {
+            let mounted = path
+                .components()
+                .any(|c| c.as_os_str() == std::ffi::OsStr::new("mount_point"));
+            Some(if mounted { 2 } else { 1 })
+        },
+        || {
+            plan.execute_with_options(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default()
+                    .one_file_system(true)
+                    .prune_empty_dirs(true)
+                    .permissions(true)
+                    .times(true),
+            )
+        },
+    )
+    .expect("copy executes");
+
+    assert!(temp.path().join("dest/source/local.txt").exists());
+    let metadata = fs::metadata(&existing).expect("stat existing");
+    assert_eq!(metadata.permissions().mode() & 0o7777, 0o755);
+    assert_eq!(
+        FileTime::from_last_modification_time(&metadata).unix_seconds(),
+        1_000_000_000
+    );
+    assert!(existing.join("old.txt").exists());
+    assert!(!existing.join("inside.txt").exists());
 }
 
 #[test]

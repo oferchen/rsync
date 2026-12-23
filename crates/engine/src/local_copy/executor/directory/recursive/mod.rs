@@ -666,7 +666,7 @@ fn copy_directory_recursive_inner(
         )
     };
 
-    // upstream: flist.c:3676-3741 - `-m` drops every directory with nothing
+    // upstream: flist.c:3677-3741 - `-m` drops every directory with nothing
     // below it from the list, and a `-x` mount point is sent without contents.
     if prune_enabled && matches!(child_walk, ChildWalk::Never) {
         return Ok(false);
