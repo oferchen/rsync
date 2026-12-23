@@ -98,7 +98,6 @@ fn placeholder_action(
     context: &CopyContext,
     action: EntryAction,
     recorded_mode: u32,
-    keep_name: &mut bool,
 ) -> EntryAction {
     const S_IFMT: u32 = 0o170_000;
     if !matches!(action, EntryAction::CopyFile) || context.list_only_enabled() {
@@ -113,10 +112,7 @@ fn placeholder_action(
     };
     match special {
         (true, special) => special,
-        (false, _) => {
-            *keep_name = false;
-            EntryAction::SkipNonRegular
-        }
+        (false, _) => EntryAction::SkipNonRegular,
     }
 }
 
@@ -129,6 +125,10 @@ fn placeholder_action(
 /// An excluded directory is never descended into, `--prune-empty-dirs`
 /// included: upstream `flist.c:1735-1739` `make_file()` drops every excluded
 /// name before the receiving side prunes the finished list.
+///
+/// A non-regular entry that is only skipped keeps its name: upstream lists it,
+/// prints the notice when the generator reaches it (generator.c:2150-2156), and
+/// delete_in_dir() matches by name whatever the type (generator.c:378-381).
 fn decide_entry_action(
     context: &CopyContext,
     relative_path: &Path,
@@ -178,7 +178,6 @@ fn decide_entry_action(
         if context.links_enabled() || list_only || context.copy_unsafe_links_enabled() {
             return Ok(EntryAction::CopySymlink);
         }
-        *keep_name = false;
         return Ok(EntryAction::SkipNonRegular);
     }
 
@@ -186,7 +185,6 @@ fn decide_entry_action(
         if context.may_create_specials() || list_only {
             return Ok(EntryAction::CopyFifo);
         }
-        *keep_name = false;
         return Ok(EntryAction::SkipNonRegular);
     }
 
@@ -197,7 +195,6 @@ fn decide_entry_action(
         if context.may_create_devices() || list_only {
             return Ok(EntryAction::CopyDevice);
         }
-        *keep_name = false;
         return Ok(EntryAction::SkipNonRegular);
     }
 
@@ -388,7 +385,7 @@ pub(crate) fn plan_directory_entries<'a>(
         )?;
         #[cfg(all(unix, feature = "xattr"))]
         if let Some(recorded) = &recorded {
-            action = placeholder_action(context, action, recorded.mode, &mut keep_name);
+            action = placeholder_action(context, action, recorded.mode);
         }
 
         // When --copy-unsafe-links is active, the planner must dereference
@@ -415,7 +412,6 @@ pub(crate) fn plan_directory_entries<'a>(
                                         action = EntryAction::CopyFifo;
                                         metadata_override = Some(target_metadata);
                                     } else {
-                                        keep_name = false;
                                         action = EntryAction::SkipNonRegular;
                                         metadata_override = None;
                                     }
@@ -427,12 +423,10 @@ pub(crate) fn plan_directory_entries<'a>(
                                         action = EntryAction::CopyDevice;
                                         metadata_override = Some(target_metadata);
                                     } else {
-                                        keep_name = false;
                                         action = EntryAction::SkipNonRegular;
                                         metadata_override = None;
                                     }
                                 } else {
-                                    keep_name = false;
                                     action = EntryAction::SkipNonRegular;
                                     metadata_override = None;
                                 }
@@ -440,7 +434,9 @@ pub(crate) fn plan_directory_entries<'a>(
                             Err(_) => {
                                 // upstream: flist.c:1680-1685 - dangling symlink
                                 // whose target was to be dereferenced by
-                                // --copy-unsafe-links; log and skip.
+                                // --copy-unsafe-links; log and skip. It never
+                                // enters the file list, so its name protects
+                                // nothing from the delete pass.
                                 logging::escape::eprint_terminal_fmt(format_args!(
                                     "symlink has no referent: {}",
                                     entry.path.display()
@@ -471,7 +467,6 @@ pub(crate) fn plan_directory_entries<'a>(
             && !context.links_enabled()
             && !context.list_only_enabled()
         {
-            keep_name = false;
             action = EntryAction::SkipNonRegular;
         }
 
