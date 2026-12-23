@@ -100,6 +100,12 @@ impl Fixture {
         set_file_mtime(&path, FileTime::from_unix_time(time, 0)).expect("set fixture time");
     }
 
+    /// A directory next to `src` and `dest` that no copy may touch.
+    fn write_bystander(&self) {
+        self.write("bystander/f", OLD, OLD_TIME);
+        self.write("bystander/sub/x", OLD, OLD_TIME);
+    }
+
     /// A missing directory is a result of its own, not the same as an empty one.
     fn tree(&self, name: &str) -> Tree {
         let base = self.root.join(name);
@@ -508,7 +514,8 @@ fn remove_source_files_removes_the_file_and_not_its_neighbour() {
     });
 }
 
-/// Receives one file called `name` into an empty directory.
+/// Receives one file called `name` into an empty directory. The whole root is
+/// compared: only `dest` may change.
 fn receive_alone(report: &mut Report, route: Route, name: &str) {
     let fx = Fixture::new();
     let placeholder = "Q".repeat(name.len());
@@ -525,24 +532,24 @@ fn receive_alone(report: &mut Report, route: Route, name: &str) {
         FileTime::from_unix_time(1_000_000_000, 0),
     )
     .expect("set source time");
+    fx.write_bystander();
     let relay = Relay {
         from: &placeholder,
         to: name,
     };
+    let mut expected = fx.tree("");
     let out = fx.copy(route, &[], &fx.arg("src/"), &fx.arg("dest/"), relay);
     // On Windows `\` separates components. The parent is then not in the file
     // list, or the name holds a `..`, and the receiver refuses it.
     let refused = cfg!(windows) && name.contains('\\');
-    let expected = if refused {
-        Tree::new()
-    } else {
-        tree([(name, file(DELIVERED, DELIVERED_TIME))])
-    };
+    if !refused {
+        expected.insert(format!("dest/{name}"), file(DELIVERED, DELIVERED_TIME));
+    }
     report.check_code(
         &format!("{route:?} | {name:?}"),
         &out,
         (out.code != 0) == refused,
-        &[("dest", &fx.tree("dest"), &expected)],
+        &[("root", &fx.tree(""), &expected)],
     );
 }
 
@@ -602,6 +609,7 @@ fn a_name_of_dots_and_spaces_does_not_empty_the_destination() {
                 .expect("set source time");
                 fx.write("dest/keep", NEIGHBOUR, DELIVERED_TIME);
                 fx.write("dest/extra/x", OLD, OLD_TIME);
+                fx.write_bystander();
                 let relay = Relay {
                     from: &placeholder,
                     to: name,
