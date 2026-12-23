@@ -87,7 +87,8 @@ impl Fixture {
         slashed(&self.root.join(name))
     }
 
-    /// Everything outside `src` and `dest`, with file contents.
+    /// Everything outside `src` and `dest`, with file contents. The two
+    /// directories themselves count too: a name such as `...` could replace one.
     fn outside(&self) -> BTreeMap<String, Vec<u8>> {
         let mut found = BTreeMap::new();
         walk(&self.root, &self.root, &["src", "dest"], &mut found);
@@ -97,7 +98,10 @@ impl Fixture {
     fn inside(&self) -> BTreeMap<String, Vec<u8>> {
         let mut found = BTreeMap::new();
         let dest = self.root.join("dest");
-        walk(&dest, &dest, &[], &mut found);
+        // A destination that is gone is reported as a change outside.
+        if dest.is_dir() {
+            walk(&dest, &dest, &[], &mut found);
+        }
         found
     }
 }
@@ -115,12 +119,11 @@ fn walk(base: &Path, dir: &Path, skip: &[&str], found: &mut BTreeMap<String, Vec
     for entry in fs::read_dir(dir).expect("read directory") {
         let path = entry.expect("directory entry").path();
         let name = slashed(path.strip_prefix(base).expect("path below base"));
-        if skip.contains(&name.as_str()) {
-            continue;
-        }
         if path.is_dir() {
+            if !skip.contains(&name.as_str()) {
+                walk(base, &path, skip, found);
+            }
             found.insert(name, Vec::new());
-            walk(base, &path, skip, found);
         } else {
             found.insert(name, fs::read(&path).expect("read file"));
         }

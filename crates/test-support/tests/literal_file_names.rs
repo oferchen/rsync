@@ -1220,6 +1220,38 @@ fn every_form_of_a_windows_path_keeps_the_names_apart() {
     report.finish();
 }
 
+/// The names stay apart on a share too, whichever side opens it.
+#[cfg(windows)]
+#[test]
+fn a_share_as_destination_keeps_the_names_apart() {
+    let mut report = Report::default();
+    for route in ROUTES {
+        for special in SPECIAL {
+            let fx = Fixture::new();
+            fx.write(&format!("src/{VICTIM}"), NEIGHBOUR, NEIGHBOUR_TIME);
+            fx.write(
+                &format!("src/{}", sent_as(route, special)),
+                DELIVERED,
+                DELIVERED_TIME,
+            );
+            fx.write(&format!("dest/{VICTIM}"), NEIGHBOUR, NEIGHBOUR_TIME);
+            // The administrative share of the drive.
+            let dest = format!("//localhost/{}", fx.arg("dest").replacen(':', "$", 1));
+            let out = fx.copy(route, &[], &fx.arg("src/"), &dest, into_special(special));
+            let expected = tree([
+                (VICTIM, file(NEIGHBOUR, NEIGHBOUR_TIME)),
+                (special, file(DELIVERED, DELIVERED_TIME)),
+            ]);
+            report.check(
+                &format!("{route:?} | {special:?}"),
+                &out,
+                &[("dest", &fx.tree("dest"), &expected)],
+            );
+        }
+    }
+    report.finish();
+}
+
 /// A receiver on Windows stores `a:b` with U+F03A in place of the colon, as
 /// Cygwin does. Cygwin turns it back when it reads the name (cygwin:
 /// strfuncs.cc sys_wcstombs()), so a copy back gives `a:b` again.
