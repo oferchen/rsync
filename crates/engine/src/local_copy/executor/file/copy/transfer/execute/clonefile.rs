@@ -202,11 +202,11 @@ pub(super) fn try_clone(
         {
             Ok(result) if result.is_zero_copy() => Some(result.method),
             Ok(_) => {
-                super::remove_failed_copy(source, destination);
+                let _ = std::fs::remove_file(destination);
                 None
             }
             Err(_) => {
-                super::remove_failed_copy(source, destination);
+                let _ = std::fs::remove_file(destination);
                 None
             }
         };

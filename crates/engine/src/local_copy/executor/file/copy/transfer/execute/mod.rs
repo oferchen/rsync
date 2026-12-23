@@ -34,7 +34,7 @@ fn is_confinement_refusal(error: &std::io::Error) -> bool {
 /// A file cannot be copied onto itself. The destination is then the source, and
 /// removing it could destroy the only copy. The file identity decides, because
 /// two paths can name one file. Without an identity the file stays.
-#[cfg(any(test, windows, target_os = "macos"))]
+#[cfg(any(test, windows))]
 fn remove_failed_copy(source: &Path, destination: &Path) {
     let file = |path| fast_io::same_fs::file_identity(path).map(|id| (id.volume_id, id.file_index));
     if let (Some(kept), Some(left)) = (file(source), file(destination))
