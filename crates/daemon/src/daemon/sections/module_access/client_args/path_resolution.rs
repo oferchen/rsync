@@ -153,8 +153,20 @@ fn collapse_module_relative(tail: &str, relative_paths: bool) -> String {
 /// `sanitize_path()` folds only what `/` separates. The name is split as text:
 /// `Path` reads no `/` in a name that begins with `\\?\`.
 fn climbing_separators(name: &str) -> std::borrow::Cow<'_, str> {
-    let climbs = cfg!(windows) && name.split(['/', '\\']).any(|part| part == "..");
-    if climbs {
+    if name.split(['/', '\\']).any(|part| part == "..") {
+        slashes_only(name)
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
+}
+
+/// Returns `name` with `/` for every `\` if both separate on this platform.
+///
+/// `sanitize_path()` then drops every `.` and empty part, so a rule is asked
+/// about the name that is opened: on Windows `hid\.\f` is `hid/f`. Not for an
+/// operand, whose `\` can escape a wildcard.
+fn slashes_only(name: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) && name.contains('\\') {
         std::borrow::Cow::Owned(name.replace('\\', "/"))
     } else {
         std::borrow::Cow::Borrowed(name)
@@ -374,18 +386,23 @@ fn join_module_relative(
 /// The two halves of [`join_module_relative`] in the form Windows joins safely.
 ///
 /// A `\\?\` root reads only `\` as a separator and takes no `.` or empty part.
+/// Below any other root a `/./` stays, because `--relative` splits there.
 #[cfg(windows)]
 fn windows_module_join(root: &std::path::Path, tail: &str) -> (std::path::PathBuf, String) {
     use std::path::Component;
 
-    let sanitized = filters::sanitize_path::sanitize_path_keep_dot_dirs(&climbing_separators(tail));
-    let name = protocol::flist::stored_name(&sanitized);
-    let name = name.trim_start_matches(['/', '\\']);
-    let name = if name == "." { "" } else { name };
     let literal = matches!(
         root.components().next(),
         Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim()
     );
+    let sanitized = if literal {
+        filters::sanitize_path::sanitize_path(&slashes_only(tail))
+    } else {
+        filters::sanitize_path::sanitize_path_keep_dot_dirs(&climbing_separators(tail))
+    };
+    let name = protocol::flist::stored_name(&sanitized);
+    let name = name.trim_start_matches(['/', '\\']);
+    let name = if name == "." { "" } else { name };
     if literal {
         (root.join(""), name.replace('/', "\\"))
     } else {

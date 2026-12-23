@@ -437,6 +437,8 @@ fn a_hidden_file_is_not_served_under_another_name() {
             "secret:s",
             "hid/f",
             r"hid\f",
+            r"hid\.\f",
+            r"hid\\f",
         ] {
             let cell = Cell::new();
             cell.write("src/seen", "seen");

@@ -6358,6 +6358,10 @@ mod module_access_tests {
             let root = std::path::Path::new(root);
             for (name, below) in [
                 ("a/f", r"a\f"),
+                ("a/./f", r"a\f"),
+                (r"a\.\f", r"a\f"),
+                ("a//f", r"a\f"),
+                (r"a\\f", r"a\f"),
                 (r"C:\x", "C\u{f03a}\\x"),
                 ("C:x", "C\u{f03a}x"),
                 (r"\x", "x"),
@@ -6406,7 +6410,14 @@ mod module_access_tests {
         std::fs::write(temp.path().join("hid/rules"), "- x\n").expect("write rules");
         let root = fast_io::literal_path(temp.path()).expect("literal root");
         let hide = [FilterRuleWireFormat::exclude("/hid/rules".to_owned())];
-        for name in [r"hid/rules", r"hid\rules", r"x\..\hid\rules"] {
+        for name in [
+            r"hid/rules",
+            r"hid\rules",
+            r"x\..\hid\rules",
+            r".\hid\rules",
+            r"hid\.\rules",
+            r"hid\\rules",
+        ] {
             let args = [format!("--exclude-from={name}")];
             assert!(
                 matches!(
