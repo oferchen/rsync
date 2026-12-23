@@ -112,7 +112,8 @@ fn copy(program: &Path, root: &Path, route: Route, options: &[&str]) -> Output {
         .arg("-e")
         .arg(&rsh)
         .arg(format!("--rsync-path={program_name}"))
-        .args([from, to])
+        .arg(from)
+        .arg(to)
         .output()
         .expect("run rsync")
 }
@@ -417,17 +418,17 @@ fn what_has_no_rules_is_passed_over() {
             ] {
                 let dir = fixture();
                 let root = dir.path();
-                let mut listeners = Vec::new();
                 for side in ["src", "dst"] {
                     let rules = root.join(side).join("m/.rules");
                     match kind {
                         "directory" => fs::create_dir(&rules).expect("mkdir"),
-                        "socket" => listeners.push(UnixListener::bind(&rules).expect("bind")),
+                        // The socket stays after its listener is closed.
+                        "socket" => drop(UnixListener::bind(&rules).expect("bind")),
                         "link to /dev/null" => symlink("/dev/null", &rules).expect("symlink"),
                         "link to itself" => symlink(".rules", &rules).expect("symlink"),
                         _ => {
                             fs::write(&rules, "- *\n").expect("write");
-                            fs::set_permissions(&rules, fs::Permissions::from_mode(0))
+                            fs::set_permissions(&rules, fs::Permissions::from_mode(0o000))
                                 .expect("chmod");
                             if fs::read(&rules).is_ok() {
                                 // Root reads the file whatever its mode is.
