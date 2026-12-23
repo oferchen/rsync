@@ -184,6 +184,11 @@ impl CopyContext<'_> {
         if allow_creation {
             return self.clear_obstructing_non_directory(parent, existing);
         }
+        // upstream: generator.c:1882-1886 - outside --relative a directory below
+        // the root is its own earlier entry, which took the obstacle's place.
+        if !self.relative_paths_enabled() && self.parent_relative_to_destination(parent).is_some() {
+            return Ok(());
+        }
         self.replace_parent_entry_forbidden(parent, existing)
     }
 
