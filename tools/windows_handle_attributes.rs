@@ -143,12 +143,27 @@ fn acls(root: &Path) -> io::Result<()> {
         }
         let b = root.join(format!("aclf-{what}"));
         let d = tree(&b)?;
-        let r1 = set_acl(To::Path(&d.join("f")), PLAIN, flag);
+        let r = set_acl(To::Path(&d.join("f")), PLAIN, flag);
         let one = acl_of(&d.join("f"));
-        fs::write(d.join("k"), b"1")?;
-        let h = at(&place(&d)?, "k", READ_CONTROL | WRITE_DAC, 1)?;
-        let r2 = set_acl(To::Handle(&h), PLAIN, flag);
-        println!("ACL file {what}: path {r1:?} handle {r2:?} same {} read by handle same {:?}", one == acl_of(&d.join("k")), acl_of_handle(&h).map(|t| t == one));
+        println!("ACL file {what}: path {r:?} {one}");
+        for (n, access) in [("k0", 0), ("k1", READ_ATTR), ("k2", LIST), ("k3", LIST | READ_ATTR), ("k4", 0x1F_01FF & !SYNC)] {
+            fs::write(d.join(n), b"1")?;
+            let by_path = format!("p{n}");
+            fs::write(d.join(&by_path), b"1")?;
+            let r1 = set_acl(To::Path(&d.join(&by_path)), PLAIN, flag);
+            let h = at(&place(&d)?, n, READ_CONTROL | WRITE_DAC | access, 1)?;
+            let r2 = set_acl(To::Handle(&h), PLAIN, flag);
+            let (p, q) = (acl_of(&d.join(&by_path)), acl_of(&d.join(n)));
+            println!("ACL file {what} access {access:#x}: path {r1:?} handle {r2:?} same {}", p == q);
+            if p != q { println!("  path   {p}\n  handle {q}"); }
+            println!("  read by handle same as by path {:?}", acl_of_handle(&h).map(|t| t == q));
+            // The usual way to open: Win32, by path, with the same access.
+            let w = format!("w{n}");
+            fs::write(d.join(&w), b"1")?;
+            let h = OpenOptions::new().access_mode(READ_CONTROL | WRITE_DAC | access).share_mode(7).custom_flags(0x0200_0000).open(d.join(&w))?;
+            let r3 = set_acl(To::Handle(&h), PLAIN, flag);
+            println!("  Win32 handle {r3:?} same {}", acl_of(&d.join(&w)) == p);
+        }
     }
     // The directory is moved away while its parent is held, a link takes the name.
     let b = root.join("moved");
