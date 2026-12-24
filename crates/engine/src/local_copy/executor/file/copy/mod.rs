@@ -138,17 +138,21 @@ pub(crate) fn copy_file(
         // directory is rmdir'd and the file placed with no options at all, and
         // a populated one is refused out loud at exit 23.
         //
-        // Multi-source merges are the exception: flist.c:3310-3324
-        // flist_sort_and_clean() drops the colliding regular file and keeps the
-        // directory, so the entry never reaches recv_generator at all and a file
-        // contributed by one source must never blow away a directory
-        // contributed by another. That skip is kept below, with the explicit
-        // --force override upstream's flist merge does not have.
-        let recurse = context.force_replacements_enabled()
-            || (!context.multi_source() && context.options().delete_extraneous());
-        if context.multi_source() && !context.force_replacements_enabled() {
+        // The number of source operands plays no part. When two operands hold a
+        // file and a directory of one name, flist_sort_and_clean() keeps the
+        // directory (flist.c:3617-3636); `claim_destination()` applies that
+        // rule before the file gets here. It does not see the directories of
+        // --relative operands and followed symlinks, so there the file is
+        // skipped rather than let it clear another operand's directory.
+        let unseen_directories = context.multi_source()
+            && (context.sender_options().relative_paths_enabled()
+                || context.copy_links_enabled()
+                || context.copy_dirlinks_enabled()
+                || context.copy_unsafe_links_enabled());
+        if unseen_directories && !context.force_replacements_enabled() {
             return Ok(true);
         }
+        let recurse = context.force_replacements_enabled() || context.options().delete_extraneous();
         if !crate::local_copy::clear_directory_obstacle(
             context,
             destination,

@@ -46,7 +46,7 @@ fn force_file_replaces_non_empty_directory() {
 // therefore rmdir'd and the file written, with no --force.
 //
 // The flist.c:3606-3625 rule this cell used to cite is the MULTI-SOURCE merge -
-// see `force_disabled_multi_source_keeps_the_directory` - and a single source
+// see `a_directory_from_another_source_wins_over_a_file` - and a single source
 // never reaches it. Measured against rsync 3.5.1.
 #[test]
 fn force_disabled_file_replaces_an_empty_directory_in_recursive_copy() {
@@ -184,7 +184,7 @@ fn force_replaces_file_entry_with_directory_during_recursive_copy() {
 // This cell used to assert the opposite - that the directory survived and the
 // file was silently dropped at exit 0 - citing flist.c:3606-3625. That
 // citation is the MULTI-SOURCE merge rule (see
-// `force_disabled_multi_source_keeps_the_directory` below); it does not reach
+// `a_directory_from_another_source_wins_over_a_file` below); it does not reach
 // a single-source recursive copy, where the file is in the flist and the
 // generator makes room for it. Measured against rsync 3.5.1.
 #[test]
@@ -217,46 +217,211 @@ fn force_disabled_recursive_copy_replaces_an_empty_directory() {
     );
 }
 
-// The multi-source exception the cell above used to claim for itself.
-//
-// upstream: flist.c:3617-3636 flist_sort_and_clean() drops the colliding
-// regular file and keeps the directory, so the entry never reaches
-// recv_generator and the destination directory is left alone at exit 0.
-#[test]
-fn force_disabled_multi_source_keeps_the_directory() {
+/// Two sources, `plain/` and `with_item/`, over a destination that already has
+/// a directory `item`. `with_item` holds `item` as a file, or as a directory
+/// when `collide` is set (`plain` then holds the file). Returns the exit code
+/// with the path of `item`.
+fn copy_two_sources_over_a_directory(
+    collide: bool,
+    populated: bool,
+    options: LocalCopyOptions,
+) -> (tempfile::TempDir, std::path::PathBuf, i32) {
     let temp = tempdir().expect("tempdir");
-    let first = temp.path().join("first");
-    let second = temp.path().join("second");
-    fs::create_dir_all(&first).expect("create first source");
-    fs::create_dir_all(second.join("item")).expect("create second source dir");
-    fs::write(first.join("item"), b"file-data").expect("write colliding file");
-    fs::write(second.join("item/child"), b"child").expect("write child");
+    let plain = temp.path().join("plain");
+    let with_item = temp.path().join("with_item");
+    fs::create_dir_all(&plain).expect("create plain");
+    fs::write(plain.join("other"), b"other").expect("write other");
+    fs::create_dir_all(&with_item).expect("create with_item");
+    if collide {
+        fs::write(plain.join("item"), b"file-data").expect("write colliding file");
+        fs::create_dir_all(with_item.join("item")).expect("create colliding directory");
+        fs::write(with_item.join("item").join("child"), b"child").expect("write child");
+    } else {
+        fs::write(with_item.join("item"), b"file-data").expect("write item");
+    }
 
     let dest_root = temp.path().join("dest");
-    fs::create_dir_all(dest_root.join("item")).expect("create conflicting directory");
+    let item = dest_root.join("item");
+    fs::create_dir_all(&item).expect("create conflicting directory");
+    if populated {
+        fs::write(item.join("old"), b"old").expect("write old");
+    }
 
-    let mut first_operand = first.into_os_string();
-    first_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let mut second_operand = second.into_os_string();
-    second_operand.push(std::path::MAIN_SEPARATOR.to_string());
-    let operands = vec![
-        first_operand,
-        second_operand,
-        dest_root.clone().into_os_string(),
-    ];
-    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
-
-    plan.execute_with_options(
-        LocalCopyExecution::Apply,
-        LocalCopyOptions::default().force_replacements(false),
-    )
-    .expect("the colliding file is dropped, not an error");
-
-    assert!(
-        dest_root.join("item").is_dir(),
-        "a file contributed by one source must never blow away a directory \
-         contributed by another"
+    let mut operands: Vec<_> = [plain, with_item]
+        .into_iter()
+        .map(|source| {
+            let mut operand = source.into_os_string();
+            operand.push(std::path::MAIN_SEPARATOR.to_string());
+            operand
+        })
+        .collect();
+    operands.push(dest_root.clone().into_os_string());
+    let exit_code = LocalCopyPlan::from_operands(&operands)
+        .expect("plan")
+        .execute_with_options(LocalCopyExecution::Apply, options)
+        .map_or_else(|error| error.exit_code(), |_| 0);
+    assert_eq!(
+        fs::read(dest_root.join("other")).expect("read other"),
+        b"other",
+        "the other source still lands"
     );
+    (temp, item, exit_code)
+}
+
+/// A name only one source holds makes way exactly as in a single-source copy.
+/// Skipping it leaves the file uncopied at exit 0.
+///
+/// upstream: generator.c:2189-2194 calls `delete_item()` whatever the number of
+/// operands; DEL_RECURSE comes from --delete or --force alone.
+#[test]
+fn a_file_from_one_of_two_sources_makes_way() {
+    let delete = LocalCopyOptions::default().delete(true);
+    let force = LocalCopyOptions::default().force_replacements(true);
+    for (name, populated, options) in [
+        (
+            "no option, empty directory",
+            false,
+            LocalCopyOptions::default(),
+        ),
+        ("--delete, empty directory", false, delete.clone()),
+        ("--delete, populated directory", true, delete),
+        ("--force, populated directory", true, force),
+    ] {
+        let (_temp, item, exit_code) = copy_two_sources_over_a_directory(false, populated, options);
+        assert_eq!(exit_code, 0, "{name}");
+        assert_eq!(
+            fs::read(&item).unwrap_or_else(|error| panic!("{name}: item not copied: {error}")),
+            b"file-data",
+            "{name}"
+        );
+    }
+}
+
+/// Without --delete or --force a populated directory is refused, never emptied,
+/// and the run says so with exit 23.
+///
+/// upstream: delete.c:271-285 prints "could not make way for new regular file".
+#[test]
+fn a_file_from_one_of_two_sources_does_not_empty_a_directory_unasked() {
+    let (_temp, item, exit_code) =
+        copy_two_sources_over_a_directory(false, true, LocalCopyOptions::default());
+    assert_eq!(exit_code, 23, "the file was not copied");
+    assert_eq!(fs::read(item.join("old")).expect("old stays"), b"old");
+}
+
+/// The control: when the other source holds a DIRECTORY of that name, the file
+/// is dropped from the list and never makes way, under any option.
+///
+/// upstream: flist.c:3617-3636 flist_sort_and_clean().
+#[test]
+fn a_directory_from_another_source_wins_over_a_file() {
+    for options in [
+        LocalCopyOptions::default(),
+        LocalCopyOptions::default().delete(true),
+        LocalCopyOptions::default().force_replacements(true),
+    ] {
+        let (_temp, item, exit_code) = copy_two_sources_over_a_directory(true, false, options);
+        assert_eq!(exit_code, 0);
+        assert_eq!(
+            fs::read(item.join("child")).expect("the directory's contents land"),
+            b"child"
+        );
+    }
+}
+
+/// The same rule under --relative, where the two names meet through the `/./`
+/// marker. Both operand orders keep the directory and its contents.
+///
+/// upstream: flist.c:3617-3636 flist_sort_and_clean().
+#[test]
+fn a_directory_from_another_relative_source_wins_over_a_file() {
+    for directory_first in [false, true] {
+        for options in [
+            LocalCopyOptions::default(),
+            LocalCopyOptions::default().delete(true),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let with_file = temp.path().join("f");
+            let with_dir = temp.path().join("d");
+            fs::create_dir_all(&with_file).expect("create f");
+            fs::write(with_file.join("x"), b"file-data").expect("write file");
+            fs::create_dir_all(with_dir.join("x")).expect("create d/x");
+            fs::write(with_dir.join("x").join("child"), b"child").expect("write child");
+            let dest_root = temp.path().join("dest");
+            fs::create_dir_all(dest_root.join("x")).expect("create dest/x");
+            fs::write(dest_root.join("x").join("old"), b"old").expect("write old");
+
+            let mut operands: Vec<_> = [&with_file, &with_dir]
+                .into_iter()
+                .map(|root| root.join(".").join("x").into_os_string())
+                .collect();
+            if directory_first {
+                operands.reverse();
+            }
+            operands.push(dest_root.clone().into_os_string());
+            LocalCopyPlan::from_operands(&operands)
+                .expect("plan")
+                .execute_with_options(LocalCopyExecution::Apply, options.relative_paths(true))
+                .unwrap_or_else(|error| {
+                    panic!("directory_first={directory_first}: the file is dropped: {error}")
+                });
+            assert_eq!(
+                fs::read(dest_root.join("x").join("child")).expect("the directory's contents stay"),
+                b"child",
+                "directory_first={directory_first}"
+            );
+        }
+    }
+}
+
+/// The same rule when the directory is a symlink the options follow: the list
+/// holds it as a directory.
+///
+/// upstream: flist.c:3617-3636 flist_sort_and_clean().
+#[cfg(unix)]
+#[test]
+fn a_followed_symlink_to_a_directory_wins_over_a_file() {
+    for options in [
+        LocalCopyOptions::default(),
+        LocalCopyOptions::default().delete(true),
+    ] {
+        // The link is met inside a source directory, or is the operand itself.
+        for (options, below) in [
+            (options.clone().copy_links(true), ""),
+            (options.clone().copy_links(true), "x"),
+            (options.clone().links(true).copy_dirlinks(true), ""),
+            (options.links(true).copy_dirlinks(true), "x"),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let with_link = temp.path().join("l");
+            let with_file = temp.path().join("f");
+            let target = temp.path().join("target");
+            for dir in [&with_link, &with_file, &target] {
+                fs::create_dir_all(dir).expect("create source directory");
+            }
+            fs::write(target.join("child"), b"child").expect("write child");
+            std::os::unix::fs::symlink(&target, with_link.join("x")).expect("create symlink");
+            fs::write(with_file.join("x"), b"file-data").expect("write file");
+            let dest_root = temp.path().join("dest");
+            fs::create_dir_all(dest_root.join("x")).expect("create dest/x");
+            fs::write(dest_root.join("x").join("old"), b"old").expect("write old");
+
+            let operands = [
+                with_link.join(below).into_os_string(),
+                with_file.join("").into_os_string(),
+                dest_root.clone().into_os_string(),
+            ];
+            LocalCopyPlan::from_operands(&operands)
+                .expect("plan")
+                .execute_with_options(LocalCopyExecution::Apply, options)
+                .expect("the file is dropped, not refused");
+            assert_eq!(
+                fs::read(dest_root.join("x").join("child")).expect("the directory's contents stay"),
+                b"child",
+                "operand below the source directory: {below:?}"
+            );
+        }
+    }
 }
 
 #[test]
