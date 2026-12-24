@@ -39,7 +39,7 @@ fn receiver_filter_chain_protects_from_deletion() {
     ctx.set_filter_chain(::filters::FilterChain::new(global));
 
     let mut writer = TestDeletionWriter;
-    let (stats, _, _) = ctx
+    let (stats, _) = ctx
         .delete_extraneous_files(
             dest,
             #[cfg(unix)]
@@ -91,7 +91,7 @@ fn receiver_filter_chain_empty_allows_all_deletions() {
 
     // Empty filter chain - all deletions should proceed
     let mut writer = TestDeletionWriter;
-    let (stats, _, _) = ctx
+    let (stats, _) = ctx
         .delete_extraneous_files(
             dest,
             #[cfg(unix)]
@@ -147,7 +147,7 @@ fn single_char_wildcard_exclude_does_not_block_top_level_deletion() {
     ctx.set_filter_chain(::filters::FilterChain::new(global));
 
     let mut writer = TestDeletionWriter;
-    let (stats, _, _) = ctx
+    let (stats, _) = ctx
         .delete_extraneous_files(
             dest,
             #[cfg(unix)]
@@ -215,7 +215,7 @@ fn implied_non_content_subdir_is_not_scanned_for_deletion() {
         .push(FileEntry::new_file("subdir/file".into(), 11, 0o644));
 
     let mut writer = TestDeletionWriter;
-    let (stats, _, _) = ctx
+    let (stats, _) = ctx
         .delete_extraneous_files(
             dest,
             #[cfg(unix)]
@@ -346,7 +346,7 @@ fn delete_ordinary_subdir_succeeds_with_no_io_error() {
     let sandbox = Arc::new(::fast_io::DirSandbox::open_root(&dest).expect("open sandbox"));
 
     let mut writer = TestDeletionWriter;
-    let (stats, io_error_bits, _) = ctx
+    let (stats, io_error_bits) = ctx
         .delete_extraneous_files(&dest, Some(&sandbox), &mut writer)
         .expect("delete pass must not surface io::Error on legitimate trees");
 
@@ -424,7 +424,7 @@ fn delete_below_an_escaping_dir_symlink_removes_nothing() {
     let sandbox = Arc::new(::fast_io::DirSandbox::open_root(&dest).expect("open sandbox"));
 
     let mut writer = TestDeletionWriter;
-    let (stats, _io_error_bits, _victims) = ctx
+    let (stats, _io_error_bits) = ctx
         .delete_extraneous_files(&dest, Some(&sandbox), &mut writer)
         .expect("a refused removal is reported, not fatal");
 

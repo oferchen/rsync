@@ -344,6 +344,8 @@ struct FatalReportState {
     /// fork, which decides the process the trailer names.
     /// upstream: main.c:1077 do_recv()
     fork_point: Arc<core::server::ForkPoint>,
+    /// The root of the served module, which no reported name may show.
+    module_root: Option<core::server::ServedRoot>,
 }
 
 /// Runs the daemon server body via the threaded
@@ -370,7 +372,7 @@ fn run_daemon_transfer(
     // even when the client exits on the first frame and its remote shell
     // takes this process down with it (cleanup.c:203-204 kill_all()).
     let fatal_report = move |error: &io::Error, code: i32| {
-        let lines = fatal_lines(error, code, role, &report.fork_point);
+        let lines = fatal_lines(error, code, role, report);
         if let Some(log) = log_sink {
             log_fatal_lines(log, &lines);
             report.logged.store(true, Ordering::Relaxed);
@@ -402,21 +404,28 @@ fn log_fatal_lines(log: &SharedLogSink, lines: &[Vec<u8>]) {
 /// `code`: the cause, when upstream prints one, then the `rsync error:` trailer.
 ///
 /// The trailer names the process upstream's `who_am_i()` would: a receiver is
-/// the lone `Receiver` until `fork_point` is marked, and after it the
+/// the lone `Receiver` until the fork point is marked, and after it the
 /// generator, the process upstream's fatal stat and %stat errors come from,
 /// or the receiver child for its own commit failures. The brand is the daemon
 /// binary's own, from argv[0].
+///
+/// A per-directory filter file is named relative to the module.
 ///
 /// upstream: rsync.c:987-995 who_am_i(), main.c:1077 do_recv()
 fn fatal_lines(
     error: &io::Error,
     code: i32,
     role: ServerRole,
-    fork_point: &core::server::ForkPoint,
+    report: &FatalReportState,
 ) -> Vec<Vec<u8>> {
     let brand = branding::detect_brand(std::env::args_os().next().as_deref());
-    let role = core::exit_code::server_who(role, fork_point, error);
+    let role = core::exit_code::server_who(role, &report.fork_point, error);
     let code = core::exit_code::ExitCode::from_raw(code);
+    let in_module = filters::PerDirMergeStop::of(error).map(|stop| {
+        let root = report.module_root.as_ref();
+        stop.relative_to(&root.map_or_else(Vec::new, |root| vec![root.path(), root.canonical()]))
+    });
+    let error = in_module.as_ref().unwrap_or(error);
     core::exit_code::fatal_report_lines(error, code, role, brand)
 }
 
@@ -596,7 +605,10 @@ fn execute_transfer(
     // exchanges (NDX_DONE, stats, goodbye) when TCP backpressure occurs,
     // causing 10-second hangs. Standard I/O handles partial writes correctly,
     // matching upstream rsync's socket I/O model.
-    let report = FatalReportState::default();
+    let report = FatalReportState {
+        module_root: config.connection.served_root.clone(),
+        ..FatalReportState::default()
+    };
     let result = run_daemon_transfer(
         config,
         handshake,
@@ -682,7 +694,7 @@ fn execute_transfer(
                 && code != 0
                 && !report.logged.load(Ordering::Relaxed)
             {
-                log_fatal_lines(log, &fatal_lines(&err, code, role, &report.fork_point));
+                log_fatal_lines(log, &fatal_lines(&err, code, role, &report));
             }
             Err(code)
         }

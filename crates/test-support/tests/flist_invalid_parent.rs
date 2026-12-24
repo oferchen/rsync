@@ -420,9 +420,8 @@ fn lists_a_real_sender_produces_transfer_unchanged() {
 
 /// WHY: below protocol 31 the abort is not announced, so a daemon must close
 /// the connection at once or the client waits forever for file requests.
-/// Upstream's abort runs in the generator, which waits for the peer
-/// (`noop_io_until_death()`) only at protocol 31 and up, because
-/// `am_receiver` is clear there (cleanup.c:247-259). A real sender omits the
+/// Upstream's abort runs in the generator, which never waits for the peer: its
+/// input is the receiver's pipe (main.c:1150-1157). A real sender omits the
 /// implied directories under `-R --no-implied-dirs` below protocol 30
 /// (flist.c:2779-2780, :2994), so no relay is needed. Measured against a
 /// rsync 3.5.2 daemon: the client prints the abort and the generator
