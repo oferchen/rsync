@@ -13,6 +13,7 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -22,15 +23,15 @@ use filetime::FileTime;
 use tempfile::TempDir;
 use test_support::file_times::set_file_mtime;
 
-#[cfg(target_os = "linux")]
-const REFUSED: &str = "Too many levels of symbolic links (40)";
-#[cfg(not(target_os = "linux"))]
-const REFUSED: &str = "Too many levels of symbolic links (62)";
-
 const SKIPPING: &str = "*** Skipping any contents from this failed directory ***";
 
 /// 2001-09-09T01:46:40Z, so that a changed time cannot be missed.
 const OLD: i64 = 1_000_000_000;
+
+/// The C library's text for `errno`, which differs between glibc and musl.
+fn errno_text(errno: i32) -> String {
+    logging::upstream_errno_text(&io::Error::from_raw_os_error(errno))
+}
 
 /// `src/`, `out/` and `dst/` with `dst/sub -> ../out`, a link that leaves the
 /// destination. `src/z` sorts after everything below `src/sub`.
@@ -142,11 +143,13 @@ impl Outcome {
 }
 
 fn refused(what: &str, name: &str) -> String {
-    format!("rsync: [generator] {what} \"|{name} failed: {REFUSED}")
+    let refused = errno_text(libc::ELOOP);
+    format!("rsync: [generator] {what} \"|{name} failed: {refused}")
 }
 
 fn unexamined(name: &str) -> String {
-    format!("rsync: [generator] recv_generator: failed to stat \"|{name}\": {REFUSED}")
+    let refused = errno_text(libc::ELOOP);
+    format!("rsync: [generator] recv_generator: failed to stat \"|{name}\": {refused}")
 }
 
 fn as_strs(lines: &[String]) -> Vec<&str> {
@@ -501,7 +504,7 @@ fn a_dangling_link_in_a_parents_place_is_replaced() {
 /// the first failure is the one of the entry itself.
 #[test]
 fn without_implied_directories_a_dangling_link_stays() {
-    let missing = "No such file or directory (2)";
+    let missing = errno_text(libc::ENOENT);
     let mkstemp = "mkstemp \"|/dst/sub/.f.XXXXXX\" failed: ";
     let open = "open \"|/dst/sub/f\" failed: ";
     let rename = "rename \"|/tmp/f.XXXXXX\" -> \"sub/f\": ";
