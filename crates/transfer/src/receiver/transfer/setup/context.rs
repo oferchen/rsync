@@ -1288,8 +1288,8 @@ impl ReceiverContext {
     ///
     /// An empty list takes the same branch with no entry to rename: upstream
     /// enters the operand's parent, dry run or not, and neither creates nor
-    /// looks into the operand. A client never gets there with an empty list
-    /// (`main.c:1443`).
+    /// looks into the operand. A client handed an empty list ends before the
+    /// result is used (`main.c:1443`).
     ///
     /// Behaviour is unchanged when:
     ///
@@ -1325,7 +1325,7 @@ impl ReceiverContext {
     ) -> PathBuf {
         use std::path::Path;
 
-        if file_count > 1 || trailing_slash || self.is_empty_client_flist(file_count) {
+        if file_count > 1 || trailing_slash {
             return dest_dir;
         }
         if self.config.flags.list_only {
