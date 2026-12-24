@@ -486,7 +486,7 @@ fn make_room(ctx: &ReceiverContext, dest: &Path, name: &str) -> bool {
 /// has run its sweep yet: symlinks are made before it, files after.
 ///
 /// With `--delete-after` no pass has run, so the root's device still decides
-/// and the two directories swap roles.
+/// and the ordinary `x/sub` stays too.
 ///
 /// upstream: delete.c:109, :144-152 with the `filesystem_dev` of
 /// generator.c:351-361.
@@ -508,7 +508,7 @@ fn a_directory_in_the_way_is_emptied_on_the_filesystem_of_its_own_directory() {
             let cell = (timing, swept);
             assert!(!make_room(&ctx, dest, "top/x"), "{cell:?}");
             assert!(!exists(dest, "top/x/stale"), "{cell:?}");
-            assert_eq!(exists(dest, "top/x/m/extra"), !late, "{cell:?}");
+            assert!(exists(dest, "top/x/m/extra"), "{cell:?}");
             assert_eq!(exists(dest, "top/x/sub/extra"), late, "{cell:?}");
         }
     }
@@ -632,6 +632,66 @@ fn a_missing_operand_is_deleted_on_the_filesystem_of_the_pass() {
 
         assert!(!exists(dest, "zz/stale"), "{timing:?}");
         assert_eq!(exists(dest, "zz/sub/extra"), survives, "{timing:?}");
+    }
+}
+
+/// A missing operand may itself be a mount point: it is entered. A mount inside
+/// it is not, also when it is on the filesystem of the pass.
+///
+/// upstream: generator.c:1786-1790 calls delete_item() without a look at the
+/// mount flag; delete.c:144-152 applies to its contents only.
+#[test]
+fn a_missing_operand_on_a_mount_point_is_entered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    populate(dest, &["zz/old", "zz/m/old", "top/f"]);
+    let mut missing = file("zz");
+    missing.set_mode(0);
+    let mut config = config(dest, Timing::During);
+    config.file_selection.delete_missing_args = true;
+    let mut ctx = receiver(config, vec![missing, top("top"), file("top/f")]);
+    mount(&mut ctx, dest, &[("zz", MOUNT), ("zz/m", ROOT)]);
+
+    ctx.process_missing_args_sentinels(dest, None, &mut TestDeletionWriter)
+        .unwrap();
+
+    assert!(!exists(dest, "zz/old"));
+    assert!(exists(dest, "zz/m/old"));
+}
+
+/// `a/c` is listed last, so the delayed replay measures `a/y` against its
+/// filesystem and keeps `a/y/sub`. The mount `a/y/mnt` is on that very
+/// filesystem and is not entered either: `-x` asks to stay on one filesystem.
+///
+/// upstream: generator.c:300-313 and :351-361.
+#[test]
+fn a_delayed_replay_enters_no_mount_of_the_last_filesystem() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    populate(
+        dest,
+        &[
+            "a/old",
+            "a/y/old",
+            "a/y/sub/old",
+            "a/y/mnt/old",
+            "a/c/z/old",
+        ],
+    );
+    let mut ctx = receiver(config(dest, Timing::Delay), vec![top("a"), top("a/c")]);
+    mount(
+        &mut ctx,
+        dest,
+        &[("a", MOUNT), ("a/c", OTHER), ("a/y/mnt", OTHER)],
+    );
+
+    sweep(&mut ctx, dest, Timing::Delay);
+
+    for victim in ["a/old", "a/y/old", "a/c/z"] {
+        assert!(!exists(dest, victim), "{victim}");
+    }
+    for survivor in ["a/y/sub/old", "a/y/mnt/old"] {
+        assert!(exists(dest, survivor), "{survivor}");
     }
 }
 

@@ -1188,15 +1188,18 @@ impl ReceiverContext {
     ) -> io::Result<(DeleteStats, i32, Vec<DeletedEntry>)> {
         let remembered = self.delayed_capped_deletions.take();
         let deletion_chain = self.delete_pass_chain();
+        #[cfg(unix)]
+        let last_listed = self
+            .delete_devices
+            .borrow()
+            .as_ref()
+            .map(|devices| engine::delete::MountBoundary::new(devices.current()));
         let mut state = self.capped_delete_state(
             dest_dir,
             #[cfg(unix)]
             sandbox.map(std::sync::Arc::as_ref),
             #[cfg(unix)]
-            self.delete_devices
-                .borrow()
-                .as_ref()
-                .map(engine::delete::DeleteDevices::current),
+            None,
             self.config.deletion.max_delete.unwrap_or(u64::MAX),
             u64::from(self.effective_del_stats().total()),
             writer,
@@ -1207,6 +1210,12 @@ impl ReceiverContext {
             candidates,
         } in remembered
         {
+            #[cfg(unix)]
+            {
+                let follow = self.config.flags.keep_dirlinks || dir == dest_dir;
+                state.boundary_dev =
+                    last_listed.map(|boundary| boundary.within(self.dest_device(&dir, follow)));
+            }
             for candidate in candidates {
                 state.delete_item(
                     &candidate.rel,
@@ -1281,7 +1290,7 @@ impl ReceiverContext {
             };
             #[cfg(unix)]
             {
-                state.boundary_dev = self.make_room_device(dest_dir, name);
+                state.boundary_dev = self.make_room_boundary(dest_dir, name, &target);
             }
             state.delete_item(
                 name,
@@ -1326,6 +1335,21 @@ impl ReceiverContext {
         } else {
             &self.deletion_filter_chain
         }
+    }
+
+    /// The boundary for what lies inside `path`, the destination of `name`,
+    /// which is removed outside the delete pass. With `-x` no mount inside
+    /// `path` is entered; `path` itself is not judged here. `None` without `-x`,
+    /// before any lookup.
+    #[cfg(unix)]
+    fn make_room_boundary(
+        &self,
+        dest_dir: &Path,
+        name: &Path,
+        path: &Path,
+    ) -> Option<engine::delete::MountBoundary> {
+        let pass = self.make_room_device(dest_dir, name)?;
+        Some(engine::delete::MountBoundary::new(pass).within(self.dest_device(path, false)))
     }
 
     /// The device a directory must be on to be removed with `name`, an entry
@@ -1457,7 +1481,7 @@ impl ReceiverContext {
         &'w self,
         dest_dir: &'w Path,
         #[cfg(unix)] sandbox: Option<&'w fast_io::DirSandbox>,
-        #[cfg(unix)] boundary_dev: Option<u64>,
+        #[cfg(unix)] boundary_dev: Option<engine::delete::MountBoundary>,
         limit: u64,
         deleted: u64,
         writer: &'w mut W,
@@ -2579,7 +2603,7 @@ impl ReceiverContext {
                 if boundary.is_none() {
                     continue;
                 }
-                state.boundary_dev = boundary;
+                state.boundary_dev = boundary.map(engine::delete::MountBoundary::new);
             }
             let Some(keep) = dir_children.get(dir_relative) else {
                 continue;
@@ -2779,7 +2803,7 @@ impl ReceiverContext {
             #[cfg(unix)]
             sandbox,
             #[cfg(unix)]
-            boundary_dev: self.make_room_device(dest_dir, relative),
+            boundary_dev: self.make_room_boundary(dest_dir, relative, path),
             limit: self.config.deletion.max_delete.unwrap_or(u64::MAX),
             deleted: u64::from(self.effective_del_stats().total()),
             skipped: 0,
@@ -2863,12 +2887,13 @@ struct CappedDeleteState<'w, W: ?Sized> {
     #[cfg(unix)]
     sandbox: Option<&'w fast_io::DirSandbox>,
     /// `--one-file-system` boundary device: that of the directory the pass is
-    /// in, or the transfer root's outside the pass.
+    /// in, or the transfer root's outside the pass. A removal measured against
+    /// another directory than its own enters nothing (`MountBoundary::within`).
     /// `Some` only when `-x` is active; a directory entry whose device differs
     /// is a mount point that must be preserved and pins its parent as
     /// non-empty. See [`crosses_mount_boundary`].
     #[cfg(unix)]
-    boundary_dev: Option<u64>,
+    boundary_dev: Option<engine::delete::MountBoundary>,
     limit: u64,
     /// Successful deletions so far - the global cap counter
     /// (upstream `stats.deleted_files`).
@@ -3338,8 +3363,8 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
 ///   `FLAG_MOUNT_DIR` on the dest dirlist entry.
 /// - `generator.c:331` - `delete_in_dir()` skips a `FLAG_MOUNT_DIR` directory.
 #[cfg(unix)]
-fn crosses_mount_boundary(boundary_dev: u64, entry_dev: u64) -> bool {
-    entry_dev != boundary_dev
+fn crosses_mount_boundary(boundary: engine::delete::MountBoundary, entry_dev: u64) -> bool {
+    !boundary.admits(entry_dev)
 }
 
 /// Tests for the server-vs-local routing of a deletion notification, encoding
@@ -3558,17 +3583,17 @@ mod tests {
 
         // Same device as the transfer root: on-filesystem, safe to delete.
         assert!(
-            !crosses_mount_boundary(ROOT_DEV, ROOT_DEV),
+            !crosses_mount_boundary(engine::delete::MountBoundary::new(ROOT_DEV), ROOT_DEV),
             "an entry on the transfer-root device must remain deletable",
         );
 
         // Different device: a mounted filesystem the delete pass must preserve.
         assert!(
-            crosses_mount_boundary(ROOT_DEV, 0x20),
+            crosses_mount_boundary(engine::delete::MountBoundary::new(ROOT_DEV), 0x20),
             "an entry on a foreign device is a mount point and must be preserved",
         );
         assert!(
-            crosses_mount_boundary(ROOT_DEV, 0),
+            crosses_mount_boundary(engine::delete::MountBoundary::new(ROOT_DEV), 0),
             "device 0 still differs from the boundary and must be preserved",
         );
     }
