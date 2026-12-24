@@ -22,6 +22,8 @@ pub(crate) use create_failure::{full_fname, report as report_generator_failure};
 pub(crate) use create_failure::{report_link_failure, report_symlink_failure};
 pub(crate) use directory::ChecksumCache;
 pub(crate) use directory::ScanRoot;
+#[cfg(unix)]
+pub(crate) use directory::path_below_anchor;
 pub(crate) use directory::{
     capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level, is_device,
     is_fifo, wire_order_key,

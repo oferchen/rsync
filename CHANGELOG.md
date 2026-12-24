@@ -86,6 +86,7 @@ The other seven have no PR to list: CVE-2026-53801, 70455, 70457 and 70460 are f
 - Every non-daemon receiver walks its destination, refuses an untrusted destination symlink with exit 3 and upstream's diagnostic, and keeps the walked directory pinned for data writes. Metadata calls after a swap are still path-based, so CVE-2026-53796 stays partially fixed (#8071, #8201)
 - Anchor the receiver's directory, link and special probes, basis and destination opens, backup, listing and partial-dir cleanup, and destination stats through the held destination parent, with one held parent shared by the sandbox and metadata apply (CVE-2026-53796, #8228)
 - Open sender file content beneath the held source root, and refuse a replaced root with `ELOOP` (CVE-2026-53797, #8120)
+- A local copy of a directory named without a slash (`c` instead of `./c` or a full path) no longer follows a subdirectory that is replaced by a symlink during the run. Before, files from outside the source were copied, exit 0. With `--delete`, an empty source directory named this way that may be read but not searched (mode 400 or 600) is now an error (exit 23) and the old files are kept, as in rsync 3.5.2 (#9610, #9607)
 
 **Daemon**
 - A QUIC daemon sends a stateless Retry once 100 handshakes are in flight, so a spoofed handshake flood cannot make it hold state; the `quic retry = auto|always|never` directive selects the policy (#8229)
