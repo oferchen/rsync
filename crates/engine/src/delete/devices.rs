@@ -66,9 +66,52 @@ impl DeleteDevices {
     }
 }
 
+/// The filesystem a directory met during a removal must be on to be entered.
+#[derive(Clone, Copy, Debug)]
+pub struct MountBoundary {
+    device: u64,
+    /// No directory may be entered, not even one on `device`.
+    closed: bool,
+}
+
+impl MountBoundary {
+    /// The boundary of a pass that is on `device`.
+    #[must_use]
+    pub const fn new(device: u64) -> Self {
+        Self {
+            device,
+            closed: false,
+        }
+    }
+
+    /// Narrows the boundary for what is removed from a directory on
+    /// `directory`, `None` when its device is not known.
+    ///
+    /// A `--delete-delay` replay measures every directory against the last one
+    /// the pass listed (upstream: generator.c:300-313). When that is on another
+    /// filesystem, plain subdirectories count as mount points and stay. `-x`
+    /// asks to stay on one filesystem, so one that is mounted among them is not
+    /// entered either, whichever it is.
+    #[must_use]
+    pub fn within(self, directory: Option<u64>) -> Self {
+        Self {
+            closed: self.closed || directory != Some(self.device),
+            ..self
+        }
+    }
+
+    /// Whether a directory on `device` may be entered.
+    ///
+    /// upstream: flist.c:1719 - `st.st_dev != filesystem_dev`.
+    #[must_use]
+    pub const fn admits(self, device: u64) -> bool {
+        !self.closed && device == self.device
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::DeleteDevices;
+    use super::{DeleteDevices, MountBoundary};
 
     const ROOT: u64 = 1;
     const MOUNT: u64 = 2;
@@ -110,6 +153,19 @@ mod tests {
             MOUNT,
             "an earlier device is current again"
         );
+    }
+
+    /// A replay that ended on another filesystem enters nothing in an earlier
+    /// directory: neither its own subdirectories nor a mount of the last one.
+    #[test]
+    fn a_boundary_left_by_another_directory_admits_nothing() {
+        let boundary = MountBoundary::new(MOUNT);
+        assert!(boundary.admits(MOUNT) && !boundary.admits(ROOT));
+        assert!(boundary.within(Some(MOUNT)).admits(MOUNT));
+        for directory in [Some(ROOT), None] {
+            let narrowed = boundary.within(directory);
+            assert!(!narrowed.admits(MOUNT) && !narrowed.admits(ROOT));
+        }
     }
 
     /// Without any top directory only the starting filesystem is open.

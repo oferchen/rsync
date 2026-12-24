@@ -357,6 +357,9 @@ pub(crate) struct CopyContext<'a> {
     /// once (generator.c:1924-1927), so the second visit must not re-sweep -
     /// under `--dry-run` a re-sweep would even report the same deletion twice.
     swept_directories: HashSet<PathBuf>,
+    /// The missing operands under `--delete-missing-args`. See
+    /// `is_missing_operand`.
+    missing_operands: HashSet<PathBuf>,
     /// Destinations of the command-line directories under `-x --delete`, each
     /// with whether this run creates it. See `note_delete_top_dir`.
     #[cfg(unix)]

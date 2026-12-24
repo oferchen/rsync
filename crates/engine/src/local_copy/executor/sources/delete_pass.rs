@@ -1,6 +1,8 @@
 //! What upstream's delete pass knows ahead of the walk: the directories it
 //! visits and the source read errors that end it.
 
+#[cfg(unix)]
+use std::collections::HashSet;
 use std::fs::{self, FileType, Metadata};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -31,8 +33,12 @@ fn decides_before_walk_ends(context: &CopyContext) -> bool {
 /// The name of `operand` below the destination root; empty for one that names
 /// its contents.
 fn pass_dir_name(context: &CopyContext, operand: &ListedOperand) -> PathBuf {
-    operand
-        .listed
+    listed_name(context, operand.listed.as_deref())
+}
+
+/// The name below the destination root of the operand listed as `listed`.
+pub(super) fn listed_name(context: &CopyContext, listed: Option<&Path>) -> PathBuf {
+    listed
         .iter()
         .flat_map(|listed| listed.components())
         .filter(|part| matches!(part, Component::Normal(_)))
@@ -40,6 +46,41 @@ fn pass_dir_name(context: &CopyContext, operand: &ListedOperand) -> PathBuf {
             transcode_filename_component(part.as_os_str(), context.options().iconv()).into_owned()
         })
         .collect()
+}
+
+/// Tells `context` the names `--delete-missing-args` deletes. Must be called
+/// before the first deletion.
+pub(super) fn note_missing_operands(context: &mut CopyContext, operands: &[ListedOperand]) {
+    let names = operands
+        .iter()
+        .filter(|operand| operand.missing)
+        .map(|operand| pass_dir_name(context, operand))
+        .collect();
+    context.set_missing_operands(names);
+}
+
+/// Tells `context` which command-line directories lie inside an earlier
+/// `--relative` one. They are not walked again (`source_root_already_covered`),
+/// but they open their filesystem to the delete pass of `-x` like any other.
+///
+/// upstream: flist.c:3005-3007 marks each operand FLAG_TOP_DIR.
+#[cfg(unix)]
+pub(super) fn note_covered_operands(context: &mut CopyContext, operands: &[ListedOperand]) {
+    if !context.sender_options().relative_paths_enabled()
+        || !context.one_file_system_enabled()
+        || context.options().delete_timing().is_none()
+    {
+        return;
+    }
+    let root = context.destination_root().to_path_buf();
+    let mut earlier = HashSet::new();
+    for operand in operands.iter().filter(|operand| operand.expands) {
+        if operand.path.ancestors().any(|dir| earlier.contains(dir)) {
+            let name = pass_dir_name(context, operand);
+            context.note_covered_delete_top_dir(&root.join(name));
+        }
+        earlier.insert(operand.path.as_path());
+    }
 }
 
 /// Ends the delete pass where upstream does when one of several operands cannot

@@ -302,7 +302,9 @@ fn probe_directory(
         Err(error) => return Err(LocalCopyError::io("read directory", directory, error)),
     };
     let omits_mount_points = listing_omits_mount_points(context);
-    let boundary_dev = context.make_room_device(directory);
+    let boundary_dev = context
+        .make_room_device(directory)
+        .map(crate::delete::MountBoundary::new);
     for entry in entries {
         let entry =
             entry.map_err(|error| LocalCopyError::io("read directory", directory, error))?;

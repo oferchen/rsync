@@ -54,6 +54,19 @@ impl CopyContext<'_> {
     #[cfg(not(unix))]
     pub(super) fn note_delete_top_dir(&mut self, _destination: &Path) {}
 
+    /// Records the destination of a command-line directory that lies below an
+    /// earlier one, whose walk covers it. The walk reaches it in list order, so
+    /// the pass goes on from the filesystem it is on. Must be called before the
+    /// first walk.
+    ///
+    /// upstream: flist.c:3631 merges the flags of a directory listed twice.
+    #[cfg(unix)]
+    pub(super) fn note_covered_delete_top_dir(&mut self, destination: &Path) {
+        let created = self.delete_dir_device(destination).is_none();
+        self.delete_top_dirs
+            .insert(destination.to_path_buf(), created);
+    }
+
     /// Records a directory below an operand that this run is about to create.
     /// Must be called before it is created.
     ///
@@ -402,6 +415,22 @@ impl CopyContext<'_> {
     #[cfg(not(unix))]
     pub(super) fn delete_pass_device(&self) -> Option<u64> {
         None
+    }
+
+    /// The boundary for what lies inside the extraneous entries of
+    /// `destination`. A `--delete-delay` replay runs after the pass has gone on
+    /// to other directories; see `MountBoundary::within`.
+    pub(super) fn removal_boundary(
+        &self,
+        destination: &Path,
+    ) -> Option<crate::delete::MountBoundary> {
+        let boundary = crate::delete::MountBoundary::new(self.delete_pass_device()?);
+        #[cfg(unix)]
+        if self.options.delete_timing() == Some(DeleteTiming::Delay) {
+            return Some(boundary.within(self.delete_dir_device(destination)));
+        }
+        let _ = destination;
+        Some(boundary)
     }
 
     /// The device an entry must be on to be removed at `path`, outside the pass:

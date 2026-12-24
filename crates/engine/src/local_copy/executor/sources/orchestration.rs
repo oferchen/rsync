@@ -26,9 +26,9 @@ use super::super::refuse_populated_directory;
 use super::super::{
     emit_cannot_convert_filename, name_is_convertible, transcode_filename_component,
 };
+use super::delete_pass::{listed_name, note_missing_operands, note_operand_read_errors};
 #[cfg(unix)]
-use super::delete_pass::note_delete_pass_dirs;
-use super::delete_pass::note_operand_read_errors;
+use super::delete_pass::{note_covered_operands, note_delete_pass_dirs};
 use super::destination::{
     created_destination_entry, ensure_destination_directory, enter_destination,
     make_single_entry_parent, query_destination_state,
@@ -831,6 +831,9 @@ pub(crate) fn copy_sources(
                 }
             }
 
+            note_missing_operands(context, &operands);
+            #[cfg(unix)]
+            note_covered_operands(context, &operands);
             note_operand_read_errors(context, plan, &operands)?;
 
             // Build the ordered work list. Upstream accumulates every source into
@@ -1249,8 +1252,12 @@ fn process_single_source(
     // the distinct file because no earlier flist entry produced it - only a source
     // physically inside an already-walked directory is truly redundant. Guarded on
     // `--relative` (without it operands map to distinct basenames and never
-    // overlap in the destination).
-    if relative_root.is_some() && context.source_root_already_covered(source_path) {
+    // overlap in the destination). A missing operand was in no walk: under
+    // `--delete-missing-args` it still has its own entry to delete.
+    if relative_root.is_some()
+        && context.source_root_already_covered(source_path)
+        && !context.is_missing_operand(&listed_name(context, relative_root.as_deref()))
+    {
         return Ok(());
     }
 

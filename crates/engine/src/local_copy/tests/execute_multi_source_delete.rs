@@ -1077,3 +1077,53 @@ mod delete_with_a_failing_operand {
         }
     }
 }
+
+/// `b/x` does not exist in the source and lies below the operand `b`. Under
+/// `--delete-missing-args` it is still deleted, whichever comes first.
+///
+/// Measured with rsync 3.5.2: `-rR OPTION --delete-missing-args b b/x dst/`,
+/// exit 0. upstream: flist.c:2962-2966 and generator.c:1786-1793.
+#[test]
+fn a_missing_relative_operand_below_another_operand_is_deleted() {
+    let base = || {
+        LocalCopyOptions::default()
+            .relative_paths(true)
+            .delete_missing_args(true)
+    };
+    for operands in [["b", "b/x"], ["b/x", "b"]] {
+        for (name, options, old_stays) in [
+            ("--force", base().force_replacements(true), true),
+            ("--delete", base().delete_during(), false),
+            ("--delete-before", base().delete_before(true), false),
+            ("--delete-after", base().delete_after(true), false),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let source = temp.path().join("s");
+            let dest = temp.path().join("d");
+            fs::create_dir_all(source.join("b/k")).expect("source");
+            fs::write(source.join("b/f"), b"new").expect("source file");
+            fs::create_dir_all(dest.join("b/x/y")).expect("destination");
+            for old in ["b/old", "b/x/old", "b/x/y/old"] {
+                fs::write(dest.join(old), b"old").expect("old file");
+            }
+            let mut args: Vec<OsString> = operands
+                .iter()
+                .map(|operand| {
+                    let mut arg = source.clone().into_os_string();
+                    arg.push("/./");
+                    arg.push(operand);
+                    arg
+                })
+                .collect();
+            args.push(dest.clone().into_os_string());
+            LocalCopyPlan::from_operands(&args)
+                .expect("plan")
+                .execute_with_options(LocalCopyExecution::Apply, options)
+                .expect("copy succeeds");
+            let cell = format!("{name} {operands:?}");
+            assert!(!dest.join("b/x").exists(), "b/x must go: {cell}");
+            assert_eq!(dest.join("b/old").exists(), old_stays, "b/old: {cell}");
+            assert!(dest.join("b/f").is_file(), "b/f is copied: {cell}");
+        }
+    }
+}

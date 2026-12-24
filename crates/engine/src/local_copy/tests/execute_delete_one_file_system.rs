@@ -979,6 +979,74 @@ mod delete_one_file_system {
         fixture.check(&["gone/in/f"], &["gone/r"], Timing::During);
     }
 
+    /// `b/x` is gone from the source and lies below the operand `b`. It is
+    /// still a missing argument: the pass over `b` leaves its name alone, and
+    /// its own visit measures it against the device the pass is on. With
+    /// `--delete-after` that is the root's, so `b/x/y` looks like a mount point.
+    ///
+    /// upstream: generator.c:381, generator.c:1786-1793 and main.c:783.
+    #[test]
+    fn a_missing_operand_below_another_is_left_to_its_own_visit() {
+        for operands in [["b", "b/x"], ["b/x", "b"]] {
+            for timing in TIMINGS {
+                for level in [1, 2] {
+                    let fixture = Fixture::new(
+                        &["b/f"],
+                        &["b/old", "b/x/old", "b/x/y/old"],
+                        &[("b", MOUNT)],
+                    );
+                    fixture.run(
+                        &operands,
+                        LocalCopyExecution::Apply,
+                        options(timing)
+                            .with_one_file_system_level(level)
+                            .relative_paths(true)
+                            .delete_missing_args(true),
+                    );
+                    let cell = (operands, timing, level);
+                    if timing == Timing::After {
+                        fixture.check(&["b/f", "b/x/y/old"], &["b/old", "b/x/old"], cell);
+                    } else {
+                        fixture.check(&["b/f"], &["b/old", "b/x"], cell);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `a/c` lies below the operand `a` and is an operand too, so it opens its
+    /// filesystem and is swept. The delayed replay then measures `a/y` against
+    /// it and keeps `a/y/sub`. The mount `a/y/mnt` is on that very filesystem:
+    /// rsync 3.5.2 empties it, but `-x` asks to stay out of it.
+    ///
+    /// upstream: flist.c:3631, generator.c:300-313 and :351-361.
+    #[test]
+    fn a_delayed_replay_enters_no_mount_of_the_last_filesystem() {
+        for (operands, last) in [(["a", "a/c"], "a/c"), (["a", "c"], "c")] {
+            for mounted in [false, true] {
+                let stale = format!("{last}/z/old");
+                let mut dest = vec!["a/old", "a/y/old", "a/y/sub/old", stale.as_str()];
+                let mut mounts = vec![("a", MOUNT), (last, OTHER)];
+                if mounted {
+                    dest.push("a/y/mnt/old");
+                    mounts.push(("a/y/mnt", OTHER));
+                }
+                let copied = format!("{last}/g");
+                let fixture = Fixture::new(&["a/f", &copied], &dest, &mounts);
+                fixture.run(
+                    &operands,
+                    LocalCopyExecution::Apply,
+                    options(Timing::Delay).relative_paths(true),
+                );
+                let cell = (operands, mounted);
+                fixture.check(&["a/y/sub/old"], &["a/old", "a/y/old", &stale], cell);
+                if mounted {
+                    fixture.check(&["a/y/mnt/old"], &[], cell);
+                }
+            }
+        }
+    }
+
     /// A nested directory that cannot be listed still gets its rmdir, as a busy
     /// mount point does, so an unreadable empty one goes with its parent.
     ///

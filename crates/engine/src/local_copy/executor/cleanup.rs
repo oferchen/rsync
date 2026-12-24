@@ -25,7 +25,7 @@ const PARALLEL_DELETION_MATCH_THRESHOLD: usize = 64;
 use super::{full_fname, report_generator_failure};
 use crate::delete::{
     DeleteContext, DeleteEntry, DeleteEntryKind, DeleteFailure, DeleteFs, DeletePlan,
-    DeletePlanMap, EMITTER_PARTIAL_EXIT_CODE, RealDeleteFs,
+    DeletePlanMap, EMITTER_PARTIAL_EXIT_CODE, MountBoundary, RealDeleteFs,
 };
 use crate::local_copy::{CopyContext, LocalCopyAction, LocalCopyError, LocalCopyRecord};
 
@@ -58,8 +58,8 @@ fn normalize_filename_for_compare(name: &OsStr) -> OsString {
 ///   `FLAG_MOUNT_DIR` on the dest dirlist entry.
 /// - `generator.c:337` - `delete_in_dir()` skips a `FLAG_MOUNT_DIR` directory.
 #[cfg(unix)]
-fn crosses_mount_boundary(boundary_dev: u64, entry_dev: u64) -> bool {
-    entry_dev != boundary_dev
+fn crosses_mount_boundary(boundary: MountBoundary, entry_dev: u64) -> bool {
+    !boundary.admits(entry_dev)
 }
 
 /// Whether `path` (a destination entry of type `file_type`) is a mount point the
@@ -78,7 +78,7 @@ fn crosses_mount_boundary(boundary_dev: u64, entry_dev: u64) -> bool {
 /// [`report_unstatable_entry`] says so.
 #[cfg(unix)]
 fn is_delete_mount_point(
-    boundary_dev: Option<u64>,
+    boundary_dev: Option<MountBoundary>,
     held: &HeldDir,
     path: &Path,
     file_type: impl Into<fast_io::EntryFileType>,
@@ -100,7 +100,7 @@ fn is_delete_mount_point(
 /// enforce, so no destination entry is ever treated as a mount point.
 #[cfg(not(unix))]
 fn is_delete_mount_point(
-    _boundary_dev: Option<u64>,
+    _boundary_dev: Option<MountBoundary>,
     _held: &HeldDir,
     _path: &Path,
     _file_type: impl Into<fast_io::EntryFileType>,
@@ -141,7 +141,7 @@ pub(super) fn listing_omits_mount_points(context: &CopyContext) -> bool {
 /// cannot be looked up stays listed, and the check before its removal reports it.
 pub(super) fn is_unlisted_mount_point(
     context: &CopyContext,
-    boundary_dev: Option<u64>,
+    boundary_dev: Option<MountBoundary>,
     path: &Path,
     file_type: fs::FileType,
 ) -> bool {
@@ -620,7 +620,7 @@ fn remove_plan_capped(
     // mount point nested inside a doomed subtree is preserved and pins its
     // parent, matching upstream delete.c:144-152. `build_plan_for_directory`
     // already excluded direct-child mounts, so this guards the deeper levels.
-    let boundary_dev = context.delete_pass_device();
+    let boundary_dev = context.removal_boundary(destination);
 
     // Entries are visited in upstream `delete_in_dir` emission order (the
     // reverse-sorted order `sort_by_name` locks in) so the prefix that
@@ -835,7 +835,7 @@ fn remove_top_entry_capped(
     relative: &Path,
     skipped: &mut u64,
     reach: Reach,
-    boundary_dev: Option<u64>,
+    boundary_dev: Option<MountBoundary>,
     listed_as: Option<DeleteEntryKind>,
 ) -> Result<(), LocalCopyError> {
     let metadata = match fast_io::destination_at::symlink_metadata(path) {
@@ -898,7 +898,7 @@ fn remove_entry_capped(
     victim: Victim<'_>,
     skipped: &mut u64,
     reach: Reach,
-    boundary_dev: Option<u64>,
+    boundary_dev: Option<MountBoundary>,
 ) -> Result<bool, LocalCopyError> {
     context.enforce_timeout()?;
     let Victim {
@@ -1223,7 +1223,7 @@ fn remove_children_capped(
     path: &Path,
     entry_relative: &Path,
     skipped: &mut u64,
-    boundary_dev: Option<u64>,
+    boundary_dev: Option<MountBoundary>,
 ) -> Result<Option<bool>, LocalCopyError> {
     // Peel the directory's contents depth-first in upstream reverse-sorted
     // order before considering the directory itself.
@@ -1313,7 +1313,9 @@ pub(crate) fn clear_make_room_contents_capped(
     destination: &Path,
     relative: &Path,
 ) -> Result<bool, LocalCopyError> {
-    let boundary_dev = context.make_room_device(destination);
+    let boundary_dev = context
+        .make_room_device(destination)
+        .map(MountBoundary::new);
     let mut skipped = 0u64;
     let cleared =
         remove_children_capped(context, destination, relative, &mut skipped, boundary_dev)?
@@ -1336,7 +1338,7 @@ pub(crate) fn delete_named_entry(
     path: &Path,
     relative: &Path,
 ) -> Result<(), LocalCopyError> {
-    let boundary_dev = context.make_room_device(path);
+    let boundary_dev = context.make_room_device(path).map(MountBoundary::new);
     let mut skipped = 0u64;
     remove_top_entry_capped(
         context,
@@ -1539,7 +1541,7 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
         .map(OsStr::to_os_string);
 
     // `None` unless `-x` is active, so the common delete pass is unaffected.
-    let boundary_dev = context.delete_pass_device();
+    let boundary_dev = context.delete_pass_device().map(MountBoundary::new);
     let omits_mount_points = listing_omits_mount_points(context);
 
     // Phase A (serial): scan the destination in readdir order and collect the
@@ -1576,6 +1578,11 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
             Some(base) => base.join(&name_path),
             None => name_path.clone(),
         };
+        // upstream: generator.c:381 - a missing argument is in the file list,
+        // so the pass leaves its name to the visit of the argument.
+        if context.is_missing_operand(&entry_relative) {
+            continue;
+        }
         let file_type = entry.file_type().map_err(|error| {
             LocalCopyError::io(
                 "inspect extraneous destination entry",
@@ -2500,15 +2507,15 @@ mod mount_boundary_tests {
     fn mount_boundary_predicate_distinguishes_devices() {
         const ROOT_DEV: u64 = 0x10;
         assert!(
-            !crosses_mount_boundary(ROOT_DEV, ROOT_DEV),
+            !crosses_mount_boundary(MountBoundary::new(ROOT_DEV), ROOT_DEV),
             "an entry on the transfer-root device must remain deletable",
         );
         assert!(
-            crosses_mount_boundary(ROOT_DEV, 0x20),
+            crosses_mount_boundary(MountBoundary::new(ROOT_DEV), 0x20),
             "an entry on a foreign device is a mount point and must be preserved",
         );
         assert!(
-            crosses_mount_boundary(ROOT_DEV, 0),
+            crosses_mount_boundary(MountBoundary::new(ROOT_DEV), 0),
             "device 0 still differs from the boundary and must be preserved",
         );
     }
@@ -2553,7 +2560,12 @@ mod mount_boundary_tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let dir_type = fs::symlink_metadata(temp.path()).expect("stat").file_type();
         let missing = temp.path().join("missing");
-        let answer = is_delete_mount_point(Some(1), &HeldDir::default(), &missing, dir_type);
+        let answer = is_delete_mount_point(
+            Some(MountBoundary::new(1)),
+            &HeldDir::default(),
+            &missing,
+            dir_type,
+        );
         assert_eq!(
             answer.expect_err("no answer").kind(),
             io::ErrorKind::NotFound
@@ -2599,21 +2611,31 @@ mod mount_boundary_tests {
                 );
                 // Foreign-device directory: a mount point, preserved.
                 assert!(
-                    is_delete_mount_point(Some(ROOT_DEV), &HeldDir::default(), &mnt_dir, mnt_ft)
-                        .expect("stat"),
+                    is_delete_mount_point(
+                        Some(MountBoundary::new(ROOT_DEV)),
+                        &HeldDir::default(),
+                        &mnt_dir,
+                        mnt_ft
+                    )
+                    .expect("stat"),
                     "a foreign-device directory must be treated as a mount point",
                 );
                 // Same-device directory: ordinary extraneous entry, deletable.
                 assert!(
-                    !is_delete_mount_point(Some(ROOT_DEV), &HeldDir::default(), &same_dir, same_ft)
-                        .expect("stat"),
+                    !is_delete_mount_point(
+                        Some(MountBoundary::new(ROOT_DEV)),
+                        &HeldDir::default(),
+                        &same_dir,
+                        same_ft
+                    )
+                    .expect("stat"),
                     "a same-device directory must remain deletable",
                 );
                 // A non-directory on a foreign device is not a mount point:
                 // upstream restricts FLAG_MOUNT_DIR to S_ISDIR (flist.c:1729).
                 assert!(
                     !is_delete_mount_point(
-                        Some(ROOT_DEV),
+                        Some(MountBoundary::new(ROOT_DEV)),
                         &HeldDir::default(),
                         &foreign_file,
                         file_ft

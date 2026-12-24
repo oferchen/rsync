@@ -17,6 +17,8 @@ pub(super) struct ListedOperand {
     pub(super) index: usize,
     pub(super) path: PathBuf,
     occurrences: usize,
+    /// Whether it does not exist and `--delete-missing-args` lists it.
+    pub(super) missing: bool,
     /// Whether it is a directory; a `--delete-missing-args` entry is not.
     pub(super) is_dir: bool,
     /// Whether the walk descends into it: a directory under `-r`, or a
@@ -87,6 +89,7 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
             index,
             path: path.into_owned(),
             occurrences,
+            missing: file_type.is_none(),
             is_dir,
             expands,
             copy_contents: source.copy_contents(),
