@@ -1,0 +1,40 @@
+# Temporary: measures symlinks by handle and renames of held directories. Not for master.
+name: Windows handle entries (temporary)
+
+on:
+  push:
+    branches: [test/windows-linked-destination]
+    paths:
+      - .github/workflows/tmp-windows-handle-entries.yml
+      - tools/windows_handle_entries.rs
+
+permissions:
+  contents: read
+
+jobs:
+  entries:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Measure
+        shell: pwsh
+        run: |
+          rustc --edition 2024 -O tools/windows_handle_entries.rs -o "$env:RUNNER_TEMP\he.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+          New-Item -Path $key -Force | Out-Null
+          foreach ($mode in 0, 1) {
+            Set-ItemProperty -Path $key -Name AllowDevelopmentWithoutDevLicense -Type DWord -Value $mode
+            "=== NTFS, developer mode $mode"
+            & "$env:RUNNER_TEMP\he.exe" "$env:RUNNER_TEMP\he$mode"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $vhd = "$env:RUNNER_TEMP\refs.vhdx"
+          "create vdisk file=`"$vhd`" maximum=12000 type=expandable`nselect vdisk file=`"$vhd`"`nattach vdisk`ncreate partition primary`nassign letter=R" | Set-Content -Encoding ascii "$env:RUNNER_TEMP\dp.txt"
+          diskpart /s "$env:RUNNER_TEMP\dp.txt" | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Format-Volume -DriveLetter R -FileSystem ReFS -Confirm:$false | Out-Null
+          "=== ReFS, developer mode 1"
+          & "$env:RUNNER_TEMP\he.exe" R:\he
+          exit $LASTEXITCODE
