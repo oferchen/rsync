@@ -87,8 +87,10 @@ impl MountBoundary {
     /// Narrows the boundary for what is removed from a directory on
     /// `directory`, `None` when its device is not known.
     ///
-    /// A `--delete-delay` replay measures every directory against the last one
-    /// the pass listed (upstream: generator.c:300-313). When that is on another
+    /// A removal can be measured against another directory than its own: a
+    /// `--delete-delay` replay against the last one the pass listed, a missing
+    /// argument or a directory in the way against the one the pass is in
+    /// (upstream: generator.c:300-313, :1790 and :2190). When that is on another
     /// filesystem, plain subdirectories count as mount points and stay. `-x`
     /// asks to stay on one filesystem, so one that is mounted among them is not
     /// entered either, whichever it is.

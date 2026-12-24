@@ -433,6 +433,17 @@ impl CopyContext<'_> {
         Some(boundary)
     }
 
+    /// The boundary for what lies inside `path`, removed outside the pass: a
+    /// directory in the way of another file type, or a missing argument. With
+    /// `-x` no mount inside `path` is entered; `path` itself is not judged here.
+    /// `None` without `-x`, before any lookup.
+    pub(super) fn make_room_boundary(&self, path: &Path) -> Option<crate::delete::MountBoundary> {
+        let boundary = crate::delete::MountBoundary::new(self.make_room_device(path)?);
+        #[cfg(unix)]
+        let boundary = boundary.within(self.delete_dir_device(path));
+        Some(boundary)
+    }
+
     /// The device an entry must be on to be removed at `path`, outside the pass:
     /// from a directory in the way of another file type, or for
     /// `--delete-missing-args`. `None` without `-x`.

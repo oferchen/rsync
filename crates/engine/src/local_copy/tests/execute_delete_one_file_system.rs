@@ -332,7 +332,7 @@ mod delete_one_file_system {
     /// where the source has a file; `x/m` is back on the root's filesystem.
     /// Once the delete pass is in `top`, `x/m` is a mount point and keeps its
     /// files. With `--delete-after` no pass has run yet, so the root's device
-    /// decides and it is the ordinary `x/sub` that stays.
+    /// decides and the ordinary `x/sub` stays too.
     ///
     /// upstream: delete.c:109, :144-152 with the `filesystem_dev` of
     /// generator.c:351-361.
@@ -346,12 +346,12 @@ mod delete_one_file_system {
             );
             let result = fixture.try_run(&["top"], LocalCopyExecution::Apply, options(timing));
             assert!(result.is_err(), "x cannot be replaced: {timing:?}");
-            let (kept, gone) = if timing == Timing::After {
-                ("top/x/sub/extra", "top/x/m/extra")
+            fixture.check(&["top/x/m/extra"], &["top/x/stale"], timing);
+            if timing == Timing::After {
+                fixture.check(&["top/x/sub/extra"], &[], timing);
             } else {
-                ("top/x/m/extra", "top/x/sub/extra")
-            };
-            fixture.check(&[kept], &["top/x/stale", gone], timing);
+                fixture.check(&[], &["top/x/sub/extra"], timing);
+            }
         }
     }
 
@@ -378,12 +378,12 @@ mod delete_one_file_system {
                 options(timing),
             );
             assert!(result.is_err(), "x cannot be replaced: {timing:?}");
-            let (kept, gone) = if timing == Timing::After {
-                ("top/x/sub/extra", "top/x/m/extra")
+            fixture.check(&["other/f", "top/x/m/extra"], &["top/x/stale"], timing);
+            if timing == Timing::After {
+                fixture.check(&["top/x/sub/extra"], &[], timing);
             } else {
-                ("top/x/m/extra", "top/x/sub/extra")
-            };
-            fixture.check(&["other/f", kept], &["top/x/stale", gone], timing);
+                fixture.check(&[], &["top/x/sub/extra"], timing);
+            }
         }
     }
 
@@ -440,7 +440,8 @@ mod delete_one_file_system {
     /// decide what is on another filesystem: `p/q/m/x`, in the way of the file
     /// `p/q/m`, is judged where the sorted list has the delete pass by then.
     /// `--delete-before` has passed over `z`; a pass during the walk has not
-    /// reached it yet, whichever operand came first.
+    /// reached it yet, whichever operand came first. A mounted `p/q/m/x` stays
+    /// in every case.
     ///
     /// upstream: generator.c:2839-2840 and :1961-1964.
     #[test]
@@ -456,8 +457,8 @@ mod delete_one_file_system {
             (p_mounted, ["p", "z"], true, false),
             (z_mounted, ["z", "p/q/"], true, false),
             (z_mounted, ["z", "p/q/m"], true, false),
-            (z_and_x_mounted, ["z", "p/q/m"], false, true),
-            (z_and_x_mounted, ["z/", "p/q/m"], false, true),
+            (z_and_x_mounted, ["z", "p/q/m"], true, true),
+            (z_and_x_mounted, ["z/", "p/q/m"], true, true),
         ] {
             for (timing, survives) in [
                 (Timing::Before, before),
@@ -959,8 +960,8 @@ mod delete_one_file_system {
         );
     }
 
-    /// A missing operand may itself be a mount point: it is entered, and what
-    /// lies inside is judged against the device of the pass.
+    /// A missing operand may itself be a mount point: it is entered. A mount
+    /// inside it is not, also when it is on the filesystem of the pass.
     ///
     /// upstream: generator.c:1786-1790 calls delete_item() without a look at
     /// the mount flag; delete.c:144-152 applies to its contents only.
@@ -968,7 +969,7 @@ mod delete_one_file_system {
     fn a_missing_operand_on_a_mount_point_is_entered() {
         let fixture = Fixture::new(
             &["top/f"],
-            &["gone/in/f", "gone/r/f"],
+            &["gone/old", "gone/in/f", "gone/r/f"],
             &[("gone", MOUNT), ("gone/r", ROOT)],
         );
         fixture.run(
@@ -976,7 +977,7 @@ mod delete_one_file_system {
             LocalCopyExecution::Apply,
             options(Timing::During).delete_missing_args(true),
         );
-        fixture.check(&["gone/in/f"], &["gone/r"], Timing::During);
+        fixture.check(&["gone/in/f", "gone/r/f"], &["gone/old"], Timing::During);
     }
 
     /// `b/x` is gone from the source and lies below the operand `b`. It is
@@ -1016,8 +1017,8 @@ mod delete_one_file_system {
 
     /// `a/c` lies below the operand `a` and is an operand too, so it opens its
     /// filesystem and is swept. The delayed replay then measures `a/y` against
-    /// it and keeps `a/y/sub`. The mount `a/y/mnt` is on that very filesystem:
-    /// rsync 3.5.2 empties it, but `-x` asks to stay out of it.
+    /// it and keeps `a/y/sub`. The mount `a/y/mnt` is on that very filesystem and
+    /// is not entered either: `-x` asks to stay on one filesystem.
     ///
     /// upstream: flist.c:3631, generator.c:300-313 and :351-361.
     #[test]
