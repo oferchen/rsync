@@ -441,16 +441,15 @@ fn a_files_from_line_does_not_leave_the_source() {
     report.finish();
 }
 
-/// The source has a marker of its own, so the line is no longer what follows
-/// the first one, and `\x` can count as a name below the source. Where the
-/// other file lands is not settled (#9484), nor is the exit code. Nothing
-/// outside may be read or changed.
+/// The source has a marker of its own. The line must still be what follows the
+/// first one, or `\x` would count as a name below the source, and the harmless
+/// `inside` below `src/./a/..` as a name that leaves it.
 #[cfg(windows)]
 #[test]
 fn a_rooted_line_stays_below_a_source_with_a_marker() {
     let mut report = Report::default();
     let variants: [&[&str]; 3] = [&[], &["--remove-source-files"], &["-n"]];
-    for source in ["./src", "C:/a/./src"] {
+    for source in ["./src", "C:/a/./src", "src/./a/..", r".\cwd\..\src"] {
         for options in variants {
             let cell = Cell::new();
             cell.write("src/inside", "inside");
@@ -460,31 +459,35 @@ fn a_rooted_line_stays_below_a_source_with_a_marker() {
                 .find(|(label, _)| *label == r"\abs\x")
                 .expect("the rooted line");
             cell.write("list", &format!("{line}\ninside\n"));
-            let before = cell.outside();
-            let mut moved = before.clone();
+            let mut wanted_outside = cell.outside();
             if options.contains(&"--remove-source-files") {
-                moved.remove("src/inside");
+                wanted_outside.remove("src/inside");
             }
 
             let list = format!("--files-from={}", cell.arg("list"));
-            let src = if source == "./src" {
-                source.to_owned()
-            } else {
+            let src = if source == "C:/a/./src" {
                 format!("{}/./src", slashed(&cell.root))
+            } else {
+                source.to_owned()
             };
             let mut command = cell.command(&[&list, &src, &cell.arg("dest/")]);
             command.current_dir(&cell.root).args(options);
             let out = run(command);
 
             let mut problems = Vec::new();
-            // The harmless file may stay when the run ends early.
-            let found = cell.outside();
-            if found != before && found != moved {
-                problems.push(format!("outside is {found:?}"));
+            if out.code != 23 {
+                problems.push("expected exit 23".to_owned());
             }
-            let copied = cell.tree("dest");
-            if copied.values().flatten().any(|text| text == SECRET) {
-                problems.push(format!("dest is {copied:?}"));
+            if cell.outside() != wanted_outside {
+                problems.push(format!("outside is {:?}", cell.outside()));
+            }
+            let wanted = if options.contains(&"-n") {
+                Tree::new()
+            } else {
+                Tree::from([("inside".to_owned(), Some("inside".to_owned()))])
+            };
+            if cell.tree("dest") != wanted {
+                problems.push(format!("dest is {:?}", cell.tree("dest")));
             }
             report.check(&format!("{source} {options:?} | {label}"), &out, &problems);
         }

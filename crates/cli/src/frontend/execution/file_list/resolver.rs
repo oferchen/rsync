@@ -4,7 +4,7 @@
 //! `.` markers for `--files-from` to preserve relative path structure.
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use super::parser::operand_is_remote;
 
@@ -74,6 +74,30 @@ fn clamp_files_from_entry(entry: &OsStr) -> OsString {
     }
 }
 
+/// The same source directory written without a `.` component, so that the first
+/// marker of a joined operand is the one in front of the line. Otherwise the
+/// name checked for leaving the source would start inside the directory, and
+/// `s/./q/..` or `./../s` would make every line of the list count as missing.
+///
+/// A directory with a `:` in a name is returned as written. Without its `./`,
+/// `./h:x` is a host, and `C:x` pushed onto a Windows path replaces it. No
+/// Windows directory has such a name, so no listed file is lost.
+///
+/// upstream: flist.c:2799 enters `argv[0]` before the list is read, so a `/./`
+/// in it takes no part in the split of a line.
+fn directory_without_markers(directory: &Path) -> PathBuf {
+    let has_colon =
+        |part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':'));
+    if directory.components().any(has_colon) {
+        return directory.to_path_buf();
+    }
+    let whole: PathBuf = directory.components().collect();
+    match whole.strip_prefix(".") {
+        Ok(rest) if !rest.as_os_str().is_empty() => rest.to_path_buf(),
+        _ => whole,
+    }
+}
+
 /// Resolves file list entries against the source base directory.
 ///
 /// When `files_from_active` is true, entries are joined with a `./` marker
@@ -123,7 +147,15 @@ pub(crate) fn resolve_file_list_entries(
         return;
     }
 
-    let base_path = Path::new(base);
+    // Only Windows checks the name after the marker. Elsewhere the marker of the
+    // directory still decides where a listed file lands (#9488).
+    let without_markers;
+    let base_path = if files_from_active && cfg!(windows) {
+        without_markers = directory_without_markers(Path::new(base));
+        without_markers.as_path()
+    } else {
+        Path::new(base)
+    };
     for entry in entries.iter_mut() {
         if entry.is_empty() {
             continue;
