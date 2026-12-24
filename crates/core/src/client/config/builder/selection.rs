@@ -93,6 +93,14 @@ impl ClientConfigBuilder {
         self
     }
 
+    /// Sets the `--files-from` list the caller has read, for a local copy that
+    /// runs as sender and `--server` child.
+    #[must_use]
+    pub fn listed_names(mut self, listed: Option<super::ListedNames>) -> Self {
+        self.listed_names = listed;
+        self
+    }
+
     /// Marks a local copy whose `--files-from` list was read and names no entry.
     ///
     /// The transfer arguments stay the source argument and the destination. The
