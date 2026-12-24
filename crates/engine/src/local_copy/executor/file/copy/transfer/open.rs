@@ -40,6 +40,8 @@ use std::io;
 use std::path::Path;
 
 use crate::local_copy::CopyContext;
+#[cfg(unix)]
+use crate::local_copy::executor::path_below_anchor;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -163,19 +165,16 @@ fn open_source_handle(
         // do_open_checklinks, an unconfined open that follows the leaf.
         return open_plain(path, use_noatime);
     }
-    if let Some(root) = anchor
-        && let Ok(relative) = path.strip_prefix(root)
-    {
+    if let Some(root) = anchor {
         return fast_io::open_source_confined(
             root,
-            relative,
+            path_below_anchor(path, root)?,
             fast_io::LeafPolicy::Nofollow,
             use_noatime,
         );
     }
-    // No anchor, or a source outside it (an absolute operand reached through a
-    // path the anchor does not prefix): fall back to the leaf rule alone rather
-    // than anchoring somewhere the operand does not live.
+    // Every operand of a copy has an anchor (`source_confinement_anchor`), so
+    // only an open that belongs to no operand comes here.
     open_source_nofollow_leaf(path, use_noatime)
 }
 
@@ -387,6 +386,19 @@ mod tests {
             "fixture sanity: the path does resolve without confinement"
         );
         let _ = error;
+    }
+
+    /// A file outside the anchor is refused, not opened by its path: the leaf
+    /// rule does not protect the directories before the leaf.
+    #[cfg(unix)]
+    #[test]
+    fn a_source_outside_the_anchor_is_not_opened() {
+        let base = tempfile::tempdir().unwrap();
+        let anchor = base.path().join("anchor");
+        std::fs::create_dir(&anchor).unwrap();
+        let file = base.path().join("f");
+        std::fs::write(&file, b"payload").unwrap();
+        open_source_file(&file, false, Some(&anchor), false).expect_err("outside the anchor");
     }
 
     /// Builds `base/src/f` and `base/outside/f`, and a context whose anchor
