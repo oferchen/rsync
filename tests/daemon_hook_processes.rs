@@ -185,6 +185,16 @@ fn expect_success(program: &Path, output: &Output) {
     );
 }
 
+/// What the descriptors of this process refer to. A socket or a pipe has its
+/// inode number in the text, so it cannot be mistaken for a later one.
+fn open_descriptors() -> Vec<String> {
+    let entries = fs::read_dir("/proc/self/fd").expect("/proc/self/fd");
+    entries
+        .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+        .map(|target| target.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Shell text for a converter that answers 0 to every query until the session
 /// closes its pipe.
 const ANSWER_ALL: &str = "while read kind name; do echo 0; done";
@@ -392,23 +402,39 @@ fn the_hooks_learn_the_same_request_from_both_programs() {
 }
 
 // WHY: a hook that keeps the client's connection or a pipe of another hook
-// delays the end of file that the client or that hook waits for.
+// delays the end of file that the client or that hook waits for. What the
+// daemon got from its caller is not meant: like rsync 3.5.2, it passes that on.
 #[test]
 fn a_hook_inherits_only_its_own_descriptors() {
     let lab = Lab::new();
+    // The standard error of the daemon is such a pipe. A CI runner has more.
+    let (_errors, stderr) = io::pipe().expect("pipe");
+    let inherited = open_descriptors();
     let list = "for fd in /proc/$$/fd/*; do readlink $fd; done";
     let lines = format!(
-        "pre-xfer exec = {}\nname converter = {}; {ANSWER_ALL}\npost-xfer exec = {}\n",
+        "use chroot = no\npre-xfer exec = {}\nname converter = {}; {ANSWER_ALL}\n\
+         post-xfer exec = {}\n",
         lab.reporting("pre", list),
         lab.reporting("converter", list),
         lab.reporting("post", list),
     );
-    lab.push_ok(&oc_rsync_bin(), &lines);
+    let stderr = File::from(OwnedFd::from(stderr));
+    let server = lab.serve(&oc_rsync_bin(), &lines, &[], stderr);
+    lab.expect_push(&oc_rsync_bin(), &server);
+    server.finish().expect("session");
     // Input and answer; post-xfer exec has neither.
     for (hook, pipes) in [("pre", 2), ("converter", 2), ("post", 0)] {
         let open = wait_for(hook, || lab.report(hook));
-        assert!(!open.contains("socket:"), "{hook}: {open}");
-        assert_eq!(open.matches("pipe:").count(), pipes, "{hook}: {open}");
+        let (passed_on, own): (Vec<_>, Vec<_>) = open
+            .lines()
+            .partition(|target| inherited.iter().any(|known| known == target));
+        assert!(
+            passed_on.iter().any(|target| target.starts_with("pipe:")),
+            "{hook}: {open}"
+        );
+        let count = |kind| own.iter().filter(|target| target.starts_with(kind)).count();
+        assert_eq!(count("socket:"), 0, "{hook}: {own:?}");
+        assert_eq!(count("pipe:"), pipes, "{hook}: {own:?}");
     }
 }
 
@@ -464,6 +490,43 @@ fn no_early_hook_runs_when_the_session_ends_before_the_request() {
         assert_eq!(lab.report("pre"), None, "{cell}");
         assert_eq!(lab.report("converter"), None, "{cell}");
         assert_eq!(lab.report("post").as_deref(), Some("65280 255"), "{cell}");
+    }
+}
+
+// WHY: a hook may be an access check, so a session must not go on without it.
+#[test]
+fn a_session_ends_if_a_hook_cannot_be_started() {
+    let id = Command::new("id").arg("-u").output().expect("id");
+    if id.stdout == b"0\n" {
+        return capability_missing("root has no limit on its processes");
+    }
+    if require_tool("prlimit").is_none() {
+        return;
+    }
+    for program in programs() {
+        for (hook, error) in [
+            ("early exec", "early exec preparation failed"),
+            ("pre-xfer exec", "pre-xfer exec preparation failed"),
+            ("name converter", "name-converter exec preparation failed"),
+            ("post-xfer exec", "fork failed"),
+        ] {
+            let lab = Lab::new();
+            let lines = format!(
+                "use chroot = no\n{hook} = {}\n",
+                lab.reporting("hook", "echo ran")
+            );
+            let limit = ["prlimit", "--nproc=1"];
+            let server = lab.serve(&program, &lines, &limit, devnull());
+            let output = lab.push(&program, &server).wait_with_output();
+            server.finish().expect("session");
+            let output = output.expect("client");
+            let said = String::from_utf8_lossy(&output.stderr);
+            let cell = format!("{} {hook}: {said}", program.display());
+            assert_eq!(output.status.code(), Some(5), "{cell}");
+            assert!(said.contains(&format!("@ERROR: {error}\n")), "{cell}");
+            assert!(!lab.path("mod/f").exists(), "{cell}");
+            assert_eq!(lab.report("hook"), None, "{cell}");
+        }
     }
 }
 
