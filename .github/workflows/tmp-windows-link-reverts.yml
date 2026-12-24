@@ -33,6 +33,13 @@ jobs:
       matrix:
         share: [0, 1, 2, 3]
     steps:
+      # The image sets core.autocrlf=true; the tree must be the tested commit.
+      - name: Keep the line endings of the commit
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +49,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: target/scripts
+
+      - name: Check the tree and the edits
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$TESTED"
+          git ls-files --eol > "$RUNNER_TEMP/eol"
+          if grep 'i/lf *w/crlf' "$RUNNER_TEMP/eol"; then exit 1; fi
+          python target/scripts/tools/windows_link_reverts.py --check
 
       - name: Install Rust (stable)
         uses: ./.github/actions/rust-toolchain
@@ -62,6 +77,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
+      # The image sets core.autocrlf=true; the tree must be the tested commit.
+      - name: Keep the line endings of the commit
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
       - name: Checkout the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,6 +93,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: target/scripts
+
+      - name: Check the tree and the edits
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$TESTED"
+          git ls-files --eol > "$RUNNER_TEMP/eol"
+          if grep 'i/lf *w/crlf' "$RUNNER_TEMP/eol"; then exit 1; fi
+          python target/scripts/tools/windows_link_lookups.py --check
 
       - name: Install Rust (stable)
         uses: ./.github/actions/rust-toolchain

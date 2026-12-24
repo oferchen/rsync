@@ -2,6 +2,7 @@
 
 A line is printed for each lookup, then the lines of a copy of 100 files are
 counted. The tree is a throw-away checkout; nothing is written back.
+With --check it only tests that every edit matches the tree.
 """
 import os
 import re
@@ -18,13 +19,20 @@ EDITS = [
     ('crates/fast_io/src/same_fs.rs', '        let info = windows_file_info(path, true).ok()?;\n        Some((',
      '        eprintln!("#identity");\n        let info = windows_file_info(path, true).ok()?;\n        Some(('),
 ]
+texts = {}
 for file, old, new in EDITS:
-    with open(file, encoding='utf-8', newline='') as handle:
-        text = handle.read()
-    if text.count(old) != 1:
-        sys.exit(f'{file}: {text.count(old)} matches of:\n{old}')
+    if file not in texts:
+        with open(file, encoding='utf-8', newline='') as handle:
+            texts[file] = handle.read()
+    if texts[file].count(old) != 1:
+        sys.exit(f'{file}: {texts[file].count(old)} matches of:\n{old}')
+    texts[file] = texts[file].replace(old, new)
+print(f'{len(EDITS)} edits match the tree', flush=True)
+if sys.argv[1:] == ['--check']:
+    sys.exit()
+for file, text in texts.items():
     with open(file, 'w', encoding='utf-8', newline='') as handle:
-        handle.write(text.replace(old, new))
+        handle.write(text)
 subprocess.run(['cargo', 'build', '--locked', '-p', 'bin', '--bin', 'oc-rsync'], check=True)
 program = os.path.abspath('target/debug/oc-rsync.exe')
 
