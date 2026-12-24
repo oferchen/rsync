@@ -16,10 +16,10 @@ pub(crate) use cleanup::{
     execute_decided_deletion, record_directory_subtree, remove_opened_source_if_requested,
     remove_source_entry_if_requested,
 };
-#[cfg(unix)]
-pub(crate) use create_failure::report_mknod_failure;
 pub(crate) use create_failure::{full_fname, report as report_generator_failure};
-pub(crate) use create_failure::{report_link_failure, report_symlink_failure};
+pub(crate) use create_failure::{
+    report_link_failure, report_mknod_failure, report_stat_failure, report_symlink_failure,
+};
 pub(crate) use directory::ChecksumCache;
 pub(crate) use directory::ScanRoot;
 #[cfg(unix)]

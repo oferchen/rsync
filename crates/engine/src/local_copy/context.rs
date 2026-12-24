@@ -375,6 +375,8 @@ pub(crate) struct CopyContext<'a> {
     /// path's same-filesystem gate. `None` means verified but device not yet
     /// resolved.
     verified_parents: HashMap<PathBuf, Option<u64>>,
+    /// Parent directories whose failed creation was already reported.
+    refused_parents: HashSet<PathBuf>,
     /// Set once the destination itself was entered as a directory.
     root_entered: bool,
     /// The directory an entered root leads to, when the root is a symlink. The

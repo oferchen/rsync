@@ -1626,9 +1626,12 @@ fn emit_relative_implied_parents(
             _ => continue,
         };
         let destination_dir = destination_root.join(&accumulated);
-        let existing_meta = match fast_io::destination_at::symlink_metadata(&destination_dir) {
-            Ok(meta) if meta.file_type().is_dir() => Some(meta),
-            _ => None,
+        let existing_meta = if context.entry_parent_pending(&destination_dir) {
+            None
+        } else {
+            fast_io::destination_at::symlink_metadata_secure(&destination_dir)
+                .ok()
+                .filter(|meta| meta.file_type().is_dir())
         };
 
         let relative_path = accumulated.clone();
