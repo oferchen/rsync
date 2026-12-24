@@ -19,8 +19,8 @@ use crate::frontend::progress::{ProgressOutputConfig, StderrMode};
 use crate::frontend::{
     arguments::{ChecksumThreadsSetting, ParsedArgs, StopRequest},
     execution::{
-        STREAM_IO_ERROR, SYNTAX_ERROR, UnsupportedOption, chown::ParsedChown, exit_trailer,
-        extract_operands, load_file_list_operands, operand_is_remote, parse_chown_argument,
+        STREAM_IO_ERROR, SYNTAX_ERROR, chown::ParsedChown, exit_trailer, extract_operands,
+        load_file_list_operands, operand_is_remote, parse_chown_argument,
         resolve_file_list_entries, resolve_files_from_source, resolve_iconv_setting,
     },
 };
@@ -28,6 +28,7 @@ use core::client::{BatchConfig, BatchMode, HumanReadableMode};
 use core::{
     message::{ProcessPhase, Role},
     rsync_error,
+    server::server_argv::ArgvRefusal,
 };
 use engine::operand::{OperandKind, classify_operand};
 use logging::VerbosityConfig;
@@ -41,7 +42,7 @@ use std::path::{Path, PathBuf};
 
 use crate::frontend::execution::resolve_stop_options;
 
-/// Reports a `-M` value a local transfer's server side does not know.
+/// Reports a `-M` value a local transfer's server side refuses.
 ///
 /// upstream: pipe.c:144-149 - the forked child refuses it with the remote
 /// prefix and exits RERR_SYNTAX, then the parent reads EOF on the pipe and
@@ -50,12 +51,11 @@ use crate::frontend::execution::resolve_stop_options;
 /// `am_starting_up`) and has not forked, so it is the lone `Receiver`:
 /// 3.5.2 prints `... at pipe.c(149) [Receiver=3.5.2]`.
 fn refuse_local_remote_option<Err: Write>(
-    option: UnsupportedOption,
+    refusal: &ArgvRefusal,
     stderr: &mut MessageSink<Err>,
 ) -> i32 {
     let program = stderr.brand().client_program_name();
-    let refusal = option.remote_refusal_line(program);
-    let _ = stderr.write_escaped_line(&refusal);
+    let _ = stderr.write_escaped_line(&format!("{program}: {}", refusal.text));
     let child = Role::who_am_i(true, false, ProcessPhase::BeforeFork);
     fail_with_message(exit_trailer(SYNTAX_ERROR, child), stderr);
     let _ = writeln!(
@@ -648,11 +648,8 @@ where
 
     let bind_address = resolve_bind_address(bind_address_raw.as_ref(), stderr)?;
 
-    if let Some(option) = refused_remote_option {
-        return Err(refuse_local_remote_option(
-            UnsupportedOption::new(option),
-            stderr,
-        ));
+    if let Some(refusal) = refused_remote_option {
+        return Err(refuse_local_remote_option(&refusal, stderr));
     }
 
     let remainder = match extract_operands(raw_remainder) {

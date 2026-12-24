@@ -15,7 +15,7 @@ use logging::debug_log;
 use crate::local_copy::{CopyContext, LocalCopyError};
 
 use super::super::super::guard::DestinationWriteGuard;
-use super::super::super::paths::partial_dir_fname;
+use super::super::super::paths::{partial_dir_fname, temp_name_with_suffix};
 
 /// upstream's `partialptr` when it names an existing regular file, i.e. the
 /// staging target of a `one_inplace` update.
@@ -197,6 +197,36 @@ fn open_failure(destination: &Path, error: io::Error) -> LocalCopyError {
         error,
     );
     LocalCopyError::io("copy file", destination, error)
+}
+
+/// The failure of the first operation that needs `destination`'s parent, for a
+/// parent the confined walk did not find. Nothing is opened.
+///
+/// # Upstream Reference
+///
+/// - `syscall.c:3655-3659` `secure_mkstemp()` - a parent that cannot be opened
+///   fails before a name is chosen, so `receiver.c:465-468` prints the
+///   template's `XXXXXX`.
+/// - `receiver.c:1242-1261` - `--inplace` and `--append` open the file itself.
+/// - `rsync.c:918-927` - with `--temp-dir` only the rename needs the parent.
+pub(in crate::local_copy) fn missing_parent_failure(
+    context: &CopyContext,
+    destination: &Path,
+    error: io::Error,
+) -> LocalCopyError {
+    use crate::commit_failure::{CommitOp, attach_commit_op, attach_commit_op_between};
+
+    if context.inplace_enabled() || context.append_enabled() {
+        return open_failure(destination, error);
+    }
+    let temp_dir = context.temp_directory_path();
+    let temp_path = temp_name_with_suffix(destination, temp_dir, "XXXXXX");
+    let error = if temp_dir.is_some() {
+        attach_commit_op_between(CommitOp::Rename, &temp_path, Some(destination), error)
+    } else {
+        attach_commit_op(CommitOp::Mkstemp, &temp_path, error)
+    };
+    LocalCopyError::io("copy file", temp_path, error)
 }
 
 /// Stages the transfer in a named temp file, upstream's only write path.

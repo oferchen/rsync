@@ -542,6 +542,10 @@ fn copy_directory_recursive_inner(
             {
                 Some(Err(error)) => match context.unusable_parent_cause(&error, destination) {
                     Some(cause) => Err(cause),
+                    None if context.report_refused_parent(&error) => {
+                        directory_failed.set(true);
+                        return Err(error.reported());
+                    }
                     None => return Err(error),
                 },
                 _ if context.implied_dirs_enabled() => fs::create_dir_all(destination),
