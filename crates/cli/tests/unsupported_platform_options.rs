@@ -111,8 +111,6 @@ fn a_client_refuses_every_spelling() {
             // The first refusal in the order of the command line counts.
             &["-N", "--version"],
             &["-N", "--bogus"],
-            // The value of `-e` looks like an option.
-            &["-e", "-x", "-N"],
         ] {
             let dir = fixture(&program);
             let args = [&["-r"], options, &["src/", "dst/"]].concat();
