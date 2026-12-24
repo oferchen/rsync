@@ -29,6 +29,10 @@ pub struct SourceLocation {
 
 impl SourceLocation {
     /// Creates a source location from workspace paths.
+    ///
+    /// The path is worked out from the text alone. A message must not look up
+    /// its own source file on disk: the build tree is not there on most
+    /// machines, and a daemon that logs every file would resolve it each time.
     #[must_use]
     pub fn from_parts(manifest_dir: &'static str, file: &'static str, line: u32) -> Self {
         let manifest_path = Path::new(manifest_dir);
@@ -52,8 +56,7 @@ impl SourceLocation {
             manifest_path.join(file_path)
         };
 
-        let canonical = canonicalize_or_fallback(&absolute);
-        let normalized = normalize_path(&canonical);
+        let normalized = normalize_path(&absolute);
         let repo_relative =
             canonicalize_virtual_test_path(strip_workspace_prefix_owned(normalized));
 
@@ -194,9 +197,16 @@ fn rewrite_test_shard(path: &str) -> Option<String> {
 ///
 /// Both arguments must use forward slashes, matching the representation produced by
 /// [`normalize_path`]. The helper enforces segment boundaries to avoid stripping prefixes from
-/// directories that merely share the same leading byte sequence.
+/// directories that merely share the same leading byte sequence. On Windows the root matches in
+/// any ASCII case.
 pub(super) fn strip_normalized_workspace_prefix(path: &str, root: &str) -> Option<String> {
-    if !path.starts_with(root) {
+    let head = path.get(..root.len())?;
+    let same = if cfg!(windows) {
+        head.eq_ignore_ascii_case(root)
+    } else {
+        head == root
+    };
+    if !same {
         return None;
     }
 
@@ -420,11 +430,34 @@ mod tests {
         assert_eq!(location.line(), 7);
     }
 
+    /// WHY: resolving the path on disk cost a daemon up to nine `readlink`
+    /// calls for each file it logged. Behind a symlink the disk and the text
+    /// give different answers, so a lookup shows in the result.
+    #[cfg(unix)]
+    #[test]
+    fn source_location_is_worked_out_without_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("real")).unwrap();
+        fs::write(dir.path().join("real/lib.rs"), "").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("real", &link).unwrap();
+        let manifest: &'static str = Box::leak(link.to_str().unwrap().to_owned().into_boxed_str());
+
+        let location = SourceLocation::from_parts(manifest, "lib.rs", 1);
+
+        assert!(
+            location.path().ends_with("/link/lib.rs"),
+            "{}",
+            location.path()
+        );
+    }
+
     #[cfg(windows)]
     #[test]
-    fn source_location_handles_manifest_case_mismatch() {
+    fn source_location_handles_workspace_root_case_mismatch() {
         let manifest = env!("CARGO_MANIFEST_DIR");
-        let toggled: String = manifest
+        let (root, member) = manifest.split_at(branding::WORKSPACE_ROOT.len());
+        let toggled: String = root
             .chars()
             .map(|ch| {
                 if ch.is_ascii_lowercase() {
@@ -435,6 +468,7 @@ mod tests {
                     ch
                 }
             })
+            .chain(member.chars())
             .collect();
         let leaked: &'static str = Box::leak(toggled.into_boxed_str());
 

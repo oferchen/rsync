@@ -54,8 +54,8 @@ pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
         Some(ExitCode::FileIo)
     } else if DestRootSelectError::of(error).is_some() || FilesFromBaseError::of(error).is_some() {
         Some(ExitCode::FileSelect)
-    } else if OptionsRejected::of(error).is_some() {
-        Some(ExitCode::Syntax)
+    } else if let Some(refusal) = OptionsRejected::of(error) {
+        ExitCode::from_i32(refusal.exit_code())
     } else if PeerWriteError::of(error).is_some() {
         Some(ExitCode::SocketIo)
     } else if error.get_ref().is_some_and(
@@ -281,7 +281,7 @@ mod tests {
         assert!(trailer.ends_with('\n'));
 
         let lines = fatal_report_lines(
-            &OptionsRejected.into(),
+            &OptionsRejected::HiddenDirectory.into(),
             ExitCode::Syntax,
             Role::PreForkReceiver,
             Brand::Upstream,
@@ -291,6 +291,15 @@ mod tests {
             lines[0],
             b"Your options have been rejected by the server.\n"
         );
+
+        for (refusal, code) in [
+            (OptionsRejected::HiddenDirectory, ExitCode::Syntax),
+            (OptionsRejected::OneSidedDryRun, ExitCode::Protocol),
+        ] {
+            let error = refusal.into();
+            assert_eq!(cause_line_exit_code(&error), Some(code), "{refusal:?}");
+            assert_eq!(ExitCode::from_io_error(&error), code, "{refusal:?}");
+        }
 
         let plain = io::Error::other("boom");
         let lines = fatal_report_lines(

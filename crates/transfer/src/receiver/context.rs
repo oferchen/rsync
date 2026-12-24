@@ -452,6 +452,9 @@ pub struct ReceiverContext {
     /// before [`Self::read_expected_ndx_done`] expects the sender's NDX_DONE.
     /// `Cell` because the emit site runs behind a `&self` pipeline closure.
     pub(in crate::receiver) hardlink_follower_echoes: std::cell::Cell<usize>,
+    /// Rows of a dry run whose echoes are still to be read, after the
+    /// `NDX_DONE` that ends the rows (see `EchoPacing`).
+    pub(in crate::receiver) dry_run_echoes: usize,
     /// The hard-link followers whose destination name was found missing when
     /// their itemize record was decided. The link pass links those without
     /// stat'ing the name a second time; a link that fails anyway takes the
@@ -864,6 +867,7 @@ impl ReceiverContext {
             name_rows: RefCell::new(BTreeMap::new()),
             progress_active: false,
             hardlink_follower_echoes: std::cell::Cell::new(0),
+            dry_run_echoes: 0,
             hardlink_free_names: RefCell::default(),
             hardlink_verified: RefCell::default(),
             hardlink_skipped: RefCell::default(),

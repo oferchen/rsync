@@ -986,6 +986,9 @@ impl GeneratorContext {
             // xattr request was read, so the echo carries no response
             // (sender.c:490, `do_xfers` gates send_xattr_request()).
             if self.config.flags.dry_run {
+                if self.config.connection.dry_run_is_one_sided {
+                    return Err(crate::OptionsRejected::OneSidedDryRun.into());
+                }
                 self.write_ndx_and_iflags(
                     io.output(),
                     &mut ndx_write_codec,

@@ -214,11 +214,7 @@ fn build_server_config(
     let role = determine_server_role(client_args);
     let chmod_sender = role == ServerRole::Generator;
 
-    let flag_string = client_args
-        .iter()
-        .find(|arg| arg.starts_with('-') && !arg.starts_with("--"))
-        .cloned()
-        .unwrap_or_default();
+    let flag_string = letter_word(client_args).to_owned();
 
     // upstream: io.c:1530 + util1.c:884 (glob_expand_module) - receivers
     // resolve their destination by joining the module path with the client's
@@ -598,22 +594,9 @@ fn build_server_config(
             // rate here installs one limiter per phase with no double-throttle.
             // A receiver ignores this (main.c:1096), so it is set unconditionally.
             {
-                let client_rate = client_args.iter().find_map(|arg| {
-                    arg.strip_prefix("--bwlimit=")
-                        .and_then(|value| parse_bandwidth_limit(value).ok())
-                        .and_then(|components| components.rate())
-                });
                 let daemon_cap = ctx.limiter.as_ref().map(BandwidthLimiter::limit_bytes);
-                // upstream: options.c:2598 `if (daemon_bwlimit && (!bwlimit ||
-                // bwlimit > daemon_bwlimit)) bwlimit = daemon_bwlimit;`
-                let effective = match (client_rate, daemon_cap) {
-                    (Some(client), Some(cap)) => Some(client.min(cap)),
-                    (Some(client), None) => Some(client),
-                    (None, Some(cap)) => Some(cap),
-                    (None, None) => None,
-                };
-                cfg.connection.bwlimit =
-                    effective.map(|rate| BandwidthLimitComponents::new(Some(rate)));
+                cfg.connection.bwlimit = bandwidth_limit_in_force(client_args, daemon_cap)
+                    .map(|rate| BandwidthLimitComponents::new(Some(rate)));
             }
 
             // upstream: clientserver.c:1201-1206 - `fake super = yes` on the
