@@ -645,11 +645,11 @@ impl GeneratorContext {
             #[cfg(unix)]
             let stat = match self.files_from_base.as_deref() {
                 Some(base) => base.symlink_metadata(&full, true),
-                None => std::fs::metadata(&full),
+                None => std::fs::metadata(&full).map(EntryMetadata::from),
             };
             #[cfg(not(unix))]
-            let stat = std::fs::metadata(&full);
-            let meta = match stat.map(EntryMetadata::from) {
+            let stat = std::fs::metadata(&full).map(EntryMetadata::from);
+            let meta = match stat {
                 Ok(m) if m.is_dir() => m,
                 // upstream: flist.c:2520-2522 - under INC_RECURSE a parent that
                 // is no directory drops the line. rsync 3.5.2 sends the entry in

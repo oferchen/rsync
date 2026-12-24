@@ -1355,9 +1355,7 @@ impl GeneratorContext {
             if path == base.path() {
                 return base.dot_metadata();
             }
-            return base
-                .symlink_metadata(path, follow_dirlinks)
-                .map(fast_io::EntryMetadata::from);
+            return base.symlink_metadata(path, follow_dirlinks);
         }
         if self.config.flags.copy_links {
             return fast_io::pinned_root::metadata(path);
