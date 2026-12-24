@@ -700,3 +700,94 @@ fn a_parent_directory_behind_the_link_is_not_an_existing_one() {
     }
     report(wrong);
 }
+
+/// Without `--keep-dirlinks` a directory of the source replaces a link of its
+/// name, wherever the link leads. Nothing behind it is touched.
+///
+/// upstream: generator.c:2300-2303 - `delete_item(.., DEL_FOR_DIR)`.
+#[test]
+fn a_directory_replaces_a_link_to_a_directory() {
+    let mut wrong = Vec::new();
+    for link in LINKS {
+        for options in [
+            &["-r"][..],
+            &["-rlt", "--delete"],
+            &["-r", "--delay-updates"],
+        ] {
+            let temp = fixture(link);
+            let output = run(temp.path(), &[options, &["src/", "dest/"]].concat());
+            let dest = tree(&temp.path().join("dest"));
+            let outside = tree(&temp.path().join("outside"));
+            if dest != ["sub/", "sub/n=n"] || outside != OUTSIDE || output.status.code() != Some(0)
+            {
+                wrong.push(format!(
+                    "{link:?} {options:?}: {dest:?} {outside:?} {output:?}"
+                ));
+            }
+        }
+    }
+    report(wrong);
+}
+
+/// The copy holds the directory of the current entry open. That must not keep
+/// the run itself from removing or replacing it, or one above it. The rows were
+/// measured with rsync 3.5.2 on Linux.
+#[test]
+fn the_run_may_remove_and_replace_what_it_holds() {
+    let replaced: &[&str] = &["d/", "d/f=new", "file=new"];
+    let rows: [(&[&str], &[&str]); 5] = [
+        (&["--delete"], replaced),
+        (&["--delete", "--delay-updates"], replaced),
+        (&["--delete-after"], replaced),
+        (
+            &["--force"],
+            &[
+                "d/",
+                "d/extra/",
+                "d/extra/deep/",
+                "d/extra/deep/y=extra",
+                "d/f=new",
+                "file=new",
+            ],
+        ),
+        (
+            &["--delete", "--backup", "--backup-dir=bak"],
+            &[
+                "bak/",
+                "bak/d/",
+                "bak/d/extra/",
+                "bak/d/extra/deep/",
+                "bak/d/extra/deep/y=extra",
+                "bak/d/f=older",
+                "bak/file/",
+                "bak/file/in/",
+                "bak/file/in/x=old",
+                "d/",
+                "d/f=new",
+                "file=new",
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (options, expected) in rows {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path();
+        for (path, content) in [
+            (r"src\d\f", "new"),
+            (r"src\file", "new"),
+            (r"dest\d\f", "older"),
+            (r"dest\d\extra\deep\y", "extra"),
+            (r"dest\file\in\x", "old"),
+        ] {
+            write(&root.join(path), content);
+        }
+        let output = run(root, &[&["-r"], options, &["src/", "dest/"]].concat());
+        let dest = tree(&root.join("dest"));
+        let mut expected = expected.to_vec();
+        expected.sort_unstable();
+        if dest != expected || output.status.code() != Some(0) {
+            wrong.push(format!("{options:?}: {dest:?} {output:?}"));
+        }
+    }
+    report(wrong);
+}

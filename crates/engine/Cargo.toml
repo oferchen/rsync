@@ -45,6 +45,7 @@ checksums = { path = "../checksums" }
 
 [target.'cfg(windows)'.dependencies]
 checksums = { path = "../checksums", default-features = false }
+platform = { path = "../platform" }
 
 [features]
 # Parallel receive-side delta apply is unconditionally compiled (PFF-7).

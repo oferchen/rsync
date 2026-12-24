@@ -16,7 +16,7 @@ pub use std::fs::{
 #[cfg(windows)]
 pub use held::{
     commit, commit_by_copy, create_dir, create_dir_all, create_new, hard_link, remove_dir,
-    remove_dir_all, remove_file, rename,
+    remove_dir_all, remove_file, rename, symlink,
 };
 
 #[cfg(windows)]
@@ -26,6 +26,7 @@ mod held {
     use std::path::Path;
     use std::sync::Arc;
 
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PRIVILEGE_NOT_HELD};
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
     };
@@ -34,6 +35,7 @@ mod held {
     use crate::win_at::{self, Kind, Leaf, New};
     use crate::win_dest_walk::Outside;
     use crate::win_held_dir::{self, ParentLink};
+    use crate::win_symlink;
 
     /// [`std::fs::remove_file`].
     ///
@@ -121,6 +123,56 @@ mod held {
         let original = win_at::open(&parent, &name, FILE_WRITE_ATTRIBUTES)?;
         let (parent, name) = win_held_dir::place(link, ParentLink::Followed)?;
         win_at::hard_link(&original, &parent, &name)
+    }
+
+    /// Creates `link`, a symbolic link with the text `target`, to a directory
+    /// when `directory` is set. Without the right to create symbolic links a
+    /// directory gets a junction instead. An administrator has that right only
+    /// while it is switched on in the thread, which is the caller's to do.
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`]; `ERROR_PRIVILEGE_NOT_HELD` for a link to a file
+    /// without that right. No entry is left then.
+    pub fn symlink(target: &Path, link: &Path, directory: bool) -> io::Result<()> {
+        let Some((parent, name)) = win_held_dir::entry(link, Outside::Allowed)? else {
+            return if directory {
+                win_symlink::create_directory_symlink_or_junction(target, link).map(drop)
+            } else {
+                win_symlink::create_file_symlink(target, link)
+            };
+        };
+        let (new, kind) = if directory {
+            (New::Directory, Kind::Directory)
+        } else {
+            (New::File, Kind::NotDirectory)
+        };
+        let entry = win_at::create(&parent, &name, new)?;
+        let made = match win_symlink::make_symlink(&entry, target) {
+            // The entry is ours and open for writing, so a refusal is about the
+            // right. A share names it in its own way.
+            Err(error) if is_refusal(&error) => {
+                if directory {
+                    win_symlink::make_junction(&entry, target)
+                } else {
+                    Err(io::Error::from_raw_os_error(
+                        ERROR_PRIVILEGE_NOT_HELD.cast_signed(),
+                    ))
+                }
+            }
+            made => made,
+        };
+        drop(entry);
+        if made.is_err() {
+            let _ = win_at::remove(&parent, &name, kind);
+        }
+        made
+    }
+
+    fn is_refusal(error: &io::Error) -> bool {
+        [ERROR_PRIVILEGE_NOT_HELD, ERROR_ACCESS_DENIED]
+            .map(|code| Some(code.cast_signed()))
+            .contains(&error.raw_os_error())
     }
 
     /// [`std::fs::rename`].

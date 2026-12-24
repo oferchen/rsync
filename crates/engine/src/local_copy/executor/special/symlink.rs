@@ -999,19 +999,17 @@ pub(crate) fn create_symlink(target: &Path, _source: &Path, destination: &Path) 
 
 /// Creates a symbolic link at `destination` pointing to `target` (Windows variant).
 ///
-/// Directory links go through [`fast_io::create_directory_symlink_or_junction`],
-/// which prefers a real directory symlink and falls back to a junction when the
-/// caller lacks the create-symlink privilege (unprivileged, no Developer Mode).
+/// [`fast_io::entry_fs::symlink`] makes it in the open parent directory. A
+/// directory link becomes a junction when the caller lacks the create-symlink
+/// privilege (unprivileged, no Developer Mode).
 /// File links have no junction equivalent, so a privilege refusal surfaces as
 /// `ERROR_PRIVILEGE_NOT_HELD`; the caller skips the entry with a warning.
 #[cfg(windows)]
 pub(crate) fn create_symlink(target: &Path, source: &Path, destination: &Path) -> io::Result<()> {
     let is_dir = matches!(source.metadata(), Ok(metadata) if metadata.file_type().is_dir());
-    if is_dir {
-        fast_io::create_directory_symlink_or_junction(target, destination).map(|_| ())
-    } else {
-        fast_io::create_file_symlink(target, destination)
-    }
+    platform::symlink_privilege::with_symlink_privilege(|| {
+        fast_io::entry_fs::symlink(target, destination, is_dir)
+    })
 }
 
 #[cfg(test)]

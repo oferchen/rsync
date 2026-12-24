@@ -65,10 +65,11 @@ fn no_call_follows_a_link_that_replaced_the_directory() {
     write(&at("temp"), "newer");
     commit_by_copy(&at("temp"), &at("f")).expect("commit_by_copy");
     remove_file(&at("one")).expect("remove_file");
+    symlink(Path::new("f"), &at("s"), true).expect("symlink");
     create_dir_all(&at("e").join("g")).expect("create_dir_all");
     remove_dir_all(&at("e")).expect("remove_dir_all");
 
-    assert_eq!(list(&moved), ["backup", "f", "second"]);
+    assert_eq!(list(&moved), ["backup", "f", "s", "second"]);
     assert_eq!(fs::read_to_string(moved.join("f")).expect("f"), "newer");
     assert_eq!(fs::read_to_string(moved.join("second")).expect("s"), "one");
     assert_eq!(list(&outside), ["f"]);
@@ -95,6 +96,7 @@ fn a_link_that_leaves_the_destination_is_refused() {
         ("hard_link from", hard_link(&there, &root.join("x"))),
         ("rename", rename(&inside, &away)),
         ("rename from", rename(&there, &root.join("x"))),
+        ("symlink", symlink(Path::new("in"), &away, true)),
         ("commit", commit(&inside, &there)),
         ("commit_by_copy", commit_by_copy(&inside, &there)),
         ("remove_file", remove_file(&there)),
@@ -168,4 +170,41 @@ fn a_link_in_place_of_the_temporary_file_is_not_committed() {
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
     }
     assert_eq!(list(&root), ["a", "temp"]);
+}
+
+/// Links to a file and to a directory lead to their targets, a taken name stays
+/// as it is, and a link that cannot be made leaves nothing behind.
+#[test]
+fn symlinks_are_made_whole_or_not_at_all() {
+    let (_temp, root, _) = fixture();
+    let make = |target: &str, name: &str, directory| {
+        platform::symlink_privilege::with_symlink_privilege(|| {
+            symlink(Path::new(target), &root.join(name), directory)
+        })
+    };
+    write(&root.join("a").join("f"), "content");
+    make(r"a\f", "file", false).expect("a link to a file");
+    make("a", "directory", true).expect("a link to a directory");
+    assert_eq!(
+        fs::read_to_string(root.join("file")).expect("read"),
+        "content"
+    );
+    assert_eq!(list(&root.join("directory")), ["f"]);
+    for name in ["file", "directory"] {
+        let made = fs::symlink_metadata(root.join(name)).expect(name);
+        assert!(made.is_symlink(), "{name}");
+    }
+
+    let error = make("a", "file", false).expect_err("taken");
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        fs::read_to_string(root.join("file")).expect("read"),
+        "content"
+    );
+
+    let too_long = "x".repeat(20_000);
+    for directory in [false, true] {
+        make(&too_long, "new", directory).expect_err("too long for a link");
+    }
+    assert_eq!(list(&root), ["a", "directory", "file"]);
 }
