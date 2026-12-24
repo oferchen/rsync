@@ -363,12 +363,7 @@ pub(crate) fn copy_fifo(
             false,
             "generator",
         )?;
-        // Beneath the pinned destination: a directory swapped for a symlink
-        // must not lead the removal to a file outside.
-        // upstream: syscall.c:846-905 do_unlink_at()
-        if let Err(error) = fast_io::destination_at::remove_file_secure(destination)
-            && error.kind() != io::ErrorKind::NotFound
-        {
+        if let Err(error) = remove_replaced_entry(destination) {
             report_mknod_failure(context, destination, &error);
             context.register_progress();
             return Ok(());
@@ -713,6 +708,18 @@ fn create_fifo_or_socket(
     ::metadata::create_node_beneath(None, dest_dir, relative, destination, mode, 0, fake_super)
 }
 
+/// Removes the entry that a FIFO or socket replaces, beneath the pinned
+/// destination: a directory swapped for a symlink must not lead the removal to
+/// a file outside. An entry that is gone already is no error.
+///
+/// upstream: syscall.c:846-905 do_unlink_at()
+fn remove_replaced_entry(destination: &Path) -> io::Result<()> {
+    match fast_io::destination_at::remove_file_secure(destination) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
 /// Stores the would-be FIFO/socket metadata in the `rsync.%stat` xattr.
 ///
 /// Encodes mode (with `S_IFMT` bits), uid, and gid so a later fake-super
@@ -750,36 +757,78 @@ mod tests {
         }
     }
 
-    /// The state after `dst/sub` was swapped for a symlink during the run: the
-    /// outside file must stay, for a real node and for a placeholder.
+    /// The state after `dst/sub` was swapped for a symlink during the run.
+    struct Swapped {
+        base: std::path::PathBuf,
+        dest: std::path::PathBuf,
+        outside: std::path::PathBuf,
+        _unpin: Unpin,
+        _temp: tempfile::TempDir,
+    }
+
+    impl Swapped {
+        fn new() -> Self {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let base = fs::canonicalize(temp.path()).expect("canonicalize");
+            let (dest, outside) = (base.join("dst"), base.join("out"));
+            fs::create_dir(&dest).expect("create dst");
+            fs::create_dir(&outside).expect("create out");
+            fs::write(outside.join("e"), "kept").expect("outside file");
+            symlink("../out", dest.join("sub")).expect("swap directory");
+            let anchor = fast_io::operator_open_destination(&dest).expect("open dst");
+            fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dst");
+            Self {
+                base,
+                dest,
+                outside,
+                _unpin: Unpin,
+                _temp: temp,
+            }
+        }
+    }
+
+    /// The directory was swapped after the old entry was looked up and before
+    /// it was removed: the file of that name outside stays. Inside, the entry
+    /// goes, and a missing one is no error.
+    #[test]
+    fn a_swapped_directory_does_not_lead_the_removal_outside() {
+        let tree = Swapped::new();
+        let error = remove_replaced_entry(&tree.dest.join("sub/e"))
+            .expect_err("the link leaves the destination");
+        assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP), "{error}");
+        assert_eq!(
+            fs::read(tree.outside.join("e")).expect("outside file"),
+            b"kept"
+        );
+
+        let inside = tree.dest.join("real");
+        fs::create_dir(&inside).expect("directory");
+        fs::write(inside.join("e"), "old").expect("old entry");
+        remove_replaced_entry(&inside.join("e")).expect("removed");
+        assert!(!inside.join("e").exists());
+        remove_replaced_entry(&inside.join("e")).expect("gone already");
+    }
+
+    /// The outside file must stay, for a real node and for a placeholder.
     ///
     /// rsync 3.5.2 creates the node in the directory it holds open
     /// (`syscall.c:1525-1572`), so it never touches the link's target.
     #[test]
     fn a_swapped_directory_does_not_lead_the_node_outside() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let base = fs::canonicalize(temp.path()).expect("canonicalize");
-        let (dest, outside) = (base.join("dst"), base.join("out"));
-        fs::create_dir(&dest).expect("create dst");
-        fs::create_dir(&outside).expect("create out");
-        fs::write(outside.join("e"), "kept").expect("outside file");
-        symlink("../out", dest.join("sub")).expect("swap directory");
+        let tree = Swapped::new();
+        let (base, dest, outside) = (&tree.base, &tree.dest, &tree.outside);
         drop(UnixListener::bind(base.join("socket")).expect("bind"));
         let status = std::process::Command::new("mkfifo")
             .arg(base.join("fifo"))
             .status();
         assert!(status.expect("run mkfifo").success());
-        let anchor = fast_io::operator_open_destination(&dest).expect("open dst");
-        fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dst");
-        let _unpin = Unpin;
-
         for source in ["socket", "fifo"] {
             let stat = fs::symlink_metadata(base.join(source)).expect("source");
             assert_eq!(stat.file_type().is_socket(), source == "socket");
             for fake_super in [false, true] {
                 for name in ["e", "new"] {
                     let path = dest.join("sub").join(name);
-                    let error = create_fifo_or_socket(&dest, &path, &stat, fake_super)
+                    let error = create_fifo_or_socket(dest, &path, &stat, fake_super)
                         .expect_err("the link leaves the destination");
                     let cell = format!("{source} {name} fake_super={fake_super}: {error}");
                     assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP), "{cell}");
