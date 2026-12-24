@@ -360,7 +360,7 @@ fn only_a_nested_socket_that_fails_is_skipped_with_a_warning() {
     for (name, warnings, errors) in [(format!("sub/{long}"), 1, 0), (long, 0, 1)] {
         let handshake = test_handshake();
         let mut ctx = ReceiverContext::new_for_test(&handshake, special_receiver_config());
-        ctx.file_list = vec![FileEntry::new_socket(name.clone().into(), 0o755)].into();
+        ctx.file_list = vec![FileEntry::new_socket(name.into(), 0o755)].into();
         let sandbox = fast_io::DirSandbox::open_root(&dest).expect("sandbox");
         let mut reports = Reports::default();
         ctx.create_specials(&dest, None, None, Some(&sandbox), &mut reports)

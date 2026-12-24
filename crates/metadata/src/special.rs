@@ -496,8 +496,10 @@ pub fn fifo_mknod_mode(mode_bits: u32) -> u32 {
 }
 
 /// Composes the `mknod(2)` mode word for a socket node. See
-/// [`fifo_mknod_mode`] for why this lives here. Only the `0o777` bits are
-/// taken: the attribute step sets the others, and only with `--perms`.
+/// [`fifo_mknod_mode`] for why this lives here.
+///
+/// Only the `0o777` bits are taken: the attribute step sets the others, and
+/// only with `--perms`.
 /// upstream: syscall.c:do_mknod_at() forwards `file->mode` (type | perms).
 #[cfg(unix)]
 #[must_use]

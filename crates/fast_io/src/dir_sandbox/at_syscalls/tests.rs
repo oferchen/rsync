@@ -2187,7 +2187,7 @@ fn socket_mode() -> u32 {
 }
 
 /// Creates the socket `rel` beneath `root` through a sandbox on it.
-fn create_socket(root: &Path, rel: &str) -> io::Result<()> {
+fn create_socket(root: &Path, rel: &str) -> std::io::Result<()> {
     let sandbox = DirSandbox::open_root(root).expect("sandbox");
     mknodat_via_sandbox_or_fallback(
         Some(&sandbox),
