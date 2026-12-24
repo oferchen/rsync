@@ -368,10 +368,17 @@ fn a_silent_client_does_not_hold_a_stopped_session() {
 ///
 /// No filter file is a FIFO when the pass starts. The backup of the FIFO `x`
 /// is named `z/bak/x.rules`, and the extra directory `z/bak` is removed later.
+/// It must be found there also when the module's path leads through a symlink,
+/// so that the backup directory and the destination are spelled differently.
 #[test]
 fn deletions_before_the_stop_are_still_reported() {
     let oc = oc_rsync_bin();
-    for route in [Route::Push, Route::Pull, Route::DaemonPush] {
+    for (route, linked) in [
+        (Route::Push, false),
+        (Route::Pull, false),
+        (Route::DaemonPush, false),
+        (Route::DaemonPush, true),
+    ] {
         // `--max-delete` deletes one entry at a time, not one directory per task.
         for serial in [false, true] {
             for mode in ["--delete-before", "--delete-after", "--delete-delay"] {
@@ -380,7 +387,14 @@ fn deletions_before_the_stop_are_still_reported() {
                     continue;
                 }
                 let dir = TempDir::new().expect("tempdir");
-                let root = dir.path();
+                let link = dir.path().join("link");
+                let root = if linked {
+                    fs::create_dir(dir.path().join("real")).expect("mkdir");
+                    symlink("real", &link).expect("symlink");
+                    &link
+                } else {
+                    dir.path()
+                };
                 write(&root.join("src/z/keep"), "new\n");
                 write(&root.join("dst/old"), "only here\n");
                 write(&root.join("dst/z/bak/in"), "only here\n");
@@ -404,7 +418,8 @@ fn deletions_before_the_stop_are_still_reported() {
                     options.push("--max-delete=100");
                 }
                 let output = copy(&oc, root, route, &options);
-                let cell = format!("{route:?} {mode}, serial {serial}: {output:?}");
+                let cell =
+                    format!("{route:?} {mode}, linked {linked}, serial {serial}: {output:?}");
                 assert_eq!(output.status.code(), Some(11), "{cell}");
                 assert!(root.join("dst/z/bak/in").exists(), "{cell}");
                 let printed = String::from_utf8_lossy(&output.stdout);

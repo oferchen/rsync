@@ -1619,11 +1619,9 @@ impl ReceiverContext {
         // when delete_item() reaches it. A --backup-dir inside the
         // destination gains entries from earlier victims' backups, so a
         // doomed directory's planned listing is taken again just before it
-        // is removed.
-        let relist_doomed = backup_enabled
-            && backup_dir_owned
-                .as_deref()
-                .is_some_and(|dir| dir.is_relative() || dir.starts_with(&dest_dir_owned));
+        // is removed. Whether an absolute one lies inside cannot be told from
+        // its spelling: either path may lead through a symlink.
+        let relist_doomed = backup_enabled && backup_dir_owned.is_some();
         let apply_flat_chain = Arc::clone(&flat_chain);
         let apply_merge_chain = Arc::clone(&merge_chain);
         let mut plans: Vec<io::Result<DirPlan>> =
