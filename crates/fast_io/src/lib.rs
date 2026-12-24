@@ -539,7 +539,7 @@ pub use linux_capabilities::openat2_supported;
 pub use nofollow_open::{open_basis_nofollow, open_basis_secure};
 #[cfg(unix)]
 pub use owner_walk::{
-    OperatorBasisEntry, operator_basis_entry, operator_create_dir_all,
+    OperatorBasisEntry, enter_confined_dir, operator_basis_entry, operator_create_dir_all,
     operator_create_dir_all_confined, operator_link_confined, operator_link_confined_at,
     operator_make_path, operator_mkdir, operator_mknod_confined, operator_open_append,
     operator_open_basis_read, operator_open_create_new, operator_open_create_new_confined,

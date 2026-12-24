@@ -407,8 +407,15 @@ impl<'a> CopyContext<'a> {
     /// holding it no longer has the identity recorded for it.
     ///
     /// upstream: `rsync-3.5.2/flist.c:326-330` `sender_source_root_fd_for()`
-    /// refuses a changed root with `ELOOP`.
+    /// refuses a changed root with `ELOOP`. Only source arguments are recorded
+    /// there (`flist.c:2978`, `!use_ff_fd`): a `--files-from` directory is
+    /// opened through the ownership walk whatever it was when it was listed
+    /// (`flist.c:2273-2276`).
     pub(in crate::local_copy) fn pinned_anchor_error(&self, path: &Path) -> Option<io::Error> {
+        #[cfg(unix)]
+        if self.files_from_base().is_some() {
+            return None;
+        }
         self.source_roots.held_root(path)?.err()
     }
     /// The directory and leaf name to remove `source` by: resolved beneath the

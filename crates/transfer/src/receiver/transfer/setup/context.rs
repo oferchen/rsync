@@ -790,7 +790,12 @@ impl ReceiverContext {
             dest_arg.map_or_else(|| "<NULL>".into(), |arg| arg.to_string_lossy())
         );
 
-        self.reject_daemon_excluded_destination(&dest_dir)?;
+        // upstream: main.c:725-726 - get_local_name() returns before any check
+        // or change_dir() of the destination in listing mode.
+        let list_only = self.config.flags.list_only;
+        if !list_only {
+            self.reject_daemon_excluded_destination(&dest_dir)?;
+        }
 
         // upstream: main.c:1259-1288 - the daemon receiver vets the client's
         // alternate-basis directories against the module filter list right after
@@ -825,7 +830,7 @@ impl ReceiverContext {
         // enters through the ownership walk, so a foreign-owned symlink is
         // refused at the step that names it. The walked descriptor is pinned
         // below. The daemon server keeps its anchored arm instead.
-        let entered = if self.is_empty_client_flist(file_count) {
+        let entered = if self.is_empty_client_flist(file_count) || list_only {
             EnteredRoot::unentered(DestRoot::Present)
         } else {
             ensure_dest_root(
@@ -1276,9 +1281,16 @@ impl ReceiverContext {
     /// the single flist entry's name in place to match the operand
     /// basename and points `dest_dir` at the operand's parent. Every
     /// downstream `dest_dir.join(entry.path())` then resolves to the
-    /// operand path the client requested. Behaviour is unchanged when:
+    /// operand path the client requested.
     ///
-    /// - `file_count != 1` (multi-file transfer goes into a directory).
+    /// An empty list takes the same branch with no entry to rename: upstream
+    /// enters the operand's parent, dry run or not, and neither creates nor
+    /// looks into the operand. A client handed an empty list ends before the
+    /// result is used (`main.c:1443`).
+    ///
+    /// Behaviour is unchanged when:
+    ///
+    /// - `file_count > 1` (multi-file transfer goes into a directory).
     /// - `trailing_slash` (caller asked for directory semantics).
     /// - The lone entry is a directory.
     /// - The operand already exists as a directory (treat as directory).
@@ -1310,12 +1322,15 @@ impl ReceiverContext {
     ) -> PathBuf {
         use std::path::Path;
 
-        if file_count != 1 || trailing_slash {
+        if file_count > 1 || trailing_slash {
             return dest_dir;
         }
-        if self.config.flags.skip_dest_writes() {
-            // Dry-run and list-only never touch disk, so the directory-vs-file
-            // ambiguity does not change observable output. Keep behaviour stable.
+        if self.config.flags.list_only {
+            return dest_dir;
+        }
+        if file_count == 1 && self.config.flags.skip_dest_writes() {
+            // A dry run never touches disk, so the directory-vs-file ambiguity
+            // does not change observable output. Keep behaviour stable.
             return dest_dir;
         }
         // An existing directory at the operand keeps the directory branch

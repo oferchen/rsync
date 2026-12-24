@@ -136,7 +136,8 @@ impl BatchReader {
             // --super/--fake-super).
             .with_am_root(protocol::AmRoot::resolve(None, false, metadata::am_root()))
             .with_preserve_atimes(preserve_atimes)
-            .with_preserve_crtimes(preserve_crtimes);
+            .with_preserve_crtimes(preserve_crtimes)
+            .with_recurse(flags.recurse);
 
         // upstream: flist.c:1594 - when always_checksum is set, each regular file
         // entry in the flist carries a trailing checksum of flist_csum_len bytes.

@@ -5,7 +5,8 @@ use std::io;
 
 use engine::local_copy::upstream_io_error;
 use transfer::{
-    DestRootMkdirError, DestRootSelectError, ForkPoint, OptionsRejected, PeerWriteError, ServerRole,
+    DestRootMkdirError, DestRootSelectError, FilesFromBaseError, ForkPoint, OptionsRejected,
+    PeerWriteError, ServerRole,
 };
 
 use crate::branding::Brand;
@@ -51,7 +52,7 @@ pub fn server_who(role: ServerRole, fork_point: &ForkPoint, error: &io::Error) -
 pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
     if metadata::is_corrupt_fake_super(error) || DestRootMkdirError::of(error).is_some() {
         Some(ExitCode::FileIo)
-    } else if DestRootSelectError::of(error).is_some() {
+    } else if DestRootSelectError::of(error).is_some() || FilesFromBaseError::of(error).is_some() {
         Some(ExitCode::FileSelect)
     } else if OptionsRejected::of(error).is_some() {
         Some(ExitCode::Syntax)
@@ -117,6 +118,10 @@ pub fn fatal_report_lines(
         // upstream: main.c:798-803 and :865-869 - the same get_local_name()
         // call, so the same pre-fork role and rsyserr() program prefix as the
         // mkdir above.
+        lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
+    } else if let Some(failed) = FilesFromBaseError::of(error) {
+        // upstream: flist.c:2799-2803 send_file_list() - rsyserr() in the
+        // sender, before the first file-list byte.
         lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
     } else if let Some(failed) = PeerWriteError::of(error) {
         // upstream: io.c:961-967 perform_io() - `rsyserr(FERROR_SOCKET, errno,

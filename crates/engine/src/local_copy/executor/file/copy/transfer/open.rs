@@ -445,6 +445,45 @@ mod tests {
             .expect_err("a replaced anchor must be refused");
         assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
     }
+    /// A directory replaced after it was looked at is refused as a source
+    /// argument and scanned as a `--files-from` entry.
+    ///
+    /// WHY: upstream records source arguments only (`rsync-3.5.2/flist.c:2978`,
+    /// `!use_ff_fd`). A list entry goes through the ownership walk, so a deploy
+    /// tool that renames a new directory into place must not lose it.
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_directory_is_refused_as_an_operand_but_not_as_a_list_entry() {
+        use crate::local_copy::operands::SourceSpec;
+        use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
+        for listed in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let entry = base.path().join("./src/");
+            std::fs::create_dir(&entry).unwrap();
+            let spec = SourceSpec::from_operand(&entry.into_os_string(), true).unwrap();
+            let mut context = CopyContext::new(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default()
+                    .relative_paths(true)
+                    .files_from(listed),
+                None,
+                base.path().join("dst"),
+            );
+            context.set_source_anchor(Some(spec.path().to_path_buf()));
+            context.set_files_from_base(&spec).unwrap();
+
+            std::fs::rename(base.path().join("src"), base.path().join("moved")).unwrap();
+            std::fs::create_dir(base.path().join("src")).unwrap();
+
+            let refused = context.pinned_anchor_error(spec.path());
+            let expected = (!listed).then_some(fast_io::errno::ELOOP);
+            assert_eq!(
+                refused.and_then(|error| error.raw_os_error()),
+                expected,
+                "listed: {listed}"
+            );
+        }
+    }
     /// Once held, the anchor keeps naming the directory it was recorded as, so
     /// a later swap cannot redirect reads outside the tree.
     ///
