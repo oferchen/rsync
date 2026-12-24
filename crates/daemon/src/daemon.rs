@@ -484,20 +484,7 @@ pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
 
     let (modules, _connection_limiter) = build_module_runtimes_with_lock_file(modules, lock_file)?;
 
-    // Verify required Linux capabilities are present before serving
-    // the remote-shell daemon session. Same pre-flight as the standalone and
-    // inetd paths so capability misconfiguration fails loud and uniformly.
-    // No-op on non-Linux targets.
-    if let Err(reason) = preflight_required_capabilities(&modules) {
-        return Err(DaemonError::new(
-            FEATURE_UNAVAILABLE_EXIT_CODE,
-            rsync_error!(
-                FEATURE_UNAVAILABLE_EXIT_CODE,
-                format!("oc-rsyncd: error: {reason}")
-            )
-            .with_role(Role::Daemon),
-        ));
-    }
+    log_missing_chown_capability(&modules, log_sink.as_ref());
 
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -704,17 +691,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
         }
     }
 
-    // Same capability preflight the sync path runs before binding.
-    if let Err(reason) = preflight_required_capabilities(&modules) {
-        return Err(DaemonError::new(
-            FEATURE_UNAVAILABLE_EXIT_CODE,
-            rsync_error!(
-                FEATURE_UNAVAILABLE_EXIT_CODE,
-                format!("oc-rsyncd: error: {reason}")
-            )
-            .with_role(Role::Daemon),
-        ));
-    }
+    log_missing_chown_capability(&modules, log_sink.as_ref());
 
     let client_socket_options: Arc<str> = Arc::from(socket_options_str.unwrap_or_default());
 
