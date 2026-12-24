@@ -73,6 +73,7 @@ impl RuntimeOptions {
         }
 
         let mut iter = arguments.iter();
+        let mut inline_modules: Vec<(usize, &OsString)> = Vec::new();
         let mut zero_copy_flag = None;
 
         while let Some(argument) = iter.next() {
@@ -169,22 +170,26 @@ impl RuntimeOptions {
                 let value = iter
                     .next()
                     .ok_or_else(|| missing_argument_value("--module"))?;
-                let mut module = parse_module_definition(
-                    value,
-                    options.global_secrets_file.as_deref(),
-                    options.global_incoming_chmod.as_deref(),
-                    options.global_outgoing_chmod.as_deref(),
-                )?;
-                if let Some(global) = &options.global_refuse_options {
-                    module.inherit_refuse_options(global);
-                }
-                if !seen_modules.insert(module.name.clone()) {
-                    return Err(duplicate_module(&module.name));
-                }
-                options.modules.push(module);
+                inline_modules.push((options.modules.len() + inline_modules.len(), value));
             } else {
                 return Err(unsupported_option(argument.clone(), brand));
             }
+        }
+
+        // A `--module` starts from the global section's values, as a config
+        // section does, wherever the config stands on the command line.
+        for (position, value) in inline_modules {
+            let module = parse_module_definition(
+                value,
+                options.global_secrets_file.as_deref(),
+                options.global_incoming_chmod.as_deref(),
+                options.global_outgoing_chmod.as_deref(),
+                options.global_refuse_options.as_deref(),
+            )?;
+            if !seen_modules.insert(module.name.clone()) {
+                return Err(duplicate_module(&module.name));
+            }
+            options.modules.insert(position, module);
         }
 
         if let Some(format) = &options.log_file_format {

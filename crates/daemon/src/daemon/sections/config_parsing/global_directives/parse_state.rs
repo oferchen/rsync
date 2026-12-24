@@ -144,7 +144,10 @@ impl GlobalParseState {
                 DeferredParam::AuthUsers => self.module_defaults.auth_users = None,
                 DeferredParam::Uid => self.module_defaults.uid = None,
                 DeferredParam::Gid => self.module_defaults.gid = None,
-                DeferredParam::RefuseOptions => self.global_refuse_directives.clear(),
+                DeferredParam::RefuseOptions => {
+                    self.global_refuse_directives.clear();
+                    self.module_defaults.refuse_options = None;
+                }
             }
         }
         deferred
@@ -152,21 +155,11 @@ impl GlobalParseState {
 
     fn into_result(self, sections: Vec<PendingModule>) -> Result<ParsedConfigModules, DaemonError> {
         let latest = &self.module_defaults;
-        let latest_secrets = self.global_secrets_file.as_ref().map(|(v, _)| v.as_path());
-        let latest_incoming = self.global_incoming_chmod.as_ref().map(|(v, _)| v.as_str());
-        let latest_outgoing = self.global_outgoing_chmod.as_ref().map(|(v, _)| v.as_str());
         let mut modules = Vec::with_capacity(sections.len());
         for module in sections {
             let defaults = module.defaults;
-            let mut builder = module.builder;
-            if builder.refuse_options.is_none() {
-                builder.refuse_options = defaults.refuse_options;
-            }
-            modules.push(builder.finish(
+            modules.push(module.builder.finish(
                 &module.config_path,
-                defaults.secrets_file.as_deref().or(latest_secrets),
-                defaults.incoming_chmod.as_deref().or(latest_incoming),
-                defaults.outgoing_chmod.as_deref().or(latest_outgoing),
                 defaults.use_chroot,
                 &GlobalModuleDefaults::resolve(&defaults.module_defaults, latest),
             )?);

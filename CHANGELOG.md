@@ -26,6 +26,7 @@ upstream's 3.5.2 test suite. One entry per change; see the linked PRs for detail
 
 ### Security
 
+- An rsync daemon module can switch off a global `incoming chmod`, `outgoing chmod` or `refuse options` with an empty value, as in rsync 3.5.2 (loadparm.c:347-348). The global value was used, so `incoming chmod =` below a global `a+rwx` still gave a private file mode 777. An empty `auth digest` in a module now also replaces the global one. An empty global value of these four parameters or of `secrets file` above a module is no longer replaced by a later global value (#9748)
 - A push or pull with `-K --fake-super` no longer writes a symlink's stand-in file through a destination symlink that leaves the destination. A file there was overwritten, exit 0. The entry is refused and the run exits 23, as with rsync 3.5.2 (syscall.c:1007-1053). A local copy of a device no longer follows a directory that is swapped for such a symlink during the run (#9704)
 
 **CVE index.** Of the 33 rsync 3.5.0 CVEs, 30 are fixed, 1 is partially fixed and 2 do not apply. Status and evidence per CVE are in [SECURITY.md](./SECURITY.md); this table lists the merged PRs.

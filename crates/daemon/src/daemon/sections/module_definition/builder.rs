@@ -19,7 +19,7 @@ struct ModuleDefinitionBuilder {
     hosts_allow: Option<Vec<HostPattern>>,
     hosts_deny: Option<Vec<HostPattern>>,
     auth_users: Option<Vec<AuthUser>>,
-    auth_digest: Option<String>,
+    auth_digest: Option<Option<String>>,
     secrets_file: Option<Option<PathBuf>>,
     declaration_line: usize,
     refuse_options: Option<Vec<String>>,

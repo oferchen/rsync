@@ -218,47 +218,6 @@ fn module_definition_no_authentication_when_no_auth_users() {
 }
 
 #[test]
-fn module_definition_inherit_refuse_options() {
-    let mut def = ModuleDefinition::default();
-    let options = vec!["delete".to_owned(), "delete-after".to_owned()];
-    def.inherit_refuse_options(&options);
-    assert_eq!(def.refuse_options, options);
-}
-
-#[test]
-fn module_definition_inherit_refuse_options_preserves_existing() {
-    let mut def = ModuleDefinition {
-        refuse_options: vec!["hardlinks".to_owned()],
-        ..Default::default()
-    };
-    let options = vec!["delete".to_owned()];
-    def.inherit_refuse_options(&options);
-    assert_eq!(def.refuse_options, vec!["hardlinks".to_owned()]);
-}
-
-#[test]
-fn module_definition_inherit_chmod() {
-    let mut def = ModuleDefinition::default();
-    def.inherit_incoming_chmod(Some("Dg+s,ug+w"));
-    def.inherit_outgoing_chmod(Some("Fo-w,+X"));
-    assert_eq!(def.incoming_chmod.as_deref(), Some("Dg+s,ug+w"));
-    assert_eq!(def.outgoing_chmod.as_deref(), Some("Fo-w,+X"));
-}
-
-#[test]
-fn module_definition_inherit_chmod_preserves_existing() {
-    let mut def = ModuleDefinition {
-        incoming_chmod: Some("existing".to_owned()),
-        outgoing_chmod: Some("existing".to_owned()),
-        ..Default::default()
-    };
-    def.inherit_incoming_chmod(Some("new"));
-    def.inherit_outgoing_chmod(Some("new"));
-    assert_eq!(def.incoming_chmod.as_deref(), Some("existing"));
-    assert_eq!(def.outgoing_chmod.as_deref(), Some("existing"));
-}
-
-#[test]
 fn module_definition_max_connections() {
     let def = ModuleDefinition {
         max_connections: MaxConnections::Limited(NonZeroU32::new(10).expect("non-zero")),
