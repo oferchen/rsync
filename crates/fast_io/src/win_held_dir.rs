@@ -6,12 +6,20 @@
 //! receiving its entries, and one that is turned into a link refuses them; no
 //! call can be led out of the destination after the directory was opened.
 //!
+//! Each directory is looked up by itself. A relative symlink is followed while
+//! it stays below the destination. An absolute target, a target from the root
+//! of the drive, a junction, a rise above the destination and too many links
+//! are refused, so nothing behind such a link is read, written or deleted. A
+//! mounted folder is a directory for Cygwin, so rsync enters it
+//! (winsup/cygwin/path.cc:2638-2644).
+//!
 //! # Upstream Reference
 //!
 //! - `rsync-3.5.2/syscall.c:3771-3788` - the persistent ancestor stack.
 //! - `rsync-3.5.2/syscall.c:3812-3884` `dpc_dir_fd()` - reuse of the common
 //!   part of the path.
 //! - `rsync-3.5.2/syscall.c:3103-3177` `ds_descend()` - the rule for one name.
+//! - `rsync-3.5.2/syscall.c:3178-3189` `ds_walk_path()` - a link's target.
 
 use std::borrow::Cow;
 use std::ffi::OsStr;
@@ -30,7 +38,25 @@ use windows_sys::Win32::Storage::FileSystem::{
 use crate::confinement::Placement;
 use crate::reparse_point::{LinkTarget, target_of};
 use crate::win_at::{self, Leaf};
-use crate::win_dest_walk::{MAX_LINKS, Outside, refused};
+
+/// upstream: `rsync-3.5.2/syscall.c:3004` `SECURE_OPEN_MAXSYMLINKS`.
+const MAX_LINKS: usize = 40;
+
+/// The refusal: `WSAELOOP`, which Cygwin reports as `ELOOP`.
+pub(crate) const REFUSED: i32 = 10_062;
+
+pub(crate) fn refused() -> io::Error {
+    io::Error::from_raw_os_error(REFUSED)
+}
+
+/// What to do with a path that is not below the entered destination.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outside {
+    /// The path may lie elsewhere, such as an alternate basis directory.
+    Allowed,
+    /// The path is an entry of the destination, so it must be below it.
+    Refused,
+}
 
 /// upstream: `rsync-3.5.2/syscall.c:3790` `DPC_MAXDEPTH`.
 const MAX_DEPTH: usize = 64;
@@ -78,12 +104,12 @@ fn chain() -> MutexGuard<'static, Option<Chain>> {
 /// Opens `path` for its place only. Sharing everything lets others rename and
 /// remove the directory itself; Windows still refuses to rename one above it.
 pub(crate) fn open_place(path: &Path) -> io::Result<File> {
-    open_with(path, FILE_FLAG_BACKUP_SEMANTICS)
+    open_with(path, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS)
 }
 
-fn open_with(path: &Path, flags: u32) -> io::Result<File> {
+fn open_with(path: &Path, access: u32, flags: u32) -> io::Result<File> {
     OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES)
+        .access_mode(access)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(flags)
         .open(path)
@@ -137,27 +163,113 @@ pub(crate) fn release_linked() {
 /// The refusal of a link that leaves the destination or, as `outside` says, of
 /// a path elsewhere; the error of an open; a name that cannot be used.
 pub(crate) fn entry(path: &Path, outside: Outside) -> io::Result<Option<(Arc<File>, Leaf)>> {
-    // upstream: syscall.c:126-127 secure_relpath_active()
-    let optout = crate::confinement::session_optout_allowed();
-    let path = as_windows_reads(path)?;
-    let relative = match crate::confinement::place_in_destination(&path) {
-        Placement::Below(_, relative) => relative,
-        Placement::Outside if outside == Outside::Refused && !optout => return Err(refused()),
-        Placement::Outside | Placement::NotEntered => return Ok(None),
+    let Some(relative) = below_destination(path, outside)? else {
+        return Ok(None);
     };
     if relative.file_name().is_none() {
         return Ok(None);
     }
-    if optout {
+    if crate::confinement::session_optout_allowed() {
         let mut names = steps(&relative)?;
         return Ok(match (names.pop(), names.is_empty()) {
-            (Some(Step::Into(name)), true) => chain()
-                .as_ref()
-                .map(|chain| (Arc::clone(&chain.root), name)),
+            (Some(Step::Into(name)), true) => Some((directory(Path::new(""))?, name)),
             _ => None,
         });
     }
     parent(&relative).map(Some)
+}
+
+/// The part of `path` below the entered destination, empty or `.` for the
+/// destination itself; `None` when `path` lies elsewhere or nothing was entered.
+///
+/// # Errors
+///
+/// The refusal of a path elsewhere, as `outside` says and unless
+/// `--insecure-links` is given; a name that cannot be used.
+fn below_destination(path: &Path, outside: Outside) -> io::Result<Option<PathBuf>> {
+    match crate::confinement::place_in_destination(&as_windows_reads(path)?) {
+        Placement::Below(_, relative) => Ok(Some(relative)),
+        // upstream: syscall.c:126-127 secure_relpath_active()
+        Placement::Outside
+            if outside == Outside::Refused && !crate::confinement::session_optout_allowed() =>
+        {
+            Err(refused())
+        }
+        Placement::Outside | Placement::NotEntered => Ok(None),
+    }
+}
+
+/// What [`open_entry`] opens when the last name of the path is a link.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LastName {
+    /// The link.
+    Itself,
+    /// What it leads to; below the entered destination a link that leaves it is
+    /// refused.
+    Followed,
+}
+
+/// Opens the entry `path` for `access` and for reading its attributes. The
+/// calls on the result reach that entry, whatever becomes of its name.
+///
+/// Below the entered destination it is opened in its open directory, and the
+/// destination itself through the handle that is held. Elsewhere it is opened
+/// by its path, with `--insecure-links` also below a directory of the
+/// destination.
+///
+/// # Errors
+///
+/// As [`entry`], and the error of the open.
+pub(crate) fn open_entry(
+    path: &Path,
+    access: u32,
+    last: LastName,
+    outside: Outside,
+) -> io::Result<File> {
+    let access = access | FILE_READ_ATTRIBUTES;
+    let by_path = |path: &Path| {
+        let link = match last {
+            LastName::Itself => FILE_FLAG_OPEN_REPARSE_POINT,
+            LastName::Followed => 0,
+        };
+        open_with(path, access, FILE_FLAG_BACKUP_SEMANTICS | link)
+    };
+    let Some(mut relative) = below_destination(path, outside)? else {
+        return by_path(path);
+    };
+    if crate::confinement::session_optout_allowed() {
+        let found = match entry(path, outside)? {
+            Some((root, name)) => win_at::open(&root, &name, access)?,
+            None if steps(&relative)?.is_empty() => {
+                return win_at::open_again(&directory(Path::new(""))?, access);
+            }
+            None => return by_path(path),
+        };
+        return if last == LastName::Followed && found.metadata()?.is_symlink() {
+            by_path(path)
+        } else {
+            Ok(found)
+        };
+    }
+    for _ in 0..=MAX_LINKS {
+        if relative.file_name().is_none() {
+            return win_at::open_again(&*directory(&relative)?, access);
+        }
+        let (above, name) = parent(&relative)?;
+        let found = win_at::open(&above, &name, access)?;
+        if last == LastName::Itself || !found.metadata()?.is_symlink() {
+            return Ok(found);
+        }
+        match target_of(&found)? {
+            LinkTarget::Volume(name) => return by_path(&volume_path(&name)),
+            LinkTarget::Relative(target) => {
+                relative.pop();
+                relative.push(target);
+            }
+            LinkTarget::Other => break,
+        }
+    }
+    Err(refused())
 }
 
 /// What [`place`] does when the directory of a path elsewhere is a link.
@@ -192,6 +304,7 @@ pub(crate) fn place(path: &Path, link: ParentLink) -> io::Result<(Arc<File>, Lea
     } else {
         let itself = open_with(
             above,
+            FILE_READ_ATTRIBUTES,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
         )?;
         if itself.metadata()?.is_symlink() {

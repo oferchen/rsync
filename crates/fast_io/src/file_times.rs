@@ -61,7 +61,9 @@ pub fn accessed_filetime(metadata: &fs::Metadata) -> FileTime {
 /// Sets the access and modification times of `path`.
 ///
 /// A `None` slot leaves that timestamp unchanged. With `follow_symlinks`
-/// false a symlink's own times are set rather than its target's.
+/// false a symlink's own times are set rather than its target's. On Windows a
+/// path below the entered destination is opened in its held directory, and a
+/// link that leaves the destination is refused.
 ///
 /// # Errors
 ///
@@ -135,17 +137,19 @@ pub fn set_path_crtime(path: &Path, secs: i64) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        use std::fs::{FileTimes, OpenOptions};
-        use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
-        };
+        use std::fs::FileTimes;
+        use std::os::windows::fs::FileTimesExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES;
+
+        use crate::win_held_dir::{LastName, Outside, open_entry};
 
         let created = system_time(FileTime::from_unix_time(secs, 0))?;
-        let file = OpenOptions::new()
-            .access_mode(FILE_WRITE_ATTRIBUTES)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)?;
+        let file = open_entry(
+            path,
+            FILE_WRITE_ATTRIBUTES,
+            LastName::Followed,
+            Outside::Allowed,
+        )?;
         file.set_times(FileTimes::new().set_created(created))
     }
 }
@@ -223,22 +227,17 @@ fn windows_set_times(
     mtime: Option<FileTime>,
     follow_symlinks: bool,
 ) -> io::Result<()> {
-    use std::fs::{FileTimes, OpenOptions};
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
-    };
+    use std::fs::FileTimes;
+    use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES;
 
-    // FILE_FLAG_BACKUP_SEMANTICS lets a directory be opened; the reparse
-    // flag opens a symlink itself instead of its target.
-    let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
-    if !follow_symlinks {
-        flags |= FILE_FLAG_OPEN_REPARSE_POINT;
-    }
-    let file = OpenOptions::new()
-        .access_mode(FILE_WRITE_ATTRIBUTES)
-        .custom_flags(flags)
-        .open(path)?;
+    use crate::win_held_dir::{LastName, Outside, open_entry};
+
+    let last = if follow_symlinks {
+        LastName::Followed
+    } else {
+        LastName::Itself
+    };
+    let file = open_entry(path, FILE_WRITE_ATTRIBUTES, last, Outside::Allowed)?;
     let mut times = FileTimes::new();
     if let Some(atime) = atime {
         times = times.set_accessed(system_time(atime)?);

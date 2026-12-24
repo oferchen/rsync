@@ -392,3 +392,48 @@ fn a_read_only_entry_is_treated_as_by_path() {
         fs::read(directory.join("three")).expect("three")
     );
 }
+
+/// Taking away the only attribute works, and the state of the entry and the
+/// other attributes stay.
+#[test]
+fn the_read_only_attribute_changes_alone() {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let shown = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE;
+    for before in [FILE_ATTRIBUTE_NORMAL, shown] {
+        let path = temp.path().join(format!("{before:x}"));
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .attributes(before)
+            .open(&path)
+            .expect("create");
+        crate::win_sparse::mark_file_sparse(&made).expect("sparse");
+        drop(made);
+        let attributes = || {
+            let found = std::fs::symlink_metadata(&path).expect("metadata");
+            found.file_attributes()
+        };
+        let entry = std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+            .open(&path)
+            .expect("open");
+        set_attributes(&entry, FILE_ATTRIBUTE_READONLY).expect("only read-only");
+        let start = attributes();
+        assert_ne!(start & FILE_ATTRIBUTE_READONLY, 0, "{start:#x}");
+        set_attributes(&entry, 0).expect("none");
+        let none = attributes();
+        assert_eq!(none & SETTABLE, 0, "{none:#x}");
+        assert_eq!(
+            none & !FILE_ATTRIBUTE_NORMAL,
+            start & !SETTABLE,
+            "{none:#x}"
+        );
+        set_attributes(&entry, before | FILE_ATTRIBUTE_READONLY).expect("both");
+        let both = attributes();
+        let expected = (before & SETTABLE) | FILE_ATTRIBUTE_READONLY;
+        assert_eq!(both & SETTABLE, expected, "{both:#x}");
+        set_attributes(&entry, 0).expect("writable, for the cleanup");
+    }
+}

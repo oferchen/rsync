@@ -72,7 +72,7 @@ pub(super) fn apply_final_directory_metadata(
         context.metadata_options()
     };
     #[cfg(windows)]
-    if let Err(error) = fast_io::destination_at::resolve_directory(destination)
+    if let Err(error) = fast_io::destination_at::check_directory(destination)
         && fast_io::is_symlink_refusal(&error)
     {
         #[cfg(feature = "acl")]

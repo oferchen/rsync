@@ -32,10 +32,9 @@ mod held {
         DELETE, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
     };
 
-    use crate::destination_at::{Removal, remove_secure, resolve_directory};
+    use crate::destination_at::{Removal, remove_secure};
     use crate::win_at::{self, Kind, Leaf, New};
-    use crate::win_dest_walk::Outside;
-    use crate::win_held_dir::{self, ParentLink};
+    use crate::win_held_dir::{self, LastName, Outside, ParentLink, open_entry};
     use crate::win_symlink;
 
     /// [`std::fs::remove_file`].
@@ -97,7 +96,9 @@ mod held {
             (made, _) => made,
         };
         match made {
-            Err(error) => match resolve_directory(path) {
+            Err(error) => match open_entry(path, 0, LastName::Followed, Outside::Allowed)
+                .and_then(|found| found.metadata())
+            {
                 Ok(found) if found.is_dir() => Ok(()),
                 Err(refusal) if crate::is_symlink_refusal(&refusal) => Err(refusal),
                 _ => Err(error),

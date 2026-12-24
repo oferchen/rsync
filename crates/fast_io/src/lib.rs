@@ -343,8 +343,6 @@ mod win_at;
 ///
 pub mod win_atomic_commit;
 #[cfg(windows)]
-mod win_dest_walk;
-#[cfg(windows)]
 mod win_held_dir;
 /// Windows extended-length path (`\\?\`) prefixing helper.
 pub mod win_path;
@@ -789,7 +787,7 @@ pub fn is_symlink_refusal(error: &std::io::Error) -> bool {
     }
     #[cfg(windows)]
     {
-        error.raw_os_error() == Some(win_dest_walk::REFUSED)
+        error.raw_os_error() == Some(win_held_dir::REFUSED)
     }
     #[cfg(not(any(unix, windows)))]
     {

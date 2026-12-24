@@ -12,7 +12,7 @@ fn entered() -> (tempfile::TempDir, PathBuf) {
     let root = temp.path().join("root");
     fs::create_dir_all(root.join("a").join("b")).expect("a/b");
     fs::create_dir_all(temp.path().join("outside").join("b")).expect("outside/b");
-    enter(&root).expect("enter");
+    crate::confinement::set_entered_destination(&root).expect("enter");
     (temp, root)
 }
 
@@ -327,4 +327,322 @@ fn the_opt_out_holds_the_destination_only() {
         assert!(entry(&elsewhere, outside).expect("elsewhere").is_none());
     }
     fs::rename(root.join("a"), root.join("c")).expect("nothing below is held");
+}
+
+/// Everything that leaves the root is refused, also for a directory further
+/// down, and also when the target would come back into the root.
+#[test]
+fn a_link_that_leaves_the_root_is_refused() {
+    let (temp, root) = entered();
+    let outside = temp.path().join("outside");
+    symlink_dir(r"..\root\a", root.join("back")).expect("link");
+    let mut from_drive = outside.components();
+    from_drive.next();
+    symlink_dir(from_drive.as_path(), root.join("drive")).expect("link");
+    let made = std::process::Command::new("cmd")
+        .args(["/D", "/C", "mklink", "/J"])
+        .arg(root.join("junction"))
+        .arg(&outside)
+        .output()
+        .expect("run mklink");
+    assert!(made.status.success(), "{made:?}");
+    for name in ["back", "drive", "junction"] {
+        assert!(fs::read_dir(root.join(name)).is_ok(), "{name} is usable");
+        for relative in [name.to_owned(), format!(r"{name}\b")] {
+            let error = directory(Path::new(&relative)).expect_err(&relative);
+            assert_eq!(error.raw_os_error(), Some(REFUSED), "{relative}: {error}");
+        }
+    }
+}
+
+#[test]
+fn a_loop_of_links_is_refused() {
+    let (_temp, root) = entered();
+    symlink_dir("two", root.join("one")).expect("link");
+    symlink_dir("one", root.join("two")).expect("link");
+    let error = directory(Path::new("one")).expect_err("a loop");
+    assert_eq!(error.raw_os_error(), Some(REFUSED), "{error}");
+    let error = open_entry(&root.join("one"), 0, LastName::Followed, Outside::Refused);
+    let error = error.expect_err("a loop");
+    assert_eq!(error.raw_os_error(), Some(REFUSED), "{error}");
+}
+
+#[test]
+fn a_missing_directory_is_reported_as_missing() {
+    let (_temp, _root) = entered();
+    let error = directory(Path::new(r"none\deep")).expect_err("missing");
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+}
+
+/// The attributes of an entry are set in the directory that was opened, when a
+/// link took the name of that directory, and those of the destination itself
+/// when the destination was replaced.
+#[test]
+fn attributes_reach_the_entry_of_the_held_directory() {
+    use crate::destination_at as at;
+    use filetime::FileTime;
+    let (temp, root) = entered();
+    let outside = temp.path().join("outside");
+    for directory in [&root.join("a"), &outside] {
+        fs::write(directory.join("f"), b"x").expect("f");
+    }
+    let time = FileTime::from_unix_time(1_000_000_000, 0);
+    let stamped = |path: &Path| {
+        let found = fs::metadata(path).expect("metadata");
+        crate::modified_filetime(&found) == time
+    };
+    open_dir("a");
+    fs::rename(root.join("a"), root.join("moved")).expect("move a");
+    junction(&root.join("a"), &outside);
+    let named = root.join("a").join("f");
+    at::set_mtime(&named, time).expect("time");
+    at::set_readonly(&named, true).expect("read-only");
+    let found = at::symlink_metadata(&named).expect("stat");
+    assert_eq!(found.modified_filetime(), time);
+    let moved = root.join("moved").join("f");
+    assert!(stamped(&moved));
+    assert!(
+        fs::metadata(&moved)
+            .expect("moved")
+            .permissions()
+            .readonly()
+    );
+    assert!(!stamped(&outside.join("f")));
+    let left = fs::metadata(outside.join("f")).expect("outside");
+    assert!(!left.permissions().readonly());
+    at::set_readonly(&named, false).expect("writable, for the cleanup");
+
+    open_dir("");
+    let away = temp.path().join("away");
+    fs::rename(&root, &away).expect("move the destination");
+    junction(&root, &outside);
+    at::set_mtime(&root, time).expect("the destination itself");
+    assert!(stamped(&away));
+    assert!(!stamped(&outside));
+}
+
+/// A link of the last name is followed below the destination only, and its own
+/// time is set when it is not to be followed.
+#[test]
+fn the_last_name_is_followed_inside_only() {
+    use filetime::FileTime;
+    use std::os::windows::fs::symlink_file;
+    let (temp, root) = entered();
+    fs::write(root.join("a").join("f"), b"x").expect("f");
+    fs::write(temp.path().join("outside").join("f"), b"x").expect("f outside");
+    symlink_file(r"..\..\a\f", root.join("a").join("b").join("in")).expect("link");
+    symlink_file(r"..\outside\f", root.join("out")).expect("link");
+    let time = FileTime::from_unix_time(1_000_000_000, 0);
+    let modified =
+        |path: &Path| crate::modified_filetime(&fs::symlink_metadata(path).expect("metadata"));
+    let link = root.join("a").join("b").join("in");
+    crate::set_path_times(&link, None, Some(time), true).expect("through the link");
+    assert_eq!(modified(&root.join("a").join("f")), time);
+    assert_ne!(modified(&link), time);
+    crate::set_path_times(&link, None, Some(time), false).expect("the link");
+    assert_eq!(modified(&link), time);
+
+    let link = root.join("out");
+    let error = crate::set_path_times(&link, None, Some(time), true).expect_err("leaves");
+    assert!(crate::is_symlink_refusal(&error), "{error}");
+    crate::set_path_times(&link, None, Some(time), false).expect("the link");
+    assert_eq!(modified(&link), time);
+    assert_ne!(modified(&temp.path().join("outside").join("f")), time);
+    for link in [root.join("a").join("b").join("in"), root.join("out")] {
+        let error = crate::destination_at::open_read(&link).expect_err("a link");
+        assert!(crate::is_symlink_refusal(&error), "{error}");
+    }
+}
+
+/// Every spelling of the destination is recognised, or a link below it
+/// would go unchecked. A path elsewhere is refused for an entry.
+#[test]
+fn each_spelling_of_the_destination_is_recognised() {
+    use crate::destination_at::check_directory;
+    let (temp, root) = entered();
+    symlink_dir(r"..\outside", root.join("link")).expect("link");
+    std::env::set_current_dir(temp.path()).expect("enter the fixture");
+    let full = std::path::absolute("root").expect("full path");
+    let drive = full.to_str().expect("text").get(..2).expect("drive");
+    let spellings = [
+        "root".to_owned(),
+        r".\root".to_owned(),
+        "./root/".to_owned(),
+        r"root\.".to_owned(),
+        r"none\..\root".to_owned(),
+        r"root\a\..".to_owned(),
+        format!("{drive}root"),
+        full.display().to_string(),
+        format!(r"\\?\{}", full.display()),
+        "ROOT".to_owned(),
+        full.display().to_string().to_uppercase(),
+        full.display().to_string().to_lowercase(),
+    ];
+    for entered in &spellings {
+        crate::confinement::set_entered_destination(Path::new(entered)).expect("enter");
+        for spelling in &spellings {
+            let entry = Path::new(spelling).join("link").join("f");
+            for outside in [Outside::Allowed, Outside::Refused] {
+                let error = super::entry(&entry, outside).expect_err(spelling);
+                assert_eq!(error.raw_os_error(), Some(REFUSED), "{entered} {spelling}");
+            }
+            let entry = Path::new(spelling).join("a").join("f");
+            let found = super::entry(&entry, Outside::Refused).expect(spelling);
+            assert!(found.is_some(), "{entered} {spelling}");
+            let link = Path::new(spelling).join("link");
+            check_directory(&link).expect_err(spelling);
+            check_directory(Path::new(spelling)).expect(spelling);
+        }
+        for elsewhere in [r"outside\old", r"root\..\outside\old", "rootless"] {
+            let path = Path::new(elsewhere);
+            assert!(super::entry(path, Outside::Refused).is_err(), "{elsewhere}");
+            let found = super::entry(path, Outside::Allowed).expect(elsewhere);
+            assert!(found.is_none(), "{elsewhere}");
+        }
+    }
+    crate::confinement::clear_entered_destination();
+    let path = Path::new(r"outside\old");
+    let found = super::entry(path, Outside::Refused).expect("no destination");
+    assert!(found.is_none());
+    std::env::set_current_dir(std::env::temp_dir()).expect("leave the fixture");
+}
+
+/// Gives `dir`\`long` the short name `short`. A volume may not make short
+/// names by itself; without one the caller would prove nothing, so it fails.
+fn assert_short_name(dir: &Path, long: &str, short: &str) {
+    if !dir.join(short).exists() {
+        let set = std::process::Command::new("fsutil")
+            .args(["file", "setshortname"])
+            .arg(dir.join(long))
+            .arg(short)
+            .output()
+            .expect("run fsutil");
+        assert!(
+            dir.join(short).exists(),
+            "this test needs a volume with short names: {set:?}"
+        );
+    }
+    assert!(
+        crate::same_fs::same_directory(&dir.join(long), &dir.join(short)),
+        "{short} is another directory than {long}"
+    );
+}
+
+/// A short name is the same place as its long name, for the destination and
+/// for a directory above it. A neighbour with a similar one is not.
+#[test]
+fn a_short_name_of_the_destination_is_recognised() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let above = temp.path().join("directory above the destination");
+    let root = above.join("destination with a long name");
+    fs::create_dir_all(root.join("real")).expect("real");
+    fs::create_dir_all(above.join("outside")).expect("outside");
+    symlink_dir(r"..\outside", root.join("link with a long name")).expect("link");
+    assert_short_name(temp.path(), "directory above the destination", "DIRECT~1");
+    assert_short_name(&above, "destination with a long name", "DESTIN~1");
+    fs::create_dir_all(above.join("destination of another run")).expect("neighbour");
+    assert_short_name(&above, "destination of another run", "DESTIN~2");
+    let spellings = [
+        root.clone(),
+        fs::canonicalize(&root).expect("long names only"),
+        above.join("DESTIN~1"),
+        above.join("destin~1"),
+        temp.path().join(r"DIRECT~1\destination with a long name"),
+        temp.path().join(r"DIRECT~1\DESTIN~1"),
+    ];
+    for entered in &spellings {
+        crate::confinement::set_entered_destination(entered).expect("enter");
+        for spelling in &spellings {
+            let row = format!("{} in {}", spelling.display(), entered.display());
+            for outside in [Outside::Allowed, Outside::Refused] {
+                let entry = spelling.join("link with a long name").join("f");
+                let error = super::entry(&entry, outside).expect_err(&row);
+                assert_eq!(error.raw_os_error(), Some(REFUSED), "{row}");
+            }
+            let entry = spelling.join("real").join("f");
+            let found = super::entry(&entry, Outside::Refused).expect(&row);
+            assert!(found.is_some(), "{row}");
+        }
+        for neighbour in ["DESTIN~2", "destination of another run", "outside"] {
+            let path = above.join(neighbour).join("f");
+            assert!(
+                super::entry(&path, Outside::Refused).is_err(),
+                "{neighbour}"
+            );
+            let found = super::entry(&path, Outside::Allowed).expect(neighbour);
+            assert!(found.is_none(), "{neighbour}");
+        }
+    }
+    crate::confinement::clear_entered_destination();
+}
+
+/// The calls for a destination path refuse one behind a link that leaves
+/// the destination, and the two that set an attribute refuse the linked
+/// directory itself.
+#[test]
+fn no_call_for_a_destination_path_reaches_behind_a_leaving_link() {
+    use crate::destination_at as at;
+    let (temp, root) = entered();
+    let old = temp.path().join("outside").join("old");
+    fs::write(&old, "o").expect("old");
+    fs::write(root.join("a").join("old"), "o").expect("old inside");
+    symlink_dir(r"..\outside", root.join("link")).expect("link");
+    let epoch = filetime::FileTime::from_unix_time(1_000_000_000, 0);
+    let state = |path: &Path| {
+        let found = fs::metadata(path).expect("outside");
+        (
+            found.modified().expect("time"),
+            found.permissions().readonly(),
+        )
+    };
+    let before = (state(&old), state(&temp.path().join("outside")));
+    type Call = Box<dyn Fn(&Path) -> io::Result<()>>;
+    let calls: [(&str, Call); 9] = [
+        (
+            "entry_metadata",
+            Box::new(|p| at::entry_metadata(p).map(drop)),
+        ),
+        (
+            "symlink_metadata",
+            Box::new(|p| at::symlink_metadata(p).map(drop)),
+        ),
+        ("metadata", Box::new(|p| at::metadata(p).map(drop))),
+        ("open_read", Box::new(|p| at::open_read(p).map(drop))),
+        (
+            "set_path_times on the entry itself",
+            Box::new(move |p| crate::set_path_times(p, Some(epoch), Some(epoch), false)),
+        ),
+        (
+            "set_path_crtime",
+            Box::new(|p| crate::file_times::set_path_crtime(p, 1_000_000_000)),
+        ),
+        ("set_mtime", Box::new(move |p| at::set_mtime(p, epoch))),
+        (
+            "set_permissions",
+            Box::new(|p| at::set_permissions(p, 0o644)),
+        ),
+        ("remove_file_secure", Box::new(at::remove_file_secure)),
+    ];
+    for (name, call) in &calls {
+        let refused = call(&root.join("link").join("old"));
+        assert!(
+            refused.as_ref().is_err_and(crate::is_symlink_refusal),
+            "{name}: {refused:?}"
+        );
+        call(&root.join("a").join("old")).expect(name);
+    }
+    for refused in [
+        at::set_mtime(&root.join("link"), epoch),
+        at::set_permissions(&root.join("link"), 0o444),
+    ] {
+        assert!(
+            refused.as_ref().is_err_and(crate::is_symlink_refusal),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(
+        (state(&old), state(&temp.path().join("outside"))),
+        before,
+        "changed outside"
+    );
 }

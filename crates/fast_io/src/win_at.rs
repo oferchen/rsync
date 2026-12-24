@@ -16,32 +16,46 @@ use std::ptr;
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
     FILE_CREATE, FILE_DIRECTORY_FILE, FILE_INFORMATION_CLASS, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-    FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_RENAME_INFORMATION,
-    FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS, FILE_SYNCHRONOUS_IO_NONALERT,
-    FileLinkInformation, FileRenameInformation, FileRenameInformationEx, NtCreateFile,
-    NtSetInformationFile,
+    FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_OVERWRITE_IF,
+    FILE_RENAME_INFORMATION, FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
+    FILE_SYNCHRONOUS_IO_NONALERT, FileLinkInformation, FileRenameInformation,
+    FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER,
-    ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, NTSTATUS, OBJ_CASE_INSENSITIVE,
-    RtlNtStatusToDosError, STATUS_DELETE_PENDING, STATUS_INVALID_INFO_CLASS,
+    ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME,
+    ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, NTSTATUS,
+    OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_DELETE_PENDING, STATUS_INVALID_INFO_CLASS,
     STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED, STATUS_OBJECT_NAME_INVALID,
     STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
+    DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+    FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
+    FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_TEMPORARY, FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FULL_DIR_INFO, FILE_GENERIC_READ,
     FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileDispositionInfo,
-    FileDispositionInfoEx, FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileStandardInfo,
-    GetFileInformationByHandleEx, SYNCHRONIZE, SetFileInformationByHandle,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_STREAM_INFO, FileBasicInfo,
+    FileDispositionInfo, FileDispositionInfoEx, FileFullDirectoryInfo,
+    FileFullDirectoryRestartInfo, FileStandardInfo, FileStreamInfo, GetFileInformationByHandleEx,
+    SYNCHRONIZE, SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-use crate::win_dest_walk::refused;
+use crate::win_held_dir::refused;
 
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+/// The attributes that `SetFileAttributesW` sets
+/// (<https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-setfileattributesw>).
+/// The others, such as compressed or sparse, tell the state of the entry.
+const SETTABLE: u32 = FILE_ATTRIBUTE_READONLY
+    | FILE_ATTRIBUTE_HIDDEN
+    | FILE_ATTRIBUTE_SYSTEM
+    | FILE_ATTRIBUTE_ARCHIVE
+    | FILE_ATTRIBUTE_TEMPORARY
+    | FILE_ATTRIBUTE_OFFLINE
+    | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
 
 /// A name inside a directory, exactly as the file system stores it.
 ///
@@ -127,6 +141,121 @@ fn os_error(code: u32) -> io::Error {
 /// gives for a path.
 pub(crate) fn open(directory: &File, name: &Leaf, access: u32) -> io::Result<File> {
     nt_open(directory, &name.0, access, FILE_OPEN, 0)
+}
+
+/// Opens `directory` itself once more, for another `access`.
+///
+/// # Errors
+///
+/// As [`open`].
+pub(crate) fn open_again(directory: &File, access: u32) -> io::Result<File> {
+    nt_open(directory, &[], access, FILE_OPEN, 0)
+}
+
+/// Opens the named data stream `name` of the open `entry` for `access`; with
+/// `replace` it is created, or emptied when it exists.
+///
+/// # Errors
+///
+/// `ERROR_INVALID_NAME` for a name that is empty or holds a separator or a
+/// colon; `NotFound` when there is no such stream.
+pub(crate) fn open_stream(
+    entry: &File,
+    name: &OsStr,
+    access: u32,
+    replace: bool,
+) -> io::Result<File> {
+    let units: Vec<u16> = name.encode_wide().collect();
+    let separators = [b'\\', b'/', b':', 0].map(u16::from);
+    if units.is_empty() || units.iter().any(|unit| separators.contains(unit)) {
+        return Err(os_error(ERROR_INVALID_NAME));
+    }
+    let colon = u16::from(b':');
+    let stream: Vec<u16> = std::iter::once(colon)
+        .chain(units)
+        .chain(":$DATA".encode_utf16())
+        .collect();
+    let disposition = if replace {
+        FILE_OVERWRITE_IF
+    } else {
+        FILE_OPEN
+    };
+    nt_open(entry, &stream, access, disposition, 0)
+}
+
+/// Removes the named data stream `name` of the open `entry`.
+///
+/// # Errors
+///
+/// As [`open_stream`], or the refusal of the file system.
+pub(crate) fn remove_stream(entry: &File, name: &OsStr) -> io::Result<()> {
+    remove_open(&open_stream(entry, name, DELETE, false)?, true)
+}
+
+/// The names of the data streams of the open `entry` as Windows reports them:
+/// `::$DATA` for the content, `:name:$DATA` for a named one.
+///
+/// # Errors
+///
+/// The error of the call; none for an entry without streams.
+#[allow(unsafe_code)]
+pub(crate) fn stream_names(entry: &File) -> io::Result<Vec<OsString>> {
+    let mut words = 1024;
+    loop {
+        let mut buffer = vec![0u64; words];
+        // SAFETY: `buffer` is aligned for the entries and its size in bytes is
+        // passed; the handle is borrowed open. `std` lists no streams.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                entry.as_raw_handle(),
+                FileStreamInfo,
+                buffer.as_mut_ptr().cast(),
+                size_of_val(buffer.as_slice()) as u32,
+            )
+        };
+        if ok != 0 {
+            let mut found = Vec::new();
+            collect_names(&buffer, &STREAM_ENTRY, &mut found);
+            return Ok(found);
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error().map(i32::cast_unsigned) {
+            Some(ERROR_MORE_DATA) => words *= 4,
+            Some(ERROR_HANDLE_EOF) => return Ok(Vec::new()),
+            _ => return Err(error),
+        }
+    }
+}
+
+/// Sets the attributes of the open `entry` that a program may set, as
+/// `SetFileAttributesW` does. `entry` was opened with `FILE_WRITE_ATTRIBUTES`.
+///
+/// `File::set_permissions` cannot take away the only attribute of a file: for
+/// the call by handle, no attribute means no change.
+///
+/// # Errors
+///
+/// The refusal of the file system.
+#[allow(unsafe_code)]
+pub(crate) fn set_attributes(entry: &File, attributes: u32) -> io::Result<()> {
+    let info = FILE_BASIC_INFO {
+        FileAttributes: (attributes & SETTABLE) | FILE_ATTRIBUTE_NORMAL,
+        ..Default::default()
+    };
+    // SAFETY: the class reads one FILE_BASIC_INFO, whose size is passed; a time
+    // of zero is left as it is; the handle is borrowed open.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            entry.as_raw_handle(),
+            FileBasicInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Creates an entry that must not exist, open for reading, writing, renaming
@@ -530,12 +659,31 @@ fn list(directory: &File) -> io::Result<Vec<OsString>> {
             };
         }
         class = FileFullDirectoryInfo;
-        collect_names(&buffer, &mut found);
+        collect_names(&buffer, &DIRECTORY_ENTRY, &mut found);
     }
 }
 
-/// Appends the names of one filled buffer.
-fn collect_names(buffer: &[u64], found: &mut Vec<OsString>) {
+/// Where a listed entry keeps what [`collect_names`] reads, in bytes.
+struct EntryLayout {
+    next: usize,
+    length: usize,
+    name: usize,
+}
+
+const DIRECTORY_ENTRY: EntryLayout = EntryLayout {
+    next: offset_of!(FILE_FULL_DIR_INFO, NextEntryOffset),
+    length: offset_of!(FILE_FULL_DIR_INFO, FileNameLength),
+    name: offset_of!(FILE_FULL_DIR_INFO, FileName),
+};
+
+const STREAM_ENTRY: EntryLayout = EntryLayout {
+    next: offset_of!(FILE_STREAM_INFO, NextEntryOffset),
+    length: offset_of!(FILE_STREAM_INFO, StreamNameLength),
+    name: offset_of!(FILE_STREAM_INFO, StreamName),
+};
+
+/// Appends the names of one filled buffer, without `.` and `..`.
+fn collect_names(buffer: &[u64], layout: &EntryLayout, found: &mut Vec<OsString>) {
     let units: Vec<u16> = buffer
         .iter()
         .flat_map(|word| [0, 16, 32, 48].map(|shift| (word >> shift) as u16))
@@ -543,13 +691,13 @@ fn collect_names(buffer: &[u64], found: &mut Vec<OsString>) {
     let long = |at: usize| usize::from(units[at]) | usize::from(units[at + 1]) << 16;
     let mut at = 0;
     loop {
-        let start = at + offset_of!(FILE_FULL_DIR_INFO, FileName) / 2;
-        let length = long(at + offset_of!(FILE_FULL_DIR_INFO, FileNameLength) / 2) / 2;
+        let start = at + layout.name / 2;
+        let length = long(at + layout.length / 2) / 2;
         let name = OsString::from_wide(&units[start..start + length]);
         if name != "." && name != ".." {
             found.push(name);
         }
-        match long(at + offset_of!(FILE_FULL_DIR_INFO, NextEntryOffset) / 2) {
+        match long(at + layout.next / 2) {
             0 => return,
             next => at += next / 2,
         }

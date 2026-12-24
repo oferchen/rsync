@@ -397,14 +397,7 @@ pub(super) fn set_permissions_like(
         // Only the read-only bit survives on Windows; warn once when the user
         // requested full POSIX modes, --chmod, or -E.
         super::platform_warn::warn_permissions_unsupported(options);
-        let readonly = metadata.permissions().readonly();
-        let mut destination_permissions = fast_io::destination_at::metadata(destination)
-            .map_err(|error| {
-                MetadataError::new("inspect destination permissions", destination, error)
-            })?
-            .permissions();
-        destination_permissions.set_readonly(readonly);
-        fs::set_permissions(destination, destination_permissions)
+        fast_io::destination_at::set_readonly(destination, metadata.permissions().readonly())
             .map_err(|error| MetadataError::new("preserve permissions", destination, error))?;
     }
 
@@ -1901,19 +1894,8 @@ pub(super) fn apply_permissions_from_entry(
         super::platform_warn::warn_permissions_unsupported(options);
         if options.permissions() {
             let readonly = entry.permissions() & 0o200 == 0;
-            let dest_perms_meta = if let Some(meta) = cached_meta {
-                meta.permissions()
-            } else {
-                fast_io::destination_at::metadata(destination)
-                    .map_err(|error| {
-                        MetadataError::new("read destination permissions", destination, error)
-                    })?
-                    .permissions()
-            };
-            let mut dest_perms = dest_perms_meta;
-            if dest_perms.readonly() != readonly {
-                dest_perms.set_readonly(readonly);
-                fs::set_permissions(destination, dest_perms).map_err(|error| {
+            if cached_meta.is_none_or(|meta| meta.permissions().readonly() != readonly) {
+                fast_io::destination_at::set_readonly(destination, readonly).map_err(|error| {
                     MetadataError::new("preserve permissions", destination, error)
                 })?;
             }

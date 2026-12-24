@@ -31,54 +31,30 @@ use std::io;
 use std::path::Path;
 
 use crate::EntryMetadata;
+#[cfg(windows)]
+use crate::win_held_dir::{LastName, Outside, open_entry};
 
-/// `path` with its parent resolved below the entered destination, for a call
-/// that takes a path.
-///
-/// On Windows a link in the parent is followed only while it stays below the
-/// destination. Elsewhere this is `path`: Unix resolves on a descriptor.
+/// Checks that `path` is an entry of the destination that no link on the way to
+/// it leads out of.
 ///
 /// # Errors
 ///
-/// The refusal of a link ([`crate::is_symlink_refusal`]) or the lookup's error.
-pub fn resolve_parent(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
-    #[cfg(windows)]
-    {
-        crate::win_dest_walk::resolve(path, crate::win_dest_walk::Outside::Allowed)
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(std::borrow::Cow::Borrowed(path))
-    }
+/// The refusal of a link ([`crate::is_symlink_refusal`]) or of a path outside,
+/// or the error of a lookup.
+#[cfg(windows)]
+pub fn check_entry(path: &Path) -> io::Result<()> {
+    crate::win_held_dir::entry(path, Outside::Refused).map(drop)
 }
 
-/// [`resolve_parent`] for an entry of the destination: on Windows a path that
-/// is not below the entered destination is refused, not used unchecked.
-///
-/// # Errors
-///
-/// As [`resolve_parent`], and the refusal of a path outside.
-pub fn resolve_entry(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
-    #[cfg(windows)]
-    {
-        crate::win_dest_walk::resolve(path, crate::win_dest_walk::Outside::Refused)
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(std::borrow::Cow::Borrowed(path))
-    }
-}
-
-/// Resolves a directory of the destination whose own attributes are to be set,
-/// its last name included, so that they are not set behind a link that leaves
-/// the destination.
+/// Checks that `path`, a directory of the destination, is not reached through a
+/// link that leaves the destination, its own name included.
 ///
 /// # Errors
 ///
 /// The refusal of a link ([`crate::is_symlink_refusal`]) or the lookup's error.
 #[cfg(windows)]
-pub fn resolve_directory(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
-    crate::win_dest_walk::resolve_directory(path)
+pub fn check_directory(path: &Path) -> io::Result<()> {
+    open_entry(path, 0, LastName::Followed, Outside::Allowed).map(drop)
 }
 
 /// What [`remove_entry`] and [`remove_secure`] remove.
@@ -102,7 +78,7 @@ pub enum Removal {
 /// or the error of the removal.
 #[cfg(windows)]
 pub fn remove_entry(path: &Path, what: Removal) -> io::Result<()> {
-    remove(path, what, crate::win_dest_walk::Outside::Refused)
+    remove(path, what, Outside::Refused)
 }
 
 /// [`remove_entry`], but a path outside the entered destination is used as it
@@ -113,11 +89,11 @@ pub fn remove_entry(path: &Path, what: Removal) -> io::Result<()> {
 /// As [`remove_entry`], without the refusal of a path outside.
 #[cfg(windows)]
 pub fn remove_secure(path: &Path, what: Removal) -> io::Result<()> {
-    remove(path, what, crate::win_dest_walk::Outside::Allowed)
+    remove(path, what, Outside::Allowed)
 }
 
 #[cfg(windows)]
-fn remove(path: &Path, what: Removal, outside: crate::win_dest_walk::Outside) -> io::Result<()> {
+fn remove(path: &Path, what: Removal, outside: Outside) -> io::Result<()> {
     use crate::win_at::{self, Kind};
     let Some((parent, name)) = crate::win_held_dir::entry(path, outside)? else {
         return match what {
@@ -229,16 +205,18 @@ fn verbatim(path: &Path) -> io::Result<std::path::PathBuf> {
     Ok(PathBuf::from(text))
 }
 
-/// [`symlink_metadata_secure`] for an entry of the destination; see
-/// [`resolve_entry`].
+/// [`symlink_metadata_secure`] for an entry of the destination: on Windows a
+/// path that is not below the entered destination is refused.
 ///
 /// # Errors
 ///
-/// As [`symlink_metadata_secure`] and [`resolve_entry`].
+/// As [`symlink_metadata_secure`], and that refusal.
 pub fn entry_metadata(path: &Path) -> io::Result<EntryMetadata> {
     #[cfg(windows)]
     {
-        std::fs::symlink_metadata(resolve_entry(path)?).map(EntryMetadata::Std)
+        open_entry(path, 0, LastName::Itself, Outside::Refused)?
+            .metadata()
+            .map(EntryMetadata::Std)
     }
     #[cfg(not(windows))]
     {
@@ -258,10 +236,20 @@ pub fn symlink_metadata(path: &Path) -> io::Result<EntryMetadata> {
         return crate::dir_sandbox::fstatat_nofollow(fd.as_fd(), relative.as_os_str())
             .map(EntryMetadata::At);
     }
-    std::fs::symlink_metadata(resolve_parent(path)?).map(EntryMetadata::Std)
+    #[cfg(windows)]
+    {
+        open_entry(path, 0, LastName::Itself, Outside::Allowed)?
+            .metadata()
+            .map(EntryMetadata::Std)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::symlink_metadata(path).map(EntryMetadata::Std)
+    }
 }
 
-/// `stat` for a destination path, anchored on the pinned destination.
+/// `stat` for a destination path, anchored on the pinned destination. The leaf
+/// is followed wherever it leads.
 ///
 /// # Errors
 ///
@@ -273,7 +261,14 @@ pub fn metadata(path: &Path) -> io::Result<EntryMetadata> {
         return crate::dir_sandbox::fstatat_follow(fd.as_fd(), relative.as_os_str())
             .map(EntryMetadata::At);
     }
-    std::fs::metadata(resolve_parent(path)?).map(EntryMetadata::Std)
+    #[cfg(windows)]
+    {
+        let found = open_entry(path, 0, LastName::Itself, Outside::Allowed)?.metadata()?;
+        if !found.is_symlink() {
+            return Ok(EntryMetadata::Std(found));
+        }
+    }
+    std::fs::metadata(path).map(EntryMetadata::Std)
 }
 
 /// `open(2)` of a destination path with `flags` and `mode`, anchored on the
@@ -486,13 +481,31 @@ pub fn open_dir(path: &Path) -> io::Result<std::os::fd::OwnedFd> {
 ///
 /// # Errors
 ///
-/// The underlying `openat`/`open` error; `ELOOP` for a symlink leaf.
+/// The underlying `openat`/`open` error; `ELOOP` for a symlink leaf, on Windows
+/// its counterpart ([`crate::is_symlink_refusal`]).
 pub fn open_read(path: &Path) -> io::Result<std::fs::File> {
     #[cfg(unix)]
     {
         open(path, libc::O_RDONLY | libc::O_NOFOLLOW, 0).map(std::fs::File::from)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+        use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+        let file = open_entry(path, FILE_GENERIC_READ, LastName::Itself, Outside::Allowed)?;
+        let found = file.metadata()?;
+        if found.is_symlink() {
+            return Err(crate::win_held_dir::refused());
+        }
+        if found.is_dir() {
+            // `File::open` gives this error for a directory.
+            return Err(io::Error::from_raw_os_error(
+                ERROR_ACCESS_DENIED.cast_signed(),
+            ));
+        }
+        Ok(file)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         std::fs::File::open(path)
     }
@@ -555,10 +568,46 @@ pub fn set_permissions(path: &Path, mode: u32) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        #[cfg(windows)]
-        let path = &*resolve_directory(path)?;
+        set_readonly(path, mode & 0o200 == 0)
+    }
+}
+
+/// Sets or clears the read-only attribute of a destination path. The leaf is
+/// followed; below the entered destination a link that leaves it is refused.
+///
+/// # Errors
+///
+/// The refusal of a link ([`crate::is_symlink_refusal`]), or the error of
+/// reading or setting the attributes.
+#[cfg(not(unix))]
+pub fn set_readonly(path: &Path, readonly: bool) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_READONLY, FILE_WRITE_ATTRIBUTES,
+        };
+        let entry = open_entry(
+            path,
+            FILE_WRITE_ATTRIBUTES,
+            LastName::Followed,
+            Outside::Allowed,
+        )?;
+        let before = entry.metadata()?.file_attributes();
+        let after = if readonly {
+            before | FILE_ATTRIBUTE_READONLY
+        } else {
+            before & !FILE_ATTRIBUTE_READONLY
+        };
+        if after == before {
+            return Ok(());
+        }
+        crate::win_at::set_attributes(&entry, after)
+    }
+    #[cfg(not(windows))]
+    {
         let mut permissions = std::fs::metadata(path)?.permissions();
-        permissions.set_readonly(mode & 0o200 == 0);
+        permissions.set_readonly(readonly);
         std::fs::set_permissions(path, permissions)
     }
 }
@@ -582,8 +631,6 @@ pub fn set_mtime(path: &Path, mtime: filetime::FileTime) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        #[cfg(windows)]
-        let path = &*resolve_directory(path)?;
         crate::set_path_times(path, None, Some(mtime), true)
     }
 }

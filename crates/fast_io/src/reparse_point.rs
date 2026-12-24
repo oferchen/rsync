@@ -100,16 +100,7 @@ pub enum LinkTarget {
     Other,
 }
 
-/// Reads where the link `path` leads, without following it.
-///
-/// # Errors
-///
-/// The error of [`open`] or [`read_data`].
-pub fn link_target(path: &Path) -> io::Result<LinkTarget> {
-    target_of(&open(path)?)
-}
-
-/// [`link_target`] of an entry that is open already.
+/// Reads where the open `link` leads.
 ///
 /// # Errors
 ///
@@ -118,7 +109,7 @@ pub(crate) fn target_of(link: &File) -> io::Result<LinkTarget> {
     Ok(parse_link_target(&read_data(link)?))
 }
 
-/// [`link_target`] of a `REPARSE_DATA_BUFFER`; short data is
+/// [`target_of`] for a `REPARSE_DATA_BUFFER`; short data is
 /// [`LinkTarget::Other`].
 fn parse_link_target(data: &[u8]) -> LinkTarget {
     let u16_at = |at: usize| {
