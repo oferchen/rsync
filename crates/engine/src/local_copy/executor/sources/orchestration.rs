@@ -604,6 +604,13 @@ pub(crate) fn copy_sources(
     context.set_multi_source(plan.sources().len() > 1);
     #[cfg(unix)]
     context.set_operands_out_of_list_order(plan.sources());
+    context.set_root_listed(
+        context.sender_options().relative_paths_enabled()
+            && plan
+                .sources()
+                .iter()
+                .any(|source| source.implied_dot_dir().is_some()),
+    );
 
     // upstream: generator.c:2850-2851 - the generator prints the
     // delta-transmission status once at DEBUG_GTE(FLIST, 1) (first active at

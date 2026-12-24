@@ -148,14 +148,14 @@ impl CopyContext<'_> {
 
     /// Advances the persistent destination delete-filter chain to `destination`.
     ///
-    /// Mirrors upstream `change_local_filter_dir` (exclude.c:974): pops every
-    /// held guard whose depth is `>= destination`'s depth, then loads this
-    /// destination directory's per-dir merge files onto the isolated
-    /// [`Self::delete_dir_merge`] chain, inheriting the surviving ancestor
-    /// frame's rules. The pushed guard is retained (not dropped at scope exit)
-    /// so a parent's `.rsync-filter` rules keep protecting a subdirectory's
-    /// entries from deletion. Called once per destination directory the delete
-    /// pass visits, in depth-first (parent-before-child) order.
+    /// Mirrors upstream `change_local_filter_dir` (exclude.c:974): drops the
+    /// frames of directories that are not above `destination`, then loads this
+    /// directory's per-dir merge files onto the isolated
+    /// [`Self::delete_dir_merge`] chain, inheriting the rules of the frames that
+    /// stay. The pushed guard is retained (not dropped at scope exit) so a
+    /// parent's `.rsync-filter` rules keep protecting a subdirectory's entries
+    /// from deletion. Called once per destination directory the delete pass
+    /// visits.
     ///
     /// During a `--delete-during`/`--delete-before` sweep the destination merge
     /// files are not present yet, so the loaded frames are empty and the chain
@@ -166,23 +166,83 @@ impl CopyContext<'_> {
         destination: &Path,
         relative_dir: Option<&Path>,
     ) -> Result<(), LocalCopyError> {
-        let depth = relative_dir.map_or(0, |rel| rel.components().count());
-        loop {
-            let pop = self
-                .delete_filter_chain
-                .borrow()
-                .last()
-                .is_some_and(|(held_depth, _)| *held_depth >= depth);
-            if !pop {
-                break;
-            }
+        let name = relative_dir.unwrap_or_else(|| Path::new(""));
+        while self
+            .delete_filter_chain
+            .borrow()
+            .last()
+            .is_some_and(|(held, _)| held == name || !name.starts_with(held))
+        {
             // Dropping the guard pops exactly this directory's frame off the
             // isolated delete chain (deepest-first, LIFO).
             self.delete_filter_chain.borrow_mut().pop();
         }
-        let guard = self.enter_destination_for_deletion(destination, relative_dir)?;
-        self.delete_filter_chain.borrow_mut().push((depth, guard));
+        self.enter_delete_parents(destination, name)?;
+        self.push_delete_filter_frame(destination, name)
+    }
+
+    /// Loads the frames that the chain lacks for the directories above `name`.
+    ///
+    /// The walk visits such a directory itself, except under `--relative`: there
+    /// the directories above an operand are listed without their contents. The
+    /// delete pass reads their rules and deletes nothing in them.
+    ///
+    /// upstream: generator.c:417-420 `do_delete_pass()`, generator.c:1965-1966
+    /// `recv_generator()` and generator.c:2885-2886 `generate_files()` call
+    /// `change_local_filter_dir()` for a directory without `FLAG_CONTENT_DIR`.
+    fn enter_delete_parents(&self, destination: &Path, name: &Path) -> Result<(), LocalCopyError> {
+        let reads_rule_files = self
+            .receiver_filter_program
+            .as_ref()
+            .is_some_and(|program| !program.dir_merge_rules().is_empty());
+        if !reads_rule_files {
+            return Ok(());
+        }
+        let held = self
+            .delete_filter_chain
+            .borrow()
+            .last()
+            .map(|(held, _)| held.clone());
+        let mut parents: Vec<(&Path, &Path)> = destination
+            .ancestors()
+            .zip(name.ancestors())
+            .skip(1)
+            .take_while(|(_, parent)| held.as_deref() != Some(*parent))
+            .filter(|(_, parent)| self.root_listed || !parent.as_os_str().is_empty())
+            .collect();
+        while let Some((directory, parent)) = parents.pop() {
+            // The copy puts a directory in the place of a symlink, so the rules
+            // behind one are not those of the destination.
+            if !parent.as_os_str().is_empty() && !self.is_destination_directory(directory) {
+                break;
+            }
+            self.push_delete_filter_frame(directory, parent)?;
+        }
         Ok(())
+    }
+
+    /// Loads the merge files of `directory`, listed as `name`, onto the chain.
+    fn push_delete_filter_frame(
+        &self,
+        directory: &Path,
+        name: &Path,
+    ) -> Result<(), LocalCopyError> {
+        let guard = self.enter_destination_for_deletion(directory, non_empty_path(name))?;
+        self.delete_filter_chain
+            .borrow_mut()
+            .push((name.to_path_buf(), guard));
+        Ok(())
+    }
+
+    /// Whether `path` is a directory, with `--keep-dirlinks` also a symlink to
+    /// one.
+    fn is_destination_directory(&self, path: &Path) -> bool {
+        let metadata = if self.keep_dirlinks_enabled() {
+            fast_io::destination_at::metadata_secure(path)
+        } else {
+            fast_io::destination_at::symlink_metadata(path)
+        };
+        metadata.is_ok_and(|metadata| metadata.is_dir())
     }
 
     fn enter_directory_for_path(

@@ -57,6 +57,7 @@ impl<'a> CopyContext<'a> {
             dir_merge: DirectoryFilterHandles::new(filter_program.as_ref()),
             delete_dir_merge: DirectoryFilterHandles::new(receiver_filter_program.as_ref()),
             delete_filter_chain: RefCell::new(Vec::new()),
+            root_listed: false,
             filter_program,
             receiver_filter_program,
             observer,
@@ -196,6 +197,11 @@ impl<'a> CopyContext<'a> {
     /// entries cannot be deleted before they are written.
     pub(super) fn set_multi_source(&mut self, value: bool) {
         self.multi_source = value;
+    }
+
+    /// Records that a `--relative` operand lists the destination root itself.
+    pub(super) fn set_root_listed(&mut self, value: bool) {
+        self.root_listed = value;
     }
 
     /// Returns `true` when the plan carries multiple sources.

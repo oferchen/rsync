@@ -37,7 +37,7 @@ use super::{
     LocalCopySummary, MergeFileOrigin, MergeFileRegistry, NestedDirMerge, ReferenceDirectory,
     SparseWriteState, compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup,
     create_backup_parents, delete_extraneous_entries, dir_merge_file_present,
-    filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error,
+    filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error, non_empty_path,
     record_directory_subtree, remove_opened_source_if_requested, resolve_dir_merge_path,
     should_skip_copy, skip_matched_sparse, symlink_target_is_safe, trace_make_backup_copy,
     trace_make_backup_device, trace_make_backup_hlink, trace_make_backup_rename,
@@ -176,19 +176,20 @@ pub(crate) struct CopyContext<'a> {
     /// rules, keeping inherited rules in `lp->head` an arbitrary number of indices
     /// deep.
     delete_dir_merge: DirectoryFilterHandles,
-    /// Persistent depth-keyed stack of held destination delete-filter guards.
+    /// Held destination delete-filter guards, each with the name of its
+    /// directory relative to the destination; the root's is empty.
     ///
     /// Mirrors upstream `change_local_filter_dir`'s static `filt_array` +
-    /// `cur_depth`: as the delete pass visits destination directories in
-    /// depth-first order, ancestor guards stay alive so a parent directory's
-    /// `.rsync-filter` rules inherit into subdirectories at delete time. The
-    /// `usize` is the directory's destination-relative depth; entries are
-    /// pushed at increasing depth and popped (deepest first) when the pass
-    /// revisits an equal-or-shallower depth. During a `--delete-during`/`Before`
-    /// pass the destination merge files are not present yet (they arrive with
-    /// the transfer), so the loaded frames are empty and nothing is protected -
-    /// matching upstream, which is why the manual recommends `--delete-after`.
-    delete_filter_chain: RefCell<Vec<(usize, DirectoryFilterGuard)>>,
+    /// `cur_depth`: a frame stays while the delete pass is below its directory,
+    /// so a parent directory's `.rsync-filter` rules inherit into subdirectories
+    /// at delete time. During a `--delete-during`/`Before` pass the destination
+    /// merge files are not present yet (they arrive with the transfer), so the
+    /// loaded frames are empty and nothing is protected - matching upstream,
+    /// which is why the manual recommends `--delete-after`.
+    delete_filter_chain: RefCell<Vec<(PathBuf, DirectoryFilterGuard)>>,
+    /// Whether the list holds the destination root for a `--relative` operand
+    /// with a leading `./` (upstream: flist.c:2891-2892 `implied_dot_dir`).
+    root_listed: bool,
     observer: Option<&'a mut dyn LocalCopyRecordHandler>,
     deferred_ops: DeferredOperationQueue,
     timeout: Option<Duration>,
