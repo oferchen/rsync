@@ -334,12 +334,12 @@ pub mod syncfs;
 pub mod syscall_batch;
 /// Zero-copy file writer that pushes literal chunks via `vmsplice` + `splice`.
 pub mod vmsplice_writer;
+#[cfg(windows)]
+mod win_at;
 /// No-follow temp-create and handle-anchored commit rename for the Windows
 /// receiver (reparse-point TOCTOU hardening, CVE-2024-12747 residual).
 ///
 pub mod win_atomic_commit;
-#[cfg(windows)]
-mod win_at;
 #[cfg(windows)]
 mod win_dest_walk;
 #[cfg(windows)]
