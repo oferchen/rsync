@@ -4,6 +4,8 @@
     python windows_copy_compare.py speed ROUNDS NAME=EXE...
     python windows_copy_compare.py volumes NAME=EXE...
     python windows_copy_compare.py create
+    python windows_copy_compare.py streams
+    python windows_copy_compare.py dedup NAME=EXE...
 
 `table` copies one file of each kind and prints what the copy is like. `speed`
 runs the builds in turn and prints medians. `volumes` copies to other file
@@ -257,6 +259,107 @@ def create():
             print(f"CopyFileExW | encrypted, flags {flags:#x} | {place} | error {error}, {left}", flush=True)
 
 
+def streams():
+    """What listing and creating a named stream gives per file system."""
+    root, found = places()
+    K.CreateFileW.restype = wintypes.HANDLE
+    K.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p] + [wintypes.DWORD] * 2 + [wintypes.HANDLE]
+    K.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    nt = ctypes.WinDLL("ntdll")
+    nt.NtCreateFile.restype = ctypes.c_ulong
+    nt.RtlNtStatusToDosError.argtypes = [ctypes.c_ulong]
+    for place, directory in found.items():
+        (directory / "f").write_bytes(b"data")
+        (directory / "empty").mkdir()
+        for name in ("f", "empty"):
+            held = K.CreateFileW(str(directory / name), 0x80, 7, None, 3, 0x02200000, None)
+            buffer = ctypes.create_string_buffer(8192)
+            done = K.GetFileInformationByHandleEx(held, 7, buffer, 8192)
+            print(f"streams | list {name} | {place} | {done}, error {0 if done else ctypes.get_last_error()}", flush=True)
+            for what, access, disposition in (("open", 0x120089, 1), ("create", 0x120116, 5)):
+                leaf = ":s:$DATA"
+                text = Name(len(leaf) * 2, len(leaf) * 2, leaf)
+                named = Object(ctypes.sizeof(Object), held, ctypes.pointer(text), 0x40, None, None)
+                handle, status = wintypes.HANDLE(), (ctypes.c_size_t * 2)()
+                code = nt.NtCreateFile(
+                    ctypes.byref(handle), wintypes.DWORD(access), ctypes.byref(named), ctypes.byref(status), None,
+                    wintypes.DWORD(0x80), wintypes.DWORD(7), wintypes.DWORD(disposition),
+                    wintypes.DWORD(0x200000 | 0x4000 | 0x20), None, wintypes.DWORD(0),
+                )
+                print(f"streams | {what} a stream of {name} | {place} | status {code:#x}, error {nt.RtlNtStatusToDosError(code)}", flush=True)
+                if code == 0:
+                    K.CloseHandle(handle)
+            K.CloseHandle(held)
+
+
+def dedup(builds):
+    """Updates in place of a file that Data Deduplication has optimized."""
+    shell = lambda text: subprocess.run(["powershell", "-Command", text], capture_output=True, text=True)
+    done = shell("Install-WindowsFeature FS-Data-Deduplication | Format-List Success,RestartNeeded,ExitCode")
+    print(f"dedup | install | {done.returncode} | {' '.join((done.stdout + done.stderr).split())[:300]}", flush=True)
+    root = Path(tempfile.mkdtemp(prefix="dd", dir=os.environ["RUNNER_TEMP"]))
+    disk, script = root / "d.vhdx", root / "d.txt"
+    script.write_text(
+        f'create vdisk file="{disk}" maximum=8192 type=expandable\nattach vdisk\n'
+        "create partition primary\nformat fs=ntfs quick\nassign letter=Q\n"
+    )
+    tool("diskpart", "/s", str(script))
+    old = os.urandom(1 << 20) * 4
+    options = (["--inplace", "--no-whole-file"], ["--inplace", "--backup"], ["--append"], ["--no-whole-file"])
+    volume = Path("Q:/")
+    for name, _ in builds:
+        for index in range(len(options)):
+            directory = volume / f"{name}{index}"
+            directory.mkdir()
+            (directory / "f").write_bytes(old)
+    for text in (
+        "Enable-DedupVolume -Volume Q: -UsageType Default",
+        "Set-DedupVolume -Volume Q: -MinimumFileAgeDays 0 -MinimumFileSize 32768",
+        "Start-DedupJob -Volume Q: -Type Optimization -Wait -Priority High",
+        "Get-DedupStatus -Volume Q: | Format-List OptimizedFilesCount,SavedSpace",
+    ):
+        done = shell(text)
+        print(f"dedup | {text.split()[0]} | {done.returncode} | {' '.join((done.stdout + done.stderr).split())[:300]}", flush=True)
+    new = old + b"more"
+    source = root / "src"
+    source.mkdir()
+    (source / "f").write_bytes(new)
+    for name, exe in builds:
+        for index, extra in enumerate(options):
+            directory = volume / f"{name}{index}"
+            tag = subprocess.run(["fsutil", "reparsepoint", "query", str(directory / "f")], capture_output=True, text=True)
+            before = attributes(directory / "f")
+            done = subprocess.run([exe, "-r", *extra, f"{source}\\", f"{directory}\\"], capture_output=True, text=True)
+            backup = directory / "f~"
+            kept = "none" if not backup.exists() else "same" if backup.read_bytes() == old else "DIFFERENT"
+            data = "same" if (directory / "f").read_bytes() == new else "DIFFERENT"
+            print(
+                f"dedup | {' '.join(extra)} | {name} | {' '.join(tag.stdout.split())[:60]}, {before} | exit {done.returncode}, "
+                f"data {data}, backup {kept}, said: {done.stderr.strip()[:150]}",
+                flush=True,
+            )
+
+
+def read_only(builds):
+    """A second copy over a read-only file."""
+    root = Path(tempfile.mkdtemp(prefix="ro", dir=os.environ["RUNNER_TEMP"]))
+    for extra in ([], ["--inplace"], ["--backup"], ["--delay-updates"], ["--whole-file"]):
+        for name, exe in builds:
+            base = root / f"{name}{len(list(root.iterdir()))}"
+            (base / "src").mkdir(parents=True)
+            file = base / "src" / "f"
+            codes = []
+            for data in (b"old", b"newer data"):
+                if file.exists():
+                    K.SetFileAttributesW(str(file), 0x20)
+                file.write_bytes(data)
+                K.SetFileAttributesW(str(file), 0x21)
+                done = subprocess.run([exe, "-rtp", *extra, f"{base}\\src\\", f"{base}\\dst\\"], capture_output=True, text=True)
+                codes.append(done.returncode)
+            content = (base / "dst" / "f").read_bytes()
+            print(f"read-only | -rtp {' '.join(extra)} | {name} | exits {codes}, {content!r}, {attributes(base / 'dst' / 'f')}, {done.stderr.strip()[:260]}", flush=True)
+
+
 def speed(rounds, builds):
     root = Path(tempfile.mkdtemp(prefix="speed", dir=os.environ["RUNNER_TEMP"]))
     for label, count, size in (("1 x 1 GiB", 1, 1 << 30), ("200 x 4 MiB", 200, 4 << 20), ("10,000 x 4 KiB", 10_000, 4096)):
@@ -298,10 +401,10 @@ def main():
     builds = [tuple(item.split("=", 1)) for item in rest]
     if mode == "speed":
         speed(rounds, builds)
-    elif mode == "create":
-        create()
+    elif mode in ("create", "streams"):
+        {"create": create, "streams": streams}[mode]()
     else:
-        {"table": table, "volumes": volumes}[mode](builds)
+        {"table": table, "volumes": volumes, "dedup": dedup, "readonly": read_only}[mode](builds)
 
 
 main()
