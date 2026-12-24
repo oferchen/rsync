@@ -502,34 +502,46 @@ fn a_dangling_link_in_a_parents_place_is_replaced() {
 #[test]
 fn without_implied_directories_a_dangling_link_stays() {
     let missing = "No such file or directory (2)";
-    let fixture = Fixture::new();
-    fixture.write("src/sub/f", "new");
-    symlink("t", fixture.path("src/sub/l")).expect("symlink l");
-    fs::remove_file(fixture.path("dst/sub")).expect("unlink sub");
-    symlink("nowhere", fixture.path("dst/sub")).expect("symlink nowhere");
-
-    let args = [
-        "-rlRK",
-        "--no-implied-dirs",
-        "src/./sub/f",
-        "src/./sub/l",
-        "dst/",
+    let mkstemp = "mkstemp \"|/dst/sub/.f.XXXXXX\" failed: ";
+    let open = "open \"|/dst/sub/f\" failed: ";
+    let rename = "rename \"|/tmp/f.XXXXXX\" -> \"sub/f\": ";
+    let cases: [(&[&str], &str); 6] = [
+        (&[], mkstemp),
+        (&["--partial"], mkstemp),
+        (&["--delay-updates"], mkstemp),
+        (&["--inplace"], open),
+        (&["--append"], open),
+        (&["--temp-dir=../tmp"], rename),
     ];
-    let outcome = fixture.run(&args);
+    for (options, failure) in cases {
+        let fixture = Fixture::new();
+        fixture.write("src/sub/f", "new");
+        fs::create_dir(fixture.path("tmp")).expect("create tmp");
+        symlink("t", fixture.path("src/sub/l")).expect("symlink l");
+        fs::remove_file(fixture.path("dst/sub")).expect("unlink sub");
+        symlink("nowhere", fixture.path("dst/sub")).expect("symlink nowhere");
 
-    let file = format!("rsync: [receiver] mkstemp \"|/dst/sub/.f.XXXXXX\" failed: {missing}");
-    let link = format!("rsync: [generator] symlink \"|/dst/sub/l\" -> \"t\" failed: {missing}");
-    let mut messages = outcome.messages();
-    messages.sort_unstable();
-    assert_eq!(outcome.code, Some(23), "{:#?}", outcome.stderr);
-    assert_eq!(messages.len(), 2, "{messages:#?}");
-    for (message, line) in messages.iter().zip([&link, &file]) {
-        let (head, tail) = line.split_once('|').expect("line");
-        assert!(
-            message.starts_with(head) && message.ends_with(tail),
-            "{messages:#?}"
-        );
+        let operands = ["src/./sub/f", "src/./sub/l", "dst/"];
+        let outcome =
+            fixture.run(&[&["-rlRK", "--no-implied-dirs"][..], options, &operands].concat());
+
+        let file = format!("rsync: [receiver] {failure}{missing}");
+        let link = format!("rsync: [generator] symlink \"|/dst/sub/l\" -> \"t\" failed: {missing}");
+        let mut messages = outcome.messages();
+        messages.sort_unstable();
+        assert_eq!(outcome.code, Some(23), "{options:?}: {:#?}", outcome.stderr);
+        assert_eq!(messages.len(), 2, "{options:?}: {messages:#?}");
+        for (message, line) in messages.iter().zip([&link, &file]) {
+            let (head, tail) = line.split_once('|').expect("line");
+            assert!(
+                message.starts_with(head) && message.ends_with(tail),
+                "{options:?}: {messages:#?}"
+            );
+        }
+        let target = fs::read_link(fixture.path("dst/sub")).expect("dst/sub is still a link");
+        assert_eq!(target, Path::new("nowhere"), "{options:?}");
+        assert!(!fixture.path("dst/nowhere").exists(), "{options:?}");
+        let left = fs::read_dir(fixture.path("tmp")).expect("read tmp").count();
+        assert_eq!(left, 0, "{options:?}: left in the temp directory");
     }
-    let target = fs::read_link(fixture.path("dst/sub")).expect("dst/sub is still a link");
-    assert_eq!(target, Path::new("nowhere"));
 }

@@ -1,3 +1,23 @@
+#[cfg(all(test, unix))]
+thread_local! {
+    static AFTER_REFUSED_PARENT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `action` once on this thread, after the next lookup below an unusable
+/// parent directory and before the copy acts on its result.
+#[cfg(all(test, unix))]
+pub(crate) fn set_after_refused_parent(action: impl FnOnce() + 'static) {
+    AFTER_REFUSED_PARENT.set(Some(Box::new(action)));
+}
+
+#[cfg(all(test, unix))]
+fn run_after_refused_parent() {
+    if let Some(action) = AFTER_REFUSED_PARENT.take() {
+        action();
+    }
+}
+
 /// What [`CopyContext::prepare_entry_parent`] made of the directory an entry
 /// is to be created in.
 pub(crate) enum EntryParent {
@@ -309,7 +329,10 @@ impl CopyContext<'_> {
         };
         if self.is_unusable_relative_parent(&error) {
             let parent_reported = self.report_unusable_relative_parent(parent);
-            return match self.confined_probe(destination, false) {
+            let cause = self.confined_probe(destination, false);
+            #[cfg(all(test, unix))]
+            run_after_refused_parent();
+            return match cause {
                 Some(cause) => Ok(EntryParent::Refused(
                     fast_io::refusal_errno::reported_refusal(&cause).unwrap_or(cause),
                 )),
