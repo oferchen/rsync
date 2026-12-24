@@ -1,7 +1,7 @@
-//! A local copy on a ReFS volume shares the blocks of a new file with its
-//! source.
+//! A local copy on volumes that are not NTFS: on ReFS a new file shares the
+//! blocks of its source, and FAT has no named streams for `-X`.
 //!
-//! The volume is a virtual disk that the test makes, so it needs an
+//! Each volume is a virtual disk that the test makes, so it needs an
 //! administrator and `diskpart`; it fails without them.
 #![cfg(windows)]
 
@@ -10,7 +10,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// A ReFS volume mounted at a folder until the value is dropped.
+/// A volume mounted at a folder until the value is dropped.
 struct Volume {
     disk: PathBuf,
     script: PathBuf,
@@ -18,9 +18,9 @@ struct Volume {
 }
 
 impl Volume {
-    fn new(dir: &Path) -> Self {
+    fn new(dir: &Path, file_system: &str) -> Self {
         let volume = Self {
-            disk: dir.join("refs.vhdx"),
+            disk: dir.join("volume.vhdx"),
             script: dir.join("diskpart.txt"),
             mount: dir.join("mount"),
         };
@@ -30,7 +30,7 @@ impl Volume {
             "create vdisk file=\"{disk}\" maximum=4096 type=expandable\n\
              attach vdisk\n\
              create partition primary\n\
-             format fs=refs quick\n\
+             format fs={file_system} quick\n\
              assign mount=\"{mount}\"\n"
         ));
         volume
@@ -88,7 +88,7 @@ fn copy(dir: &Path, options: &[&str]) -> String {
 #[test]
 fn a_new_file_on_refs_is_a_clone() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let volume = Volume::new(temp.path());
+    let volume = Volume::new(temp.path(), "refs");
     let dir = &volume.mount;
     fs::create_dir(dir.join("src")).expect("source");
     // Not a multiple of a cluster, which is what the clone works in.
@@ -122,4 +122,47 @@ fn a_new_file_on_refs_is_a_clone() {
         fs::read(&copied).expect("read copy"),
         fs::read(&source).expect("read source")
     );
+}
+
+/// No streams at the destination is no error for a file that has none; one
+/// that has some is delivered, and the loss is reported.
+///
+/// upstream: xattrs.c:166 `get_xattr_names()`, xattrs.c:1063-1068
+/// `rsync_xal_set()`.
+#[test]
+fn a_volume_without_streams_loses_only_streams() {
+    for file_system in ["fat32", "exfat"] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let volume = Volume::new(temp.path(), file_system);
+        let source = temp.path().join("src");
+        fs::create_dir(&source).expect("source");
+        fs::write(source.join("plain"), b"data").expect("plain");
+        let run = || {
+            let output = Command::new(env!("CARGO_BIN_EXE_oc-rsync"))
+                .args(["-rXI", "src/", "mount/dest/"])
+                .current_dir(temp.path())
+                .stdin(Stdio::null())
+                .output()
+                .expect("run oc-rsync");
+            let said = String::from_utf8_lossy(&output.stderr).into_owned();
+            (output.status.code(), said)
+        };
+        // The second run updates an existing file.
+        for turn in ["new", "existing"] {
+            let (code, said) = run();
+            assert_eq!(code, Some(0), "{file_system}, {turn}: {said}");
+        }
+
+        fs::write(source.join("noted"), b"more").expect("noted");
+        fs::write(source.join("noted:note"), b"stream").expect("stream");
+        let (code, said) = run();
+        assert_eq!(code, Some(23), "{file_system}: {said}");
+        assert!(said.contains("noted"), "{file_system}: {said}");
+        assert!(!said.contains("plain"), "{file_system}: {said}");
+        assert!(!said.contains("vanished"), "{file_system}: {said}");
+        for (name, data) in [("plain", b"data"), ("noted", b"more")] {
+            let copied = volume.mount.join("dest").join(name);
+            assert_eq!(fs::read(copied).expect(name), data, "{file_system}");
+        }
+    }
 }

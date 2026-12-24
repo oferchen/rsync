@@ -1,4 +1,5 @@
-//! What a new file takes over from its source without an option, on Windows.
+//! What a new file takes over from its source without an option, on Windows,
+//! and what an existing file keeps.
 //!
 //! A local copy made new files with `CopyFileExW` before, which keeps hidden,
 //! system and read-only files as they are and an encrypted file encrypted. No
@@ -97,4 +98,37 @@ fn an_updated_file_does_not_become_hidden() {
     let updated = temp.path().join("dest").join("f");
     assert_eq!(fs::read(&updated).expect("f"), b"new data");
     assert_eq!(attributes(&updated), 0);
+}
+
+/// The read-only attribute protects the content of a file, not its name, so an
+/// update replaces the file, as rsync does under Unix and Cygwin.
+#[test]
+fn a_read_only_file_is_updated() {
+    for options in [
+        &["-rtp"][..],
+        &["-rtp", "--backup"],
+        &["-rtp", "--delay-updates"],
+        &["-rtp", "--no-whole-file"],
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = temp.path().join("src");
+        fs::create_dir(&source).expect("src");
+        for data in ["old", "new data"] {
+            if source.join("f").exists() {
+                run("attrib", &["-r", "f"], &source);
+            }
+            fs::write(source.join("f"), data).expect("f");
+            run("attrib", &["+r", "f"], &source);
+            let mut args = options.to_vec();
+            args.extend(["src/", "dest/"]);
+            run(env!("CARGO_BIN_EXE_oc-rsync"), &args, temp.path());
+        }
+        let updated = temp.path().join("dest").join("f");
+        assert_eq!(fs::read(&updated).expect("f"), b"new data", "{options:?}");
+        assert_eq!(attributes(&updated), READ_ONLY, "{options:?}");
+        if options.contains(&"--backup") {
+            let backup = temp.path().join("dest").join("f~");
+            assert_eq!(fs::read(backup).expect("f~"), b"old");
+        }
+    }
 }

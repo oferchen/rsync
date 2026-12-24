@@ -19,16 +19,16 @@ use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
     FILE_CREATE, FILE_DIRECTORY_FILE, FILE_INFORMATION_CLASS, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
     FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT, FILE_OVERWRITE_IF,
-    FILE_RENAME_INFORMATION, FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
-    FILE_SYNCHRONOUS_IO_NONALERT, FileLinkInformation, FileRenameInformation,
-    FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
+    FILE_RENAME_IGNORE_READONLY_ATTRIBUTE, FILE_RENAME_INFORMATION, FILE_RENAME_POSIX_SEMANTICS,
+    FILE_RENAME_REPLACE_IF_EXISTS, FILE_SYNCHRONOUS_IO_NONALERT, FileLinkInformation,
+    FileRenameInformation, FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME,
     ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, NTSTATUS,
-    OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_DELETE_PENDING, STATUS_INVALID_INFO_CLASS,
-    STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED, STATUS_OBJECT_NAME_INVALID,
-    STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
+    OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_ACCESS_DENIED, STATUS_DELETE_PENDING,
+    STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED,
+    STATUS_OBJECT_NAME_INVALID, STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_ENCRYPTED, FILE_ATTRIBUTE_HIDDEN,
@@ -39,11 +39,13 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
     FILE_FULL_DIR_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY,
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
-    FILE_STREAM_INFO, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
-    FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileStandardInfo, FileStreamInfo,
-    GetFileInformationByHandleEx, SYNCHRONIZE, SetFileInformationByHandle,
+    FILE_STREAM_INFO, FILE_WRITE_ATTRIBUTES, FileBasicInfo, FileDispositionInfo,
+    FileDispositionInfoEx, FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileStandardInfo,
+    FileStreamInfo, GetFileInformationByHandleEx, GetVolumeInformationByHandleW, SYNCHRONIZE,
+    SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+use windows_sys::Win32::System::SystemServices::FILE_NAMED_STREAMS;
 
 use crate::win_held_dir::refused;
 
@@ -227,7 +229,8 @@ pub(crate) fn open_again(directory: &File, access: u32) -> io::Result<File> {
 /// # Errors
 ///
 /// `ERROR_INVALID_NAME` for a name that is empty or holds a separator or a
-/// colon; `NotFound` when there is no such stream.
+/// colon; `NotFound` when there is no such stream; `ERROR_NOT_SUPPORTED` when
+/// one is to be created on a volume without streams, such as FAT.
 pub(crate) fn open_stream(
     entry: &File,
     name: &OsStr,
@@ -249,7 +252,35 @@ pub(crate) fn open_stream(
     } else {
         FILE_OPEN
     };
-    nt_open(entry, &stream, access, disposition, 0)
+    nt_open(entry, &stream, access, disposition, 0).map_err(|error| {
+        // FAT reports a missing path or a bad name instead.
+        match has_no_streams(entry) {
+            true if replace => os_error(ERROR_NOT_SUPPORTED),
+            true => os_error(ERROR_FILE_NOT_FOUND),
+            false => error,
+        }
+    })
+}
+
+/// Whether the volume of `entry` says that it keeps no named streams.
+#[allow(unsafe_code)]
+fn has_no_streams(entry: &File) -> bool {
+    let mut flags = 0;
+    // SAFETY: only the flags are asked for, all other out-values are null as the
+    // call allows; the handle is borrowed open. `std` has no such call.
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            entry.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut flags,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    ok != 0 && flags & FILE_NAMED_STREAMS == 0
 }
 
 /// Removes the named data stream `name` of the open `entry`.
@@ -266,7 +297,10 @@ pub(crate) fn remove_stream(entry: &File, name: &OsStr) -> io::Result<()> {
 ///
 /// # Errors
 ///
-/// The error of the call; none for an entry without streams.
+/// The error of the call; none for an entry without streams, or on a volume
+/// that has none.
+///
+/// upstream: xattrs.c:166 `get_xattr_names()` - `ENOTSUP` is an empty list.
 #[allow(unsafe_code)]
 pub(crate) fn stream_names(entry: &File) -> io::Result<Vec<OsString>> {
     let mut words = 1024;
@@ -291,6 +325,8 @@ pub(crate) fn stream_names(entry: &File) -> io::Result<Vec<OsString>> {
         match error.raw_os_error().map(i32::cast_unsigned) {
             Some(ERROR_MORE_DATA) => words *= 4,
             Some(ERROR_HANDLE_EOF) => return Ok(Vec::new()),
+            // FAT32 and exFAT: ERROR_INVALID_PARAMETER.
+            _ if has_no_streams(entry) => return Ok(Vec::new()),
             _ => return Err(error),
         }
     }
@@ -487,26 +523,59 @@ pub(crate) fn metadata(directory: &File, name: &Leaf) -> io::Result<std::fs::Met
 }
 
 /// Gives the open `entry` the name `name` in `directory` and replaces a file
-/// of that name. `entry` was opened with `DELETE`.
+/// of that name, also a read-only one. `entry` was opened with `DELETE`.
 ///
 /// # Errors
 ///
 /// As [`open`]; the error for a target that is a directory.
 pub(crate) fn rename(entry: &File, directory: &File, name: &Leaf) -> io::Result<()> {
-    let flags = FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS;
+    // As Cygwin's `rename()`: the attribute does not protect the name.
+    let flags = FILE_RENAME_REPLACE_IF_EXISTS
+        | FILE_RENAME_POSIX_SEMANTICS
+        | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE;
     let mut status = set_name(entry, FileRenameInformationEx, flags, directory, name)?;
     // File systems and servers without the newer form know the older one.
     if matches!(
         status,
         STATUS_INVALID_PARAMETER | STATUS_INVALID_INFO_CLASS | STATUS_NOT_SUPPORTED
     ) {
-        let replace = FILE_RENAME_REPLACE_IF_EXISTS;
-        status = set_name(entry, FileRenameInformation, replace, directory, name)?;
+        status = rename_older(entry, directory, name)?;
     }
     match status {
         0.. => Ok(()),
         _ => Err(failure(directory, status)),
     }
+}
+
+/// [`rename`] in the older form, which refuses a read-only target: the target
+/// loses the attribute first, and gets it back when it cannot be replaced.
+fn rename_older(entry: &File, directory: &File, name: &Leaf) -> io::Result<NTSTATUS> {
+    let replace = || {
+        let flags = FILE_RENAME_REPLACE_IF_EXISTS;
+        set_name(entry, FileRenameInformation, flags, directory, name)
+    };
+    let refused = replace()?;
+    if refused != STATUS_ACCESS_DENIED {
+        return Ok(refused);
+    }
+    // The target is closed again before the rename: open, it stays in place.
+    let set_target =
+        |attributes| set_attributes(&open(directory, name, FILE_WRITE_ATTRIBUTES)?, attributes);
+    let before = match metadata(directory, name) {
+        Ok(target) if !target.is_dir() => target.file_attributes(),
+        _ => return Ok(refused),
+    };
+    if before & FILE_ATTRIBUTE_READONLY == 0
+        || set_target(before & !FILE_ATTRIBUTE_READONLY).is_err()
+    {
+        return Ok(refused);
+    }
+    let status = replace()?;
+    if status < 0 {
+        // The refusal of the rename is the error to report.
+        let _ = set_target(before);
+    }
+    Ok(status)
 }
 
 /// Gives the open `entry` a second name, `name` in `directory`.

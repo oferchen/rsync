@@ -350,25 +350,18 @@ fn a_symlink_has_the_data_that_windows_gives_it() {
     }
 }
 
-/// The read-only attribute decides as it does for the calls of `std` by path:
-/// a file is removed, a directory is not, and a rename gives the same result.
+/// A read-only file is removed and a read-only directory is not, as by `std`.
 #[test]
-fn a_read_only_entry_is_treated_as_by_path() {
+fn a_read_only_entry_is_removed_as_by_path() {
     let (temp, held) = fixture();
     let directory = temp.path().join("d");
-    let read_only = |name: &str| {
-        let path = directory.join(name);
-        let mut permissions = fs::metadata(&path).expect(name).permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&path, permissions).expect(name);
-    };
-    for name in ["one", "two", "three", "four"] {
-        fs::write(directory.join(name), b"old").expect(name);
-        read_only(name);
-    }
+    fs::write(directory.join("one"), b"old").expect("one");
+    fs::write(directory.join("two"), b"old").expect("two");
     for name in ["sub", "sub2"] {
         fs::create_dir(directory.join(name)).expect(name);
-        read_only(name);
+    }
+    for name in ["one", "two", "sub", "sub2"] {
+        make_read_only(&directory.join(name));
     }
     fs::remove_file(directory.join("one")).expect("std removes a read-only file");
     remove(&held, &leaf("two"), Kind::NotDirectory).expect("so do we");
@@ -377,21 +370,52 @@ fn a_read_only_entry_is_treated_as_by_path() {
         fs::remove_dir(directory.join("sub2")).is_ok(),
         "rmdir"
     );
+}
 
-    fs::write(directory.join("new3"), b"new").expect("new3");
-    let by_path = fs::rename(directory.join("new3"), directory.join("three")).is_ok();
-    let new = create(&held, &leaf("new4"), New::File).expect("new4");
-    (&new).write_all(b"new").expect("write");
-    assert_eq!(
-        rename(&new, &held, &leaf("four")).is_ok(),
-        by_path,
-        "rename"
+/// The attribute protects the content of a file, not its name: an update
+/// replaces a read-only file, as `rename()` does under Unix and Cygwin. So does
+/// the older form of the call, and a target that stays keeps the attribute.
+#[test]
+fn a_read_only_file_is_replaced_by_a_rename() {
+    let (temp, held) = fixture();
+    let directory = temp.path().join("d");
+    let new_file = |name: &str| {
+        let new = create(&held, &leaf(name), New::File).expect(name);
+        (&new).write_all(b"new").expect("write");
+        new
+    };
+    for name in ["newer", "older", "in use"] {
+        fs::write(directory.join(name), b"old").expect(name);
+        make_read_only(&directory.join(name));
+    }
+    rename(&new_file("t1"), &held, &leaf("newer")).expect("the newer form");
+    let status = rename_older(&new_file("t2"), &held, &leaf("older")).expect("the older form");
+    assert!(status >= 0, "{status:#x}");
+    for name in ["newer", "older"] {
+        let path = directory.join(name);
+        assert_eq!(fs::read(&path).expect(name), b"new", "{name}");
+        let read_only = fs::metadata(&path).expect(name).permissions().readonly();
+        assert!(!read_only, "{name}: the attribute of the old file");
+    }
+
+    let path = directory.join("in use");
+    let in_use = File::open(&path).expect("open");
+    let status = rename_older(&new_file("t3"), &held, &leaf("in use")).expect("a status");
+    assert!(status < 0, "an open file is not replaced by the older form");
+    drop(in_use);
+    assert_eq!(fs::read(&path).expect("in use"), b"old");
+    assert!(
+        fs::metadata(&path)
+            .expect("in use")
+            .permissions()
+            .readonly()
     );
-    drop(new);
-    assert_eq!(
-        fs::read(directory.join("four")).expect("four"),
-        fs::read(directory.join("three")).expect("three")
-    );
+}
+
+fn make_read_only(path: &Path) {
+    let mut permissions = fs::metadata(path).expect("metadata").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(path, permissions).expect("read-only");
 }
 
 /// Taking away the only attribute works, and the state of the entry and the
