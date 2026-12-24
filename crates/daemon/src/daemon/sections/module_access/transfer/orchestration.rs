@@ -770,8 +770,12 @@ fn process_approved_module(
     // input and sends its argv, which we read next.
     send_daemon_ok(ctx.reader.get_mut(), ctx.limiter, ctx.messages)?;
 
-    let Some((client_args, unsorted_flist)) =
-        read_and_log_client_args(ctx, negotiated_protocol, module.timeout)?
+    let Some(ClientArguments {
+        words: client_args,
+        last_list,
+        early,
+        unsorted_flist,
+    }) = read_and_log_client_args(ctx, negotiated_protocol, module.timeout)?
     else {
         return Ok(());
     };
@@ -788,7 +792,8 @@ fn process_approved_module(
 
     let hook_request = if pre_xfer.is_some() || name_converter.is_some() {
         HookRequest::new(
-            &client_args,
+            &early,
+            &client_args[last_list..],
             &module.name,
             privilege_outcome.session_root().unwrap_or(&module.path),
             module.sanitize_paths(),
