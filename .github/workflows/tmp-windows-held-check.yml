@@ -1,0 +1,58 @@
+# Temporary: clippy and the new tests of one branch on Windows. Not for master.
+name: Windows held directories check (temporary)
+
+on:
+  push:
+    branches: [test/windows-held-check]
+
+permissions:
+  contents: read
+
+env:
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+  NEXTEST_SUCCESS_OUTPUT: immediate
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+          components: clippy
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/install-cargo-nextest-windows
+
+      - name: Clippy, all targets
+        run: cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
+
+      - name: Clippy, libraries only
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --workspace --all-features --no-deps -- -D warnings
+
+      - name: Tests in the crates
+        if: ${{ !cancelled() }}
+        run: |
+          cargo nextest run --locked --no-fail-fast --all-features -p fast_io -p platform -p metadata -p engine -E '
+            (package(fast_io) and test(/^(win_at|win_held_dir|win_symlink|entry_fs|alternate_streams|destination_at|file_times|inplace_open|platform_copy|security_descriptor|same_fs|status)::/))
+            or (package(platform) and test(/symlink_privilege/))
+            or (package(metadata) and (test(/xattr|acl_windows/) or binary(/windows/)))
+            or (package(engine) and (binary(local_copy_named_streams) or test(/windows|listed_name|across_volumes|delayed_update_is_staged|kept_partial_stays|deferred_sync/)))'
+
+      - name: Tests of the program
+        if: ${{ !cancelled() }}
+        run: |
+          cargo nextest run --locked --no-fail-fast --all-features -p bin \
+            --test windows_keep_dirlinks --test windows_listed_names \
+            --test windows_new_file_attributes --test windows_refs_clone
