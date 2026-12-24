@@ -141,15 +141,8 @@ pub(crate) fn copy_file(
         // The number of source operands plays no part. When two operands hold a
         // file and a directory of one name, flist_sort_and_clean() keeps the
         // directory (flist.c:3617-3636); `claim_destination()` applies that
-        // rule before the file gets here. It does not see the directories of
-        // --relative operands and followed symlinks, so there the file is
-        // skipped rather than let it clear another operand's directory.
-        let unseen_directories = context.multi_source()
-            && (context.sender_options().relative_paths_enabled()
-                || context.copy_links_enabled()
-                || context.copy_dirlinks_enabled()
-                || context.copy_unsafe_links_enabled());
-        if unseen_directories && !context.force_replacements_enabled() {
+        // rule before the file gets here, except in the runs named below.
+        if context.may_clear_another_operands_directory() && !context.force_replacements_enabled() {
             return Ok(true);
         }
         let recurse = context.force_replacements_enabled() || context.options().delete_extraneous();

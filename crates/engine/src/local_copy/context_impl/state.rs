@@ -256,6 +256,22 @@ impl<'a> CopyContext<'a> {
         self.claimed_destinations.insert(destination.to_path_buf())
     }
 
+    /// Whether a directory at the name of a file may be one that an earlier
+    /// operand has just filled. The scan behind [`Self::claim_destination`]
+    /// reads the operands without --relative and without following symlinks,
+    /// so it does not see that `f/./x d/./x`, or a symlink `x` under
+    /// --copy-links, --copy-dirlinks or --copy-unsafe-links, supplies a
+    /// directory. Clearing it would lose what was copied, so the file is
+    /// skipped. That skip is silent where rsync reports the file or replaces
+    /// the directory; the rest of #9201 is to ask the operands instead.
+    pub(super) fn may_clear_another_operands_directory(&self) -> bool {
+        self.multi_source
+            && (self.sender_options().relative_paths_enabled()
+                || self.copy_links_enabled()
+                || self.copy_dirlinks_enabled()
+                || self.copy_unsafe_links_enabled())
+    }
+
     /// Returns a reference to the full set of copy options.
     pub(super) const fn options(&self) -> &LocalCopyOptions {
         &self.options
