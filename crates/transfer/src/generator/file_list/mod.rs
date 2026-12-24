@@ -40,6 +40,7 @@ use protocol::flist::FileEntry;
 
 use self::literal_operands::{name_below, slashed};
 use super::GeneratorContext;
+use super::LineDir;
 use super::context::{join_source_path, reorder_source_inodes};
 
 #[cfg(all(unix, test))]
@@ -65,6 +66,26 @@ pub(super) use self::entry::rdev_to_major_minor;
 fn mark_implied_dir(entry: &mut FileEntry) {
     entry.set_top_dir(true);
     entry.set_content_dir(false);
+}
+
+/// What became of the implied parents of a `--files-from` line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::generator) enum LineParents {
+    /// All of them are in the list.
+    Sent,
+    /// One could not be sent, and was reported.
+    Failed,
+    /// One is no directory any more. Nothing was reported.
+    NotADirectory,
+}
+
+/// The parents of the last `--files-from` line that looked at any.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::generator) struct LastParent {
+    base: PathBuf,
+    dir: PathBuf,
+    /// How many of them, from the top, are in the list.
+    pub(in crate::generator) sent: usize,
 }
 
 impl GeneratorContext {
@@ -276,7 +297,8 @@ impl GeneratorContext {
         self.file_list.reserve(FLIST_START);
         self.source_bases.reserve(FLIST_START);
 
-        let (dir_failures, entered_dirs) = self.enter_files_from_dirs(base_dir, entries, &outside);
+        let (dir_failures, mut entered_dirs) =
+            self.enter_files_from_dirs(base_dir, entries, &outside);
 
         // upstream: flist.c:2982-2998 - send_implied_dirs() runs once the line
         // has passed every check at :2948-2977 and been remembered at
@@ -334,7 +356,7 @@ impl GeneratorContext {
             // merges the duplicates in `flist_sort_and_clean()`
             // (flist.c:3559-3562, oc: `flist::sort::resolve_duplicate`).
             if entry.path == entry.base {
-                self.files_from_dir_metadata = entered_dirs.get(&index).cloned();
+                self.files_from_dir_metadata = entered_dirs.remove(&index);
             }
             let line_start = self.file_list.len();
             // upstream: flist.c:2948-2977 - stat, daemon hide, missing_args,
@@ -346,9 +368,7 @@ impl GeneratorContext {
                 continue;
             }
             if send_implied_dirs {
-                let walked = self.file_list.len() - line_start;
-                self.emit_files_from_parents(entry, &mut last_parent)?;
-                self.move_tail_ahead_of(line_start, walked);
+                self.put_parents_ahead_of_line(entry, line_start, &mut last_parent)?;
             }
         }
 
@@ -378,8 +398,9 @@ impl GeneratorContext {
     /// Sends the transfer-root `.` that a `--files-from` name with a leading
     /// `./` implies.
     ///
-    /// `dir` is the directory the name is relative to and `entered` its
-    /// attributes when the line has a directory part of its own. The entry is
+    /// `dir` is the directory the name is relative to and `entered` its stat of
+    /// `.` when the line has a directory part of its own. A `.` that may not be
+    /// looked at is reported and not sent. The entry is
     /// an implied parent: FLAG_IMPLIED_DIR without FLAG_CONTENT_DIR, which oc
     /// holds as a top directory without content, so it does not scope
     /// `--delete` over the destination root. A list without such a name sends
@@ -392,13 +413,28 @@ impl GeneratorContext {
     fn emit_files_from_implied_dot(
         &mut self,
         dir: &Path,
-        entered: Option<&EntryMetadata>,
+        entered: Option<&io::Result<EntryMetadata>>,
     ) -> io::Result<()> {
-        let metadata = entered.map_or_else(
-            || std::fs::symlink_metadata(dir).map(EntryMetadata::from),
-            |metadata| Ok(metadata.clone()),
-        );
-        if let Ok(metadata) = metadata
+        #[cfg(unix)]
+        let held = match entered {
+            None => self
+                .files_from_base
+                .as_deref()
+                .map(fast_io::FilesFromBase::dot_metadata),
+            Some(_) => None,
+        };
+        #[cfg(not(unix))]
+        let held: Option<io::Result<EntryMetadata>> = None;
+        // upstream: flist.c:1697 - make_file()'s own stat of `.`.
+        if let Some(Err(error)) = entered.or(held.as_ref()) {
+            self.report_dot_stat_error("readlink_stat(", dir, error);
+            return Ok(());
+        }
+        let metadata = match entered.or(held.as_ref()) {
+            Some(Ok(metadata)) => Some(metadata.clone()),
+            _ => std::fs::symlink_metadata(dir).map(EntryMetadata::from).ok(),
+        };
+        if let Some(metadata) = metadata
             && metadata.is_dir()
         {
             let mut dot_entry = self.create_entry(dir, PathBuf::from("."), &metadata, 0)?;
@@ -411,8 +447,8 @@ impl GeneratorContext {
     /// Enters the directory part of every `--files-from` line that has one.
     ///
     /// Returns the lines whose directory could not be entered, with the
-    /// error, and the entered directory's attributes for each line that sends
-    /// that directory itself as `.`: a dot-dir name or the line that emits the
+    /// error, and the stat of `.` in the entered directory for each line that
+    /// sends that directory itself: a dot-dir name or the line that emits the
     /// implied root `.`. A directory entered successfully is remembered for
     /// the next line naming the same directory; a failure is retried, and
     /// reported, for every line naming it. The lines in `outside` do not lie
@@ -428,29 +464,30 @@ impl GeneratorContext {
         base_dir: &Path,
         entries: &[super::filters::FilesFromEntry],
         outside: &[usize],
-    ) -> (HashMap<usize, io::Error>, HashMap<usize, EntryMetadata>) {
+    ) -> (
+        HashMap<usize, io::Error>,
+        HashMap<usize, io::Result<EntryMetadata>>,
+    ) {
         let mut failures = HashMap::new();
         let mut entered = HashMap::new();
-        let mut lastdir: Option<(&Path, EntryMetadata)> = None;
+        let mut lastdir: Option<(&Path, LineDir)> = None;
         for (index, entry) in entries.iter().enumerate() {
             if entry.base == base_dir || outside.binary_search(&index).is_ok() {
                 continue;
             }
-            let meta = match &lastdir {
-                Some((dir, meta)) if *dir == entry.base => meta.clone(),
-                _ => match self.enter_files_from_dir(&entry.base) {
-                    Ok(meta) => {
-                        lastdir = Some((&entry.base, meta.clone()));
-                        meta
-                    }
+            if !matches!(&lastdir, Some((dir, _)) if *dir == entry.base) {
+                match self.enter_files_from_dir(&entry.base) {
+                    Ok(dir) => lastdir = Some((&entry.base, dir)),
                     Err(error) => {
                         failures.insert(index, error);
                         continue;
                     }
-                },
-            };
-            if entry.path == entry.base || entry.implied_dot {
-                entered.insert(index, meta);
+                }
+            }
+            if let Some((_, dir)) = &lastdir
+                && (entry.path == entry.base || entry.implied_dot)
+            {
+                entered.insert(index, dir.dot());
             }
         }
         (failures, entered)
@@ -490,13 +527,90 @@ impl GeneratorContext {
         reorder_source_inodes(&mut self.source_inodes, 0, &self.send_positions);
     }
 
+    /// Sends the parents of the line whose entries start at `line_start`, ahead
+    /// of them.
+    ///
+    /// When a parent cannot be sent, the line's own entries are dropped too: a
+    /// receiver aborts the whole transfer on a name whose parent is not in the
+    /// list. The next line looks at that parent afresh.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2536-2537`, `:2990-2991` - under INC_RECURSE the line is sent
+    ///   from its parent's list, so without that parent it is not sent
+    /// - `flist.c:1672-1697` `make_file()` - without INC_RECURSE a file is
+    ///   looked at once more after its parents, which is where the second
+    ///   message comes from. A directory is not (`:1656-1660`).
+    ///
+    /// - `flist.c:2962-2966`, `:1656-1660`, `generator.c:1746-1751` - without
+    ///   INC_RECURSE a name to delete (`--delete-missing-args`) is sent whether
+    ///   its parents are there or not, and the receiver accepts it
+    ///
+    /// Without INC_RECURSE rsync 3.5.2 sends any other line that it can still
+    /// look at, or that is a directory, without the parent, and the receiver
+    /// aborts with exit 2. That failure is not copied.
+    pub(in crate::generator) fn put_parents_ahead_of_line(
+        &mut self,
+        entry: &super::filters::FilesFromEntry,
+        line_start: usize,
+        last_parent: &mut Option<LastParent>,
+    ) -> io::Result<()> {
+        let walked = self.file_list.len() - line_start;
+        let to_delete = self
+            .file_list
+            .get(line_start)
+            .is_some_and(|line| line.mode() == 0);
+        let without_parents = to_delete && !self.inc_recurse();
+        let parents = self.emit_files_from_parents(entry, without_parents, last_parent)?;
+        self.move_tail_ahead_of(line_start, walked);
+        if parents == LineParents::Sent || (without_parents && parents == LineParents::Failed) {
+            return Ok(());
+        }
+        self.report_line_without_parent(entry, parents);
+        self.truncate_file_list(self.file_list.len() - walked);
+        Ok(())
+    }
+
+    /// Reports a `--files-from` line that is dropped for want of a parent.
+    ///
+    /// A line below something that is no directory is reported with that cause
+    /// and not looked at again: the directory may be back by now, and the line
+    /// would be missing without a message. A failed parent has its own message;
+    /// without INC_RECURSE the line adds the one of its second look.
+    pub(in crate::generator) fn report_line_without_parent(
+        &mut self,
+        entry: &super::filters::FilesFromEntry,
+        parents: LineParents,
+    ) {
+        let error = if parents == LineParents::NotADirectory {
+            #[cfg(unix)]
+            let error = io::Error::from_raw_os_error(fast_io::errno::ENOTDIR);
+            #[cfg(not(unix))]
+            let error = io::Error::from(io::ErrorKind::NotADirectory);
+            error
+        } else if self.inc_recurse() {
+            return;
+        } else {
+            let follow = entry.name_type.follows_symlink();
+            match self.resolve_symlink_metadata(&entry.path, &entry.base, follow) {
+                Ok(_) => return,
+                Err(error) => error,
+            }
+        };
+        self.report_child_stat_error(&entry.path, &error, false);
+    }
+
     /// Sends the implied parent directories of a `--files-from` line that
     /// passed its checks, except those shared with the previous line that
     /// sent any.
     ///
+    /// One that is no directory, or that fails, is not sent, and neither is any
+    /// parent below it.
+    ///
     /// `last_parent` is that previous line's base and parent directory. A
     /// parent sent for an older line goes out again, and the receiver merges
-    /// the duplicates in `flist_sort_and_clean()`.
+    /// the duplicates in `flist_sort_and_clean()`. A parent that could not be
+    /// sent is shared only by a line that goes out `without_parents`.
     ///
     /// # Upstream Reference
     ///
@@ -505,11 +619,12 @@ impl GeneratorContext {
     ///   filter list (:2468), sets `copy_links = xfer_dirs = 1` (:2506) so each
     ///   component is stat'd following symlinks, and sends each component with
     ///   ALL_FILTERS (:2512, :2519)
-    fn emit_files_from_parents(
+    pub(in crate::generator) fn emit_files_from_parents(
         &mut self,
         entry: &super::filters::FilesFromEntry,
-        last_parent: &mut Option<(PathBuf, PathBuf)>,
-    ) -> io::Result<()> {
+        without_parents: bool,
+        last_parent: &mut Option<LastParent>,
+    ) -> io::Result<LineParents> {
         let Some(parent) = entry
             .path
             .strip_prefix(&entry.base)
@@ -517,13 +632,21 @@ impl GeneratorContext {
             .and_then(Path::parent)
             .filter(|parent| !parent.as_os_str().is_empty())
         else {
-            return Ok(());
+            return Ok(LineParents::Sent);
         };
-        let Some(shared) = self.shared_parent_depth(last_parent.as_ref(), &entry.base, parent)
-        else {
-            return Ok(());
+        let depth = parent.components().count();
+        let listed = last_parent.as_ref().map_or(0, |last| last.sent);
+        let shared = match self.shared_parent_depth(last_parent.as_ref(), &entry.base, parent) {
+            Some(shared) => shared.min(listed),
+            None if without_parents || depth <= listed => return Ok(LineParents::Sent),
+            None => listed,
         };
-        *last_parent = Some((entry.base.clone(), parent.to_path_buf()));
+        let mut parents = LineParents::Sent;
+        let last = last_parent.insert(LastParent {
+            base: entry.base.clone(),
+            dir: parent.to_path_buf(),
+            sent: shared,
+        });
         let mut ancestor = PathBuf::new();
         for (depth, component) in parent.components().enumerate() {
             ancestor.push(component);
@@ -534,22 +657,66 @@ impl GeneratorContext {
             // upstream: flist.c:2506 - the stat follows symlinks, so a
             // symlinked ancestor is sent as the directory it points to; an
             // upstream receiver rejects `link/file` without `link` (flist.c:3228,
-            // exit 4).
-            let meta = match std::fs::metadata(&full).map(EntryMetadata::from) {
-                Ok(m) if m.is_dir() => m,
-                _ => continue,
+            // exit 4). flist.c:2501-2505 keeps the ownership walk on for it, so
+            // a parent outside the confinement root is not sent.
+            #[cfg(unix)]
+            let stat = match self.files_from_base.as_deref() {
+                Some(base) => base.symlink_metadata(&full, true),
+                None => std::fs::metadata(&full).map(EntryMetadata::from),
             };
+            #[cfg(not(unix))]
+            let stat = std::fs::metadata(&full).map(EntryMetadata::from);
+            let meta = match stat {
+                Ok(m) if m.is_dir() => m,
+                // upstream: flist.c:2520-2522 - under INC_RECURSE a parent that
+                // is no directory drops the line. rsync 3.5.2 sends the entry in
+                // its place, which nobody listed: a pull then ends with exit 4.
+                // That is not copied; the caller reports the line instead.
+                Ok(_) => {
+                    parents = LineParents::NotADirectory;
+                    break;
+                }
+                Err(error) => {
+                    self.report_child_stat_error(&full, &error, true);
+                    parents = LineParents::Failed;
+                    if self.inc_recurse() {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            if parents != LineParents::Sent {
+                continue;
+            }
             // upstream: flist.c:2512 - implied dirs are sent with ALL_FILTERS (2).
             let name = name_below(&entry.base, &full).into_owned();
-            let Ok(mut file_entry) = self.create_entry(&full, name, &meta, 2) else {
-                continue;
+            let mut file_entry = match self.create_entry(&full, name, &meta, 2) {
+                Ok(file_entry) => file_entry,
+                Err(error) => {
+                    self.report_entry_error(&full, error)?;
+                    parents = LineParents::Failed;
+                    if self.inc_recurse() {
+                        break;
+                    }
+                    continue;
+                }
             };
             // upstream: flist.c:2467 - implied parents clear FLAG_CONTENT_DIR so
             // a real upstream receiver does not scan them for --delete.
             mark_implied_dir(&mut file_entry);
             self.push_file_item(file_entry, full);
+            last.sent += 1;
         }
-        Ok(())
+        Ok(parents)
+    }
+
+    /// Drops every entry from `len` on, keeping the parallel columns aligned.
+    fn truncate_file_list(&mut self, len: usize) {
+        self.file_list.as_mut_vec().truncate(len);
+        self.source_bases.truncate(len);
+        if self.tracks_source_inodes() {
+            self.source_inodes.truncate(len);
+        }
     }
 
     /// How many leading components of `parent` the previous line's parent
@@ -564,19 +731,19 @@ impl GeneratorContext {
     ///   `d/sub` after `d` sends `d` again
     fn shared_parent_depth(
         &self,
-        last: Option<&(PathBuf, PathBuf)>,
+        last: Option<&LastParent>,
         base: &Path,
         parent: &Path,
     ) -> Option<usize> {
-        let Some((last_base, last_parent)) = last else {
+        let Some(last) = last else {
             return Some(0);
         };
-        if self.inc_recurse() && last_base != base {
+        if self.inc_recurse() && last.base != base {
             return Some(0);
         }
         let common = parent
             .components()
-            .zip(last_parent.components())
+            .zip(last.dir.components())
             .take_while(|(a, b)| a == b)
             .count();
         if common == parent.components().count() {
@@ -585,7 +752,7 @@ impl GeneratorContext {
         if self.inc_recurse() {
             return Some(common);
         }
-        Some(common.min(last_parent.components().count() - 1))
+        Some(common.min(last.dir.components().count() - 1))
     }
 
     /// Moves the last `tail` entries ahead of the `len` entries before them,

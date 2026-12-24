@@ -112,8 +112,9 @@ pub use wire_tally::WireTotals;
 
 pub(crate) use context::DataMover;
 pub(crate) use context::{
-    CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, FinalizeMetadataParams,
-    InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext, SourceAttrs,
+    CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, EntryParent,
+    FinalizeMetadataParams, InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext,
+    SourceAttrs,
 };
 
 #[allow(unused_imports)] // REASON: convenience re-export; not all items used in every module
@@ -145,6 +146,9 @@ pub(crate) use metadata_sync::xattrs_differ;
 pub(crate) use metadata_sync::{
     FakeSuperSides, apply_source_acls_if_requested, sync_acls_if_requested,
 };
+
+#[cfg(all(windows, feature = "acl"))]
+pub(crate) use metadata_sync::windows_acl_differs;
 
 #[cfg(all(unix, feature = "xattr"))]
 pub(crate) use metadata_sync::{
@@ -372,6 +376,11 @@ where
     F: Fn(&std::path::Path, &std::path::Path) -> Option<std::io::Result<()>> + 'static,
 {
     overrides::with_backup_rename_override(override_fn, action)
+}
+
+#[cfg(test)]
+pub(crate) fn with_refused_output_length<R>(action: impl FnOnce() -> R) -> R {
+    overrides::with_refused_output_length(action)
 }
 
 #[cfg(test)]

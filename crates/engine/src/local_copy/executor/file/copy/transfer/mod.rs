@@ -26,6 +26,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use open::take_fsync_call_count;
 pub(super) use verify_redo::execute_transfer;
+pub(super) use write_strategy::missing_parent_failure;
 
 /// Whether a single transfer pass completed or must be redone.
 ///

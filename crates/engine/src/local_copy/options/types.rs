@@ -84,47 +84,19 @@ pub struct ReferenceDirectory {
     ///
     /// The daemon rewrites this in place when it confines a client-supplied
     /// basis under the module root, so it is the path to *open*, not the name
-    /// the peer asked for. Anything matching against operator-written rules
-    /// wants [`Self::requested`] instead.
+    /// the peer asked for. With the module root cut off it is the name the
+    /// module's rules are written for.
     pub path: PathBuf,
-    /// The basis path as the peer or operator wrote it.
-    ///
-    /// A Windows daemon keeps it in the spelling Windows opens, so that a rule
-    /// is asked about the directory that is read. No message prints it.
-    ///
-    /// Upstream never rewrites `basis_dir[]` before matching it against the
-    /// daemon filter list: `main.c:1264-1270` runs `sanitize_path(clean,
-    /// *dir_p, "/", 0, SP_DEFAULT)` over the *given* argument, which leaves a
-    /// relative `--link-dest=secret` as `secret`. That is why upstream's own
-    /// diagnostics quote `secret` and not a resolved path, and why an anchored
-    /// module rule like `exclude = secret/` matches it.
-    ///
-    /// oc resolves the basis against the destination and confines it under the
-    /// module root before the receiver sees it, so `path` by then reads
-    /// `<module>/<dest>/secret` and no anchored rule can ever match. Keeping
-    /// the original here preserves the only value the filter check can use.
-    pub requested: PathBuf,
 }
 
 impl ReferenceDirectory {
     /// Creates a new reference directory entry.
-    ///
-    /// `requested` starts equal to `path`; only a later resolution step (the
-    /// daemon's module-root confinement) moves them apart.
     #[must_use]
     pub fn new(kind: ReferenceDirectoryKind, path: impl Into<PathBuf>) -> Self {
-        let path = path.into();
         Self {
             kind,
-            requested: path.clone(),
-            path,
+            path: path.into(),
         }
-    }
-
-    /// Returns the basis path as the peer or operator wrote it.
-    #[must_use]
-    pub fn requested(&self) -> &std::path::Path {
-        &self.requested
     }
 
     /// Returns the reference directory kind.
@@ -164,7 +136,6 @@ impl ReferenceDirectory {
     /// `curr_dir`'s parent, so a sibling of the missing destination still
     /// resolves as it would in a live run.
     ///
-    /// Only `path` changes; [`Self::requested`] keeps what the peer wrote.
     /// Upstream skips the rewrite under `sanitize_paths`, so a daemon
     /// receiver must not call this.
     #[must_use]
@@ -185,7 +156,6 @@ impl ReferenceDirectory {
         Self {
             kind: self.kind,
             path,
-            requested: self.requested.clone(),
         }
     }
 }
@@ -624,10 +594,9 @@ mod tests {
         }
 
         #[test]
-        fn the_requested_spelling_survives_the_rewrite() {
+        fn the_kind_survives_the_rewrite() {
             let anchored = ReferenceDirectory::new(ReferenceDirectoryKind::Copy, "../alt/")
                 .anchored_at(Path::new("/x/dst"), false);
-            assert_eq!(anchored.requested(), Path::new("../alt/"));
             assert_eq!(anchored.kind(), ReferenceDirectoryKind::Copy);
         }
     }

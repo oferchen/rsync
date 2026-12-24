@@ -390,14 +390,8 @@ fn build_server_config(
                 // absolute form for the basis lookup and reproduces upstream's
                 // spelling only for the diagnostic.
                 let arg_was_absolute = ref_dir.path.is_absolute();
-                // The receiver asks the module's rules about `requested`, so
-                // the path that is opened comes from the same value.
-                ref_dir.requested = basis_as_opened(&ref_dir.path);
-                let clamped = clamp_basis_to_module(
-                    &ref_dir.requested,
-                    &resolve_base,
-                    &module_root_canonical,
-                );
+                let clamped =
+                    clamp_basis_to_module(&ref_dir.path, &resolve_base, &module_root_canonical);
 
                 // SECOND, independent rule: the clamp is lexical, so a name
                 // that stays module-relative on paper can still resolve out of

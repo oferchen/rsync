@@ -95,7 +95,7 @@ pub(super) fn operand_link_stat(
     // inactive under `--copy-dirlinks`.
     #[cfg(unix)]
     if let Some(base) = context.files_from_base() {
-        return base.symlink_metadata(source_path, source.copy_contents());
+        return base.symlink_std_metadata(source_path, source.copy_contents());
     }
     if context.copy_links_enabled() && marker_governs_operand_stat(context, source) {
         return std::fs::metadata(source_path);

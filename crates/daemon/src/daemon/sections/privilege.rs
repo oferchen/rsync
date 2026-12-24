@@ -250,6 +250,17 @@ fn settle_use_chroot(
     }
 }
 
+/// Whether a session enters a chroot or changes its user for this module, as
+/// far as the configuration tells. A daemon that runs as root also does so for
+/// other modules; see [`daemon_is_root`].
+#[cfg(any(unix, feature = "async-daemon"))]
+fn module_confines_its_session(definition: &ModuleDefinition) -> bool {
+    definition.uid.is_some()
+        || definition.gid.is_some()
+        || definition.unresolved_id.is_some()
+        || definition.use_chroot
+}
+
 /// The directory whose existence makes symlink munging unsafe for a module
 /// whose `use chroot` is settled.
 ///

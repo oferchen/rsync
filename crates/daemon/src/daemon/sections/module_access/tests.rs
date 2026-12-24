@@ -2299,6 +2299,31 @@ mod module_access_tests {
         );
     }
 
+    // WHY: the transfer and the hooks must look for the module's files in the
+    // same directory.
+    #[test]
+    fn the_session_root_is_where_the_module_is_after_the_chroot() {
+        let path = |name: &str| Some(PathBuf::from(name));
+        for (chroot_applied, inner, anchored, served, root) in [
+            (false, None, None, None, None),
+            (false, None, None, path("."), Some(".")),
+            (true, None, None, None, Some("/")),
+            (true, path("/"), None, None, Some("/")),
+            (true, path("/inner"), None, None, Some("/inner")),
+            (false, None, path("C:/srv"), None, Some("C:/srv")),
+        ] {
+            let outcome = PrivilegeOutcome {
+                chroot_applied,
+                inner_module_path: inner,
+                anchored_root: anchored,
+                served_root: served,
+                #[cfg(unix)]
+                root_fd: None,
+            };
+            assert_eq!(outcome.session_root(), root.map(Path::new));
+        }
+    }
+
     #[test]
     fn build_daemon_filter_rules_empty_module() {
         let module = test_module_with_defaults();
@@ -6355,12 +6380,12 @@ mod module_access_tests {
         }
     }
 
-    /// The module's rules are asked about `basis_as_opened()`, and the path to
-    /// open is made from its result. Both must name one directory, or a client
-    /// reads a hidden one under a spelling that no rule matches.
+    /// The module's rules are asked about the path that is opened, below the
+    /// module root. A spelling with a drive or a share must name a directory
+    /// there and nothing else.
     #[cfg(windows)]
     #[test]
-    fn a_basis_directory_has_one_name_for_the_rules_and_the_open() {
+    fn every_spelling_of_a_basis_directory_opens_one_below_the_module() {
         use std::path::Path;
 
         let root = Path::new(r"\\?\C:\srv\mod");
@@ -6386,15 +6411,10 @@ mod module_access_tests {
             ("a b ", "a b "),
             ("a/C:x", "a\\C\u{f03a}x"),
         ] {
-            let requested = basis_as_opened(Path::new(given));
-            assert_eq!(basis_as_opened(&requested), requested, "{given:?}");
-            let asked = filters::sanitize_path::sanitize_path_rooted(&requested, Path::new("/"), 0);
-            let asked = asked.strip_prefix("/").unwrap_or(&asked);
-            assert_eq!(asked, Path::new(name), "{given:?}: the name for the rules");
             assert_eq!(
-                clamp_basis_to_module(&requested, root, root),
+                clamp_basis_to_module(Path::new(given), root, root),
                 root.join(name),
-                "{given:?}: the path to open"
+                "{given:?}"
             );
         }
     }

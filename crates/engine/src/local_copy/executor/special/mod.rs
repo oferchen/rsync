@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use crate::existence_gate::{DestinationEntry, ExistenceSkip};
 use crate::local_copy::{
-    CopyContext, CreatedEntryKind, LocalCopyAction, LocalCopyError, LocalCopyMetadata,
+    CopyContext, CreatedEntryKind, EntryParent, LocalCopyAction, LocalCopyError, LocalCopyMetadata,
     LocalCopyRecord, overrides::create_hard_link, remove_existing_destination,
-    remove_source_entry_if_requested,
+    remove_source_entry_if_requested, report_link_failure,
 };
 
 mod device;
@@ -25,32 +25,97 @@ pub(crate) use symlink::{copy_symlink, copy_symlink_immediate, symlink_target_is
 #[cfg(not(unix))]
 pub(crate) use symlink::create_symlink;
 
-/// Stats a device or special's destination the way upstream's generator
-/// does: `x_lstat()` folds a `--fake-super` placeholder's `%stat`, so it
-/// answers with the type, mode and rdev it stands for. An absent destination
-/// is `None`.
+/// What the confined `lstat` of a symlink's, device's or special's destination
+/// found.
+struct DestinationStat {
+    /// The entry at the destination, `None` when there is none or it could not
+    /// be examined.
+    existing: Option<fast_io::EntryMetadata>,
+    /// Why the destination could not be examined, for any reason but its
+    /// absence. A `--keep-dirlinks` symlink that leaves the destination tree
+    /// refuses with `ELOOP`.
+    failure: Option<io::Error>,
+}
+
+/// Stats the destination of a symlink, device or special through the confined
+/// walk.
+///
+/// A failure is not the entry's error yet: upstream carries on as if nothing
+/// were there, and the creation then fails through the same walk. The caller
+/// passes it to [`creation_refused`] at the point where it would create.
+///
+/// upstream: generator.c:1782-1783 recv_generator() - `statret =
+/// gen_entry_stat(...)`, a `do_lstat_at()` (syscall.c:2471)
+fn destination_stat(context: &CopyContext, destination: &Path) -> DestinationStat {
+    let looked_up = if context.entry_parent_pending(destination) {
+        None
+    } else {
+        Some(fast_io::destination_at::entry_metadata(destination))
+    };
+    match looked_up {
+        None => DestinationStat {
+            existing: None,
+            failure: context.refused_pending_parent(destination),
+        },
+        Some(Ok(existing)) => DestinationStat {
+            existing: Some(existing),
+            failure: None,
+        },
+        Some(Err(error)) => DestinationStat {
+            existing: None,
+            failure: (error.kind() != io::ErrorKind::NotFound).then_some(error),
+        },
+    }
+}
+
+/// [`destination_stat`] of a device or special, which folds a `--fake-super`
+/// placeholder's `%stat` so that it answers with the type, mode and rdev it
+/// stands for.
 ///
 /// upstream: generator.c:1782 gen_entry_stat() -> xattrs.c:1372 x_lstat()
 fn special_destination_stat(
+    context: &CopyContext,
     destination: &Path,
     fake_super: bool,
-) -> Result<Option<fast_io::EntryMetadata>, LocalCopyError> {
-    let existing = match fast_io::destination_at::symlink_metadata(destination) {
-        Ok(existing) => existing,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(LocalCopyError::io(
-                "inspect existing destination",
-                destination.to_path_buf(),
-                error,
-            ));
-        }
-    };
-    if fake_super {
-        crate::local_copy::fake_super_destination_stat(destination, existing).map(Some)
-    } else {
-        Ok(Some(existing))
+) -> Result<DestinationStat, LocalCopyError> {
+    let mut stat = destination_stat(context, destination);
+    if fake_super && let Some(existing) = stat.existing.take() {
+        stat.existing = Some(crate::local_copy::fake_super_destination_stat(
+            destination,
+            existing,
+        )?);
     }
+    Ok(stat)
+}
+
+/// Settles whether an entry can be created, returning `true` when it cannot:
+/// its directory failed, or `failure` is what the confined walk answered for
+/// it. The failure is then reported as the failed creation and nothing is
+/// backed up, removed or created. A later name of a hard-link group reports
+/// the failed `link` first.
+///
+/// upstream: generator.c:2507-2582 atomic_create() - every step resolves the
+/// parent through the same walk as the stat, so the step that creates fails;
+/// hlink.c:486-487 `link %s => %s failed`
+fn creation_refused(
+    context: &mut CopyContext,
+    destination: &Path,
+    metadata: &fs::Metadata,
+    parent: EntryParent,
+    failure: Option<io::Error>,
+    report: impl FnOnce(&mut CopyContext, &io::Error),
+) -> bool {
+    let error = match (parent, failure) {
+        (EntryParent::Reported, _) => return true,
+        (EntryParent::Refused(error), _) | (EntryParent::Ready, Some(error)) => error,
+        (EntryParent::Ready, None) => return false,
+    };
+    if let Some(leader) = context.existing_hard_link_target(metadata) {
+        report_link_failure(context, destination, &leader, &error);
+    }
+    report(context, &error);
+    context.register_progress();
+    true
 }
 
 /// The record of a device or special, typed by its folded source stat so a
@@ -79,15 +144,19 @@ fn special_snapshot(
 /// upstream: generator.c:1794-1843 recv_generator() - both gates read the
 /// destination `lstat` taken before any obstacle removal, so an
 /// `--ignore-existing` skip leaves a destination of any type standing and an
-/// `--existing` skip never follows a removal.
+/// `--existing` skip never follows a removal. `--existing` asks for `ENOENT`
+/// (`stat_errno`), so a stat that failed otherwise skips nothing.
 fn skip_by_existence_gate(
     context: &mut CopyContext,
-    existing: Option<&fast_io::EntryMetadata>,
+    stat: &DestinationStat,
     record_path: Option<&Path>,
     snapshot: impl FnOnce() -> LocalCopyMetadata,
 ) -> bool {
-    let Some(skip) = context.existence_skip(false, DestinationEntry::from_optional(existing))
-    else {
+    if stat.failure.is_some() {
+        return false;
+    }
+    let entry = DestinationEntry::from_optional(stat.existing.as_ref());
+    let Some(skip) = context.existence_skip(false, entry) else {
         return false;
     };
     if let Some(path) = record_path {

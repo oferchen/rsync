@@ -1,6 +1,7 @@
 //! Shared filesystem helpers for local copy execution.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use crate::local_copy::LocalCopyError;
@@ -19,10 +20,75 @@ pub(crate) fn follow_symlink_metadata(path: &Path) -> Result<fs::Metadata, Local
     fs::metadata(path).map_err(|error| LocalCopyError::io("inspect symlink target", path, error))
 }
 
+/// `lstat` of a destination directory, with the entered transfer root followed.
+///
+/// The parent is resolved through the confined walk, so a directory behind a
+/// symlink that leaves the destination is an error, not a directory whose
+/// attributes could be set. See also [`follow_transfer_root`].
+pub(crate) fn destination_directory_metadata(
+    entered_root: Option<&Path>,
+    path: &Path,
+) -> io::Result<fast_io::EntryMetadata> {
+    let existing = fast_io::destination_at::entry_metadata(path)?;
+    Ok(follow_transfer_root(entered_root, path, existing))
+}
+
+/// Replaces the `lstat` of the entered transfer root by the stat of the
+/// directory it leads to; every other entry keeps its `lstat`.
+///
+/// upstream: main.c:753 stats the destination with `do_stat()`, which follows a
+/// symlink, and main.c:775-781 enters it with `change_dir()`. The root is `.`
+/// from then on: the directory itself, with or without `--keep-dirlinks`. A
+/// pinned root already names that directory. Without a pin (`--insecure-links`,
+/// and always on Windows) its path still names the symlink.
+///
+/// `entered_root` is `None` when the destination was not entered: a lone entry
+/// takes the destination's own name, and a dry run only pretends to create the
+/// root. A symlink found there appeared during the run and stays an obstacle, as
+/// in generator.c:1782 `gen_entry_stat()`.
+pub(crate) fn follow_transfer_root(
+    entered_root: Option<&Path>,
+    path: &Path,
+    existing: fast_io::EntryMetadata,
+) -> fast_io::EntryMetadata {
+    if entered_root != Some(path) || !existing.file_type().is_symlink() {
+        return existing;
+    }
+    match fast_io::destination_at::metadata(path) {
+        Ok(entered) if entered.is_dir() => entered,
+        _ => existing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// Only the root that was entered is followed: neither another entry nor a
+    /// root that was never entered may lead through a symlink.
+    #[test]
+    fn only_the_entered_root_is_followed() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let link = temp.path().join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(".", &link).expect("symlink");
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(".", &link).expect("symlink");
+        for (entered_root, followed) in [
+            (Some(link.as_path()), true),
+            (Some(temp.path()), false),
+            (None, false),
+        ] {
+            let found = destination_directory_metadata(entered_root, &link).expect("stat");
+            assert_eq!(found.is_dir(), followed, "{entered_root:?}");
+            assert_eq!(
+                found.file_type().is_symlink(),
+                !followed,
+                "{entered_root:?}"
+            );
+        }
+    }
 
     #[test]
     fn non_empty_path_returns_none_for_empty_path() {

@@ -4143,6 +4143,161 @@ mod files_from {
         assert!(names.contains(&"d/x/nofile".to_owned()), "sent {names:?}");
     }
 
+    /// A name to delete below a directory that is gone as well. WHY: without
+    /// INC_RECURSE the receiver deletes it although the parent is not in the
+    /// list, so the line must be sent; dropping it leaves the file in the
+    /// destination. The missing parent is reported once for both names. Under
+    /// INC_RECURSE rsync 3.5.2 sends neither name and reports it for each.
+    ///
+    /// upstream: generator.c:1746-1751; flist.c:2536-2537
+    #[cfg(unix)]
+    #[test]
+    fn a_name_to_delete_is_sent_without_its_missing_parent_like_rsync_352() {
+        use super::super::io_error_flags::IOERR_VANISHED;
+        use protocol::CompatibilityFlags;
+
+        let cases: [(bool, &[&str], usize); 2] = [
+            (false, &["d", "d/gone/a", "d/gone/b"], 1),
+            (true, &["d"], 2),
+        ];
+        for (inc_recurse, sent, reports) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            let (names, lines, io_error) = files_from_outcome_with(
+                &src,
+                b"d/gone/a\0d/gone/b",
+                true,
+                false,
+                Vec::new(),
+                |ctx| {
+                    ctx.config.file_selection.delete_missing_args = true;
+                    ctx.compat_flags = inc_recurse.then_some(CompatibilityFlags::INC_RECURSE);
+                },
+            );
+            let cell = format!("inc_recurse {inc_recurse}");
+            assert_eq!(names, sent, "{cell}");
+            let vanished = format!("file has vanished: \"{}\"\n", src.join("d/gone").display());
+            assert_eq!(lines, vec![vanished; reports], "{cell}");
+            assert_eq!(io_error, IOERR_VANISHED, "{cell}");
+        }
+    }
+
+    /// WHY: two lines can reach a directory of one name from different bases.
+    /// Under INC_RECURSE rsync 3.5.2 sends it for each base, so that the second
+    /// line's name has a parent of its own base to be sent below; without it
+    /// names alone are compared. The receiver merges the copies, so only the
+    /// sent list shows the difference. The counts are those of a 3.5.2 sender,
+    /// read with `-r --debug=flist3` on the receiving side.
+    ///
+    /// upstream: flist.c:2470-2476 - `F_PATHNAME(lastpath_struct) == pathname`
+    #[cfg(unix)]
+    #[test]
+    fn a_line_with_another_base_sends_its_parent_again_like_rsync_352() {
+        use protocol::CompatibilityFlags;
+
+        let cases: [(&[u8], bool, usize); 4] = [
+            (b"x/./d/a\0y/./d/b", true, 2),
+            (b"x/./d/a\0y/./d/b", false, 1),
+            (b"x/./d/a\0x/./d/c", true, 1),
+            (b"x/./d/a\0x/./d/c", false, 1),
+        ];
+        for (lines, inc_recurse, sent) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = temp_dir.path().canonicalize().unwrap();
+            for file in ["x/d/a", "x/d/c", "y/d/b"] {
+                let file = src.join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "f").unwrap();
+            }
+            let (names, diagnostics, _) =
+                files_from_outcome_with(&src, lines, true, false, Vec::new(), |ctx| {
+                    ctx.config.flags.recursive = true;
+                    if inc_recurse {
+                        ctx.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
+                    }
+                    assert_eq!(ctx.inc_recurse(), inc_recurse);
+                });
+            let cell = format!(
+                "{} INC_RECURSE {inc_recurse}: {names:?}",
+                String::from_utf8_lossy(lines)
+            );
+            assert_eq!(names.iter().filter(|n| *n == "d").count(), sent, "{cell}");
+            assert!(diagnostics.is_empty(), "{cell}: {diagnostics:?}");
+        }
+    }
+
+    /// WHY: the lines between two names to delete change nothing about the
+    /// parent they share, so rsync 3.5.2 reports it once and sends `d` once. A
+    /// line without a parent and one whose parent is in the list are both such.
+    ///
+    /// upstream: flist.c:2477-2494 - `lastpath` stays when nothing is looked at
+    #[cfg(unix)]
+    #[test]
+    fn a_line_between_two_names_to_delete_repeats_nothing_like_rsync_352() {
+        let cases: [(&[u8], &[&str], &str); 2] = [
+            (b"gone/x\0top\0gone/y", &["gone/x", "gone/y", "top"], "gone"),
+            (
+                b"d/gone/x\0d/f\0d/gone/y",
+                &["d", "d/f", "d/gone/x", "d/gone/y"],
+                "d/gone",
+            ),
+        ];
+        for (list, sent, missing) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = implied_parent_tree(&temp_dir);
+            std::fs::write(src.join("top"), "top").unwrap();
+            let (mut names, lines, _) =
+                files_from_outcome_with(&src, list, true, false, Vec::new(), |ctx| {
+                    ctx.config.file_selection.delete_missing_args = true;
+                });
+            names.sort_unstable();
+            assert_eq!(names, sent);
+            let vanished = format!("file has vanished: \"{}\"\n", src.join(missing).display());
+            assert_eq!(lines, [vanished]);
+        }
+    }
+
+    /// WHY: a name to delete may go out without its parent, any other line may
+    /// not. When the directory is back for the next line, that line has to look
+    /// at it, or the receiver aborts the whole transfer.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_after_a_name_to_delete_sends_the_parent_that_is_back() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().canonicalize().unwrap();
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.file_selection.delete_missing_args = true;
+        config.flags.relative = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        let entries = ctx
+            .resolve_files_from_paths(
+                std::slice::from_ref(&src),
+                &mut Cursor::new(b"d/gone\0d/f\0\0".to_vec()),
+            )
+            .unwrap()
+            .expect("the list is active");
+        let mut last_parent = None;
+        for entry in &entries {
+            let start = ctx.file_list().len();
+            let sent =
+                ctx.walk_source_entry(&entry.base, &entry.path, true, entry.name_type, false);
+            assert!(sent.unwrap());
+            ctx.put_parents_ahead_of_line(entry, start, &mut last_parent)
+                .unwrap();
+            if start == 0 {
+                std::fs::create_dir(src.join("d")).unwrap();
+                std::fs::write(src.join("d/f"), "f").unwrap();
+            }
+        }
+        let names: Vec<_> = ctx
+            .file_list()
+            .iter()
+            .map(|e| e.name().to_owned())
+            .collect();
+        assert_eq!(names, ["d/gone", "d", "d/f"]);
+    }
+
     /// A line beneath a directory the daemon module hides is a missing
     /// line: `path_is_daemon_excluded(fbuf, 1)` fails it at flist.c:2948-2950
     /// with ENOENT, so rsync 3.5.2 prints `link_stat "d/f" (in mymod)
@@ -4306,6 +4461,10 @@ mod files_from {
             let (names, diagnostics, io_error) =
                 files_from_outcome(&src, lines.as_bytes(), true, false, Vec::new());
             if rustix::process::geteuid().is_root() {
+                eprintln!(
+                    "SKIPPED unsearchable_dir_part_fails_only_its_line_like_rsync_352: \
+                     root can search a directory of mode 600; only the other line is checked"
+                );
                 assert_eq!(names.first().map(String::as_str), Some("."), "{line}");
                 assert!(names.contains(&"d/f".to_owned()), "{line}: {names:?}");
                 continue;
@@ -4320,6 +4479,212 @@ mod files_from {
                 "{line}"
             );
         }
+    }
+
+    /// The parents of a line are looked at after the line itself. WHY: one that
+    /// was replaced in between must not give the mode and time of a directory
+    /// outside the confinement root, and one that is gone or a file by now must
+    /// not leave the line behind without its parent: the receiver aborts the
+    /// whole transfer on that. Each is reported, and nothing is sent.
+    ///
+    /// upstream: flist.c:2501-2519 - the ownership walk stays on for the
+    /// parents; flist.c:1672-1697 `make_file()` reports the failed stat of each
+    /// parent and, without INC_RECURSE, of the line.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_whose_parent_is_replaced_or_gone_is_not_sent() {
+        use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+        use protocol::CompatibilityFlags;
+
+        use super::super::io_error_flags::{IOERR_GENERAL, IOERR_VANISHED};
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Now {
+            LinkOutside,
+            Gone,
+            File,
+        }
+
+        for (now, inc_recurse, name) in [Now::LinkOutside, Now::Gone, Now::File]
+            .into_iter()
+            .flat_map(|now| [(now, false), (now, true)])
+            .flat_map(|(now, inc)| [(now, inc, "d/f"), (now, inc, "d/sub")])
+        {
+            let cell = format!("{now:?}, inc_recurse {inc_recurse}, line {name}");
+            let temp_dir = TempDir::new().unwrap();
+            let top = temp_dir.path().canonicalize().unwrap();
+            let (root, src) = (top.join("root"), top.join("root/src"));
+            std::fs::create_dir_all(src.join("d/sub")).unwrap();
+            std::fs::write(src.join("d/f"), "f").unwrap();
+            std::fs::create_dir(top.join("outside")).unwrap();
+            std::fs::write(top.join("outside/f"), "outside").unwrap();
+
+            let handshake = test_handshake();
+            let mut config = test_config();
+            config.file_selection.files_from_path = Some("-".to_owned());
+            config.flags.relative = true;
+            config.flags.dirs = true;
+            config.connection.confine_root = Some(root.clone());
+            install_local_session(LocalInsecureLinks::default(), Some(root));
+            let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+            ctx.compat_flags = inc_recurse.then_some(CompatibilityFlags::INC_RECURSE);
+            ctx.hold_files_from_base(&src).unwrap();
+            let entries = ctx
+                .resolve_files_from_paths(
+                    std::slice::from_ref(&src),
+                    &mut Cursor::new(format!("{name}\0\0").into_bytes()),
+                )
+                .unwrap()
+                .expect("the list is active");
+            let line = &entries[0];
+            let sent = ctx.walk_source_entry(&line.base, &line.path, true, line.name_type, false);
+            assert!(sent.unwrap(), "{cell}");
+            assert_eq!(ctx.file_list().len(), 1, "{cell}");
+
+            std::fs::rename(src.join("d"), top.join("moved")).unwrap();
+            match now {
+                Now::LinkOutside => {
+                    std::os::unix::fs::symlink(top.join("outside"), src.join("d")).unwrap();
+                }
+                Now::Gone => {}
+                Now::File => std::fs::write(src.join("d"), "a file").unwrap(),
+            }
+            let mut last_parent = None;
+            ctx.put_parents_ahead_of_line(line, 0, &mut last_parent)
+                .unwrap();
+            assert_eq!(ctx.file_list().len(), 0, "{cell}");
+            let listed = last_parent.map(|last| last.sent);
+            assert_eq!(listed, Some(0), "the next line looks again: {cell}");
+            let failed = match (now, inc_recurse) {
+                (Now::File, _) => vec![name],
+                (_, true) => vec!["d"],
+                (_, false) => vec!["d", name],
+            };
+            let error = match now {
+                Now::File => io::Error::from_raw_os_error(fast_io::errno::ENOTDIR),
+                _ => io::Error::from_raw_os_error(fast_io::errno::ELOOP),
+            };
+            let cause = engine::local_copy::upstream_io_error(&error);
+            let expected: Vec<_> = failed
+                .iter()
+                .map(|name| {
+                    let shown = src.join(name).display().to_string();
+                    if now == Now::Gone {
+                        format!("file has vanished: \"{shown}\"\n")
+                    } else {
+                        format!("rsync: [sender] readlink_stat(\"{shown}\") failed: {cause}\n")
+                    }
+                })
+                .collect();
+            let printed: Vec<_> = ctx
+                .pending_flist_diagnostics
+                .iter()
+                .map(|(_, text)| text.clone())
+                .collect();
+            assert_eq!(printed, expected, "{cell}");
+            let io_error = if now == Now::Gone {
+                IOERR_VANISHED
+            } else {
+                IOERR_GENERAL
+            };
+            assert_eq!(ctx.io_error, io_error, "{cell}");
+        }
+    }
+
+    /// WHY: a dropped line must never go missing without a message, or the run
+    /// ends with exit 0 and `--delete` removes the destination's copy. Here the
+    /// parent is a file when it is looked at and a directory again right after,
+    /// so a second look at the line would find nothing wrong.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_whose_parent_was_a_file_for_a_moment_is_reported() {
+        use super::super::file_list::LineParents;
+        use super::super::io_error_flags::IOERR_GENERAL;
+        use protocol::CompatibilityFlags;
+
+        for inc_recurse in [false, true] {
+            let temp_dir = TempDir::new().unwrap();
+            let src = temp_dir.path().canonicalize().unwrap().join("src");
+            std::fs::create_dir_all(src.join("d")).unwrap();
+            std::fs::write(src.join("d/f"), "f").unwrap();
+            let mut config = test_config();
+            config.file_selection.files_from_path = Some("-".to_owned());
+            config.flags.relative = true;
+            let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+            ctx.compat_flags = inc_recurse.then_some(CompatibilityFlags::INC_RECURSE);
+            let entries = ctx
+                .resolve_files_from_paths(
+                    std::slice::from_ref(&src),
+                    &mut Cursor::new(b"d/f\0\0".to_vec()),
+                )
+                .unwrap()
+                .expect("the list is active");
+
+            std::fs::rename(src.join("d"), src.join("aside")).unwrap();
+            std::fs::write(src.join("d"), "a file").unwrap();
+            let parents = ctx
+                .emit_files_from_parents(&entries[0], false, &mut None)
+                .unwrap();
+            assert_eq!(parents, LineParents::NotADirectory);
+            assert_eq!(ctx.pending_flist_diagnostics.len(), 0);
+
+            std::fs::remove_file(src.join("d")).unwrap();
+            std::fs::rename(src.join("aside"), src.join("d")).unwrap();
+            ctx.report_line_without_parent(&entries[0], parents);
+            let printed: Vec<_> = ctx
+                .pending_flist_diagnostics
+                .iter()
+                .map(|(_, text)| text.clone())
+                .collect();
+            let cause = io::Error::from_raw_os_error(fast_io::errno::ENOTDIR);
+            assert_eq!(
+                printed,
+                [format!(
+                    "rsync: [sender] readlink_stat(\"{}\") failed: {}\n",
+                    src.join("d/f").display(),
+                    engine::local_copy::upstream_io_error(&cause)
+                )],
+                "inc_recurse {inc_recurse}"
+            );
+            assert_eq!(ctx.io_error, IOERR_GENERAL, "inc_recurse {inc_recurse}");
+        }
+    }
+
+    /// A listed symlink is looked at first and read afterwards. WHY: when its
+    /// directory is replaced in between, the target of a symlink outside the
+    /// confinement root must not be told. The source argument names the root
+    /// through a symlink, so the path alone does not show where it leads.
+    ///
+    /// upstream: flist.c:438-455 `filesfrom_readlink()`
+    #[cfg(unix)]
+    #[test]
+    fn a_listed_symlink_is_not_read_outside_the_root() {
+        use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+        use std::os::unix::fs::symlink;
+
+        let temp_dir = TempDir::new().unwrap();
+        let top = temp_dir.path().canonicalize().unwrap();
+        let root = top.join("root");
+        std::fs::create_dir_all(root.join("src/d")).unwrap();
+        std::fs::create_dir(top.join("outside")).unwrap();
+        symlink("inside", root.join("src/d/l")).unwrap();
+        symlink("secret", top.join("outside/l")).unwrap();
+        symlink("root", top.join("alias")).unwrap();
+        let src = top.join("alias/src");
+
+        let mut config = test_config();
+        config.file_selection.files_from_path = Some("-".to_owned());
+        config.connection.confine_root = Some(root.clone());
+        install_local_session(LocalInsecureLinks::default(), Some(root.clone()));
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        ctx.hold_files_from_base(&src).unwrap();
+        let link = src.join("d/l");
+        assert_eq!(ctx.read_source_link(&link).unwrap(), Path::new("inside"));
+
+        std::fs::rename(root.join("src/d"), top.join("moved")).unwrap();
+        symlink(top.join("outside"), root.join("src/d")).unwrap();
+        let error = ctx.read_source_link(&link).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
     }
 
     /// send_implied_dirs() leaves out only the parents shared with the line

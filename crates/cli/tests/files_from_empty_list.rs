@@ -387,6 +387,74 @@ fn a_one_line_list_copies_that_file() {
     check(&["-r"], List::From0(b"a\0"), &ONE_COPIED);
 }
 
+/// WHY: a source argument may be a symlink to a directory, such as
+/// `current -> v1`. The sender enters it, so the line `./` lists what it leads
+/// to; it was refused with exit 23 and nothing was copied.
+///
+/// upstream: flist.c:2799-2803 `change_dir(argv[0])`, then `:2948` stats `.`.
+#[test]
+fn a_symlinked_source_argument_lists_its_directory() {
+    for (client, server) in pairings() {
+        for mode in MODES {
+            for source in ["link", "link/"] {
+                let fixture = Fixture::new();
+                symlink("src", fixture.root.join("link")).expect("symlink");
+                let mut command = fixture.command(&client, &server, mode);
+                command.arg("-r");
+                fixture.add_list(&mut command, List::File(b"./\n"));
+                command.args(fixture.operands(mode, source, "dst/"));
+                assert_eq!(
+                    fixture.outcome(command),
+                    expected(&["a=a", "d/", "d/extra=extra", "d/f=f", "z=z"]),
+                    "{mode:?} {source}: {} to {}",
+                    client.display(),
+                    server.display()
+                );
+            }
+        }
+    }
+}
+
+/// WHY: `--delete-missing-args` turns a listed name the source does not have
+/// into a deletion. When its directory is missing too, rsync 3.5.2 deletes the
+/// name without incremental recursion and leaves it with it. Both runs report
+/// the directory, exit 24 and copy the other line.
+///
+/// upstream: generator.c:1746-1751; flist.c:2536-2537
+#[test]
+fn a_name_to_delete_below_a_missing_directory() {
+    for (client, server) in pairings() {
+        for mode in [Mode::Push, Mode::Pull] {
+            for (option, left) in [
+                ("--inc-recursive", &["gone/k=k", "gone/x=x", "gone/y=y"][..]),
+                ("--no-inc-recursive", &["gone/k=k"]),
+            ] {
+                let fixture = Fixture::new();
+                let gone = fixture.root.join("dst/gone");
+                fs::create_dir(&gone).expect("mkdir gone");
+                for name in ["k", "x", "y"] {
+                    fs::write(gone.join(name), name).expect("write");
+                }
+                let mut command = fixture.command(&client, &server, mode);
+                command.args(["-r", "--delete-missing-args", option]);
+                fixture.add_list(&mut command, List::File(b"gone/x\ngone/y\na\n"));
+                command.args(fixture.operands(mode, "src/", "dst/"));
+                let mut names = [&ONE_COPIED[..], &["gone/"], left].concat();
+                names.sort_unstable();
+                let mut expected = expected(&names);
+                expected.code = Some(24);
+                assert_eq!(
+                    fixture.outcome(command),
+                    expected,
+                    "{mode:?} {option}: {} to {}",
+                    client.display(),
+                    server.display()
+                );
+            }
+        }
+    }
+}
+
 /// A pushing client reads a list on stdin from its own standard input. Reading
 /// it from the connection waited forever.
 ///
@@ -586,14 +654,21 @@ fn a_daemon_source_that_leaves_the_module_is_refused() {
 
 /// A server under `--confine-root` whose source is a symlink out of the root
 /// enters it like any `chdir()` and then refuses each listed name; a daemon
-/// refuses the source itself. An empty list has nothing to refuse.
+/// refuses the source itself. An empty list has nothing to refuse. The source
+/// is given as an absolute path and relative to the root;
+/// `files_from_confined_attributes.rs` covers the lines that enter a directory.
 ///
 /// upstream: util1.c `change_dir()` - a sender that is no daemon takes the plain
 /// `chdir()`; syscall.c `ona_open()` judges the names under `confine_root`.
 #[test]
 fn a_confined_server_refuses_the_names_behind_a_leaving_source() {
     for (client, server) in pairings() {
-        for (list, expected) in [(&b"a\n"[..], 23), (b"", 0)] {
+        for (list, expected, relative) in [
+            (&b"a\n"[..], 23, false),
+            (b"a\n", 23, true),
+            (b"", 0, false),
+            (b"", 0, true),
+        ] {
             let fixture = Fixture::new();
             let outside = create_tempdir();
             fs::write(outside.path().join("a"), "outside").expect("write outside");
@@ -605,7 +680,7 @@ fn a_confined_server_refuses_the_names_behind_a_leaving_source() {
             script(
                 &wrapper,
                 &format!(
-                    "#!/bin/sh\nshift\nexec \"{}\" --server --confine-root={} \"$@\"\n",
+                    "#!/bin/sh\nshift\ncd {1} || exit 9\nexec \"{0}\" --server --confine-root={1} \"$@\"\n",
                     server.display(),
                     confine.display()
                 ),
@@ -619,11 +694,15 @@ fn a_confined_server_refuses_the_names_behind_a_leaving_source() {
                 .args(["-r", "--files-from=list", "-e"])
                 .arg(&shell)
                 .arg(format!("--rsync-path={}", wrapper.display()))
-                .arg(format!("h:{}/", source.display()))
+                .arg(if relative {
+                    "h:source/".to_owned()
+                } else {
+                    format!("h:{}/", source.display())
+                })
                 .arg("dst/");
             let (code, _, stderr) = Fixture::run(command);
             let cell = format!(
-                "{list:?}: {} to {}: {stderr}",
+                "{list:?} relative {relative}: {} to {}: {stderr}",
                 client.display(),
                 server.display()
             );
@@ -776,6 +855,49 @@ fn a_listing_does_not_look_at_the_destination() {
                     assert_eq!(stderr.is_empty(), code == 0, "{cell}");
                     assert_eq!(tree(&fixture.root), before, "{cell}");
                 }
+            }
+        }
+    }
+}
+
+/// A daemon refuses a destination its module excludes, but not for a listing:
+/// `get_local_name()` returns before it asks the module's rules. The push
+/// without `--list-only` shows that the rule does match. Only the exit code of
+/// the refusal is compared; an oc daemon does not send its text here.
+///
+/// upstream: main.c:725-726 and 731-750 `get_local_name()`.
+#[test]
+fn a_listing_does_not_ask_the_daemon_rules_of_the_destination() {
+    for (client, server) in pairings() {
+        for (source, listed, rows) in [("src/", true, 0), ("src/a", false, 1)] {
+            for (list_only, code) in [(true, 0), (false, 3)] {
+                let fixture = Fixture::new();
+                fs::create_dir(fixture.root.join("hid")).expect("mkdir hid");
+                let mut command = fixture.command(&client, &server, Mode::DaemonPush);
+                let conf = fixture.root.join("rsyncd.conf");
+                let module = fs::read_to_string(&conf).expect("read config");
+                fs::write(&conf, format!("{module}exclude = /hid\n")).expect("write config");
+                command.arg("-r");
+                if list_only {
+                    command.arg("--list-only");
+                }
+                if listed {
+                    fixture.add_list(&mut command, List::File(b""));
+                }
+                command.args(fixture.operands(Mode::DaemonPush, source, "hid"));
+                let before = tree(&fixture.root);
+                let (got, stdout, stderr) = Fixture::run(command);
+                let cell = format!(
+                    "{source} list_only {list_only}, {} to {}: {stderr}",
+                    client.display(),
+                    server.display()
+                );
+                assert_eq!(got, Some(code), "{cell}");
+                if list_only {
+                    assert_eq!(stdout.lines().count(), rows, "{cell}");
+                    assert!(stderr.is_empty(), "{cell}");
+                }
+                assert_eq!(tree(&fixture.root), before, "{cell}");
             }
         }
     }

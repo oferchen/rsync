@@ -16,12 +16,14 @@ pub(crate) use cleanup::{
     execute_decided_deletion, record_directory_subtree, remove_opened_source_if_requested,
     remove_source_entry_if_requested,
 };
-#[cfg(unix)]
-pub(crate) use create_failure::report_mknod_failure;
 pub(crate) use create_failure::{full_fname, report as report_generator_failure};
-pub(crate) use create_failure::{report_link_failure, report_symlink_failure};
+pub(crate) use create_failure::{
+    report_link_failure, report_mknod_failure, report_stat_failure, report_symlink_failure,
+};
 pub(crate) use directory::ChecksumCache;
 pub(crate) use directory::ScanRoot;
+#[cfg(unix)]
+pub(crate) use directory::path_below_anchor;
 pub(crate) use directory::{
     capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level, is_device,
     is_fifo, wire_order_key,
@@ -68,4 +70,6 @@ pub(crate) use special::{
 // non-Unix fallback in `file::backup` and the Windows symlink cells.
 #[cfg(not(unix))]
 pub(crate) use special::create_symlink;
-pub(crate) use util::{follow_symlink_metadata, non_empty_path};
+pub(crate) use util::{
+    destination_directory_metadata, follow_symlink_metadata, follow_transfer_root, non_empty_path,
+};

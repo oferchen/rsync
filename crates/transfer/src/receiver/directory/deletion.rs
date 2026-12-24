@@ -436,7 +436,10 @@ struct PlannedVictim {
 #[derive(Default)]
 struct DirPlan {
     victims: Vec<PlannedVictim>,
-    /// Notices in the order upstream's walk would print them.
+    /// Why the directory itself could not be listed. Such a plan has no victims.
+    unlisted: Option<DeleteNotice>,
+    /// Notices from below the doomed entries, in the order upstream's walk
+    /// would print them.
     notices: Vec<DeleteNotice>,
 }
 
@@ -446,8 +449,9 @@ impl DirPlan {
     ///
     /// upstream: flist.c:2384 `io_error |= IOERR_GENERAL`.
     fn list_failed(&self) -> bool {
-        self.notices
+        self.unlisted
             .iter()
+            .chain(&self.notices)
             .any(|notice| matches!(notice, DeleteNotice::ListFailed { .. }))
     }
 }
@@ -1645,8 +1649,7 @@ impl ReceiverContext {
                     ) {
                         Ok(iter) => iter,
                         Err(error) => {
-                            plan.notices
-                                .extend(DeleteNotice::list_failed(&dest_path, error));
+                            plan.unlisted = DeleteNotice::list_failed(&dest_path, error);
                             return plan;
                         }
                     }
@@ -1655,8 +1658,7 @@ impl ReceiverContext {
                 let read_dir_iter = match std::fs::read_dir(&dest_path) {
                     Ok(iter) => iter,
                     Err(error) => {
-                        plan.notices
-                            .extend(DeleteNotice::list_failed(&dest_path, error));
+                        plan.unlisted = DeleteNotice::list_failed(&dest_path, error);
                         return plan;
                     }
                 };
@@ -1846,16 +1848,23 @@ impl ReceiverContext {
         // upstream: generator.c:339-346 - the directory whose listing failed
         // still loses its other victims; only the directories after it are
         // spared, and only without --ignore-errors. A --delete-delay pass
-        // only remembers its victims (generator.c:387-388); their contents
-        // are listed when do_delayed_deletions() replays them, ungated
-        // (generator.c:300-313), so a listing failure there stops nothing.
+        // lists the directory here too, but only remembers its victims
+        // (generator.c:387-388); their contents are listed when
+        // do_delayed_deletions() replays them, ungated (generator.c:300-313),
+        // so a listing failure below a victim stops nothing.
         let mut io_err_bits: i32 = 0;
-        let blocked_from = if self.config.deletion.ignore_errors || collect_only {
+        let blocked_from = if self.config.deletion.ignore_errors {
             None
         } else {
             plans
                 .iter()
-                .position(DirPlan::list_failed)
+                .position(|plan| {
+                    if collect_only {
+                        plan.unlisted.is_some()
+                    } else {
+                        plan.list_failed()
+                    }
+                })
                 .map(|failed| failed + 1)
         };
         let blocked = blocked_from.is_some_and(|end| end < plans.len());
@@ -1863,6 +1872,8 @@ impl ReceiverContext {
             plans.truncate(end);
         }
         for plan in &mut plans {
+            let unlisted = plan.unlisted.take().into_iter().collect();
+            io_err_bits |= self.report_delete_notices(writer, dest_dir, unlisted);
             let notices = std::mem::take(&mut plan.notices);
             if collect_only {
                 self.delayed_delete_notices.borrow_mut().extend(notices);

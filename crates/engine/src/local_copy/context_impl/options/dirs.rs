@@ -1,3 +1,36 @@
+#[cfg(all(test, unix))]
+thread_local! {
+    static AFTER_REFUSED_PARENT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `action` once on this thread, after the next lookup below an unusable
+/// parent directory and before the copy acts on its result.
+#[cfg(all(test, unix))]
+pub(crate) fn set_after_refused_parent(action: impl FnOnce() + 'static) {
+    AFTER_REFUSED_PARENT.set(Some(Box::new(action)));
+}
+
+#[cfg(all(test, unix))]
+fn run_after_refused_parent() {
+    if let Some(action) = AFTER_REFUSED_PARENT.take() {
+        action();
+    }
+}
+
+/// What [`CopyContext::prepare_entry_parent`] made of the directory an entry
+/// is to be created in.
+pub(crate) enum EntryParent {
+    /// The directory exists or was created.
+    Ready,
+    /// The directory could not be created. That was reported, and the entry is
+    /// skipped without a line of its own.
+    Reported,
+    /// The directory cannot be entered. The caller reports the entry itself
+    /// with this error and skips it.
+    Refused(io::Error),
+}
+
 impl CopyContext<'_> {
     /// Sets the safety depth offset.  Call with `1` before entering a
     /// whole-directory copy (no trailing slash), `0` for a contents copy.
@@ -66,21 +99,23 @@ impl CopyContext<'_> {
             .filter(|path| !path.as_os_str().is_empty())
     }
 
-    /// Is this symlink the operator's own, and therefore followable as a
-    /// destination root?
+    /// Is this symlink, which stands at the destination root, the operator's
+    /// own and therefore followable?
     ///
-    /// Unix delegates to the single owner of the trust rule in `fast_io`. On other
-    /// platforms there is no uid to consult, so the answer is `false` and the
-    /// destination-root symlink keeps the pre-existing `--keep-dirlinks`-only
-    /// behaviour rather than being followed on no evidence.
+    /// Unix delegates to the single owner of the trust rule in `fast_io`. Other
+    /// platforms have no uid to consult and pin nothing, so the answer is
+    /// whether the run has entered the root: after that rsync works in `.` and
+    /// never looks at the link again.
+    ///
+    /// upstream: main.c:775-781 - `change_dir(dest_path, CD_NORMAL)`.
     #[cfg(unix)]
-    fn operator_owns_symlink(metadata: &fast_io::EntryMetadata) -> bool {
+    fn trusts_root_symlink(&self, metadata: &fast_io::EntryMetadata) -> bool {
         fast_io::symlink_owner_is_trusted(metadata.uid())
     }
 
     #[cfg(not(unix))]
-    fn operator_owns_symlink(_metadata: &fast_io::EntryMetadata) -> bool {
-        false
+    fn trusts_root_symlink(&self, _metadata: &fast_io::EntryMetadata) -> bool {
+        self.entered_root().is_some()
     }
 
     /// Whether a symlink occupying one destination path level is followed
@@ -124,7 +159,7 @@ impl CopyContext<'_> {
     ) -> bool {
         self.keep_dirlinks_enabled()
             || (parent == self.destination_root()
-                && (Self::operator_owns_symlink(existing)
+                && (self.trusts_root_symlink(existing)
                     || fast_io::confinement::session_optout_allowed()))
             || (self.relative_paths_enabled()
                 && !self.implied_dirs_enabled()
@@ -272,31 +307,78 @@ impl CopyContext<'_> {
     /// confined walk. Both are reported as `rsyserr()` lines and the entry is
     /// skipped, so the copy finishes with `RERR_PARTIAL`.
     ///
-    /// Returns `Ok(false)` when the entry was reported and must be skipped.
+    /// With implied directories a parent the confined walk refuses is that
+    /// directory's own failure, reported once; the entries below it are
+    /// skipped without another line.
     ///
     /// # Upstream Reference
     ///
     /// - `generator.c:1718-1725` - `do_stat_at(dn)`, then `make_path()` and
     ///   `recv_generator: mkdir %s failed`
+    /// - `generator.c:1873-1887` - the implied directory's failed `mkdir`
     /// - `generator.c:2213-2223` - `recv_generator: failed to stat %s`
     pub(super) fn prepare_entry_parent(
         &mut self,
         destination: &Path,
-    ) -> Result<bool, LocalCopyError> {
+    ) -> Result<EntryParent, LocalCopyError> {
         let Some(parent) = destination.parent() else {
-            return Ok(true);
+            return Ok(EntryParent::Ready);
         };
-        match self.prepare_parent_directory(parent) {
-            Ok(()) => Ok(true),
-            Err(error) if self.is_unusable_relative_parent(&error) => {
-                if self.report_unusable_relative_parent(parent, destination) {
-                    Ok(false)
-                } else {
-                    Err(error)
-                }
-            }
-            Err(error) => Err(error),
+        let Err(error) = self.prepare_parent_directory(parent) else {
+            return Ok(EntryParent::Ready);
+        };
+        if self.is_unusable_relative_parent(&error) {
+            let parent_reported = self.report_unusable_relative_parent(parent);
+            let cause = self.confined_probe(destination, false);
+            #[cfg(all(test, unix))]
+            run_after_refused_parent();
+            return match cause {
+                Some(cause) => Ok(EntryParent::Refused(
+                    fast_io::refusal_errno::reported_refusal(&cause).unwrap_or(cause),
+                )),
+                None if parent_reported => Ok(EntryParent::Reported),
+                None => Err(error),
+            };
         }
+        if self.report_refused_parent(&error) {
+            return Ok(EntryParent::Reported);
+        }
+        Err(error)
+    }
+
+    /// The directory level the confined walk refused, when `error` is such a
+    /// refusal, with the walk's own error.
+    fn refused_parent_level(error: &LocalCopyError) -> Option<(&Path, &io::Error)> {
+        match error.kind() {
+            LocalCopyErrorKind::Io { path, source, .. } if fast_io::is_symlink_refusal(source) => {
+                Some((path, source))
+            }
+            _ => None,
+        }
+    }
+
+    /// Reports the failed `mkdir` of an implied parent directory the confined
+    /// walk refused. Later entries below the same directory add no line.
+    /// Returns `false`, without a report, for any other `error`.
+    ///
+    /// upstream: `generator.c:1873-1887` - the implied directory is its own
+    /// file-list entry; its `mkdir` fails and `skipping_dir_contents` drops
+    /// everything below it.
+    pub(crate) fn report_refused_parent(&mut self, error: &LocalCopyError) -> bool {
+        let Some((level, cause)) = Self::refused_parent_level(error) else {
+            return false;
+        };
+        if self.refused_parents.insert(level.to_path_buf()) {
+            let what = format!(
+                "recv_generator: mkdir {} failed",
+                super::executor::full_fname(level)
+            );
+            super::executor::report_generator_failure(self, &what, cause);
+            logging::escape::eprint_terminal_fmt(format_args!(
+                "*** Skipping any contents from this failed directory ***"
+            ));
+        }
+        true
     }
 
     /// Whether `error` is a `--relative --no-implied-dirs` parent the copy may
@@ -305,12 +387,13 @@ impl CopyContext<'_> {
     fn is_unusable_relative_parent(&self, error: &LocalCopyError) -> bool {
         self.relative_paths_enabled()
             && !self.implied_dirs_enabled()
-            && matches!(
-                error.kind(),
-                LocalCopyErrorKind::InvalidArgument(
-                    LocalCopyArgumentError::ReplaceNonDirectoryWithDirectory
-                )
-            )
+            && (Self::refused_parent_level(error).is_some()
+                || matches!(
+                    error.kind(),
+                    LocalCopyErrorKind::InvalidArgument(
+                        LocalCopyArgumentError::ReplaceNonDirectoryWithDirectory
+                    )
+                ))
     }
 
     /// The failure of a directory entry below an unusable `--no-implied-dirs`
@@ -318,15 +401,18 @@ impl CopyContext<'_> {
     ///
     /// upstream: `generator.c:1782-1783` stats the directory through the
     /// confined walk, and the `mkdir` that follows fails the same way
-    /// (`generator.c:1873-1887`); its parent's `make_path()` never runs,
-    /// because the parent's own following stat succeeds.
+    /// (`generator.c:1873-1887`). Its parent's `make_path()` runs, and is
+    /// reported first, only when the parent's own following stat fails.
     pub(crate) fn unusable_parent_cause(
-        &self,
+        &mut self,
         error: &LocalCopyError,
         destination: &Path,
     ) -> Option<io::Error> {
         if !self.is_unusable_relative_parent(error) {
             return None;
+        }
+        if let Some(parent) = destination.parent() {
+            self.report_unusable_relative_parent(parent);
         }
         self.confined_probe(destination, false)
     }
@@ -352,15 +438,28 @@ impl CopyContext<'_> {
         None
     }
 
-    /// Reports the generator's view of an entry below an unusable
-    /// `--no-implied-dirs` parent, probing both through the confined walk the
-    /// receiver uses. Returns `false` when neither probe fails, leaving the
-    /// caller's own error to stand.
-    #[cfg(unix)]
-    fn report_unusable_relative_parent(&mut self, parent: &Path, destination: &Path) -> bool {
-        let parent_error = self.confined_probe(parent, true);
-        let entry_error = self.confined_probe(destination, false);
+    /// Reports the failed `make_path()` of an unusable `--no-implied-dirs`
+    /// parent, probed through the confined walk the receiver uses. Returns
+    /// `false` when the probe succeeds, so that nothing is wrong with the
+    /// parent itself.
+    ///
+    /// A parent that is itself a dangling symlink is not reported either:
+    /// `make_path()` takes the `EEXIST` of its `mkdir` for an existing
+    /// directory unless the name resolves to something else
+    /// (`util1.c:241-251`), and returns success.
+    ///
+    /// upstream: `generator.c:1735-1763` - the check runs for the first of
+    /// consecutive entries with the same `parent_dirname`, so one directory
+    /// is reported once.
+    fn report_unusable_relative_parent(&mut self, parent: &Path) -> bool {
+        if self.refused_parents.contains(parent) {
+            return true;
+        }
+        let parent_error = self.confined_probe(parent, true).filter(|error| {
+            error.kind() != io::ErrorKind::NotFound || self.confined_probe(parent, false).is_some()
+        });
         if let Some(error) = &parent_error {
+            self.refused_parents.insert(parent.to_path_buf());
             let what = format!(
                 "recv_generator: mkdir {} failed",
                 super::executor::full_fname(parent)
@@ -368,22 +467,26 @@ impl CopyContext<'_> {
             let shown = fast_io::refusal_errno::reported_refusal(error);
             super::executor::report_generator_failure(self, &what, shown.as_ref().unwrap_or(error));
         }
-        if let Some(error) = &entry_error {
-            let what = format!(
-                "recv_generator: failed to stat {}",
-                super::executor::full_fname(destination)
-            );
-            let shown = fast_io::refusal_errno::reported_refusal(error);
-            super::executor::report_generator_failure(self, &what, shown.as_ref().unwrap_or(error));
-        }
-        parent_error.is_some() || entry_error.is_some()
+        parent_error.is_some()
     }
 
-    /// Off Unix there is no confined walk to consult; the caller's error
-    /// stands.
-    #[cfg(not(unix))]
-    fn report_unusable_relative_parent(&mut self, _parent: &Path, _destination: &Path) -> bool {
-        false
+    /// The refusal of `destination`'s parent that keeps `--existing` from
+    /// skipping an entry whose parent is pending.
+    ///
+    /// upstream: `generator.c:1794-1801` - `--existing` skips an entry only when
+    /// its stat failed with `ENOENT`. Behind a refused parent it failed with
+    /// `ELOOP`, so the creation is tried and its failure reported. A dry run
+    /// creates nothing and reports nothing.
+    pub(in crate::local_copy) fn refused_pending_parent(
+        &self,
+        destination: &Path,
+    ) -> Option<io::Error> {
+        if !self.existing_only_enabled() || self.mode.is_dry_run() {
+            return None;
+        }
+        fast_io::destination_at::symlink_metadata_secure(destination.parent()?)
+            .err()
+            .filter(fast_io::is_symlink_refusal)
     }
 
     /// Returns whether an ancestor of `destination` not yet prepared this run is
@@ -413,18 +516,31 @@ impl CopyContext<'_> {
             .chain(std::iter::once(parent))
             .filter(|component| !self.verified_parents.contains_key(*component))
             .any(
-                |component| match fast_io::destination_at::symlink_metadata(component) {
-                    Ok(existing) if existing.file_type().is_dir() => false,
-                    Ok(existing)
-                        if existing.file_type().is_symlink()
-                            && self.follows_existing_parent_symlink(component, &existing) =>
-                    {
-                        !fast_io::destination_at::metadata(component).is_ok_and(|t| t.is_dir())
+                |component| match fast_io::destination_at::symlink_metadata_secure(component) {
+                    Ok(existing) => !self.is_usable_parent(component, &existing),
+                    // upstream: generator.c:1782-1783 + 1884 - a refused stat
+                    // reads as a missing directory.
+                    Err(error) => {
+                        error.kind() == io::ErrorKind::NotFound
+                            || fast_io::is_symlink_refusal(&error)
                     }
-                    Ok(_) => true,
-                    Err(error) => error.kind() == io::ErrorKind::NotFound,
                 },
             )
+    }
+
+    /// Whether `existing`, found at the directory level `parent`, serves as
+    /// that directory: it is one, or it is a symlink to one that is followed
+    /// here.
+    ///
+    /// upstream: `flist.c:519-524` `link_stat()` - a follow that fails keeps
+    /// the `lstat`, so a dangling link is an obstruction like any other.
+    fn is_usable_parent(&self, parent: &Path, existing: &fast_io::EntryMetadata) -> bool {
+        let file_type = existing.file_type();
+        file_type.is_dir()
+            || (file_type.is_symlink()
+                && self.follows_existing_parent_symlink(parent, existing)
+                && fast_io::destination_at::metadata_secure(parent)
+                    .is_ok_and(|target| target.is_dir()))
     }
 
     /// Records a directory entered before the transfer as a verified parent.
@@ -470,33 +586,15 @@ impl CopyContext<'_> {
         let allow_creation =
             self.mkpath_enabled() || (self.implied_dirs_enabled() && parent_within_root);
         let result = if self.mode.is_dry_run() {
-            match fast_io::destination_at::symlink_metadata(parent) {
+            match fast_io::destination_at::symlink_metadata_secure(parent) {
+                Ok(existing) if self.is_usable_parent(parent, &existing) => Ok(()),
                 Ok(existing) => {
-                    let ty = existing.file_type();
-                    if ty.is_dir() {
-                        Ok(())
-                    } else if ty.is_symlink()
-                        && self.follows_existing_parent_symlink(parent, &existing)
-                    {
-                        fast_io::destination_at::metadata(parent)
-                            .map_err(|error| {
-                                LocalCopyError::io("inspect symlink target", parent, error)
-                            })
-                            .and_then(|metadata| {
-                                if metadata.file_type().is_dir() {
-                                    Ok(())
-                                } else {
-                                    self.replace_parent_entry_dry_run(
-                                        parent,
-                                        &existing,
-                                        allow_creation,
-                                    )
-                                }
-                            })
-                    } else {
-                        self.replace_parent_entry_dry_run(parent, &existing, allow_creation)
-                    }
+                    self.replace_parent_entry_dry_run(parent, &existing, allow_creation)
                 }
+                // upstream: generator.c:1782-1783 - a refused stat reads as a
+                // missing directory, and the dry run's `mkdir` never runs. The
+                // level is not a verified directory, so it is not cached.
+                Err(error) if fast_io::is_symlink_refusal(&error) => return Ok(()),
                 // upstream: main.c:844 - `do_mkdir()` returns 0 under `dry_run`
                 // (syscall.c:2183 `do_mkdir()`: `if (dry_run) return 0;`), so the destination
                 // directory and every subdir the transfer creates never fail a
@@ -525,27 +623,9 @@ impl CopyContext<'_> {
                 )),
             }
         } else if allow_creation {
-            match fast_io::destination_at::symlink_metadata(parent) {
-                Ok(existing) => {
-                    let ty = existing.file_type();
-                    if ty.is_dir() {
-                        Ok(())
-                    } else if ty.is_symlink()
-                        && self.follows_existing_parent_symlink(parent, &existing)
-                    {
-                        let metadata =
-                            fast_io::destination_at::metadata(parent).map_err(|error| {
-                                LocalCopyError::io("inspect symlink target", parent, error)
-                            })?;
-                        if metadata.file_type().is_dir() {
-                            Ok(())
-                        } else {
-                            self.replace_parent_entry_create(parent, &existing)
-                        }
-                    } else {
-                        self.replace_parent_entry_create(parent, &existing)
-                    }
-                }
+            match fast_io::destination_at::symlink_metadata_secure(parent) {
+                Ok(existing) if self.is_usable_parent(parent, &existing) => Ok(()),
+                Ok(existing) => self.replace_parent_entry_create(parent, &existing),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     fs::create_dir_all(parent).map_err(|error| {
                         LocalCopyError::io("create parent directory", parent, error)
@@ -560,27 +640,9 @@ impl CopyContext<'_> {
                 )),
             }
         } else {
-            match fast_io::destination_at::symlink_metadata(parent) {
-                Ok(existing) => {
-                    let ty = existing.file_type();
-                    if ty.is_dir() {
-                        Ok(())
-                    } else if ty.is_symlink()
-                        && self.follows_existing_parent_symlink(parent, &existing)
-                    {
-                        let metadata =
-                            fast_io::destination_at::metadata(parent).map_err(|error| {
-                                LocalCopyError::io("inspect symlink target", parent, error)
-                            })?;
-                        if metadata.file_type().is_dir() {
-                            Ok(())
-                        } else {
-                            self.replace_parent_entry_forbidden(parent, &existing)
-                        }
-                    } else {
-                        self.replace_parent_entry_forbidden(parent, &existing)
-                    }
-                }
+            match fast_io::destination_at::symlink_metadata_secure(parent) {
+                Ok(existing) if self.is_usable_parent(parent, &existing) => Ok(()),
+                Ok(existing) => self.replace_parent_entry_forbidden(parent, &existing),
                 // upstream: generator.c:2173-2177 - with `--no-implied-dirs`
                 // the implied parent dirs are absent from the flist, but under
                 // `relative_paths && !implied_dirs` recv_generator() still

@@ -71,17 +71,6 @@ impl UnsupportedOption {
         )
     }
 
-    /// Renders the refusal line a server prints for the offending token.
-    ///
-    /// upstream: options.c:2087-2088 prefixes popt's text with `on remote machine: `
-    /// when `am_server`, which covers a local transfer's forked child too.
-    pub(crate) fn remote_refusal_line(&self, program: &str) -> String {
-        format!(
-            "{program}: on remote machine: {}: unknown option",
-            self.option.to_string_lossy()
-        )
-    }
-
     /// Returns the offending token.
     pub(crate) fn into_option(self) -> OsString {
         self.option
@@ -322,10 +311,6 @@ mod tests {
         assert_eq!(message.text(), "syntax or usage error");
         assert_eq!(message.role(), Some(Role::Client));
         assert!(message.source().is_some(), "the trailer must cite its site");
-        assert_eq!(
-            unsupported.remote_refusal_line("rsync"),
-            "rsync: on remote machine: --unknown-opt: unknown option"
-        );
     }
 
     #[test]

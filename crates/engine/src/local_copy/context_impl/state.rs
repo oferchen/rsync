@@ -91,6 +91,7 @@ impl<'a> CopyContext<'a> {
             make_way_error: false,
             skipped_deletes: 0,
             create_error: false,
+            undelivered: HashSet::new(),
             delete_io_error: false,
             multi_source: false,
             cross_source_keep: HashMap::new(),
@@ -99,6 +100,10 @@ impl<'a> CopyContext<'a> {
             claimed_destinations: HashSet::new(),
             backup_dir_cache: BackupDirCache::default(),
             verified_parents: HashMap::new(),
+            refused_parents: HashSet::new(),
+            root_entered: false,
+            #[cfg(windows)]
+            resolved_root: None,
             emitted_implied_dirs: HashSet::new(),
             expanded_source_roots: Vec::new(),
             sender_names_rooted: false,
@@ -402,8 +407,15 @@ impl<'a> CopyContext<'a> {
     /// holding it no longer has the identity recorded for it.
     ///
     /// upstream: `rsync-3.5.2/flist.c:326-330` `sender_source_root_fd_for()`
-    /// refuses a changed root with `ELOOP`.
+    /// refuses a changed root with `ELOOP`. Only source arguments are recorded
+    /// there (`flist.c:2978`, `!use_ff_fd`): a `--files-from` directory is
+    /// opened through the ownership walk whatever it was when it was listed
+    /// (`flist.c:2273-2276`).
     pub(in crate::local_copy) fn pinned_anchor_error(&self, path: &Path) -> Option<io::Error> {
+        #[cfg(unix)]
+        if self.files_from_base().is_some() {
+            return None;
+        }
         self.source_roots.held_root(path)?.err()
     }
     /// The directory and leaf name to remove `source` by: resolved beneath the
@@ -504,6 +516,47 @@ impl<'a> CopyContext<'a> {
     /// `DestinationWriteGuard::new_confined`.
     pub(in crate::local_copy) fn destination_root(&self) -> &Path {
         &self.destination_root
+    }
+
+    /// Records that the destination itself was entered as a directory.
+    ///
+    /// Windows pins no root, so a symlink is resolved here, once, as
+    /// `change_dir()` resolves it. A later lookup would follow a link that was
+    /// planted during the run. The path is used for the commit only, never in
+    /// a message.
+    ///
+    /// # Errors
+    ///
+    /// The root is a symlink that cannot be resolved.
+    pub(in crate::local_copy) fn mark_root_entered(&mut self) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            // `lstat` of `dest/` or `dest/.` may answer for the target, but the
+            // commit opens `dest`, the parent of a file in it.
+            let root = self.destination_root.components().as_path();
+            if fs::symlink_metadata(root)?.is_symlink() {
+                self.resolved_root = Some(fs::canonicalize(root)?);
+            }
+        }
+        self.root_entered = true;
+        Ok(())
+    }
+
+    /// Lets `guard` commit a file directly below an entered, symlinked root.
+    /// On Unix the confined rename resolves the root by itself.
+    pub(in crate::local_copy) fn anchor_commit(&self, guard: &mut DestinationWriteGuard) {
+        #[cfg(windows)]
+        if let Some(resolved) = &self.resolved_root {
+            guard.resolve_parent(&self.destination_root, resolved);
+        }
+        #[cfg(not(windows))]
+        let _ = guard;
+    }
+
+    /// The destination, once it was entered as a directory; see
+    /// `follow_transfer_root()`.
+    pub(in crate::local_copy) fn entered_root(&self) -> Option<&Path> {
+        self.root_entered.then_some(self.destination_root.as_path())
     }
 
     /// Finalization template:
@@ -939,6 +992,25 @@ impl<'a> CopyContext<'a> {
     /// at `FERROR_XFER`, which sets `got_xfer_error` (`log.c:337-338`).
     pub(crate) fn record_create_error(&mut self) {
         self.create_error = true;
+    }
+
+    /// Records that `destination` does not hold the contents of its source, so
+    /// that [`remove_opened_source_if_requested`] keeps the source.
+    pub(crate) fn note_undelivered(&mut self, destination: &Path) {
+        self.undelivered.insert(destination.to_path_buf());
+    }
+
+    /// Extends [`Self::note_undelivered`] from `leader` to `destination`, a hard
+    /// link of it.
+    pub(crate) fn share_undelivered(&mut self, leader: &Path, destination: &Path) {
+        if self.is_undelivered(leader) {
+            self.note_undelivered(destination);
+        }
+    }
+
+    /// Reports whether `destination` was passed to [`Self::note_undelivered`].
+    pub(crate) fn is_undelivered(&self, destination: &Path) -> bool {
+        self.undelivered.contains(destination)
     }
 
     /// Reports whether any entry could not be created.

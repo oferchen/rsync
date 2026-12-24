@@ -617,9 +617,10 @@ pub struct ReceiverContext {
     /// [`execute_delayed_deletions`]: Self::execute_delayed_deletions
     pub(in crate::receiver) delayed_delete_victims:
         Vec<crate::receiver::directory::deletion::DeletedEntry>,
-    /// Listing failures met while a `--delete-delay` plan was recorded.
-    /// Upstream lists a remembered directory only when the replay deletes it,
-    /// so these are reported, and raise the I/O error, at replay time.
+    /// Listing failures met below a remembered directory while a
+    /// `--delete-delay` plan was recorded. Upstream lists such a directory only
+    /// when the replay deletes it, so these are reported, and raise the I/O
+    /// error, at replay time.
     ///
     /// upstream: generator.c:300-313 do_delayed_deletions() -> delete_item()
     /// -> delete.c:delete_dir_contents() -> flist.c:2376-2385.

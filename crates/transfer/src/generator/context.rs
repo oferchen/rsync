@@ -334,13 +334,13 @@ pub struct GeneratorContext {
     /// [`Self::filesfrom_owner_walk_active`] does not hold.
     #[cfg(unix)]
     pub(crate) files_from_base: Option<Arc<fast_io::FilesFromBase>>,
-    /// Attributes of the `--files-from` directory just entered, handed to the
-    /// walk of a dot-dir line so `.` is answered from the opened directory
+    /// The stat of `.` in the `--files-from` directory just entered, handed to
+    /// the walk of a dot-dir line so `.` is answered from the opened directory
     /// instead of a second resolution by path.
     ///
     /// upstream: flist.c:2927-2948 - change_pathname() enters the directory,
     /// then the `.` name is stat'd inside it.
-    pub(crate) files_from_dir_metadata: Option<fast_io::EntryMetadata>,
+    pub(crate) files_from_dir_metadata: Option<io::Result<fast_io::EntryMetadata>>,
     /// The last whole-file sum sent, which `%C` shows for a transfer
     /// (upstream's `sender_file_sum` global).
     pub(crate) sender_file_sum: std::cell::Cell<[u8; crate::progress::MAX_FILE_SUM_LEN]>,
@@ -1151,7 +1151,7 @@ impl GeneratorContext {
     ///
     /// upstream: `rsync-3.5.2/syscall.c:149-154` `filesfrom_owner_walk_active()`.
     #[cfg(unix)]
-    fn filesfrom_owner_walk_active(&self) -> bool {
+    pub(in crate::generator) fn filesfrom_owner_walk_active(&self) -> bool {
         let flags = &self.config.flags;
         self.config.connection.served_module_root().is_none()
             && !flags.copy_links
@@ -1256,6 +1256,12 @@ impl GeneratorContext {
     /// producer of a module confinement root - is itself Unix-only. On non-Unix
     /// this is the plain `read_link` it has always been.
     pub(in crate::generator) fn read_source_link(&self, full_path: &Path) -> io::Result<PathBuf> {
+        // upstream: flist.c:480-481 scan_readlink() - a list entry is read
+        // through the ownership walk.
+        #[cfg(unix)]
+        if let Some(base) = self.files_from_base.as_deref() {
+            return base.read_link(full_path);
+        }
         #[cfg(unix)]
         if let Some(root) = self.confine_root() {
             // oc keeps absolute source paths, so the confinement-relative
