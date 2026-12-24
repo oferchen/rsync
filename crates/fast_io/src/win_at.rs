@@ -23,10 +23,11 @@ use windows_sys::Wdk::Storage::FileSystem::{
     NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES,
-    NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_DELETE_PENDING,
-    STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED,
-    STATUS_OBJECT_NAME_INVALID, STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
+    ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER,
+    ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, NTSTATUS, OBJ_CASE_INSENSITIVE,
+    RtlNtStatusToDosError, STATUS_DELETE_PENDING, STATUS_INVALID_INFO_CLASS,
+    STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED, STATUS_OBJECT_NAME_INVALID,
+    STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
@@ -43,16 +44,17 @@ use crate::win_dest_walk::refused;
 
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
-/// A name inside a directory, in the form Windows gives it in a path.
-#[derive(Debug)]
+/// A name inside a directory, as a call relative to a handle takes it.
+///
+/// Such a call uses the name as it is, while a path call drops dots and spaces
+/// at its end. NTFS keeps `g` and `g.` apart, so where a name comes from
+/// decides which entry it means; each source has its own constructor.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Leaf(Vec<u16>);
 
 impl Leaf {
-    /// `name` as a path call would use it: without dots and spaces at its end.
-    ///
-    /// A call relative to a handle takes the name as it is, so without this
-    /// `a.` would be another file than the one a path names. `exact` keeps the
-    /// name, as Windows does for a `\\?\` path.
+    /// A name from the user or the sender, read as a path call reads it:
+    /// without dots and spaces at its end.
     ///
     /// # Errors
     ///
@@ -60,17 +62,10 @@ impl Leaf {
     /// is empty, also without its dots and spaces, or that holds a separator:
     /// an empty name means the directory itself, and `x\y` would pass through
     /// `x` unchecked.
-    pub(crate) fn new(name: &OsStr, exact: bool) -> io::Result<Self> {
-        let units: Vec<u16> = name.encode_wide().collect();
-        if units.is_empty()
-            || units
-                .iter()
-                .any(|unit| [b'\\', b'/'].map(u16::from).contains(unit))
-        {
-            return Err(os_error(ERROR_INVALID_NAME));
-        }
-        if exact || !may_change(&units) {
-            return Ok(Self(units));
+    pub(crate) fn named(name: &OsStr) -> io::Result<Self> {
+        let stored = Self::stored(name)?;
+        if !path_changes(name) {
+            return Ok(stored);
         }
         let directory = Path::new(r"C:\d");
         let full = std::path::absolute(directory.join(name))?;
@@ -80,26 +75,39 @@ impl Leaf {
             .map(|name| Self(name.encode_wide().collect()))
             .ok_or_else(|| os_error(ERROR_INVALID_NAME))
     }
+
+    /// A name as the file system stores it: from a listing, from the target of
+    /// a link, or from a path that begins with `\\?\`.
+    ///
+    /// # Errors
+    ///
+    /// `ERROR_INVALID_NAME` for a name that is empty or holds a separator.
+    pub(crate) fn stored(name: &OsStr) -> io::Result<Self> {
+        let units: Vec<u16> = name.encode_wide().collect();
+        if units.is_empty()
+            || units
+                .iter()
+                .any(|unit| [b'\\', b'/'].map(u16::from).contains(unit))
+        {
+            return Err(os_error(ERROR_INVALID_NAME));
+        }
+        Ok(Self(units))
+    }
 }
 
 /// Whether Windows may read the name in another way than it is written: it
 /// ends in a dot or a space, or starts like `CON`, `PRN`, `AUX`, `NUL`, `COM1`
 /// or `LPT1`.
-fn may_change(name: &[u16]) -> bool {
-    const DOT: u16 = b'.' as u16;
-    const SPACE: u16 = b' ' as u16;
-    let device = || {
-        let start: Vec<u8> = name
-            .iter()
-            .take(3)
-            .map(|unit| u8::try_from(*unit).unwrap_or(0).to_ascii_uppercase())
-            .collect();
-        matches!(
-            start.as_slice(),
-            b"CON" | b"PRN" | b"AUX" | b"NUL" | b"COM" | b"LPT"
-        )
+pub(crate) fn path_changes(name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    let device = |device: &&[u8; 3]| {
+        name.get(..3)
+            .is_some_and(|start| start.eq_ignore_ascii_case(*device))
     };
-    matches!(name.last(), Some(&DOT | &SPACE)) || device()
+    matches!(name.last(), Some(b'.' | b' '))
+        || [b"CON", b"PRN", b"AUX", b"NUL", b"COM", b"LPT"]
+            .iter()
+            .any(device)
 }
 
 /// What [`create`] makes.
@@ -231,7 +239,7 @@ fn is_removed(directory: &File) -> bool {
             size_of::<FILE_STANDARD_INFO>() as u32,
         )
     };
-    ok != 0 && found.DeletePending
+    ok != 0 && found.DeletePending != 0
 }
 
 /// The attributes of the entry itself.
@@ -369,11 +377,15 @@ fn remove_open(entry: &File, kind: Kind) -> io::Result<()> {
         return Ok(());
     }
     let error = io::Error::last_os_error();
-    if error.raw_os_error() != Some(ERROR_INVALID_PARAMETER.cast_signed()) {
+    // A share, for one, knows only the older form. These are the errors after
+    // which `std::fs::remove_dir_all` uses it.
+    if !matches!(
+        error.raw_os_error().map(i32::cast_unsigned),
+        Some(ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION)
+    ) {
         return Err(error);
     }
-    // A share, for one, knows only the older form.
-    let older = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let older = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: as above, for one FILE_DISPOSITION_INFO.
     let ok = unsafe {
         SetFileInformationByHandle(
@@ -389,6 +401,57 @@ fn remove_open(entry: &File, kind: Kind) -> io::Result<()> {
     Ok(())
 }
 
+/// Removes the directory `name` with everything in it, or the link of that
+/// name. A link inside is removed, never entered.
+///
+/// # Errors
+///
+/// The first error of a call; what was removed until then stays removed.
+pub(crate) fn remove_tree(directory: &File, name: Leaf) -> io::Result<()> {
+    struct Level {
+        name: Leaf,
+        handle: File,
+        left: Vec<OsString>,
+    }
+    // Not recursive: a tree can be deeper than the stack allows.
+    let mut levels: Vec<Level> = Vec::new();
+    let mut enter = Some(name);
+    loop {
+        if let Some(name) = enter.take() {
+            let parent = levels.last().map_or(directory, |level| &level.handle);
+            let handle = open(parent, &name, FILE_READ_ATTRIBUTES)?;
+            let left = if handle.metadata()?.is_symlink() {
+                Vec::new()
+            } else {
+                names(&handle)?
+            };
+            levels.push(Level { name, handle, left });
+        }
+        let Some(mut level) = levels.pop() else {
+            return Ok(());
+        };
+        while let Some(child) = level.left.pop() {
+            let child = Leaf::stored(&child)?;
+            match remove(&level.handle, &child, Kind::NotDirectory) {
+                Err(error) if error.kind() == io::ErrorKind::IsADirectory => {
+                    enter = Some(child);
+                    break;
+                }
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        if enter.is_some() {
+            levels.push(level);
+            continue;
+        }
+        // On a share the name stays taken while a handle to it is open.
+        drop(level.handle);
+        let parent = levels.last().map_or(directory, |level| &level.handle);
+        remove(parent, &level.name, Kind::Directory)?;
+    }
+}
+
 /// The names in the open `directory`, without `.` and `..`.
 ///
 /// # Errors
@@ -397,6 +460,8 @@ fn remove_open(entry: &File, kind: Kind) -> io::Result<()> {
 /// link lists as an empty directory. Otherwise the error of the listing.
 pub(crate) fn names(directory: &File) -> io::Result<Vec<OsString>> {
     refuse_link(directory)?;
+    #[cfg(test)]
+    tests::before_listing();
     let found = list(directory)?;
     refuse_link(directory)?;
     Ok(found)

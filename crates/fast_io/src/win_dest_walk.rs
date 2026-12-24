@@ -124,7 +124,7 @@ fn walk(root: &Path, relative: &Path) -> io::Result<PathBuf> {
 }
 
 /// Puts the names of `path` on `pending`, the first one on top.
-pub(crate) fn push_names(pending: &mut Vec<OsString>, path: &Path) -> io::Result<()> {
+fn push_names(pending: &mut Vec<OsString>, path: &Path) -> io::Result<()> {
     let start = pending.len();
     for component in path.components() {
         match component {
