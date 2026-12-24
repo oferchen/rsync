@@ -121,8 +121,10 @@ fn parse_link_target(data: &[u8]) -> LinkTarget {
         let start = names + usize::from(u16_at(8)?);
         let bytes = data.get(start..start + usize::from(u16_at(10)?))?;
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|unit| u16::from_le_bytes(*unit))
             .collect();
         Some(OsString::from_wide(&units))
     };
