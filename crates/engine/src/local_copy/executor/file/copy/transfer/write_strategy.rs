@@ -72,8 +72,8 @@ pub(in crate::local_copy) fn one_inplace_partial_file(
 pub(in crate::local_copy) enum WriteStrategy {
     /// Open existing file and seek to append offset.
     Append,
-    /// Write directly to destination without temp file.
-    /// Truncates when no delta signature exists.
+    /// Write directly to destination without temp file. The old contents stay
+    /// until they are overwritten; the caller sets the final length.
     Inplace,
     /// upstream's `one_inplace`: write straight into the `--partial-dir` entry
     /// and rename that entry onto the destination on commit.
@@ -106,7 +106,7 @@ pub(in crate::local_copy) enum WriteStrategy {
 /// 2. **InplacePartialDir** - upstream's `one_inplace`: a `--partial-dir` entry
 ///    for this file already exists as a regular file, so the reconstruction is
 ///    written into it and that entry is renamed onto the destination.
-/// 3. **Inplace** - `--inplace`: write directly, truncating only when no delta.
+/// 3. **Inplace** - `--inplace`: write directly over the old contents.
 /// 4. **AnonymousTempFile** - Linux with `O_TMPFILE` support, no `--partial`
 ///    (partial files need a visible staging path for resume), no `--temp-dir`
 ///    (cross-device linkat would fail): anonymous inode + `linkat(2)`. Preferred
@@ -220,6 +220,7 @@ fn open_named_temp(
         context.temp_directory_path(),
         Some(context.destination_root()),
     )?;
+    context.anchor_commit(&mut new_guard);
     if partial_dir_basis {
         new_guard.set_partial_dir_basis();
     }
@@ -239,7 +240,8 @@ fn open_named_temp(
 ///
 /// Each strategy maps to a distinct I/O path:
 /// - **Append**: opens existing file and seeks to append offset
-/// - **Inplace**: opens for writing without temp file (truncates only when no delta)
+/// - **Inplace**: opens for writing without temp file. Never truncates: the
+///   destination can be the source itself, by a hard link or a symlink
 /// - **InplacePartialDir**: opens the `--partial-dir` entry through the
 ///   ownership walk (upstream's `one_inplace`); the commit renames it onto the
 ///   destination
@@ -251,7 +253,6 @@ pub(in crate::local_copy) fn open_destination_writer(
     context: &CopyContext,
     destination: &Path,
     record_path: &Path,
-    delta_signature: Option<&crate::delta::DeltaSignatureIndex>,
     append_offset: u64,
     partial_enabled: bool,
     strategy: WriteStrategy,
@@ -284,18 +285,13 @@ pub(in crate::local_copy) fn open_destination_writer(
             Ok(file)
         }
         WriteStrategy::Inplace => {
-            // Inplace + delta must NOT truncate: the existing blocks are the
-            // basis the delta reads from.
-            let should_truncate = delta_signature.is_none();
             // upstream: receiver.c:1212-1241 - the whole three-arm chain, owned
-            // by `fast_io`. `Direct` because this is the destination leaf,
-            // already anchored by the caller, not an operator path.
-            fast_io::open_inplace_output(
-                destination,
-                should_truncate,
-                fast_io::InplaceResolution::Direct,
-            )
-            .map_err(|error| open_failure(destination, error))
+            // by `fast_io`, without O_TRUNC in any arm: the old contents are
+            // the delta basis, or the source itself when both names are one
+            // file. `Direct` because this is the destination leaf, already
+            // anchored by the caller, not an operator path.
+            fast_io::open_inplace_output(destination, false, fast_io::InplaceResolution::Direct)
+                .map_err(|error| open_failure(destination, error))
         }
         WriteStrategy::InplacePartialDir => {
             // upstream: receiver.c:1213 - `fnametmp = one_inplace ? partialptr
@@ -325,13 +321,7 @@ pub(in crate::local_copy) fn open_destination_writer(
             // upstream: generator.c:2312-2315 makes `partialptr` the delta basis
             // (`fnamecmp = partialptr; fnamecmp_type = FNAMECMP_PARTIAL_DIR`) as
             // well as the in-place target, so the reconstruction reads the entry
-            // it is rewriting and a final `ftruncate` sizes the result. Truncate
-            // only in the whole-file case (no delta basis), where the entry is
-            // pure output and its old tail must go on open or it would survive
-            // past a shorter result. With a delta the entry IS the basis: keep it
-            // so the delta loop can read matched blocks from it (mirrors
-            // `WriteStrategy::Inplace` above).
-            let should_truncate = delta_signature.is_none();
+            // it is rewriting and a final `ftruncate` sizes the result.
             debug_log!(
                 Io,
                 3,
@@ -339,13 +329,13 @@ pub(in crate::local_copy) fn open_destination_writer(
                 record_path.display(),
                 partial_file.display()
             );
-            let (new_guard, file) = DestinationWriteGuard::new_one_inplace(
+            let (mut new_guard, file) = DestinationWriteGuard::new_one_inplace(
                 destination,
                 partial_file,
                 partial_dir,
-                should_truncate,
                 Some(context.destination_root()),
             )?;
+            context.anchor_commit(&mut new_guard);
             *staging_path = Some(new_guard.staging_path().to_path_buf());
             *guard = Some(new_guard);
             Ok(file)

@@ -800,9 +800,9 @@ impl ReceiverContext {
     /// and one `--max-delete` budget; the driver settles the budget once, after
     /// the walk, through `finish_delete_limit`.
     ///
-    /// `stats.io_error` must already hold every file-list and `MSG_IO_ERROR`
-    /// bit read so far, as upstream's global does when `delete_in_dir()` tests
-    /// it.
+    /// `stats.io_error` must already hold the bits of the file lists up to this
+    /// segment (`list_io_error_at`) and every `MSG_IO_ERROR` bit read so far,
+    /// as upstream's global does when `delete_in_dir()` tests it.
     ///
     /// The gates run in upstream's order: the mode (`delete_during`,
     /// `!list_only`), a parent directory that exists (`FLAG_MISSING_DIR`), the

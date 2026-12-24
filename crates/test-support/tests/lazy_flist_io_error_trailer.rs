@@ -9,6 +9,11 @@
 //! starts. With `a`, `b/locked` (unreadable) and `c`, the sub-list for `a` is
 //! walked before the error is known and `c`'s after: `a/x` is deleted and
 //! `c/x` survives.
+//!
+//! How early the receiver takes in the later sub-lists must not matter. A
+//! destination directory with another time makes it wait for a reply while it
+//! walks the first list, and that read takes in every sub-list already sent;
+//! so each cell runs with equal and with different directory times.
 
 #![cfg(unix)]
 
@@ -17,15 +22,21 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use filetime::FileTime;
+use test_support::file_times::set_file_mtime;
 use test_support::upstream_compat::{UpstreamVersion, require_upstream_rsync};
+
+/// Seconds the destination directories are older than the source's.
+const DIR_AGES: [i64; 2] = [0, 86_400];
 
 /// What `--delete` left of the two extraneous files: `(a/x, c/x)` present.
 type Survivors = (bool, bool);
 
 /// The fixture: `src/{a/k, b/locked/, c/k}` with `b/locked` unreadable, and
-/// `dst/{a/x, c/x}` to delete. `None` when the user can read `b/locked`
-/// anyway (root), so there is no I/O error to observe.
-fn fixture(root: &Path) -> Option<(PathBuf, PathBuf)> {
+/// `dst/{a/x, c/x}` to delete, its directories `dir_age` seconds older than
+/// the source's. `None` when the user can read `b/locked` anyway (root), so
+/// there is no I/O error to observe.
+fn fixture(root: &Path, dir_age: i64) -> Option<(PathBuf, PathBuf)> {
     let (src, dst) = (root.join("src"), root.join("dst"));
     for dir in ["a", "b/locked", "c"] {
         fs::create_dir_all(src.join(dir)).expect("mkdir src");
@@ -34,6 +45,11 @@ fn fixture(root: &Path) -> Option<(PathBuf, PathBuf)> {
         fs::create_dir_all(dst.join(dir)).expect("mkdir dst");
         fs::write(src.join(dir).join("k"), b"k").expect("write k");
         fs::write(dst.join(dir).join("x"), b"x").expect("write x");
+    }
+    for (tree, time) in [(&src, 1_700_000_000), (&dst, 1_700_000_000 - dir_age)] {
+        for dir in ["a", "c", ""] {
+            set_file_mtime(tree.join(dir), FileTime::from_unix_time(time, 0)).expect("set mtime");
+        }
     }
     let locked = src.join("b/locked");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
@@ -54,9 +70,9 @@ fn local_rsh(dir: &Path) -> PathBuf {
 
 /// Pulls `src/` into `dst/` with `client`, running `server` as the sender
 /// with the lazy producer on, and reports the survivors.
-fn delete_pull(client: &Path, server: &Path) -> Survivors {
+fn delete_pull(client: &Path, server: &Path, dir_age: i64) -> Survivors {
     let tmp = tempfile::TempDir::new().expect("tempdir");
-    let Some((src, dst)) = fixture(tmp.path()) else {
+    let Some((src, dst)) = fixture(tmp.path(), dir_age) else {
         return (true, true);
     };
     let output = Command::new(client)
@@ -82,15 +98,17 @@ fn delete_pull(client: &Path, server: &Path) -> Survivors {
 
 #[test]
 fn oc_lazy_sender_stops_deleting_where_the_error_is_found() {
-    if fixture(tempfile::TempDir::new().expect("tempdir").path()).is_none() {
+    if fixture(tempfile::TempDir::new().expect("tempdir").path(), 0).is_none() {
         return;
     }
     let oc = test_support::oc_rsync_bin();
-    assert_eq!(
-        delete_pull(&oc, &oc),
-        (false, true),
-        "a/x is walked before b/locked fails, c/x after"
-    );
+    for dir_age in DIR_AGES {
+        assert_eq!(
+            delete_pull(&oc, &oc, dir_age),
+            (false, true),
+            "a/x is walked before b/locked fails, c/x after (dir_age={dir_age})"
+        );
+    }
 }
 
 #[test]
@@ -100,9 +118,27 @@ fn oc_lazy_sender_matches_upstream_into_an_upstream_receiver() {
     };
     let oc = test_support::oc_rsync_bin();
     let upstream = upstream.binary().to_path_buf();
-    assert_eq!(
-        delete_pull(&upstream, &oc),
-        delete_pull(&upstream, &upstream),
-        "an upstream receiver must delete exactly what it deletes with an upstream sender"
-    );
+    for dir_age in DIR_AGES {
+        assert_eq!(
+            delete_pull(&upstream, &oc, dir_age),
+            delete_pull(&upstream, &upstream, dir_age),
+            "an upstream receiver must delete exactly what it deletes with an upstream sender"
+        );
+    }
+}
+
+#[test]
+fn oc_receiver_deletes_what_an_upstream_receiver_deletes() {
+    let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) else {
+        return;
+    };
+    let oc = test_support::oc_rsync_bin();
+    let upstream = upstream.binary().to_path_buf();
+    for dir_age in DIR_AGES {
+        assert_eq!(
+            delete_pull(&oc, &upstream, dir_age),
+            delete_pull(&upstream, &upstream, dir_age),
+            "dir_age={dir_age}"
+        );
+    }
 }

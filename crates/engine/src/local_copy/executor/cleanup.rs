@@ -1989,6 +1989,13 @@ pub(crate) fn remove_opened_source_if_requested(
         return Ok(());
     }
 
+    // Unlike upstream: receiver.c:1344 sends MSG_SUCCESS for a file whose final
+    // ftruncate failed, and the sender removes the only good copy. The failure
+    // was reported when it happened.
+    if context.is_undelivered(destination) {
+        return Ok(());
+    }
+
     let target = match RemovalTarget::resolve(context, source) {
         Ok(target) => target,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),

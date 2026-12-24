@@ -621,7 +621,7 @@ impl ReceiverContext {
         let mut stats = TransferStats {
             files_listed: file_count,
             entries_received: file_count as u64,
-            io_error: self.flist_reader_io_error() | self.flist_io_error,
+            io_error: self.list_io_error_at(0) | self.flist_io_error,
             ..Default::default()
         };
         // upstream: receiver.c:685-686 DEBUG_GTE(RECV, 1)
@@ -693,10 +693,10 @@ impl ReceiverContext {
             // upstream: generator.c:2866-2887 - delete in this sub-list's parent
             // before walking it, empty sub-lists included (every destination
             // entry of an empty source directory is extraneous). The io_error
-            // guard inside must see every file-list trailer and MSG_IO_ERROR
-            // read so far, as upstream's global does.
+            // guard inside must see the trailers of the lists up to this one and
+            // every MSG_IO_ERROR read so far, as upstream's global does.
             stats.io_error |=
-                self.flist_reader_io_error() | self.flist_io_error | reader.take_io_error();
+                self.list_io_error_at(segment_idx) | self.flist_io_error | reader.take_io_error();
             // upstream: flist.c:3326-3336 roots the first list at `.`, and
             // generator.c:2780-2788 runs recv_generator() on a list's directory -
             // stat and itemize - before delete_in_dir() changes its mtime.
