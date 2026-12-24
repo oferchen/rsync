@@ -204,6 +204,61 @@ fn no_delete_reaches_behind_a_link_that_leaves_the_destination() {
     report(wrong);
 }
 
+/// A symlink behind the link is refused like a file.
+#[test]
+fn no_delete_removes_a_symlink_behind_the_link() {
+    let mut wrong = Vec::new();
+    for link in LINKS {
+        for options in [&["--delete"][..], &["--delete", "--max-delete=9"]] {
+            let temp = fixture(link);
+            let root = temp.path();
+            symlink_file("old", root.join("outside").join("ln")).expect("symlink");
+            let args = [&["-rlK"], options, &["src/", "dest/"]].concat();
+
+            let output = run(root, &args);
+
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let reported = stderr.lines().any(|line| {
+                line.contains("delete_file: unlink(sub/ln) failed: ") && line.ends_with(REFUSED)
+            });
+            let outside = tree(&root.join("outside"));
+            if output.status.code() != Some(23)
+                || !reported
+                || outside != ["ln@", "od/", "od/deep=p", "old=o"]
+            {
+                wrong.push(format!("{link:?} {args:?}: {outside:?}, {output:?}"));
+            }
+        }
+    }
+    report(wrong);
+}
+
+/// The destination of one run in a process does not judge the next one. A
+/// single file whose destination has no directory part enters no directory, so
+/// nothing but the start of the run replaces the earlier destination.
+///
+/// upstream: main.c:843-868 `get_local_name()`.
+#[test]
+fn a_second_copy_in_the_same_process_has_its_own_destination() {
+    let copy = |source: &str, dest: &str| {
+        let config = core::client::ClientConfig::builder()
+            .transfer_args([source, dest])
+            .recursive(true)
+            .build();
+        core::client::run_client(config).expect(dest);
+    };
+    let temp = tempfile::tempdir().expect("tempdir");
+    write(&temp.path().join("src").join("f"), "new");
+    std::env::set_current_dir(temp.path()).expect("enter the fixture");
+
+    copy("src/", "first/");
+    copy("src/f", "second");
+
+    assert_eq!(tree(Path::new("first")), ["f=new"]);
+    assert_eq!(fs::read_to_string("second").expect("second"), "new");
+    std::env::set_current_dir(std::env::temp_dir()).expect("leave the fixture");
+}
+
 /// Every way to write or replace an entry.
 #[test]
 fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
