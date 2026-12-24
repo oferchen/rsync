@@ -338,6 +338,8 @@ pub mod vmsplice_writer;
 /// receiver (reparse-point TOCTOU hardening, CVE-2024-12747 residual).
 ///
 pub mod win_atomic_commit;
+#[cfg(windows)]
+mod win_dest_walk;
 /// Windows extended-length path (`\\?\`) prefixing helper.
 pub mod win_path;
 /// NTFS sparse-file marking (`FSCTL_SET_SPARSE`) with a non-Windows no-op stub.
@@ -766,8 +768,8 @@ pub use status::{
 /// `std::io::ErrorKind::FilesystemLoop` is still unstable, so the comparison is
 /// on the raw errno.
 ///
-/// Always `false` on non-Unix targets, where the walk has no `st_uid` to trust
-/// and is not used.
+/// On Windows it is the refusal of a link that leaves the entered destination;
+/// there is no `st_uid` to trust there.
 ///
 /// # Upstream Reference
 ///
@@ -779,7 +781,11 @@ pub fn is_symlink_refusal(error: &std::io::Error) -> bool {
     {
         error.raw_os_error() == Some(libc::ELOOP)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        error.raw_os_error() == Some(win_dest_walk::REFUSED)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = error;
         false

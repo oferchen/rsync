@@ -264,6 +264,30 @@ pub(crate) fn apply_source_acls_if_requested(
     }
 }
 
+/// Whether copying the security descriptor of `source` would change the one of
+/// `destination`, links in it followed. Only reads.
+///
+/// Owner, group and DACL are compared as SDDL text, so a DACL that differs only
+/// in its inheritance flags counts as different. Volumes without security
+/// descriptors have nothing to change; any other failure to read counts as
+/// different.
+///
+/// upstream: `acls.c:1376-1421` `set_acl_fdat()` sets an ACL only when
+/// `rsync_acl_equal_enough()` finds a difference.
+#[cfg(all(windows, feature = "acl"))]
+pub(crate) fn windows_acl_differs(source: &Path, destination: &Path) -> bool {
+    // ERROR_NOT_SUPPORTED and ERROR_INVALID_FUNCTION.
+    let unsupported = |error: &std::io::Error| matches!(error.raw_os_error(), Some(50 | 1));
+    let wanted = ::metadata::read_dacl_sddl(source);
+    // The canonical path names the directory itself, not the link to it.
+    let found = std::fs::canonicalize(destination)
+        .and_then(|directory| ::metadata::read_dacl_sddl(&directory));
+    match (wanted, found) {
+        (Ok(wanted), Ok(found)) => wanted != found,
+        (Err(error), _) | (_, Err(error)) => !unsupported(&error),
+    }
+}
+
 /// Synchronize NFSv4 ACLs from source to destination if preservation is requested.
 ///
 /// NFSv4 ACLs are stored in the `system.nfs4_acl` extended attribute and use

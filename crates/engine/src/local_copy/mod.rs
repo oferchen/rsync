@@ -147,6 +147,9 @@ pub(crate) use metadata_sync::{
     FakeSuperSides, apply_source_acls_if_requested, sync_acls_if_requested,
 };
 
+#[cfg(all(windows, feature = "acl"))]
+pub(crate) use metadata_sync::windows_acl_differs;
+
 #[cfg(all(unix, feature = "xattr"))]
 pub(crate) use metadata_sync::{
     ensure_fake_super_source_stat, store_effective_fake_super_if_requested,
