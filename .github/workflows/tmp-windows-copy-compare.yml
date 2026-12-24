@@ -1,0 +1,59 @@
+# Temporary: compares local copies by several builds. Not for master.
+name: Windows copy compare (temporary)
+
+on:
+  push:
+    branches: [test/windows-linked-destination]
+    paths:
+      - .github/workflows/tmp-windows-copy-compare.yml
+      - tools/windows_copy_compare.py
+
+permissions:
+  contents: read
+
+env:
+  MASTER: 163be426d
+  PYTHONUTF8: "1"
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: scripts
+
+      - name: Check out the build
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          sha=$(git -C scripts rev-parse "$MASTER^{commit}")
+          git clone -q scripts tree
+          git -C tree checkout -q "$sha"
+          git -C tree log --oneline -1
+
+      - name: Install Rust (stable)
+        uses: ./tree/.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      - name: Build
+        shell: bash
+        env:
+          AWS_LC_SYS_PREBUILT_NASM: "1"
+        run: |
+          cd tree
+          cargo build --locked --release -p bin --bin oc-rsync
+          cp target/release/oc-rsync.exe "$RUNNER_TEMP/master.exe"
+          "$RUNNER_TEMP/master.exe" --version | head -1
+
+      - name: Table
+        shell: pwsh
+        run: python scripts/tools/windows_copy_compare.py table "master=$env:RUNNER_TEMP\master.exe"
+
+      # The same build twice shows how much the runner varies by itself.
+      - name: Speed
+        shell: pwsh
+        run: python scripts/tools/windows_copy_compare.py speed 7 "master=$env:RUNNER_TEMP\master.exe" "again=$env:RUNNER_TEMP\master.exe"
