@@ -71,6 +71,8 @@ The other seven have no PR to list: CVE-2026-53801, 70455, 70457 and 70460 are f
 - Anchor the `--remove-source-files` unlink to a confined parent dirfd (CVE-2026-53800, #7564)
 - Bound a peer-named merge file by `--confine-root` (#7598)
 - Confine receiver FIFO and device-node creation to the destination dirfd (#7872)
+- Create a socket beneath the confined parent directory on every route, as rsync 3.5.2 does. A socket replaced a file outside the destination, exit 0, when a destination directory was swapped for a symlink during a local copy or a pull, or with `-K` and a symlink that leaves the destination; with `--fake-super` the file was emptied. Without `openat2`, a push or pull also created FIFOs and devices behind such a symlink (#9635)
+- On a Linux kernel without `openat2` (before 5.6, or refused by a system-call filter) a push or pull no longer follows a symlink out of the destination, neither one that replaced a directory during the run nor, with `-K`, one that was there before. It deleted, replaced or created entries outside the destination, with exit code 0; `-K --delete` was enough for that. Such a name is now refused with `Too many levels of symbolic links` and exit code 23, as in rsync 3.5.2 (syscall.c:3032-3106 `ds_descend()`) (#9493)
 - Confine a peer-supplied alternate-basis name to its basedir (#7651)
 - Refuse `--files-from` entries on a local sender that resolve outside `--confine-root`, walking each one from the files-from base (#8012)
 - Apply the destination root's attributes through its own descriptor, and enter a daemon destination beneath the module root as upstream's `secure_relative_dirfd()` does (#8010)
