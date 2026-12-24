@@ -77,9 +77,13 @@ pub(crate) fn copy_file(
     // Reuse the destination lstat gathered by the checksum-mode prefetch when
     // present; otherwise lstat here. This keeps checksum mode at one generator
     // link_stat per destination instead of two. upstream: generator.c:recv_generator().
+    let mut parent_refused = false;
     let mut existing_metadata = match context.take_cached_destination_metadata(destination) {
         Some(cached) => Some(cached),
-        None if context.entry_parent_pending(destination) => None,
+        None if context.entry_parent_pending(destination) => {
+            parent_refused = context.refused_pending_parent(destination).is_some();
+            None
+        }
         None => match fast_io::destination_at::entry_metadata(destination) {
             Ok(existing) => Some(existing),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -109,10 +113,14 @@ pub(crate) fn copy_file(
     // gate reads the lstat taken BEFORE either make-way removal
     // (generator.c:2149 / 2477-2483), so a skipped entry leaves any obstacle
     // standing. The skip itself is recorded once the batch iflags are settled.
-    let existence_skip = context.existence_skip(
-        false,
-        DestinationEntry::from_optional(existing_metadata.as_ref()),
-    );
+    let existence_skip = if parent_refused {
+        None
+    } else {
+        context.existence_skip(
+            false,
+            DestinationEntry::from_optional(existing_metadata.as_ref()),
+        )
+    };
     if existing_metadata
         .as_ref()
         .is_some_and(|existing| existing.file_type().is_dir())
@@ -300,6 +308,10 @@ pub(crate) fn copy_file(
     match context.prepare_entry_parent(destination)? {
         EntryParent::Ready => {}
         EntryParent::Reported => return Ok(true),
+        // upstream: generator.c:2261-2265 - a stat that fails with ENOENT is a
+        // missing file, not an error. The receiver's mkstemp then fails
+        // (receiver.c:465-468).
+        EntryParent::Refused(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         EntryParent::Refused(error) => {
             report_stat_failure(context, destination, &error);
             return Ok(true);

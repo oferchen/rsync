@@ -20,6 +20,7 @@ use std::process::Command;
 
 use filetime::FileTime;
 use tempfile::TempDir;
+use test_support::file_times::set_file_mtime;
 
 #[cfg(target_os = "linux")]
 const REFUSED: &str = "Too many levels of symbolic links (40)";
@@ -165,19 +166,19 @@ const KINDS: [Kind; 3] = [Kind::Symlink, Kind::Fifo, Kind::Socket];
 impl Kind {
     fn make(self, path: &Path) {
         match self {
-            Kind::Symlink => symlink("t", path).expect("symlink"),
-            Kind::Fifo => {
+            Self::Symlink => symlink("t", path).expect("symlink"),
+            Self::Fifo => {
                 let status = Command::new("mkfifo").arg(path).status().expect("mkfifo");
                 assert!(status.success(), "mkfifo failed");
             }
-            Kind::Socket => drop(UnixListener::bind(path).expect("bind socket")),
+            Self::Socket => drop(UnixListener::bind(path).expect("bind socket")),
         }
     }
 
     fn refusal(self, name: &str) -> String {
         match self {
-            Kind::Symlink => refused("symlink", &format!("{name}\" -> \"t\"")),
-            Kind::Fifo | Kind::Socket => refused("mknod", &format!("{name}\"")),
+            Self::Symlink => refused("symlink", &format!("{name}\" -> \"t\"")),
+            Self::Fifo | Self::Socket => refused("mknod", &format!("{name}\"")),
         }
     }
 }
@@ -381,7 +382,7 @@ fn parent_fixture(parent: Parent) -> Fixture {
         Parent::Directory => {
             fs::create_dir(&new).expect("mkdir new");
             fs::set_permissions(&new, fs::Permissions::from_mode(0o700)).expect("chmod new");
-            filetime::set_file_mtime(&new, FileTime::from_unix_time(OLD, 0)).expect("utimes new");
+            set_file_mtime(&new, FileTime::from_unix_time(OLD, 0)).expect("utimes new");
         }
     }
     fixture
@@ -461,17 +462,21 @@ fn without_implied_directories_every_entry_is_reported() {
         SKIPPING.to_owned(),
     ];
     for parent in PARENTS {
-        for option in ["-aRK", "-aR"] {
-            let case = format!("{parent:?} {option}");
+        for options in [&["-aRK"][..], &["-aR"], &["-aRK", "--existing"]] {
+            let case = format!("{parent:?} {options:?}");
             let fixture = parent_fixture(parent);
             let before = fixture.outside();
 
-            let args = [&[option, "--no-implied-dirs"][..], &OPERANDS].concat();
+            let args = [options, &["--no-implied-dirs"], &OPERANDS].concat();
             let outcome = fixture.run(&args);
 
             assert_eq!(fixture.outside(), before, "{case}: changed outside");
             outcome.expect(23, &as_strs(&expected), &case);
-            assert!(fixture.path("dst/z").is_file(), "{case}: z not copied");
+            assert_eq!(
+                fixture.path("dst/z").is_file(),
+                !options.contains(&"--existing"),
+                "{case}: z"
+            );
         }
     }
 }
@@ -489,4 +494,42 @@ fn a_dangling_link_in_a_parents_place_is_replaced() {
     outcome.expect(0, &[], "dangling");
     let copied = fs::read_to_string(fixture.path("dst/sub/new/f")).expect("dst/sub/new/f");
     assert_eq!(copied, "new");
+}
+
+/// Without implied directories a dangling link stays. upstream: util1.c:241-251
+/// make_path() takes the link for an existing directory and reports nothing, so
+/// the first failure is the one of the entry itself.
+#[test]
+fn without_implied_directories_a_dangling_link_stays() {
+    let missing = "No such file or directory (2)";
+    let fixture = Fixture::new();
+    fixture.write("src/sub/f", "new");
+    symlink("t", fixture.path("src/sub/l")).expect("symlink l");
+    fs::remove_file(fixture.path("dst/sub")).expect("unlink sub");
+    symlink("nowhere", fixture.path("dst/sub")).expect("symlink nowhere");
+
+    let args = [
+        "-rlRK",
+        "--no-implied-dirs",
+        "src/./sub/f",
+        "src/./sub/l",
+        "dst/",
+    ];
+    let outcome = fixture.run(&args);
+
+    let file = format!("rsync: [receiver] mkstemp \"|/dst/sub/.f.XXXXXX\" failed: {missing}");
+    let link = format!("rsync: [generator] symlink \"|/dst/sub/l\" -> \"t\" failed: {missing}");
+    let mut messages = outcome.messages();
+    messages.sort_unstable();
+    assert_eq!(outcome.code, Some(23), "{:#?}", outcome.stderr);
+    assert_eq!(messages.len(), 2, "{messages:#?}");
+    for (message, line) in messages.iter().zip([&link, &file]) {
+        let (head, tail) = line.split_once('|').expect("line");
+        assert!(
+            message.starts_with(head) && message.ends_with(tail),
+            "{messages:#?}"
+        );
+    }
+    let target = fs::read_link(fixture.path("dst/sub")).expect("dst/sub is still a link");
+    assert_eq!(target, Path::new("nowhere"));
 }

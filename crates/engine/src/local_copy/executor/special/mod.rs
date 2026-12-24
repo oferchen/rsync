@@ -55,7 +55,7 @@ fn destination_stat(context: &CopyContext, destination: &Path) -> DestinationSta
     match looked_up {
         None => DestinationStat {
             existing: None,
-            failure: None,
+            failure: context.refused_pending_parent(destination),
         },
         Some(Ok(existing)) => DestinationStat {
             existing: Some(existing),

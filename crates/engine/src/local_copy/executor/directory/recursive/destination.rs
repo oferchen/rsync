@@ -71,6 +71,9 @@ pub(super) fn check_destination_state(
 ) -> Result<DestinationState, LocalCopyError> {
     let existing = match fast_io::destination_at::entry_metadata(destination) {
         _ if context.entry_parent_pending(destination) => {
+            if context.refused_pending_parent(destination).is_some() {
+                return Ok(DestinationState::Missing);
+            }
             return Ok(
                 gated(context, DestinationEntry::Missing).unwrap_or(DestinationState::Missing)
             );
