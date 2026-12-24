@@ -893,7 +893,7 @@ fn a_swapped_destination_link_does_not_open_a_mount_point() {
 fn a_directory_that_cannot_be_looked_up_is_not_deleted() {
     use std::os::unix::fs::PermissionsExt;
     if rustix::process::geteuid().is_root() {
-        eprintln!("skipped: root is never refused a lookup");
+        test_support::capability_missing("root is never refused a lookup");
         return;
     }
     let set_mode = |path: &Path, mode| {
