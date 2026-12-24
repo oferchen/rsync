@@ -214,11 +214,7 @@ fn build_server_config(
     let role = determine_server_role(client_args);
     let chmod_sender = role == ServerRole::Generator;
 
-    let flag_string = client_args
-        .iter()
-        .find(|arg| arg.starts_with('-') && !arg.starts_with("--"))
-        .cloned()
-        .unwrap_or_default();
+    let flag_string = letter_word(client_args).to_owned();
 
     // upstream: io.c:1530 + util1.c:884 (glob_expand_module) - receivers
     // resolve their destination by joining the module path with the client's
@@ -598,7 +594,8 @@ fn build_server_config(
             // rate here installs one limiter per phase with no double-throttle.
             // A receiver ignores this (main.c:1096), so it is set unconditionally.
             {
-                let client_rate = client_args.iter().find_map(|arg| {
+                let (options, _operands) = split_at_operands(client_args);
+                let client_rate = options.iter().rev().find_map(|arg| {
                     arg.strip_prefix("--bwlimit=")
                         .and_then(|value| parse_bandwidth_limit(value).ok())
                         .and_then(|components| components.rate())

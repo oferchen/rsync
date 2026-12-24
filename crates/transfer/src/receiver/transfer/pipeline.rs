@@ -1355,6 +1355,9 @@ impl ReceiverContext {
         for &(file_idx, item_iflags) in plan {
             let needs_transfer = item_iflags & crate::generator::ItemFlags::ITEM_TRANSFER != 0;
             if needs_transfer {
+                if self.config.connection.dry_run_is_one_sided {
+                    return Err(crate::OptionsRejected::OneSidedDryRun.into());
+                }
                 // upstream: receiver.c:799-800 - xferred_files and
                 // total_transferred_size are summed before the `!do_xfers`
                 // continue, so a dry run reports what the real run would move.

@@ -270,6 +270,31 @@ fn a_negation_after_archive_keeps_the_rest_of_it() {
     );
 }
 
+/// upstream: options.c:631-633, :707-709 and :759-761 - each pair writes one
+/// variable. The negation stays a token, so an earlier one must go when a
+/// later option sets the letter again.
+#[test]
+fn a_kept_negation_and_its_letter_follow_the_last_one() {
+    for (given, expected) in [
+        (&["--server", "--no-r", "-r"][..], &["--server", "-r"][..]),
+        (&["--server", "-r", "--no-r"], &["--server", "--no-r"]),
+        (&["--server", "--no-recursive", "-a"], &["--server", "-a"]),
+        (&["--server", "--no-R", "--relative"], &["--server", "-R"]),
+        (
+            &["--server", "--relative", "--no-relative"],
+            &["--server", "--no-relative"],
+        ),
+        (&["--server", "--no-W", "-tW"], &["--server", "-tW"]),
+        (&["--server", "--no-W", "--whole-file"], &["--server", "-W"]),
+        // Another letter leaves the negation alone.
+        (&["--server", "--no-W", "-t"], &["--server", "-t", "--no-W"]),
+        // The index of the letter word moves with the dropped token.
+        (&["--no-r", "--server", "-r"], &["--server", "-r"]),
+    ] {
+        assert_eq!(normalized(given), expected, "given: {given:?}");
+    }
+}
+
 /// popt binds a value-taking option's value from the next token; the rewrite
 /// joins the two so no value is read as an operand.
 #[test]
