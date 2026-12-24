@@ -1,7 +1,7 @@
 //! Temporary measurement: file data copied through handles against `CopyFileExW`,
 //! and entry operations relative to a held directory. Not for master.
 //!
-//! `windows_handle_copy copy DIR VOLUME [refs]` prints one timing row per size and
+//! `windows_handle_copy copy DIR VOLUME KIND` prints one timing row per size and
 //! variant; `windows_handle_copy probe DIR` prints one line per operation.
 #![allow(non_snake_case, clippy::upper_case_acronyms)]
 
@@ -407,23 +407,25 @@ fn forget(p: &Path) -> io::Result<()> {
 
 /// `volume` is a name such as `\\\\.\\D:`. Each variant follows each other one
 /// equally often (Williams design), so that no neighbour favours one of them.
-fn copy_table(root: &Path, volume: &str, refs: bool) -> io::Result<()> {
-    let mut all = vec![V::CopyFileEx, V::HandleBuffered, V::HandleKernel, V::CopyFileExAgain];
-    if refs {
-        all.extend([V::ClonePath, V::CloneHandle]);
-    }
+fn copy_table(root: &Path, volume: &str, kind: &str) -> io::Result<()> {
+    let all = match kind {
+        "big" => vec![V::CopyFileEx, V::HandleBuffered],
+        _ => vec![V::CopyFileEx, V::HandleBuffered, V::HandleKernel, V::CopyFileExAgain],
+    };
+    let sizes: &[(u64, usize, bool, bool, usize)] = match kind {
+        "big" => &[(20 << 30, 1, true, false, 1)],
+        _ => &[
+            (1 << 10, 1000, false, false, 2),
+            (64 << 10, 1000, false, false, 2),
+            (1 << 20, 100, false, false, 2),
+            ((8 << 20) + 5, 20, true, false, 2),
+            (1 << 30, 1, true, false, 1),
+            (1 << 30, 1, true, true, 1),
+        ],
+    };
     let n = all.len();
     println!("size\tfiles\tsource\tflush\tvariant\tmedian_ms\tmin_ms\tmax_ms\tratio_median\tratio_low\tratio_high");
-    for (size, count, cold, flush, squares) in [
-        (1u64 << 10, 1000, false, false, 6),
-        (64 << 10, 1000, false, false, 6),
-        (1 << 20, 100, false, false, 6),
-        ((8 << 20) + 5, 20, false, false, 3),
-        ((8 << 20) + 5, 20, true, false, 3),
-        (1 << 30, 1, false, false, 2),
-        (1 << 30, 1, true, false, 2),
-        (1 << 30, 1, true, true, 1),
-    ] {
+    for &(size, count, cold, flush, squares) in sizes {
         let base = root.join(format!("s{size}-{count}-{cold}-{flush}"));
         fs::create_dir_all(base.join("src"))?;
         let names: Vec<String> = (0..count).map(|i| format!("file{i:05}.dat")).collect();
@@ -636,6 +638,6 @@ fn main() -> io::Result<()> {
     println!("NtCopyFileChunk present: {}", copy_chunk_fn().is_some());
     match args[1].as_str() {
         "probe" => probe(&dir),
-        _ => copy_table(&dir, &args[3], args.get(4).is_some()),
+        _ => copy_table(&dir, &args[3], &args[4]),
     }
 }

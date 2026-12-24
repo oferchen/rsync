@@ -16,30 +16,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fs: [ntfs, refs]
+        kind: [smb, big]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build
+      - name: Measure
         shell: pwsh
         run: |
           rustc --edition 2024 -O tools/windows_handle_copy.rs -o "$env:RUNNER_TEMP\hc.exe"
-          exit $LASTEXITCODE
-      - name: Copies on NTFS
-        if: matrix.fs == 'ntfs'
-        shell: pwsh
-        run: |
-          & "$env:RUNNER_TEMP\hc.exe" copy "$env:RUNNER_TEMP\copy" "\\.\$($env:RUNNER_TEMP.Substring(0, 2))"
-          exit $LASTEXITCODE
-      - name: Copies on ReFS
-        if: matrix.fs == 'refs'
-        shell: pwsh
-        run: |
-          $vhd = "$env:RUNNER_TEMP\refs.vhdx"
-          "create vdisk file=`"$vhd`" maximum=12000 type=expandable`nselect vdisk file=`"$vhd`"`nattach vdisk`ncreate partition primary`nassign letter=R" | Set-Content -Encoding ascii "$env:RUNNER_TEMP\dp.txt"
-          diskpart /s "$env:RUNNER_TEMP\dp.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Format-Volume -DriveLetter R -FileSystem ReFS -Confirm:$false | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
-          & "$env:RUNNER_TEMP\hc.exe" copy R:\copy "\\.\R:" refs
+          "memory: $((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)"
+          $drive = $env:RUNNER_TEMP.Substring(0, 2)
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\m" | Out-Null
+          $dir = "$env:RUNNER_TEMP\m"
+          if ('${{ matrix.kind }}' -eq 'smb') {
+            New-SmbShare -Name m -Path $dir -FullAccess Everyone | Format-Table Name, Path
+            $dir = '\\localhost\m'
+            & "$env:RUNNER_TEMP\hc.exe" probe "$dir\probe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & "$env:RUNNER_TEMP\hc.exe" copy "$dir\copy" "\\.\$drive" '${{ matrix.kind }}'
           exit $LASTEXITCODE
