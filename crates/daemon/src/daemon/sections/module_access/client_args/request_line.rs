@@ -97,7 +97,11 @@ impl HookRequest {
 }
 
 /// Cleans a path below the module and expands its wildcards. A pattern that
-/// matches nothing is kept.
+/// matches nothing is kept. The names are joined with `/` on every platform,
+/// as the client writes them.
+///
+/// The paths come from the same expansion as the sources of the transfer, so a
+/// hook sees every path that is sent.
 ///
 /// upstream: util1.c:835-881 `glob_expand()`
 fn expand_hook_path(module_root: &std::path::Path, tail: &str) -> Vec<String> {
@@ -107,8 +111,15 @@ fn expand_hook_path(module_root: &std::path::Path, tail: &str) -> Vec<String> {
     }
     let matches: Vec<String> = expand_relative_glob(module_root, &path)
         .iter()
-        .filter_map(|found| found.strip_prefix(module_root).ok()?.to_str())
-        .map(str::to_owned)
+        .filter_map(|found| {
+            let names = found.strip_prefix(module_root).ok()?.iter();
+            Some(
+                names
+                    .map(|name| name.to_str())
+                    .collect::<Option<Vec<_>>>()?
+                    .join("/"),
+            )
+        })
         .collect();
     if matches.is_empty() {
         vec![path]
@@ -214,6 +225,14 @@ mod daemon_request_line_tests {
                 let expected = [&["rsyncd"], &options[..], paths].concat();
                 assert_eq!(seen.arguments, expected, "{operands:?} {sanitize}");
             }
+        }
+        // A backslash is part of a name here, not a separator.
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.path().join("a/n\\b"), "").expect("file");
+            let argv = args(&["--server", ".", "m/a/n*"]);
+            let seen = HookRequest::new(&argv, "m", dir.path(), true);
+            assert_eq!(seen.arguments[3..], ["a/n\\b"]);
         }
         let seen = HookRequest::new(&args(&["--server", "."]), "m", dir.path(), true);
         assert_eq!(seen.request, "(NONE)");
