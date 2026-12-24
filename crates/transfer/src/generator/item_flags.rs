@@ -132,6 +132,13 @@ impl ItemFlags {
         self.raw & (Self::SIGNIFICANT_ITEM_FLAGS | Self::ITEM_REPORT_XATTR) != 0
     }
 
+    /// The same item without its xattr report, for an answer that carries no
+    /// xattr values.
+    #[must_use]
+    pub const fn without_xattr_report(self) -> Self {
+        Self::from_raw(self.raw & !Self::ITEM_REPORT_XATTR)
+    }
+
     /// Returns true if the item needs data transfer.
     #[must_use]
     pub const fn needs_transfer(&self) -> bool {

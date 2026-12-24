@@ -276,7 +276,20 @@ impl GeneratorContext {
             None => &mut none,
         };
         protocol::xattr::recv_xattr_request(reader, target, &fname)?;
-        Ok(Some(XattrRequest { list }))
+        // A value asked for with an earlier entry that was declined is still
+        // marked, and is sent with this one.
+        #[cfg(all(unix, feature = "xattr"))]
+        let asks_for_values = target
+            .entries()
+            .iter()
+            .any(|item| item.state() == protocol::xattr::XattrState::Todo);
+        Ok(Some(XattrRequest {
+            list,
+            #[cfg(all(unix, feature = "xattr"))]
+            asks_for_values,
+            #[cfg(all(unix, feature = "xattr"))]
+            parent: None,
+        }))
     }
 
     /// Writes NDX, iflags and the fields their `*_FOLLOWS` bits announce:
@@ -338,11 +351,10 @@ impl GeneratorContext {
     /// Every entry type is re-read - file, directory, symlink, device or
     /// special - under its local name and without being opened for reading:
     /// like upstream's `lgetxattr(2)`, the read needs no read permission and
-    /// never follows a final symlink, under `-L` too. `held` is the
-    /// transfer's own read descriptor, reused when it is the entry itself
-    /// (no symlink-following mode); otherwise the entry's parent is reached
-    /// through the same confined resolver as the transfer's open and the
-    /// leaf read in it (see [`Self::reread_entry_xattr`]).
+    /// never follows a final symlink, under `-L` too. The read is by path, so
+    /// a directory of the entry's name that became a symlink is followed, as
+    /// in upstream; the operand's own directory is the one entered earlier
+    /// (see [`Self::reread_entry_xattr`]).
     ///
     /// A failed read prints upstream's lines after the item's `num`, sets
     /// `got_xfer_error` (exit 23) and answers the item with a zero length.
@@ -364,7 +376,6 @@ impl GeneratorContext {
         lists: &mut protocol::flist::FileListWriter,
         request: Option<XattrRequest>,
         ndx: usize,
-        held: Option<super::context::SourceFd>,
     ) -> io::Result<()> {
         let Some(request) = request else {
             return Ok(());
@@ -375,7 +386,7 @@ impl GeneratorContext {
         {
             Some(list) => {
                 protocol::xattr::send_sender_xattr_response(writer, list, |writer, item| {
-                    self.reread_xattr_value(writer, ndx, held, item)
+                    self.reread_xattr_value(writer, ndx, &request, item)
                 })
             }
             None => protocol::write_varint(writer, 0),
@@ -388,12 +399,12 @@ impl GeneratorContext {
         &mut self,
         writer: &mut super::super::writer::ServerWriter<W>,
         ndx: usize,
-        held: Option<super::context::SourceFd>,
+        request: &XattrRequest,
         item: &'a protocol::xattr::XattrEntry,
     ) -> io::Result<Option<std::borrow::Cow<'a, [u8]>>> {
         let source_path = self.reconstruct_source_path(ndx);
         let local = item.local_name();
-        let read = self.reread_entry_xattr(&source_path, held, local, item.datum_len());
+        let read = self.reread_entry_xattr(ndx, request, &source_path, local, item.datum_len());
         if let metadata::StagedRead::Value(value) = read {
             return Ok(Some(value.into()));
         }
@@ -419,42 +430,55 @@ impl GeneratorContext {
         Ok(None)
     }
 
-    /// How [`Self::send_xattr_response`] reads one value: through the held
-    /// descriptor when it is the entry itself, else through
-    /// [`super::open_source::SourceOpen::reread_xattr`]. Without a
-    /// descriptor read the path itself is read, as upstream always does.
-    #[cfg(all(target_os = "linux", feature = "xattr"))]
+    /// Reads one value of entry `ndx`, without following a final symlink:
+    /// upstream's `lgetxattr(fname)`, where `fname` is relative to the operand
+    /// directory the sender is in.
+    ///
+    /// On Linux the name is resolved beneath the held operand directory (see
+    /// [`Self::enter_entry_operand`]), so replacing that directory after it
+    /// was entered does not redirect the read. Symlinks below it are followed,
+    /// as in upstream, except under `--confine-root`: the value is then read
+    /// in the directory [`Self::confine_xattr_request`] has found.
+    ///
+    /// Without `/proc` (a chroot that lacks it), and on other Unixes, no path
+    /// names an entry beneath a descriptor, and `path` is resolved anew for
+    /// each read: a replaced operand directory is followed, except that a
+    /// daemon no chroot guards first checks that it is still inside the
+    /// module, and a sender under `--confine-root` that the entry is still
+    /// inside the root. A refusal is then the read's error.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `xattrs.c:197-200` - `get_xattr_data()` with fd -1
+    #[cfg(all(unix, feature = "xattr"))]
     fn reread_entry_xattr(
         &self,
+        ndx: usize,
+        request: &XattrRequest,
         path: &std::path::Path,
-        held: Option<super::context::SourceFd>,
         local_name: &[u8],
         expected_len: usize,
     ) -> metadata::StagedRead {
-        let open = self.source_open();
-        match held {
-            Some(fd) if !open.follows_symlinks() && fast_io::xattr::fd_reads_supported() => {
-                metadata::reread_xattr(
-                    metadata::RereadSource::Descriptor(fd),
-                    local_name,
-                    expected_len,
-                )
-            }
-            _ => open.reread_xattr(path, local_name, expected_len),
+        if let Some((dir, leaf)) = &request.parent {
+            use std::os::fd::AsFd;
+            let held = fast_io::descriptor_path(dir.as_fd(), leaf.as_ref());
+            return metadata::reread_xattr(
+                held.as_deref().unwrap_or(path),
+                local_name,
+                expected_len,
+            );
         }
-    }
-
-    /// Off Linux the entry is read by path without following a final
-    /// symlink, exactly as upstream's `sys_lgetxattr` does.
-    #[cfg(all(unix, not(target_os = "linux"), feature = "xattr"))]
-    fn reread_entry_xattr(
-        &self,
-        path: &std::path::Path,
-        _held: Option<super::context::SourceFd>,
-        local_name: &[u8],
-        expected_len: usize,
-    ) -> metadata::StagedRead {
-        metadata::reread_xattr(metadata::RereadSource::Path(path), local_name, expected_len)
+        if let Some(held) = self.path_in_operand_dir(ndx) {
+            return metadata::reread_xattr(&held, local_name, expected_len);
+        }
+        if self.guards_operand_dirs()
+            && let Err(error) = self
+                .source_open()
+                .check_operand_dir(&self.source_bases[ndx])
+        {
+            return metadata::StagedRead::Query(error);
+        }
+        metadata::reread_xattr(path, local_name, expected_len)
     }
 
     /// Without Unix xattr support the values come from a backend with no
@@ -465,7 +489,7 @@ impl GeneratorContext {
         &mut self,
         _writer: &mut super::super::writer::ServerWriter<W>,
         _ndx: usize,
-        _held: Option<super::context::SourceFd>,
+        _request: &XattrRequest,
         item: &'a protocol::xattr::XattrEntry,
     ) -> io::Result<Option<std::borrow::Cow<'a, [u8]>>> {
         Ok(Some(item.datum().into()))
@@ -554,6 +578,22 @@ impl GeneratorContext {
         Ok(())
     }
 
+    /// Tells the receiver that file `ndx` will not be sent.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `sender.c:732-733` - `if (protocol_version >= 30) send_msg_int(MSG_NO_SEND, ndx);`
+    pub(super) fn decline_file<W: Write>(
+        &self,
+        writer: &mut super::super::writer::ServerWriter<W>,
+        ndx: i32,
+    ) -> io::Result<()> {
+        if self.protocol.supports_generator_messages() {
+            writer.send_no_send(ndx)?;
+        }
+        Ok(())
+    }
+
     /// Records an I/O error, logs the appropriate warning/error, and sends
     /// MSG_NO_SEND for protocol >= 30.
     ///
@@ -596,10 +636,7 @@ impl GeneratorContext {
             );
             self.emit_sender_diagnostic(writer, SenderDiagnostic::ErrorXfer, &text)?;
         }
-        if self.protocol.supports_generator_messages() {
-            writer.send_no_send(ndx)?;
-        }
-        Ok(())
+        self.decline_file(writer, ndx)
     }
 
     /// Records a mid-file source read error after the file has already been
@@ -660,10 +697,7 @@ impl GeneratorContext {
                 crate::full_fname::full_fname(path_display, self.full_fname_paths()),
             ),
         )?;
-        if self.protocol.supports_generator_messages() {
-            writer.send_no_send(ndx)?;
-        }
-        Ok(())
+        self.decline_file(writer, ndx)
     }
 
     /// Emits itemize output when conditions are met.
@@ -1652,7 +1686,25 @@ impl<W: Write> Write for FirstByteWriter<'_, W> {
 
 /// A generator xattr request the sender has read: the shared file-list
 /// xattr list it applies to, `None` when the entry sent no list.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(super) struct XattrRequest {
     list: Option<u32>,
+    /// Whether any item of the list waits for its value.
+    #[cfg(all(unix, feature = "xattr"))]
+    asks_for_values: bool,
+    /// The held directory and leaf name to read the values by.
+    #[cfg(all(unix, feature = "xattr"))]
+    parent: Option<(std::os::fd::OwnedFd, std::ffi::OsString)>,
+}
+
+#[cfg(all(unix, feature = "xattr"))]
+impl XattrRequest {
+    pub(super) const fn asks_for_values(&self) -> bool {
+        self.asks_for_values
+    }
+
+    /// Reads the requested values by the leaf name in the held directory.
+    pub(super) fn read_beneath(&mut self, parent: (std::os::fd::OwnedFd, std::ffi::OsString)) {
+        self.parent = Some(parent);
+    }
 }

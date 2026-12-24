@@ -77,6 +77,12 @@ pub struct ReceiverContext {
     /// - `flist.c:3314-3326` - the first list's `-1` rule.
     /// - `generator.c:2780-2801` - the per-directory delete it selects.
     pub(in crate::receiver) segment_parent_dir_ndx: Vec<Option<i32>>,
+    /// The file-list `io_error` bits known once each segment was read, aligned
+    /// 1:1 with `ndx_segments`. See [`Self::list_io_error_at`].
+    pub(in crate::receiver) segment_list_io_error: Vec<i32>,
+    /// Flat indexes of the regular files cleared because `--iconv` could not
+    /// convert their names. Read only to word a refusal.
+    pub(in crate::receiver) unnamed_files: Vec<usize>,
     /// Index into `ndx_segments` of the oldest unreclaimed segment.
     ///
     /// Advances by one each time a completed segment is reclaimed via
@@ -182,22 +188,6 @@ pub struct ReceiverContext {
     /// - `exclude.c:858-925` - `push_local_filters()` fills that mergelist from
     ///   the directory being processed
     pub(in crate::receiver) daemon_merge_configs: Vec<filters::DirMergeConfig>,
-    /// Client-only view of the wire filter rules for the file-list re-check.
-    ///
-    /// `Some` only on a server-receiver whose `filter_chain` had daemon rules
-    /// prepended: the re-check must evaluate the CLIENT's rules alone, so the
-    /// view is compiled from the wire list before the merge. `None` means the
-    /// chain carries nothing but the client's own rules and the re-check may
-    /// read it directly.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `flist.c:1244-1249` - `check_server_filter(&filter_list, ...)`
-    ///   consults only the client-transferred list; `daemon_filter_list` is
-    ///   enforced by its own consumers (`generator.c:1662-1670` per-file
-    ///   refusal, `exclude.c:1111` deletion, the option screens) and never
-    ///   aborts the session here.
-    pub(in crate::receiver) recheck_client_filter: Option<FilterSet>,
     /// Per-directory scoped filter chain for deletion protection.
     ///
     /// Used by `delete_extraneous_files()` to check `allows_deletion()` before
@@ -418,6 +408,10 @@ pub struct ReceiverContext {
     /// redo re-itemizing an entry. `RefCell` suffices: every emit site runs on
     /// the main driver thread (rayon workers never touch this).
     pub(in crate::receiver) itemize_rows: RefCell<BTreeMap<usize, Vec<String>>>,
+    /// `--list-only` rows with the flat index of their entry, collected per
+    /// sub-list and drained by [`Self::publish_list_only_entries`]. The index is
+    /// kept because entries that are not listed leave gaps.
+    pub(in crate::receiver) list_only_rows: Vec<(usize, super::ListOnlyEntry)>,
     /// Metadata-bearing itemize rows keyed by flist index, collected instead of
     /// [`Self::itemize_rows`] when a custom `--out-format` is active on a pulling
     /// client (`info_flags.out_format_active` and `client_mode`). Drained in
@@ -620,9 +614,10 @@ pub struct ReceiverContext {
     /// [`execute_delayed_deletions`]: Self::execute_delayed_deletions
     pub(in crate::receiver) delayed_delete_victims:
         Vec<crate::receiver::directory::deletion::DeletedEntry>,
-    /// Listing failures met while a `--delete-delay` plan was recorded.
-    /// Upstream lists a remembered directory only when the replay deletes it,
-    /// so these are reported, and raise the I/O error, at replay time.
+    /// Listing failures met below a remembered directory while a
+    /// `--delete-delay` plan was recorded. Upstream lists such a directory only
+    /// when the replay deletes it, so these are reported, and raise the I/O
+    /// error, at replay time.
     ///
     /// upstream: generator.c:300-313 do_delayed_deletions() -> delete_item()
     /// -> delete.c:delete_dir_contents() -> flist.c:2376-2385.
@@ -755,6 +750,28 @@ impl ReceiverContext {
         full_fname_path(relative, paths)
     }
 
+    /// How `full_fname()` names a received entry, whose name is relative to
+    /// `dest_dir`, or to the starting directory while that is `None`.
+    pub(in crate::receiver) fn wire_names(
+        &self,
+        dest_dir: Option<&std::path::Path>,
+    ) -> protocol::iconv::FullFname {
+        use crate::full_fname::FullFnamePaths;
+        let connection = &self.config.connection;
+        let module = connection.daemon_module.as_deref();
+        match (module, connection.served_root.as_ref(), dest_dir) {
+            (Some(_), served @ Some(_), dest) => FullFnamePaths::receiver(module, served, dest),
+            (_, _, Some(dest)) => {
+                // upstream: util1.c:1482 - change_dir() cleans `curr_dir`.
+                let dest = FullFnamePaths::non_daemon().curr_dir.join(dest);
+                let dest = filters::collapse_dot_dot_dirs(&dest);
+                return FullFnamePaths::rooted_at(&dest).wire_names();
+            }
+            _ => FullFnamePaths::non_daemon(),
+        }
+        .wire_names()
+    }
+
     /// Creates a new receiver context from a completed handshake and server config.
     ///
     /// Initializes protocol state, INC_RECURSE NDX offset, and empty file list.
@@ -802,6 +819,8 @@ impl ReceiverContext {
             checksum_seed: handshake.checksum_seed,
             ndx_segments: vec![(0, initial_ndx_start)],
             segment_parent_dir_ndx: vec![None],
+            segment_list_io_error: vec![0],
+            unnamed_files: Vec::new(),
             first_segment_idx: 0,
             segments_released_mid_walk: 0,
             segment_echoes_owed: 0,
@@ -816,7 +835,6 @@ impl ReceiverContext {
             gid_list: IdList::new(),
             daemon_filter_set,
             daemon_merge_configs,
-            recheck_client_filter: None,
             filter_chain: FilterChain::empty(),
             deletion_filter_chain: FilterChain::empty(),
             hardlink_tracker,
@@ -840,6 +858,7 @@ impl ReceiverContext {
             defer_itemize: false,
             itemize_followers_per_segment: false,
             itemize_rows: RefCell::new(BTreeMap::new()),
+            list_only_rows: Vec::new(),
             event_rows: RefCell::new(BTreeMap::new()),
             interleave_names: false,
             name_rows: RefCell::new(BTreeMap::new()),
@@ -1239,7 +1258,11 @@ impl ReceiverContext {
         // (generator/context.rs:467).
         .with_preserve_crtimes(self.config.flags.crtimes)
         .with_delete_missing_args(self.config.file_selection.delete_missing_args)
-        .with_relative_paths(self.config.flags.relative);
+        .with_relative_paths(self.config.flags.relative)
+        // upstream: flist.c:1490 - below protocol 30 the deletion scope of the
+        // received directories depends on `recurse`.
+        .with_recurse(self.config.flags.recursive)
+        .with_sanitize_paths(self.config.sanitize_paths);
 
         // upstream: flist.c - always_checksum includes per-file checksums in the file list
         if self.config.flags.checksum {
@@ -1263,6 +1286,7 @@ impl ReceiverContext {
             reader = reader
                 .with_iconv(converter.clone())
                 .with_symlink_iconv(symlink_iconv);
+            reader.set_full_fname(self.wire_names(None));
         }
 
         reader
@@ -1293,7 +1317,7 @@ impl ReceiverContext {
     ///   array is sorted; "both sides will use the unsorted index number for
     ///   each item".
     pub(in crate::receiver) fn iconv_reorder_suppressed(&self) -> bool {
-        self.config.connection.iconv.is_some()
+        self.config.connection.needs_unsorted_flist()
     }
 
     /// Resolves the xattr list for a file entry from the cached `FileListReader`.
@@ -1329,6 +1353,26 @@ impl ReceiverContext {
             | reader.map_or(0, protocol::flist::FileListReader::peer_io_error);
         let local = reader.map_or(0, protocol::flist::FileListReader::local_io_error);
         protocol::combine_flist_io_error(peer, local, self.config.deletion.ignore_errors)
+    }
+
+    /// File-list `io_error` bits that count when segment `segment_idx` is
+    /// walked: those of the lists up to and including it.
+    ///
+    /// A read for another purpose can take in sub-lists that are walked much
+    /// later. Upstream's generator reads the next list only after it finished
+    /// the current one, so an error in a later list's trailer does not stop
+    /// the deletions of an earlier directory. With `--hard-links` upstream
+    /// reads lists ahead, so every list received so far counts. The same holds
+    /// for a segment without a recorded value: too many errors keep a file, too
+    /// few would delete one.
+    ///
+    /// upstream: generator.c:2858-2864 (the `--hard-links` lookahead),
+    /// generator.c:2925-2926 `wait_for_receiver()`, flist.c:3190-3211.
+    pub(in crate::receiver) fn list_io_error_at(&self, segment_idx: usize) -> i32 {
+        match self.segment_list_io_error.get(segment_idx) {
+            Some(&known) if !self.config.flags.hard_links => known,
+            _ => self.flist_reader_io_error(),
+        }
     }
 
     /// The sender's xattr list for `entry`, brought up to what earlier

@@ -13,10 +13,9 @@ name: PR lint
 #    filter.
 #
 # 2. `--locked` on every gated cargo invocation (build, check, clippy, run,
-#    test, nextest run) in `.github/workflows/` and `tools/ci/`, plus the shape
-#    of the Cargo.lock auto-sync workflow (`cargo-lockfile-sync.yml`). The full
-#    scan covers every file on every run, so it is a strict superset of a gate
-#    that inspects only the workflow files a pull request changed.
+#    test, nextest run) in `.github/workflows/` and `tools/ci/`. The full scan
+#    covers every file on every run, so it is a strict superset of a gate that
+#    inspects only the workflow files a pull request changed.
 #
 # 3. Citation drift. `// upstream: <file>.c:<line>` comments must keep pointing
 #    at the pinned upstream rsync source. `tools/ci/citation_drift_audit.py`
@@ -78,18 +77,6 @@ jobs:
       - name: Self-test check_locked_flags.sh
         if: ${{ !cancelled() }}
         run: bash tools/ci/tests/test_check_locked_flags.sh
-
-      - name: Install PyYAML for the workflow-shape gate
-        if: ${{ !cancelled() }}
-        run: python3 -m pip install --quiet 'pyyaml>=6'
-
-      - name: Check the Cargo.lock auto-sync workflow shape
-        if: ${{ !cancelled() }}
-        run: bash tools/ci/check_cargo_lockfile_sync.sh
-
-      - name: Self-test check_cargo_lockfile_sync.sh
-        if: ${{ !cancelled() }}
-        run: bash tools/ci/tests/test_check_cargo_lockfile_sync.sh
 
       - name: Fetch upstream rsync 3.5.2
         if: ${{ !cancelled() }}

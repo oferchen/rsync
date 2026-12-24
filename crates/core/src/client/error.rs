@@ -510,6 +510,16 @@ pub(crate) fn map_local_copy_error(error: LocalCopyError) -> ClientError {
             let message = rsync_error!(code.as_i32(), text).with_role(Role::Sender);
             ClientError::with_code(code, message)
         }
+        LocalCopyErrorKind::FilesFromBaseFailed { path, source } => {
+            // upstream: flist.c:2799-2803 send_file_list() - the local client
+            // is the sender.
+            let line = format!(
+                "[sender] change_dir {} failed: {}",
+                full_fname_as_given(&path),
+                upstream_io_error(&source)
+            );
+            program_line_error(line, ExitCode::FileSelect, Role::Sender)
+        }
         LocalCopyErrorKind::DestinationMkdirFailed { path, source } => {
             // upstream: main.c:817-821 get_local_name() runs before the fork,
             // so rsyserr() and log_exit() both name the `Receiver`

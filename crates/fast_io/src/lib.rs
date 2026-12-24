@@ -124,6 +124,11 @@ pub mod device_size;
 /// path TOCTOU naturally (see the SEC-1.l audit).
 #[cfg(unix)]
 pub mod dir_sandbox;
+/// Unix-only: a directory entered once and held, in place of `chdir()`.
+#[cfg(unix)]
+mod entered_dir;
+#[cfg(unix)]
+pub use entered_dir::{EnteredDir, descriptor_path, source_parent_beneath};
 /// Metadata from whichever stat answered: `fstatat` or the path-based call.
 pub mod entry_metadata;
 /// Unix-only: errno values for classifying `raw_os_error()`.
@@ -208,6 +213,9 @@ pub mod readonly_inplace;
 pub mod refusal_errno;
 /// Same-filesystem (device) detection for reflink / copy-on-write gating.
 pub mod same_fs;
+pub use same_fs::InodeId;
+#[cfg(unix)]
+pub use same_fs::is_fuse;
 
 /// Strict-resolution directory open for the SEC-1 dirfd sandbox.
 ///
@@ -334,6 +342,8 @@ pub mod vmsplice_writer;
 /// receiver (reparse-point TOCTOU hardening, CVE-2024-12747 residual).
 ///
 pub mod win_atomic_commit;
+#[cfg(windows)]
+mod win_dest_walk;
 /// Windows extended-length path (`\\?\`) prefixing helper.
 pub mod win_path;
 /// NTFS sparse-file marking (`FSCTL_SET_SPARSE`) with a non-Windows no-op stub.
@@ -507,16 +517,16 @@ pub use dir_sandbox::{
     fstatat_follow, fstatat_nofollow, link_dest_arm, link_dest_via_sandbox_or_fallback, linkat,
     linkat_via_sandbox_or_fallback, lstat_via_sandbox_or_fallback, make_path_beneath,
     make_path_beneath_cwd, mkdirat, mkdirat_via_sandbox_or_fallback,
-    mknodat_via_sandbox_or_fallback, nested_parent_anchoring_supported,
-    nofollow_open_may_be_symlink, open_basis_via_sandbox_or_fallback, open_dir_beneath,
-    open_dir_beneath_nofollow, open_inplace_output_via_sandbox_or_fallback,
-    open_write_via_sandbox_or_fallback, openat, openat_via_sandbox_or_fallback,
-    read_dir_via_sandbox_or_fallback, readlinkat, readlinkat_via_sandbox_or_fallback,
-    recursive_unlinkat, recursive_unlinkat_via_sandbox_or_fallback, renameat,
-    renameat_via_sandbox_or_fallback, secure_chmod_at, secure_chmod_at_dirfd, secure_chown_at,
-    secure_chown_at_dirfd, secure_utimes_at, secure_utimes_at_dirfd, stat_via_sandbox_or_fallback,
-    symlinkat, symlinkat_via_sandbox_or_fallback, unlink_path, unlink_via_sandbox_or_fallback,
-    unlinkat, utimensat, utimensat_via_sandbox_or_fallback,
+    mknodat_via_sandbox_or_fallback, nofollow_open_may_be_symlink,
+    open_basis_via_sandbox_or_fallback, open_dir_beneath, open_dir_beneath_nofollow,
+    open_inplace_output_via_sandbox_or_fallback, open_write_via_sandbox_or_fallback, openat,
+    openat_via_sandbox_or_fallback, read_dir_via_sandbox_or_fallback, readlinkat,
+    readlinkat_via_sandbox_or_fallback, recursive_unlinkat,
+    recursive_unlinkat_via_sandbox_or_fallback, renameat, renameat_via_sandbox_or_fallback,
+    secure_chmod_at, secure_chmod_at_dirfd, secure_chown_at, secure_chown_at_dirfd,
+    secure_utimes_at, secure_utimes_at_dirfd, stat_via_sandbox_or_fallback, symlinkat,
+    symlinkat_via_sandbox_or_fallback, unlink_path, unlink_via_sandbox_or_fallback, unlinkat,
+    utimensat, utimensat_via_sandbox_or_fallback,
 };
 #[cfg(unix)]
 pub use files_from_walk::FilesFromBase;
@@ -533,7 +543,7 @@ pub use linux_capabilities::openat2_supported;
 pub use nofollow_open::{open_basis_nofollow, open_basis_secure};
 #[cfg(unix)]
 pub use owner_walk::{
-    OperatorBasisEntry, operator_basis_entry, operator_create_dir_all,
+    OperatorBasisEntry, enter_confined_dir, operator_basis_entry, operator_create_dir_all,
     operator_create_dir_all_confined, operator_link_confined, operator_link_confined_at,
     operator_make_path, operator_mkdir, operator_mknod_confined, operator_open_append,
     operator_open_basis_read, operator_open_create_new, operator_open_create_new_confined,
@@ -737,7 +747,9 @@ pub use policy::{
     server_zero_copy_policy,
 };
 pub use send_zc_stats::{SendZcStats, send_zc_stats};
-pub use source_prefetch::{PREFETCH_MAX_FILE_LEN, PrefetchOpen, PrefetchRequest, prefetch_sources};
+pub use source_prefetch::{
+    PREFETCH_MAX_FILE_LEN, PrefetchOpen, PrefetchRequest, PrefetchedSource, prefetch_sources,
+};
 pub use sqpoll_basis::{
     MAX_WIRED_WINDOW_BYTES, MlockError, WiredBasisWindow, mlock_attempts, mlock_downgrades,
 };
@@ -760,8 +772,8 @@ pub use status::{
 /// `std::io::ErrorKind::FilesystemLoop` is still unstable, so the comparison is
 /// on the raw errno.
 ///
-/// Always `false` on non-Unix targets, where the walk has no `st_uid` to trust
-/// and is not used.
+/// On Windows it is the refusal of a link that leaves the entered destination;
+/// there is no `st_uid` to trust there.
 ///
 /// # Upstream Reference
 ///
@@ -773,7 +785,11 @@ pub fn is_symlink_refusal(error: &std::io::Error) -> bool {
     {
         error.raw_os_error() == Some(libc::ELOOP)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        error.raw_os_error() == Some(win_dest_walk::REFUSED)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = error;
         false

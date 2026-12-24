@@ -631,6 +631,22 @@ pub const fn excluded_operand_is_skipped(is_dotdir: bool, exists: bool, excluded
 /// - `flist.c:686-694` - `change_pathname()` sets `IOERR_GENERAL` and reports
 ///   `change_dir %s failed`
 pub fn operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
+    let (dir, probe) = split_dot_dir_operand(operand)?;
+    chdir_error(&probe).map(|error| (dir, error))
+}
+
+/// The directory upstream enters for a non-`--relative` DOTDIR operand, spelled
+/// as `change_dir "<dir>" failed` prints it, or `None` for any other operand.
+///
+/// Exactly one `/` goes with the marker: `dir//` is entered as `dir/`.
+#[must_use]
+pub fn dot_dir_operand_dir(operand: &Path) -> Option<PathBuf> {
+    split_dot_dir_operand(operand).map(|(dir, _)| dir)
+}
+
+/// Splits a DOTDIR operand into the `dir` half upstream names and the path
+/// that probes it.
+fn split_dot_dir_operand(operand: &Path) -> Option<(PathBuf, PathBuf)> {
     let os = operand.as_os_str();
     let (dir, probe) = if operand_ends_in_parent_dir(os) {
         (operand.to_path_buf(), operand.join("."))
@@ -641,12 +657,11 @@ pub fn operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)
     } else {
         return None;
     };
-    let error = chdir_error(&probe)?;
     // upstream: flist.c:2863-2866 - a split at the leading `/` names `/`.
     if dir.as_os_str().is_empty() {
-        return Some((PathBuf::from("/"), error));
+        return Some((PathBuf::from("/"), probe));
     }
-    Some((dir, error))
+    Some((dir, probe))
 }
 
 /// Reports the directory upstream's sender cannot `chdir` into for a
@@ -673,6 +688,19 @@ pub fn operand_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)
 pub fn operand_parent_change_dir_failure(operand: &Path) -> Option<(PathBuf, io::Error)> {
     let dir = operand.parent().filter(|dir| !dir.as_os_str().is_empty())?;
     chdir_error(&dir.join(".")).map(|error| (dir.to_path_buf(), error))
+}
+
+/// Reports why the sender cannot enter `base`, the source argument of a
+/// `--files-from` transfer, or `None` when it can.
+///
+/// The entries of the list are resolved from this directory, so it is entered
+/// before the list is read and even when the list names nothing.
+///
+/// # Upstream Reference
+///
+/// - `flist.c:2799-2803` `send_file_list()` - `change_dir(argv[0], CD_NORMAL)`
+pub fn files_from_base_failure(base: &Path) -> Option<io::Error> {
+    chdir_error(&base.join("."))
 }
 
 /// The error `chdir` reports for the directory `probe` (`<dir>/.`) names.

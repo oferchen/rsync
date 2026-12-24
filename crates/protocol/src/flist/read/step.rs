@@ -68,7 +68,8 @@ pub enum EntryStep {
 /// updated; restoring the snapshot makes the retry byte-identical to a decode
 /// that saw the whole entry at once. The `dirname_interner`, `iconv`, and codec
 /// are intentionally excluded: interning is idempotent (re-interning the same
-/// path on retry is harmless) and the others are immutable during a decode.
+/// path on retry is harmless) and the others are immutable during a decode. So is
+/// `del_hier`: applying the same directory to it twice gives the same result.
 struct EntrySnapshot {
     state: FileListCompressionState,
     acl_cache: AclCache,

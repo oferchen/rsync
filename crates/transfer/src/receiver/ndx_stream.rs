@@ -79,6 +79,7 @@ use protocol::stats::DeleteStats;
 
 use super::ReceiverContext;
 use super::wire::SenderAttrs;
+use crate::reader::ServerReader;
 
 /// Which side of the connection is reading, mirroring upstream's `am_sender`
 /// global and the `who_am_i()` tag in its diagnostics (`log.c:who_am_i()`).
@@ -178,6 +179,21 @@ pub(crate) trait FlistMarkerSink {
     /// - `rsync.c:436-444` - `if (iflags & ITEM_TRANSFER)` refuses
     ///   `i < 0 || !S_ISREG(cur_flist->files[i]->mode)`.
     fn ndx_is_regular_file(&self, ndx: i32) -> bool;
+
+    /// Whether `ndx` names a regular file cleared because its name could not be
+    /// converted.
+    ///
+    /// Selects the text of a refusal that happens either way: upstream keeps
+    /// the mode of such an entry, so it passes the `S_ISREG` test and is
+    /// refused as cleared, while a cleared duplicate has no mode and fails it.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:1069-1078` - a failed conversion empties only the name.
+    /// - `receiver.c:887-897` - the refusal such an entry reaches.
+    fn ndx_is_unnamed_file(&self, _ndx: i32) -> bool {
+        false
+    }
 
     /// Captures [`Self::FrameMark`] before the NDX is read.
     fn begin_frame(&mut self) -> Self::FrameMark;
@@ -572,7 +588,7 @@ where
 /// The attribute read sits **inside** the loop on purpose. Upstream's
 /// `read_loop` has a second entry point *after* `iflags` is decoded: the
 /// protocol-29 keep-alive branch (`rsync.c:387-392`) `goto`s back into it, and
-/// the `continue` below is that re-entry.
+/// [`NdxAttrsStep::Marker`] is that re-entry.
 ///
 /// # Upstream Reference
 ///
@@ -590,69 +606,157 @@ where
     C: NdxCodec + ?Sized,
     S: FlistMarkerSink + ?Sized,
 {
+    loop {
+        match read_ndx_and_attrs_step(reader, ndx_codec, sink, preserve_xattrs, want_xattr_optim)? {
+            NdxAttrsStep::Item(ndx, attrs) => return Ok(Some((ndx, attrs))),
+            NdxAttrsStep::Done => return Ok(None),
+            NdxAttrsStep::Marker => {}
+        }
+    }
+}
+
+/// What the sender answered to the receiver's requests.
+pub(crate) enum Reply {
+    /// The head of a reply: a file index with its attributes.
+    Item(i32, SenderAttrs),
+    /// The sender declined this file (`MSG_NO_SEND`); no reply follows for it.
+    Declined(i32),
+    /// The sender's `NDX_DONE`: its phase boundary, whatever is still
+    /// outstanding.
+    PhaseEnd,
+}
+
+/// Reads the head of the next reply to a request.
+///
+/// This is [`read_ndx_and_attrs`] for a caller that awaits an answer. The
+/// sender reports a file it cannot send as a message instead of a reply, so
+/// that is looked for before every index and only there: a decline that arrives
+/// in the middle of another file's data waits until that file is read.
+///
+/// # Upstream Reference
+///
+/// - `io.c:1854-1863` - `MSG_NO_SEND` goes to the generator, which retires the
+///   entry by index (`got_flist_entry_status()`, io.c:1232-1281).
+/// - `receiver.c:887-897` - `recv_files()` refuses an index whose entry is not
+///   `F_IS_ACTIVE` before doing anything else with it.
+pub(crate) fn read_reply<R, C, S>(
+    reader: &mut ServerReader<R>,
+    ndx_codec: &mut C,
+    sink: &mut S,
+    preserve_xattrs: bool,
+    want_xattr_optim: bool,
+) -> io::Result<Reply>
+where
+    R: Read,
+    C: NdxCodec + ?Sized,
+    S: FlistMarkerSink + ?Sized,
+{
+    loop {
+        if let Some(ndx) = reader.next_declined()? {
+            return Ok(Reply::Declined(ndx));
+        }
+        match read_ndx_and_attrs_step(reader, ndx_codec, sink, preserve_xattrs, want_xattr_optim)? {
+            NdxAttrsStep::Item(ndx, attrs) => {
+                if !sink.ndx_is_active(ndx) {
+                    return Err(cleared_file_index(ndx));
+                }
+                return Ok(Reply::Item(ndx, attrs));
+            }
+            NdxAttrsStep::Done => return Ok(Reply::PhaseEnd),
+            NdxAttrsStep::Marker => {}
+        }
+    }
+}
+
+/// Outcome of one pass through [`read_ndx_and_attrs`]'s loop.
+enum NdxAttrsStep {
+    /// A per-file index and its attributes.
+    Item(i32, SenderAttrs),
+    /// `NDX_DONE`.
+    Done,
+    /// A marker or keep-alive, consumed; the loop goes round again.
+    Marker,
+}
+
+/// One pass through [`read_ndx_and_attrs`]'s loop: one NDX frame and, for a
+/// per-file index, its attributes and the checks on both.
+fn read_ndx_and_attrs_step<R, C, S>(
+    reader: &mut R,
+    ndx_codec: &mut C,
+    sink: &mut S,
+    preserve_xattrs: bool,
+    want_xattr_optim: bool,
+) -> io::Result<NdxAttrsStep>
+where
+    R: Read + ?Sized,
+    C: NdxCodec + ?Sized,
+    S: FlistMarkerSink + ?Sized,
+{
     let protocol_version = ndx_codec.protocol_version();
 
-    loop {
-        // upstream: rsync.c:330-382 - the marker loop.
-        let ndx = match read_ndx_step(reader, ndx_codec, sink)? {
-            NdxStep::File(ndx) => ndx,
-            NdxStep::Done => return Ok(None),
-            NdxStep::SegmentEcho | NdxStep::DelStats | NdxStep::FlistEof | NdxStep::Segment(_) => {
-                continue;
-            }
-        };
-
-        // upstream: rsync.c:384-433 - iflags, then the optional basis-type byte
-        // and xname vstring.
-        let attrs = SenderAttrs::read_attrs_after_ndx(
-            reader,
-            protocol_version,
-            preserve_xattrs,
-            want_xattr_optim,
-        )?;
-
-        // upstream: rsync.c:387-392 - the protocol-29 keep-alive frame:
-        //   if (protocol_version < 30 && ndx == cur_flist->used && iflags == ITEM_IS_NEW)
-        //       goto read_loop;
-        // A <=3.0.x peer running --timeout writes `NDX == cur_flist->used`
-        // followed by `iflags == ITEM_IS_NEW` as its keep-alive (3.0.9
-        // io.c:971-986); the frame names no entry and is consumed by
-        // re-entering the loop. `last_file_ndx() + 1` is `cur_flist->used`:
-        // at protocol < 30 there is no INC_RECURSE, so `ndx_start` is 0 and
-        // the highest valid index is `used - 1`. The `if (am_sender)
-        // maybe_send_keepalive(...)` reply half (rsync.c:389-390) lives with
-        // the sender's open-coded request loop
-        // (`generator/transfer/transfer_loop.rs`), the only `am_sender`
-        // reader; every sink routed here reads as the receiving side, which
-        // upstream answers with silence.
-        if protocol_version < 30
-            && ndx == sink.last_file_ndx() + 1
-            && attrs.iflags == SenderAttrs::ITEM_IS_NEW
-        {
-            continue;
+    // upstream: rsync.c:330-382 - the marker loop.
+    let ndx = match read_ndx_step(reader, ndx_codec, sink)? {
+        NdxStep::File(ndx) => ndx,
+        NdxStep::Done => return Ok(NdxAttrsStep::Done),
+        NdxStep::SegmentEcho | NdxStep::DelStats | NdxStep::FlistEof | NdxStep::Segment(_) => {
+            return Ok(NdxAttrsStep::Marker);
         }
+    };
 
-        // upstream: rsync.c:394 - flist_for_ndx(ndx, "read_ndx_and_attrs")
-        // refuses an index outside every live list, including one the
-        // receiver's NDX_DONEs have already freed (receiver.c:858-864).
-        let (first, last) = (sink.first_file_ndx(), sink.last_file_ndx());
-        if ndx < first || ndx > last {
-            return Err(file_list_index_not_live(ndx, first, last, sink.role()));
-        }
+    // upstream: rsync.c:384-433 - iflags, then the optional basis-type byte
+    // and xname vstring.
+    let attrs = SenderAttrs::read_attrs_after_ndx(
+        reader,
+        protocol_version,
+        preserve_xattrs,
+        want_xattr_optim,
+    )?;
 
-        // upstream: rsync.c:436-444 - an ITEM_TRANSFER frame must name a
-        // regular file: `i = ndx - cur_flist->ndx_start; if (i < 0 ||
-        // !S_ISREG(cur_flist->files[i]->mode))` is a hard protocol error on
-        // whichever end read the frame, never a skip. The `i < 0` half is a
-        // gap/stale index, which no sink resolves to a regular entry; a range
-        // fault the sink cannot resolve at all is deferred to the guard that
-        // owns it (see `FlistMarkerSink::ndx_is_regular_file`).
-        if attrs.iflags & SenderAttrs::ITEM_TRANSFER != 0 && !sink.ndx_is_regular_file(ndx) {
-            return Err(non_regular_transfer_request(ndx, sink.role()));
-        }
-
-        return Ok(Some((ndx, attrs)));
+    // upstream: rsync.c:387-392 - the protocol-29 keep-alive frame:
+    //   if (protocol_version < 30 && ndx == cur_flist->used && iflags == ITEM_IS_NEW)
+    //       goto read_loop;
+    // A <=3.0.x peer running --timeout writes `NDX == cur_flist->used`
+    // followed by `iflags == ITEM_IS_NEW` as its keep-alive (3.0.9
+    // io.c:971-986); the frame names no entry and is consumed by
+    // re-entering the loop. `last_file_ndx() + 1` is `cur_flist->used`:
+    // at protocol < 30 there is no INC_RECURSE, so `ndx_start` is 0 and
+    // the highest valid index is `used - 1`. The `if (am_sender)
+    // maybe_send_keepalive(...)` reply half (rsync.c:389-390) lives with
+    // the sender's open-coded request loop
+    // (`generator/transfer/transfer_loop.rs`), the only `am_sender`
+    // reader; every sink routed here reads as the receiving side, which
+    // upstream answers with silence.
+    if protocol_version < 30
+        && ndx == sink.last_file_ndx() + 1
+        && attrs.iflags == SenderAttrs::ITEM_IS_NEW
+    {
+        return Ok(NdxAttrsStep::Marker);
     }
+
+    // upstream: rsync.c:394 - flist_for_ndx(ndx, "read_ndx_and_attrs")
+    // refuses an index outside every live list, including one the
+    // receiver's NDX_DONEs have already freed (receiver.c:858-864).
+    let (first, last) = (sink.first_file_ndx(), sink.last_file_ndx());
+    if ndx < first || ndx > last {
+        return Err(file_list_index_not_live(ndx, first, last, sink.role()));
+    }
+
+    // upstream: rsync.c:436-444 - an ITEM_TRANSFER frame must name a
+    // regular file: `i = ndx - cur_flist->ndx_start; if (i < 0 ||
+    // !S_ISREG(cur_flist->files[i]->mode))` is a hard protocol error on
+    // whichever end read the frame, never a skip. The `i < 0` half is a
+    // gap/stale index, which no sink resolves to a regular entry; a range
+    // fault the sink cannot resolve at all is deferred to the guard that
+    // owns it (see `FlistMarkerSink::ndx_is_regular_file`).
+    if attrs.iflags & SenderAttrs::ITEM_TRANSFER != 0 && !sink.ndx_is_regular_file(ndx) {
+        return Err(if sink.ndx_is_unnamed_file(ndx) {
+            cleared_file_index(ndx)
+        } else {
+            non_regular_transfer_request(ndx, sink.role())
+        });
+    }
+
+    Ok(NdxAttrsStep::Item(ndx, attrs))
 }
 
 /// The receiver's own state is the lazy file-list sink: it owns `file_list`,
@@ -705,6 +809,11 @@ impl FlistMarkerSink for ReceiverContext {
         self.wire_to_flat_ndx(ndx)
             .and_then(|flat| self.file_list.get(flat))
             .is_none_or(protocol::flist::FileEntry::is_file)
+    }
+
+    fn ndx_is_unnamed_file(&self, ndx: i32) -> bool {
+        self.wire_to_flat_ndx(ndx)
+            .is_some_and(|flat| self.unnamed_files.contains(&flat))
     }
 
     fn begin_frame(&mut self) -> u64 {

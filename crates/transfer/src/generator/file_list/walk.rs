@@ -10,22 +10,21 @@
 //! - `flist.c:send_file_list()` - recursive directory scanning
 //! - `flist.c:readlink_stat()` - symlink resolution modes
 
-use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use logging::{debug_log, info_log};
 use protocol::flist::ProcessRole;
 
-use crate::full_fname::full_fname_path;
+use crate::full_fname::{full_fname_dot_entry, full_fname_path};
 use crate::role_trailer::error_location;
 
 use super::super::GeneratorContext;
+use super::super::LineDir;
 use super::super::io_error_flags;
 use super::super::protocol_io::SenderDiagnostic;
+use super::NameType;
 use super::batch_stat::{StatResult, batch_stat_dir_entries};
-#[cfg(unix)]
-use super::operand_has_dotdir_marker;
 
 /// The error a failed per-directory filter scope ends the walk with.
 ///
@@ -41,6 +40,23 @@ fn filter_chain_error(dir: &Path, error: filters::FilterChainError) -> io::Error
             error_location!(),
             crate::role_trailer::sender()
         )),
+    }
+}
+
+/// The error `chdir()` reports for a path that is not a directory.
+fn not_a_directory() -> io::Error {
+    // ENOTDIR is 20 on every Unix; Windows reports ERROR_DIRECTORY (267).
+    #[cfg(unix)]
+    {
+        io::Error::from_raw_os_error(20)
+    }
+    #[cfg(windows)]
+    {
+        io::Error::from_raw_os_error(267)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        io::ErrorKind::NotADirectory.into()
     }
 }
 
@@ -99,6 +115,9 @@ enum WalkStep {
         path: PathBuf,
         metadata: fast_io::EntryMetadata,
         is_top_level: bool,
+        /// Whether a directory at `path` is listed with its contents
+        /// (upstream `FLAG_CONTENT_DIR`).
+        content_dir: bool,
     },
     /// A directory child straight out of the batch stat.
     ///
@@ -181,39 +200,6 @@ impl<'a> WalkScope<'a> {
 }
 
 impl GeneratorContext {
-    /// The error with which the `--files-from` ownership walk refuses the list
-    /// entry `path`, as opposed to finding nothing there; `None` when the walk
-    /// is inactive.
-    pub(in crate::generator) fn files_from_walk_refusal(
-        &self,
-        path: &Path,
-        base: &Path,
-    ) -> Option<io::Error> {
-        #[cfg(unix)]
-        if self.files_from_base.is_some() {
-            return self
-                .resolve_symlink_metadata(path, base, operand_has_dotdir_marker(path))
-                .err()
-                .filter(|error| error.kind() != io::ErrorKind::NotFound);
-        }
-        let _ = (path, base);
-        None
-    }
-
-    /// Reports a list entry the ownership walk refused, as the entry's own
-    /// stat failure.
-    ///
-    /// upstream: `flist.c:2951-2957` - `rsyserr(FERROR_XFER, errno, "link_stat
-    /// %s failed", ...)` with `io_error |= IOERR_GENERAL`.
-    pub(in crate::generator) fn report_files_from_refusal(
-        &mut self,
-        path: &Path,
-        error: &io::Error,
-    ) {
-        self.log_stat_error(path, error);
-        self.record_io_error(error);
-    }
-
     /// Enumerates a source directory, confined beneath this transfer's root
     /// when it has one.
     ///
@@ -329,19 +315,21 @@ impl GeneratorContext {
     /// (upstream `link_stat ... failed`, exit 23), while a missing recursive
     /// child is "vanished during walk" (upstream `file has vanished`, exit 24).
     ///
-    /// `is_dotdir` is upstream's `name_type != NORMAL_NAME` for this operand.
-    /// It is a caller-supplied fact rather than something re-derived from
-    /// `path`, because `--relative` strips the marker out of the transmitted
-    /// name (`flist.c:2891-2897`) while keeping its effect on the follow.
+    /// `name_type` is upstream's `name_type` for this operand. It is a
+    /// caller-supplied fact rather than something re-derived from `path`,
+    /// because `--relative` strips the marker out of the transmitted name
+    /// (`flist.c:2891-2897`) while keeping its effect on the follow.
     ///
     /// # Upstream Reference
     ///
     /// - `flist.c:2491-2511` - `link_stat` + `missing_args` handling per source
+    /// - `flist.c:3003` - a directory operand is listed with its contents only
+    ///   under `recurse || (xfer_dirs && name_type != NORMAL_NAME)`
     pub(in crate::generator) fn try_walk_source_entry(
         &mut self,
         base: &Path,
         path: &Path,
-        is_dotdir: bool,
+        name_type: NameType,
     ) -> io::Result<bool> {
         // upstream: options.c:2378-2384 - `xfer_dirs` resolves to `-d`, or `-r`
         // (`else if (recurse) xfer_dirs = 1`), or `list_only` when neither was
@@ -351,8 +339,9 @@ impl GeneratorContext {
             self.config.flags.recursive || self.config.flags.dirs || self.config.flags.list_only;
         // upstream: flist.c:2978 - only a non-daemon sender reading explicit
         // operands (never a --files-from list, `use_ff_fd`) pins source roots.
-        let remember_root = !self.config.connection.is_daemon_connection;
-        self.try_walk_source_entry_dedup(base, path, None, xfer_dirs, is_dotdir, remember_root)
+        // A client pushing to a daemon is not `am_daemon` and pins them too.
+        let remember_root = self.config.connection.served_module_root().is_none();
+        self.walk_source_entry(base, path, xfer_dirs, name_type, remember_root)
     }
 
     /// Reports a source operand whose DOTDIR `dir` half cannot be entered.
@@ -380,6 +369,89 @@ impl GeneratorContext {
         self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
         self.add_io_error(io_error_flags::IOERR_GENERAL);
     }
+
+    /// Enters the directory part of a `--files-from` line.
+    ///
+    /// A daemon module rule that hides the directory, or any directory above
+    /// it, fails it with `ENOENT`. A daemon resolves every component beneath
+    /// the module, so a symlink leading out of it fails with `ELOOP`. Any other
+    /// sender follows the path as a plain `chdir()` does; while the ownership
+    /// walk is active under `--confine-root` the directory is held, and its
+    /// stat of `.` fails with `ELOOP` when it lies outside the root, however
+    /// the source argument is spelled.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:661-702` `change_pathname()` - `path_is_daemon_excluded(cpy,
+    ///   0)`, then `change_dir(dir, CD_NORMAL)`
+    /// - `util1.c:1430-1446` `change_dir()` - a daemon resolves a relative
+    ///   directory through `secure_relative_dirfd()`; a sender otherwise
+    ///   calls plain `chdir()` (`util1.c:1394`)
+    /// - `syscall.c:449-462` `ona_open()` - the later stat of `.` judges
+    ///   `getcwd()`
+    pub(in crate::generator) fn enter_files_from_dir(&self, dir: &Path) -> io::Result<LineDir> {
+        if self.filter_chain.daemon_hides_operand(dir, true, true) {
+            // ENOENT is 2 on every Unix this builds for, and raw 2 is
+            // ERROR_FILE_NOT_FOUND on Windows; both map to `NotFound`.
+            return Err(io::Error::from_raw_os_error(2));
+        }
+        #[cfg(unix)]
+        if self.filesfrom_owner_walk_active() && self.confine_root().is_some() {
+            return fast_io::FilesFromBase::enter(dir).map(LineDir::Held);
+        }
+        #[cfg(unix)]
+        if self.config.connection.is_daemon_connection
+            && self
+                .confine_root()
+                .is_some_and(|root| !dir.starts_with(root))
+        {
+            // Every name of a daemon lies below its module. One that does not
+            // cannot be resolved beneath it, and is not followed.
+            return Err(io::Error::from_raw_os_error(fast_io::errno::ELOOP));
+        }
+        #[cfg(unix)]
+        if let Some(root) = self.confine_root()
+            && let Ok(relative) = dir.strip_prefix(&root)
+            && !relative.as_os_str().is_empty()
+        {
+            let entered = fast_io::DirSandbox::open_dest_anchor_confined(
+                &root,
+                relative,
+                fast_io::dir_sandbox::ConfinePolicy::operator_trusted(),
+            )?;
+            return fast_io::fstatat_follow(entered.root_dirfd(), std::ffi::OsStr::new("."))
+                .map(|metadata| LineDir::Entered(fast_io::EntryMetadata::At(metadata)));
+        }
+        // `dir/.` resolves only when `dir` may be searched, which is what
+        // `chdir()` requires; a stat of `dir` itself does not ask for it.
+        let metadata = std::fs::metadata(dir.join("."))?;
+        if metadata.is_dir() {
+            Ok(LineDir::Entered(metadata.into()))
+        } else {
+            Err(not_a_directory())
+        }
+    }
+
+    /// Reports a failed stat of `.` inside the entered directory `dir`.
+    ///
+    /// `call` is upstream's text ahead of the name: `link_stat ` for a dot-dir
+    /// line, `readlink_stat(` for the implied `.`.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:2954-2955` `send_file_list()` - `link_stat %s failed`
+    /// - `flist.c:1697` `make_file()` - `readlink_stat(%s) failed`
+    pub(super) fn report_dot_stat_error(&mut self, call: &str, dir: &Path, error: &io::Error) {
+        let close = if call.ends_with('(') { ")" } else { "" };
+        let text = format!(
+            "rsync: [sender] {call}{}{close} failed: {}\n",
+            full_fname_dot_entry(dir, self.full_fname_paths()),
+            engine::local_copy::upstream_io_error(error),
+        );
+        self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
+        self.add_io_error(io_error_flags::IOERR_GENERAL);
+    }
+
     /// Upstream's `xfer_dirs` gate on a top-level directory argument.
     ///
     /// Without `-r`, `-d`, or a `--list-only`/`--files-from` equivalent,
@@ -425,39 +497,30 @@ impl GeneratorContext {
         );
     }
 
-    /// Like `try_walk_source_entry`, but consults `emitted_dirs` to skip
-    /// re-emitting a directory entry that was already pushed by an earlier
-    /// pass (e.g. the implied-parent loop in `build_file_list_with_base`).
+    /// The body of [`Self::try_walk_source_entry`] with the per-list facts
+    /// supplied by the caller. A `--files-from` line calls it directly.
     ///
-    /// When the source path is a directory whose relative name is already in
-    /// `emitted_dirs`, the function returns `Ok(true)` without re-emitting or
-    /// recursing. Subsequent `--files-from` entries that explicitly name
-    /// children of the same directory still reach the receiver via their own
-    /// top-level walks, and re-walking here would produce a duplicate parent
-    /// entry that upstream's `implied_filter_list` check rejects with
-    /// "rejecting unrequested file-list name" (flist.c:1368).
-    ///
-    /// `emitted_dirs` is `Some` only from `build_file_list_with_base`, which
-    /// passes the set of directories already emitted by its implied-parent
-    /// loop. All other callers (single-source `build_file_list`) pass `None`
-    /// and retain the original walk-everything behaviour.
+    /// Returns whether the operand passed its checks, so its implied parents
+    /// go out with it.
     ///
     /// `remember_root` pins the operand's source root for the content open;
     /// it is false for a `--files-from` entry and for a daemon sender.
     ///
+    /// `name_type` is the operand's upstream `name_type`: it decides the leaf
+    /// symlink follow (`flist.c:2948`), the `DOTDIR_NAME` exemptions from the
+    /// daemon hide and the exclude check (`flist.c:2949`, `:2969-2972`), and
+    /// whether a directory operand is listed as `FLAG_TOP_DIR |
+    /// FLAG_CONTENT_DIR` or with neither flag (`flist.c:3003`).
+    ///
     /// # Upstream Reference
     ///
-    /// - `flist.c:1368` - `check_filter(&implied_filter_list, ...)` rejects
-    ///   second occurrences as "unrequested file-list name".
-    /// - `flist.c:2166` - `send_implied_dirs()` is upstream's equivalent
-    ///   single emission point for the same logical directory.
-    pub(in crate::generator) fn try_walk_source_entry_dedup(
+    /// - `flist.c:2948-3021` - the per-operand checks, then the send
+    pub(in crate::generator) fn walk_source_entry(
         &mut self,
         base: &Path,
         path: &Path,
-        emitted_dirs: Option<&HashSet<PathBuf>>,
         xfer_dirs: bool,
-        is_dotdir: bool,
+        name_type: NameType,
         remember_root: bool,
     ) -> io::Result<bool> {
         // Record the transfer root so per-directory merge files re-anchor their
@@ -478,10 +541,23 @@ impl GeneratorContext {
         // takes the missing-operand path below: `link_stat ... failed`, or the
         // --ignore/--delete-missing-args handling. A DOTDIR operand is exempt
         // (`name_type != DOTDIR_NAME`).
-        let resolved = self
-            .resolve_symlink_metadata(path, base, is_dotdir)
+        // upstream: flist.c:2940-2948 - a dot-dir line is stat'd as `.` inside
+        // the directory change_pathname() just entered, so the attributes
+        // taken while entering it are the answer.
+        let entered = self.files_from_dir_metadata.take();
+        let names_dot = entered.is_some();
+        #[cfg(unix)]
+        let names_dot = names_dot
+            || self
+                .files_from_base
+                .as_deref()
+                .is_some_and(|held| held.path() == path);
+        let resolved = entered
+            .unwrap_or_else(|| {
+                self.resolve_symlink_metadata(path, base, name_type.follows_symlink())
+            })
             .and_then(|metadata| {
-                if !is_dotdir
+                if !name_type.is_dotdir()
                     && self.filter_chain.daemon_hides_operand(
                         path,
                         metadata.is_dir(),
@@ -528,34 +604,27 @@ impl GeneratorContext {
                 }
                 #[cfg(not(unix))]
                 let _ = remember_root;
-                // If a prior pass already emitted this directory (e.g. the
-                // implied-parent loop in build_file_list_with_base), skip the
-                // top-level walk so we do not produce a duplicate file-list
-                // entry. The directory's contents will be reached by the
-                // explicit child entries from --files-from. Files are never
-                // deduped through this path; only directories at the top
-                // level can collide with the implied-parent loop's output.
-                if metadata.is_dir()
-                    && let Some(seen) = emitted_dirs
-                {
-                    let relative = path.strip_prefix(base).unwrap_or(path);
-                    if !relative.as_os_str().is_empty() && seen.contains(relative) {
-                        return Ok(true);
-                    }
-                }
                 // upstream: flist.c:2969-2972 - an excluded operand is skipped
                 // before send_implied_dirs() and send_file_name(), so it
                 // contributes neither its implied parents nor itself.
                 let relative = path.strip_prefix(base).unwrap_or(path);
                 if engine::local_copy::excluded_operand_is_skipped(
-                    is_dotdir || relative.as_os_str().is_empty(),
+                    name_type.is_dotdir() || relative.as_os_str().is_empty(),
                     true,
                     !self.filter_chain.allows(relative, metadata.is_dir()),
                 ) {
                     return Ok(false);
                 }
+                // upstream: flist.c:3000-3001 - each operand sets the device
+                // that -x compares its recursed directories against.
+                if self.config.flags.one_file_system > 0 {
+                    self.filesystem_dev = self.boundary_device(path, Some(&metadata));
+                }
+                // upstream: flist.c:3003 - `recurse || (xfer_dirs && name_type
+                // != NORMAL_NAME)` lists a directory operand with its contents.
+                let content_dir = self.config.flags.recursive || name_type.lists_contents();
                 // Path exists - pass pre-resolved metadata directly.
-                self.walk_path_with_metadata(base, path.to_path_buf(), metadata, true)?;
+                self.walk_path_with_metadata(base, path.to_path_buf(), metadata, content_dir)?;
                 Ok(true)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -587,6 +656,12 @@ impl GeneratorContext {
                         Ok(false)
                     }
                 }
+            }
+            // upstream: flist.c:2954-2955 - a dot-dir line is reported as `.`
+            // inside the directory it entered.
+            Err(e) if names_dot => {
+                self.report_dot_stat_error("link_stat ", path, &e);
+                Ok(false)
             }
             Err(e) => {
                 // Non-ENOENT error: log as link_stat failure and record.
@@ -623,9 +698,10 @@ impl GeneratorContext {
 
     /// Walks a path with pre-resolved metadata, skipping the initial stat call.
     ///
-    /// `is_top_level` is `true` only for the direct source arguments; recursive
-    /// descents into directory children always pass `false`. The flag controls
-    /// whether the directory entry receives `XMIT_TOP_DIR` (upstream `FLAG_TOP_DIR`).
+    /// `path` is a direct source argument. `content_dir` says whether a
+    /// directory there is listed as `FLAG_TOP_DIR | FLAG_CONTENT_DIR`;
+    /// directories found below it carry `FLAG_CONTENT_DIR` only under
+    /// recursion (`flist.c:2762`).
     ///
     /// This is the inner implementation shared by `walk_path` (which resolves
     /// metadata itself) and the batched-stat path (which pre-resolves metadata
@@ -635,21 +711,22 @@ impl GeneratorContext {
         base: &Path,
         path: PathBuf,
         metadata: fast_io::EntryMetadata,
-        is_top_level: bool,
+        content_dir: bool,
     ) -> io::Result<()> {
         let mut stack = vec![WalkStep::Visit {
             path,
             metadata,
-            is_top_level,
+            is_top_level: true,
+            content_dir,
         }];
         // Under the lazy producer the top-level source is scanned one
         // level only - its subdirectories are emitted but not descended
         // (upstream send_directory with FLAG_DIVERT_DIRS). The diverted dirs
         // become the on-demand work list, seeded into the directory tree by the
         // partition seam. A diverted directory entry carries the identical wire
-        // bytes to a recursively-walked one (content_dir is set unconditionally
-        // in `new_directory`, independent of descent), so the initial segment is
-        // byte-identical to the eager path's top-level entries.
+        // bytes to a recursively-walked one (content_dir follows `recursive`,
+        // independent of descent), so the initial segment is byte-identical to
+        // the eager path's top-level entries.
         let scope = if self.lazy_producer_active {
             WalkScope::one_level(base)
         } else {
@@ -676,12 +753,20 @@ impl GeneratorContext {
                     path,
                     metadata,
                     is_top_level,
-                } => self.visit_walk_entry(scope, path, metadata, is_top_level)?,
+                    content_dir,
+                } => self.visit_walk_entry(scope, path, metadata, is_top_level, content_dir)?,
                 WalkStep::VisitChild(result) => {
                     match self.resolve_child_metadata(scope.base, result) {
-                        Some((path, metadata)) => {
-                            self.visit_walk_entry(scope, path, metadata, false)?
-                        }
+                        // upstream: flist.c:2762 - send_directory() hands every
+                        // child the walk's `flags`, which carry FLAG_CONTENT_DIR
+                        // only under recursion.
+                        Some((path, metadata)) => self.visit_walk_entry(
+                            scope,
+                            path,
+                            metadata,
+                            false,
+                            self.config.flags.recursive,
+                        )?,
                         None => None,
                     }
                 }
@@ -728,6 +813,30 @@ impl GeneratorContext {
         Ok(())
     }
 
+    /// The device `-x` compares, for `path` with its walk metadata when the
+    /// walk holds it.
+    ///
+    /// Unix reads `st_dev` from the metadata. Native Windows has no `st_dev`
+    /// and uses the volume serial number, the same identity the local copy's
+    /// `-x` uses.
+    pub(in crate::generator) fn boundary_device(
+        &self,
+        path: &Path,
+        metadata: Option<&fast_io::EntryMetadata>,
+    ) -> Option<u64> {
+        #[cfg(test)]
+        if let Some(dev) = self.device_override.and_then(|device_of| device_of(path)) {
+            return Some(dev);
+        }
+        #[cfg(unix)]
+        if let Some(metadata) = metadata {
+            return Some(metadata.dev());
+        }
+        #[cfg(not(unix))]
+        let _ = metadata;
+        fast_io::same_fs::volume_id(path)
+    }
+
     /// Emits one path's entry, returning the path when it is a directory the
     /// walk descends into.
     fn visit_walk_entry(
@@ -736,6 +845,7 @@ impl GeneratorContext {
         path: PathBuf,
         metadata: fast_io::EntryMetadata,
         is_top_level: bool,
+        content_dir: bool,
     ) -> io::Result<Option<PathBuf>> {
         let relative = path.strip_prefix(scope.base).unwrap_or(&path).to_path_buf();
 
@@ -773,6 +883,33 @@ impl GeneratorContext {
             return Ok(Some(path));
         }
 
+        // upstream: flist.c:1716-1731 - a recursed content directory on
+        // another device is a mount point. `-xx` drops it; `-x` sends it
+        // without content and does not descend. The check precedes the
+        // filters, so `-xx` reports even an excluded mount point. An operand
+        // is never checked: it is sent with NO_FILTERS and FLAG_TOP_DIR.
+        let mount_dir = !is_top_level
+            && content_dir
+            && metadata.is_dir()
+            && self.config.flags.one_file_system > 0
+            && matches!(
+                (self.boundary_device(&path, Some(&metadata)), self.filesystem_dev),
+                (Some(dev), Some(reference)) if dev != reference
+            );
+        if mount_dir && self.config.flags.one_file_system > 1 {
+            if logging::info_gte(logging::InfoFlag::Mount, 1) {
+                self.queue_flist_diagnostic(
+                    SenderDiagnostic::Info,
+                    format!(
+                        "[sender] skipping mount-point dir {}\n",
+                        logging::slash_path(&relative)
+                    ),
+                );
+            }
+            return Ok(None);
+        }
+        let content_dir = content_dir && !mount_dir;
+
         // upstream: flist.c:make_file() sends a device, FIFO or socket whether
         // or not --devices/--specials is set; only the rdev field depends on
         // them (flist.c:759, 774). The receiver reports the entry it will not
@@ -796,99 +933,41 @@ impl GeneratorContext {
         let dot_child = names_a_dot_child(is_top_level, &relative);
         let mut entry = match self.create_entry(&path, relative, &metadata, filter_level) {
             Ok(e) => e,
-            // upstream: xattrs.c:1253-1258 - a corrupt %stat ends the run.
-            Err(e) if metadata::is_corrupt_fake_super(&e) => return Err(e),
-            Err(e) if self.report_acl_drop(&e, dot_child) => return Ok(None),
             Err(e) => {
-                // upstream: flist.c:2062-2067 - a failed get_xattr() drops the
-                // entry under IOERR_GENERAL after get_xattr_names() or
-                // get_xattr_data() named the call; any other failure is
-                // make_file()'s.
-                let xattr_text = e
-                    .get_ref()
-                    .and_then(|inner| inner.downcast_ref::<metadata::MetadataError>())
-                    .and_then(|error| {
-                        error.get_xattr_text(&full_fname_path(&path, self.full_fname_paths()))
-                    });
-                let text = match xattr_text {
-                    Some((call, source)) => format!(
-                        "rsync: [sender] {call}: {}\n",
-                        engine::local_copy::upstream_io_error(source),
-                    ),
-                    None => format!(
-                        "rsync: [sender] make_file failed for \"{}\": {}\n",
-                        path.display(),
-                        engine::local_copy::upstream_io_error(&e),
-                    ),
-                };
-                self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
-                self.add_io_error(io_error_flags::IOERR_GENERAL);
+                self.report_entry_error(&path, e, dot_child)?;
                 return Ok(None);
             }
         };
 
-        // upstream: flist.c:2538 - top-level source directories carry
-        // FLAG_TOP_DIR so delete_in_dir() can scope deletions. Under
-        // --relative the directory entry has a non-empty relative name (e.g.
-        // "tmp/dbg/src/usr/bin") instead of ".", but it still needs the flag.
-        if is_top_level && metadata.is_dir() {
-            entry.set_top_dir(true);
+        // upstream: flist.c:3003-3021 - a directory operand carries
+        // FLAG_TOP_DIR | FLAG_CONTENT_DIR so delete_in_dir() can scope
+        // deletions, but only when its contents are listed; otherwise it goes
+        // out with neither flag. Under --relative the entry has a non-empty
+        // relative name (e.g. "tmp/dbg/src/usr/bin") instead of ".". A
+        // directory below an operand has FLAG_CONTENT_DIR only under recursion
+        // (flist.c:2762), so without -r the receiver never sweeps it
+        // (generator.c:1961-1966, :417).
+        if metadata.is_dir() {
+            entry.set_top_dir(is_top_level && content_dir);
+            entry.set_content_dir(content_dir);
         }
 
         // Under `FLAG_DIVERT_DIRS` the entry is still emitted; only the descent
         // is withheld, so the directory becomes work for a later scan instead
         // of being expanded into this one.
-        let descend =
-            (metadata.is_dir() && self.config.flags.recursive && scope.descends_into_subdirs())
-                .then(|| path.clone());
+        // upstream: flist.c:3017-3018 - without -r, a content-dir operand
+        // (SLASH_ENDING_NAME / DOTDIR_NAME) is still expanded one level by
+        // send_if_directory(); its children carry no FLAG_CONTENT_DIR.
+        // upstream: flist.c:2111-2112 - send_if_directory() also skips a
+        // FLAG_MOUNT_DIR directory.
+        let descend = (metadata.is_dir()
+            && (self.config.flags.recursive || (is_top_level && content_dir))
+            && !mount_dir
+            && scope.descends_into_subdirs())
+        .then(|| path.clone());
         self.push_file_item(entry, path);
+        self.note_listed_source(&metadata);
         Ok(descend)
-    }
-
-    /// Scans the children of a `--files-from` SLASH_ENDING_NAME directory.
-    ///
-    /// Used by `build_file_list_with_base` to honour the upstream
-    /// `flist.c:2823` rule that trailing-slash `--files-from` entries recurse
-    /// into their named directory's children even when global `-r` is off
-    /// (`options.c:2313-2316` clears `recurse` whenever `--files-from` is active).
-    /// The walk-loop already pushed the directory entry itself via
-    /// `try_walk_source_entry_dedup`; this helper just adds the children at
-    /// the same level a global `-r` would have produced.
-    ///
-    /// Wraps `scan_directory_batched` in the per-directory filter scope
-    /// (`enter_directory` / `leave_directory`) so per-dir merge files are
-    /// honoured for the recursion the way they are during a normal walk.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `flist.c:send_directory()` - reads directory and stats each child
-    /// - `flist.c:2823` - `SLASH_ENDING_NAME` flag for trailing-slash entries
-    pub(in crate::generator) fn scan_files_from_marker_dir(
-        &mut self,
-        base: &Path,
-        dir_path: &Path,
-    ) -> io::Result<()> {
-        let guard = self.enter_filter_scope(dir_path)?;
-        let result = self.scan_directory_batched(base, dir_path);
-        self.leave_filter_scope(guard);
-        result
-    }
-
-    /// Reads a directory and batch-stats its children before recursive processing.
-    ///
-    /// Collects all `DirEntry` paths from `read_dir()`, resolves their metadata
-    /// in parallel via [`batch_stat_dir_entries`], then processes each child
-    /// through `walk_path_with_metadata`. Entries whose stat fails are logged
-    /// and recorded as I/O errors without aborting the traversal.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `flist.c:send_directory()` - reads directory and stats each child
-    fn scan_directory_batched(&mut self, base: &Path, dir_path: &Path) -> io::Result<()> {
-        let mut stack = vec![WalkStep::ScanChildren {
-            dir: dir_path.to_path_buf(),
-        }];
-        self.drive_walk(WalkScope::recursive(base), &mut stack)
     }
 
     /// Scans exactly one directory: emits an entry per child and descends into
@@ -1109,6 +1188,52 @@ impl GeneratorContext {
         Some((path, meta))
     }
 
+    /// Reports an entry that [`Self::create_entry`] could not make, and records
+    /// its `io_error` bit. `dot_child` says that the entry is named `./NAME`
+    /// in the line of a failed ACL read.
+    ///
+    /// # Errors
+    ///
+    /// Hands a corrupt `%stat` value back: it ends the run (upstream:
+    /// xattrs.c:1253-1258).
+    pub(super) fn report_entry_error(
+        &mut self,
+        path: &Path,
+        e: io::Error,
+        dot_child: bool,
+    ) -> io::Result<()> {
+        if metadata::is_corrupt_fake_super(&e) {
+            return Err(e);
+        }
+        // upstream: flist.c:2053-2060 - a failed get_acl() drops the entry.
+        if self.report_acl_drop(&e, dot_child) {
+            return Ok(());
+        }
+        // upstream: flist.c:2062-2067 - a failed get_xattr() drops the entry
+        // under IOERR_GENERAL after get_xattr_names() or get_xattr_data() named
+        // the call; any other failure is make_file()'s.
+        let xattr_text = e
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<metadata::MetadataError>())
+            .and_then(|error| {
+                error.get_xattr_text(&full_fname_path(path, self.full_fname_paths()))
+            });
+        let text = match xattr_text {
+            Some((call, source)) => format!(
+                "rsync: [sender] {call}: {}\n",
+                engine::local_copy::upstream_io_error(source),
+            ),
+            None => format!(
+                "rsync: [sender] make_file failed for \"{}\": {}\n",
+                path.display(),
+                engine::local_copy::upstream_io_error(&e),
+            ),
+        };
+        self.queue_flist_diagnostic(SenderDiagnostic::ErrorXfer, text);
+        self.add_io_error(io_error_flags::IOERR_GENERAL);
+        Ok(())
+    }
+
     /// Reports a failed stat of a walked entry and records its `io_error` bit.
     ///
     /// upstream: flist.c:1672-1685 make_file() - when a --copy*links option
@@ -1200,7 +1325,8 @@ impl GeneratorContext {
     /// stat re-walks the module's ancestors as the dropped uid and `EACCES`es
     /// on an unsearchable one.
     ///
-    /// `is_dotdir` is upstream's `name_type != NORMAL_NAME` for this operand,
+    /// `follow_dirlinks` is upstream's `name_type != NORMAL_NAME` disjunct of
+    /// `scan_link_stat()`'s `follow_dirlinks` argument for this operand,
     /// supplied by the caller. It cannot be re-derived from `path` here: the
     /// `--relative` operand split already normalised the marker out of the name
     /// (`flist.c:2891-2897`), which is precisely the step that keeps `name_type`
@@ -1215,7 +1341,7 @@ impl GeneratorContext {
         &self,
         path: &Path,
         base: &Path,
-        is_dotdir: bool,
+        follow_dirlinks: bool,
     ) -> io::Result<fast_io::EntryMetadata> {
         // upstream: flist.c:readlink_stat() operates on paths without the
         // DOTDIR marker. On Linux, lstat("path/") follows symlinks because the
@@ -1223,7 +1349,7 @@ impl GeneratorContext {
         // target directory - so the marker must be stripped before the stat to
         // get a decision that is the same on every platform. The marker itself
         // is not noise to discard: it is upstream's `name_type`, and the follow
-        // decision below depends on the `is_dotdir` the caller passed in.
+        // decision below depends on the `follow_dirlinks` the caller passed in.
         let normalized: PathBuf;
         let path = {
             let bytes = path.as_os_str().as_encoded_bytes();
@@ -1241,9 +1367,12 @@ impl GeneratorContext {
         // `--copy-dirlinks`.
         #[cfg(unix)]
         if let Some(base) = self.files_from_base.as_deref() {
-            return base
-                .symlink_metadata(path, is_dotdir)
-                .map(fast_io::EntryMetadata::from);
+            // upstream: flist.c:2948 - the base has been entered, so the line
+            // that names it is `.`; its path may end in a symlink.
+            if path == base.path() {
+                return base.dot_metadata();
+            }
+            return base.symlink_metadata(path, follow_dirlinks);
         }
         if self.config.flags.copy_links {
             return fast_io::pinned_root::metadata(path);
@@ -1305,13 +1434,13 @@ impl GeneratorContext {
         // measured divergence is daemon-only, and a local
         // `oc-rsync -r <dir>/link/ dest/` already follows a foreign-owned
         // symlinked operand today.
-        let follow_dirlinks = dotdir_follow_allowed(
+        let follow = dotdir_follow_allowed(
             self.config.flags.copy_dirlinks,
-            is_dotdir,
+            follow_dirlinks,
             self.config.connection.daemon_insecure_links,
             symlink_target_is_operator_owned(&meta),
         );
-        if follow_dirlinks
+        if follow
             && meta.file_type().is_symlink()
             && let Ok(followed) = fast_io::pinned_root::metadata(path)
             && followed.file_type().is_dir()

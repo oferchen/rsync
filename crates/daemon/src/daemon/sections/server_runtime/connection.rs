@@ -317,6 +317,7 @@ fn fork_session_backing(
     debug_assert_single_threaded();
     match platform::session_fork::fork_session() {
         Ok(platform::session_fork::ForkSide::Child) => {
+            SESSION_PROCESS.store(true, Ordering::Relaxed);
             // Before anything else the child sheds the listening sockets it
             // inherited: it serves exactly one already-accepted connection, and
             // a listener held open here keeps the port bound for this child's

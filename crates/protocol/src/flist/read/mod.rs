@@ -10,6 +10,7 @@
 
 #[cfg(feature = "tokio-transfer")]
 mod async_read;
+mod del_hier;
 mod extras;
 mod flags;
 mod metadata;
@@ -30,7 +31,7 @@ use crate::CompatibilityFlags;
 use crate::ProtocolVersion;
 use crate::acl::{AclCache, receive_acl_cached};
 use crate::codec::{ProtocolCodecEnum, create_protocol_codec};
-use crate::iconv::FilenameConverter;
+use crate::iconv::{FilenameConverter, FullFname};
 use crate::xattr::XattrCache;
 
 use super::entry::FileEntry;
@@ -39,6 +40,7 @@ use super::growth::{FLIST_START_LARGE, FlistGrowth};
 use super::intern::PathInterner;
 use super::state::{FileListCompressionState, FileListStats};
 use super::trace::ProcessRole;
+use del_hier::DeletionHierarchy;
 
 pub use flags::FlagsResult;
 pub(crate) use metadata::MetadataResult;
@@ -119,12 +121,25 @@ pub struct FileListReader {
     /// upstream: flist.c:1531 gates the recv-side conversion on
     /// `sender_symlink_iconv` (compat.c:776-778).
     symlink_iconv: bool,
+    /// How `full_fname()` names an entry in a diagnostic.
+    full_fname: FullFname,
     /// Whether `--relative` (`-R`) paths are active.
     ///
     /// Controls pathname validation: when false, absolute paths (leading `/`)
     /// are rejected. When true, leading slashes are stripped instead.
     /// upstream: flist.c:1081 `!relative_paths && *thisname == '/'`
     relative_paths: bool,
+    /// Whether the transfer is recursive (`-r`).
+    ///
+    /// Below protocol 30 this decides whether the directories under a top
+    /// directory are content directories too. upstream: flist.c:1490
+    recurse: bool,
+    /// Deletion hierarchy of the entries received below protocol 30.
+    del_hier: DeletionHierarchy,
+    /// Whether received names pass through the daemon's `sanitize_path()`.
+    ///
+    /// upstream: flist.c:1086 `if (sanitize_paths) sanitize_path(thisname, ...)`
+    sanitize_paths: bool,
     /// Wire NDX start of the current flist segment.
     ///
     /// Used to distinguish abbreviated vs unabbreviated hardlink followers.
@@ -209,7 +224,11 @@ impl FileListReader {
             flist_csum_len: 0,
             iconv: None,
             symlink_iconv: false,
+            full_fname: FullFname::default(),
             relative_paths: false,
+            recurse: false,
+            del_hier: DeletionHierarchy::default(),
+            sanitize_paths: false,
             ndx_start: 0,
             dirname_interner: PathInterner::new(),
             peer_io_error: 0,
@@ -250,7 +269,11 @@ impl FileListReader {
             flist_csum_len: 0,
             iconv: None,
             symlink_iconv: false,
+            full_fname: FullFname::default(),
             relative_paths: false,
+            recurse: false,
+            del_hier: DeletionHierarchy::default(),
+            sanitize_paths: false,
             ndx_start: 0,
             dirname_interner: PathInterner::new(),
             peer_io_error: 0,
@@ -423,6 +446,13 @@ impl FileListReader {
         self
     }
 
+    /// Sets how diagnostics name an entry. Upstream's current directory moves
+    /// into the destination between the initial list and the first sub-list, so
+    /// the receiver sets this again then (main.c:865 `change_dir()`).
+    pub fn set_full_fname(&mut self, full_fname: FullFname) {
+        self.full_fname = full_fname;
+    }
+
     /// Sets whether `--relative` (`-R`) transfer mode is active.
     ///
     /// When enabled, leading slashes on received filenames are stripped instead
@@ -436,6 +466,40 @@ impl FileListReader {
     #[must_use]
     pub const fn with_relative_paths(mut self, relative: bool) -> Self {
         self.relative_paths = relative;
+        self
+    }
+
+    /// Sets whether the transfer is recursive (`-r`).
+    ///
+    /// Only protocols below 30 need it: their file list does not say which
+    /// directories were sent with their contents. When unset, only the top
+    /// directories count as content directories.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:1490`: `in_del_hier = recurse`
+    #[inline]
+    #[must_use]
+    pub const fn with_recurse(mut self, recurse: bool) -> Self {
+        self.recurse = recurse;
+        self
+    }
+
+    /// Sets whether received names are sanitized, as on a daemon that serves a
+    /// module it is not chrooted to.
+    ///
+    /// Sanitizing turns an empty name into `.`. After a failed `--iconv`
+    /// conversion a directory therefore stands for the transfer root, and
+    /// anything else is refused as a forged one.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:1086-1087`: `if (sanitize_paths) sanitize_path(...)`
+    /// - `util1.c:1235`: `sanitize_path()` returns `.` for an empty path
+    #[inline]
+    #[must_use]
+    pub const fn with_sanitize_paths(mut self, sanitize: bool) -> Self {
+        self.sanitize_paths = sanitize;
         self
     }
 
@@ -643,7 +707,7 @@ impl FileListReader {
         // is decoded, so a list past --max-alloc is refused at that entry.
         self.flist_growth.push(self.list_role())?;
 
-        let name = self.read_name(reader, flags)?;
+        let (name, same_len) = self.read_name(reader, flags)?;
 
         // upstream: flist.c:2427 - sender rejects empty names; we enforce the
         // same invariant as defense-in-depth against a malicious sender.
@@ -746,7 +810,14 @@ impl FileListReader {
                         crtime: None,
                         content_dir: (leader_mode & 0o170000) == 0o040000,
                     },
-                    leader.link_target().cloned(),
+                    // upstream: flist.c:1521-1523 - the follower copies the
+                    // target only. A leader whose target could not be converted
+                    // loses its name, the follower does not: it is an entry with
+                    // no target, not one marked by an empty target.
+                    leader
+                        .link_target()
+                        .filter(|target| !target.as_os_str().is_empty())
+                        .cloned(),
                     leader.rdev_major().zip(leader.rdev_minor()),
                     None,
                     leader.checksum().map(<[u8]>::to_vec),
@@ -786,7 +857,11 @@ impl FileListReader {
         // The name is stored stripped, so no path is ever built from a rooted
         // one, and the slash is kept as a bit for the sort to honour.
         let rooted = self.relative_paths && converted_name.first() == Some(&b'/');
-        let cleaned_name = self.clean_and_validate_name(converted_name)?;
+        let mut cleaned_name = self.clean_and_validate_name(converted_name)?;
+        // upstream: flist.c:1086-1087 - sanitize_path() returns "." for "".
+        if self.sanitize_paths && cleaned_name.is_empty() {
+            cleaned_name.push(b'.');
+        }
 
         // upstream: flist.c:1356-1363 recv_file_entry() -
         //   /* "." is the synthetic transfer root.  Reinterpreting it as a file
@@ -893,7 +968,13 @@ impl FileListReader {
             entry.set_crtime(crtime);
         }
         if entry.is_dir() {
-            entry.set_content_dir(metadata.content_dir);
+            let content_dir = if self.protocol.as_u8() >= 30 {
+                metadata.content_dir
+            } else {
+                let is_transfer_root = entry.path().as_os_str() == ".";
+                self.pre30_content_dir(flags.top_dir(), is_transfer_root, same_len)
+            };
+            entry.set_content_dir(content_dir);
         }
         if let Some((dev, ino)) = hardlink_dev_ino {
             entry.set_hardlink_dev(dev);

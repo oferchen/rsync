@@ -42,6 +42,7 @@ mod itemize;
 mod list_line;
 mod loopchk;
 pub(crate) mod ndx_stream;
+mod options_rejected;
 mod pipeline_setup;
 mod quick_check;
 mod stats;
@@ -59,6 +60,7 @@ pub(crate) use crate::parallel_io::ParallelThresholds;
 use signature;
 
 pub use self::backup_dir::{BackupDirRefusal, check_backup_dir};
+pub(crate) use self::basis::open_relative_partial;
 pub use self::basis::{
     BasisFileConfig, BasisFileResult, ChecksumThreadsPolicy, InplaceBackupSpec,
     find_basis_file_with_config, set_checksum_threads_policy,
@@ -70,6 +72,7 @@ pub(in crate::receiver) use self::dest_root::{DestRootFailure, dest_root_failure
 pub use self::dest_root::{
     DestRootMkdirError, DestRootSelectError, SelectStep, ensure_dest_root_exists,
 };
+pub use self::options_rejected::OptionsRejected;
 pub(in crate::receiver) use self::pipeline_setup::{
     PipelineSetup, apply_acls_from_receiver_cache, compile_daemon_filter_set,
     compile_daemon_merge_configs,
@@ -133,5 +136,44 @@ pub fn ndx_convert_totals() -> (u64, u64) {
     (
         NDX_CONVERT_CALLS.load(Ordering::Relaxed),
         NDX_CONVERT_CMPS.load(Ordering::Relaxed),
+    )
+}
+
+/// Total received xattr lists the receiver applied to a destination path in
+/// this process. Diagnostic counter: an up-to-date entry whose itemize row
+/// carries no `ITEM_REPORT_XATTR` must not reach the apply step, so a resync
+/// of an unchanged tree leaves it flat.
+///
+/// Sampled at end-of-transfer via [`xattr_apply_totals`].
+static XATTR_APPLY_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// Snapshot of the receiver's xattr-list apply counter.
+#[must_use]
+pub fn xattr_apply_totals() -> u64 {
+    XATTR_APPLY_CALLS.load(Ordering::Relaxed)
+}
+
+/// Applies a received xattr list through `metadata::apply_xattrs_from_list`
+/// and counts the call. Every receiver apply site goes through here so the
+/// diagnostic counter cannot miss one.
+// upstream: rsync.c:715 set_file_attrs() -> set_xattr()
+pub(crate) fn apply_xattr_list(
+    destination: &std::path::Path,
+    xattr_list: &protocol::xattr::XattrList,
+    follow_symlinks: bool,
+    basis: Option<&std::path::Path>,
+    filter: Option<&dyn Fn(&str) -> bool>,
+    confine_root: Option<&std::path::Path>,
+    am_root: protocol::AmRoot,
+) -> Result<(), metadata::MetadataError> {
+    XATTR_APPLY_CALLS.fetch_add(1, Ordering::Relaxed);
+    metadata::apply_xattrs_from_list(
+        destination,
+        xattr_list,
+        follow_symlinks,
+        basis,
+        filter,
+        confine_root,
+        am_root,
     )
 }

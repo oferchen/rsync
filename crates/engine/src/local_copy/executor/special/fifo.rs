@@ -6,7 +6,6 @@
 //! upstream: receiver.c - FIFO handling, syscall.c:do_mknod()
 
 use crate::local_copy::report_link_failure;
-#[cfg(unix)]
 use crate::local_copy::report_mknod_failure;
 use std::fs;
 use std::io;
@@ -24,8 +23,6 @@ use crate::local_copy::{
     LocalCopyMetadata, LocalCopyRecord, overrides::create_hard_link,
     remove_source_entry_if_requested,
 };
-#[cfg(unix)]
-use ::metadata::create_fifo_with_fake_super;
 use ::metadata::{
     MetadataOptions, apply_file_metadata_if_changed, apply_file_metadata_with_options,
 };
@@ -101,19 +98,21 @@ pub(crate) fn copy_fifo(
     #[cfg(not(all(any(unix, windows), feature = "acl")))]
     let itemize_acls = false;
 
-    let mut existing_metadata =
-        super::special_destination_stat(destination, metadata_options.fake_super_enabled())?;
-
-    let destination_previously_existed = existing_metadata.is_some();
-
-    if super::skip_by_existence_gate(
+    let stat = super::special_destination_stat(
         context,
-        existing_metadata.as_ref(),
-        record_path.as_deref(),
-        || LocalCopyMetadata::from_metadata(metadata, None),
-    ) {
+        destination,
+        metadata_options.fake_super_enabled(),
+    )?;
+    if super::skip_by_existence_gate(context, &stat, record_path.as_deref(), || {
+        LocalCopyMetadata::from_metadata(metadata, None)
+    }) {
         return Ok(());
     }
+    let super::DestinationStat {
+        existing: mut existing_metadata,
+        failure: stat_failure,
+    } = stat;
+    let destination_previously_existed = existing_metadata.is_some();
 
     if existing_metadata
         .as_ref()
@@ -173,7 +172,17 @@ pub(crate) fn copy_fifo(
     // could be deduped to an earlier FIFO we created
     let mut existing_hard_link_target = context.existing_hard_link_target(metadata);
 
-    if !context.prepare_entry_parent(destination)? {
+    let parent = context.prepare_entry_parent(destination)?;
+    if !mode.is_dry_run()
+        && super::creation_refused(
+            context,
+            destination,
+            metadata,
+            parent,
+            stat_failure,
+            |context, error| report_mknod_failure(context, destination, error),
+        )
+    {
         return Ok(());
     }
 
@@ -326,6 +335,23 @@ pub(crate) fn copy_fifo(
         return Ok(());
     }
 
+    #[cfg(unix)]
+    let fake_super = metadata_options.fake_super_enabled();
+    #[cfg(unix)]
+    let skips_socket = std::os::unix::fs::FileTypeExt::is_socket(&file_type)
+        && !fake_super
+        && relative.is_some_and(::metadata::socket_creation_unsupported);
+
+    // What stands at the name stays when no socket can take its place. A
+    // directory was cleared above.
+    // upstream: generator.c:2512-2562 - atomic_create() tries a temporary name
+    // before it replaces an entry that is not a directory
+    #[cfg(unix)]
+    if skips_socket && existing_metadata.is_some() && existing_hard_link_target.is_none() {
+        logging::warn_log!("{}", ::metadata::format_skipped_socket_message(destination));
+        return Ok(());
+    }
+
     if let Some(existing) = existing_metadata.take() {
         // upstream: generator.c:2521 atomic_create() - `make_backup(fname,
         // skip_atomic)` with `skip_atomic` false here, so the hard-link tier
@@ -337,7 +363,11 @@ pub(crate) fn copy_fifo(
             false,
             "generator",
         )?;
-        remove_existing_destination(destination)?;
+        if let Err(error) = remove_replaced_entry(destination) {
+            report_mknod_failure(context, destination, &error);
+            context.register_progress();
+            return Ok(());
+        }
     }
 
     // upstream: generator.c:1242-1353 try_dests_non() - a `--link-dest` basis
@@ -492,10 +522,7 @@ pub(crate) fn copy_fifo(
     // upstream: generator.c:2549-2564 - atomic_create()'s do_mknod_at failure
     // arm returns 0 for S_ISSOCK with EOPNOTSUPP/ENOSYS after rprintf(FWARNING).
     #[cfg(unix)]
-    if std::os::unix::fs::FileTypeExt::is_socket(&file_type)
-        && let Some(name) = relative
-        && ::metadata::socket_creation_unsupported(name)
-    {
+    if skips_socket {
         logging::warn_log!("{}", ::metadata::format_skipped_socket_message(destination));
         return Ok(());
     }
@@ -504,11 +531,29 @@ pub(crate) fn copy_fifo(
     // active (mirrors upstream syscall.c:do_mknod()'s am_root < 0 branch).
     #[cfg(unix)]
     {
-        let fake_super = metadata_options.fake_super_enabled();
-        if let Err(error) = create_fifo_with_fake_super(destination, metadata, fake_super) {
+        let created = create_fifo_or_socket(
+            context.destination_root(),
+            destination,
+            metadata,
+            fake_super,
+        );
+        if let Err(error) = created {
+            // Only a new name may be skipped with a clear exit code: an entry
+            // that made way above is gone, while upstream still has it here.
+            // upstream: generator.c:2551-2562 - the S_ISSOCK arm
+            if std::os::unix::fs::FileTypeExt::is_socket(&file_type)
+                && !destination_previously_existed
+                && matches!(
+                    error.raw_os_error(),
+                    Some(fast_io::errno::EOPNOTSUPP | fast_io::errno::ENOSYS)
+                )
+            {
+                logging::warn_log!("{}", ::metadata::format_skipped_socket_message(destination));
+                return Ok(());
+            }
             // upstream: generator.c:2564-2565 - rsyserr(FERROR_XFER, e,
             // "mknod %s failed", ...) and the entry is skipped.
-            report_mknod_failure(context, destination, &error.into_parts().2);
+            report_mknod_failure(context, destination, &error);
             context.register_progress();
             return Ok(());
         }
@@ -633,6 +678,48 @@ pub(crate) fn copy_fifo(
     Ok(())
 }
 
+/// Creates the FIFO or socket that `metadata` describes, or its `--fake-super`
+/// placeholder, beneath the confined parent of `destination`.
+///
+/// upstream: syscall.c:1461-1596 do_mknod_at()
+#[cfg(unix)]
+fn create_fifo_or_socket(
+    root: &Path,
+    destination: &Path,
+    metadata: &fs::Metadata,
+    fake_super: bool,
+) -> io::Result<()> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    // A copy to a file name has no root above the name: it is top-level.
+    let (dest_dir, relative) = match destination.strip_prefix(root) {
+        Ok(relative) if !relative.as_os_str().is_empty() => (root, relative),
+        _ => (
+            destination.parent().unwrap_or_else(|| Path::new("")),
+            Path::new(destination.file_name().unwrap_or_default()),
+        ),
+    };
+    let mode_bits = metadata.permissions().mode() & 0o777;
+    let mode = if metadata.file_type().is_socket() {
+        ::metadata::socket_mknod_mode(mode_bits)
+    } else {
+        ::metadata::fifo_mknod_mode(mode_bits)
+    };
+    ::metadata::create_node_beneath(None, dest_dir, relative, destination, mode, 0, fake_super)
+}
+
+/// Removes the entry that a FIFO or socket replaces, beneath the pinned
+/// destination: a directory swapped for a symlink must not lead the removal to
+/// a file outside. An entry that is gone already is no error.
+///
+/// upstream: syscall.c:846-905 do_unlink_at()
+fn remove_replaced_entry(destination: &Path) -> io::Result<()> {
+    match fast_io::destination_at::remove_file_secure(destination) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
 /// Stores the would-be FIFO/socket metadata in the `rsync.%stat` xattr.
 ///
 /// Encodes mode (with `S_IFMT` bits), uid, and gid so a later fake-super
@@ -653,4 +740,102 @@ fn store_fake_super_for_local_metadata(
             error,
         )
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{FileTypeExt, symlink};
+    use std::os::unix::net::UnixListener;
+
+    /// The pin is process-global; nextest gives each test its own process.
+    struct Unpin;
+
+    impl Drop for Unpin {
+        fn drop(&mut self) {
+            fast_io::confinement::clear_destination_root();
+        }
+    }
+
+    /// The state after `dst/sub` was swapped for a symlink during the run.
+    struct Swapped {
+        base: std::path::PathBuf,
+        dest: std::path::PathBuf,
+        outside: std::path::PathBuf,
+        _unpin: Unpin,
+        _temp: tempfile::TempDir,
+    }
+
+    impl Swapped {
+        fn new() -> Self {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let base = fs::canonicalize(temp.path()).expect("canonicalize");
+            let (dest, outside) = (base.join("dst"), base.join("out"));
+            fs::create_dir(&dest).expect("create dst");
+            fs::create_dir(&outside).expect("create out");
+            fs::write(outside.join("e"), "kept").expect("outside file");
+            symlink("../out", dest.join("sub")).expect("swap directory");
+            let anchor = fast_io::operator_open_destination(&dest).expect("open dst");
+            fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dst");
+            Self {
+                base,
+                dest,
+                outside,
+                _unpin: Unpin,
+                _temp: temp,
+            }
+        }
+    }
+
+    /// The directory was swapped after the old entry was looked up and before
+    /// it was removed: the file of that name outside stays. Inside, the entry
+    /// goes, and a missing one is no error.
+    #[test]
+    fn a_swapped_directory_does_not_lead_the_removal_outside() {
+        let tree = Swapped::new();
+        let error = remove_replaced_entry(&tree.dest.join("sub/e"))
+            .expect_err("the link leaves the destination");
+        assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP), "{error}");
+        assert_eq!(
+            fs::read(tree.outside.join("e")).expect("outside file"),
+            b"kept"
+        );
+
+        let inside = tree.dest.join("real");
+        fs::create_dir(&inside).expect("directory");
+        fs::write(inside.join("e"), "old").expect("old entry");
+        remove_replaced_entry(&inside.join("e")).expect("removed");
+        assert!(!inside.join("e").exists());
+        remove_replaced_entry(&inside.join("e")).expect("gone already");
+    }
+
+    /// The outside file must stay, for a real node and for a placeholder.
+    ///
+    /// rsync 3.5.2 creates the node in the directory it holds open
+    /// (`syscall.c:1525-1572`), so it never touches the link's target.
+    #[test]
+    fn a_swapped_directory_does_not_lead_the_node_outside() {
+        let tree = Swapped::new();
+        let (base, dest, outside) = (&tree.base, &tree.dest, &tree.outside);
+        drop(UnixListener::bind(base.join("socket")).expect("bind"));
+        let status = std::process::Command::new("mkfifo")
+            .arg(base.join("fifo"))
+            .status();
+        assert!(status.expect("run mkfifo").success());
+        for source in ["socket", "fifo"] {
+            let stat = fs::symlink_metadata(base.join(source)).expect("source");
+            assert_eq!(stat.file_type().is_socket(), source == "socket");
+            for fake_super in [false, true] {
+                for name in ["e", "new"] {
+                    let path = dest.join("sub").join(name);
+                    let error = create_fifo_or_socket(dest, &path, &stat, fake_super)
+                        .expect_err("the link leaves the destination");
+                    let cell = format!("{source} {name} fake_super={fake_super}: {error}");
+                    assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP), "{cell}");
+                    assert_eq!(fs::read(outside.join("e")).expect(&cell), b"kept");
+                    assert!(fs::symlink_metadata(outside.join("new")).is_err(), "{cell}");
+                }
+            }
+        }
+    }
 }

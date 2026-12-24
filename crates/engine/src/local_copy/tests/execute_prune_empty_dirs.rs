@@ -584,8 +584,13 @@ fn prune_empty_dirs_with_include_exclude_filters() {
     ];
     let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
 
-    let filters = FilterSet::from_rules([FilterRule::include("*.txt"), FilterRule::exclude("*")])
-        .expect("compile filters");
+    // `*` also excludes directories, so `*/` has to include them first.
+    let filters = FilterSet::from_rules([
+        FilterRule::include("*/"),
+        FilterRule::include("*.txt"),
+        FilterRule::exclude("*"),
+    ])
+    .expect("compile filters");
 
     let options = LocalCopyOptions::default()
         .filters(Some(filters))
@@ -1005,4 +1010,224 @@ fn prune_empty_dirs_keeps_dir_with_only_skipped_symlink() {
         "the symlink itself is not preserved without -l"
     );
     assert!(ctx.dest.join("source").join("real/file.txt").exists());
+}
+
+/// Source `secret/key` and `pub/f`; destination `secret/key` (older text) and
+/// `secret/mine`.
+fn setup_excluded_secret() -> test_helpers::CopyTestContext {
+    let ctx = test_helpers::setup_copy_test_with_dest();
+    test_helpers::create_test_tree(
+        &ctx.source,
+        &[("secret/key", Some(b"new")), ("pub/f", Some(b"data"))],
+    );
+    test_helpers::create_test_tree(
+        &ctx.dest,
+        &[
+            ("secret/key", Some(b"kept by exclude")),
+            ("secret/mine", Some(b"mine")),
+        ],
+    );
+    ctx
+}
+
+/// The rules as the command line passes them. A bare `FilterSet` also hides
+/// everything below an excluded directory, so it cannot show a walk that
+/// enters one.
+fn program_of(rules: impl IntoIterator<Item = FilterRule>) -> Option<FilterProgram> {
+    let entries = rules.into_iter().map(FilterProgramEntry::Rule);
+    Some(FilterProgram::new(entries).expect("compile program"))
+}
+
+fn assert_secret_untouched(ctx: &test_helpers::CopyTestContext, case: &str) {
+    assert_eq!(
+        fs::read(ctx.dest.join("secret/key")).ok().as_deref(),
+        Some(b"kept by exclude".as_slice()),
+        "{case}: excluded destination file was overwritten or deleted"
+    );
+    assert!(
+        ctx.dest.join("secret/mine").exists(),
+        "{case}: file protected by the exclude was deleted"
+    );
+    assert!(
+        ctx.source.join("secret/key").exists(),
+        "{case}: excluded source file was removed"
+    );
+}
+
+/// upstream: flist.c:1735-1739 - `make_file()` drops an excluded directory with
+/// `-m` too, so nothing below it is read, written, deleted or removed.
+#[test]
+fn prune_empty_dirs_leaves_an_excluded_directory_alone() {
+    for pattern in ["secret", "/secret", "sec*", "secret/"] {
+        let ctx = setup_excluded_secret();
+        let plan =
+            LocalCopyPlan::from_operands(&ctx.operands_with_trailing_separator()).expect("plan");
+        let options = LocalCopyOptions::default()
+            .with_filter_program(program_of([FilterRule::exclude(pattern)]))
+            .prune_empty_dirs(true)
+            .delete(true)
+            .remove_source_files(true);
+
+        plan.execute_with_options(LocalCopyExecution::Apply, options)
+            .expect("copy succeeds");
+
+        assert_secret_untouched(&ctx, pattern);
+        assert!(ctx.dest.join("pub/f").exists(), "{pattern}: pub/f copied");
+        assert!(!ctx.source.join("pub/f").exists(), "{pattern}: pub/f sent");
+    }
+}
+
+/// A merge file's exclude keeps the source directory out of the copy. Whether
+/// `--delete` then removes the destination's own copy depends on the
+/// destination having the merge file too.
+///
+/// upstream: generator.c:349 `delete_in_dir()` reads the merge files of the
+/// destination directory. rsync 3.5.2 run with `-r -m --delete` and `- secret`
+/// deletes `secret` when only the source has the file and keeps it when both
+/// sides do.
+#[test]
+fn prune_empty_dirs_obeys_an_exclude_from_a_merge_file() {
+    for (delete, destination_has_rules, kept) in [
+        (false, false, true),
+        (true, true, true),
+        (true, false, false),
+    ] {
+        let case = format!("delete={delete} destination_has_rules={destination_has_rules}");
+        let ctx = setup_excluded_secret();
+        fs::write(ctx.source.join(".rules"), "- secret\n").expect("write merge file");
+        if destination_has_rules {
+            fs::write(ctx.dest.join(".rules"), "- secret\n").expect("write merge file");
+        }
+        let plan =
+            LocalCopyPlan::from_operands(&ctx.operands_with_trailing_separator()).expect("plan");
+        let program = FilterProgram::new([FilterProgramEntry::DirMerge(DirMergeRule::new(
+            ".rules",
+            DirMergeOptions::default(),
+        ))])
+        .expect("compile program");
+        let options = LocalCopyOptions::default()
+            .with_filter_program(Some(program))
+            .prune_empty_dirs(true)
+            .delete(delete);
+
+        plan.execute_with_options(LocalCopyExecution::Apply, options)
+            .expect("copy succeeds");
+
+        if kept {
+            assert_secret_untouched(&ctx, &case);
+        } else {
+            assert!(!ctx.dest.join("secret").exists(), "{case}: secret kept");
+        }
+        assert!(ctx.dest.join("pub/f").exists(), "{case}: pub/f copied");
+    }
+}
+
+/// An excluded directory named on the command line is dropped as well.
+#[test]
+fn prune_empty_dirs_leaves_an_excluded_operand_alone() {
+    let relative = |ctx: &test_helpers::CopyTestContext, tail: &str| {
+        let mut operand = ctx.source.join(".").join("secret").into_os_string();
+        operand.push(tail);
+        operand
+    };
+    let separator = std::path::MAIN_SEPARATOR.to_string();
+    for (case, use_relative, tail) in [
+        ("secret", false, ""),
+        ("-R ./secret", true, ""),
+        ("-R ./secret/", true, separator.as_str()),
+    ] {
+        let ctx = setup_excluded_secret();
+        let operands = vec![relative(&ctx, tail), ctx.dest.clone().into_os_string()];
+        let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+        let options = LocalCopyOptions::default()
+            .with_filter_program(program_of([FilterRule::exclude("secret")]))
+            .relative_paths(use_relative)
+            .prune_empty_dirs(true)
+            .remove_source_files(true);
+
+        plan.execute_with_options(LocalCopyExecution::Apply, options)
+            .expect("copy succeeds");
+
+        assert_secret_untouched(&ctx, case);
+    }
+}
+
+/// The same for a symlink to a directory that `-L` follows.
+#[cfg(unix)]
+#[test]
+fn prune_empty_dirs_leaves_an_excluded_followed_symlink_operand_alone() {
+    let ctx = setup_excluded_secret();
+    let real = ctx.additional_path("real");
+    fs::rename(ctx.source.join("secret"), &real).expect("move secret");
+    std::os::unix::fs::symlink(&real, ctx.source.join("secret")).expect("symlink");
+    let operands = vec![
+        ctx.source.join("secret").into_os_string(),
+        ctx.dest.clone().into_os_string(),
+    ];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    let options = LocalCopyOptions::default()
+        .with_filter_program(program_of([FilterRule::exclude("secret")]))
+        .copy_links(true)
+        .prune_empty_dirs(true);
+
+    plan.execute_with_options(LocalCopyExecution::Apply, options)
+        .expect("copy succeeds");
+
+    assert_secret_untouched(&ctx, "-L symlink");
+}
+
+/// `*` excludes directories too: without `*/` only the top level is searched.
+#[test]
+fn prune_empty_dirs_searches_subdirectories_only_when_they_are_included() {
+    for include_directories in [false, true] {
+        let ctx = test_helpers::setup_copy_test_with_dest();
+        test_helpers::create_test_tree(
+            &ctx.source,
+            &[("top.txt", Some(b"top")), ("docs/readme.txt", Some(b"r"))],
+        );
+        let mut rules = vec![FilterRule::include("*.txt"), FilterRule::exclude("*")];
+        if include_directories {
+            rules.insert(0, FilterRule::include("*/"));
+        }
+        let plan =
+            LocalCopyPlan::from_operands(&ctx.operands_with_trailing_separator()).expect("plan");
+        let options = LocalCopyOptions::default()
+            .with_filter_program(program_of(rules))
+            .prune_empty_dirs(true);
+
+        plan.execute_with_options(LocalCopyExecution::Apply, options)
+            .expect("copy succeeds");
+
+        assert!(ctx.dest.join("top.txt").exists());
+        assert_eq!(
+            ctx.dest.join("docs/readme.txt").exists(),
+            include_directories
+        );
+    }
+}
+
+#[test]
+fn prune_empty_dirs_dry_run_reports_nothing_below_an_excluded_directory() {
+    let ctx = setup_excluded_secret();
+    let plan = LocalCopyPlan::from_operands(&ctx.operands_with_trailing_separator()).expect("plan");
+    let options = LocalCopyOptions::default()
+        .with_filter_program(program_of([FilterRule::exclude("secret")]))
+        .prune_empty_dirs(true)
+        .delete(true)
+        .collect_events(true);
+
+    let report = plan
+        .execute_with_report(LocalCopyExecution::DryRun, options)
+        .expect("dry run succeeds");
+
+    let paths: Vec<_> = report
+        .records()
+        .iter()
+        .map(LocalCopyRecord::relative_path)
+        .collect();
+    assert!(paths.contains(&std::path::Path::new("pub/f")), "{paths:?}");
+    assert!(
+        !paths.iter().any(|path| path.starts_with("secret")),
+        "{paths:?}"
+    );
 }

@@ -24,6 +24,7 @@ use metadata::apply_metadata_with_cached_stat;
 use engine::CleanupManager;
 
 use crate::delta_apply::ChecksumVerifier;
+use crate::receiver::ndx_stream::FlistMarkerSink;
 use crate::receiver::stats::TransferStats;
 use crate::receiver::wire::{SenderAttrs, SumHead};
 use crate::receiver::{PipelineSetup, ReceiverContext, apply_acls_from_receiver_cache};
@@ -465,6 +466,12 @@ impl ReceiverContext {
                 continue;
             };
 
+            // upstream: receiver.c:887-897 - a row naming a cleared entry ends
+            // the run. The recording receiver could name what this one cannot.
+            if !self.ndx_is_active(ndx) {
+                return Err(crate::receiver::ndx_stream::cleared_file_index(ndx));
+            }
+
             if attrs.iflags & SenderAttrs::ITEM_TRANSFER == 0 {
                 // upstream: receiver.c:919 maybe_log_item(file, iflags, ...) - a
                 // metadata-only itemize row carries no data payload; the local
@@ -796,10 +803,12 @@ impl ReceiverContext {
                     sandbox.as_deref(),
                 )?;
 
-                // Commit: rename the temp file over the destination. Mirrors the
-                // SEC-1.j routing of sync.rs (the sandbox-anchored renameat with
-                // the io_uring fast path first). A `--temp-dir` on another
-                // filesystem takes robust_rename's copy fallback (util1.c:599).
+                // Commit: rename the temp file over the destination through
+                // directory descriptors, never by path: the destination side is
+                // anchored on the sandbox and an absolute `--temp-dir` side takes
+                // the ownership walk (syscall.c:2126-2141 do_rename_at()). A
+                // `--temp-dir` on another filesystem takes robust_rename's copy
+                // fallback (util1.c:599).
                 #[cfg(unix)]
                 crate::robust_rename::robust_rename(
                     crate::robust_rename::CommitAnchor {
@@ -811,9 +820,6 @@ impl ReceiverContext {
                     &file_path,
                     None,
                     |old, new| {
-                        if let Some(result) = fast_io::try_rename_via_io_uring(old, new) {
-                            return result;
-                        }
                         let old_rel = old.strip_prefix(dest_dir).unwrap_or(old);
                         fast_io::renameat_via_sandbox_or_fallback(
                             sandbox.as_deref(),
@@ -862,7 +868,7 @@ impl ReceiverContext {
                     move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
                 });
                 let filter_ref = filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool);
-                if let Err(e) = metadata::apply_xattrs_from_list(
+                if let Err(e) = crate::receiver::apply_xattr_list(
                     &file_path,
                     xattr_list,
                     true,
@@ -1106,7 +1112,7 @@ impl ReceiverContext {
             let recorded_rows = std::mem::take(&mut *self.itemize_rows.borrow_mut());
             let recorded_events = std::mem::take(&mut *self.event_rows.borrow_mut());
             let recorded_no_transfer = std::mem::take(&mut *self.no_transfer_itemize.borrow_mut());
-            stats.io_error |= self.flist_reader_io_error() | self.flist_io_error;
+            stats.io_error |= self.list_io_error_at(segment_idx) | self.flist_io_error;
             let head = if walk_dirs {
                 self.segment_root_head(segment_idx)
             } else {

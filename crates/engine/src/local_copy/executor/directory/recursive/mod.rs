@@ -85,7 +85,30 @@ pub(crate) fn copy_directory_recursive(
         metadata,
         relative,
         root_device,
-        false,
+        ChildWalk::Recursive,
+    )
+}
+
+/// Copies a `-x` mount-point directory without its contents.
+///
+/// upstream: flist.c:1727-1728 make_file() clears FLAG_CONTENT_DIR and sets
+/// FLAG_MOUNT_DIR, so the receiver creates the directory, and
+/// send_if_directory() (flist.c:2111-2112) never lists what is below it.
+fn copy_mount_point_directory(
+    context: &mut CopyContext,
+    source: &Path,
+    destination: &Path,
+    metadata: &fs::Metadata,
+    relative: Option<&Path>,
+) -> Result<bool, LocalCopyError> {
+    copy_directory_recursive_inner(
+        context,
+        source,
+        destination,
+        metadata,
+        relative,
+        None,
+        ChildWalk::Never,
     )
 }
 
@@ -111,8 +134,20 @@ pub(crate) fn copy_directory_walk_one_level(
         metadata,
         relative,
         root_device,
-        true,
+        ChildWalk::OneLevel,
     )
+}
+
+/// Which children a directory frame lists.
+#[derive(Clone, Copy)]
+enum ChildWalk {
+    /// Every level, when `--recursive` is on.
+    Recursive,
+    /// One level even without `--recursive` (upstream flist.c:3003,
+    /// `xfer_dirs && name_type != NORMAL_NAME`).
+    OneLevel,
+    /// None: a `-x` mount point (upstream FLAG_MOUNT_DIR).
+    Never,
 }
 
 fn copy_directory_recursive_inner(
@@ -122,7 +157,7 @@ fn copy_directory_recursive_inner(
     metadata: &fs::Metadata,
     relative: Option<&Path>,
     root_device: Option<u64>,
-    force_walk_one_level: bool,
+    child_walk: ChildWalk,
 ) -> Result<bool, LocalCopyError> {
     // Bound recursion depth before allocating this frame's locals or recursing
     // further. The planner builds each child entry's `relative` as the parent's
@@ -255,7 +290,11 @@ fn copy_directory_recursive_inner(
     let pinned_root_error = context.pinned_anchor_error(source);
     let scans_operand_root = relative.is_none() && context.source_anchor() == Some(source);
     context.set_batch_listing_dir(Some(relative.unwrap_or(Path::new("."))));
-    let walks_children = context.recursive_enabled() || force_walk_one_level;
+    let walks_children = match child_walk {
+        ChildWalk::Recursive => context.recursive_enabled(),
+        ChildWalk::OneLevel => true,
+        ChildWalk::Never => false,
+    };
     let (readdir_buf, scan_root) = context.readdir_buf_with_confined_anchor();
     // Seeded here rather than at the entry loop so a failed enumeration can
     // carry its error to the same end-of-frame re-raise the per-entry failures
@@ -542,6 +581,10 @@ fn copy_directory_recursive_inner(
             {
                 Some(Err(error)) => match context.unusable_parent_cause(&error, destination) {
                     Some(cause) => Err(cause),
+                    None if context.report_refused_parent(&error) => {
+                        directory_failed.set(true);
+                        return Err(error.reported());
+                    }
                     None => return Err(error),
                 },
                 _ if context.implied_dirs_enabled() => fs::create_dir_all(destination),
@@ -628,10 +671,11 @@ fn copy_directory_recursive_inner(
     };
 
     // upstream: flist.c:3003 - global recursion off AND not a trailing-slash
-    // / DOTDIR source: emit the directory entry only and stop. Trailing-slash
-    // sources (`force_walk_one_level`) fall through to walk one level so
-    // upstream's `(xfer_dirs && name_type != NORMAL_NAME)` semantics hold.
-    if !context.recursive_enabled() && !force_walk_one_level {
+    // / DOTDIR source, or a `-x` mount point (flist.c:2111-2112): emit the
+    // directory entry only and stop. Trailing-slash sources
+    // (`ChildWalk::OneLevel`) fall through to walk one level so upstream's
+    // `(xfer_dirs && name_type != NORMAL_NAME)` semantics hold.
+    if !walks_children {
         ensure_directory(context)?;
         if let Some(record) = pending_existing_dir_record.take() {
             context.record(record);
@@ -1143,5 +1187,46 @@ mod tests {
             !dest_meta.contains_key(&dest_dir.join("file.txt")),
             "hardlinked dest metadata must not be cached (mtime can change mid-pass)"
         );
+    }
+
+    /// `--checksum` hashes every candidate, so a candidate behind a link that
+    /// leaves the destination means that a file outside is opened and read.
+    /// The copy refuses the entry later, which hides that read from its output.
+    ///
+    /// upstream: syscall.c:3103-3177 `ds_descend()`.
+    #[cfg(windows)]
+    #[test]
+    fn checksums_do_not_read_a_file_behind_a_windows_link() {
+        let dir = create_tempdir();
+        let source_dir = dir.path().join("src");
+        let dest_dir = dir.path().join("dst");
+        for parent in [&source_dir, &dest_dir.join("real"), &dir.path().join("out")] {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let entry = create_test_entry(source_dir.join("file.txt"), "file.txt", 100);
+        std::fs::write(dest_dir.join("real").join("file.txt"), vec![0u8; 100]).unwrap();
+        std::fs::write(dir.path().join("out").join("file.txt"), vec![0u8; 100]).unwrap();
+        std::os::windows::fs::symlink_dir(r"..\out", dest_dir.join("link")).unwrap();
+        fast_io::confinement::set_entered_destination(&dest_dir).unwrap();
+
+        let plan = DirectoryPlan {
+            planned_entries: vec![PlannedEntry {
+                entry: &entry,
+                relative: PathBuf::from("file.txt"),
+                action: EntryAction::CopyFile,
+                metadata_override: None,
+                attrs: Default::default(),
+            }],
+            keep_names: Vec::new(),
+            deletion_enabled: false,
+            delete_timing: None,
+        };
+        let candidates = |name: &str| {
+            let (pairs, _) = collect_file_pairs_for_checksum(&plan, &dest_dir.join(name), None);
+            pairs.len()
+        };
+
+        assert_eq!(candidates("real"), 1, "a file inside is a candidate");
+        assert_eq!(candidates("link"), 0, "a file outside would be read");
     }
 }

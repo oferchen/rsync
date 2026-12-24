@@ -38,20 +38,6 @@ pub(crate) type SourceFd = std::os::fd::RawFd;
 #[cfg(not(unix))]
 pub(crate) type SourceFd = ();
 
-/// The descriptor of an opened source file, so the xattr re-read can reach
-/// the same entry; `None` where descriptors are not used.
-pub(crate) fn source_fd_of(file: &std::fs::File) -> Option<SourceFd> {
-    #[cfg(unix)]
-    {
-        Some(std::os::fd::AsRawFd::as_raw_fd(file))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = file;
-        None
-    }
-}
-
 /// Context for the generator role during a transfer.
 ///
 /// Holds protocol state, configuration, file list, and filter rules needed
@@ -86,6 +72,13 @@ pub struct GeneratorContext {
     /// valid indices, and `reconstruct_source_path(i)` reproduces the exact
     /// on-disk path the walk recorded for entry `i`.
     pub(crate) source_bases: Vec<Arc<Path>>,
+    /// The file behind each entry of `file_list` (parallel array): the one
+    /// listed, then the one opened for sending. Empty unless
+    /// [`Self::tracks_source_inodes`].
+    ///
+    /// 3.5.2 keeps no such record and compares only size and time before a
+    /// removal (sender.c:451-460); this keeps a file that was never copied.
+    pub(crate) source_inodes: Vec<fast_io::InodeId>,
     /// Send position of each entry in `file_list` (parallel array, filled by
     /// the sort).
     ///
@@ -104,6 +97,10 @@ pub struct GeneratorContext {
     /// base, so caching the last `Arc<Path>` collapses them onto a single shared
     /// allocation without the overhead of a full interning map.
     last_source_base: Option<Arc<Path>>,
+    /// The operand directory entered last; held only in a session that
+    /// removes source files or re-reads xattrs.
+    #[cfg(unix)]
+    pub(in crate::generator) operand_dir: Option<super::operand_dir::OperandDir>,
     /// One-entry interning cache for the entry dirname, used by
     /// [`Self::push_file_item`].
     ///
@@ -211,6 +208,18 @@ pub struct GeneratorContext {
     /// deterministically. `None` by default.
     #[cfg(test)]
     pub(crate) before_source_open: Option<fn(&std::path::Path)>,
+    /// The device `-x` compares a recursed directory against: the device of
+    /// the operand being listed, or of the directory an incremental sub-list
+    /// expands.
+    ///
+    /// upstream: flist.c:107 `filesystem_dev`, set at flist.c:3000-3001 and
+    /// :2591.
+    pub(crate) filesystem_dev: Option<u64>,
+    /// Test-only device override for the `-x` boundary check: returns the
+    /// device to use for a path, or `None` to keep the real one. Lets a test
+    /// place a directory on "another filesystem" without a mount.
+    #[cfg(test)]
+    pub(crate) device_override: Option<fn(&std::path::Path) -> Option<u64>>,
     /// Accumulated deletion statistics received via NDX_DEL_STATS messages.
     /// (upstream: main.c:238-247 `read_del_stats()`)
     pub(crate) delete_stats: DeleteStats,
@@ -321,6 +330,13 @@ pub struct GeneratorContext {
     /// [`Self::filesfrom_owner_walk_active`] does not hold.
     #[cfg(unix)]
     pub(crate) files_from_base: Option<Arc<fast_io::FilesFromBase>>,
+    /// The stat of `.` in the `--files-from` directory just entered, handed to
+    /// the walk of a dot-dir line so `.` is answered from the opened directory
+    /// instead of a second resolution by path.
+    ///
+    /// upstream: flist.c:2927-2948 - change_pathname() enters the directory,
+    /// then the `.` name is stat'd inside it.
+    pub(crate) files_from_dir_metadata: Option<io::Result<fast_io::EntryMetadata>>,
     /// The last whole-file sum sent, which `%C` shows for a transfer
     /// (upstream's `sender_file_sum` global).
     pub(crate) sender_file_sum: std::cell::Cell<[u8; crate::progress::MAX_FILE_SUM_LEN]>,
@@ -431,8 +447,11 @@ impl GeneratorContext {
             config,
             file_list: DualFileList::new(),
             source_bases: Vec::new(),
+            source_inodes: Vec::new(),
             send_positions: Vec::new(),
             last_source_base: None,
+            #[cfg(unix)]
+            operand_dir: None,
             last_dirname: None,
             rooted_names: false,
             filter_chain: FilterChain::empty(),
@@ -453,6 +472,9 @@ impl GeneratorContext {
             lazy_flist_override: None,
             #[cfg(test)]
             before_source_open: None,
+            filesystem_dev: None,
+            #[cfg(test)]
+            device_override: None,
             delete_stats: DeleteStats::new(),
             del_stats_echo: None,
             flist_send_stats: super::FlistSendStats::default(),
@@ -472,6 +494,7 @@ impl GeneratorContext {
             source_roots: Arc::new(fast_io::SourceRoots::new()),
             #[cfg(unix)]
             files_from_base: None,
+            files_from_dir_metadata: None,
             sender_file_sum: std::cell::Cell::new([0; crate::progress::MAX_FILE_SUM_LEN]),
             daemon_log_byte_counts: std::cell::Cell::new((0, 0)),
         }
@@ -700,7 +723,7 @@ impl GeneratorContext {
                 // when `--iconv` is active (`need_unsorted_flist = 1`), both sides
                 // address `flist->files[]` in wire send order rather than sorted
                 // order because converted names may sort differently on the peer.
-                if self.config.connection.iconv.is_some() {
+                if self.config.connection.needs_unsorted_flist() {
                     let range = map.segment_range_for_flat(flat, self.file_list.len());
                     let wire_offset = flat - range.start;
                     Ok(self.send_order(range)[wire_offset])
@@ -952,6 +975,25 @@ impl GeneratorContext {
         }
         self.file_list.push(entry);
         self.source_bases.push(base);
+        if self.tracks_source_inodes() {
+            self.source_inodes.push(fast_io::InodeId::default());
+        }
+    }
+
+    /// Whether `--remove-source-files` needs to know which file each entry is.
+    ///
+    /// Never on Windows, where neither the listing nor the open reports one.
+    pub(crate) const fn tracks_source_inodes(&self) -> bool {
+        cfg!(unix) && self.config.flags.remove_source_files && !self.config.flags.dry_run
+    }
+
+    /// Records the file the entry just pushed was listed from.
+    pub(crate) fn note_listed_source(&mut self, metadata: &fast_io::EntryMetadata) {
+        if let Some(slot) = self.source_inodes.last_mut()
+            && let Some(inode) = fast_io::InodeId::of_entry(metadata)
+        {
+            *slot = inode;
+        }
     }
 
     /// Derives the source base for `full_path`/`name` and interns it against the
@@ -963,6 +1005,12 @@ impl GeneratorContext {
             _ => {
                 let arc: Arc<Path> = Arc::from(base.as_path());
                 self.last_source_base = Some(Arc::clone(&arc));
+                // upstream: flist.c:2929-2937 - the list build leaves the
+                // sender in the last operand's directory. One that vanished
+                // since its entry was read is reported by the request or
+                // the removal that enters it again.
+                #[cfg(unix)]
+                let _ = self.enter_operand_dir(&arc);
                 arc
             }
         }
@@ -1098,13 +1146,43 @@ impl GeneratorContext {
     ///
     /// upstream: `rsync-3.5.2/syscall.c:149-154` `filesfrom_owner_walk_active()`.
     #[cfg(unix)]
-    fn filesfrom_owner_walk_active(&self) -> bool {
+    pub(in crate::generator) fn filesfrom_owner_walk_active(&self) -> bool {
         let flags = &self.config.flags;
-        !self.config.connection.is_daemon_connection
+        self.config.connection.served_module_root().is_none()
             && !flags.copy_links
             && !flags.copy_unsafe_links
             && !flags.copy_dirlinks
             && !fast_io::confinement::session_optout_allowed()
+    }
+
+    /// Checks that the `--files-from` base can be entered, and holds it for the
+    /// entries when the ownership walk is active.
+    ///
+    /// A daemon resolves the base through the confined walk first, so a module
+    /// symlink that leads out of the module is refused with `ELOOP` and nothing
+    /// about its target is reported. Any other sender enters it as it stands;
+    /// under `--confine-root` each entry is then judged and refused.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/flist.c:2799-2803` - `change_dir(argv[0])`
+    /// - `rsync-3.5.2/util1.c:1351-1470` `change_dir()` - the `am_daemon` arms,
+    ///   and the plain `chdir()` of a sender
+    ///
+    /// # Errors
+    ///
+    /// The error `chdir` would report for the base.
+    pub(in crate::generator) fn enter_files_from_base(&mut self, base: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.config.connection.served_module_root().is_some() && self.confine_root().is_some() {
+            fast_io::enter_confined_dir(base)?;
+        }
+        if let Some(error) = engine::local_copy::files_from_base_failure(base) {
+            return Err(error);
+        }
+        #[cfg(unix)]
+        self.hold_files_from_base(base)?;
+        Ok(())
     }
 
     /// Holds the `--files-from` base, the source argument upstream's sender
@@ -1173,6 +1251,12 @@ impl GeneratorContext {
     /// producer of a module confinement root - is itself Unix-only. On non-Unix
     /// this is the plain `read_link` it has always been.
     pub(in crate::generator) fn read_source_link(&self, full_path: &Path) -> io::Result<PathBuf> {
+        // upstream: flist.c:480-481 scan_readlink() - a list entry is read
+        // through the ownership walk.
+        #[cfg(unix)]
+        if let Some(base) = self.files_from_base.as_deref() {
+            return base.read_link(full_path);
+        }
         #[cfg(unix)]
         if let Some(root) = self.confine_root() {
             // oc keeps absolute source paths, so the confinement-relative
@@ -1233,6 +1317,7 @@ impl GeneratorContext {
     pub(crate) fn clear_file_list(&mut self) {
         self.file_list = DualFileList::new();
         self.source_bases.clear();
+        self.source_inodes.clear();
         self.send_positions.clear();
         self.last_source_base = None;
         self.last_dirname = None;
@@ -1367,10 +1452,10 @@ impl GeneratorContext {
     pub(crate) fn open_delta_source(
         &self,
         path: &std::path::Path,
-    ) -> std::io::Result<(std::fs::File, u64)> {
+    ) -> std::io::Result<(std::fs::File, OpenedSource)> {
         let mut file = self.source_open().open(path)?;
-        let size = self.fstat_source_guard(&mut file)?;
-        Ok((file, size))
+        let opened = self.fstat_source_guard(&mut file)?;
+        Ok((file, opened))
     }
 
     /// Opens a whole-file or append source once and resolves its send length.
@@ -1402,7 +1487,7 @@ impl GeneratorContext {
         &self,
         path: &std::path::Path,
         file_size: u64,
-    ) -> std::io::Result<(Box<dyn std::io::Read>, Option<SourceFd>, u64)> {
+    ) -> std::io::Result<(Box<dyn std::io::Read>, Option<SourceFd>, OpenedSource)> {
         #[cfg(target_os = "windows")]
         {
             // 1 MB threshold: completion-port setup has fixed overhead that
@@ -1413,19 +1498,23 @@ impl GeneratorContext {
                 && self.config.write.io_uring_policy != fast_io::IoUringPolicy::Disabled
                 && let Ok(r) = fast_io::iocp_reader_from_path(path, fast_io::IocpPolicy::Auto)
             {
-                return Ok((Box::new(r), None, file_size));
+                let opened = OpenedSource {
+                    size: file_size,
+                    inode: None,
+                };
+                return Ok((Box::new(r), None, opened));
             }
         }
         #[cfg(not(target_os = "windows"))]
         let _ = file_size;
 
         let mut f = self.source_open().open(path)?;
-        let effective_size = self.fstat_source_guard(&mut f)?;
+        let opened = self.fstat_source_guard(&mut f)?;
         #[cfg(unix)]
         let src_fd = Some(std::os::fd::AsRawFd::as_raw_fd(&f));
         #[cfg(not(unix))]
         let src_fd = None;
-        Ok((Box::new(f), src_fd, effective_size))
+        Ok((Box::new(f), src_fd, opened))
     }
 
     /// Fstats the opened source fd, enforces the sender's device guard, and
@@ -1449,7 +1538,7 @@ impl GeneratorContext {
     /// - `sender.c:729-745` - `do_fstat` (exit `RERR_FILEIO` on failure),
     ///   `IS_DEVICE(st.st_mode)` guard (`RERR_PROTOCOL`), and
     ///   `st.st_size = get_device_size(fd, fname)` for a 0-length device.
-    fn fstat_source_guard(&self, file: &mut std::fs::File) -> std::io::Result<u64> {
+    fn fstat_source_guard(&self, file: &mut std::fs::File) -> std::io::Result<OpenedSource> {
         // upstream: sender.c do_fstat - `if (do_fstat(fd, &st) != 0) { io_error
         // |= IOERR_GENERAL; rsyserr(FERROR_XFER, errno, "fstat failed"); ...
         // exit_cleanup(RERR_FILEIO); }`. A do_fstat failure aborts fatally, so
@@ -1464,7 +1553,10 @@ impl GeneratorContext {
         };
         #[cfg(not(unix))]
         let size = metadata.len();
-        Ok(size)
+        Ok(OpenedSource {
+            size,
+            inode: fast_io::InodeId::of(&metadata),
+        })
     }
 
     /// Returns the upstream `missing_args` mode for ENOENT handling.
@@ -1528,6 +1620,43 @@ impl GeneratorContext {
         }
         self.incremental.ndx_map.advance_reclaimed();
     }
+}
+
+/// What the `fstat` of an opened source reported.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenedSource {
+    /// The number of bytes to send.
+    pub(crate) size: u64,
+    /// The file that was opened; `None` where the platform reports none.
+    pub(crate) inode: Option<fast_io::InodeId>,
+}
+
+/// Records in `inodes` the file that was opened to send entry `ndx`. Takes the
+/// column alone: the send loop holds the entry borrowed from the file list.
+pub(crate) fn note_opened_source(
+    inodes: &mut [fast_io::InodeId],
+    ndx: usize,
+    opened: Option<fast_io::InodeId>,
+) {
+    if let Some(slot) = inodes.get_mut(ndx)
+        && let Some(inode) = opened
+    {
+        *slot = inode;
+    }
+}
+
+/// Applies the order a sort gave the list from `start` to the parallel
+/// `inodes`: `positions` holds the old offset of each entry now there.
+pub(crate) fn reorder_source_inodes(
+    inodes: &mut Vec<fast_io::InodeId>,
+    start: usize,
+    positions: &[u32],
+) {
+    if inodes.is_empty() {
+        return;
+    }
+    let unsorted = inodes.split_off(start);
+    inodes.extend(positions.iter().map(|&old| unsorted[old as usize]));
 }
 
 /// Joins an interned source base with an entry's relative name to reproduce the

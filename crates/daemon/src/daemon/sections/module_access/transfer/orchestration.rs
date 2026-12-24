@@ -59,14 +59,22 @@ fn refuse_unsupported_peer_protocol(
 /// The hook is armed only once its directive has been expanded, which is
 /// upstream's fork point (`ctx.post_xfer_command`); an abort before it runs
 /// nothing, as a refusal before upstream's fork does.
+///
+/// A process forked by [`fork_transfer_process`] only makes sure that it exits
+/// with `exit_status`: the waiting process runs the hook.
 fn run_post_xfer_finalizer(
-    ctx: &ModuleRequestContext<'_>,
+    ctx: &mut ModuleRequestContext<'_>,
     module: &ModuleRuntime,
     host_name: &str,
     user_name: Option<&str>,
     client_args: &[String],
     exit_status: i32,
 ) {
+    if waiting_process().is_some() {
+        ctx.session_exit_code
+            .get_or_insert(SessionExit::Reported(ExitCode::from_raw(exit_status)));
+        return;
+    }
     let Some(command) = ctx.post_xfer_command.as_deref() else {
         return;
     };
@@ -83,6 +91,83 @@ fn run_post_xfer_finalizer(
     run_post_xfer_exec(command, &xfer_ctx, exit_status, ctx.log_sink);
 }
 
+/// The descriptor of the client's connection, unless that is the process's
+/// standard input and output.
+#[cfg(unix)]
+fn client_socket_fd(stream: &DaemonStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+
+    let socket = stream.tcp_stream().map(AsRawFd::as_raw_fd);
+    #[cfg(feature = "quic")]
+    let socket = socket.or_else(|| stream.quic_relay_stream().map(AsRawFd::as_raw_fd));
+    socket
+}
+
+/// Forks the process that runs the rest of the session, while this one waits
+/// to run `command` with its exit status. Only the new process returns.
+///
+/// The hook then runs however the transfer ends, also after an abort or a
+/// SIGKILL. A session that is a thread of the listener cannot be forked and
+/// keeps running the hook itself.
+///
+/// The session has no other thread here: the drain reader, the signal watcher
+/// and the transfer's own threads all start after the module is confined.
+///
+/// upstream: clientserver.c:968-995
+#[cfg(unix)]
+fn fork_transfer_process(
+    ctx: &mut ModuleRequestContext<'_>,
+    module: &ModuleRuntime,
+    host_name: &str,
+    user_name: Option<&str>,
+) -> io::Result<()> {
+    if ctx.post_xfer_command.is_none() {
+        return Ok(());
+    }
+    if !SESSION_PROCESS.load(Ordering::Relaxed) {
+        return require_unconfined_session(&module.definition);
+    }
+    let Some(command) = ctx.post_xfer_command.take() else {
+        return Ok(());
+    };
+    debug_assert_single_threaded();
+    let waiting = std::process::id();
+    let transfer_pid = match platform::session_fork::fork_session()? {
+        platform::session_fork::ForkSide::Child => {
+            WAITING_PROCESS.store(waiting, Ordering::Relaxed);
+            return Ok(());
+        }
+        platform::session_fork::ForkSide::Parent { child_pid } => child_pid,
+    };
+
+    // The client must see the end of the connection when the transfer process
+    // ends, not when the hook does. Under inetd or a remote shell the
+    // connection is also this process's standard input and output. Its standard
+    // error stays, for the hook: a remote shell shows it to the user.
+    let socket = client_socket_fd(ctx.reader.get_ref());
+    platform::session_fork::close_inherited_listeners(socket.as_slice());
+    let null = OpenOptions::new().read(true).write(true).open("/dev/null");
+    let replaced =
+        null.and_then(|null| platform::session_fork::replace_stdin_and_stdout(&null, &null));
+    if let Err(error) = replaced
+        && let Some(log) = ctx.log_sink
+    {
+        let text = format!("cannot open /dev/null: {error}");
+        log_message(log, &rsync_warning!(text).with_role(Role::Daemon));
+    }
+
+    let xfer_ctx = XferExecContext {
+        module_name: &module.name,
+        module_path: &module.path,
+        host_addr: ctx.peer.text(),
+        host_name,
+        user_name,
+        request: ctx.request,
+        client_args: &[],
+    };
+    wait_for_transfer(transfer_pid, &command, &xfer_ctx, ctx.log_sink);
+}
+
 /// Logs a refused shell hook; the session then ends with nothing sent.
 ///
 /// The hook may be an access check, so a template whose substitution carries
@@ -92,7 +177,9 @@ fn run_post_xfer_finalizer(
 ///
 /// upstream: `loadparm.c:267-274` - `rprintf(FLOG, ...)` then
 /// `exit_cleanup(RERR_UNSUPPORTED)`.
-fn refuse_shell_hook(ctx: &ModuleRequestContext<'_>, refusal: &ShellHookRefusal) {
+fn refuse_shell_hook(ctx: &mut ModuleRequestContext<'_>, refusal: &ShellHookRefusal) {
+    let exit = ExitCode::from_raw(RERR_UNSUPPORTED_EXIT_CODE);
+    *ctx.session_exit_code = Some(SessionExit::Refused(exit));
     if let Some(log) = ctx.log_sink {
         let message =
             rsync_error!(RERR_UNSUPPORTED_EXIT_CODE, refusal.log_line()).with_role(Role::Daemon);
@@ -104,12 +191,50 @@ fn refuse_shell_hook(ctx: &ModuleRequestContext<'_>, refusal: &ShellHookRefusal)
 ///
 /// The discriminants are upstream's read order in the `||` chain at
 /// clientserver.c:959-960.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Hook {
     EarlyExec,
     PreXferExec,
     PostXferExec,
     NameConverter,
+}
+
+/// Ends a session whose hook process could not be started.
+///
+/// upstream: clientserver.c:1021-1025, :1030-1034
+fn abort_hook_start(
+    ctx: &mut ModuleRequestContext<'_>,
+    module: &ModuleRuntime,
+    host_name: &str,
+    user_name: Option<&str>,
+    hook: Hook,
+    cause: &io::Error,
+) -> io::Result<()> {
+    let text = if hook == Hook::NameConverter {
+        "name-converter exec preparation failed"
+    } else {
+        "pre-xfer exec preparation failed"
+    };
+    if let Some(log) = ctx.log_sink {
+        let line = logging::rsyserr_io("rsync", "Receiver", text, cause);
+        log_message(log, &rsync_info!(line).with_role(Role::Daemon));
+    }
+    send_error(
+        ctx.reader.get_mut(),
+        ctx.limiter,
+        &AtError::message(text.to_string()),
+        SessionExit::Aborted,
+        ctx.session_exit_code,
+    )?;
+    run_post_xfer_finalizer(
+        ctx,
+        module,
+        host_name,
+        user_name,
+        &[],
+        MODULE_ABORT_EXIT_CODE,
+    );
+    Ok(())
 }
 
 /// A module's exec-hook directives, each expanded at most once.
@@ -388,6 +513,23 @@ fn process_approved_module(
             return Ok(());
         }
         ctx.post_xfer_command = hooks.take(Hook::PostXferExec);
+        #[cfg(unix)]
+        if let Err(error) =
+            fork_transfer_process(ctx, module, &hook_host_name, auth_user.as_deref())
+        {
+            // upstream: clientserver.c:969-973
+            if let Some(log) = ctx.log_sink {
+                let text = logging::rsyserr_io("rsync", "Receiver", "fork failed", &error);
+                log_message(log, &rsync_info!(text).with_role(Role::Daemon));
+            }
+            return send_error(
+                ctx.reader.get_mut(),
+                ctx.limiter,
+                &AtError::message("fork failed".to_string()),
+                SessionExit::Aborted,
+                ctx.session_exit_code,
+            );
+        }
         if let Err(refusal) = hooks.expand(Hook::EarlyExec, &hook_vars) {
             refuse_shell_hook(ctx, &refusal);
             run_post_xfer_finalizer(
@@ -492,6 +634,12 @@ fn process_approved_module(
         }
     }
 
+    let mut pre_xfer = None;
+    let mut name_converter = None;
+    #[cfg(unix)]
+    let mut foreign = Vec::from_iter(client_socket_fd(ctx.reader.get_ref()));
+    #[cfg(not(unix))]
+    let mut foreign = Vec::new();
     if exec_enabled {
         for hook in [Hook::PreXferExec, Hook::NameConverter] {
             if let Err(refusal) = hooks.expand(hook, &hook_vars) {
@@ -506,10 +654,31 @@ fn process_approved_module(
                 );
                 return Ok(());
             }
+            let Some(command) = hooks.take(hook) else {
+                continue;
+            };
+            let hook_ctx = XferExecContext {
+                module_name: &module.name,
+                module_path: &module.path,
+                host_addr: ctx.peer.text(),
+                host_name: &hook_host_name,
+                user_name: auth_user.as_deref(),
+                request: EARLY_EXEC_REQUEST,
+                client_args: &[],
+            };
+            match PreparedHook::prepare(command, &module.definition, &hook_ctx, &foreign) {
+                Ok(prepared) if hook == Hook::PreXferExec => {
+                    foreign.extend(prepared.pipe_fds());
+                    pre_xfer = Some(prepared);
+                }
+                Ok(prepared) => name_converter = Some(prepared),
+                Err(error) => {
+                    let user = auth_user.as_deref();
+                    return abort_hook_start(ctx, module, &hook_host_name, user, hook, &error);
+                }
+            }
         }
     }
-    let pre_xfer_command = hooks.take(Hook::PreXferExec).filter(|_| exec_enabled);
-    let name_converter_command = hooks.take(Hook::NameConverter).filter(|_| exec_enabled);
 
     // upstream: clientserver.c:1054-1127 - chroot + setgid + setuid run BEFORE
     // `@RSYNCD: OK` (:1152), so their `@ERROR: chroot/setgid/setuid failed`
@@ -601,9 +770,10 @@ fn process_approved_module(
     // input and sends its argv, which we read next.
     send_daemon_ok(ctx.reader.get_mut(), ctx.limiter, ctx.messages)?;
 
-    let client_args = match read_and_log_client_args(ctx, negotiated_protocol, module.timeout)? {
-        Some(args) => args,
-        None => return Ok(()),
+    let Some((client_args, unsorted_flist)) =
+        read_and_log_client_args(ctx, negotiated_protocol, module.timeout)?
+    else {
+        return Ok(());
     };
 
     // upstream: clientserver.c:1297-1298 - the client's forwarded `--timeout`
@@ -616,14 +786,24 @@ fn process_approved_module(
     // borrow is released before the FSM transition mutates ctx.conn_state.
     let host_name_owned = ctx.host_display().to_owned();
 
+    let hook_request = if pre_xfer.is_some() || name_converter.is_some() {
+        HookRequest::new(
+            &client_args,
+            &module.name,
+            privilege_outcome.session_root().unwrap_or(&module.path),
+            module.sanitize_paths(),
+        )
+    } else {
+        HookRequest::default()
+    };
     let xfer_ctx = XferExecContext {
         module_name: &module.name,
         module_path: &module.path,
         host_addr: ctx.peer.text(),
         host_name: &host_name_owned,
         user_name: auth_user.as_deref(),
-        request: ctx.request,
-        client_args: &client_args,
+        request: &hook_request.request,
+        client_args: &hook_request.arguments,
     };
 
     // upstream: clientserver.c:1184-1187 - the pre-xfer hook is handed the
@@ -632,8 +812,21 @@ fn process_approved_module(
     // post-OK fatal exit with a refused option (:1254-1268), and wins over it:
     // `err_msg` is printed in preference to option_error(). So the hook runs
     // here, ahead of the refuse-options and read-only/write-only checks.
-    if let Some(expanded_command) = pre_xfer_command.as_deref() {
-        let failure = match run_pre_xfer_exec(expanded_command, &xfer_ctx) {
+    let pre_xfer = pre_xfer.map(|hook| match hook {
+        #[cfg(unix)]
+        PreparedHook::Waiting(hook) => hook.finish(&hook_request),
+        PreparedHook::Deferred(command) => run_pre_xfer_exec(&command, &xfer_ctx),
+    });
+    // upstream: clientserver.c:1189-1190 - the converter gets its arguments
+    // here, before the hook's verdict (:1263) or any later refusal is reported,
+    // so it also runs for a client that is refused.
+    #[cfg(unix)]
+    let name_converter = name_converter.map(|hook| match hook {
+        PreparedHook::Waiting(hook) => Ok(NameConverter::from_hook(hook, &hook_request)),
+        PreparedHook::Deferred(command) => NameConverter::spawn(&command),
+    });
+    if let Some(outcome) = pre_xfer {
+        let failure = match outcome {
             Ok(failure) => failure,
             // upstream: clientserver.c:1021-1024 - a hook that cannot be started
             // is logged with its errno and reported by this fixed text.
@@ -672,13 +865,16 @@ fn process_approved_module(
                     log_message(log, &rsync_info!(line.to_owned()).with_role(Role::Daemon));
                 }
             }
-            finalize_post_ok_protocol_for_error(ctx, negotiated_protocol, &client_args)?;
-            send_multiplexed_error_and_exit(
-                ctx.reader.get_mut(),
-                ctx.limiter,
-                payload,
-                RERR_UNSUPPORTED_EXIT_CODE,
-                ctx.session_exit_code,
+            refuse_post_handshake(
+                ctx,
+                PostOkRefusal {
+                    cause: payload,
+                    exit_code: RERR_UNSUPPORTED_EXIT_CODE,
+                    point: RefusalPoint::Arguments,
+                },
+                negotiated_protocol,
+                &client_args,
+                &client_args,
             )?;
             run_post_xfer_finalizer(
                 ctx,
@@ -710,15 +906,20 @@ fn process_approved_module(
     // post-OK `read_args()` round-trip; this is the only refusal point.
     //
     // Because `@RSYNCD: OK` has already been emitted, the client has switched
-    // to multiplexed input. The error must travel as `MSG_ERROR_XFER` +
+    // to multiplexed input. A listening daemon's error must travel as `MSG_ERROR_XFER` +
     // `MSG_ERROR_EXIT` frames; raw `@ERROR:` text would surface on the
     // receiver as `unexpected tag 77` (the 'T' from "The server ..." minus
     // `MPLEX_BASE = 7`). upstream: clientserver.c:1260 io_start_multiplex_out
     // immediately followed by `rwrite(FERROR, ...)`.
     if let Some(refused) = refused_client_arg(module, &client_args) {
         let host_owned = ctx.host_display().to_owned();
-        let result =
-            handle_refused_option_post_handshake(ctx, &refused, negotiated_protocol, &client_args);
+        let result = handle_refused_option_post_handshake(
+            ctx,
+            module,
+            &refused,
+            negotiated_protocol,
+            &client_args,
+        );
         // upstream: clientserver.c:1164-1170 - parse_arguments() rejecting a
         // refused option runs after the post-xfer-exec fork point and exits
         // via exit_cleanup(RERR_UNSUPPORTED), which the waiting parent
@@ -743,14 +944,15 @@ fn process_approved_module(
     // must reject pulls.
     //
     // Both upstream checks fire after `setup_protocol()` and
-    // `io_start_multiplex_out()`, so the error must be framed as
+    // `io_start_multiplex_out()`, so a listening daemon's error must be framed as
     // `MSG_ERROR_XFER` + `MSG_ERROR_EXIT` rather than written as a raw line.
     // The `@RSYNCD: OK` acknowledgement already flipped the client to
     // multiplexed input; a raw `ERROR: ...\n` line would be decoded as a
     // 4-byte frame header and desync the stream
     // (`invalid multi-message 102 (code 12)`).
     // `handle_access_denied_post_handshake` finishes the post-OK protocol
-    // setup, then emits the framed error and exit code.
+    // setup, then reports the error and exit code by the route the daemon has
+    // (`refuse_post_handshake`).
     //
     // upstream: clientserver.c:809 seeds `read_only = lp_read_only(i)`;
     // auth_server() (authenticate.c:436-441) then overrides it from the
@@ -843,12 +1045,9 @@ fn process_approved_module(
         return Ok(());
     };
 
-    // Spawn the name converter after privilege reduction so it runs with
-    // reduced privileges inside the chroot. Deviation from upstream:
-    // clientserver.c:1024-1031 starts it before the chroot and privilege drop.
     #[cfg(unix)]
-    let _name_converter_guard = if let Some(expanded) = name_converter_command {
-        match NameConverter::spawn(&expanded) {
+    let _name_converter_guard = if let Some(started) = name_converter {
+        match started {
             Ok(nc) => Some(install_name_converter(nc)),
             Err(err) => {
                 if let Some(log) = ctx.log_sink {
@@ -886,7 +1085,7 @@ fn process_approved_module(
     };
 
     #[cfg(not(unix))]
-    let _ = name_converter_command;
+    let _ = name_converter;
     #[cfg(windows)]
     let _name_converter_guard = Some(install_windows_name_converter());
 
@@ -899,23 +1098,9 @@ fn process_approved_module(
     let effective_module;
     // An unchrooted module whose root is now the working directory is served
     // as `.`; see `enter_pinned_module_root`.
-    let config_module = if let Some(served_root) = privilege_outcome.served_root.as_deref() {
-        effective_module = ModuleRuntime::from(chroot_adjusted_definition(
-            &module.definition,
-            Some(served_root),
-        ));
-        &effective_module
-    } else if privilege_outcome.chroot_applied {
-        effective_module = ModuleRuntime::from(chroot_adjusted_definition(
-            &module.definition,
-            privilege_outcome.inner_module_path.as_deref(),
-        ));
-        &effective_module
-    } else if let Some(anchored_root) = privilege_outcome.anchored_root.as_deref() {
-        effective_module = ModuleRuntime::from(chroot_adjusted_definition(
-            &module.definition,
-            Some(anchored_root),
-        ));
+    let config_module = if let Some(root) = privilege_outcome.session_root() {
+        effective_module =
+            ModuleRuntime::from(chroot_adjusted_definition(&module.definition, Some(root)));
         &effective_module
     } else {
         module
@@ -941,6 +1126,7 @@ fn process_approved_module(
     let mut config = match build_server_config(
         ctx,
         &client_args,
+        unsorted_flist,
         config_module,
         &served_root,
         negotiated_protocol,

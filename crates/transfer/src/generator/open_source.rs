@@ -143,7 +143,7 @@ impl SourceOpen {
     pub(crate) fn prefetch(
         &self,
         requests: &[fast_io::PrefetchRequest<'_>],
-    ) -> Vec<Option<Vec<u8>>> {
+    ) -> Vec<Option<fast_io::PrefetchedSource>> {
         // A walked `--files-from` entry has no batched equivalent; leaving
         // every request to the synchronous open keeps the walk the only
         // resolver.
@@ -160,6 +160,37 @@ impl SourceOpen {
         fast_io::prefetch_sources(open, noatime, requests)
     }
 
+    /// Checks that `base`, the directory of the operand an entry came from,
+    /// is still reached without leaving the confinement root. Without a root,
+    /// or for the root itself, there is nothing to check.
+    ///
+    /// upstream: `util1.c:1430-1452` - `change_dir()` enters it through
+    /// `secure_relative_dirfd()` when an unchrooted daemon serves the module.
+    #[cfg(all(unix, feature = "xattr"))]
+    pub(crate) fn check_operand_dir(&self, base: &Path) -> io::Result<()> {
+        match self.confine_root.as_deref() {
+            Some(root) => match base.strip_prefix(root.root()) {
+                Ok(relative) => root.check_dir(relative),
+                Err(_) => Ok(()),
+            },
+            None => Ok(()),
+        }
+    }
+
+    /// Enters the operand directory `base` beneath the module root and holds
+    /// it.
+    ///
+    /// upstream: `util1.c:1430-1450` - `secure_relative_dirfd()`, `fchdir()`.
+    #[cfg(unix)]
+    pub(crate) fn enter_operand_dir(&self, base: &Path) -> io::Result<fast_io::EnteredDir> {
+        if let Some(root) = self.confine_root.as_deref()
+            && let Ok(relative) = base.strip_prefix(root.root())
+        {
+            return root.enter_dir(relative);
+        }
+        fast_io::EnteredDir::enter(base)
+    }
+
     /// Opens `path` under this policy.
     ///
     /// upstream: `rsync-3.5.2/sender.c:687-691` - the confined pair
@@ -169,6 +200,14 @@ impl SourceOpen {
         #[cfg(test)]
         if let Some(hook) = self.before_open {
             hook(path);
+        }
+        // upstream: sender.c:700-701 - a list entry opens through the ownership
+        // walk from the held base, never beneath a pinned root. The base is
+        // held only where no module applies, and the walk judges the
+        // confinement root itself.
+        #[cfg(unix)]
+        if let Some(base) = self.files_from.as_deref() {
+            return base.open_read(path, self.noatime);
         }
         #[cfg(unix)]
         if let Some(root) = self.confine_root.as_deref() {
@@ -191,12 +230,6 @@ impl SourceOpen {
             // happen for a legitimate daemon transfer; fail safe by falling
             // through to the O_NOFOLLOW open rather than following symlinks.
         }
-        // upstream: sender.c:700-701 - a list entry opens through the ownership
-        // walk from the held base, never beneath a pinned root.
-        #[cfg(unix)]
-        if let Some(base) = self.files_from.as_deref() {
-            return base.open_read(path, self.noatime);
-        }
         // upstream: sender.c:702-712 - a path beneath a pinned source root is
         // opened beneath it; any other path falls through to the leaf-only
         // open, which is sender_open_confined(NULL, fname) against the cwd
@@ -218,73 +251,6 @@ impl SourceOpen {
     }
 }
 
-impl SourceOpen {
-    /// Whether a symlinked leaf is followed (`--copy-links` /
-    /// `--copy-unsafe-links`), so the descriptor [`Self::open`] returns may be
-    /// a symlink's target rather than the entry itself.
-    #[cfg(all(target_os = "linux", feature = "xattr"))]
-    pub(crate) fn follows_symlinks(&self) -> bool {
-        self.follow_symlinks
-    }
-
-    /// Re-reads attribute `local_name` of `path`'s entry itself, a final
-    /// symlink never followed whatever the symlink mode: the parent through
-    /// the same resolver [`Self::open`] uses, the leaf looked up in it, and
-    /// nothing of the entry opened. With no root, or with no descriptor read,
-    /// the path itself is read. A refused parent is the query's error.
-    ///
-    /// upstream: `xattrs.c:199-200` - the request re-read is
-    /// `sys_lgetxattr(fname)`, which needs no read permission and reads the
-    /// entry, never its target.
-    #[cfg(all(target_os = "linux", feature = "xattr"))]
-    pub(crate) fn reread_xattr(
-        &self,
-        path: &Path,
-        local_name: &[u8],
-        expected_len: usize,
-    ) -> metadata::StagedRead {
-        use metadata::RereadSource;
-        use std::os::fd::AsFd;
-        #[cfg(test)]
-        if let Some(hook) = self.before_open {
-            hook(path);
-        }
-        let beneath = |dir: std::os::fd::BorrowedFd<'_>, leaf: &std::ffi::OsStr| {
-            metadata::reread_xattr(
-                RereadSource::Beneath { dir, leaf },
-                local_name,
-                expected_len,
-            )
-        };
-        let by_path = || metadata::reread_xattr(RereadSource::Path(path), local_name, expected_len);
-        if !fast_io::xattr::fd_reads_supported() {
-            return by_path();
-        }
-        let reached = if let Some(root) = self.confine_root.as_deref()
-            && let Ok(relative) = path.strip_prefix(root.root())
-        {
-            root.with_entry(relative, beneath)
-        } else if let Some(base) = self.files_from.as_deref() {
-            base.with_entry(path, beneath)
-        } else if let Some(held) = self
-            .pinned_roots
-            .as_deref()
-            .and_then(|roots| roots.held_root(path))
-        {
-            held.and_then(|held| {
-                fast_io::confined_open::with_entry_beneath(
-                    held.anchor.as_fd(),
-                    &held.relative,
-                    beneath,
-                )
-            })
-        } else {
-            return by_path();
-        };
-        reached.unwrap_or_else(metadata::StagedRead::Query)
-    }
-}
-
 /// Batches `requests` under the pinned source roots: one batch per held root,
 /// anchored at its descriptor, and one leaf-only batch for the paths no root
 /// covers. A root that fails its identity check is left to the synchronous
@@ -298,7 +264,7 @@ fn prefetch_beneath_roots(
     uncovered: fast_io::PrefetchOpen<'_>,
     noatime: bool,
     requests: &[fast_io::PrefetchRequest<'_>],
-) -> Vec<Option<Vec<u8>>> {
+) -> Vec<Option<fast_io::PrefetchedSource>> {
     use std::os::fd::AsFd;
     let mut out = vec![None; requests.len()];
     let mut plain = Vec::new();
@@ -349,7 +315,11 @@ fn prefetch_beneath_roots(
 
 /// Writes each batched result back to its slot in the caller's request order.
 #[cfg(unix)]
-fn scatter(out: &mut [Option<Vec<u8>>], slots: &[usize], data: Vec<Option<Vec<u8>>>) {
+fn scatter(
+    out: &mut [Option<fast_io::PrefetchedSource>],
+    slots: &[usize],
+    data: Vec<Option<fast_io::PrefetchedSource>>,
+) {
     for (&slot, data) in slots.iter().zip(data) {
         out[slot] = data;
     }
@@ -447,35 +417,6 @@ fn try_open_noatime(_path: &Path) -> io::Result<Option<fs::File>> {
 mod tests {
     use super::*;
     use std::io::Read;
-
-    /// With no pinned or confined root the entry is still read itself, in
-    /// either symlink mode: a final symlink is the link, not its target, as
-    /// `lgetxattr(2)` by path reads it.
-    /// upstream: xattrs.c:199-200 get_xattr_data().
-    #[cfg(all(target_os = "linux", feature = "xattr"))]
-    #[test]
-    fn reread_without_roots_reads_a_symlink_itself() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("f");
-        std::fs::write(&target, b"data").unwrap();
-        xattr::set(&target, "user.t", b"v").expect("the temp filesystem must store user xattrs");
-        std::os::unix::fs::symlink("f", dir.path().join("link")).unwrap();
-        for follow_symlinks in [false, true] {
-            let open = SourceOpen::new(None, None, follow_symlinks, false);
-            assert!(
-                matches!(open.reread_xattr(&target, b"user.t", 1), metadata::StagedRead::Value(v) if v == b"v"),
-                "follow_symlinks={follow_symlinks}: the file's own value"
-            );
-            match open.reread_xattr(&dir.path().join("link"), b"user.t", 1) {
-                metadata::StagedRead::Query(error) => {
-                    assert_eq!(error.raw_os_error(), Some(fast_io::errno::ENODATA));
-                }
-                other => panic!(
-                    "follow_symlinks={follow_symlinks}: the link itself, not its target: {other:?}"
-                ),
-            }
-        }
-    }
 
     #[test]
     fn open_source_with_noatime_disabled_returns_readable_handle() {

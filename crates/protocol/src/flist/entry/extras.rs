@@ -64,8 +64,8 @@ pub(super) struct FileEntryExtras {
     /// entry's mode implies. Unused on the receiver side.
     pub(super) sender_acl_slot: Option<u32>,
     /// The name exactly as read from the wire, kept only on non-Unix targets
-    /// and only when it is not valid UTF-8: the `PathBuf` there holds a lossy
-    /// copy, so this is the one place the received bytes survive. See
+    /// and only when the `PathBuf` there cannot hold it: a name that is not
+    /// valid UTF-8 or, on Windows, one with a colon. See
     /// `FileEntry::wire_name`.
     #[cfg(not(unix))]
     pub(super) wire_name: Option<Box<[u8]>>,

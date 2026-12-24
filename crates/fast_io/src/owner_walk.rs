@@ -848,7 +848,7 @@ pub fn owner_trusted_parent_kind(
 
 /// [`owner_trusted_parent_kind`] with a relative `path` walked from `base`
 /// instead of the process cwd; an absolute `path` ignores `base`.
-fn owner_trusted_parent_from(
+pub(crate) fn owner_trusted_parent_from(
     path: &Path,
     kind: crate::confinement::PathKind,
     base: Option<&WalkBase<'_>>,
@@ -1455,6 +1455,40 @@ pub fn operator_open_dir(path: &Path) -> io::Result<OwnedFd> {
         Mode::empty(),
         crate::confinement::PathKind::Ancillary,
     )
+}
+
+/// Open the source directory `path` for a session with a confinement root:
+/// the ownership walk, then the root judges where it landed.
+///
+/// The ownership rule alone would follow a module's own symlink that leads out
+/// of the module, because its owner is trusted.
+///
+/// Returns the directory and its physical path, `None` without a root.
+///
+/// # Errors
+///
+/// `ELOOP` when a component is an untrusted-owner symlink or the resolved path
+/// lies outside the confinement root; otherwise as for [`operator_open_dir`].
+pub fn enter_confined_dir(path: &Path) -> io::Result<(OwnedFd, Option<PathBuf>)> {
+    let mut landed = None;
+    let dir = owner_walk_open_tracked(
+        path,
+        traversal_dir_flags(),
+        Mode::empty(),
+        crate::confinement::PathKind::Confined,
+        None,
+        &mut landed,
+    )?;
+    if landed.as_deref().is_some_and(|abs| {
+        crate::confinement::outside_session_root(
+            abs,
+            crate::confinement::PathKind::Confined,
+            crate::confinement::Arrival::Final,
+        )
+    }) {
+        return Err(io::Error::from_raw_os_error(libc::ELOOP));
+    }
+    Ok((dir, landed))
 }
 
 /// Open the destination a non-daemon receiver enters, through the ownership

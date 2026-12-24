@@ -319,41 +319,20 @@ pub fn read_xattrs_for_wire(
 #[cfg(unix)]
 pub use fast_io::xattr_staged::StagedRead;
 
-/// Where [`reread_xattr`] reads a requested value from. Every source is the
-/// entry itself: a final symlink is never followed, as upstream's
-/// `lgetxattr(2)` never follows it.
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug)]
-pub enum RereadSource<'a> {
-    /// The entry by path, read without following a final symlink.
-    Path(&'a Path),
-    /// The sender's own read descriptor, open on the entry, read through it
-    /// so nothing is reopened.
-    #[cfg(target_os = "linux")]
-    Descriptor(std::os::fd::RawFd),
-    /// The entry `leaf` names in the directory open as `dir`, a confined
-    /// parent: nothing of the entry is opened and a symlinked `leaf` is not
-    /// followed.
-    #[cfg(target_os = "linux")]
-    Beneath {
-        /// The entry's parent directory.
-        dir: std::os::fd::BorrowedFd<'a>,
-        /// The entry's name in `dir`, one component.
-        leaf: &'a std::ffi::OsStr,
-    },
-}
-
-/// Re-reads attribute `local_name` - the name the file-list read found on
-/// the entry, as upstream's `rxa->name` - from `source`, reporting the stage
-/// that failed.
+/// Re-reads attribute `local_name` of the entry at `path`, reporting the
+/// stage that failed.
+///
+/// `local_name` is the name the file-list read found on the entry, as
+/// upstream's `rxa->name`. A final symlink is read itself, never followed.
 ///
 /// On Linux one read into a buffer of `expected_len` bytes - the value's
 /// length on the wire - returns a value of that length or shorter; a value
 /// that grew, a failed read and a length of 0 fall back to upstream's size
 /// query and read, so what is reported is unchanged. Elsewhere every read
-/// is that query and read. On macOS the read continues a resource fork past the kernel's 64 MiB
-/// single-call ceiling, as upstream's `sys_lgetxattr()` does. Other
-/// platforms without a staged reader report every failure at the query.
+/// is that query and read. On macOS the read continues a resource fork past
+/// the kernel's 64 MiB single-call ceiling, as upstream's `sys_lgetxattr()`
+/// does. Other platforms without a staged reader report every failure at the
+/// query.
 ///
 /// # Upstream Reference
 ///
@@ -363,41 +342,28 @@ pub enum RereadSource<'a> {
 ///   `sys_lgetxattr`, the entry itself, in two calls
 #[cfg(unix)]
 #[must_use]
-pub fn reread_xattr(
-    source: RereadSource<'_>,
-    local_name: &[u8],
-    expected_len: usize,
-) -> StagedRead {
+pub fn reread_xattr(path: &Path, local_name: &[u8], expected_len: usize) -> StagedRead {
     #[cfg(target_os = "linux")]
-    use std::os::unix::ffi::OsStrExt;
-    #[cfg(not(target_os = "linux"))]
-    let _ = expected_len;
-    match source {
-        #[cfg(target_os = "linux")]
-        RereadSource::Path(path) => fast_io::xattr::read_staged(
+    {
+        use std::os::unix::ffi::OsStrExt;
+        fast_io::xattr::read_staged(
             fast_io::xattr::XattrTarget::NoFollow(path),
             std::ffi::OsStr::from_bytes(local_name),
             expected_len,
-        ),
-        #[cfg(target_os = "linux")]
-        RereadSource::Descriptor(fd) => {
-            fast_io::xattr::read_staged_fd(fd, local_name, expected_len)
-        }
-        #[cfg(target_os = "linux")]
-        RereadSource::Beneath { dir, leaf } => {
-            fast_io::xattr::read_staged_at(dir, leaf, local_name, expected_len)
-        }
-        #[cfg(target_os = "macos")]
-        RereadSource::Path(path) => fast_io::xattr_macos::read_staged(path, local_name),
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        RereadSource::Path(path) => {
-            match crate::xattr_unix::read_attribute(path, local_name, false) {
-                Ok(Some(value)) => StagedRead::Value(value),
-                Ok(None) => {
-                    StagedRead::Query(io::Error::from_raw_os_error(fast_io::errno::ENOATTR))
-                }
-                Err(error) => StagedRead::Query(error),
-            }
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = expected_len;
+        fast_io::xattr_macos::read_staged(path, local_name)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = expected_len;
+        match crate::xattr_unix::read_attribute(path, local_name, false) {
+            Ok(Some(value)) => StagedRead::Value(value),
+            Ok(None) => StagedRead::Query(io::Error::from_raw_os_error(fast_io::errno::ENOATTR)),
+            Err(error) => StagedRead::Query(error),
         }
     }
 }
@@ -3191,15 +3157,11 @@ mod tests {
         require_xattrs(&path);
         let value = [b'v'; 40];
         write_attribute(&path, b"user.rsync.user.oc_hidden", &value, false).expect("set");
-        match reread_xattr(
-            RereadSource::Path(&path),
-            b"user.rsync.user.oc_hidden",
-            value.len(),
-        ) {
+        match reread_xattr(&path, b"user.rsync.user.oc_hidden", value.len()) {
             StagedRead::Value(got) => assert_eq!(got, value),
             other => panic!("the disguised value is found, got {other:?}"),
         }
-        match reread_xattr(RereadSource::Path(&path), b"user.oc_hidden", value.len()) {
+        match reread_xattr(&path, b"user.oc_hidden", value.len()) {
             StagedRead::Query(error) => {
                 assert_eq!(error.raw_os_error(), Some(fast_io::errno::ENODATA));
             }
@@ -3221,11 +3183,7 @@ mod tests {
         let value: Vec<u8> = (0..FETCH_LIMIT + 4096).map(|i| (i % 251) as u8).collect();
         xattr::set(&path, "com.apple.ResourceFork", &value)
             .expect("the temp filesystem must store a resource fork over 64 MiB");
-        let got = match reread_xattr(
-            RereadSource::Path(&path),
-            b"com.apple.ResourceFork",
-            value.len(),
-        ) {
+        let got = match reread_xattr(&path, b"com.apple.ResourceFork", value.len()) {
             StagedRead::Value(got) => got,
             other => panic!("the resource fork is re-read, got {other:?}"),
         };

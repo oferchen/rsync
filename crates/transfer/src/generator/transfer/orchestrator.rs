@@ -194,12 +194,15 @@ impl GeneratorContext {
         // upstream: flist.c:2750 - send_file_list()
         let file_count = {
             let _t = PhaseTimer::new("file-list-build-send");
-            let build = if files_from_entries.is_empty() {
-                self.build_file_list(paths)
-            } else {
-                // upstream: flist.c:2487-2491 - argv[0] is the base for --files-from
-                let base_dir = paths.first().cloned().unwrap_or_else(|| PathBuf::from("."));
-                self.build_file_list_with_base(&base_dir, &files_from_entries)
+            let build = match &files_from_entries {
+                // upstream: flist.c:2816-2821 - with a list, the names come
+                // from it alone. One that names nothing sends nothing; the
+                // source argument is only its base (flist.c:2799-2803).
+                Some(entries) => {
+                    let base_dir = paths.first().cloned().unwrap_or_else(|| PathBuf::from("."));
+                    self.build_file_list_with_base(&base_dir, entries)
+                }
+                None => self.build_file_list(paths),
             };
             // upstream reports walk failures from inside send_file_list() via
             // rwrite(), which reaches f_out directly. oc has no writer during

@@ -158,17 +158,20 @@ impl ReceiverContext {
     ///
     /// Covers the flat-index range `range`, for the per-segment INC_RECURSE
     /// walk; concatenating the ranges in order yields the whole-list listing.
+    /// Each entry comes with its flat index, which the walk order is keyed on.
     pub(in crate::receiver) fn collect_list_only_entries_in_range(
         &self,
         range: std::ops::Range<usize>,
-    ) -> Vec<ListOnlyEntry> {
-        self.file_list[range]
-            .iter()
+    ) -> Vec<(usize, ListOnlyEntry)> {
+        range
+            .clone()
+            .zip(self.file_list[range].iter())
             // upstream: generator.c:1677 - implied parents are not listed.
-            .filter(|entry| !self.skips_implied_dir(entry))
-            .map(|entry| {
+            // upstream: generator.c:2892 - nor are inactive slots.
+            .filter(|(_, entry)| entry.is_active() && !self.skips_implied_dir(entry))
+            .map(|(idx, entry)| {
                 let is_symlink = entry.is_symlink();
-                ListOnlyEntry {
+                let row = ListOnlyEntry {
                     path: entry.path().clone(),
                     mode: entry.mode(),
                     size: entry.size(),
@@ -192,7 +195,8 @@ impl ReceiverContext {
                         None
                     },
                     is_symlink,
-                }
+                };
+                (idx, row)
             })
             .collect()
     }
@@ -270,6 +274,9 @@ impl ReceiverContext {
         if debug_gte(logging::DebugFlag::Genr, 1) {
             for flat_idx in range.clone() {
                 let entry = &self.file_list[flat_idx];
+                if !entry.is_active() {
+                    continue;
+                }
                 let ndx = self.flat_to_wire_ndx(flat_idx);
                 debug_log!(
                     Genr,
@@ -396,7 +403,6 @@ impl ReceiverContext {
         // entirely in the no-change path. At 100K files this eliminates
         // 100K-200K function calls that would each immediately return None/Ok.
         let has_acls = acl_cache.is_some() && self.config.flags.acls;
-        let has_xattrs = self.config.flags.xattrs;
         let has_reference_dirs = !self.config.reference_directories.is_empty();
 
         // Phase B: Parallel stat - preserve PathBufs for reuse in Phase C and
@@ -565,9 +571,7 @@ impl ReceiverContext {
                             // metadata-only row (perms/owner/group differing while
                             // size+mtime match).
                             // The `x` column is now part of itemize_existing_flags
-                            // itself (upstream generator.c:609-614), and this call
-                            // still runs before the apply below overwrites the
-                            // destination's xattrs.
+                            // itself (upstream generator.c:609-614).
                             let unchanged_iflags =
                                 self.itemize_existing_flags(entry, &file_path, Some(meta), 0);
                             self.apply_no_change_metadata(
@@ -584,7 +588,6 @@ impl ReceiverContext {
                                 emit_itemize,
                                 unchanged_iflags,
                                 has_acls,
-                                has_xattrs,
                                 needs_metadata_apply,
                             );
                             // upstream: generator.c:2295-2299
@@ -971,6 +974,10 @@ impl ReceiverContext {
             .enumerate()
             .map(|(i, e)| (range.start + i, e))
         {
+            // upstream: generator.c:2892 - `if (!F_IS_ACTIVE(file)) continue;`
+            if !entry.is_active() {
+                continue;
+            }
             // upstream: generator.c:1786-1792 - a `--delete-missing-args`
             // entry returns before any itemize(), so it is never requested.
             if self.config.file_selection.delete_missing_args && entry.mode() == 0 {
@@ -1834,7 +1841,6 @@ impl ReceiverContext {
         emit_itemize: bool,
         unchanged_iflags: u32,
         has_acls: bool,
-        has_xattrs: bool,
         needs_metadata_apply: bool,
     ) {
         // upstream: generator.c:2290 - itemize() for an up-to-date file. The
@@ -1902,6 +1908,10 @@ impl ReceiverContext {
             let _ = self.emit_generator_attrs_failure(writer, dest_dir, &e);
         }
 
+        // upstream: generator.c:2288 passes fnamecmp NULL, so set_file_attrs()
+        // skips set_xattr() (rsync.c:715) for an up-to-date file. Differing
+        // xattrs carry ITEM_REPORT_XATTR, and the receiver applies them when
+        // the sender echoes the item (receiver.c:918-920).
         // upstream: rsync.c:set_file_attrs() -> set_acl() for ACL preservation
         if has_acls
             && let Err(e) = apply_acls_from_receiver_cache(
@@ -1916,27 +1926,6 @@ impl ReceiverContext {
         {
             metadata_errors.push((file_path.to_path_buf(), e.to_string()));
             return;
-        }
-
-        // upstream: xattrs.c:set_xattr() - apply xattrs after metadata
-        if has_xattrs && let Some(ref xattr_list) = self.resolve_xattr_list(entry) {
-            let filter = self.xattr_name_filter().map(|set| {
-                move |name: &str| set.xattr_name_allowed(name, filters::XattrSide::Receiver)
-            });
-            let filter_ref = filter.as_ref().map(|f| f as &dyn Fn(&str) -> bool);
-            // upstream: rsync_xal_set resolves an abbreviated value against
-            // fnamecmp; the file is its own basis for the in-place case.
-            if let Err(e) = metadata::apply_xattrs_from_list(
-                file_path,
-                xattr_list,
-                true,
-                Some(file_path),
-                filter_ref,
-                Some(dest_dir),
-                self.config.am_root(),
-            ) {
-                metadata_errors.push((file_path.to_path_buf(), e.to_string()));
-            }
         }
 
         // upstream: rsync.c:824-829 set_file_attrs() - at INFO_GTE(NAME, 2)

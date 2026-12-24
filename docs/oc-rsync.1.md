@@ -292,7 +292,7 @@ NEON) are used where available, with automatic scalar fallbacks.
 :   Disable access time preservation.
 
 **-N**, **--crtimes**
-:   Preserve creation times (macOS/Windows).
+:   Preserve creation times (macOS/Windows). Refused on other systems, as in rsync.
 
 **--no-crtimes**
 :   Disable creation time preservation.
@@ -535,6 +535,8 @@ NEON) are used where available, with automatic scalar fallbacks.
 
 **-m**, **--prune-empty-dirs**
 :   Skip creating directories that remain empty after filters.
+    An excluded directory is not searched: to collect `*.txt` files from every
+    level, use `--include='*/' --include='*.txt' --exclude='*'`.
 
 **--no-prune-empty-dirs**
 :   Disable pruning of empty directories.

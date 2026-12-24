@@ -50,8 +50,10 @@ ALLOWED_SOURCE_PATTERNS: tuple[str, ...] = (
     "crates/fast_io/src/test_seams.rs",
     # The one place the walk reads it (`judged_symlink_owner`).
     "crates/fast_io/src/owner_walk.rs",
-    # The one place the xattr re-read reads its forced arm (`descriptor_arm`).
+    # The one place the xattr re-read counts its calls (`sized_read`).
     "crates/fast_io/src/xattr.rs",
+    # The one place `mknodat(2)` reads it.
+    "crates/fast_io/src/dir_sandbox/at_syscalls/create.rs",
     # Integration tests: the root package and every crate.
     "tests/*",
     "crates/*/tests/*",

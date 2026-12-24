@@ -2,7 +2,10 @@
 
 use logging::{DebugFlag, debug_gte};
 
+use std::ffi::OsString;
+
 use super::super::config::ClientConfig;
+use crate::niceness::PriorityOptions;
 
 /// Reports whether a local copy runs as upstream's sender parent plus a
 /// `--server` child, instead of the in-process engine.
@@ -15,14 +18,31 @@ use super::super::config::ClientConfig;
 /// output.
 #[must_use]
 pub fn local_copy_uses_server_child(config: &ClientConfig) -> bool {
-    let remote_nice = config.niceness().has_remote()
-        || config
-            .remote_options()
+    local_copy_options_use_server_child(
+        config.niceness(),
+        config.remote_options(),
+        config.list_only(),
+        config.batch_config().is_some(),
+    )
+}
+
+/// [`local_copy_uses_server_child`] for options that are not a
+/// [`ClientConfig`] yet.
+///
+/// The command line asks, because the sender of the split needs the
+/// `--files-from` list and the source argument apart.
+#[must_use]
+pub fn local_copy_options_use_server_child(
+    niceness: &PriorityOptions,
+    remote_options: &[OsString],
+    list_only: bool,
+    batch: bool,
+) -> bool {
+    let remote_nice = niceness.has_remote()
+        || remote_options
             .iter()
             .any(|opt| opt.to_string_lossy().starts_with("--nice"));
-    (role_trace_requested() || remote_nice)
-        && !config.list_only()
-        && config.batch_config().is_none()
+    (role_trace_requested() || remote_nice) && !list_only && !batch
 }
 
 /// The per-role debug traces that `-vvv` enables (options.c:248) and that

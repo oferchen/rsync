@@ -668,6 +668,19 @@ impl ReceiverContext {
             partition_point_depth = ndx_cmps,
             "receiver ndx_convert totals"
         );
+        let xattr_applies = crate::receiver::xattr_apply_totals();
+        debug_log!(
+            Pipeline,
+            1,
+            "receiver xattr_apply totals: calls={}",
+            xattr_applies
+        );
+        #[cfg(feature = "tracing")]
+        ::tracing::debug!(
+            target: "rsync::receiver::xattr_apply",
+            calls = xattr_applies,
+            "receiver xattr_apply totals"
+        );
 
         // FSM: finalization complete. Advance to Complete.
         self.pipeline

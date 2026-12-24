@@ -60,15 +60,17 @@ impl GeneratorContext {
         let bases = std::mem::take(&mut self.source_bases);
         self.file_list = DualFileList::with_capacity(entries.len());
         self.source_bases = Vec::with_capacity(entries.len());
+        let inodes = std::mem::take(&mut self.source_inodes);
 
         let mut any_dropped = false;
         // Re-push surviving (entry, base) pairs directly to preserve the already
         // interned source base; going through `push_file_item` would re-derive a
         // base by treating the stored base as a full path, which is wrong.
-        for (entry, base) in entries.into_iter().zip(bases) {
+        for (index, (entry, base)) in entries.into_iter().zip(bases).enumerate() {
             if Self::entry_is_convertible(&converter, symlink_iconv, &entry) {
                 self.file_list.push(entry);
                 self.source_bases.push(base);
+                self.source_inodes.extend(inodes.get(index).copied());
             } else {
                 any_dropped = true;
             }
@@ -110,7 +112,11 @@ impl GeneratorContext {
                 // upstream: flist.c:2039 - FERROR_XFER "cannot convert symlink
                 // data for", keyed by the symlink's own path.
                 logging::escape::eprint_terminal_line_bytes(
-                    &protocol::iconv::cannot_convert_symlink_message("sender", &name),
+                    &protocol::iconv::cannot_convert_symlink_message(
+                        "sender",
+                        &name,
+                        &protocol::iconv::FullFname::default(),
+                    ),
                 );
                 return false;
             }

@@ -349,6 +349,9 @@ pub(crate) enum SessionExit {
     /// upstream: exclude.c:136 rprintf(FERROR), then exit_cleanup() and
     /// log_exit() (log.c:1025-1051); rsync.c who_am_i().
     RefusedWithCause { exit: ExitCode, cause: String },
+    /// The session was refused and has already written its cause and trailer
+    /// where they belong, so the exit prints nothing more.
+    Reported(ExitCode),
     /// The transfer ran and finished with this status.
     Transferred(ExitCode),
     /// The session ended before any transfer the way upstream's
@@ -368,6 +371,7 @@ impl SessionExit {
         match self {
             Self::Refused(code)
             | Self::RefusedWithCause { exit: code, .. }
+            | Self::Reported(code)
             | Self::Transferred(code) => *code,
             Self::Aborted => ExitCode::from_raw(MODULE_ABORT_EXIT_CODE),
         }
@@ -401,7 +405,9 @@ pub(crate) fn single_session_exit(
             )
             .with_preamble(cause))
         }
-        Ok(Some(SessionExit::Transferred(exit))) => Err(DaemonError::exit_status(exit)),
+        Ok(Some(SessionExit::Reported(exit) | SessionExit::Transferred(exit))) => {
+            Err(DaemonError::exit_status(exit))
+        }
         Ok(Some(aborted @ SessionExit::Aborted)) => Err(DaemonError::exit_status(aborted.code())),
         Err(error) => Err(DaemonError::new(
             SOCKET_IO_EXIT_CODE,
@@ -733,8 +739,9 @@ fn handle_legacy_session(
     // operator hooks and the transfer itself are never measured against it.
     // oc's analogue is clearing the socket timeout the clamp left behind: the
     // deadline object goes out of scope here, but `SO_RCVTIMEO` would persist
-    // on the fd and bound every later read.
-    if let Some(socket) = deadline_socket.as_ref() {
+    // on the fd and bound every later read. The descriptor is closed here too:
+    // a process forked for a hook closes only the session's own.
+    if let Some(socket) = deadline_socket {
         let _ = socket.set_read_timeout(None);
     }
 

@@ -25,8 +25,9 @@ pub(crate) struct Xflags {
     /// `XFLG_OLD_PREFIXES`: only `- `, `+ ` and `!` prefix a rule
     /// (exclude.c:1276-1284).
     pub(crate) old_prefixes: bool,
-    /// `XFLG_ABS_IF_SLASH`: a pattern holding a slash is anchored, and a rule
-    /// for the other side is dropped as it is added (exclude.c:279-306).
+    /// `XFLG_ABS_IF_SLASH`: a pattern holding a slash gets the abs-path flag,
+    /// and a rule for the other side is dropped as it is added
+    /// (exclude.c:279-306).
     pub(crate) abs_if_slash: bool,
     /// `XFLG_DIR2WILD3`: a directory exclude `dir/` becomes `dir/***`
     /// (exclude.c:308-314).
@@ -192,21 +193,15 @@ pub(crate) fn add_rule(list: &mut Vec<FilterRuleSpec>, rule: FilterRuleSpec, xfl
         _ => pattern,
     };
     let directory = body.len() < pattern.len();
-    // upstream: exclude.c:297-306 - XFLG_ABS_IF_SLASH anchors a pattern that
-    // holds a slash. A leading `/` already anchors in oc's encoding, and a
-    // leading `**` is left alone: upstream marks it FILTRULE_WILD2_PREFIX
-    // (exclude.c:335-339), which matches at the root without the anchor, while
-    // prepending `/` would turn `**/*.o` into `/**/*.o` and lose that prefix.
-    // upstream: exclude.c:297-300 - under XFLG_ABS_IF_SLASH, a leading `/` or
-    // any embedded `/` sets FILTRULE_ABS_PATH so rule_matches() prepends the
-    // module-relative current directory (exclude.c:1022-1027).
+    // upstream: exclude.c:297-306 - under XFLG_ABS_IF_SLASH, a leading `/` or
+    // any embedded `/` sets FILTRULE_ABS_PATH and leaves the pattern as
+    // written. rule_matches() then joins the module-relative current
+    // directory to the name (exclude.c:1022-1027); only a leading `/` anchors
+    // the match (exclude.c:1041-1044), and any other slashed pattern matches
+    // the name's last slash_cnt+1 elements (exclude.c:1046-1050).
     let set_abs_path = xflags.abs_if_slash
         && !rule.is_abs_path()
         && (pattern.starts_with('/') || body.contains('/'));
-    let anchor = xflags.abs_if_slash
-        && !pattern.starts_with('/')
-        && !pattern.starts_with("**")
-        && body.contains('/');
     // upstream: exclude.c:308-314 - XFLG_DIR2WILD3 turns a directory rule that
     // is not an include into `dir/***`, so it covers the directory's contents.
     let wild3 = xflags.dir2wild3
@@ -215,31 +210,17 @@ pub(crate) fn add_rule(list: &mut Vec<FilterRuleSpec>, rule: FilterRuleSpec, xfl
             rule.kind(),
             FilterRuleKind::Exclude | FilterRuleKind::Protect
         );
-    if !anchor && !wild3 {
-        let rule = if set_abs_path {
-            rule.with_anchor()
-        } else {
-            rule
-        };
-        list.push(rule);
-        return;
-    }
-    let mut rewritten = String::with_capacity(pattern.len() + 4);
-    if anchor {
-        rewritten.push('/');
-    }
-    if wild3 {
-        rewritten.push_str(body);
-        rewritten.push_str("/***");
-    } else {
-        rewritten.push_str(pattern);
-    }
-    let rule = if set_abs_path {
-        rule.with_anchor()
+    let rule = if wild3 {
+        let rewritten = format!("{body}/***");
+        rule.with_pattern(rewritten)
     } else {
         rule
     };
-    list.push(rule.with_pattern(rewritten));
+    list.push(if set_abs_path {
+        rule.with_anchor()
+    } else {
+        rule
+    });
 }
 
 /// Whether `add_rule` drops `rule` as one for the other side.

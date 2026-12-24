@@ -190,9 +190,9 @@ impl ReceiverContext {
             }
 
             let relative_path = entry.path();
-            let Some(target) = self.stored_symlink_target(entry) else {
-                continue;
-            };
+            let target = self
+                .stored_symlink_target(entry)
+                .unwrap_or(std::borrow::Cow::Borrowed(Path::new("")));
             let target: &Path = &target;
 
             // upstream: generator.c:1794-1843 - the existence gate precedes
@@ -224,6 +224,21 @@ impl ReceiverContext {
             }
 
             let link_path = dest_dir.join(relative_path);
+            // A hard link to a symlink whose target could not be converted has
+            // no target. upstream: generator.c:2043 - atomic_create() creates the
+            // symlink under a temporary name first, so its failure leaves the
+            // destination as it was. Nothing may be cleared for it here.
+            if entry.link_target().is_none() {
+                let _ = self.emit_generator_error_xfer(
+                    writer,
+                    &format!(
+                        "symlink {} -> \"\" failed",
+                        self.full_fname_in_dest(dest_dir, &link_path)
+                    ),
+                    &std::io::Error::from_raw_os_error(fast_io::errno::ENOENT),
+                );
+                continue;
+            }
             // Ensure parent directory exists for --relative paths, before the
             // alternate-basis link below needs it.
             // upstream: generator.c:1753-1763 - make_path() for relative_paths
@@ -386,17 +401,19 @@ impl ReceiverContext {
                     target.display(),
                     e
                 );
-                // Discriminate by error class. EACCES is
-                // the upstream-parity non-fatal class (matches
-                // `generator.c:atomic_create -> do_symlink` where a
-                // permission failure leaves the link missing and the
-                // io_error bit drives the non-zero exit). ELOOP from a
-                // TOCTOU swap on a mid-path component, EOPNOTSUPP from
-                // a sandbox-anchored refusal, and EEXIST on a planted
-                // non-symlink leaf are security boundaries: propagate
-                // so the receiver surfaces a non-zero exit instead of
-                // silently skipping the symlink.
-                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                // Two errors are reported and skipped: a refused permission, and
+                // a parent behind a symlink that leaves the destination. The old
+                // entry behind such a symlink is refused as well, so nothing was
+                // removed for it.
+                //
+                // Any other error ends the run. Upstream goes on after those
+                // too (generator.c:2532-2577), because the old entry is still
+                // in place. Here it is removed first, so a cause that lasts,
+                // such as a full disk, would cost the old entry of every later
+                // symlink.
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    || fast_io::is_symlink_refusal(&e)
+                {
                     // upstream: generator.c:2535-2536 - rsyserr(FERROR_XFER,
                     // errno, "symlink %s -> \"%s\" failed", full_fname(...),
                     // slnk). FERROR_XFER lifts the exit to RERR_PARTIAL (23).
@@ -1107,6 +1124,11 @@ impl ReceiverContext {
                 // upstream: hlink.c:601-607 skip_hard_link() - a member the
                 // generator skipped (FLAG_SKIP_HLINK) is left as it is.
                 if self.hardlink_skipped.borrow().contains(follower_ndx) {
+                    continue;
+                }
+                // A symlink without a target was not created, and whatever the
+                // destination holds under the group's names is not its source.
+                if entry.is_symlink() && entry.link_target().is_none() {
                     continue;
                 }
                 // upstream: generator.c:1699-1713 - a follower is refused by

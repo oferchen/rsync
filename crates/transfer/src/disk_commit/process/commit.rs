@@ -231,15 +231,25 @@ pub(super) fn commit_file(
             create_dir_all_sandboxed(config.backup_env(), parent, 0o700)
                 .map_err(tag_partial_dir)?;
         }
-        let result =
-            stage_into_partial_dir(config, cleanup_guard.path(), &staging_path).map_err(|e| {
-                crate::temp_guard::attach_commit_op_between(
-                    crate::temp_guard::CommitOp::Rename,
-                    cleanup_guard.path(),
-                    Some(&staging_path),
-                    e,
-                )
-            })?;
+        let tag_rename = |e| {
+            crate::temp_guard::attach_commit_op_between(
+                crate::temp_guard::CommitOp::Rename,
+                cleanup_guard.path(),
+                Some(&staging_path),
+                e,
+            )
+        };
+        // upstream: receiver.c:1328 finish_transfer(partialptr, ...) renames
+        // through do_rename_at(), which refuses a `..` partial dir
+        // (syscall.c:2090-2091, :3377-3381) after the dir was made above; the
+        // temp is then unlinked (rsync.c:919-925) when the guard drops.
+        if let Some(dir) = configured_partial_dir(config) {
+            engine::refuse_partial_dir_move(dir)
+                .map_err(|_| engine::refused_partial_dir_rename(cleanup_guard.path()))
+                .map_err(tag_rename)?;
+        }
+        let result = stage_into_partial_dir(config, cleanup_guard.path(), &staging_path)
+            .map_err(tag_rename)?;
         CleanupManager::global().unregister_temp_file(cleanup_guard.path());
         cleanup_guard.keep();
         return Ok(CommitOutcome {
@@ -299,10 +309,8 @@ pub(super) fn commit_file(
     cleanup_guard.keep();
     // upstream: receiver.c:1308-1316 - once the file is committed, a basis that
     // came from the partial directory (FNAMECMP_PARTIAL_DIR) is unlinked and the
-    // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE). The
-    // removal is unconditional for --partial-dir successes: when no partial
-    // basis existed the unlink is a harmless no-op.
-    remove_partial_dir_basis(config, &begin.file_path);
+    // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE).
+    remove_partial_dir_basis(config, begin);
     Ok(CommitOutcome {
         was_copy,
         delayed_path: None,
@@ -318,13 +326,18 @@ pub(super) fn commit_file(
 /// filesystem untouched. The absolute-`--partial-dir` exemption belongs to
 /// [`engine::remove_partial_dir`], which owns upstream `util1.c:1601-1602` for
 /// both of oc's removal sites.
-fn remove_partial_dir_basis(config: &DiskCommitConfig, dest_path: &Path) {
+fn remove_partial_dir_basis(config: &DiskCommitConfig, begin: &BeginMessage) {
     let PartialMode::PartialDir(ref dir) = config.partial_mode else {
         return;
     };
-    let Some(partial) = crate::temp_guard::partial_dir_fname(dest_path, dir) else {
+    let Some(partial) = crate::temp_guard::partial_dir_fname(&begin.file_path, dir) else {
         return;
     };
+    // upstream: receiver.c:1307 removes only `fnamecmp == partialptr`. An entry
+    // the basis open refused (receiver.c:1109-1123) is not this transfer's.
+    if begin.xattr_basis.as_deref() != Some(partial.as_path()) {
+        return;
+    }
     remove_partial_basis_confined(config, &partial);
     #[cfg(unix)]
     crate::robust_rename::remove_partial_dir(commit_anchor(config), Some(dir), &partial);
@@ -473,19 +486,44 @@ pub(super) fn retain_partial_file(
                     cleanup_guard.keep();
                 }
                 Err(e) => {
-                    logging::debug_log!(
-                        Io,
-                        1,
-                        "failed to retain partial file {}: {}",
-                        dest_path.display(),
-                        e
-                    );
+                    // upstream: rsync.c:919-922 finish_transfer() - the
+                    // failed rename is reported; cleanup.c:182-183 ignores
+                    // the result and the run goes on.
+                    report_refused_rename(config, &temp_path, dest_path, &e);
                 }
             }
         }
         PartialMode::PartialDir(dir) => {
             // upstream: cleanup.c:170-171 - move temp file into partial-dir
             let temp_path = cleanup_guard.path().to_path_buf();
+            // upstream: cleanup.c:170-171 - finish_transfer() runs only once
+            // handle_partial_dir() has the directory, and says nothing itself
+            // when it has not.
+            let partial_path = crate::temp_guard::partial_dir_fname(dest_path, dir);
+            let partial_parent = partial_path.as_deref().and_then(Path::parent);
+            if let Some(Err(e)) = partial_parent.map(engine::create_partial_dir) {
+                logging::debug_log!(
+                    Io,
+                    1,
+                    "failed to create partial-dir {}: {}",
+                    dir.display(),
+                    e
+                );
+                return Ok(backup_notice);
+            }
+            // The registry holds the refused move's line for the abort sweep.
+            // Taking it leaves this thread to print the line; on an abort, an
+            // entry already gone means the sweep has printed it and unlinked
+            // the temp. upstream: only one process runs finish_transfer().
+            if engine::refuse_partial_dir_move(dir).is_err() {
+                let notice = CleanupManager::global().take_refusal_notice(&temp_path);
+                if zero_mtime && notice.is_none() {
+                    return Ok(backup_notice);
+                }
+            }
+            // upstream: rsync.c:910-913 - finish_transfer() stats the temp for
+            // its attributes, and reports a refused walk, before the rename.
+            let _ = super::metadata::refused_operator_temp(&temp_path, config);
             match cleanup_guard.rename_to_partial_dir(dest_path, dir, config.do_fsync) {
                 Ok(partial_path) => {
                     CleanupManager::global().unregister_temp_file(&temp_path);
@@ -497,13 +535,8 @@ pub(super) fn retain_partial_file(
                     );
                 }
                 Err(e) => {
-                    logging::debug_log!(
-                        Io,
-                        1,
-                        "failed to retain partial file in {}: {}",
-                        dir.display(),
-                        e
-                    );
+                    let target = partial_path.as_deref().unwrap_or(dest_path);
+                    report_refused_rename(config, &temp_path, target, &e);
                 }
             }
         }
@@ -511,15 +544,33 @@ pub(super) fn retain_partial_file(
     Ok(backup_notice)
 }
 
+/// Reports the failed rename of a kept partial, as `finish_transfer()` does.
+///
+/// upstream: rsync.c:919-922
+fn report_refused_rename(
+    config: &DiskCommitConfig,
+    temp_path: &Path,
+    target: &Path,
+    error: &io::Error,
+) {
+    let line = crate::temp_guard::CommitOp::Rename.failure_line(
+        &crate::full_fname::full_fname_path(temp_path, config.full_fname_paths()),
+        Some(dest_relative(config, target)),
+        &logging::upstream_errno_text(error),
+        None,
+    );
+    if let Some(line) = line {
+        report_commit_step(line);
+    }
+}
+
 /// Sets mtime 0 on an aborted plain `--partial` temp before it is renamed.
 ///
 /// The temp's directory is reached the way the commit rename reaches it: the
-/// held sandbox directory when the temp lies beneath the destination,
-/// otherwise its path. The leaf is never followed. A `--temp-dir` outside the
-/// destination therefore has its parents resolved by path, as the rename next
-/// to it does; 3.5.2 opens such a temp through the ownership walk instead
-/// (rsync.c:616-637, op_pin). A failure is logged and the
-/// partial is still kept, as upstream ignores `set_file_attrs()`'s result.
+/// held sandbox directory when the temp lies beneath the destination, and the
+/// ownership walk for a `--temp-dir` outside it (see [`stamp_operator_temp`]).
+/// The leaf is never followed. A failure is logged and the partial is still
+/// kept, as upstream ignores `set_file_attrs()`'s result.
 ///
 /// `from_unix_time(0, 0)`, not `FileTime::zero()`: on Windows `zero()` is the
 /// Windows epoch (1601-01-01), an all-zero FILETIME that `SetFileTime` treats
@@ -527,7 +578,7 @@ pub(super) fn retain_partial_file(
 /// `from_unix_time(0, 0)` is 1970-01-01, a non-zero FILETIME Windows applies.
 ///
 /// upstream: cleanup.c:158-184, rsync.c:905-918 finish_transfer()
-fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
+pub(super) fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
     let epoch = filetime::FileTime::from_unix_time(0, 0);
     if let Err(e) = set_temp_mtime(config, temp_path, epoch) {
         logging::debug_log!(
@@ -540,6 +591,17 @@ fn stamp_abort_epoch(config: &DiskCommitConfig, temp_path: &Path) {
     }
 }
 
+/// Reports a refused step of a commit or an abort keep on the error channel,
+/// as upstream's `rsyserr(FERROR_XFER, ...)` does.
+pub(super) fn report_commit_step(line: String) {
+    logging::emit_info_coded(
+        logging::InfoFlag::Misc,
+        0,
+        logging::LogCode::ErrorXfer,
+        line,
+    );
+}
+
 #[cfg(unix)]
 fn set_temp_mtime(
     config: &DiskCommitConfig,
@@ -550,12 +612,11 @@ fn set_temp_mtime(
         .dest_dir
         .as_deref()
         .and_then(|dest_dir| Some((dest_dir, temp_path.strip_prefix(dest_dir).ok()?)));
-    let (sandbox, dest_dir, relative) = match anchored {
-        Some((dest_dir, relative)) => (config.sandbox.as_deref(), dest_dir, relative),
-        None => (None, Path::new(""), temp_path),
+    let Some((dest_dir, relative)) = anchored else {
+        return stamp_operator_temp(config, temp_path, mtime);
     };
     fast_io::utimensat_via_sandbox_or_fallback(
-        sandbox,
+        config.sandbox.as_deref(),
         dest_dir,
         relative,
         temp_path,
@@ -563,6 +624,99 @@ fn set_temp_mtime(
         Some(mtime),
         false,
     )
+}
+
+/// Sets `mtime` on a temp outside the destination (an absolute `--temp-dir`)
+/// through a descriptor opened by the ownership walk.
+///
+/// The walk follows a symlink owned by root or the receiving user and refuses
+/// one owned by anyone else with `ELOOP`; the leaf itself is never followed.
+/// The temp is first lstat'ed beneath the walked directory: a refused walk or
+/// a failed stat is reported as `stat %s failed` with its own errno. The leaf
+/// is then opened without following it. A refused open (`ELOOP`, or any open
+/// failure when running as root) is reported as `failed to set times on %s`
+/// with errno `ELOOP`. An unprivileged receiver whose open fails for another
+/// reason falls back to the path-based stamp, as upstream does.
+/// `--insecure-links` restores the plain stat and open inside
+/// [`fast_io::ConfinedFallback`].
+///
+/// upstream: rsync.c:529-537 (`link_stat()` before any attribute), rsync.c:616-634
+/// (op_pin: `operator_path_resolve` with no held directory opens the leaf
+/// through `do_open_at()`, syscall.c:1722-1733), rsync.c:772-786
+/// (`do_futimens(op_leaf_fd)`, or `ELOOP` forced when refused)
+#[cfg(unix)]
+fn stamp_operator_temp(
+    config: &DiskCommitConfig,
+    temp_path: &Path,
+    mtime: filetime::FileTime,
+) -> io::Result<()> {
+    use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
+    use std::os::fd::AsFd;
+
+    let confined = fast_io::ConfinedFallback::confined();
+    let full_fname = || crate::full_fname::full_fname_path(temp_path, config.full_fname_paths());
+    // upstream: rsync.c:529-537 set_file_attrs() - link_stat() resolves the
+    // temp's directory through the walk and lstats the leaf; a failure is
+    // reported with its own errno before any attribute is touched.
+    let parent = match lstat_operator_temp(temp_path) {
+        Ok(parent) => parent,
+        Err(e) => {
+            report_commit_step(format!(
+                "rsync: [receiver] stat {} failed: {}",
+                full_fname(),
+                logging::upstream_errno_text(&e)
+            ));
+            return Err(e);
+        }
+    };
+    let flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
+    let opened = match &parent {
+        Some((dir, leaf)) => fast_io::openat(dir.as_fd(), leaf, flags | O_NOFOLLOW, 0),
+        None => confined.open_at(temp_path, flags, 0),
+    };
+    match opened {
+        Ok(leaf) => fast_io::set_fd_times(leaf.as_fd(), None, Some(mtime)),
+        Err(e) if config.am_root.is_set() || e.raw_os_error() == Some(fast_io::errno::ELOOP) => {
+            // upstream: rsync.c:633-634 sets op_refuse, and rsync.c:776-777
+            // forces errno to ELOOP for the set-times report at :783-785.
+            let refused = io::Error::from_raw_os_error(fast_io::errno::ELOOP);
+            report_commit_step(format!(
+                "rsync: [receiver] failed to set times on {}: {}",
+                full_fname(),
+                logging::upstream_errno_text(&refused)
+            ));
+            Err(refused)
+        }
+        Err(_) => fast_io::utimensat_via_sandbox_or_fallback(
+            None,
+            Path::new(""),
+            temp_path,
+            temp_path,
+            None,
+            Some(mtime),
+            false,
+        ),
+    }
+}
+
+/// Resolves the directory of a temp outside the destination through the
+/// ownership walk and lstats the temp beneath it, returning the walked
+/// directory and the leaf name (`None` for a bare name).
+///
+/// upstream: rsync.c:529-537 set_file_attrs() - link_stat() under
+/// `operator_path_resolve`, before any attribute is touched
+#[cfg(unix)]
+pub(super) fn lstat_operator_temp(
+    temp_path: &Path,
+) -> io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
+    use std::os::fd::AsFd;
+
+    let parent = fast_io::ConfinedFallback::confined().parent_at(temp_path)?;
+    match &parent {
+        Some((dir, leaf)) => fast_io::fstatat_nofollow(dir.as_fd(), leaf).map(drop),
+        None => fs::symlink_metadata(temp_path).map(drop),
+    }?;
+    Ok(parent)
 }
 
 #[cfg(not(unix))]
@@ -735,6 +889,18 @@ fn rename_sandboxed_once(
             new_path,
             true,
         );
+    }
+    // A temp outside the destination (an absolute `--temp-dir`) has its
+    // parent resolved by the ownership walk and the destination side stays
+    // confined beneath the root, each side on its own.
+    // upstream: syscall.c:2126-2141 do_rename_at() - "An *absolute* side is an
+    // operator path [...] resolve its parent via the ownership walk"; the
+    // opt-out keeps the plain rename (syscall.c:2091-2092, :2136).
+    if let Some(dest_dir) = config.dest_dir.as_deref()
+        && old_path.strip_prefix(dest_dir).is_err()
+        && !fast_io::confinement::session_optout_allowed()
+    {
+        return fast_io::confined_rename(dest_dir, old_path, new_path, true);
     }
     rename_with_io_uring_fallback(old_path, new_path)
 }

@@ -244,6 +244,7 @@ impl ReceiverContext {
         // upstream: flist.c:recv_file_entry() uses static variables that persist
         // across recv_file_list() calls - cache the reader to preserve that state.
         self.flist_reader_cache = Some(flist_reader);
+        self.segment_list_io_error[0] = self.flist_reader_io_error();
 
         // upstream: flist.c:3342 - `recv_file_list done` at DEBUG_GTE(FLIST, 2).
         protocol::flist::trace_recv_file_list_done();
@@ -494,6 +495,7 @@ impl ReceiverContext {
             metadata::am_root(),
         );
         protocol::flist::trace_recv_file_list_done();
+        self.clear_unnamed_entries_from(flat_start);
 
         // upstream: acls.c:1016-1024 receive_acl() - a sub-list's new ACLs
         // join the one list every later index names, so the appliers must see
@@ -507,6 +509,8 @@ impl ReceiverContext {
         // Restore the cached reader so the next segment continues the same
         // compression state (upstream's static recv_file_entry() variables).
         self.flist_reader_cache = Some(flist_reader);
+        self.segment_list_io_error
+            .push(self.flist_reader_io_error());
 
         // upstream: flist.c:3345 - each sub-list's raw wire bytes accumulate
         // into stats.flist_size via `+=` on every recv_file_list() call.

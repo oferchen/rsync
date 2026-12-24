@@ -935,7 +935,7 @@ impl CopyContext<'_> {
         }
 
         let final_position = sparse_state.finish(writer, destination)?;
-        writer.set_len(final_position).map_err(|error| {
+        set_output_length(writer, final_position).map_err(|error| {
             LocalCopyError::io(
                 "truncate destination file",
                 destination.to_path_buf(),

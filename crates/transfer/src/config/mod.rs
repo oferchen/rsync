@@ -300,6 +300,19 @@ pub struct ConnectionConfig {
     pub cvs_session: filters::CvsSession,
     /// Optional filename encoding converter for `--iconv` support.
     pub iconv: Option<FilenameConverter>,
+    /// Whether both sides number files in the order they were sent, when that
+    /// is not simply "a converter is configured".
+    ///
+    /// A server sets it from the client's first argument pass: under `-s` the
+    /// second pass can still add or clear `--iconv`, which changes the
+    /// conversion but no longer the numbering. `None` follows
+    /// [`iconv`](Self::iconv).
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `options.c:2232-2237` - `need_unsorted_flist` is set only while
+    ///   `protect_args != 2`, that is, in the first pass
+    pub unsorted_flist: Option<bool>,
     /// Whether the session runs under `--protect-args` / `--secluded-args`
     /// (upstream `protect_args`). A server learns it from the client's `-s`;
     /// a client takes it from its own resolved option.
@@ -460,6 +473,17 @@ impl ConnectionConfig {
         }
     }
 
+    /// Reports whether file numbers address the list in send order: upstream's
+    /// `need_unsorted_flist`.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `flist.c:3054-3057` - "both sides will use the unsorted index number"
+    #[must_use]
+    pub fn needs_unsorted_flist(&self) -> bool {
+        self.unsorted_flist.unwrap_or(self.iconv.is_some())
+    }
+
     /// The converter that transcodes a `--files-from` list carried over the
     /// connection, or `None` when the list travels verbatim.
     ///
@@ -504,7 +528,17 @@ pub struct FileSelectionConfig {
     /// `generator.c:quick_check_ok()`.
     pub modify_window: ModifyWindow,
     /// Path for `--files-from` when the server reads the file list directly.
+    ///
+    /// `-` is the protocol stream, unless [`Self::files_from_stdin`] is set.
     pub files_from_path: Option<String>,
+    /// The list is this process's own standard input: a pushing client was given
+    /// `--files-from=-`. It is read like a local file, not from the peer.
+    ///
+    /// upstream: `options.c:2678-2679` - `filesfrom_fd = 0`.
+    pub files_from_stdin: bool,
+    /// The names of the list, when this process has read it already. They are
+    /// used instead of [`Self::files_from_path`].
+    pub files_from_names: Option<Vec<Vec<u8>>>,
     /// Use NUL bytes as delimiters for `--files-from` input (`--from0`).
     pub from0: bool,
     /// Silently skip source entries that do not exist (`--ignore-missing-args`).
@@ -895,6 +929,7 @@ pub struct ServerConfig {
     /// # Upstream Reference
     ///
     /// - `clientserver.c:1071-1072` - `if (module_dirlen) sanitize_paths = 1`.
+    /// - `flist.c:1086-1087` - a received name is sanitized, so an empty one is `.`.
     /// - `flist.c:1557-1558` - `if (sanitize_paths && !munge_symlinks && *bp)
     ///   sanitize_path(bp, bp, "", lastdir_depth, SP_DEFAULT)`.
     pub sanitize_paths: bool,
@@ -1013,25 +1048,7 @@ impl ServerConfig {
         received: Vec<FilterRuleWireFormat>,
     ) -> Vec<FilterRuleWireFormat> {
         let mut rules = self.daemon_filter_rules.clone();
-        rules.extend(self.client_filter_rules(received));
-        rules
-    }
-
-    /// The client-controlled rules alone: argv rules, then the received list.
-    ///
-    /// # Upstream Reference
-    ///
-    /// - `flist.c:1615-1620` - the received-name re-check consults
-    ///   `filter_list`, which holds exactly these.
-    #[must_use]
-    pub fn client_filter_rules(
-        &self,
-        received: Vec<FilterRuleWireFormat>,
-    ) -> Vec<FilterRuleWireFormat> {
-        if self.argv_filter_rules.is_empty() {
-            return received;
-        }
-        let mut rules = self.argv_filter_rules.clone();
+        rules.extend_from_slice(&self.argv_filter_rules);
         rules.extend(received);
         rules
     }

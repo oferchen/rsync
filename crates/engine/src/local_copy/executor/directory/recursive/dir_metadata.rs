@@ -10,6 +10,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+use super::super::super::destination_directory_metadata;
 #[cfg(any(
     all(unix, any(feature = "acl", feature = "xattr")),
     all(windows, feature = "acl")
@@ -69,6 +71,35 @@ pub(super) fn apply_final_directory_metadata(
     } else {
         context.metadata_options()
     };
+    #[cfg(windows)]
+    if let Err(error) = fast_io::destination_at::resolve_directory(destination)
+        && fast_io::is_symlink_refusal(&error)
+    {
+        #[cfg(feature = "acl")]
+        let acl_differs =
+            preserve_acls && crate::local_copy::windows_acl_differs(source, destination);
+        #[cfg(not(feature = "acl"))]
+        let acl_differs = false;
+        let mode_differs = metadata_options.permissions()
+            && fs::metadata(destination).is_ok_and(|found| {
+                found.permissions().readonly() != metadata.permissions().readonly()
+            });
+        // rsync 3.5.2 leaves a directory behind a link that leaves the
+        // destination as it is. It reports a mode or an ACL that it would have
+        // changed; it says nothing about the refused time.
+        if acl_differs || mode_differs {
+            crate::local_copy::report_generator_failure(
+                context,
+                &format!(
+                    "failed to set permissions on {}",
+                    crate::local_copy::full_fname(destination)
+                ),
+                &error,
+            );
+        }
+        return Ok(());
+    }
+
     // upstream: generator.c:1932 - the generator's set_file_attrs() on the
     // directory. A trailing-slash source root is the flist entry `.`, which
     // full_fname() renders as `<dest>/.`.
@@ -93,7 +124,8 @@ pub(super) fn apply_final_directory_metadata(
     // --delay-updates / in-place --backup copy fail EACCES when the deferred
     // rename/unlink tries to write into the now read-only directory.
     #[cfg(unix)]
-    let restore_mode = keep_directory_writable(destination, &metadata_options)?;
+    let restore_mode =
+        keep_directory_writable(context.entered_root(), destination, &metadata_options)?;
     #[cfg(not(unix))]
     let restore_mode: Option<u32> = None;
 
@@ -179,6 +211,7 @@ pub(super) fn apply_final_directory_metadata(
 /// which is upstream's observed residue.
 #[cfg(unix)]
 fn keep_directory_writable(
+    entered_root: Option<&Path>,
     destination: &Path,
     metadata_options: &::metadata::MetadataOptions,
 ) -> Result<Option<u32>, LocalCopyError> {
@@ -188,7 +221,7 @@ fn keep_directory_writable(
         return Ok(None);
     }
 
-    let applied = fast_io::destination_at::symlink_metadata(destination)
+    let applied = destination_directory_metadata(entered_root, destination)
         .map_err(|error| LocalCopyError::io("stat", destination, error))?;
     let mode = applied.mode() & 0o7777;
     // upstream: generator.c:1941 - (file->mode & S_IRWXU) != S_IRWXU.
@@ -323,7 +356,7 @@ pub(super) fn enforce_transfer_root_self_lock(
     // directory on disk. The `dest_mode()` exists split runs on the caller's
     // PRE-transfer stat instead - this post-mkdir stat would make a root this
     // run just created look pre-existing and mask the fresh-root self-lock.
-    let existing = fast_io::destination_at::symlink_metadata(destination).ok();
+    let existing = destination_directory_metadata(context.entered_root(), destination).ok();
     if !existing
         .as_ref()
         .is_some_and(fast_io::EntryMetadata::is_dir)
@@ -439,7 +472,7 @@ fn apply_relative_intermediate_dir_mtimes(
             _ => continue,
         };
 
-        let Ok(dst_meta) = fast_io::destination_at::symlink_metadata(&dst_dir) else {
+        let Ok(dst_meta) = fast_io::destination_at::entry_metadata(&dst_dir) else {
             continue;
         };
         if !dst_meta.file_type().is_dir() {

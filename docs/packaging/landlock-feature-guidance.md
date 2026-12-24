@@ -80,7 +80,7 @@ None. Landlock is part of the kernel; there is no userspace daemon, helper binar
 
 - Stackable with seccomp filters, mount namespaces, user namespaces, AppArmor, and SELinux. Landlock is purely additive (it only restricts; it never grants) so it composes cleanly with any other LSM the distro ships.
 - Does not interact with the existing `use chroot = yes` daemon setting; both can be enabled together and each closes a different class of escape.
-- Inherited by child processes spawned after `restrict_self()` engages, including the rsync name converter and any pre/post-xfer-exec hooks. Distributions that ship hooks expecting to touch paths outside the module tree should document the constraint.
+- Inherited by child processes spawned after `restrict_self()` engages. The name converter and the `early exec`, `pre-xfer exec` and `post-xfer exec` hooks are not among them: their processes start before the module is entered and run unconfined, as the daemon's user.
 
 ## Disabling the feature
 
