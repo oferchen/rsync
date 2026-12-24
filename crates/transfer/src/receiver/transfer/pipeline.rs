@@ -27,6 +27,7 @@ use crate::receiver::ndx_stream::{Reply, read_reply};
 use crate::receiver::{PipelineSetup, ReceiverContext};
 
 use super::candidate_feed::{CandidateFeed, CandidateQueue};
+use super::echo_pacing::{EchoPacing, FRAME_HEADER};
 use crate::transfer_ops::{
     RequestConfig, ResponseContext, process_file_response_streaming, send_file_request,
     send_file_request_xattr,
@@ -204,6 +205,15 @@ fn unrequested_decline(ndx: i32, awaited: i32) -> io::Error {
             "sender declined NDX {ndx} while the receiver awaited NDX {awaited} - \
              request stream desynchronised"
         ),
+    )
+}
+
+/// The sender ended the phase while an echo was still to come.
+pub(super) fn sender_dropped_an_echo() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "sender ended the phase (NDX_DONE) while a non-transfer echo was \
+         still outstanding - protocol violation",
     )
 }
 
@@ -1296,15 +1306,21 @@ impl ReceiverContext {
     ///
     /// Without `batch` this is the `--dry-run` loop. It mirrors upstream
     /// generator.c during `!do_xfers`: sends NDX and iflags for each planned
-    /// item, reads the echoed NDX+iflags from the sender. No sum head or file
-    /// data is exchanged. This is what makes a push dry run print anything at
-    /// all: on a push this side is the server receiver, its rows never reach
-    /// the user's terminal directly, and the client sender renders them from
-    /// exactly these iflags.
+    /// item, and no sum head or file data is exchanged. This is what makes a
+    /// push dry run print anything at all: on a push this side is the server
+    /// receiver, its rows never reach the user's terminal directly, and the
+    /// client sender renders them from exactly these iflags.
+    ///
+    /// The dry-run rows do not wait for their echoes, as far as [`EchoPacing`]
+    /// allows. With INC_RECURSE the echoes are read before this returns, since
+    /// the sub-list's own `NDX_DONE` exchange follows; without it they are left
+    /// to [`Self::exchange_phase_done`], which reads them behind the `NDX_DONE`
+    /// that ends the rows.
     ///
     /// With `batch` it is the `--only-write-batch` loop: the entries that are
-    /// not transferred are itemized exactly as above, and each transfer item
-    /// becomes a real request through [`OnlyWriteBatchRequests::request`].
+    /// not transferred are itemized exactly as above, each transfer item
+    /// becomes a real request through [`OnlyWriteBatchRequests::request`], and
+    /// every row waits for its answer.
     ///
     /// The plan carries non-transfer items too - a new directory, a new symlink,
     /// an attribute-only regular-file change - because upstream's `itemize()`
@@ -1319,8 +1335,10 @@ impl ReceiverContext {
     /// same "Number of regular files transferred" as the real run would.
     ///
     /// upstream: generator.c:1895-1996 - `!do_xfers` path sends write_ndx() then
-    /// goto cleanup, skipping write_sum_head(). sender.c:469-486 - `!do_xfers`
-    /// logs the item and echoes write_ndx_and_attrs() without receive_sums().
+    /// goto cleanup, skipping write_sum_head(). generator.c:2917-2919 - without
+    /// INC_RECURSE the phase's `NDX_DONE` follows the last row at once.
+    /// sender.c:469-486 - `!do_xfers` logs the item and echoes
+    /// write_ndx_and_attrs() without receive_sums().
     pub(in crate::receiver) fn run_plan_loop<
         R: Read,
         W: Write + crate::writer::MsgInfoSender + ?Sized,
@@ -1344,14 +1362,9 @@ impl ReceiverContext {
         // upstream: generator.c:636, receiver.c:913 - without do_xfers no xattr
         // request is written and the echo carries no values.
         let preserve_xattrs = self.requests_xattr_values();
-        let want_xattr_optim = self.protocol.as_u8() >= 31
-            && self.compat_flags.is_some_and(|f| {
-                !f.contains(protocol::CompatibilityFlags::AVOID_XATTR_OPTIMIZATION)
-            });
+        let mut pacing = EchoPacing::default();
+        let mut row = Vec::new();
 
-        // upstream: io.c perform_io() flushes output via select() while waiting
-        // for input. We flush once before blocking on each response read, but
-        // only when needed (the multiplex dirty-flag skips redundant syscalls).
         for &(file_idx, item_iflags) in plan {
             let needs_transfer = item_iflags & crate::generator::ItemFlags::ITEM_TRANSFER != 0;
             if needs_transfer {
@@ -1375,8 +1388,8 @@ impl ReceiverContext {
             }
 
             // upstream: generator.c:2904-2913 - see receiver::loopchk.
-            self.keepalive_checks_before(file_idx, writer)?;
-            let echoed = match batch.as_deref_mut() {
+            pacing.wrote(FRAME_HEADER * self.keepalive_checks_before(file_idx, writer)?);
+            let named = match batch.as_deref_mut() {
                 // upstream: generator.c:2433-2452 - with do_xfers set the
                 // request goes on to carry a real sum head.
                 Some(batch) if needs_transfer => batch.request(
@@ -1389,10 +1402,10 @@ impl ReceiverContext {
                     item_iflags,
                 )?,
                 _ => {
+                    row.clear();
                     // upstream: generator.c:1975 - write_ndx(f_out, ndx); a released
                     // sub-list head goes out on its gap NDX (generator.c:2787).
-                    let wire_ndx = self.itemize_wire_ndx(file_idx);
-                    ndx_write_codec.write_ndx(&mut *writer, wire_ndx)?;
+                    ndx_write_codec.write_ndx(&mut row, self.itemize_wire_ndx(file_idx))?;
 
                     // upstream: generator.c:1974-1984 then itemize() at 581-600 - the
                     // iflags shortint carries the full itemize bits computed against the
@@ -1401,56 +1414,48 @@ impl ReceiverContext {
                     // here made every pushed file render as `<f.........` instead of
                     // `<f+++++++++` and left the peer's created-file tally at zero.
                     if write_iflags {
-                        writer.write_all(&((item_iflags & 0xFFFF) as u16).to_le_bytes())?;
+                        row.extend_from_slice(&((item_iflags & 0xFFFF) as u16).to_le_bytes());
                     }
-                    // upstream: generator.c:636-641 - `--only-write-batch`
-                    // keeps do_xfers set, so the request follows the row.
-                    if let Some(batch) = batch.as_deref()
-                        && preserve_xattrs
-                        && item_iflags & crate::generator::ItemFlags::ITEM_REPORT_XATTR != 0
-                    {
-                        self.write_item_xattr_request(
-                            &mut *writer,
-                            &batch.setup.dest_dir,
-                            &self.file_list[file_idx],
-                        )?;
+                    if pacing.is_full(row.len()) {
+                        writer.flush()?;
+                        while pacing.must_drain(row.len()) {
+                            self.read_row_echo(reader, ndx_read_codec)?;
+                            pacing.answered();
+                        }
                     }
+                    writer.write_all(&row)?;
+                    pacing.sent_row(row.len());
 
-                    // Flush before blocking on the sender's echo. The multiplex
-                    // writer's dirty-flag optimization skips the syscall when the
-                    // request fits within the 64KB buffer and no prior data was
-                    // pending - matching upstream's batched iobuf_out pattern.
-                    writer.flush()?;
-
-                    // upstream: sender.c:589-591 - the sender echoes a record
-                    // that is not a transfer with write_ndx_and_attrs() and
-                    // never opens a file for it, and a dry-run sender has
-                    // do_xfers clear and echoes a transfer the same way
-                    // (sender.c:647-651), so no decline can arrive here.
-                    if let Some(declined) = self.read_non_transfer_echo(
-                        reader,
-                        ndx_read_codec,
-                        preserve_xattrs,
-                        want_xattr_optim,
-                    )? {
-                        let awaited = self.itemize_wire_ndx(file_idx);
-                        return Err(unrequested_decline(declined, awaited));
+                    if let Some(batch) = batch.as_deref() {
+                        // upstream: generator.c:636-641 - `--only-write-batch`
+                        // keeps do_xfers set, so the request follows the row.
+                        if preserve_xattrs
+                            && item_iflags & crate::generator::ItemFlags::ITEM_REPORT_XATTR != 0
+                        {
+                            self.write_item_xattr_request(
+                                &mut *writer,
+                                &batch.setup.dest_dir,
+                                &self.file_list[file_idx],
+                            )?;
+                        }
+                        writer.flush()?;
+                        self.read_row_echo(reader, ndx_read_codec)?;
+                        pacing.answered();
                     }
                     true
                 }
             };
-            self.keepalive_checks_before(file_idx + 1, writer)?;
+            pacing.wrote(FRAME_HEADER * self.keepalive_checks_before(file_idx + 1, writer)?);
 
             // upstream: rsync.c:672-676 set_file_attrs emits the bare-name
-            // notice AFTER the transfer decision is known. In dry-run the
-            // sender's echo confirms the file would have been transferred,
-            // so emit the "updated" line at the post-decision point to
-            // match upstream wire order. Under `-i`/`-vi` the itemize row
-            // already carries the name, so the bare name is suppressed.
-            // Transfer items only: a directory's `-v` name line is produced by
-            // the deferred `verbose_dir_lines` buffer, so naming it here too
-            // would double it. A file the sender declined is not named.
-            if echoed
+            // notice AFTER the transfer decision is known. A dry-run sender
+            // cannot decline a row, so the row itself settles it. Under
+            // `-i`/`-vi` the itemize row already carries the name, so the bare
+            // name is suppressed. Transfer items only: a directory's `-v` name
+            // line is produced by the deferred `verbose_dir_lines` buffer, so
+            // naming it here too would double it. A file the sender of an
+            // `--only-write-batch` run declined is not named.
+            if named
                 && needs_transfer
                 && self.config.flags.verbose
                 && self.config.connection.client_mode
@@ -1461,7 +1466,50 @@ impl ReceiverContext {
         }
 
         writer.flush()?;
+        if self
+            .compat_flags
+            .is_some_and(|f| f.contains(protocol::CompatibilityFlags::INC_RECURSE))
+        {
+            for _ in 0..pacing.rows() {
+                self.read_row_echo(reader, ndx_read_codec)?;
+            }
+        } else {
+            self.dry_run_echoes += pacing.rows();
+        }
         Ok((transfer_items, transferred_size))
+    }
+
+    /// Reads the echo of one row that asked for no data.
+    ///
+    /// upstream: sender.c:589-591 - the sender echoes a record that is not a
+    /// transfer with write_ndx_and_attrs() and never opens a file for it, and a
+    /// dry-run sender has do_xfers clear and echoes a transfer the same way
+    /// (sender.c:647-651), so no decline can answer such a row.
+    fn read_row_echo<R: Read>(
+        &mut self,
+        reader: &mut crate::reader::ServerReader<R>,
+        ndx_read_codec: &mut NdxCodecEnum,
+    ) -> io::Result<()> {
+        let preserve_xattrs = self.requests_xattr_values();
+        let want_xattr_optim = self.protocol.as_u8() >= 31
+            && self.compat_flags.is_some_and(|f| {
+                !f.contains(protocol::CompatibilityFlags::AVOID_XATTR_OPTIMIZATION)
+            });
+        match self.read_non_transfer_echo(
+            reader,
+            ndx_read_codec,
+            preserve_xattrs,
+            want_xattr_optim,
+        )? {
+            None => Ok(()),
+            Some(declined) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "sender declined NDX {declined} of a row that asked for no data - \
+                     request stream desynchronised"
+                ),
+            )),
+        }
     }
 
     /// Reads the sender's `write_ndx_and_attrs()` echo of one non-transfer-mode
@@ -1497,11 +1545,7 @@ impl ReceiverContext {
             Reply::Declined(ndx) => Ok(Some(ndx)),
             // upstream: rsync.c:334-335 - NDX_DONE ends the phase; an echo still
             // outstanding means the sender dropped it.
-            Reply::PhaseEnd => Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "sender ended the phase (NDX_DONE) while a non-transfer echo was \
-                 still outstanding - protocol violation",
-            )),
+            Reply::PhaseEnd => Err(sender_dropped_an_echo()),
         }
     }
 
