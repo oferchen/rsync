@@ -790,7 +790,7 @@ pub(crate) fn copy_sources(
                     let root = if operand.is_dir {
                         Some(operand.path.as_path())
                     } else {
-                        relative.then(|| operand_parent(&operand.path))
+                        operand.path.parent().filter(|_| relative)
                     };
                     if let Some(root) = root.filter(|_| root != last) {
                         context.remember_source_anchor(root);
@@ -1947,6 +1947,8 @@ mod tests {
         ] {
             assert_eq!(anchor(operand), Path::new(expected), "{operand}");
         }
+        // `/` as an operand is a directory's contents and never gets here.
+        assert_eq!(operand_parent(Path::new("/")), Path::new("/"));
     }
 
     /// The paths of [`operand_worklist`] for `operands` (the last one is the
