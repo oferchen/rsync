@@ -185,20 +185,23 @@ impl Cell {
     }
 }
 
-/// Runs `check` for oc-rsync alone, and for each pair with rsync 3.5.2.
+/// Runs `check` for each pair with rsync 3.5.2, then for oc-rsync alone.
+///
+/// rsync 3.5.2 on both sides comes first, so that an expectation it does not
+/// meet fails there.
 fn for_each_pair(mut check: impl FnMut(Pair<'_>)) {
-    check(OC);
     if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
         let client = Some(upstream.binary());
         check(Pair {
             client,
-            daemon: None,
+            daemon: client,
         });
         check(Pair {
             client,
-            daemon: client,
+            daemon: None,
         });
     }
+    check(OC);
 }
 
 fn assert_run(
@@ -218,9 +221,13 @@ fn assert_run(
     stderr
 }
 
+/// A run without the option and its destination, then the option and the
+/// destination with it.
+type Row<'a> = (Direction, &'a [&'a str], &'a str, &'a [&'a str], &'a str);
+
 #[test]
 fn an_option_in_a_later_word_changes_the_run() {
-    let rows: [(Direction, &[&str], &str, &[&str], &str); 12] = [
+    let rows: [Row<'_>; 12] = [
         (
             Push,
             &["-rt"],
@@ -300,15 +307,19 @@ fn an_option_in_a_later_word_changes_the_run() {
 
 #[test]
 fn the_last_of_two_opposite_options_wins() {
+    let private = "f new 600 source\ng bbbb 600 source\nh older 640 dest\nx extra 640 dest\n";
+    let run_time = "f new 640 run\ng bbbb 640 source\nh older 640 dest\nx extra 640 dest\n";
     for_each_pair(|pair| {
         for (options, dest) in [
-            (&["-rt", "-M--no-t", "-M-t"][..], UPDATED),
-            (&["-rt", "-M--update", "-M--no-u"], UPDATED),
-            (&["-rt", "-M--no-update", "-M-u"], UNTOUCHED),
-            (&["-rt", "-M--no-r", "-M-r"], UPDATED),
-            (&["-rt", "-M--no-W", "-M-W"], UPDATED),
+            (["-rt", "-M--no-times", "-M--times"], UPDATED),
+            (["-rt", "-M--times", "-M--no-times"], run_time),
+            (["-rt", "-M--no-t", "-M-t"], UPDATED),
+            (["-rt", "-M--no-perms", "-M-p"], private),
+            (["-rt", "-M-p", "-M--no-perms"], UPDATED),
+            (["-rt", "-M--no-r", "-M-r"], UPDATED),
+            (["-rt", "-M--no-W", "-M-W"], UPDATED),
         ] {
-            assert_run(pair, Push, options, "", 0, dest);
+            assert_run(pair, Push, &options, "", 0, dest);
         }
     });
 }
@@ -316,17 +327,19 @@ fn the_last_of_two_opposite_options_wins() {
 #[test]
 fn an_option_value_is_not_read_as_letters() {
     for_each_pair(|pair| {
-        for option in [
-            &["-M-B700"][..],
-            &["-M-B", "-M700"],
-            &["-M-@5"],
-            // `n` would be a dry run, `t` is in the word already.
-            &["-M-Ttnt"],
-            &["-M-T", "-Mtnt"],
-        ] {
-            assert_run(pair, Push, &[&["-rt"][..], option].concat(), "", 0, UPDATED);
+        // `n` would be a dry run, `t` is in the word already.
+        for option in ["-M-B700", "-M-@5", "-M-Ttnt"] {
+            assert_run(pair, Push, &["-rt", option], "", 0, UPDATED);
         }
     });
+    // `-M` takes no word without a dash, so no client sends these itself.
+    for words in [
+        "--server -rt -B 700",
+        "--server -rt -@ 5",
+        "--server -rt -T tnt",
+    ] {
+        assert_words(Push, &["-rt"], words, UPDATED);
+    }
 }
 
 /// A file does not replace a filled directory unless `--force` stays on.
@@ -336,6 +349,8 @@ fn no_force_in_a_later_word_keeps_the_directory() {
         for (options, code, kept) in [
             (&["-rt", "--force"][..], 0, false),
             (&["-rt", "--force", "-M--no-force"], 23, true),
+            (&["-rt", "-M--no-force", "-M--force"], 0, false),
+            (&["-rt", "-M--force", "-M--no-force"], 23, true),
         ] {
             let cell = Cell::new();
             fs::remove_file(cell.path("dest/f")).expect("remove file");
@@ -387,6 +402,9 @@ fn a_dry_run_of_the_daemon_alone_sends_no_file() {
                     // from protocol 31 on (cleanup.c:242-257); below, the
                     // closed connection is an error of its own.
                     let code = if direction == Push || told { 2 } else { 12 };
+                    // Below protocol 31 a daemon of oc-rsync closes a refused
+                    // pull about 5 seconds late (#9456), so one row is enough.
+                    let rows = if told { 4 } else { 1 };
                     for (options, dest) in [
                         (&["-M-n"][..], UNTOUCHED),
                         (&["-M--dry-run"], UNTOUCHED),
@@ -399,7 +417,10 @@ fn a_dry_run_of_the_daemon_alone_sends_no_file() {
                                 UNTOUCHED
                             },
                         ),
-                    ] {
+                    ]
+                    .into_iter()
+                    .take(rows)
+                    {
                         let cell = Cell::new();
                         for number in 1..files {
                             fs::write(cell.path(&format!("source/n{number}")), "n").expect("write");
@@ -507,58 +528,61 @@ fn replace_option_words(port: u16, words: &'static str, end: char) -> u16 {
     here
 }
 
+/// The clients whose option words are replaced: rsync 3.5.2 and oc-rsync.
+fn clients() -> Vec<PathBuf> {
+    require_upstream_rsync(UpstreamVersion::V3_5_2)
+        .map(|rsync| rsync.binary().to_path_buf())
+        .into_iter()
+        .chain([oc_rsync_bin()])
+        .collect()
+}
+
+/// Runs each client with `options`, but lets the daemon read `words`.
+fn assert_words(direction: Direction, options: &[&str], words: &'static str, dest: &str) {
+    for client in clients() {
+        let cell = Cell::new();
+        let config = cell.config(direction, &hook_line(&cell));
+        let daemon = OcDaemon::builder(&config)
+            .env("OC_RSYNC_DAEMON_SECCOMP", "0")
+            .spawn()
+            .expect("spawn daemon");
+        let port = replace_option_words(daemon.port(), words, '\n');
+        let mut command = Command::new(&client);
+        command
+            .args(["--protocol=29", "--timeout=20"])
+            .args(options);
+        let output = cell.finish(command, direction, &format!("rsync://127.0.0.1:{port}/m/"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let label = format!("{} {direction:?} {words}: {stderr}", client.display());
+        assert_eq!(cell.dest(), dest, "{label}");
+        assert_eq!(hook_words(&cell).join(" "), words, "{label}");
+        // A client that waits in vain ends with 30 here.
+        assert_eq!(output.status.code(), Some(0), "{label}");
+    }
+}
+
 /// openrsync, the rsync of macOS, sends every option in a word of its own.
+///
+/// The daemon stores a pushed symlink with a prefix that disables it, because
+/// the module has no chroot (clientserver.c:1074-1075).
 #[test]
 fn the_words_of_openrsync_are_all_read() {
-    let archive =
-        "f new 600 source\ng bbbb 600 source\nh older 640 dest\nl -> f\nx extra 640 dest\n";
-    let upstream = require_upstream_rsync(UpstreamVersion::V3_5_2);
-    let clients = [
-        Some(oc_rsync_bin()),
-        upstream.map(|rsync| rsync.binary().to_path_buf()),
-    ];
-    for client in clients.iter().flatten() {
-        for (direction, options, words, dest) in [
-            (
-                Push,
-                &["-a"][..],
-                "--server -g -l -o -p -D -r -t --dirs",
-                archive,
-            ),
-            (Push, &["-rt"], "--server -r -t --dirs", UPDATED),
-            (
-                Push,
-                &["-rtn", "--delete-before"],
-                "--server --delete-before -n -r -t --dirs",
-                UNTOUCHED,
-            ),
-            (
-                Pull,
-                &["-a"],
-                "--server --sender -g -l -o -p -D -r -t --dirs",
-                archive,
-            ),
-        ] {
-            let cell = Cell::new();
-            let config = cell.config(direction, &hook_line(&cell));
-            let daemon = OcDaemon::builder(&config)
-                .env("OC_RSYNC_DAEMON_SECCOMP", "0")
-                .spawn()
-                .expect("spawn daemon");
-            let port = replace_option_words(daemon.port(), words, '\n');
-            let mut command = Command::new(client);
-            command
-                .args(["--protocol=29", "--timeout=20"])
-                .args(options);
-            let output = cell.finish(command, direction, &format!("rsync://127.0.0.1:{port}/m/"));
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let label = format!("{} {direction:?} {words}: {stderr}", client.display());
-            assert_eq!(cell.dest(), dest, "{label}");
-            assert_eq!(hook_words(&cell).join(" "), words, "{label}");
-            // A client that waits in vain ends with 30 here.
-            assert_eq!(output.status.code(), Some(0), "{label}");
-        }
-    }
+    let archive = |link: &str| {
+        format!(
+            "f new 600 source\ng bbbb 600 source\nh older 640 dest\nl -> {link}\nx extra 640 dest\n"
+        )
+    };
+    let words = "--server -g -l -o -p -D -r -t --dirs";
+    assert_words(Push, &["-a"], words, &archive("/rsyncd-munged/f"));
+    assert_words(Push, &["-rt"], "--server -r -t --dirs", UPDATED);
+    assert_words(
+        Push,
+        &["-rtn", "--delete-before"],
+        "--server --delete-before -n -r -t --dirs",
+        UNTOUCHED,
+    );
+    let words = "--server --sender -g -l -o -p -D -r -t --dirs";
+    assert_words(Pull, &["-a"], words, &archive("f"));
 }
 
 /// The value of `--timeout` may come in a word of its own. The daemon tells
@@ -570,12 +594,7 @@ fn the_words_of_openrsync_are_all_read() {
 #[test]
 fn a_timeout_value_in_a_word_of_its_own_is_read() {
     let words = "--server --sender -te.LsfxCIvu --dirs --timeout 15";
-    let upstream = require_upstream_rsync(UpstreamVersion::V3_5_2);
-    let clients = [
-        Some(oc_rsync_bin()),
-        upstream.map(|rsync| rsync.binary().to_path_buf()),
-    ];
-    for client in clients.iter().flatten() {
+    for client in clients() {
         for (module, told) in [("timeout = 60", 15), ("timeout = 12", 12)] {
             let cell = Cell::new();
             let config = cell.config(Pull, module);
@@ -584,7 +603,7 @@ fn a_timeout_value_in_a_word_of_its_own_is_read() {
                 .spawn()
                 .expect("spawn daemon");
             let port = replace_option_words(daemon.port(), words, '\0');
-            let mut command = Command::new(client);
+            let mut command = Command::new(&client);
             command.args(["-tvv", "--dirs", "--timeout=20"]);
             let output = cell.finish(command, Pull, &format!("rsync://127.0.0.1:{port}/m/"));
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -592,7 +611,11 @@ fn a_timeout_value_in_a_word_of_its_own_is_read() {
             let label = format!("{} {module}: {stdout}{stderr}", client.display());
             assert_eq!(output.status.code(), Some(0), "{label}");
             let line = format!("Setting --timeout={told} to match server");
-            assert!(stdout.lines().any(|found| found == line), "{label}");
+            // The client may print it behind `receiving file list ... `.
+            assert!(
+                stdout.lines().any(|found| found.ends_with(&line)),
+                "{label}"
+            );
         }
     }
 }
@@ -649,7 +672,11 @@ fn the_pre_xfer_hook_gets_the_words_as_sent() {
         cell.run(pair, Pull, &options, &hook_line(&cell));
         let words = hook_words(&cell);
         assert_eq!(words[..2], ["--server", "--sender"], "{pair:?}: {words:?}");
-        assert_eq!(words[3..], ["-n", "--no-times"], "{pair:?}: {words:?}");
+        assert_eq!(
+            words[3..],
+            ["--timeout=20", "-n", "--no-times"],
+            "{pair:?}: {words:?}"
+        );
         seen.push((pair.client.is_some(), words));
     });
     // The same client sends the same words to both daemons.

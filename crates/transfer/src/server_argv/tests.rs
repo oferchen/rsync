@@ -291,7 +291,9 @@ fn a_kept_negation_and_its_letter_follow_the_last_one() {
         // The index of the letter word moves with the dropped token.
         (&["--no-r", "--server", "-r"], &["--server", "-r"]),
     ] {
-        assert_eq!(normalized(given), expected, "given: {given:?}");
+        let given = [&["rsync"], given].concat();
+        let expected = [&["rsync"], expected].concat();
+        assert_eq!(normalized(&given), expected, "given: {given:?}");
     }
 }
 
