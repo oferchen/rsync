@@ -1163,3 +1163,43 @@ fn a_mounted_volume_below_the_destination_is_a_directory() {
     }
     report.finish(planned);
 }
+
+/// Records whether this machine has short names such as `DESTIN~1`, where the
+/// fixtures live, and whether one can be set. It only measures.
+#[test]
+fn short_names_on_this_machine() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let long = temp.path().join("destination with a long name");
+    fs::create_dir(&long).expect("create");
+    write_all(&long, &[("f", "x")]);
+    let show = |title: &str, program: &str, args: &[&str]| {
+        let output = Command::new(program)
+            .args(args)
+            .output()
+            .expect("run the command");
+        println!(
+            "== {title}: {:?}\n{}{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let parent = temp.path().display().to_string();
+    let path = long.display().to_string();
+    let drive = parent.get(..2).expect("drive").to_owned();
+    println!("fixtures in {parent}");
+    show("fsutil query", "fsutil", &["8dot3name", "query", &drive]);
+    show("dir /x", "cmd", &["/D", "/C", "dir", "/X", &parent]);
+    show(
+        "fsutil setshortname",
+        "fsutil",
+        &["file", "setshortname", &path, "DESTIN~1"],
+    );
+    show(
+        "dir /x after it",
+        "cmd",
+        &["/D", "/C", "dir", "/X", &parent],
+    );
+    let short = temp.path().join("DESTIN~1").join("f");
+    println!("== usable: {:?}", fs::read_to_string(short));
+}
