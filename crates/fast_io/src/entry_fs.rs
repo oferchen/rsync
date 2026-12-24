@@ -16,9 +16,24 @@ pub use std::fs::{
 
 #[cfg(windows)]
 pub use held::{
-    commit, commit_by_copy, create_dir, create_dir_all, create_new, hard_link, remove_dir,
-    remove_dir_all, remove_file, rename, symlink,
+    commit, commit_by_copy, create_dir, create_dir_all, create_new, hard_link, open_in_place,
+    remove_dir, remove_dir_all, remove_file, rename, symlink,
 };
+
+/// Opens a file for writing where it is; with `create` it is made when it does
+/// not exist. Its content is kept.
+///
+/// # Errors
+///
+/// The error of the open.
+#[cfg(not(windows))]
+pub fn open_in_place(path: &std::path::Path, create: bool) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(create)
+        .write(true)
+        .truncate(false)
+        .open(path)
+}
 
 #[cfg(windows)]
 mod held {
@@ -117,6 +132,24 @@ mod held {
         match win_held_dir::entry(path, Outside::Allowed)? {
             Some((parent, name)) => win_at::create(&parent, &name, New::File),
             None => crate::create_new_no_follow(path),
+        }
+    }
+
+    /// Opens a file for writing where it is; with `create` it is made when it
+    /// does not exist. Its content is kept.
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`]; below the destination also the refusal of a link in
+    /// place of the file.
+    pub fn open_in_place(path: &Path, create: bool) -> io::Result<File> {
+        match win_held_dir::entry(path, Outside::Allowed)? {
+            Some((parent, name)) => win_at::open_in_place(&parent, &name, create),
+            None => std::fs::OpenOptions::new()
+                .create(create)
+                .write(true)
+                .truncate(false)
+                .open(path),
         }
     }
 

@@ -219,3 +219,30 @@ fn symlinks_are_made_whole_or_not_at_all() {
     }
     assert_eq!(list(&root), ["a", "directory", "file"]);
 }
+
+/// A file that is updated where it is stays in the directory that was entered,
+/// and a link in its place is refused, not written through.
+#[test]
+fn an_update_in_place_does_not_leave_the_destination() {
+    use std::io::Write;
+    use std::os::windows::fs::symlink_file;
+    let (_temp, root, outside) = fixture();
+    fs::write(root.join("a").join("f"), "old").expect("f");
+    let write = |path: &Path| open_in_place(path, true).and_then(|mut file| file.write_all(b"N"));
+    write(&root.join("a").join("f")).expect("update");
+    fs::rename(root.join("a"), root.join("moved")).expect("move a");
+    link(&root.join("a"), &outside);
+    write(&root.join("a").join("new")).expect("create");
+    for (path, content) in [("f", "Nld"), ("new", "N")] {
+        let found = fs::read_to_string(root.join("moved").join(path)).expect(path);
+        assert_eq!(found, content, "{path}");
+    }
+    symlink_file(r"..\outside\f", root.join("link")).expect("link");
+    let error = write(&root.join("link")).expect_err("a link");
+    assert!(crate::is_symlink_refusal(&error), "{error}");
+    let error = open_in_place(&root.join("none"), false).expect_err("missing");
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    assert_eq!(list(&outside), ["f"]);
+    let left = fs::read_to_string(outside.join("f")).expect("outside");
+    assert_eq!(left, "outside");
+}

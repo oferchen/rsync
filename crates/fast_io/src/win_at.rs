@@ -16,7 +16,7 @@ use std::ptr;
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
     FILE_CREATE, FILE_DIRECTORY_FILE, FILE_INFORMATION_CLASS, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-    FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_OVERWRITE_IF,
+    FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT, FILE_OVERWRITE_IF,
     FILE_RENAME_INFORMATION, FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
     FILE_SYNCHRONOUS_IO_NONALERT, FileLinkInformation, FileRenameInformation,
     FileRenameInformationEx, NtCreateFile, NtSetInformationFile,
@@ -141,6 +141,26 @@ fn os_error(code: u32) -> io::Error {
 /// gives for a path.
 pub(crate) fn open(directory: &File, name: &Leaf, access: u32) -> io::Result<File> {
     nt_open(directory, &name.0, access, FILE_OPEN, 0)
+}
+
+/// Opens the file `name` for writing and keeps its content; with `create` it is
+/// made when it does not exist.
+///
+/// # Errors
+///
+/// As [`open`]; the refusal of a link; the error for a directory.
+pub(crate) fn open_in_place(directory: &File, name: &Leaf, create: bool) -> io::Result<File> {
+    let disposition = if create { FILE_OPEN_IF } else { FILE_OPEN };
+    let access = FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES;
+    let file = nt_open(
+        directory,
+        &name.0,
+        access,
+        disposition,
+        FILE_NON_DIRECTORY_FILE,
+    )?;
+    refuse_link(&file)?;
+    Ok(file)
 }
 
 /// Opens `directory` itself once more, for another `access`.

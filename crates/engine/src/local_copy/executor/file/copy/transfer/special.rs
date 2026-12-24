@@ -51,11 +51,8 @@ pub(in crate::local_copy) fn copy_special_as_regular_file(
     let mut guard: Option<DestinationWriteGuard> = None;
 
     if inplace_enabled {
-        let _file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(destination)
+        fast_io::entry_fs::open_in_place(destination, true)
+            .and_then(|file| file.set_len(0))
             .map_err(|error| LocalCopyError::io("copy file", destination, error))?;
     } else {
         let (new_guard, _file) = DestinationWriteGuard::new_confined(

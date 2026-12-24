@@ -291,11 +291,7 @@ pub(in crate::local_copy) fn open_destination_writer(
 ) -> Result<fs::File, LocalCopyError> {
     match strategy {
         WriteStrategy::Append => {
-            let mut file = fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .open(destination)
+            let mut file = fast_io::entry_fs::open_in_place(destination, true)
                 .map_err(|error| open_failure(destination, error))?;
             // upstream: receiver.c:545-548 - a failed seek to the --append
             // offset is `lseek of %s returned ...` and exit_cleanup(RERR_FILEIO).
