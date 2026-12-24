@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use protocol::filters::{FilterRuleWireFormat, RuleType};
 
 use super::{FilterFileSource, FilterInputs, FilterOrderToken, build_filter_rules};
-use crate::client::remote::build_wire_format_rules;
+use crate::client::remote::flags::build_server_rules;
 use crate::message::Message;
 use crate::server::server_argv::{FILTER_OPTIONS, split_at_end_of_options};
 
@@ -36,7 +36,7 @@ pub fn server_argv_filter_rules(
     }
     let cvs = filters::CvsSession::default();
     let specs = build_filter_rules(FilterInputs { order, from0 }, &cvs, files)?;
-    let rules = build_wire_format_rules(&specs, false).map_err(|error| error.message().clone())?;
+    let rules = build_server_rules(&specs, false).map_err(|error| error.message().clone())?;
     Ok(rules.into_iter().map(side_blind).collect())
 }
 

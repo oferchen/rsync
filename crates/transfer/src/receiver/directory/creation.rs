@@ -355,7 +355,7 @@ impl ReceiverContext {
         // (generator.c:1669-1674) before the `skipping_dir_contents` jump. A
         // server receiver forwards that frame to the pushing client instead of
         // writing it to the daemon's own stderr.
-        let mut daemon_filters = self.daemon_filter_gate(dest_dir);
+        let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         let dir_entries: Vec<(usize, PathBuf, PathBuf)> = self
             .file_list
             .iter_indexed()

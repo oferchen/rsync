@@ -110,25 +110,9 @@ pub(super) fn parse_short_merge_directive(
     };
 
     if is_dir_merge {
-        // upstream: exclude.c:354-357 add_rule takes the merge name after the
-        // LAST '/', and setup_merge_file (exclude.c:799-801) rewrites
-        // `ex->pattern` to that basename, so the per-directory open at
-        // exclude.c:910 scans each directory for the basename. A path portion
-        // only steers upstream's ancestor parent_dirscan; it is never joined
-        // onto each scanned directory. Carrying `dir/.filt` through would make
-        // every directory searched for `<dir>/dir/.filt` - a file that need not
-        // exist, so the merge contributes no rules and whatever it was meant to
-        // hide is served instead.
-        //
-        // Only the dir-merge (`:`) arm takes the basename. A plain merge (`.`)
-        // names ONE file resolved once (exclude.c:696-753 parse_merge_name), so
-        // its path portion is load-bearing and stays intact below.
-        //
-        // Same owner as the long `dir-merge` spelling in `directives.rs`, as the
-        // daemon-side converter in `transfer/src/generator/filters.rs`, and as
-        // the `:e` self-exclude.
-        let name = filters::merge_file_basename(pattern);
-        let rule = FilterRuleSpec::dir_merge(name.to_owned(), options);
+        // upstream: exclude.c:785-847 setup_merge_file() - the name stays whole,
+        // as for the long `dir-merge` spelling in `directives.rs`.
+        let rule = FilterRuleSpec::dir_merge(pattern.to_owned(), options);
         return Some(Ok(FilterDirective::Rule(rule)));
     }
 
@@ -370,31 +354,26 @@ mod tests {
         }
     }
 
-    /// A dir-merge name is a NAME, so a path portion is dropped: upstream's
-    /// `setup_merge_file` (exclude.c:799-801) rewrites `ex->pattern` to the
-    /// basename `add_rule` took (exclude.c:354-357), and the per-directory open
-    /// at exclude.c:910 reads the rewritten value.
+    /// The path of a dir-merge name names directories above the transfer that
+    /// are read too, so the parser must not drop it.
     ///
-    /// MEASURED against rsync 3.5.0 with `-r --filter=': dir/.filt'` over
-    /// `src/.filt` plus `src/sub/{.filt,bait,keep}` where `src/sub/.filt` reads
-    /// `- bait`: upstream hides `bait`.
+    /// upstream: exclude.c:785-847 setup_merge_file()
     #[test]
-    fn parse_short_dir_merge_takes_the_basename_after_the_last_slash() {
-        for (given, want) in [
-            ("dir/.filt", ".filt"),
-            ("a/b/c/.rsync-filter", ".rsync-filter"),
-            ("/.rsync-filter", ".rsync-filter"),
-            (".rsync-filter", ".rsync-filter"),
+    fn parse_short_dir_merge_keeps_the_name_as_written() {
+        for name in [
+            "dir/.filt",
+            "a/b/c/.rsync-filter",
+            "/.rsync-filter",
+            ".filt",
         ] {
-            let result = parse_short_merge_directive(arg(&format!(": {given}")))
+            let directive = parse_short_merge_directive(arg(&format!(": {name}")))
                 .expect("`:` is a dir-merge directive")
                 .expect("directive parses");
-            match result {
-                FilterDirective::Rule(rule) => {
-                    assert_eq!(rule.pattern(), want, "merge name for {given:?}");
-                }
-                other => panic!("expected a dir-merge rule for {given:?}, got {other:?}"),
-            }
+            let FilterDirective::Rule(rule) = directive else {
+                panic!("expected a rule for {name:?}");
+            };
+            assert_eq!(rule.kind(), FilterRuleKind::DirMerge);
+            assert_eq!(rule.pattern(), name);
         }
     }
 

@@ -26,6 +26,7 @@ use protocol::stats::DeleteStats;
 use super::delete_failure::{DeleteFailure, DeleteNotice, DeleteStep, DeleteVerdict, classify};
 use super::normalize_filename_for_compare;
 use crate::receiver::ReceiverContext;
+use crate::receiver::daemon_filter::parent_rules_error;
 
 /// What the sweep of one directory did. A sweep that was stopped still reports
 /// the entries it had deleted by then.
@@ -1068,7 +1069,7 @@ impl ReceiverContext {
             } else if entry.is_dir && self.config.flags.backup {
                 let mut subtree = Vec::new();
                 let mut notices = Vec::new();
-                let mut filter = DeletionFilter::Flat(&self.deletion_filter_chain);
+                let mut filter = DeletionFilter::Flat(self.delete_pass_chain(dest_dir)?);
                 let emptied = record_doomed_dir_descendants(
                     #[cfg(unix)]
                     sandbox_ref,
@@ -1200,7 +1201,7 @@ impl ReceiverContext {
         writer: &mut W,
     ) -> io::Result<(DeleteStats, i32)> {
         let remembered = self.delayed_capped_deletions.take();
-        let deletion_chain = self.delete_pass_chain();
+        let deletion_chain = self.delete_pass_chain(dest_dir)?;
         let mut state = self.capped_delete_state(
             dest_dir,
             #[cfg(unix)]
@@ -1268,7 +1269,7 @@ impl ReceiverContext {
         names: impl IntoIterator<Item = &'n Path>,
         writer: &mut W,
     ) -> io::Result<()> {
-        let deletion_chain = self.delete_pass_chain();
+        let deletion_chain = self.delete_pass_chain(dest_dir)?;
         let recurse = self.del_recurse();
         let mut state = self.capped_delete_state(
             dest_dir,
@@ -1319,12 +1320,32 @@ impl ReceiverContext {
     /// mirroring upstream generator.c:delete_in_dir() which filters the
     /// get_dirlist() candidates through the same rule list regardless of
     /// transfer role.
-    fn delete_pass_chain(&self) -> &filters::FilterChain {
-        if self.deletion_filter_chain.is_empty() {
+    ///
+    /// The rules of the merge files above `dest_dir` are part of it, read once
+    /// when the first pass asks (exclude.c:904-908): delete_in_dir() and
+    /// delete_dir_contents() both go through push_local_filters().
+    ///
+    /// # Errors
+    ///
+    /// A merge file above `dest_dir` whose rules cannot be known.
+    fn delete_pass_chain(&self, dest_dir: &Path) -> io::Result<&filters::FilterChain> {
+        if let Some(chain) = self.delete_chain.get() {
+            return Ok(chain);
+        }
+        let chain = if self.deletion_filter_chain.is_empty() {
             &self.filter_chain
         } else {
             &self.deletion_filter_chain
+        };
+        if !chain.has_pending_parent_scan() {
+            return Ok(chain);
         }
+        let mut chain = chain.clone();
+        chain.set_transfer_root(dest_dir);
+        chain
+            .finish_merge_setup(dest_dir)
+            .map_err(parent_rules_error)?;
+        Ok(self.delete_chain.get_or_init(|| chain))
     }
 
     /// The transfer root's device under `--one-file-system`, `None` otherwise.
@@ -1477,7 +1498,7 @@ impl ReceiverContext {
         #[cfg(unix)]
         let boundary_dev = self.mount_boundary_dev(dest_dir);
 
-        let deletion_chain = self.delete_pass_chain();
+        let deletion_chain = self.delete_pass_chain(dest_dir)?;
 
         // Whether the deletion chain carries per-directory merge configs
         // (`.rsync-filter`, dir-merge `.filt`/`.filt2`). Computed up front so it
@@ -2569,6 +2590,7 @@ impl ReceiverContext {
             None
         };
 
+        let deletion_chain = self.delete_pass_chain(dest_dir)?;
         let mut state = CappedDeleteState {
             dest_dir,
             #[cfg(unix)]
@@ -2593,11 +2615,8 @@ impl ReceiverContext {
             receiver: self,
             writer,
         };
-        let emptied = state.remove_dir_contents(
-            relative,
-            path,
-            &mut DeletionFilter::Flat(&self.deletion_filter_chain),
-        )?;
+        let emptied =
+            state.remove_dir_contents(relative, path, &mut DeletionFilter::Flat(deletion_chain))?;
         // upstream: delete.c:217-218 - a capped child bumps the same
         // `skipped_deletes` the delete sweeps do.
         self.add_skipped_deletes(state.skipped);

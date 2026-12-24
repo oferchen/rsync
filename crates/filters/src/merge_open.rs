@@ -101,6 +101,29 @@ impl std::error::Error for PerDirMergeStop {}
 /// another process holds a lease on it that cannot be waited for. Any other
 /// read error as it is.
 pub fn read_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> {
+    read_scanned(path, |_| false)
+}
+
+/// Reads the merge file in a directory above the transfer as
+/// [`read_per_dir_merge_file`] does.
+///
+/// # Errors
+///
+/// As there, and a [`PerDirMergeStop`] for a file that the user may read but
+/// that this process's own sandbox denies: rsync 3.5.2 has no sandbox and
+/// applies its rules, so going on without them would send or delete what they
+/// protect.
+pub(crate) fn read_parent_merge_file(path: &Path) -> io::Result<Option<String>> {
+    #[cfg(unix)]
+    let sandboxed = fast_io::may_read_by_mode;
+    #[cfg(not(unix))]
+    let sandboxed = |_: &Path| false;
+    read_scanned(path, sandboxed)
+}
+
+/// Reads `path`; a refusal that `sandboxed` attributes to this process's own
+/// sandbox stops the run.
+fn read_scanned(path: &Path, sandboxed: impl Fn(&Path) -> bool) -> io::Result<Option<String>> {
     #[cfg(unix)]
     let read = fast_io::operator_read_scanned_file_confined(path);
     #[cfg(not(unix))]
@@ -112,6 +135,9 @@ pub fn read_per_dir_merge_file(path: &Path) -> io::Result<Option<String>> {
             path,
             logging::upstream_errno_text(&error),
         )),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied && sandboxed(path) => Err(
+            PerDirMergeStop::into_io(path, logging::upstream_errno_text(&error)),
+        ),
         Err(error)
             if matches!(
                 error.kind(),

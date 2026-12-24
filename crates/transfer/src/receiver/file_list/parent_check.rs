@@ -106,7 +106,7 @@ impl ReceiverContext {
             }
         };
         let delete_missing_args = self.config.file_selection.delete_missing_args;
-        let mut daemon_filters = self.daemon_filter_gate(dest_dir);
+        let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         // The previous entry's interned dirname, its stripped form and what
         // the lookup found. Entries of one directory share the dirname `Arc`,
         // so the common case costs one pointer compare (upstream compares the

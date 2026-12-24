@@ -98,11 +98,10 @@ pub(super) fn parse_dir_merge_alias(
         }
     }
 
-    // upstream: exclude.c:354-357 add_rule takes the merge name after the LAST
-    // '/', and setup_merge_file (exclude.c:799-801) rewrites `ex->pattern` to
-    // that basename, so the per-directory scan looks for the basename in each
-    // directory. A path portion only steers upstream's ancestor
-    // parent_dirscan; it is never joined onto each scanned directory, and it
+    // upstream: exclude.c:785-847 setup_merge_file() - each directory is
+    // searched for the name's last component. The path in front of it only
+    // names the directories above the transfer to read as well, so the name
+    // stays whole here and the consumers of the rule take it apart. The path
     // does NOT anchor the rules loaded from the file.
     //
     // Rule anchoring to the merge directory happens per-rule in add_rule
@@ -112,12 +111,6 @@ pub(super) fn parse_dir_merge_alias(
     // stop matching `d1/d2/d3/secret.deeper`). The '/' modifier (dir-merge,/
     // file) is the real anchor_root source and is handled in
     // parse_merge_modifiers.
-    //
-    // Taking only the leading '/' off would leave `dir/.filt` whole, so each
-    // directory would be searched for `<dir>/dir/.filt` and the merge would
-    // contribute nothing. Same owner as the daemon-side converter in
-    // `transfer/src/generator/filters.rs` and as the `:e` self-exclude.
-    path_text = filters::merge_file_basename(path_text);
 
     Some(Ok(FilterDirective::Rule(FilterRuleSpec::dir_merge(
         path_text.to_owned(),

@@ -340,8 +340,16 @@ impl GeneratorContext {
             let (filter_set, merge_configs) = self.parse_received_filters(&combined)?;
             self.filter_chain = FilterChain::new(filter_set)
                 .with_cvs_session(self.config.connection.cvs_session.clone());
-            for config in merge_configs {
-                self.filter_chain.add_merge_config(config);
+            // The module's own rules come first in `combined`.
+            let of_module = self
+                .config
+                .daemon_filter_rules
+                .iter()
+                .filter(|rule| rule.rule_type == RuleType::DirMerge)
+                .count();
+            for (index, config) in merge_configs.into_iter().enumerate() {
+                self.filter_chain
+                    .add_merge_config(config.with_scan_for_every_source(index < of_module));
             }
             // upstream: exclude.c:1639-1665 - every merge-file open is gated
             // on daemon_filter_list, so the chain must be able to consult the
@@ -732,26 +740,10 @@ fn wire_rule_to_dir_merge_config(
         lossy.as_ref()
     };
 
-    // upstream: exclude.c:352-355 add_rule takes the merge name after the LAST
-    // '/', and setup_merge_file (exclude.c:797-801) rewrites `ex->pattern` to
-    // that basename, so the per-directory open at exclude.c:910 scans each
-    // directory for the basename - never for the path portion. A path portion
-    // only steers upstream's ancestor `parent_dirscan`; it is NOT joined onto
-    // each scanned directory, and it does NOT anchor the rules read out of the
-    // file.
-    //
-    // Stripping only a LEADING '/' would leave `dir/.filt` intact, and
-    // `Path::join` would then look for `<dir>/dir/.filt` in every directory -
-    // a file that need not exist, so the merge silently contributes no rules
-    // and whatever it was meant to hide is served instead.
-    //
-    // `filters::merge_file_basename` is the same owner the `:e` self-exclude
-    // uses (upstream runs the identical byte scan at exclude.c:1568-1569), and
-    // it is a byte split rather than a path parse for the reasons its own doc
-    // records. The client-side spelling in
-    // `cli/src/frontend/filter_rules/parsing/directives.rs` calls it too, so
-    // the two cannot drift apart.
-    let filename = filters::merge_file_basename(pattern);
+    // upstream: exclude.c:785-847 setup_merge_file() - each directory is
+    // searched for the name's last component; the path in front of it names the
+    // directories above the transfer to read as well.
+    let mut config = DirMergeConfig::from_rule_name(pattern);
 
     // upstream: exclude.c:1392-1394 - the `/` MODIFIER (`:/ NAME`) is the sole
     // source of FILTRULE_ABS_PATH on a merge rule: exclude.c:297-300 skips the
@@ -767,7 +759,6 @@ fn wire_rule_to_dir_merge_config(
     // body (`prefix.rs:149` emits it as the `/` prefix byte for merge rules,
     // `wire.rs:585` parses it back), so reading the pattern alone silently
     // dropped it.
-    let mut config = DirMergeConfig::new(filename);
     if wire_rule.anchored {
         config = config.with_anchor_root(true);
     }

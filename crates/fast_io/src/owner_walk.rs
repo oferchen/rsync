@@ -1957,6 +1957,22 @@ pub fn operator_read_to_string_confined(path: &Path) -> io::Result<String> {
     Ok(contents)
 }
 
+/// Reports whether the permissions of `path` let this process read it.
+///
+/// Asked after an open that failed with `EACCES`: the kernel answers from the
+/// modes and ACLs of the file and the directories to it, without the Landlock
+/// rules this process may have put on itself.
+#[must_use]
+pub fn may_read_by_mode(path: &Path) -> bool {
+    rustix::fs::accessat(
+        rustix::fs::CWD,
+        path,
+        rustix::fs::Access::READ_OK,
+        rustix::fs::AtFlags::EACCESS,
+    )
+    .is_ok()
+}
+
 /// Reads the text of a file found under a fixed name in a scanned directory,
 /// opened as by [`operator_open_read_confined`]. `None` means that a FIFO
 /// stands there.

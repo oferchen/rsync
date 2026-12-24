@@ -48,6 +48,7 @@ mod basename;
 mod depth;
 mod error;
 mod overflow;
+pub(crate) mod parent_scan;
 pub(crate) mod parse;
 pub(crate) mod read;
 mod records;

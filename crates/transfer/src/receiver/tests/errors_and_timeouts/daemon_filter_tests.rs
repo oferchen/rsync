@@ -155,6 +155,7 @@ fn refused_directory_swallows_its_contents_without_a_second_report() {
     // destination and the path it is rooted at is immaterial.
     let mut filters = ctx
         .daemon_filter_gate(std::path::Path::new("/nonexistent"))
+        .expect("no merge file to read")
         .expect("the module declares a rule");
 
     assert!(

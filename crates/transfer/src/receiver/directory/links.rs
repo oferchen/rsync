@@ -176,7 +176,7 @@ impl ReceiverContext {
         }
 
         let store = super::link_store::LinkStore::new(self.config.fake_super);
-        let mut daemon_filters = self.daemon_filter_gate(dest_dir);
+        let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         let start = range.start;
         for (i, entry) in self.file_list[range].iter().enumerate() {
             let flist_idx = start + i;
@@ -534,7 +534,7 @@ impl ReceiverContext {
         // borrow of `self.file_list` never overlaps the mutable field write.
         let mut unsupported_skip = false;
 
-        let mut daemon_filters = self.daemon_filter_gate(dest_dir);
+        let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         let start = range.start;
         for (i, entry) in self.file_list[range].iter().enumerate() {
             let flist_idx = start + i;
@@ -1038,7 +1038,7 @@ impl ReceiverContext {
         // hlink_first one. On the live path the generator makes hlink_first the
         // transferred member, so the second-pass rule stays keyed to it there.
         let local_replay = self.local_replay;
-        let mut daemon_filters = self.daemon_filter_gate(dest_dir);
+        let mut daemon_filters = self.daemon_filter_gate(dest_dir)?;
         if let Some(mut tracker) = self.hardlink_tracker.take() {
             // First pass: ensure all leaders are recorded in the tracker.
             // Leaders committed during pipelined transfer are already recorded;

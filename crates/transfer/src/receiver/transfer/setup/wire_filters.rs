@@ -113,21 +113,16 @@ pub(in crate::receiver) fn parse_wire_filters_for_receiver(
     Ok((filter_set, merge_configs))
 }
 
-/// The per-directory merge filename a `DirMerge` wire rule names: the basename
-/// after its last `/` (see [`dir_merge_config_from_wire`]).
-fn dir_merge_filename(wire_rule: &FilterRuleWireFormat) -> String {
+/// The name a `DirMerge` wire rule gives its merge file, path and all.
+fn dir_merge_name(wire_rule: &FilterRuleWireFormat) -> Cow<'_, str> {
     let lossy = wire_rule.pattern.to_string_lossy();
     // upstream: exclude.c:1553-1557 - a patternless CVS merge rule (`:C`)
     // means `.cvsignore`. The daemon parse substitutes it before the rule is
     // built, but a peer's wire rule may still arrive bare.
     if wire_rule.cvs_exclude && lossy.is_empty() {
-        return ".cvsignore".to_owned();
+        return Cow::Borrowed(".cvsignore");
     }
     lossy
-        .rsplit('/')
-        .next()
-        .unwrap_or(lossy.as_ref())
-        .to_owned()
 }
 
 /// The exclude a `DirMerge` wire rule with the `e` modifier adds ahead of
@@ -141,7 +136,7 @@ pub(in crate::receiver) fn dir_merge_self_exclude(
 ) -> Option<FilterRule> {
     wire_rule
         .exclude_from_merge
-        .then(|| FilterRule::exclude(dir_merge_filename(wire_rule)))
+        .then(|| FilterRule::exclude(filters::merge_file_basename(&dir_merge_name(wire_rule))))
 }
 
 /// Decodes one `DirMerge` wire rule into the receiver's per-directory merge
@@ -164,13 +159,12 @@ pub(in crate::receiver) fn dir_merge_self_exclude(
 /// per-directory merge file is never found and its protect rules are absent
 /// when the --delete pass decides candidates - deleting dir-merge-protected
 /// destination entries. Splitting off the basename mirrors
-/// `setup_merge_file()`; oc's own encoder emits the anchor as a `/` modifier
-/// with a bare pattern, so this is a no-op for the oc<->oc wire and only
-/// normalises the `/`-in-body form a real upstream client sends.
+/// `setup_merge_file()`, and the path stays with the config, which reads the
+/// same file in the directories above the transfer.
 pub(in crate::receiver) fn dir_merge_config_from_wire(
     wire_rule: &FilterRuleWireFormat,
 ) -> DirMergeConfig {
-    let mut config = DirMergeConfig::new(dir_merge_filename(wire_rule));
+    let mut config = DirMergeConfig::from_rule_name(&dir_merge_name(wire_rule));
     if wire_rule.no_inherit {
         config = config.with_inherit(false);
     }
