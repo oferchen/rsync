@@ -97,6 +97,7 @@ impl Lab {
         Gate {
             wait: format!("read go < {}", path.display()),
             fifo: fifo.expect("fifo"),
+            path,
         }
     }
 
@@ -163,11 +164,20 @@ struct Gate {
     /// The shell command that waits.
     wait: String,
     fifo: File,
+    path: PathBuf,
 }
 
 impl Gate {
     fn open(&mut self) {
         self.fifo.write_all(b"go\n").expect("open the gate");
+    }
+}
+
+/// No hook outlives a failed test. One that waits reads the end of the FIFO,
+/// and one that comes later does not find it.
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -402,9 +412,10 @@ fn the_hooks_learn_the_same_request_from_both_programs() {
     }
 }
 
-// WHY: a hook that keeps the client's connection or a pipe of another hook
-// delays the end of file that the client or that hook waits for. What the
-// daemon got from its caller is not meant: like rsync 3.5.2, it passes that on.
+// WHY: a hook's shell must not get the client's connection or a pipe of another
+// hook. What the daemon got from its caller is not meant: like rsync 3.5.2, it
+// passes that on. The test sees the shell only, not the process that waits for
+// it.
 #[test]
 fn a_hook_inherits_only_its_own_descriptors() {
     let list = "for fd in /proc/$$/fd/*; do readlink $fd; done";
@@ -471,17 +482,17 @@ fn a_pre_xfer_hook_sees_its_pipes_close_next_to_a_name_converter() {
     assert_eq!(lab.report("pre").as_deref(), Some("done"));
 }
 
-/// Connects as a client that names the module, and returns what the daemon
-/// says until it closes the connection.
-fn raw_session(server: &InetdServer) -> String {
+/// Connects as a client that names the module and sends `arguments`, and
+/// returns what the daemon says until it closes the connection.
+fn raw_session(server: &InetdServer, arguments: &str) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", server.port())).expect("connect");
     let limit = Some(Duration::from_secs(120));
     stream.set_read_timeout(limit).expect("timeout");
-    let hello = b"@RSYNCD: 32.0 sha512 sha256 sha1 md5 md4\nm\n";
-    stream.write_all(hello).expect("greeting");
-    let mut text = String::new();
-    stream.read_to_string(&mut text).expect("until the end");
-    text
+    let hello = format!("@RSYNCD: 32.0 sha512 sha256 sha1 md5 md4\nm\n{arguments}");
+    stream.write_all(hello.as_bytes()).expect("greeting");
+    let mut said = Vec::new();
+    stream.read_to_end(&mut said).expect("until the end");
+    String::from_utf8_lossy(&said).into_owned()
 }
 
 #[test]
@@ -501,7 +512,7 @@ fn no_early_hook_runs_when_the_session_ends_before_the_request() {
         let (mut errors, stderr) = io::pipe().expect("pipe");
         let stderr = File::from(OwnedFd::from(stderr));
         let server = lab.serve(&program, &lines, &[], stderr);
-        let said = raw_session(&server);
+        let said = raw_session(&server, "");
         let cell = program.display();
         assert!(said.ends_with("@ERROR: chdir failed\n"), "{cell}: {said}");
         server.finish().expect("session");
@@ -626,13 +637,34 @@ fn the_client_sees_the_end_before_post_xfer_exec_runs() {
         let hook = lab.reporting("post", "echo done");
         let lines = format!("use chroot = no\npost-xfer exec = {}; {hook}\n", gate.wait);
         let server = lab.serve(&program, &lines, &[], devnull());
-        raw_session(&server);
+        raw_session(&server, "");
         assert_eq!(lab.report("post"), None, "{}", program.display());
         gate.open();
         server.finish().expect("session");
         let report = lab.report("post");
         assert_eq!(report.as_deref(), Some("done"), "{}", program.display());
     }
+}
+
+// WHY: the process that waits for a name converter lives as long as the
+// converter. If it kept the connection, the client would wait for both.
+#[test]
+fn the_client_sees_the_end_while_a_name_converter_still_runs() {
+    let lab = Lab::new();
+    let mut gate = lab.gate();
+    let last = lab.reporting("converter", "echo done");
+    let lines = format!(
+        "use chroot = no\npre-xfer exec = exit 1\nname converter = {ANSWER_ALL}; {}; {last}\n",
+        gate.wait
+    );
+    let server = lab.serve(&oc_rsync_bin(), &lines, &[], devnull());
+    let said = raw_session(&server, "--server\0--sender\0-r\0.\0m/\0\0");
+    assert!(said.contains("pre-xfer exec returned failure"), "{said}");
+    assert_eq!(lab.report("converter"), None);
+    gate.open();
+    let report = wait_for("the converter", || lab.report("converter"));
+    assert_eq!(report, "done");
+    server.finish().expect("session");
 }
 
 // WHY: the hook may release what a pre-xfer hook took, so it must also run
