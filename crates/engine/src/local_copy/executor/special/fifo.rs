@@ -335,6 +335,23 @@ pub(crate) fn copy_fifo(
         return Ok(());
     }
 
+    #[cfg(unix)]
+    let fake_super = metadata_options.fake_super_enabled();
+    #[cfg(unix)]
+    let skips_socket = std::os::unix::fs::FileTypeExt::is_socket(&file_type)
+        && !fake_super
+        && relative.is_some_and(::metadata::socket_creation_unsupported);
+
+    // What stands at the name stays when no socket can take its place. A
+    // directory was cleared above.
+    // upstream: generator.c:2512-2562 - atomic_create() tries a temporary name
+    // before it replaces an entry that is not a directory
+    #[cfg(unix)]
+    if skips_socket && existing_metadata.is_some() && existing_hard_link_target.is_none() {
+        logging::warn_log!("{}", ::metadata::format_skipped_socket_message(destination));
+        return Ok(());
+    }
+
     if let Some(existing) = existing_metadata.take() {
         // upstream: generator.c:2521 atomic_create() - `make_backup(fname,
         // skip_atomic)` with `skip_atomic` false here, so the hard-link tier
@@ -504,20 +521,13 @@ pub(crate) fn copy_fifo(
         }
     }
 
-    #[cfg(unix)]
-    let fake_super = metadata_options.fake_super_enabled();
-
     // A socket the platform cannot create race-safely is SKIPPED with a
     // warning, not turned into a transfer error: a socket inode is only a
     // placeholder, so upstream keeps going and still exits 0.
     // upstream: generator.c:2549-2564 - atomic_create()'s do_mknod_at failure
     // arm returns 0 for S_ISSOCK with EOPNOTSUPP/ENOSYS after rprintf(FWARNING).
     #[cfg(unix)]
-    if std::os::unix::fs::FileTypeExt::is_socket(&file_type)
-        && !fake_super
-        && let Some(name) = relative
-        && ::metadata::socket_creation_unsupported(name)
-    {
+    if skips_socket {
         logging::warn_log!("{}", ::metadata::format_skipped_socket_message(destination));
         return Ok(());
     }
