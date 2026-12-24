@@ -504,14 +504,14 @@ impl DeleteContext {
             // reads the plan.
             let plan = std::sync::Arc::unwrap_or_clone(plan);
             let directory = plan.directory;
-            let ops: Vec<DeleteOperation> = plan
+            let ops = plan
                 .extras
                 .into_iter()
                 .map(|entry| {
-                    let path = directory.join(&entry.name);
-                    DeleteOperation::new(path, entry.name, entry.kind)
+                    let path = fast_io::destination_at::listed_entry(&directory, &entry.name)?;
+                    Ok(DeleteOperation::new(path, entry.name, entry.kind))
                 })
-                .collect();
+                .collect::<io::Result<Vec<_>>>()?;
             emitter
                 .enqueue_cohort(DeleteCohortKey::new(dir), rank, ops)
                 .map_err(|err| io::Error::other(err.to_string()))?;

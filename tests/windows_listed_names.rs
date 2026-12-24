@@ -208,3 +208,52 @@ fn a_file_in_use_is_named_and_the_rest_goes_on() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A directory has the name of the backup of `f`, and a file in it is in use.
+/// The backup is refused: `f` keeps its content, the file in use stays, and the
+/// run goes on with `g`.
+#[test]
+fn a_backup_refused_by_a_file_in_use_keeps_the_original() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut wrong = Vec::new();
+    for (options, stale) in [
+        (&["--backup"][..], r"dest\f~"),
+        (&["--backup", "--backup-dir=bak"], r"dest\bak\f"),
+        (&["--backup", "--backup-dir=../bak"], r"bak\f"),
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = fs::canonicalize(temp.path()).expect("verbatim path");
+        for (side, content) in [("src", "new"), ("dest", "older")] {
+            fs::create_dir(root.join(side)).expect(side);
+            for name in ["f", "g"] {
+                fs::write(root.join(side).join(name), content).expect(name);
+            }
+        }
+        let stale = root.join(stale);
+        fs::create_dir_all(&stale).expect("directory at the backup name");
+        let in_use = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .share_mode(0)
+            .open(stale.join("used"))
+            .expect("used");
+        let output = Command::new(env!("CARGO_BIN_EXE_oc-rsync"))
+            .arg("-rt")
+            .args(options)
+            .args(["src/", "dest/"])
+            .current_dir(temp.path())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run oc-rsync");
+        drop(in_use);
+        let content = |name| fs::read_to_string(root.join("dest").join(name)).expect(name);
+        if content("f") != "older"
+            || content("g") != "new"
+            || !stale.join("used").exists()
+            || output.status.code() != Some(23)
+        {
+            wrong.push(format!("{options:?}: {:?} {output:?}", tree(&root)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

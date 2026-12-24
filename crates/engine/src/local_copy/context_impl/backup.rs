@@ -571,16 +571,13 @@ fn is_stale_backup_conflict(error: &io::Error) -> bool {
 /// target and calls `delete_item(...DEL_FOR_BACKUP | DEL_RECURSE)` before
 /// retrying `link_or_rename()`.
 fn remove_stale_backup_entry(backup_path: &Path) -> Result<(), LocalCopyError> {
+    use crate::local_copy::executor::remove_stale_backup;
     match fs::symlink_metadata(backup_path) {
-        Ok(meta) if meta.is_dir() => fs::remove_dir_all(backup_path).map_err(|remove_error| {
-            LocalCopyError::io(
-                "remove existing backup directory",
-                backup_path,
-                remove_error,
-            )
+        Ok(meta) if meta.is_dir() => remove_stale_backup(backup_path, true).map_err(|error| {
+            LocalCopyError::io("remove existing backup directory", backup_path, error)
         }),
         Ok(_) => {
-            if let Err(remove_error) = fs::remove_file(backup_path)
+            if let Err(remove_error) = remove_stale_backup(backup_path, false)
                 && remove_error.kind() != io::ErrorKind::NotFound
             {
                 return Err(LocalCopyError::io(
