@@ -81,6 +81,7 @@ impl<'a> CopyContext<'a> {
             checksum_cache: None,
             destination_metadata_cache: HashMap::new(),
             walk_io_error: false,
+            delete_rules_unknown: false,
             transfer_io_error: false,
             io_error_delete_warning_emitted: false,
             source_read_error: false,
@@ -946,6 +947,12 @@ impl<'a> CopyContext<'a> {
         self.walk_io_error = true;
     }
 
+    /// Records a filter file of the delete pass that could not be read. It
+    /// stops every later delete pass; the copy goes on.
+    pub(super) fn record_unknown_delete_rules(&mut self) {
+        self.delete_rules_unknown = true;
+    }
+
     /// Records a general I/O error raised while sending an already-listed
     /// entry. Without `--ignore-errors` it suppresses only the
     /// `--delete-after` pass.
@@ -1200,15 +1207,17 @@ impl<'a> CopyContext<'a> {
     }
 
     /// Reports whether a delete pass decided during the walk may proceed: no
-    /// walk-time general I/O error, or `--ignore-errors`.
+    /// walk-time general I/O error, or `--ignore-errors`, and every filter file
+    /// so far was read.
     pub(super) const fn deletions_allowed(&self) -> bool {
-        !self.walk_io_error || self.options.ignore_errors_enabled()
+        !self.delete_rules_unknown && (!self.walk_io_error || self.options.ignore_errors_enabled())
     }
 
     /// Reports whether the `--delete-after` pass may proceed: no general I/O
     /// error from either the walk or the send, or `--ignore-errors`.
     const fn after_pass_deletions_allowed(&self) -> bool {
-        !(self.walk_io_error || self.transfer_io_error) || self.options.ignore_errors_enabled()
+        self.deletions_allowed()
+            && (!self.transfer_io_error || self.options.ignore_errors_enabled())
     }
 
     /// Returns `true` when the delete pass must be skipped because a general
@@ -1217,10 +1226,10 @@ impl<'a> CopyContext<'a> {
     ///
     /// The message is a level-0 info event, so no `--info` setting hides it
     /// and only `--quiet` does, as for upstream's bare `rprintf(FINFO, ...)`.
-    /// `--ignore-errors` keeps [`Self::deletions_allowed`] true, so
-    /// neither the warning nor the skip fires in that case - matching
-    /// upstream, where the flag both suppresses the notice and lets the
-    /// delete pass run.
+    /// `--ignore-errors` keeps [`Self::deletions_allowed`] true unless a filter
+    /// file could not be read, so neither the warning nor the skip fires in
+    /// that case - matching upstream, where the flag both suppresses the notice
+    /// and lets the delete pass run.
     /// upstream: generator.c:339-346 delete_in_dir() prints "IO error
     /// encountered -- skipping file deletion" once (guarded by a static
     /// `already_warned`) and returns without deleting whenever

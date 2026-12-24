@@ -27,7 +27,9 @@ use crate::delete::{
     DeleteContext, DeleteEntry, DeleteEntryKind, DeleteFailure, DeleteFs, DeletePlan,
     DeletePlanMap, EMITTER_PARTIAL_EXIT_CODE, MountBoundary, RealDeleteFs,
 };
-use crate::local_copy::{CopyContext, LocalCopyAction, LocalCopyError, LocalCopyRecord};
+use crate::local_copy::{
+    CopyContext, LocalCopyAction, LocalCopyError, LocalCopyErrorKind, LocalCopyRecord,
+};
 
 /// Normalizes a filename for cross-platform comparison.
 ///
@@ -1227,6 +1229,32 @@ fn report_unlistable_dir(context: &mut CopyContext, path: &Path, error: &io::Err
     true
 }
 
+/// Reports a filter file at the destination that exists but could not be read.
+/// No directory is swept after that. Any other error is returned.
+///
+/// upstream: exclude.c:1703-1723 goes on without the rules. Here the files that
+/// they may protect stay, and the run exits 23.
+fn report_unreadable_filter_file(
+    context: &mut CopyContext,
+    error: LocalCopyError,
+) -> Result<(), LocalCopyError> {
+    let LocalCopyErrorKind::Io {
+        action,
+        path,
+        source,
+    } = error.kind()
+    else {
+        return Err(error);
+    };
+    report_generator_failure(
+        context,
+        &format!("failed to {action} {}", full_fname(path)),
+        source,
+    );
+    context.record_unknown_delete_rules();
+    Ok(())
+}
+
 /// Prints upstream's notice for a directory that keeps some of its contents.
 ///
 /// upstream: delete.c:178-180 / delete.c:260-262 - FINFO with the
@@ -1296,7 +1324,13 @@ fn remove_children_capped(
     })?;
     // upstream: delete.c:105 - push_local_filters() loads this directory's
     // own merge files before its children are judged; the guard pops them.
-    let _merge_rules = context.enter_destination_for_deletion(path, Some(entry_relative))?;
+    let _merge_rules = match context.enter_destination_for_deletion(path, Some(entry_relative)) {
+        Ok(rules) => rules,
+        Err(error) => {
+            report_unreadable_filter_file(context, error)?;
+            return Ok(Some(false));
+        }
+    };
     // Peel contents in upstream's reverse-sorted delete order so the
     // prefix that survives when `--max-delete` trips matches upstream.
     children.sort_unstable_by(|a, b| {
@@ -1526,7 +1560,8 @@ pub(super) fn is_dir_not_empty(error: &io::Error) -> bool {
 /// [`delete_extraneous_entries_via_emitter`]. Returns `None` when
 /// `destination` does not exist (e.g. removed between traversal and
 /// dispatch); the caller treats that as a no-op, matching upstream's
-/// continue-on-vanished behaviour.
+/// continue-on-vanished behaviour. Also `None` when a filter file that counts
+/// for `destination` could not be read.
 fn build_plan_for_directory<S: AsRef<OsStr>>(
     context: &mut CopyContext,
     destination: &Path,
@@ -1544,7 +1579,10 @@ fn build_plan_for_directory<S: AsRef<OsStr>>(
     // `--delete-during`/`--delete-before` sweep the destination merge files are
     // not present yet, so the loaded frames are empty and protect nothing -
     // matching upstream, hence the manual's `--delete-after` recommendation.
-    context.sync_delete_filter_chain(destination, relative)?;
+    if let Err(error) = context.sync_delete_filter_chain(destination, relative) {
+        report_unreadable_filter_file(context, error)?;
+        return Ok(None);
+    }
 
     if !context.enter_delete_dir(destination) {
         return Ok(None);

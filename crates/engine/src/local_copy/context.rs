@@ -252,6 +252,10 @@ pub(crate) struct CopyContext<'a> {
     /// generator sees file-list errors as each list arrives.
     // upstream: flist.c:2747, flist.c:3081 - MSG_IO_ERROR after each file list
     walk_io_error: bool,
+    /// Set when a filter file at the destination exists but could not be read.
+    /// No delete pass runs after that, not even with `--ignore-errors`: which
+    /// files its rules protect is unknown.
+    delete_rules_unknown: bool,
     /// Set by a general I/O error raised while sending an entry the walk had
     /// already listed (a source that cannot be opened or read). It gates only
     /// the `--delete-after` pass: upstream's sender reports it once the whole

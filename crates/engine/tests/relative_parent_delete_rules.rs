@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 use engine::local_copy::{
-    DeleteTiming, DirMergeOptions, DirMergeRule, FilterProgram, FilterProgramEntry,
+    DeleteTiming, DirMergeOptions, DirMergeRule, FilterProgram, FilterProgramEntry, LocalCopyError,
     LocalCopyExecution, LocalCopyOptions, LocalCopyPlan,
 };
 use tempfile::{TempDir, tempdir};
@@ -45,7 +45,12 @@ fn trees(swept: &[&str], rules: &[(&str, &str)]) -> TempDir {
     temp
 }
 
-fn copy(root: &Path, operands: &[&str], timing: DeleteTiming, options: LocalCopyOptions) {
+fn copy(
+    root: &Path,
+    operands: &[&str],
+    timing: DeleteTiming,
+    options: LocalCopyOptions,
+) -> Result<(), LocalCopyError> {
     let program = FilterProgram::new([FilterProgramEntry::DirMerge(DirMergeRule::new(
         ".rules",
         DirMergeOptions::default(),
@@ -70,7 +75,7 @@ fn copy(root: &Path, operands: &[&str], timing: DeleteTiming, options: LocalCopy
     LocalCopyPlan::from_operands(&operands)
         .expect("plan")
         .execute_with_options(LocalCopyExecution::Apply, options)
-        .expect("copy");
+        .map(drop)
 }
 
 /// The extra files still in `swept`, in its order.
@@ -162,7 +167,7 @@ fn delete_pass_reads_the_rules_of_listed_parents() {
     for case in CASES {
         for timing in TIMINGS {
             let temp = trees(case.swept, case.rules);
-            copy(temp.path(), case.operands, timing, LocalCopyOptions::new());
+            copy(temp.path(), case.operands, timing, LocalCopyOptions::new()).expect("copy");
             assert_eq!(
                 kept(temp.path(), case.swept),
                 case.kept,
@@ -190,12 +195,90 @@ fn rules_behind_a_symlink_count_only_with_keep_dirlinks() {
                 &["a/sub"],
                 timing,
                 LocalCopyOptions::new().keep_dirlinks(keep),
-            );
+            )
+            .expect("copy");
             assert_eq!(
                 kept(temp.path(), &["real/sub"]),
                 left,
                 "keep_dirlinks {keep}, {timing:?}"
             );
+        }
+    }
+}
+
+/// Nobody can tell what an unopenable filter file protects, so nothing is deleted
+/// from then on, but the files are copied. A symlink to itself fails for root too.
+#[cfg(unix)]
+#[test]
+fn an_unopenable_filter_file_stops_the_deletions_and_not_the_copy() {
+    let swept = ["a/sub", "b/sub"];
+    for timing in TIMINGS {
+        for (place, operand) in [("listed parent", "a/sub"), ("swept directory", "a")] {
+            for ignore_errors in [false, true] {
+                let row = format!("{place}, {timing:?}, ignore_errors {ignore_errors}");
+                let temp = trees(&swept, &[]);
+                std::os::unix::fs::symlink(".rules", temp.path().join("dst/a/.rules"))
+                    .expect("symlink");
+                let error = copy(
+                    temp.path(),
+                    &[operand, "b/sub"],
+                    timing,
+                    LocalCopyOptions::new().ignore_errors(ignore_errors),
+                )
+                .expect_err(&row);
+                assert_eq!(error.exit_code(), 23, "{row}");
+                assert_eq!(
+                    kept(temp.path(), &swept),
+                    ["a/sub/extra", "a/sub/old", "b/sub/extra", "b/sub/old"],
+                    "{row}"
+                );
+                for dir in swept {
+                    assert!(
+                        temp.path().join("dst").join(dir).join("k").exists(),
+                        "{row}: {dir}/k"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The same in an extra directory that the pass is about to delete.
+#[cfg(unix)]
+#[test]
+fn an_unopenable_filter_file_keeps_the_extra_directory_it_is_in() {
+    for timing in TIMINGS {
+        let temp = trees(&["a/x"], &[]);
+        std::os::unix::fs::symlink(".rules", temp.path().join("dst/a/x/.rules")).expect("symlink");
+        let options = LocalCopyOptions::new().max_deletions(Some(100));
+        let error = copy(temp.path(), &["a"], timing, options).expect_err("exit 23");
+        assert_eq!(error.exit_code(), 23, "{timing:?}");
+        assert_eq!(
+            kept(temp.path(), &["a/x"]),
+            ["a/x/extra", "a/x/old"],
+            "{timing:?}"
+        );
+        assert!(temp.path().join("dst/a/sub/k").exists(), "{timing:?}");
+    }
+}
+
+/// Only a file that exists and cannot be opened stops the deletions. A missing
+/// one, and a directory of that name, mean that there are no rules.
+#[test]
+fn a_missing_filter_file_or_a_directory_in_its_place_stops_nothing() {
+    for timing in TIMINGS {
+        for operand in ["a/sub", "a"] {
+            for directory in [false, true] {
+                let temp = trees(&["a/sub"], &[]);
+                if directory {
+                    fs::create_dir(temp.path().join("dst/a/.rules")).expect("directory");
+                }
+                copy(temp.path(), &[operand], timing, LocalCopyOptions::new()).expect("copy");
+                assert!(
+                    kept(temp.path(), &["a/sub"]).is_empty(),
+                    "{operand}, {timing:?}, directory {directory}"
+                );
+            }
         }
     }
 }
