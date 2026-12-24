@@ -1,6 +1,6 @@
 #![cfg(all(feature = "acl", windows))]
-//! Windows ACL synchronisation via Win32 `GetNamedSecurityInfoW` and
-//! `SetNamedSecurityInfoW`.
+//! Windows ACL synchronisation via Win32 `GetSecurityInfo` and
+//! `SetSecurityInfo`.
 //!
 //! This module bridges oc-rsync's wire-protocol ACL representation
 //! ([`RsyncAcl`]) to NTFS DACLs through the

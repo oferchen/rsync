@@ -62,7 +62,7 @@ impl HardLinkTracker {
     /// of a hardlink cohort (the leader); subsequent calls with the same
     /// `reference` return `false` (followers).
     ///
-    /// On Windows the leader's `SetNamedSecurityInfoW` call populates the
+    /// On Windows the leader's `SetSecurityInfo` call populates the
     /// shared NTFS inode; every follower would re-write the same DACL bytes
     /// to the same inode if not skipped. The wire receiver already skips
     /// follower ACL writes (`create_hardlinks` itemizes only); this tracker

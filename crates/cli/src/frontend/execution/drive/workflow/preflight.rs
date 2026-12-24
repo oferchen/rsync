@@ -399,7 +399,7 @@ mod tests {
 
     /// Windows + `xattr` feature: `--xattrs` accepted. Locks in the
     /// WPC-3.wire.1 widening so the preflight does not reject `--xattrs`
-    /// before `metadata::xattr_windows`'s FindFirstStreamW ADS impl runs.
+    /// before `metadata::xattr_windows`'s NTFS stream impl runs.
     #[cfg(all(target_os = "windows", feature = "xattr"))]
     #[test]
     fn xattrs_accepted_on_windows_with_feature() {

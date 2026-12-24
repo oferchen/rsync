@@ -255,7 +255,7 @@ Per the WPC-3 defect (PR #5564): a preflight `#[cfg]` gate that limits a feature
 fn reject_xattrs(...) { ... }
 
 // Wrong - silently disables --xattrs on Windows even though
-// crates/metadata/src/xattr_windows.rs ships the FindFirstStreamW backend:
+// crates/metadata/src/xattr_windows.rs ships the NTFS stream backend:
 #[cfg(not(all(unix, feature = "xattr")))]
 fn reject_xattrs(...) { ... }
 ```

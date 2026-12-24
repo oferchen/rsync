@@ -175,8 +175,8 @@ errors.
 ### Windows
 
 **ACLs.** Windows uses NTFS Discretionary ACLs (DACLs) based on Security
-Identifiers (SIDs). oc-rsync reads DACLs via `GetNamedSecurityInfoW` and
-applies them via `SetNamedSecurityInfoW`. System ACLs (SACLs) are deliberately
+Identifiers (SIDs). oc-rsync reads DACLs via `GetSecurityInfo` and
+applies them via `SetSecurityInfo`. System ACLs (SACLs) are deliberately
 excluded - they require the `SE_SECURITY_NAME` privilege and are not part of
 the rsync protocol.
 
@@ -204,9 +204,10 @@ data streams. oc-rsync maps each xattr to an ADS via the `path:name:$DATA`
 convention. The unnamed primary stream (`::$DATA`) - which is the file's
 regular content - is always excluded.
 
-Without `-X`, ADS are silently dropped during transfer, matching upstream rsync
-behaviour on Cygwin. A one-shot warning is emitted when ADS are detected on the
-source but `-X` is not enabled.
+Without `-X`, streams are not copied and nothing is printed, as in rsync 3.5.2.
+
+A symlink copied with `-l` carries its own streams, not those of the file it
+points to.
 
 Non-NTFS volumes (FAT32, exFAT) do not support ADS. Writes to those volumes
 fail with an I/O error.
@@ -217,7 +218,7 @@ unit tests over the FFI primitives) in
 real `oc-rsync --xattrs --archive` subprocess against a temp source tree
 carrying `Zone.Identifier` and a custom stream, then reads the destination
 back through the public `read_xattrs_for_wire` API so the receiver's
-`FindFirstStreamW` + `FindNextStreamW` enumeration is part of the assertion.
+`GetFileInformationByHandleEx` enumeration is part of the assertion.
 Tests skip cleanly on non-Windows hosts, builds without the `xattr` feature,
 non-NTFS scratch volumes, and runners where the `oc-rsync` binary cannot be
 located.
@@ -225,8 +226,8 @@ located.
 **Long-path (`>260` char) round-trips.** Win32 file APIs cap unprefixed paths
 at `MAX_PATH` (260 characters) and reject longer inputs with
 `ERROR_PATH_NOT_FOUND`. oc-rsync routes every ACL boundary
-(`GetNamedSecurityInfoW`, `SetNamedSecurityInfoW`) and ADS-backed xattr
-boundary (`FindFirstStreamW`, `CreateFileW`, `DeleteFileW`) through the
+(`GetSecurityInfo`, `SetSecurityInfo`) and ADS-backed xattr
+boundary through the
 `fast_io::to_extended_path` helper (added in PR #5575), which prepends the
 `\\?\` (or `\\?\UNC\`) extended-length prefix on absolute drive and UNC
 inputs. This keeps deeply nested directory trees - common with mirrored

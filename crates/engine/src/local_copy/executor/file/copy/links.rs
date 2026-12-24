@@ -1001,7 +1001,7 @@ mod tests {
 
     /// Windows-only regression test: the `--copy-dest` Link branch hardlinks
     /// every cohort follower to the same reference inode. On NTFS the DACL
-    /// lives on the MFT record, so each `SetNamedSecurityInfoW` call writes to
+    /// lives on the MFT record, so each `SetSecurityInfo` call writes to
     /// the shared inode regardless of which alias was opened.
     ///
     /// The cohort gate routes the write through the first call only instead of

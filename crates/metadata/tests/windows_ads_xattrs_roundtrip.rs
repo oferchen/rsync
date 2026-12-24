@@ -2,8 +2,8 @@
 //! oc-rsync `--xattrs` transfer path.
 //!
 //! Sibling unit tests in `crates/metadata/src/xattr_windows.rs::tests`
-//! cover the FFI primitives (`FindFirstStreamW` enumeration,
-//! `CreateFileW` on `path:name:$DATA`, `DeleteFileW` on a stream path).
+//! cover the FFI primitives (`GetFileInformationByHandleEx` enumeration,
+//! a stream opened relative to its file, its removal).
 //! Those tests verify the helpers in isolation but never exercise the
 //! full receiver pipeline: feature gating in the preflight check,
 //! `--xattrs` capability negotiation, the cross-platform xattr wire
@@ -13,7 +13,7 @@
 //! This module runs a real `oc-rsync --xattrs --archive` subprocess
 //! against a source tree carrying ADS, then inspects the destination
 //! tree through the public `read_xattrs_for_wire` API. The receiver
-//! enumerates streams via `FindFirstStreamW` + `FindNextStreamW` and
+//! enumerates streams via `GetFileInformationByHandleEx` and
 //! returns each stream payload through `read_attribute`, so a green
 //! round-trip proves the entire chain - preflight cfg, long-path helper
 //! for FFI sites, ADS read/write - is wired end-to-end.
@@ -27,7 +27,7 @@
 //!   workflow.
 //!
 //! - `ads_multi_stream_round_trips`. File carrying two named streams.
-//!   Forces `FindNextStreamW` iteration in `list_attributes` and
+//!   Needs more than one record in `list_attributes` and
 //!   verifies both stream payloads land at the destination, catching
 //!   regressions where only the first stream survives.
 //!
@@ -69,7 +69,7 @@ const ZONE_IDENTIFIER_PAYLOAD: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
 const ZONE_IDENTIFIER_WIRE: &[u8] = b"user.Zone.Identifier";
 
 /// Custom non-MOTW stream name used by the multi-stream scenario to
-/// force `FindNextStreamW` iteration beyond the first stream.
+/// need more than the first record of the list.
 const CUSTOM_STREAM: &str = "oc_rsync_test_stream";
 
 /// Wire-format counterpart of `CUSTOM_STREAM`. The non-Linux sender
@@ -123,7 +123,7 @@ fn read_stream_bytes(file: &Path, stream: &str) -> std::io::Result<Vec<u8>> {
 /// Asserts that the wire-format xattr list reported for `path` contains
 /// an entry named `wire_name` whose datum matches `expected`. Reading
 /// via the public `read_xattrs_for_wire` API exercises the receiver's
-/// own enumeration path (FindFirstStreamW + FindNextStreamW) instead of
+/// own enumeration path (GetFileInformationByHandleEx) instead of
 /// trusting an isolated stream read.
 fn assert_wire_entry(path: &Path, wire_name: &[u8], expected: &[u8]) {
     let list = read_xattrs_for_wire(
@@ -228,7 +228,7 @@ fn ads_zone_identifier_round_trips_through_xattrs() {
 }
 
 /// Round-trip a file carrying two named streams. Exercises the
-/// `FindFirstStreamW` + `FindNextStreamW` iteration path so a regression
+/// `GetFileInformationByHandleEx` iteration path so a regression
 /// that drops every stream after the first is caught.
 #[test]
 fn ads_multi_stream_round_trips() {
@@ -323,8 +323,8 @@ fn ads_multi_stream_round_trips() {
         "custom ADS content diverged after transfer",
     );
 
-    // Public-API enumeration crosses the FindFirstStreamW +
-    // FindNextStreamW path so a regression that drops every stream after
+    // Public-API enumeration crosses the GetFileInformationByHandleEx
+    // path so a regression that drops every stream after
     // the first surfaces here even if direct reads succeed.
     assert_wire_entry(&dst_file, ZONE_IDENTIFIER_WIRE, ZONE_IDENTIFIER_PAYLOAD);
     assert_wire_entry(&dst_file, CUSTOM_STREAM_WIRE, CUSTOM_STREAM_PAYLOAD);

@@ -307,7 +307,7 @@ NEON) are used where available, with automatic scalar fallbacks.
     upstream rsync 3.4.4 `acls.c::recv_ida_entries`.
 
     On Windows, **--acls** preserves the NTFS discretionary ACL (DACL) via
-    `GetNamedSecurityInfoW`/`SetNamedSecurityInfoW`. The Windows path is a
+    `GetSecurityInfo`/`SetSecurityInfo`. The Windows path is a
     Tier 1C partial implementation: it interoperates with upstream rsync
     and POSIX peers through the standard cross-platform ACL wire format,
     but it cannot represent every NTFS construct losslessly. The following

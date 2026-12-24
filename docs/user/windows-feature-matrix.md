@@ -41,7 +41,7 @@ Tracks WSD-3 under parent #3325 (Windows support depth series).
 | Feature | Status | Notes | Source file(s) |
 |---------|--------|-------|----------------|
 | Long paths (`\\?\` prefix) | Full | Paths exceeding MAX_PATH (260 chars) automatically prefixed with `\\?\` by the path builder. Audited under WPC-5/WPC-6. No equivalent concern on Linux (PATH_MAX = 4096, rarely hit). | Audited in `docs/audit/windows-long-path-support.md` |
-| Alternate data streams (ADS) | Partial | Surfaced via `FindFirstStreamW`/`FindNextStreamW` through the xattr pipeline. Requires `-X` to transfer; silently dropped otherwise with a one-shot warning. Linux has no equivalent (uses xattrs natively). | `crates/metadata/src/xattr_windows.rs` |
+| Alternate data streams (ADS) | Partial | Surfaced via `GetFileInformationByHandleEx` through the xattr pipeline. Requires `-X` to transfer; not copied otherwise, without a message, as in rsync 3.5.2. Linux has no equivalent (uses xattrs natively). | `crates/metadata/src/xattr_windows.rs` |
 | Reparse points (junctions) | Partial | Classified by reparse tag. Junctions followed like directory symlinks. OneDrive/Cloud Files API placeholders detected but not transparently hydrated. Linux equivalent: bind mounts (not protocol-visible). | Audited in `docs/audit/windows-reparse-point-classification.md` |
 | Case-insensitive FS handling | Full | Receiver detects source-side name collisions (`a.txt` vs `A.txt`) before applying writes. Linux filesystems are case-sensitive by default (no collision possible). | Audited in `docs/audit/windows-case-insensitive-conflict-detection.md` |
 | Sparse files (`-S`) | Full | Zero-run detection is cross-platform via `fast_io::zero_detect` (SIMD-accelerated). Sparse holes created by seeking past zero runs. Uses the same `SparseWriteState` as Linux. NTFS supports sparse natively. | `crates/fast_io/src/zero_detect.rs`, `crates/transfer/src/delta_apply/sparse.rs` |
@@ -55,7 +55,7 @@ Tracks WSD-3 under parent #3325 (Windows support depth series).
 
 | Feature | Status | Notes | Source file(s) |
 |---------|--------|-------|----------------|
-| DACL read/write (`-A`) | Partial | Maps POSIX ACL triples to NTFS DACL allow-ACEs via `GetNamedSecurityInfoW`/`SetNamedSecurityInfoW`. SACL intentionally skipped (requires `SE_SECURITY_NAME`). Inherited ACEs may be re-materialized as explicit ACEs. Not validated in Active Directory. Linux: POSIX ACLs via `exacl`. | `crates/metadata/src/acl_windows/` |
+| DACL read/write (`-A`) | Partial | Maps POSIX ACL triples to NTFS DACL allow-ACEs via `GetSecurityInfo`/`SetSecurityInfo`. SACL intentionally skipped (requires `SE_SECURITY_NAME`). Inherited ACEs may be re-materialized as explicit ACEs. Not validated in Active Directory. Linux: POSIX ACLs via `exacl`. | `crates/metadata/src/acl_windows/` |
 | DACL-to-POSIX mode mapping | Full | Bidirectional conversion between POSIX permission bits and DACL ACEs for interop with Unix endpoints. | `crates/metadata/src/acl_windows/posix_map.rs` |
 | SDDL round-trip | Partial | Security descriptors serialized as SDDL strings through the xattr pipeline for cross-platform storage. | `crates/metadata/src/acl_windows/sddl.rs` |
 | Owner/group (`-o`, `-g`) | Partial | NTFS uses SIDs, not uid/gid. Names round-trip via `LookupAccountNameW` when `-A` is present. Without `-A`, numeric IDs are passthrough only. No AD validation. Linux: direct `chown`/`lchown`. | `crates/metadata/src/acl_windows/common.rs` |

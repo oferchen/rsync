@@ -306,7 +306,7 @@ impl<'a> CopyContext<'a> {
     /// for subsequent followers that share the same inode.
     ///
     /// Used to make per-inode metadata writes (e.g. NTFS DACL writes via
-    /// `SetNamedSecurityInfoW`) O(1) per cohort instead of O(N) per follower.
+    /// `SetSecurityInfo`) O(1) per cohort instead of O(N) per follower.
     ///
     /// upstream: hlink.c:307 `hard_link_check()` returns 1 for followers so
     /// generator.c:1944 exits before `set_file_attrs()` and therefore never

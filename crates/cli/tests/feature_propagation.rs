@@ -2,7 +2,7 @@
 //!
 //! These tests guard a propagation gap where the `core` crate's `xattr` feature
 //! pulled in `transfer/xattr` but NOT `metadata/xattr`. The `metadata` crate
-//! owns the Windows FindFirstStreamW ADS backend, so without the propagation
+//! owns the Windows NTFS stream backend, so without the propagation
 //! the backend was dead code on Windows even when `--features xattr` was set.
 //!
 //! These tests parse `crates/core/Cargo.toml` statically (no `cargo metadata`
@@ -58,7 +58,7 @@ fn core_xattr_feature_propagates_to_metadata_subcrate() {
     assert!(
         arms.iter().any(|a| a == "metadata/xattr"),
         "`xattr` feature in crates/core/Cargo.toml must include `metadata/xattr` so the \
-         metadata crate's xattr backend (FindFirstStreamW on Windows, listxattr/getxattr on \
+         metadata crate's xattr backend (NTFS streams on Windows, listxattr/getxattr on \
          Linux/macOS) is actually compiled in. Without it, --xattrs becomes a no-op even \
          when the CLI advertises the feature. See PR #5564 (WPC-3 reality fix). Got: {arms:?}",
     );

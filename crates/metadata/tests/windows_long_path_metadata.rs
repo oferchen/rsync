@@ -13,12 +13,12 @@
 //! - The Windows ACL surface (`metadata::read_dacl_sddl`,
 //!   `metadata::write_dacl_sddl`) which fans into
 //!   `fast_io::security_descriptor` feeding
-//!   `GetNamedSecurityInfoW` / `SetNamedSecurityInfoW`.
+//!   `GetSecurityInfo` / `SetSecurityInfo`.
 //! - The Windows ADS-backed xattr surface
 //!   (`metadata::read_xattrs_for_wire`,
 //!   `metadata::apply_xattrs_from_list`) which fans into the
 //!   `fast_io::alternate_streams::list_names` and `xattr_windows::stream_path`
-//!   boundaries feeding `FindFirstStreamW` and `CreateFileW`.
+//!   boundaries feeding `GetFileInformationByHandleEx` and `CreateFileW`.
 //! - The Windows reparse-point classifier (`metadata::windows::classify_path`)
 //!   which routes through `fast_io::reparse_point::open` feeding `CreateFileW` with
 //!   `FILE_FLAG_OPEN_REPARSE_POINT`.
@@ -156,7 +156,7 @@ fn long_path_acl_round_trip() {
     );
 
     // Round-trip the descriptor back to the same long path so the write
-    // boundary (`SetNamedSecurityInfoW`) is also exercised.
+    // boundary (`SetSecurityInfo`) is also exercised.
     write_dacl_sddl(&file, &sddl_before).expect("write DACL on long path");
 
     let sddl_after = read_dacl_sddl(&file).expect("re-read DACL on long path");
@@ -208,7 +208,7 @@ fn long_path_ads_round_trip() {
     .expect("apply ADS on long path");
 
     // Read the xattrs back; the boundary path here is
-    // `fast_io::alternate_streams::list_names` feeding `FindFirstStreamW`. The wire
+    // `fast_io::alternate_streams::list_names` feeding `GetFileInformationByHandleEx`. The wire
     // encoder prefixes the local stream name with `user.` on non-Linux
     // peers (matches upstream xattrs.c:546-558).
     let wire = read_xattrs_for_wire(&file, &XattrSendOptions::new(XattrRole::Sender))

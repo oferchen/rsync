@@ -30,7 +30,7 @@ fidelity. Three transfer directions are documented below.
 #### Windows sender, any receiver
 
 When the source is a Windows file and `--acls` is passed, oc-rsync reads
-the NTFS DACL via `GetNamedSecurityInfoW` and emits two payloads:
+the NTFS DACL via `GetSecurityInfo` and emits two payloads:
 
 1. **The cross-platform payload** (always present). The DACL is lowered
    to a POSIX-compatible `RsyncAcl` via `access_mask_to_rsync_perms`:
@@ -117,7 +117,7 @@ file share that descriptor, so writing the DACL through one alias
 mutates the descriptor visible via every other alias. oc-rsync's
 hardlink scheduler applies the DACL exactly once per hardlink cohort,
 on the primary link, and skips the followers. A no-op
-`SetNamedSecurityInfoW` on a follower would still bump `LastWriteTime`
+`SetSecurityInfo` on a follower would still bump `LastWriteTime`
 on some NTFS configurations and would force unnecessary re-transfers
 on the next run. The leader write populates the shared inode and every
 follower inherits the DACL for free.

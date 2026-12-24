@@ -319,7 +319,7 @@ and slightly higher RSS.
 ## 6a. Windows NTFS ACL behaviour
 
 `--acls`/`-A` now works on Windows targets via
-`GetNamedSecurityInfoW`/`SetNamedSecurityInfoW`, but the implementation
+`GetSecurityInfo`/`SetSecurityInfo`, but the implementation
 is a Tier 1C partial path. Operators migrating Windows workloads should
 budget for the documented lossy cases before flipping `-A` on:
 

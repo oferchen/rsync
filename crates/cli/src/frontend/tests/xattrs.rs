@@ -27,7 +27,7 @@ fn xattrs_option_reports_unsupported_when_feature_disabled() {
 /// Windows builds with the `xattr` feature must accept `--xattrs` and not
 /// emit the "extended attributes are not supported on this client" preflight
 /// rejection. The CLI gate must mirror Unix so `metadata::xattr_windows`
-/// (FindFirstStreamW ADS impl) can run.
+/// (NTFS stream impl) can run.
 #[cfg(all(windows, feature = "xattr"))]
 #[test]
 fn xattrs_preflight_accepts_on_windows_with_feature() {

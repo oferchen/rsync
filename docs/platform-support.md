@@ -21,7 +21,7 @@ Windows support is theoretically possible.
 | Ownership - `--numeric-ids` | yes | yes | no | Passthrough (no NSS) | N/A |
 | Timestamps - mtime (nanosecond) | yes | yes | yes | Via `filetime` crate | - |
 | Timestamps - atime | yes | yes | yes | Via `filetime` crate | - |
-| Extended attributes (`-X`) | yes | yes (2) | yes, as NTFS alternate data streams (`crates/metadata/src/xattr_windows.rs:202`, `:268`, `:311`) | A build without the `xattr` feature warns once and skips (`crates/metadata/src/xattr_stub.rs`) | - (3) |
+| Extended attributes (`-X`) | yes | yes (2) | yes, as NTFS alternate data streams (`crates/metadata/src/xattr_windows.rs:82`, `:88`, `:101`) | A build without the `xattr` feature warns once and skips (`crates/metadata/src/xattr_stub.rs`) | - (3) |
 | POSIX ACLs (`-A`) | yes | yes | lossy: NTFS DACL allow entries only (`crates/metadata/src/acl_windows/dacl.rs:182`) | Each dropped entry is named in a per-file warning (`crates/metadata/src/acl_windows/common.rs:56`); a build without the `acl` feature warns once and skips | Partial (4) |
 | NFSv4 ACLs | yes (via xattr) | yes (via xattr) | no | `Ok(None)`/`Ok(())` | Partial (4) |
 | `--fake-super` (xattr-based) | yes | yes | no | `ErrorKind::Unsupported` | No (5) |
@@ -237,7 +237,7 @@ On Linux musl targets, `statx` is not available and falls back to standard
   point still refuses to start it (see note 9)
 - **Ctrl+C / Ctrl+Break handling** - `SetConsoleCtrlHandler` for proper
   Windows signal handling beyond the current polling stub
-- **SID-based ownership** - `GetNamedSecurityInfoW` can retrieve file owner
+- **SID-based ownership** - `GetSecurityInfo` can retrieve file owner
   SID; mapping to rsync's uid/gid model is non-trivial
 
 ### Works Today (With Reduced Functionality)
