@@ -443,6 +443,44 @@ fn deletions_before_the_stop_are_still_reported() {
     }
 }
 
+/// A backup directory inside the destination is itself deleted, and by then it
+/// holds the backups made a moment before. They are backed up again, whatever
+/// the spelling of `--backup-dir`.
+///
+/// upstream: delete.c:109 delete_dir_contents() lists a directory when it gets
+/// there.
+#[test]
+fn a_backup_directory_inside_the_destination_is_known_by_any_spelling() {
+    for program in programs() {
+        for route in [Route::Push, Route::Pull] {
+            for spelled in ["dst", "src/../dst", "link/dst"] {
+                for mode in ["--delete-before", "--delete-during", "--delete-after"] {
+                    let dir = TempDir::new().expect("tempdir");
+                    let root = dir.path();
+                    symlink(".", root.join("link")).expect("symlink");
+                    write(&root.join("src/z/keep"), "new\n");
+                    for name in ["x", "old", "z/bak/in"] {
+                        write(&root.join("dst").join(name), "only here\n");
+                    }
+                    let backups = format!("--backup-dir={}/{spelled}/z/bak", root.display());
+                    let options = [mode, "--backup", &backups, "--no-inc-recursive"];
+                    let output = copy(&program, root, route, &options);
+                    let cell = format!(
+                        "{} {route:?} {spelled} {mode}: {output:?}",
+                        program.display()
+                    );
+                    assert_eq!(output.status.code(), Some(0), "{cell}");
+                    let bak = root.join("dst/z/bak");
+                    for name in ["x", "old", "in"] {
+                        assert!(bak.join("z/bak").join(name).exists(), "{name}: {cell}");
+                        assert!(!bak.join(name).exists(), "{name}: {cell}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn programs() -> Vec<PathBuf> {
     let mut programs = vec![oc_rsync_bin()];
     if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
