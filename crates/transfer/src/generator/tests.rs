@@ -4161,6 +4161,50 @@ mod files_from {
         }
     }
 
+    /// WHY: two lines can reach a directory of one name from different bases.
+    /// Under INC_RECURSE rsync 3.5.2 sends it for each base, so that the second
+    /// line's name has a parent of its own base to be sent below; without it
+    /// names alone are compared. The receiver merges the copies, so only the
+    /// sent list shows the difference. The counts are those of a 3.5.2 sender,
+    /// read with `-r --debug=flist3` on the receiving side.
+    ///
+    /// upstream: flist.c:2470-2476 - `F_PATHNAME(lastpath_struct) == pathname`
+    #[cfg(unix)]
+    #[test]
+    fn a_line_with_another_base_sends_its_parent_again_like_rsync_352() {
+        use protocol::CompatibilityFlags;
+
+        let cases: [(&[u8], bool, usize); 4] = [
+            (b"x/./d/a\0y/./d/b", true, 2),
+            (b"x/./d/a\0y/./d/b", false, 1),
+            (b"x/./d/a\0x/./d/c", true, 1),
+            (b"x/./d/a\0x/./d/c", false, 1),
+        ];
+        for (lines, inc_recurse, sent) in cases {
+            let temp_dir = TempDir::new().unwrap();
+            let src = temp_dir.path().canonicalize().unwrap();
+            for file in ["x/d/a", "x/d/c", "y/d/b"] {
+                let file = src.join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "f").unwrap();
+            }
+            let (names, diagnostics, _) =
+                files_from_outcome_with(&src, lines, true, false, Vec::new(), |ctx| {
+                    ctx.config.flags.recursive = true;
+                    if inc_recurse {
+                        ctx.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
+                    }
+                    assert_eq!(ctx.inc_recurse(), inc_recurse);
+                });
+            let cell = format!(
+                "{} INC_RECURSE {inc_recurse}: {names:?}",
+                String::from_utf8_lossy(lines)
+            );
+            assert_eq!(names.iter().filter(|n| *n == "d").count(), sent, "{cell}");
+            assert!(diagnostics.is_empty(), "{cell}: {diagnostics:?}");
+        }
+    }
+
     /// WHY: the lines between two names to delete change nothing about the
     /// parent they share, so rsync 3.5.2 reports it once and sends `d` once. A
     /// line without a parent and one whose parent is in the list are both such.

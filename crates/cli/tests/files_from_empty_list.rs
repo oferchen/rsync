@@ -860,6 +860,49 @@ fn a_listing_does_not_look_at_the_destination() {
     }
 }
 
+/// A daemon refuses a destination its module excludes, but not for a listing:
+/// `get_local_name()` returns before it asks the module's rules. The push
+/// without `--list-only` shows that the rule does match. Only the exit code of
+/// the refusal is compared; an oc daemon does not send its text here.
+///
+/// upstream: main.c:725-726 and 731-750 `get_local_name()`.
+#[test]
+fn a_listing_does_not_ask_the_daemon_rules_of_the_destination() {
+    for (client, server) in pairings() {
+        for (source, listed, rows) in [("src/", true, 0), ("src/a", false, 1)] {
+            for (list_only, code) in [(true, 0), (false, 3)] {
+                let fixture = Fixture::new();
+                fs::create_dir(fixture.root.join("hid")).expect("mkdir hid");
+                let mut command = fixture.command(&client, &server, Mode::DaemonPush);
+                let conf = fixture.root.join("rsyncd.conf");
+                let module = fs::read_to_string(&conf).expect("read config");
+                fs::write(&conf, format!("{module}exclude = /hid\n")).expect("write config");
+                command.arg("-r");
+                if list_only {
+                    command.arg("--list-only");
+                }
+                if listed {
+                    fixture.add_list(&mut command, List::File(b""));
+                }
+                command.args(fixture.operands(Mode::DaemonPush, source, "hid"));
+                let before = tree(&fixture.root);
+                let (got, stdout, stderr) = Fixture::run(command);
+                let cell = format!(
+                    "{source} list_only {list_only}, {} to {}: {stderr}",
+                    client.display(),
+                    server.display()
+                );
+                assert_eq!(got, Some(code), "{cell}");
+                if list_only {
+                    assert_eq!(stdout.lines().count(), rows, "{cell}");
+                    assert!(stderr.is_empty(), "{cell}");
+                }
+                assert_eq!(tree(&fixture.root), before, "{cell}");
+            }
+        }
+    }
+}
+
 /// A local copy and a push still look at the destination: `new/` is created,
 /// `new` is not, and a missing parent is exit 3. A pull client skips all of it
 /// when the list is empty (main.c:1443).
