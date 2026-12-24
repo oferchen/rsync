@@ -19,7 +19,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use test_support::oc_daemon::OcDaemon;
 use test_support::oc_rsync_bin;
@@ -159,6 +159,18 @@ impl Cell {
     }
 
     fn run(&self, pair: Pair<'_>, direction: Direction, options: &[&str], module: &str) -> Output {
+        self.run_then(pair, direction, options, module, || ())
+    }
+
+    /// [`Cell::run`], with `then` called while the daemon still runs.
+    fn run_then(
+        &self,
+        pair: Pair<'_>,
+        direction: Direction,
+        options: &[&str],
+        module: &str,
+        then: impl FnOnce(),
+    ) -> Output {
         let config = self.config(direction, module);
         let mut client = Command::new(pair.client.map_or_else(oc_rsync_bin, Path::to_path_buf));
         // Keeps the daemon running until the client has ended.
@@ -181,7 +193,9 @@ impl Cell {
             url
         };
         client.arg("--timeout=20").args(options);
-        self.finish(client, direction, &url)
+        let output = self.finish(client, direction, &url);
+        then();
+        output
     }
 }
 
@@ -705,6 +719,8 @@ fn a_refused_option_is_refused_in_a_later_word() {
             ("refuse options = update", "-M-u"),
             ("refuse options = u", "-M--update"),
             ("refuse options = perms", "-M-p"),
+            // Folded, this word is gone and only the letter `t` is missing.
+            ("refuse options = no-times", "-M--no-times"),
         ] {
             let stderr = assert_run(pair, Push, &["-rt", option], module, 4, UNTOUCHED);
             assert!(
@@ -732,5 +748,40 @@ fn an_unknown_option_in_a_later_word_is_refused() {
             stderr.contains("on remote machine: -!: unknown option"),
             "{pair:?}: {stderr}"
         );
+    });
+}
+
+/// The hook also runs for a client whose options are refused, with the exit
+/// code of the refusal.
+///
+/// upstream: clientserver.c:968-997 - the process that runs the hook waits for
+/// the one that parses the options, however that one ends.
+#[test]
+fn the_post_xfer_hook_runs_after_an_unknown_option() {
+    for_each_pair(|pair| {
+        let cell = Cell::new();
+        let report = cell.path("hook");
+        // The report appears only when it is complete.
+        let module = format!(
+            "post-xfer exec = echo $RSYNC_EXIT_STATUS > {0}.new; mv {0}.new {0}",
+            report.display()
+        );
+        // The client does not wait for the hook.
+        let appears = || {
+            let start = Instant::now();
+            while !report.exists() {
+                assert!(
+                    start.elapsed() < Duration::from_secs(60),
+                    "{pair:?}: the hook did not run"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let output = cell.run_then(pair, Push, &["-rt", "-M-!"], &module, appears);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(4), "{pair:?}: {stderr}");
+        assert_eq!(cell.dest(), UNTOUCHED, "{pair:?}: {stderr}");
+        let status = fs::read_to_string(&report).expect("read the report");
+        assert_eq!(status, "4\n", "{pair:?}: {stderr}");
     });
 }

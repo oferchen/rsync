@@ -41,9 +41,25 @@ struct Peer {
     /// The most bytes that were ever unanswered.
     most_unanswered: usize,
     written: usize,
+    /// Bytes of answers the receiver has read.
+    read: usize,
+    /// The most bytes of rows and keepalives, with their frame headers, that
+    /// the receiver could not know to be read.
+    most_on_the_way: usize,
     lull: Option<Duration>,
     /// Rows written before each keepalive check that was due.
     pokes: Vec<usize>,
+}
+
+impl Peer {
+    /// The answer to a row proves that everything before the row was read.
+    fn note_what_is_on_the_way(&mut self) {
+        let answered = self.read / ROW;
+        let rows = self.written / ROW - answered;
+        let keepalives = self.pokes.iter().filter(|&&rows| rows >= answered).count();
+        let bytes = rows * (FRAME_HEADER + ROW) + keepalives * FRAME_HEADER;
+        self.most_on_the_way = self.most_on_the_way.max(bytes);
+    }
 }
 
 #[derive(Clone, Default)]
@@ -64,6 +80,7 @@ impl Read for End {
         let n = peer.answers.len().min(buf.len());
         buf[..n].copy_from_slice(&peer.answers[..n]);
         peer.answers.drain(..n);
+        peer.read += n;
         Ok(n)
     }
 }
@@ -73,6 +90,7 @@ impl Write for End {
         let mut peer = self.0.borrow_mut();
         peer.held.extend_from_slice(buf);
         peer.written += buf.len();
+        peer.note_what_is_on_the_way();
         Ok(buf.len())
     }
 
@@ -95,12 +113,15 @@ impl MsgInfoSender for End {
         let mut peer = self.0.borrow_mut();
         let rows = peer.written / ROW;
         peer.pokes.push(rows);
-        Ok(false)
+        peer.note_what_is_on_the_way();
+        Ok(true)
     }
 }
 
 /// Bytes of a protocol 29 row: a 4-byte index and the item flags.
 const ROW: usize = 6;
+/// Bytes in front of each row, and all of a keepalive.
+const FRAME_HEADER: usize = 4;
 
 /// Runs the rows of a dry run of `files` new files. Returns the peer's record
 /// and the rows left unanswered for the end mark.
@@ -198,4 +219,14 @@ fn the_answer_to_the_newest_row_is_left_to_the_end_mark() {
 fn keepalive_checks_keep_their_rows() {
     let (end, _) = dry_run_with_lull(25, Some(Duration::from_secs(2)));
     assert_eq!(end.0.borrow().pokes, [1, 11, 21]);
+}
+
+/// WHY: keepalives fill the same pipe as the rows. When they are not counted,
+/// a write can block while the peer waits for its answers to be read.
+#[test]
+fn rows_and_keepalives_fit_into_the_smallest_pipe() {
+    let (end, _) = dry_run_with_lull(5_000, Some(Duration::from_secs(2)));
+    let peer = end.0.borrow();
+    assert!(peer.pokes.len() >= 500, "{} keepalives", peer.pokes.len());
+    assert!(peer.most_on_the_way <= 4096, "{}", peer.most_on_the_way);
 }
