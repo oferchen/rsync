@@ -62,6 +62,31 @@ fn letters_of(word: &str) -> &str {
     word.split_once('e').map_or(word, |(letters, _)| letters)
 }
 
+/// The rate at which this side sends: the client's last `--bwlimit`, but never
+/// more than the daemon's own.
+///
+/// `--bwlimit=0` and `--no-bwlimit` lift an earlier limit of the client.
+///
+/// upstream: options.c:807 and :1862-1868 - each option writes the one
+/// variable. options.c:2598-2599 - the daemon's limit caps it.
+fn bandwidth_limit_in_force(
+    client_args: &[String],
+    daemon_cap: Option<NonZeroU64>,
+) -> Option<NonZeroU64> {
+    let (options, _operands) = split_at_operands(client_args);
+    let client_rate = options.iter().rev().find_map(|arg| {
+        if arg == "--no-bwlimit" {
+            return Some(None);
+        }
+        let value = arg.strip_prefix("--bwlimit=")?;
+        Some(parse_bandwidth_limit(value).ok()?.rate())
+    });
+    match (client_rate.flatten(), daemon_cap) {
+        (Some(client), Some(cap)) => Some(client.min(cap)),
+        (client, cap) => client.or(cap),
+    }
+}
+
 /// Whether the client asked for a dry run on this side only, as `-M-n` does.
 ///
 /// No file can be sent then: the client waits for block checksums that a dry
@@ -150,6 +175,43 @@ mod option_words_tests {
             let folded = words(read);
             assert_eq!(letter_word(&folded), letters, "sent: {sent}");
             assert!(!letters_of(letters).contains('n'), "sent: {sent}");
+        }
+    }
+
+    /// WHY: a first limit that stays in force slows the whole transfer down, and
+    /// a path is no option.
+    #[test]
+    fn the_last_bandwidth_limit_is_in_force() {
+        const KIB: u64 = 1024;
+        for (sent, cap, rate) in [
+            (
+                "--server --bwlimit=2 -r --bwlimit=100 . m/",
+                None,
+                Some(100),
+            ),
+            ("--server --bwlimit=100 -r --bwlimit=2 . m/", None, Some(2)),
+            ("--server --bwlimit=2 --bwlimit 100 . m/", None, Some(100)),
+            ("--server --bwlimit=2 . m/ --bwlimit=100", None, Some(2)),
+            ("--server -r . --bwlimit=100", None, None),
+            ("--server --bwlimit=2 -r --bwlimit=0 . m/", None, None),
+            ("--server --bwlimit=2 -r --no-bwlimit . m/", None, None),
+            ("--server --no-bwlimit --bwlimit=2 . m/", None, Some(2)),
+            // The daemon's own limit is the most a client gets.
+            (
+                "--server --bwlimit=2 --bwlimit=100 . m/",
+                Some(50),
+                Some(50),
+            ),
+            ("--server --bwlimit=100 --bwlimit=2 . m/", Some(50), Some(2)),
+            ("--server --bwlimit=2 --bwlimit=0 . m/", Some(50), Some(50)),
+        ] {
+            let folded = fold_option_words(&words(sent)).expect(sent);
+            let in_kib = |kib: u64| NonZeroU64::new(kib * KIB);
+            assert_eq!(
+                bandwidth_limit_in_force(&folded, cap.and_then(in_kib)),
+                rate.and_then(in_kib),
+                "sent: {sent}, daemon: {cap:?}"
+            );
         }
     }
 

@@ -594,23 +594,9 @@ fn build_server_config(
             // rate here installs one limiter per phase with no double-throttle.
             // A receiver ignores this (main.c:1096), so it is set unconditionally.
             {
-                let (options, _operands) = split_at_operands(client_args);
-                let client_rate = options.iter().rev().find_map(|arg| {
-                    arg.strip_prefix("--bwlimit=")
-                        .and_then(|value| parse_bandwidth_limit(value).ok())
-                        .and_then(|components| components.rate())
-                });
                 let daemon_cap = ctx.limiter.as_ref().map(BandwidthLimiter::limit_bytes);
-                // upstream: options.c:2598 `if (daemon_bwlimit && (!bwlimit ||
-                // bwlimit > daemon_bwlimit)) bwlimit = daemon_bwlimit;`
-                let effective = match (client_rate, daemon_cap) {
-                    (Some(client), Some(cap)) => Some(client.min(cap)),
-                    (Some(client), None) => Some(client),
-                    (None, Some(cap)) => Some(cap),
-                    (None, None) => None,
-                };
-                cfg.connection.bwlimit =
-                    effective.map(|rate| BandwidthLimitComponents::new(Some(rate)));
+                cfg.connection.bwlimit = bandwidth_limit_in_force(client_args, daemon_cap)
+                    .map(|rate| BandwidthLimitComponents::new(Some(rate)));
             }
 
             // upstream: clientserver.c:1201-1206 - `fake super = yes` on the
