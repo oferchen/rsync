@@ -41,9 +41,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
     FILE_STREAM_INFO, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
     FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileStandardInfo, FileStreamInfo,
-    GetFileInformationByHandleEx, SYNCHRONIZE, SetFileInformationByHandle,
+    GetFileInformationByHandleEx, GetVolumeInformationByHandleW, SYNCHRONIZE,
+    SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+use windows_sys::Win32::System::SystemServices::FILE_NAMED_STREAMS;
 
 use crate::win_held_dir::refused;
 
@@ -227,7 +229,8 @@ pub(crate) fn open_again(directory: &File, access: u32) -> io::Result<File> {
 /// # Errors
 ///
 /// `ERROR_INVALID_NAME` for a name that is empty or holds a separator or a
-/// colon; `NotFound` when there is no such stream.
+/// colon; `NotFound` when there is no such stream; `ERROR_NOT_SUPPORTED` when
+/// one is to be created on a volume without streams, such as FAT.
 pub(crate) fn open_stream(
     entry: &File,
     name: &OsStr,
@@ -249,7 +252,35 @@ pub(crate) fn open_stream(
     } else {
         FILE_OPEN
     };
-    nt_open(entry, &stream, access, disposition, 0)
+    nt_open(entry, &stream, access, disposition, 0).map_err(|error| {
+        // FAT reports a missing path or a bad name instead.
+        match has_no_streams(entry) {
+            true if replace => os_error(ERROR_NOT_SUPPORTED),
+            true => os_error(ERROR_FILE_NOT_FOUND),
+            false => error,
+        }
+    })
+}
+
+/// Whether the volume of `entry` says that it keeps no named streams.
+#[allow(unsafe_code)]
+fn has_no_streams(entry: &File) -> bool {
+    let mut flags = 0;
+    // SAFETY: only the flags are asked for, all other out-values are null as the
+    // call allows; the handle is borrowed open. `std` has no such call.
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            entry.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &raw mut flags,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    ok != 0 && flags & FILE_NAMED_STREAMS == 0
 }
 
 /// Removes the named data stream `name` of the open `entry`.
@@ -266,7 +297,10 @@ pub(crate) fn remove_stream(entry: &File, name: &OsStr) -> io::Result<()> {
 ///
 /// # Errors
 ///
-/// The error of the call; none for an entry without streams.
+/// The error of the call; none for an entry without streams, or on a volume
+/// that has none.
+///
+/// upstream: xattrs.c:166 `get_xattr_names()` - `ENOTSUP` is an empty list.
 #[allow(unsafe_code)]
 pub(crate) fn stream_names(entry: &File) -> io::Result<Vec<OsString>> {
     let mut words = 1024;
@@ -291,6 +325,8 @@ pub(crate) fn stream_names(entry: &File) -> io::Result<Vec<OsString>> {
         match error.raw_os_error().map(i32::cast_unsigned) {
             Some(ERROR_MORE_DATA) => words *= 4,
             Some(ERROR_HANDLE_EOF) => return Ok(Vec::new()),
+            // FAT32 and exFAT: ERROR_INVALID_PARAMETER.
+            _ if has_no_streams(entry) => return Ok(Vec::new()),
             _ => return Err(error),
         }
     }
