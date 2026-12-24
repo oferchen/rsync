@@ -2299,6 +2299,31 @@ mod module_access_tests {
         );
     }
 
+    // WHY: the transfer and the hooks must look for the module's files in the
+    // same directory.
+    #[test]
+    fn the_session_root_is_where_the_module_is_after_the_chroot() {
+        let path = |name: &str| Some(PathBuf::from(name));
+        for (chroot_applied, inner, anchored, served, root) in [
+            (false, None, None, None, None),
+            (false, None, None, path("."), Some(".")),
+            (true, None, None, None, Some("/")),
+            (true, path("/"), None, None, Some("/")),
+            (true, path("/inner"), None, None, Some("/inner")),
+            (false, None, path("C:/srv"), None, Some("C:/srv")),
+        ] {
+            let outcome = PrivilegeOutcome {
+                chroot_applied,
+                inner_module_path: inner,
+                anchored_root: anchored,
+                served_root: served,
+                #[cfg(unix)]
+                root_fd: None,
+            };
+            assert_eq!(outcome.session_root(), root.map(Path::new));
+        }
+    }
+
     #[test]
     fn build_daemon_filter_rules_empty_module() {
         let module = test_module_with_defaults();

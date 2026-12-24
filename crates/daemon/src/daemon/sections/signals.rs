@@ -62,6 +62,10 @@ pub(crate) fn register_signal_handlers() -> io::Result<SignalFlags> {
     platform::signal::register_signal_handlers().map(SignalFlags::from)
 }
 
+/// Set in a process that serves one connection and nothing else.
+#[cfg(unix)]
+static SESSION_PROCESS: AtomicBool = AtomicBool::new(false);
+
 #[cfg(test)]
 mod signal_tests {
     use super::*;
