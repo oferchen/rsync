@@ -729,6 +729,50 @@ fn a_directory_replaces_a_link_to_a_directory() {
     report(wrong);
 }
 
+/// A link of the user in place of a file is replaced by the file, also when the
+/// file would be updated where it is. What the link leads to stays as it is.
+///
+/// upstream: generator.c:2189-2194 - an entry that is no regular file is removed
+/// and the file counts as new.
+#[test]
+fn a_file_replaces_a_link_and_is_delivered() {
+    let targets = [
+        ("a file in the destination", "kept"),
+        ("a file outside", r"..\outside\old"),
+        ("nothing", "none"),
+    ];
+    let mut wrong = Vec::new();
+    for (what, target) in targets {
+        for options in [
+            &["-t"][..],
+            &["--inplace"],
+            &["--append"],
+            &["--append-verify"],
+            &["--no-whole-file"],
+            &["--inplace", "--no-whole-file"],
+        ] {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let root = temp.path();
+            write(&root.join("src").join("f"), "the new content");
+            write(&root.join("dest").join("kept"), "k");
+            write(&root.join("outside").join("old"), "o");
+            symlink_file(target, root.join("dest").join("f")).expect("link");
+            let output = run(root, &[&["-r"], options, &["src/", "dest/"]].concat());
+            let dest = tree(&root.join("dest"));
+            let outside = tree(&root.join("outside"));
+            if dest != ["f=the new content", "kept=k"]
+                || outside != ["old=o"]
+                || output.status.code() != Some(0)
+            {
+                wrong.push(format!(
+                    "{what} {options:?}: {dest:?} {outside:?} {output:?}"
+                ));
+            }
+        }
+    }
+    report(wrong);
+}
+
 /// The copy holds the directory of the current entry open. That must not keep
 /// the run itself from removing or replacing it, or one above it. The rows were
 /// measured with rsync 3.5.2 on Linux.

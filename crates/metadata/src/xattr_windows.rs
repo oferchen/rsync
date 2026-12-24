@@ -261,6 +261,38 @@ mod tests {
         assert!(value.is_none());
     }
 
+    /// Without `follow_symlinks` a link has attributes of its own; those of its
+    /// target are neither shown nor changed.
+    ///
+    /// upstream: xattrs.c:162, :200 - `sys_llistxattr()`, `sys_lgetxattr()`.
+    #[test]
+    fn a_link_does_not_stand_for_its_target() {
+        let dir = test_support::create_tempdir();
+        let target = dir.path().join("target");
+        let link = dir.path().join("link");
+        fs::write(&target, b"primary").expect("write file");
+        std::os::windows::fs::symlink_file("target", &link).expect("link");
+        write_attribute(&target, b"both", b"target", true).expect("write target");
+        write_attribute(&target, b"only", b"target", true).expect("write target");
+
+        assert!(list_attributes(&link, false).expect("list link").is_empty());
+        let none = read_attribute(&link, b"both", false).expect("read link");
+        assert_eq!(none, None);
+        write_attribute(&link, b"both", b"link", false).expect("write link");
+        remove_attribute(&link, b"only", false).expect("remove from link");
+
+        assert_eq!(list_attributes(&link, false).expect("list link"), ["both"]);
+        for (name, follow, value) in [
+            ("both", false, "link"),
+            ("both", true, "target"),
+            ("only", true, "target"),
+        ] {
+            let found = read_attribute(&link, name.as_bytes(), follow).expect("read");
+            assert_eq!(found.as_deref(), Some(value.as_bytes()), "{name} {follow}");
+        }
+        assert_eq!(fs::read(&target).expect("read target"), b"primary");
+    }
+
     #[test]
     fn os_name_to_bytes_round_trip() {
         let s = OsString::from("user.test");
