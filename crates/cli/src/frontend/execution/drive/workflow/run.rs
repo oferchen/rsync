@@ -842,6 +842,24 @@ where
     let files_from_active = !files_from.is_empty();
     let empty_file_list = files_from_active && !has_remote_operand && file_list_operands.is_empty();
 
+    // upstream: main.c:672, flist.c:2798-2803 - the sender of a local copy enters
+    // the source argument and takes the names from the list. A split run needs
+    // both; the operands below hold the two already joined.
+    let listed_names = (files_from_active
+        && !has_remote_operand
+        && core::client::local_copy_options_use_server_child(
+            &niceness,
+            &remote_options,
+            list_only,
+            write_batch.is_some() || only_write_batch.is_some() || read_batch.is_some(),
+        ))
+    .then(|| remainder.first().cloned())
+    .flatten()
+    .map(|base| core::client::ListedNames {
+        base,
+        names: file_list_operands.clone(),
+    });
+
     resolve_file_list_entries(
         &mut file_list_operands,
         &remainder,
@@ -1431,6 +1449,7 @@ where
         files_from: files_from_resolved,
         from0,
         empty_file_list,
+        listed_names,
     };
 
     let builder = config::build_base_config(config_inputs);

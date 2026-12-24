@@ -56,7 +56,7 @@ mod checksum_refusal;
 mod filters;
 mod local_child;
 
-pub use local_child::local_copy_uses_server_child;
+pub use local_child::{local_copy_options_use_server_child, local_copy_uses_server_child};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf, is_separator};
 use std::time::Duration;

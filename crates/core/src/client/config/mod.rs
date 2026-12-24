@@ -35,7 +35,7 @@ pub use client::EmbeddedSshOptions;
 pub use compress_request::CompressRequest;
 pub use enums::{
     AddressMode, CompressionSetting, DeleteMode, FilesFromPlan, FilesFromSource, HumanReadableMode,
-    HumanReadableModeParseError, ParseTcpFastOpenModeError, StrongChecksumAlgorithm,
+    HumanReadableModeParseError, ListedNames, ParseTcpFastOpenModeError, StrongChecksumAlgorithm,
     StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
 };
 pub use filters::{FilterRuleKind, FilterRuleSpec};
