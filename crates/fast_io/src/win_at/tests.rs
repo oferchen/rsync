@@ -193,7 +193,8 @@ fn a_tree_with_a_vanished_file_and_a_read_only_directory_is_removed() {
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
 }
 
-/// A name that is still open elsewhere is given up after some tries.
+/// A file that another program holds open is refused at the first try, and the
+/// directory stays.
 #[test]
 fn a_file_that_nobody_may_remove_ends_the_removal() {
     use std::os::windows::fs::OpenOptionsExt;
@@ -209,8 +210,9 @@ fn a_file_that_nobody_may_remove_ends_the_removal() {
     let error = remove_tree(&held, leaf("t")).expect_err("in use");
     assert_eq!(
         error.raw_os_error(),
-        Some(ERROR_SHARING_VIOLATION.cast_signed())
+        Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION.cast_signed())
     );
+    assert!(tree.join("used").exists());
     drop(used);
     remove_tree(&held, leaf("t")).expect("free");
 }

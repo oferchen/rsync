@@ -154,3 +154,57 @@ fn neighbours_have_their_own_backups() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A file that another program holds open is named in an error, and the run
+/// goes on: the other extra entries go and the source is copied.
+///
+/// upstream: delete.c:264-267 - `delete_file: %s(%s) failed`, no second try.
+#[test]
+fn a_file_in_use_is_named_and_the_rest_goes_on() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut wrong = Vec::new();
+    for options in [
+        &["--delete"][..],
+        &["--delete-after"],
+        &["--delete", "--max-delete=9"],
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = fs::canonicalize(temp.path()).expect("verbatim path");
+        let dest = root.join("dest");
+        fs::create_dir(root.join("src")).expect("src");
+        fs::write(root.join("src").join("new"), "new").expect("new");
+        fs::create_dir_all(dest.join("x")).expect("x");
+        for name in ["aa", "zz", r"x\aa", r"x\zz"] {
+            fs::write(dest.join(name), "extra").expect(name);
+        }
+        let in_use = ["used", r"x\used"].map(|name| {
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .share_mode(0)
+                .open(dest.join(name))
+                .expect(name)
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_oc-rsync"))
+            .arg("-rt")
+            .args(options)
+            .args(["src/", "dest/"])
+            .current_dir(temp.path())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run oc-rsync");
+        drop(in_use);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let named = ["used", "x/used"].iter().all(|name| {
+            let line = format!("delete_file: unlink({name}) failed: Device or resource busy (16)");
+            stderr.matches(&line).count() == 1
+        });
+        if !named
+            || tree(&dest) != ["new=new", "used=", "x/", "x/used="]
+            || output.status.code() != Some(23)
+        {
+            wrong.push(format!("{options:?}: {:?} {output:?}", tree(&dest)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

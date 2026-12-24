@@ -22,11 +22,11 @@ use windows_sys::Wdk::Storage::FileSystem::{
     NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_DIR_NOT_EMPTY, ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME,
-    ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION,
-    NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_DELETE_PENDING,
-    STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED,
-    STATUS_OBJECT_NAME_INVALID, STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
+    ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER,
+    ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, NTSTATUS, OBJ_CASE_INSENSITIVE,
+    RtlNtStatusToDosError, STATUS_DELETE_PENDING, STATUS_INVALID_INFO_CLASS,
+    STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED, STATUS_OBJECT_NAME_INVALID,
+    STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
@@ -413,20 +413,6 @@ fn remove_open_older(entry: &File) -> io::Result<()> {
     Ok(())
 }
 
-/// Calls `remove` again, up to 50 times as `std::fs::remove_dir_all` does,
-/// while it fails with `passing`: another program may be closing its handle.
-fn retry(passing: u32, remove: impl Fn() -> io::Result<()>) -> io::Result<()> {
-    for _ in 1..50 {
-        match remove() {
-            Err(error) if error.raw_os_error() == Some(passing.cast_signed()) => {
-                std::thread::yield_now();
-            }
-            result => return result,
-        }
-    }
-    remove()
-}
-
 /// `Ok(None)` for an entry that is gone.
 fn unless_gone<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
@@ -438,8 +424,10 @@ fn unless_gone<T>(result: io::Result<T>) -> io::Result<Option<T>> {
 
 /// Removes the directory `name` with everything in it, or the link of that
 /// name. A link inside is removed, never entered. What another program removes
-/// meanwhile, a passing refusal and a read-only directory are treated as by
-/// `std::fs::remove_dir_all`.
+/// meanwhile is passed over, and a read-only directory is removed, as by
+/// `std::fs::remove_dir_all`. Unlike there each removal is tried once.
+///
+/// upstream: `rsync-3.5.2/delete.c:191-270` `delete_item()` tries once.
 ///
 /// # Errors
 ///
@@ -465,10 +453,7 @@ pub(crate) fn remove_tree(directory: &File, name: Leaf) -> io::Result<()> {
     while let Some(level) = levels.last_mut() {
         if let Some(child) = level.left.pop() {
             let child = Leaf::new(&child)?;
-            let removed = retry(ERROR_SHARING_VIOLATION, || {
-                remove_entry(&level.handle, &child, Kind::NotDirectory, true)
-            });
-            match removed {
+            match remove_entry(&level.handle, &child, Kind::NotDirectory, true) {
                 Err(error) if error.kind() == io::ErrorKind::IsADirectory => {
                     let below = unless_gone(enter(&level.handle, child))?;
                     levels.extend(below);
@@ -485,9 +470,7 @@ pub(crate) fn remove_tree(directory: &File, name: Leaf) -> io::Result<()> {
         // On a share the name stays taken while a handle to it is open.
         drop(handle);
         let parent = levels.last().map_or(directory, |level| &level.handle);
-        unless_gone(retry(ERROR_DIR_NOT_EMPTY, || {
-            remove_entry(parent, &name, Kind::Directory, true)
-        }))?;
+        unless_gone(remove_entry(parent, &name, Kind::Directory, true))?;
     }
     Ok(())
 }
