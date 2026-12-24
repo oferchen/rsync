@@ -89,7 +89,7 @@ The Security section of the [CHANGELOG](https://github.com/oferchen/rsync/blob/v
 |---|---|---|
 | Linux x86_64 / aarch64 | **Tier 1** | Full `io_uring` + `splice` + `vmsplice` + Landlock + seccomp. Every required CI cell runs the full nextest workspace. |
 | macOS x86_64 / aarch64 | **Tier 1** | `kqueue` + `sendfile` + `clonefile`. Every required CI cell runs the full nextest workspace. |
-| Windows x86_64 | **Tier 2** | IOCP file and socket I/O, `TransmitFile`, ReFS reflink, `CopyFileExW`. `splice` / `vmsplice` / `io_uring` are Linux-only and intentionally not implemented; the IOCP receive path is faster than the upstream Cygwin `read`/`write` fallback. Required CI cells test the `core`, `engine`, and `cli` crates. See [Windows support matrix](https://github.com/oferchen/rsync/blob/master/docs/user/windows-support-matrix.md) and the [Windows Tier 2 stub inventory](https://github.com/oferchen/rsync/blob/master/docs/audits/win-tier2-stub-inventory.md). |
+| Windows x86_64 | **Tier 2** | IOCP file and socket I/O, `TransmitFile`, ReFS reflink. `splice` / `vmsplice` / `io_uring` are Linux-only and intentionally not implemented; the IOCP receive path is faster than the upstream Cygwin `read`/`write` fallback. Required CI cells test the `core`, `engine`, and `cli` crates. See [Windows support matrix](https://github.com/oferchen/rsync/blob/master/docs/user/windows-support-matrix.md) and the [Windows Tier 2 stub inventory](https://github.com/oferchen/rsync/blob/master/docs/audits/win-tier2-stub-inventory.md). |
 
 Tier 2 is a deliberate choice (no Win32 equivalent for `splice` / `vmsplice` / `io_uring`), not a defect. The IOCP backend matches or beats the upstream Cygwin baseline on the same workload.
 

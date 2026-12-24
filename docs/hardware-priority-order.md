@@ -277,13 +277,11 @@ helpers: `clonefile_impl()` and `fcopyfile_impl()`.
 | Order | Mechanism | Detection |
 |-------|-----------|-----------|
 | 1 | `FSCTL_DUPLICATE_EXTENTS_TO_FILE` | `crate::refs_detect::is_refs_filesystem` reports ReFS |
-| 2 | `CopyFileExW` (with `COPY_FILE_NO_BUFFERING` for files > 4 MiB) | always available on Windows Vista+ |
-| 3 | `std::fs::copy` | universal fallback |
+| 2 | `std::fs::copy` | universal fallback |
 
 Entry: `platform_copy_impl` (Windows arm) in the same dispatch file. Inner
-helpers: `try_refs_reflink_impl()` (queries cluster size via
-`GetDiskFreeSpaceW`, issues `DeviceIoControl(FSCTL_DUPLICATE_EXTENTS_TO_FILE)`)
-and `try_copy_file_ex()`.
+helper: `try_refs_reflink_impl()` (queries the cluster size, issues
+`DeviceIoControl(FSCTL_DUPLICATE_EXTENTS_TO_FILE)`).
 
 #### Other platforms
 

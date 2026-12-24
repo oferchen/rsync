@@ -6,9 +6,9 @@ oc-rsync selects the best available I/O mechanism at runtime on each platform, f
 
 | Priority | Linux | macOS | Windows |
 |----------|-------|-------|---------|
-| 1 | FICLONE (CoW reflink) | clonefile (CoW) | ReFS FSCTL_DUPLICATE_EXTENTS (planned) |
-| 2 | io_uring (batched I/O) | fcopyfile | CopyFileExW (no-buffering) |
-| 3 | copy_file_range (zero-copy) | std::fs::copy | std::fs::copy |
+| 1 | FICLONE (CoW reflink) | clonefile (CoW) | ReFS FSCTL_DUPLICATE_EXTENTS (CoW) |
+| 2 | io_uring (batched I/O) | fcopyfile | - |
+| 3 | copy_file_range (zero-copy) | std::fs::copy | - |
 | 4 | sendfile (file-to-socket) | - | - |
 | 5 | Standard buffered I/O | Standard buffered I/O | Standard buffered I/O |
 
@@ -116,25 +116,13 @@ Each mechanism independently falls back on failure (e.g., NFS/FUSE mounts, old k
 
 ## Windows
 
-### CopyFileExW
-
-**What it does.** Windows kernel file copy API. For files > 4 MB, oc-rsync sets the `COPY_FILE_NO_BUFFERING` flag to bypass the system cache, reducing memory pressure and improving throughput for large sequential copies.
-
-**When oc-rsync uses it.** All local file copies on Windows via `PlatformCopy::copy_file`. The no-buffering threshold is 4 MB.
-
-**Expected perf impact.** Unbuffered mode avoids polluting the filesystem cache with transient transfer data. Most beneficial for large file workloads.
-
-**Fallback.** On failure, cleans up the partial destination and falls back to `std::fs::copy`.
-
 ### ReFS reflink (FSCTL_DUPLICATE_EXTENTS)
 
 **What it does.** Block-level copy-on-write clone on ReFS volumes, similar to Linux FICLONE. O(1) regardless of file size.
 
-**When oc-rsync uses it.** Detection infrastructure is implemented - `is_refs_filesystem()` queries volume type via `GetVolumeInformationByHandleW` and caches results per volume root. The actual `FSCTL_DUPLICATE_EXTENTS_TO_FILE` call is not yet wired into the dispatch chain. Requires Windows Server 2016+ or Windows 10+ with ReFS-formatted volumes.
+**When oc-rsync uses it.** For a new file of a local copy when source and destination are on the same ReFS volume. The destination directory is asked once whether it is on ReFS. The clone is made between the two open files, so a directory that is replaced by a link during the run does not lead it elsewhere. Requires Windows Server 2016+ or Windows 10+.
 
-**Expected perf impact.** When implemented, will provide instant copies on ReFS - the same benefit as FICLONE on Linux or clonefile on macOS.
-
-**Fallback.** Currently always falls through to `CopyFileExW`. Once implemented, will fall through on non-ReFS volumes or cross-volume copies.
+**Fallback.** On another volume, on NTFS, or when the clone is refused, the bytes are copied with standard I/O. `CopyFileExW` is not used: it takes two paths and looks both up again.
 
 ---
 

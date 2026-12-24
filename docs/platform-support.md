@@ -71,7 +71,7 @@ Notes:
 | SIMD checksums (AVX2/SSE2/NEON) | yes | yes (NEON) | yes (AVX2/SSE2) | Scalar fallback | - |
 
 Notes:
-7. Windows has `CopyFileEx` / `FSCTL_DUPLICATE_EXTENTS_TO_FILE` for reflink
+7. Windows has `FSCTL_DUPLICATE_EXTENTS_TO_FILE` for reflink
    copies on ReFS, but the semantics differ from `copy_file_range`.
 8. Preallocation works cross-platform through the `fast_io` trait abstraction.
 

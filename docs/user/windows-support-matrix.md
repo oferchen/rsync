@@ -57,7 +57,6 @@ flight are marked "Design only" or "Audit only" with a tracking link.
 | `TransmitFile` (sendfile equivalent) | Shipped | `crates/fast_io/src/iocp/transmit_file.rs` |
 | `FILE_FLAG_DELETE_ON_CLOSE` (O_TMPFILE equivalent) | Shipped | `crates/fast_io/src/win_tmpfile/` |
 | ReFS `FSCTL_DUPLICATE_EXTENTS_TO_FILE` (reflink) | Shipped | `crates/fast_io/src/platform_copy/dispatch.rs:283,499` |
-| `CopyFileExW` data-path dispatch | Shipped | `crates/fast_io/src/copy_file_ex.rs` |
 | io_uring | Not applicable (Linux-only) | Structural decision; IOCP is the permanent Windows replacement |
 | `splice` | Not implemented | No Windows pipe-zero-copy equivalent. Tracked: WIN-P series |
 | `vmsplice` | Not implemented | Tracked: WIN-P series |

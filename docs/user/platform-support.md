@@ -67,7 +67,6 @@ platform-specific I/O dispatch.
 | **splice** (socket-to-file zero-copy) | Yes - kernel 2.6.17+ | No | No |
 | **vmsplice** (user-to-pipe zero-copy) | Yes | No | No |
 | **F_NOCACHE + writev** (cache bypass, scatter-gather) | No | Yes - files above 1 MB threshold | No |
-| **CopyFileExW** (OS-level file copy) | No | No | Yes |
 | **FICLONE / reflink** (copy-on-write clone) | Yes - Btrfs, XFS, bcachefs | Yes - via `clonefile(2)` on APFS | Yes - via `FSCTL_DUPLICATE_EXTENTS_TO_FILE` on ReFS |
 | **Landlock LSM** (filesystem sandboxing) | Yes - kernel 5.13+, feature-gated (`landlock`) | No | No |
 | **Sparse file support** | Yes - `SEEK_HOLE`/`SEEK_DATA` | Yes - `SEEK_HOLE`/`SEEK_DATA` | Yes - `FSCTL_SET_ZERO_DATA` |
@@ -167,7 +166,7 @@ hardware and workloads. Benchmarks run on Linux (primary) and macOS
 |------|--------------------|----------|-------|
 | Local copy | 3x+ faster | Linux | io_uring, copy_file_range, rayon parallelism |
 | Local copy | 2x+ faster | macOS | F_NOCACHE, clonefile, rayon parallelism |
-| Local copy | 1.5x+ faster | Windows | IOCP, CopyFileExW, rayon parallelism |
+| Local copy | 1.5x+ faster | Windows | ReFS reflink, rayon parallelism |
 | Daemon transfer | 2x+ faster | Linux | Multiplexed I/O, splice, zero-copy paths |
 | SSH transfer | On par to 1.2x | All | Wire protocol bound; XXH3 negotiation helps on aarch64 |
 

@@ -27,10 +27,9 @@ Tracks WSD-3 under parent #3325 (Windows support depth series).
 | IOCP completion port | Full | Async overlapped file reads/writes via `CreateIoCompletionPort` + `GetQueuedCompletionStatusEx`. Auto-sized depth (4 ops/CPU, clamped 8-64). Min file size 64 KB; smaller files use synchronous I/O. Linux equivalent: io_uring. | `crates/fast_io/src/iocp/` |
 | IOCP socket I/O | Full | `WSARecv`/`WSASend` with overlapped completion, shared pump thread with file I/O. Linux equivalent: io_uring socket_reader/socket_writer. | `crates/fast_io/src/iocp/socket.rs` |
 | TransmitFile (zero-copy) | Full | Synchronous `TransmitFile()` for file-to-socket DMA. Feature-gated (`transmitfile`). Falls back to `WSASend` on SMB/DFS/encrypted volumes. Linux equivalent: `sendfile(2)`. | `crates/fast_io/src/iocp/transmit_file.rs` |
-| CopyFileExW | Full | Kernel-level file copy with `COPY_FILE_NO_BUFFERING` for files > 4 MB. Bypasses system cache for large sequential transfers. Linux equivalent: `copy_file_range`. | `crates/fast_io/src/copy_file_ex.rs`, `crates/fast_io/src/platform_copy/dispatch.rs` |
 | ReFS reflink (FSCTL_DUPLICATE_EXTENTS) | Full | O(1) copy-on-write block clone on ReFS volumes. Both whole-file and partial-range variants. Volume detection cached per-process. Linux equivalent: `FICLONE` ioctl. | `crates/fast_io/src/platform_copy/dispatch.rs`, `crates/fast_io/src/refs_detect.rs` |
 | splice / vmsplice | N/A | Linux-only zero-copy pipe primitives. No Windows equivalent. Network-to-file path uses IOCP overlapped I/O instead. | `crates/fast_io/src/splice/` (Linux-only) |
-| copy_file_range | N/A | Linux 4.5+ syscall. Windows uses `CopyFileExW` + ReFS reflink as the equivalent dispatch chain. | `crates/fast_io/src/copy_file_range.rs` (Linux-only) |
+| copy_file_range | N/A | Linux 4.5+ syscall. Windows clones blocks on ReFS and uses standard I/O elsewhere. | `crates/fast_io/src/copy_file_range.rs` (Linux-only) |
 | sendfile | N/A | Linux/macOS zero-copy file-to-socket. Windows uses `TransmitFile()` as the direct equivalent. | `crates/fast_io/src/sendfile/` (Unix-only) |
 | io_uring | N/A | Linux 5.6+ async I/O ring. IOCP is the permanent Windows replacement. The io_uring stub module provides compile-time API compatibility. | `crates/fast_io/src/io_uring_stub/` |
 | IOCP disk batch writer | Full | Batched overlapped `WriteFile` with configurable chunk size (256 KB). Mirrors io_uring `disk_batch` calling convention. Single completion port reused across files. | `crates/fast_io/src/iocp/disk_batch/` |
@@ -93,7 +92,6 @@ Tracks WSD-3 under parent #3325 (Windows support depth series).
 | Zero-copy file-to-socket (TransmitFile) | Full | Kernel DMA from file cache to socket send queue. 64 KB per-send granularity. Equivalent throughput to Linux `sendfile`. Falls back on SMB/DFS. | `crates/fast_io/src/iocp/transmit_file.rs` |
 | Buffer alignment (VirtualAlloc) | Full | Page-aligned buffers for `FILE_FLAG_NO_BUFFERING`. Eliminates kernel bounce copies. Equivalent to Linux page-aligned `O_DIRECT` buffers. | `crates/fast_io/src/page_aligned.rs` |
 | Async I/O (IOCP overlapped) | Full | Multiple overlapped ops in flight per completion port. Equivalent to io_uring SQ batching. Auto-scales with CPU count. | `crates/fast_io/src/iocp/config.rs` |
-| Unbuffered large-file copy | Full | `COPY_FILE_NO_BUFFERING` flag on `CopyFileExW` for files > 4 MB. Avoids cache pollution on large sequential transfers. Linux equivalent: `O_DIRECT` or `copy_file_range`. | `crates/fast_io/src/copy_file_ex.rs` |
 | ReFS block-clone (CoW) | Full | O(1) file duplication on ReFS volumes regardless of size. Linux equivalent: `FICLONE` on Btrfs/XFS. Not available on NTFS (most common FS). | `crates/fast_io/src/platform_copy/dispatch.rs` |
 | SIMD checksums (AVX2/SSE2) | Full | Same SIMD fast paths as Linux x86_64. Runtime feature detection cached in `OnceLock`. | `crates/checksums/` |
 | SIMD zero-detect for sparse | Full | AVX2 (32 bytes/cycle) and SSE2 (16 bytes/cycle) zero-run detection for sparse hole optimization. Same code path as Linux x86_64. | `crates/fast_io/src/zero_detect.rs` |
@@ -109,7 +107,7 @@ Tracks WSD-3 under parent #3325 (Windows support depth series).
 | io_uring | IOCP (completion ports) | Functional parity for file and socket I/O |
 | sendfile(2) | TransmitFile() | Functional parity (zero-copy file-to-socket) |
 | splice/vmsplice | No direct equivalent | IOCP overlapped I/O covers the use case |
-| copy_file_range | CopyFileExW | Functional parity (kernel-level copy) |
+| copy_file_range | No direct equivalent | A local copy uses standard I/O, or a block clone on ReFS |
 | FICLONE (Btrfs/XFS) | FSCTL_DUPLICATE_EXTENTS (ReFS) | ReFS-only; NTFS has no equivalent |
 | O_TMPFILE + linkat | FILE_FLAG_DELETE_ON_CLOSE + MoveFileExW | Functional parity |
 | O_DIRECT | FILE_FLAG_NO_BUFFERING | Functional parity (requires aligned buffers) |

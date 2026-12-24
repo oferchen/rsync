@@ -1,5 +1,10 @@
 # Windows CopyFileEx Fast Path - Shipped Status (#1414, #1749)
 
+> **Superseded (2026-12-25, #9703).** `CopyFileExW` takes two paths and looks
+> both up again, so a local copy no longer uses it. New files are created in
+> their open directory and copied with standard I/O, or cloned there on ReFS.
+> Kept for history.
+
 Status: Shipped. Owner: fast_io. Closes #1414 and #1749.
 
 This note records the final wiring of the Windows `CopyFileExW` fast path

@@ -53,21 +53,12 @@ Features with proper, functional Windows implementations.
 
 - Linux: FICLONE reflink, then `copy_file_range`, then `std::fs::copy`.
 - macOS: `clonefile`, then `fcopyfile`, then `std::fs::copy`.
-- Windows: ReFS reflink via `FSCTL_DUPLICATE_EXTENTS_TO_FILE`, then `CopyFileExW` (with `COPY_FILE_NO_BUFFERING` for large files), then `std::fs::copy`.
-
-### CopyFileExW (`crates/fast_io/src/copy_file_ex.rs`)
-
-- Windows-only. FFI wrapper for `CopyFileExW` with optional `COPY_FILE_NO_BUFFERING`.
-- Non-Windows: `try_copy_file_ex` returns `Err(Unsupported)`.
+- Windows: ReFS reflink via `FSCTL_DUPLICATE_EXTENTS_TO_FILE`, then standard I/O.
 
 ### ReFS Reflink Detection (`crates/fast_io/src/refs_detect.rs`)
 
 - Windows: Queries `GetVolumeInformationByHandleW` to detect ReFS volumes, with per-volume caching.
 - Non-Windows: Always returns `Ok(false)`.
-
-### Windows Optimized Copy Engine (`crates/engine/src/local_copy/win_copy.rs`)
-
-- Cross-platform module providing `copy_file_optimized`. On Windows, uses `CopyFileExW` with no-buffering for large files. On other platforms, uses `std::fs::copy`.
 
 ### Daemon Xfer Exec (`crates/daemon/src/daemon/sections/xfer_exec.rs`)
 
@@ -311,7 +302,7 @@ Features that return explicit errors or are unavailable on Windows.
 |----------|-------|-------|---------|----------|
 | 1 | FICLONE (Btrfs/XFS/bcachefs) | `clonefile` (APFS) | ReFS reflink (`FSCTL_DUPLICATE_EXTENTS`) | - |
 | 2 | io_uring batched read/write | - | - | - |
-| 3 | `copy_file_range` (kernel 4.5+) | `fcopyfile` | `CopyFileExW` (+ `NO_BUFFERING` for >4MB) | - |
+| 3 | `copy_file_range` (kernel 4.5+) | `fcopyfile` | - | - |
 | 4 | `std::fs::copy` | `std::fs::copy` | `std::fs::copy` | All platforms |
 
 ### Network I/O Chain
@@ -371,7 +362,7 @@ The codebase follows a consistent pattern for platform support:
 
 1. **Core protocol logic** is fully cross-platform.
 2. **Metadata operations** degrade gracefully: full POSIX semantics on Unix, readonly-only on Windows, with one-time warnings for unsupported features (xattrs, ACLs).
-3. **I/O fast paths** have a complete fallback chain ending in portable `std::fs` operations. Windows gets its own optimized paths (CopyFileExW, ReFS reflink) that are not just stubs.
+3. **I/O fast paths** have a complete fallback chain ending in portable `std::fs` operations. Windows gets its own optimized paths (IOCP, ReFS reflink) that are not just stubs.
 4. **Daemon infrastructure** has Windows-specific alternatives (SCM service, account impersonation, Win32 name resolution) rather than direct Unix ports.
 5. **No compile errors on Windows** - every `#[cfg(unix)]` block has a corresponding `#[cfg(not(unix))]` or `#[cfg(windows)]` counterpart.
 

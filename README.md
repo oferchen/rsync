@@ -302,7 +302,7 @@ Interop scenarios run in CI against the upstream releases listed in [`tools/ci/r
 |---|---|---|
 | Linux x86_64 / aarch64 | **Tier 1** | io_uring, `splice`, `vmsplice`, Landlock. Required CI runs the full nextest workspace. A seccomp syscall allowlist for daemon workers is available with `--features daemon-seccomp`; it is off in default builds and in released binaries. |
 | macOS x86_64 / aarch64 | **Tier 1** | `clonefile`, `fcopyfile`, full metadata, ACL and xattr support including AppleDouble (`._foo`) resource forks. Required CI runs a crate-scoped subset (core, engine, cli, metadata, apple-fs, fast_io) plus the `rsync_io` QUIC tests. |
-| Windows x86_64 | **Tier 2** | IOCP file I/O for receiver writes and large sender reads ([path map](docs/audits/windows-io-path-map.md)), `CopyFileExW`, ReFS reflink, NTFS DACLs (partial), xattrs via NTFS Alternate Data Streams. No POSIX device nodes or FIFOs. Required CI runs the full nextest workspace (`ci.yml` job `windows-test`). |
+| Windows x86_64 | **Tier 2** | IOCP file I/O for receiver writes and large sender reads ([path map](docs/audits/windows-io-path-map.md)), ReFS reflink, NTFS DACLs (partial), xattrs via NTFS Alternate Data Streams. No POSIX device nodes or FIFOs. Required CI runs the full nextest workspace (`ci.yml` job `windows-test`). |
 
 Tier definitions and criteria: [Platform support tiers](docs/design/platform-tiers.md). Windows detail: [Windows support matrix](docs/user/windows-support-matrix.md) and the [Windows Tier 2 stub inventory](docs/audits/win-tier2-stub-inventory.md).
 
@@ -319,7 +319,7 @@ Tier definitions and criteria: [Platform support tiers](docs/design/platform-tie
 | Sparse files (`-S`) | ✓ | ✓ | ⚠ | Windows does not set `FSCTL_SET_SPARSE`. |
 | Async I/O | ✓ io_uring | ⚠ standard I/O | ⚠ IOCP | io_uring is detected at runtime on Linux 5.6+. Windows uses IOCP for disk writes and sockets; file reads use buffered I/O. |
 | Reflink / clone | ✓ `FICLONE` | ✓ `clonefile` | ⚠ ReFS only | |
-| Optimized copy | ✓ `copy_file_range` | ✓ `fcopyfile` | ✓ `CopyFileExW` | Each falls back to standard I/O. |
+| Optimized copy | ✓ `copy_file_range` | ✓ `fcopyfile` | ✗ | Each falls back to standard I/O. Windows copies with standard I/O, in the open destination directory. |
 
 Legend: ✓ supported, ⚠ partial, ✗ not implemented.
 
