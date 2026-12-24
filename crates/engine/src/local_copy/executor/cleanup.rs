@@ -1275,6 +1275,20 @@ fn delete_leaf(
 ) -> Result<bool, LocalCopyError> {
     let is_dir = file_type.is_dir();
 
+    // A backup renames the entry by its path, so a link that leaves the
+    // destination is refused before it.
+    #[cfg(windows)]
+    if let Err(error) = fast_io::destination_at::resolve_parent(path)
+        && fast_io::is_symlink_refusal(&error)
+    {
+        return Ok(step_over_delete_failure(
+            context,
+            is_dir,
+            entry_relative,
+            &error,
+        ));
+    }
+
     // upstream: delete.c:228 - back up an extraneous file before deletion only
     // when `backup_dir || !is_backup_file(fbuf)`.
     if !context.mode().is_dry_run()

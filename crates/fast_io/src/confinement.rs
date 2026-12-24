@@ -286,6 +286,37 @@ pub fn pinned_root_fd_for(path: &Path) -> Option<std::sync::Arc<std::os::fd::Own
 /// (relative) - `open_no_attacker_symlinks_dirfd()` then `fchdir()`.
 #[cfg(unix)]
 static DESTINATION_ROOT_FD: RwLock<Option<PinnedRoot>> = RwLock::new(None);
+/// The path of the destination this process has entered.
+///
+/// Windows holds no directory open: names below this path are resolved again
+/// for each call.
+#[cfg(windows)]
+static ENTERED_DESTINATION: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Records `path` as the destination that was entered, or forgets the last one.
+///
+/// A link in `path` itself is the operator's own and is not judged.
+///
+/// upstream: `rsync-3.5.2/main.c:865` `get_local_name()` - every later name is
+/// relative to the directory `change_dir()` entered.
+#[cfg(windows)]
+pub fn set_entered_destination(path: Option<&Path>) {
+    *ENTERED_DESTINATION
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = path.map(Path::to_path_buf);
+}
+
+/// The entered destination and the part of `path` below it, or `None` when
+/// `path` is not below it.
+#[cfg(windows)]
+pub(crate) fn entered_destination_relative(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let entered = ENTERED_DESTINATION
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = entered.as_ref()?;
+    Some((root.clone(), remainder_beneath(root, path)?))
+}
+
 /// Pin `anchor` as the destination root that `spelling` names.
 ///
 /// `anchor` is the descriptor the ownership walk opened for the destination;
@@ -452,7 +483,7 @@ pub(crate) fn pinned_destination_spelling_above(path: &Path) -> Option<PathBuf> 
 /// Upstream refuses the same component up front (`syscall.c`
 /// `path_has_dotdot_component`); here the answer is simply "not anchorable",
 /// which leaves the caller on the path it used before.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn remainder_beneath(root: &Path, path: &Path) -> Option<PathBuf> {
     let relative = path.strip_prefix(root).ok()?;
     if relative

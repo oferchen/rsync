@@ -1,0 +1,180 @@
+//! Resolves the parent of a destination entry below the entered destination
+//! on Windows, the way rsync's secure walk does.
+//!
+//! Each directory is looked up by itself. A relative symlink is followed while
+//! it stays below the destination. An absolute target, a target from the root
+//! of the drive, a junction, a rise above the destination and too many links
+//! are refused, so nothing behind such a link is written or deleted.
+//!
+//! The walk returns a path, not a handle: a directory that is replaced by a
+//! link between the walk and the call that uses the path is not noticed.
+//!
+//! # Upstream Reference
+//!
+//! - `rsync-3.5.2/syscall.c:3103-3177` `ds_descend()` - the rule for one name.
+//! - `rsync-3.5.2/syscall.c:3178-3189` `ds_walk_path()` - a link's target.
+
+use std::borrow::Cow;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use crate::reparse_point::{LinkTarget, link_target};
+
+/// upstream: `rsync-3.5.2/syscall.c:3004` `SECURE_OPEN_MAXSYMLINKS`.
+const MAX_LINKS: usize = 40;
+
+/// The refusal: `WSAELOOP`, which Cygwin reports as `ELOOP`.
+pub(crate) const REFUSED: i32 = 10_062;
+
+fn refused() -> io::Error {
+    io::Error::from_raw_os_error(REFUSED)
+}
+
+/// `path` with its parent resolved below the entered destination.
+///
+/// It is `path` itself when no destination was entered, when `path` is that
+/// destination or not below it, and with `--insecure-links`.
+///
+/// # Errors
+///
+/// The refusal of a link, or the error of a lookup.
+pub(crate) fn resolve(path: &Path) -> io::Result<Cow<'_, Path>> {
+    // upstream: syscall.c:126-127 secure_relpath_active()
+    if crate::confinement::session_optout_allowed() {
+        return Ok(Cow::Borrowed(path));
+    }
+    let Some((root, relative)) = crate::confinement::entered_destination_relative(path) else {
+        return Ok(Cow::Borrowed(path));
+    };
+    let Some(leaf) = relative.file_name() else {
+        return Ok(Cow::Borrowed(path));
+    };
+    let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+    Ok(Cow::Owned(walk(&root, parent)?.join(leaf)))
+}
+
+/// The directory `relative` names below `root`, free of links.
+fn walk(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let mut current = root.to_path_buf();
+    let mut depth = 0usize;
+    let mut links = 0usize;
+    let mut pending = Vec::new();
+    push_names(&mut pending, relative)?;
+    while let Some(name) = pending.pop() {
+        if name == ".." {
+            if depth == 0 {
+                return Err(refused());
+            }
+            current.pop();
+            depth -= 1;
+            continue;
+        }
+        let next = current.join(name);
+        if std::fs::symlink_metadata(&next)?.is_symlink() {
+            match link_target(&next)? {
+                // As before: followed, whatever volume it names.
+                LinkTarget::Volume => {}
+                LinkTarget::Relative(target) if links < MAX_LINKS => {
+                    links += 1;
+                    push_names(&mut pending, &target)?;
+                    continue;
+                }
+                LinkTarget::Relative(_) | LinkTarget::Other => return Err(refused()),
+            }
+        }
+        current = next;
+        depth += 1;
+    }
+    Ok(current)
+}
+
+/// Puts the names of `path` on `pending`, the first one on top.
+fn push_names(pending: &mut Vec<OsString>, path: &Path) -> io::Result<()> {
+    let start = pending.len();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir | Component::Normal(_) => {
+                pending.push(component.as_os_str().to_os_string());
+            }
+            Component::RootDir | Component::Prefix(_) => return Err(refused()),
+        }
+    }
+    pending[start..].reverse();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::windows::fs::symlink_dir;
+
+    /// `root/real/deep` below the destination and `outside/deep` beside it.
+    fn fixture() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("root");
+        fs::create_dir_all(root.join("real").join("deep")).expect("real");
+        fs::create_dir_all(temp.path().join("outside").join("deep")).expect("outside");
+        (temp, root)
+    }
+
+    fn assert_refused(root: &Path, relative: &str) {
+        let error = walk(root, Path::new(relative)).expect_err(relative);
+        assert_eq!(error.raw_os_error(), Some(REFUSED), "{relative}: {error}");
+    }
+
+    #[test]
+    fn a_link_that_stays_below_the_root_is_followed() {
+        let (_temp, root) = fixture();
+        symlink_dir("real", root.join("a")).expect("link");
+        symlink_dir(r"..\a\deep\..", root.join("real").join("b")).expect("link");
+        for name in ["real", "a", r"a\b", r"real\b"] {
+            assert_eq!(walk(&root, Path::new(name)).expect(name), root.join("real"));
+        }
+        assert_eq!(walk(&root, Path::new("")).expect("root"), root);
+    }
+
+    /// Everything that leaves the root is refused, also for a directory
+    /// further down, and also when the target would come back into the root.
+    #[test]
+    fn a_link_that_leaves_the_root_is_refused() {
+        let (temp, root) = fixture();
+        let outside = temp.path().join("outside");
+        symlink_dir(r"..\outside", root.join("up")).expect("link");
+        symlink_dir(r"..\root\real", root.join("back")).expect("link");
+        symlink_dir(&outside, root.join("absolute")).expect("link");
+        let mut from_drive = outside.components();
+        from_drive.next();
+        symlink_dir(from_drive.as_path(), root.join("drive")).expect("link");
+        let made = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(root.join("junction"))
+            .arg(&outside)
+            .output()
+            .expect("run mklink");
+        assert!(made.status.success(), "{made:?}");
+        for name in ["up", "back", "absolute", "drive", "junction"] {
+            assert!(fs::read_dir(root.join(name)).is_ok(), "{name} is usable");
+            assert_refused(&root, name);
+            assert_refused(&root, &format!(r"{name}\deep"));
+        }
+        assert_refused(&root, "..");
+    }
+
+    #[test]
+    fn a_loop_of_links_is_refused() {
+        let (_temp, root) = fixture();
+        symlink_dir("two", root.join("one")).expect("link");
+        symlink_dir("one", root.join("two")).expect("link");
+        assert_refused(&root, "one");
+    }
+
+    #[test]
+    fn a_missing_directory_is_reported_as_missing() {
+        let (_temp, root) = fixture();
+        let error = walk(&root, Path::new(r"none\deep")).expect_err("missing");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+}

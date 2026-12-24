@@ -504,6 +504,8 @@ fn run_client_internal(
     // run in this process must not answer for this one.
     #[cfg(unix)]
     fast_io::confinement::clear_destination_root();
+    #[cfg(windows)]
+    fast_io::confinement::set_entered_destination(None);
 
     let filter_program =
         filters::compile_filter_program(config.filter_rules(), config.delete_excluded())?;

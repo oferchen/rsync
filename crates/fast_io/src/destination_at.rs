@@ -32,6 +32,26 @@ use std::path::Path;
 
 use crate::EntryMetadata;
 
+/// `path` with its parent resolved below the entered destination, for a call
+/// that takes a path.
+///
+/// On Windows a link in the parent is followed only while it stays below the
+/// destination. Elsewhere this is `path`: Unix resolves on a descriptor.
+///
+/// # Errors
+///
+/// The refusal of a link ([`crate::is_symlink_refusal`]) or the lookup's error.
+pub fn resolve_parent(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
+    #[cfg(windows)]
+    {
+        crate::win_dest_walk::resolve(path)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(std::borrow::Cow::Borrowed(path))
+    }
+}
+
 /// `lstat` for a destination path, anchored on the pinned destination.
 ///
 /// # Errors
@@ -44,7 +64,7 @@ pub fn symlink_metadata(path: &Path) -> io::Result<EntryMetadata> {
         return crate::dir_sandbox::fstatat_nofollow(fd.as_fd(), relative.as_os_str())
             .map(EntryMetadata::At);
     }
-    std::fs::symlink_metadata(path).map(EntryMetadata::Std)
+    std::fs::symlink_metadata(resolve_parent(path)?).map(EntryMetadata::Std)
 }
 
 /// `stat` for a destination path, anchored on the pinned destination.
@@ -59,7 +79,7 @@ pub fn metadata(path: &Path) -> io::Result<EntryMetadata> {
         return crate::dir_sandbox::fstatat_follow(fd.as_fd(), relative.as_os_str())
             .map(EntryMetadata::At);
     }
-    std::fs::metadata(path).map(EntryMetadata::Std)
+    std::fs::metadata(resolve_parent(path)?).map(EntryMetadata::Std)
 }
 
 /// `open(2)` of a destination path with `flags` and `mode`, anchored on the
@@ -201,7 +221,7 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
             crate::dir_sandbox::UnlinkFlags::File,
         );
     }
-    std::fs::remove_file(path)
+    std::fs::remove_file(resolve_parent(path)?)
 }
 
 /// `open(2)` of a destination entry whose directory components a peer can

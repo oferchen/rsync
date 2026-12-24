@@ -84,7 +84,10 @@ fn pin_entered(directory: &Path) -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn pin_entered(directory: &Path) -> io::Result<()> {
-    searchable(directory)
+    searchable(directory)?;
+    #[cfg(windows)]
+    fast_io::confinement::set_entered_destination(Some(directory));
+    Ok(())
 }
 
 /// `chdir()` needs search permission on the directory; so does a stat of
