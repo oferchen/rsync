@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  TESTED: a67abc7afb641657e87b363eb9491423a71570c5
+  TESTED: bcc57f4cecb324fb265ed9615758d6bbba69e90e
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_INCREMENTAL: "1"
