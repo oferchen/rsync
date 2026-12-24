@@ -9,7 +9,7 @@
 use std::io::{self, Read, Write};
 
 use compress::zlib::CompressionLevel;
-use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
+use flate2::{Compress, Decompress, FlushCompress, FlushDecompress};
 
 #[cfg(feature = "tokio-transfer")]
 use super::step::drive_async;
@@ -62,19 +62,9 @@ pub(super) struct ZlibTokenEncoder {
 impl ZlibTokenEncoder {
     /// Creates a new zlib encoder with the specified compression level and protocol version.
     pub(super) fn new(level: CompressionLevel, protocol_version: u32) -> Self {
-        let compression = match level {
-            CompressionLevel::None => Compression::new(0),
-            CompressionLevel::Fast => Compression::fast(),
-            CompressionLevel::Default => Compression::default(),
-            CompressionLevel::Best => Compression::best(),
-            CompressionLevel::Precise(n) => Compression::new(u32::from(n.get())),
-            // zlib tokens never carry a signed (zstd-only) level; clamp
-            // defensively into zlib's 0..=9 range so flate2 cannot panic.
-            CompressionLevel::PreciseSigned(v) => Compression::new(v.clamp(0, 9) as u32),
-        };
         Self {
             literal_buf: Vec::new(),
-            compressor: Compress::new(compression, false),
+            compressor: Compress::new(level.into(), false),
             compress_buf: vec![0u8; MAX_DATA_COUNT],
             pending_out: Vec::with_capacity(MAX_DATA_COUNT),
             last_token: -1,
