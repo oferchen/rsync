@@ -1,0 +1,157 @@
+# Shows that the tests for path names on Windows notice when a check is gone.
+# Each leg takes one check out of the checked-out sources, runs the tests, and
+# succeeds only if every test listed for that leg fails. Nothing is committed.
+name: Windows guards off
+'on':
+  push:
+    branches:
+    - ci/windows-guards-off
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  RUSTFLAGS: -D warnings
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+  NEXTEST_VERSION: 0.9.114
+jobs:
+  guards-off:
+    name: Without ${{ matrix.guard }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - guard: stays_below
+          file: crates/fast_io/src/win_path.rs
+          must_fail: >-
+            a_name_stays_below_the_directory_it_is_joined_to
+            a_name_that_leaves_its_directory_is_noticed
+            a_drive_or_a_backslash_leaves_the_source_directory
+            a_relative_name_that_leaves_its_base_is_noticed
+            a_files_from_line_does_not_leave_the_source
+            a_relative_operand_does_not_leave_the_destination
+        - guard: join_module_relative
+          file: crates/daemon/src/daemon/sections/module_access/client_args/path_resolution.rs
+          must_fail: >-
+            a_joined_name_stays_below_the_module
+            a_wildcard_operand_does_not_leave_the_module
+            an_operand_names_no_data_stream
+            a_client_filter_file_does_not_leave_the_module
+            an_operand_does_not_leave_the_module
+        - guard: clamp_basis_to_module
+          file: crates/daemon/src/daemon/sections/module_access/client_args/path_resolution.rs
+          must_fail: >-
+            a_hidden_directory_is_no_basis_under_another_name
+            every_spelling_of_a_basis_directory_opens_one_below_the_module
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Install Rust
+      uses: ./.github/actions/rust-toolchain
+      with:
+        channel: stable
+    # Not the shared setup actions: those write caches.
+    - name: Install cargo-nextest
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $zip = Join-Path $env:RUNNER_TEMP 'nextest.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri "https://get.nexte.st/$env:NEXTEST_VERSION/windows" -OutFile $zip
+        Expand-Archive -Force -Path $zip -DestinationPath (Join-Path $env:USERPROFILE '.cargo\bin')
+        cargo nextest --version
+    - name: Build the test helpers
+      shell: bash
+      run: |
+        cargo build --locked -p bin -p test-support --bins --all-features
+        cp target/debug/tmp-runner.exe "$RUNNER_TEMP/tmp-runner.exe"
+    - name: Take the check out
+      shell: bash
+      env:
+        GUARD: ${{ matrix.guard }}
+        FILE: ${{ matrix.file }}
+      run: |
+        python - <<'PY'
+        import os
+        edits = {
+            "stays_below": (
+                "pub fn stays_below(name: &Path) -> bool {\n    name.components()",
+                "pub fn stays_below(name: &Path) -> bool {\n    cfg!(windows) || name.components()",
+            ),
+            "join_module_relative": (
+                "    let tail = tail.as_ref();\n    #[cfg(windows)]\n",
+                "    let tail = tail.as_ref();\n    if cfg!(windows) {\n"
+                "        return module_path.join(tail);\n    }\n    #[cfg(windows)]\n",
+            ),
+            "clamp_basis_to_module": (
+                "    let below = destination_below_root(resolve_base, module_dir);\n",
+                "    if cfg!(windows) {\n        return resolve_base.join(ref_path);\n    }\n"
+                "    let below = destination_below_root(resolve_base, module_dir);\n",
+            ),
+        }
+        old, new = edits[os.environ["GUARD"]]
+        path = os.environ["FILE"]
+        with open(path, encoding="utf-8") as source:
+            text = source.read()
+        if text.count(old) != 1:
+            raise SystemExit(f"{path}: expected the check once, found it {text.count(old)} times")
+        with open(path, "w", encoding="utf-8") as source:
+            source.write(text.replace(old, new))
+        PY
+        git diff
+        test "$(git diff --name-only)" = "$FILE"
+    # The tests must not start a program that still has the check.
+    - name: Build oc-rsync without the check
+      shell: bash
+      run: cargo build --locked -p bin -p test-support --bins --all-features
+    - name: Test
+      shell: bash
+      env:
+        CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: ${{ runner.temp }}\tmp-runner.exe
+        OC_REQUIRE_TMP_RUNNER: '1'
+      run: |
+        status=0
+        cargo nextest run --locked --profile ci --no-fail-fast --all-features \
+          -p fast_io -p transfer -p engine -p cli -p daemon -p bin \
+          --lib --test names_stay_inside > nextest-run.log 2>&1 || status=$?
+        cat nextest-run.log
+        echo "nextest ended with $status"
+        # 100: the tests were built and run, and some failed.
+        test "$status" = 100
+    - name: Compare the failed tests with the list
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        MUST_FAIL: ${{ matrix.must_fail }}
+      run: |
+        python - <<'PY'
+        import os, re
+        with open("nextest-run.log", encoding="utf-8", errors="replace") as log:
+            text = log.read()
+        row = re.compile(r"^ +(FAIL|TIMEOUT|ABORT) +\[[^]]*\] +\([^)]*\) +(\S+) (\S+)$", re.M)
+        seen = {(how, name.rsplit("::", 1)[-1], f"{where} {name}") for how, where, name in row.findall(text)}
+        failed = {name for how, name, _ in seen if how == "FAIL"}
+        must_fail = os.environ["MUST_FAIL"].split()
+        missing = [name for name in must_fail if name not in failed]
+        print("Listed tests:")
+        for name in must_fail:
+            print(f"  {'did NOT fail' if name in missing else 'failed'}  {name}")
+        print("Other tests that did not pass:")
+        for how, name, full in sorted(seen):
+            if how != "FAIL" or name not in must_fail:
+                print(f"  {how}  {full}")
+        # A test that refuses its program says nothing about the check.
+        old_program = ("built from an earlier revision", "refusing to fall back to a stale build")
+        refused = [line.strip() for line in text.splitlines() if any(part in line for part in old_program)]
+        for line in refused:
+            print(f"  {line}")
+        if refused:
+            raise SystemExit("a test did not run because its program is missing or too old")
+        if missing:
+            raise SystemExit(f"{len(missing)} of {len(must_fail)} listed tests did not fail")
+        PY
