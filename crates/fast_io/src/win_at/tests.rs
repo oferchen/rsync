@@ -104,7 +104,7 @@ fn the_names_a_path_changes_are_recognised() {
     ] {
         assert!(!path_changes(OsStr::new(name)), "{name:?}");
     }
-    for name in ["", r"d\x", "d/x"] {
+    for name in ["", r"d\x", "d/x", "d:x", "d::$DATA"] {
         let error = Leaf::new(OsStr::new(name)).expect_err(name);
         assert_eq!(error.raw_os_error(), Some(ERROR_INVALID_NAME.cast_signed()));
     }

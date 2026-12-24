@@ -209,8 +209,13 @@ impl Default for DeferredSync {
 /// Syncs a single file to disk.
 ///
 /// Opens the file read+write because Windows `FlushFileBuffers` requires write
-/// access; a read-only handle silently no-ops the flush.
+/// access; a read-only handle silently no-ops the flush. On Windows it is opened
+/// in the held destination directory, so a directory that was replaced since the
+/// commit does not make another file the one that is flushed.
 fn sync_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    let file = fast_io::entry_fs::open_in_place(path, false)?;
+    #[cfg(not(windows))]
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

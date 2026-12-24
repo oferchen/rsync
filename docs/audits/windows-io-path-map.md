@@ -5,6 +5,8 @@ I/O path, what it uses on Windows, and every gate that selects it, with
 the source line that decides. Read from source and cross-checked with the
 commands in section 4; not measured on a Windows machine.
 
+The local copy row was updated 2026-12-25 for #9703.
+
 IOCP is compiled only for `target_os = "windows"` with the `iocp` cargo
 feature (`crates/fast_io/src/lib.rs:339-343`). The feature is in the
 binary's default set (`Cargo.toml:36`) and forwards to the crates that
@@ -28,7 +30,7 @@ choice is not logged.
 
 | Path | What it uses on Windows | Decided at |
 |------|-------------------------|------------|
-| Local copy, whole-file data | ReFS block clone when the destination volume is ReFS, then `CopyFileExW` (with `COPY_FILE_NO_BUFFERING` above 4 MiB), then `std::fs::copy` | `crates/fast_io/src/platform_copy/dispatch.rs:106-128`, reached from `crates/engine/src/local_copy/clonefile.rs:70` and `crates/engine/src/local_copy/win_copy.rs:123` |
+| Local copy, file data | Standard reads and writes through the held destination directory; a block clone when source and destination are on one ReFS volume | `crates/engine/src/local_copy/executor/file/copy/transfer/execute/refs_clone.rs` and `fast_io::entry_fs::clone_new()` for the clone |
 | Sockets: daemon TCP, `rsync://` client, SSH child pipes | The standard library's sockets and pipes, or the async runtime's where one drives the connection; no `fast_io::iocp` type. The `fast_io` socket factories are Unix-only (`crates/fast_io/src/lib.rs:617-621`) | No Windows arm exists |
 | Sparse, append and `--inplace` receiver writes | `Writer::Buffered` (they need `Seek`) | `crates/transfer/src/disk_commit/process/file_ops.rs:1153-1162` |
 | Sender reads below 1 MiB, or with `--open-noatime` or `--no-io-uring` | `std::fs::File` | `crates/transfer/src/generator/context.rs:1380-1383` |

@@ -72,14 +72,14 @@ impl Leaf {
     /// # Errors
     ///
     /// `ERROR_INVALID_NAME` for a name that is empty, which would mean the
-    /// directory itself, or that holds a separator: `x\y` would pass through
-    /// `x` unchecked.
+    /// directory itself, or that holds a separator or a colon: `x\y` would pass
+    /// through `x` unchecked, and `x:y` means a stream of `x`.
     pub(crate) fn new(name: &OsStr) -> io::Result<Self> {
         let units: Vec<u16> = name.encode_wide().collect();
         if units.is_empty()
             || units
                 .iter()
-                .any(|unit| [b'\\', b'/'].map(u16::from).contains(unit))
+                .any(|unit| [b'\\', b'/', b':'].map(u16::from).contains(unit))
         {
             return Err(os_error(ERROR_INVALID_NAME));
         }

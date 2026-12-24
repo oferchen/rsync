@@ -507,7 +507,6 @@ mod tests {
         #[cfg(target_os = "windows")]
         {
             assert!(caps.contains(&"ReFS reflink"));
-            assert!(caps.contains(&"ReFS reflink"));
             assert!(caps.contains(&"FILE_FLAG_DELETE_ON_CLOSE"));
         }
     }

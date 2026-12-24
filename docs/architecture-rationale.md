@@ -92,7 +92,7 @@ unrelated subsystems.
 ### I/O and infrastructure
 
 - **`fast_io`** - High-performance I/O: io_uring, IOCP, `copy_file_range`,
-  `sendfile`, `splice`, mmap, `CopyFileExW`, statx batching, parallel result
+  `sendfile`, `splice`, mmap, ReFS block clone, statx batching, parallel result
   fan-in. The single crate that wraps platform FFI behind safe APIs. See
   section 5.
 - **`logging`** - Output formatting, verbosity flags, info/debug categories
