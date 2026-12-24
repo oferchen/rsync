@@ -263,16 +263,22 @@ pub(super) fn handle_directory_copy(
     if !read_operand_attrs(context, source_path, metadata, &relative) {
         return Ok(());
     }
-    // upstream: flist.c:send_file_list() - the source directory is sent as
-    // the first flist entry with FLAG_TOP_DIR | FLAG_CONTENT_DIR. Capture
-    // it so the batch file matches upstream's wire format.
+    // upstream: flist.c:3003-3024 send_file_list() - with `-r` the source
+    // directory is sent with FLAG_TOP_DIR | FLAG_CONTENT_DIR, without it a
+    // plain name carries neither. Capture it so the batch file matches
+    // upstream's wire format.
+    let origin = if recursion_enabled {
+        EntryOrigin::Operand
+    } else {
+        EntryOrigin::WithoutContents
+    };
     capture_batch_file_entry(
         context,
         source_path,
         &target,
         &relative,
         metadata,
-        EntryOrigin::Operand,
+        origin,
         0,
     )?;
 

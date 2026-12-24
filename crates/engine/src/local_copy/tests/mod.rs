@@ -1047,3 +1047,4 @@ include!("change_dir_operand.rs");
 include!("destination_root.rs");
 include!("batch_flist_io_error.rs");
 include!("batch_checksum_algorithm.rs");
+include!("batch_directory_flags.rs");

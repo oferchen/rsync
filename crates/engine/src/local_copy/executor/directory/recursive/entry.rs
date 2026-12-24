@@ -137,13 +137,22 @@ fn dispatch_copy_action(
     ensure_directory(context)?;
     let source = planned.entry.path.as_path();
     if let Some(rel_path) = record_relative {
+        // upstream: flist.c:2762 - FLAG_CONTENT_DIR is set only with `-r`;
+        // flist.c:1729-1730 - and not for a `-x` mount point.
+        let origin = match planned.action {
+            EntryAction::CopyMountPoint => EntryOrigin::WithoutContents,
+            EntryAction::CopyDirectory if !context.recursive_enabled() => {
+                EntryOrigin::WithoutContents
+            }
+            _ => EntryOrigin::Walked,
+        };
         capture_batch_file_entry(
             context,
             source,
             target_buf,
             rel_path,
             entry_metadata,
-            EntryOrigin::Walked,
+            origin,
             planned.entry.readdir_index,
         )?;
     }

@@ -478,6 +478,37 @@ fn replay_delete_parity_matches_upstream() {
     assert_tree_parity(&matrix);
 }
 
+/// `--dirs` lists a subdirectory without its contents, so `--delete` leaves
+/// what it holds alone, in the replay of a batch as in the copy itself
+/// (flist.c:735-741, generator.c:417).
+#[test]
+fn replay_delete_keeps_the_contents_of_directories_listed_by_dirs() {
+    let build_src = |src: &Path| {
+        fs::create_dir(src.join("sub")).expect("create src/sub");
+        fs::write(src.join("sub/unlisted"), b"not copied").expect("write unlisted");
+        fs::write(src.join("file"), b"data").expect("write file");
+    };
+    let build_seed = |seed: &Path| {
+        fs::create_dir(seed.join("sub")).expect("create seed/sub");
+        fs::write(seed.join("sub/kept"), b"keep me").expect("write kept");
+        fs::write(seed.join("extra"), b"delete me").expect("write extra");
+    };
+    for protocol in ["--protocol=29", "--protocol=30", "--protocol=32"] {
+        let Some(harness) = ParityHarness::new(&build_src, &build_seed) else {
+            return;
+        };
+        let flags = ["--no-recursive", "--dirs", "--delete"];
+        let matrix = harness.run(&[&flags[..], &[protocol]].concat(), &flags);
+        for replay in matrix.cells.iter().flat_map(|(_, oc, up)| [oc, up]) {
+            let names: Vec<_> = replay.tree.keys().map(String::as_str).collect();
+            let cell = format!("{} {protocol}", replay.label);
+            assert!(names.contains(&"sub/kept"), "{cell}: {names:?}");
+            assert!(!names.contains(&"extra"), "{cell}: {names:?}");
+        }
+        assert_tree_parity(&matrix);
+    }
+}
+
 /// `--read-batch -aH` must materialize the hardlink group the same way the
 /// producing implementation would over the wire: after replay the leader and
 /// follower both exist and share one inode (nlink 2), while an unlinked file

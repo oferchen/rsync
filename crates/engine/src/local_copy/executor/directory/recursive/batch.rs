@@ -18,12 +18,15 @@ use metadata::id_lookup::{lookup_group_name_cached, lookup_user_name_cached};
 /// scope a replay's `--delete`; other entries ignore it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EntryOrigin {
-    /// Found by a directory walk.
+    /// Found by a directory walk that also lists its contents.
     Walked,
     /// Named by an operand, contents included.
     Operand,
     /// A parent directory a `--relative` operand implies, without its contents.
     ImpliedParent,
+    /// Any other directory listed without its contents: one that `--dirs` does
+    /// not enter, or a mount point under `--one-file-system`.
+    WithoutContents,
 }
 
 /// Builds a protocol [`FileEntry`](protocol::flist::FileEntry) from filesystem metadata.
@@ -161,11 +164,15 @@ fn build_protocol_file_entry(
 
     // upstream: flist.c:send_file_entry() - FLAG_TOP_DIR marks root source
     // entries so --delete knows which directories are transfer roots. An
-    // implied parent goes out as XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR, which
-    // keeps --delete away from it (flist.c:738-739).
+    // implied parent goes out as XMIT_TOP_DIR | XMIT_NO_CONTENT_DIR and any
+    // other directory without contents as XMIT_NO_CONTENT_DIR, which keeps
+    // --delete away from what it holds (flist.c:735-741, generator.c:417).
     if file_type.is_dir() {
-        entry.set_top_dir(origin != EntryOrigin::Walked);
-        entry.set_content_dir(origin != EntryOrigin::ImpliedParent);
+        entry.set_top_dir(matches!(
+            origin,
+            EntryOrigin::Operand | EntryOrigin::ImpliedParent
+        ));
+        entry.set_content_dir(matches!(origin, EntryOrigin::Operand | EntryOrigin::Walked));
     }
 
     entry
