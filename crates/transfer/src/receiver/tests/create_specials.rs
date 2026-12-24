@@ -381,3 +381,84 @@ fn only_a_nested_socket_that_fails_is_skipped_with_a_warning() {
         );
     }
 }
+
+/// A nested socket that cannot be created, for each kind of old entry. The
+/// notice for a skipped socket leaves the exit code clear, so a lost file must
+/// not go with it.
+///
+/// upstream: generator.c:2512-2571 atomic_create() makes the node under a
+/// temporary name first, so without `--temp-dir` a file that stood there stays.
+/// A directory is removed before that, and one that is not empty is an error
+/// (delete.c:272-285).
+#[test]
+fn a_nested_socket_that_fails_never_loses_a_file_without_an_error() {
+    for old in ["file", "empty directory", "full directory"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dest = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+        let path = dest.join("sub/e");
+        std::fs::create_dir(dest.join("sub")).expect("mkdir");
+        if old == "file" {
+            std::fs::write(&path, "old").expect("old file");
+        } else {
+            std::fs::create_dir(&path).expect("old directory");
+        }
+        if old == "full directory" {
+            std::fs::write(path.join("k"), "old").expect("old content");
+        }
+        let handshake = test_handshake();
+        let mut ctx = ReceiverContext::new_for_test(&handshake, special_receiver_config());
+        ctx.file_list = vec![FileEntry::new_socket("sub/e".into(), 0o755)].into();
+        let sandbox = fast_io::DirSandbox::open_root(&dest).expect("sandbox");
+        let mut reports = Reports::default();
+
+        let _full = fast_io::test_seams::fail_mknodat(fast_io::errno::ENOSPC);
+        ctx.create_specials(&dest, None, None, Some(&sandbox), &mut reports)
+            .expect("a refused node does not stop the run");
+
+        let cell = format!("{old}: {:?} {:?}", reports.warnings, reports.errors);
+        match old {
+            "file" => {
+                let kept = std::fs::read(&path).is_ok_and(|data| data == b"old");
+                assert!(kept || reports.errors.len() == 1, "{cell}");
+            }
+            "empty directory" => {
+                assert!(std::fs::symlink_metadata(&path).is_err(), "{cell}");
+                assert_eq!(reports.warnings.len() + reports.errors.len(), 1, "{cell}");
+            }
+            _ => {
+                assert_eq!(std::fs::read(path.join("k")).expect(&cell), b"old");
+                let refused = "could not make way for new special file: sub/e";
+                assert!(
+                    reports.errors.iter().any(|line| line.contains(refused)),
+                    "{cell}"
+                );
+                assert!(reports.warnings.is_empty(), "{cell}");
+            }
+        }
+    }
+}
+
+/// The set-ID and sticky bits of a source socket are not taken over without
+/// `--perms`. Nothing removes them later, so the create must not set them.
+///
+/// upstream: rsync.c:482-484 dest_mode(), which generator.c:1976 calls before
+/// the node is created
+#[test]
+fn a_new_socket_without_perms_has_no_set_id_bits() {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dest = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+    let handshake = test_handshake();
+    let mut config = special_receiver_config();
+    config.flags.perms = false;
+    let mut ctx = ReceiverContext::new_for_test(&handshake, config);
+    ctx.file_list = vec![FileEntry::new_socket("e".into(), 0o7755)].into();
+    let sandbox = fast_io::DirSandbox::open_root(&dest).expect("sandbox");
+    ctx.create_specials(&dest, None, None, Some(&sandbox), &mut Reports::default())
+        .expect("create socket");
+
+    let stat = std::fs::symlink_metadata(dest.join("e")).expect("socket");
+    assert!(stat.file_type().is_socket());
+    assert_eq!(stat.permissions().mode() & 0o7000, 0);
+}

@@ -401,17 +401,19 @@ impl ReceiverContext {
                     target.display(),
                     e
                 );
-                // Discriminate by error class. EACCES is
-                // the upstream-parity non-fatal class (matches
-                // `generator.c:atomic_create -> do_symlink` where a
-                // permission failure leaves the link missing and the
-                // io_error bit drives the non-zero exit). ELOOP from a
-                // TOCTOU swap on a mid-path component, EOPNOTSUPP from
-                // a sandbox-anchored refusal, and EEXIST on a planted
-                // non-symlink leaf are security boundaries: propagate
-                // so the receiver surfaces a non-zero exit instead of
-                // silently skipping the symlink.
-                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                // Two errors are reported and skipped: a refused permission, and
+                // a parent behind a symlink that leaves the destination. The old
+                // entry behind such a symlink is refused as well, so nothing was
+                // removed for it.
+                //
+                // Any other error ends the run. Upstream goes on after those
+                // too (generator.c:2532-2577), because the old entry is still
+                // in place. Here it is removed first, so a cause that lasts,
+                // such as a full disk, would cost the old entry of every later
+                // symlink.
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    || fast_io::is_symlink_refusal(&e)
+                {
                     // upstream: generator.c:2535-2536 - rsyserr(FERROR_XFER,
                     // errno, "symlink %s -> \"%s\" failed", full_fname(...),
                     // slnk). FERROR_XFER lifts the exit to RERR_PARTIAL (23).

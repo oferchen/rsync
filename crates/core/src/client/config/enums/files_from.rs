@@ -51,6 +51,22 @@ pub enum FilesFromSource {
     },
 }
 
+/// A `--files-from` list that was already read, with the directory its names
+/// are relative to.
+///
+/// A list can be readable only once (standard input, a pipe), so the names are
+/// handed on instead of the place they came from.
+///
+/// upstream: `flist.c:2798-2803` - the sender enters `argv[0]`, then takes the
+/// names from the descriptor opened while the options were parsed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ListedNames {
+    /// The source argument.
+    pub base: std::ffi::OsString,
+    /// The names, without blank and comment lines.
+    pub names: Vec<std::ffi::OsString>,
+}
+
 /// Direction-resolved `--files-from` wiring for a single transfer.
 ///
 /// Upstream rsync uses a single files-from file descriptor: a remote

@@ -536,6 +536,9 @@ pub struct FileSelectionConfig {
     ///
     /// upstream: `options.c:2678-2679` - `filesfrom_fd = 0`.
     pub files_from_stdin: bool,
+    /// The names of the list, when this process has read it already. They are
+    /// used instead of [`Self::files_from_path`].
+    pub files_from_names: Option<Vec<Vec<u8>>>,
     /// Use NUL bytes as delimiters for `--files-from` input (`--from0`).
     pub from0: bool,
     /// Silently skip source entries that do not exist (`--ignore-missing-args`).
