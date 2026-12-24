@@ -1781,10 +1781,14 @@ mod tests {
     /// The copy across volumes fails after the old file was removed, because
     /// the temporary file cannot be read. No unfinished file may stay at the
     /// final name. Without `--partial` the temporary file goes too, and the data
-    /// is still in the source; with it the data is kept at the final name.
+    /// is still in the source.
     ///
-    /// upstream: rsync.c:918-927 `finish_transfer()` - a failed copy is moved to
-    /// `partialptr`, else unlinked.
+    /// With `--partial` the data is moved to the final name, which across
+    /// volumes is one more copy. That is ours: upstream unlinks the temporary
+    /// file there as well.
+    ///
+    /// upstream: receiver.c:1303-1304 clears `partialptr` for plain `--partial`,
+    /// and rsync.c:923-925 `finish_transfer()` then unlinks the temporary file.
     #[cfg(windows)]
     #[test]
     fn a_failed_copy_across_volumes_leaves_no_unfinished_file() {
