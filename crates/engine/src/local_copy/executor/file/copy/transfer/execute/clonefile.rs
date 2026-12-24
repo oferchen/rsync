@@ -164,12 +164,15 @@ pub(super) fn try_clone(
         };
         match fast_io::confined_clone_file(context.destination_root(), &reader, destination, fresh)
         {
-            Ok(fast_io::CloneAttempt::Cloned) => Some(
-                context
-                    .options()
-                    .platform_copy()
-                    .preferred_method(file_size),
-            ),
+            Ok(fast_io::CloneAttempt::Cloned) => {
+                context.note_cloned_source(&reader);
+                Some(
+                    context
+                        .options()
+                        .platform_copy()
+                        .preferred_method(file_size),
+                )
+            }
             Ok(fast_io::CloneAttempt::Unsupported) => None,
             Err(error) if super::is_confinement_refusal(&error) => {
                 return Err(LocalCopyError::io("copy file", destination, error));

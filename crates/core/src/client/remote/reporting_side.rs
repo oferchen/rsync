@@ -21,7 +21,9 @@ use crate::client::error::{
 };
 use crate::exit_code::ExitCode;
 use crate::message::{ProcessPhase, Role};
-use crate::server::{DestRootMkdirError, DestRootSelectError, ForkPoint, SafeReadError};
+use crate::server::{
+    DestRootMkdirError, DestRootSelectError, FilesFromBaseError, ForkPoint, SafeReadError,
+};
 
 /// The process that reports a failure, by the client's role and, on a pull,
 /// the side of upstream's fork the failure struck.
@@ -140,6 +142,12 @@ pub(crate) fn local_failure_error(
     // stat()ed for any reason but its absence, or its parent cannot be
     // entered.
     if let Some(failed) = DestRootSelectError::of(error) {
+        return program_line_error(format!("[{who}] {failed}"), ExitCode::FileSelect, role);
+    }
+    // upstream: flist.c:2799-2803 send_file_list() - rsyserr() then
+    // exit_cleanup(RERR_FILESELECT) when the `--files-from` source argument
+    // cannot be entered.
+    if let Some(failed) = FilesFromBaseError::of(error) {
         return program_line_error(format!("[{who}] {failed}"), ExitCode::FileSelect, role);
     }
     // upstream: token.c - a compression library failure is

@@ -2,7 +2,8 @@
 
 use super::long_options::LONG_OPTIONS;
 use super::{
-    ArgvRefusal, FILTER_OPTIONS, LongOption, is_two_arg_server_long_flag, normalize_server_argv,
+    ArgvRefusal, FILTER_OPTIONS, LongOption, UNSUPPORTED_OPTIONS, is_two_arg_server_long_flag,
+    normalize_server_argv, unsupported_short_option,
 };
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -155,6 +156,38 @@ fn refusals_follow_upstream_text_and_side() {
     );
 }
 
+/// WHY: a server that takes `-N` where it cannot read a creation time sends 0
+/// for each file, and the client would set 1970.
+///
+/// upstream: options.c:1108-1125, :1433-1448 `create_refuse_error()`
+#[test]
+fn an_option_the_platform_lacks_is_refused_in_every_spelling() {
+    for option in UNSUPPORTED_OPTIONS {
+        let long = format!("--{}", option.long);
+        let cluster = format!("-r{}e.iLsfxCIvu", option.letter);
+        for (tokens, who) in [
+            (["rsync", "--server", &long, "-j"], "The server"),
+            (["rsync", "--server", &cluster, "-j"], "The server"),
+            (["rsync", &long, "--server", "-j"], "This rsync"),
+        ] {
+            assert_eq!(
+                normalize_server_argv(&argv(&tokens)).unwrap_err(),
+                ArgvRefusal {
+                    text: format!("{who} does not support {option}"),
+                    after_server: who == "The server",
+                },
+                "{tokens:?}"
+            );
+        }
+        let joined = format!("{long}=1");
+        assert_eq!(
+            normalized(&["rsync", "--server", "-r", &joined, ".", "d/"]),
+            ["rsync", "--server", "-r", &joined, ".", "d/"],
+            "the joined value is refused by the long-option pass"
+        );
+    }
+}
+
 /// Tokens after `--` are operands, whatever they look like.
 #[test]
 fn operands_after_the_marker_are_untouched() {
@@ -182,6 +215,9 @@ fn every_long_name_of_a_switch_joins_the_flag_string() {
     });
     assert_eq!(letters.len(), 40);
     for (name, letter) in letters {
+        if unsupported_short_option(letter).is_some() {
+            continue;
+        }
         let option = format!("--{name}");
         assert_eq!(
             normalized(&["rsync", "--server", "-r", &option, ".", "d/"]),
@@ -202,6 +238,14 @@ fn every_negation_clears_its_letter() {
     assert_eq!(negations.len(), 51);
     for (name, letter) in negations {
         let option = format!("--{name}");
+        if unsupported_short_option(letter).is_some() {
+            assert_eq!(
+                normalized(&["rsync", "--server", "-r", &option, ".", "d/"]),
+                ["rsync", "--server", "-r", ".", "d/"],
+                "{option}"
+            );
+            continue;
+        }
         let cluster = format!("-{letter}r{letter}");
         let later = format!("-{letter}");
         assert_eq!(

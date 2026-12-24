@@ -114,8 +114,9 @@ pub(crate) use context::DataMover;
 #[cfg(unix)]
 use context::DeletePassDir;
 pub(crate) use context::{
-    CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, FinalizeMetadataParams,
-    InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext, SourceAttrs,
+    CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, EntryParent,
+    FinalizeMetadataParams, InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext,
+    SourceAttrs,
 };
 
 #[allow(unused_imports)] // REASON: convenience re-export; not all items used in every module
@@ -164,7 +165,8 @@ pub(crate) use operands::{
     DestinationSpec, SourceSpec, operand_is_remote, relative_operand_change_dir_failure,
 };
 pub use operands::{
-    excluded_operand_is_skipped, operand_change_dir_failure, operand_parent_change_dir_failure,
+    dot_dir_operand_dir, excluded_operand_is_skipped, files_from_base_failure,
+    operand_change_dir_failure, operand_parent_change_dir_failure,
 };
 
 pub use filter_program::{
@@ -375,6 +377,11 @@ where
     F: Fn(&std::path::Path, &std::path::Path) -> Option<std::io::Result<()>> + 'static,
 {
     overrides::with_backup_rename_override(override_fn, action)
+}
+
+#[cfg(test)]
+pub(crate) fn with_refused_output_length<R>(action: impl FnOnce() -> R) -> R {
+    overrides::with_refused_output_length(action)
 }
 
 #[cfg(test)]

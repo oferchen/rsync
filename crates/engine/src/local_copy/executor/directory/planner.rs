@@ -33,8 +33,12 @@ pub(crate) enum EntryAction {
     SkipExcluded,
     /// Entry is a non-regular file type that is not being preserved.
     SkipNonRegular,
-    /// Entry is on a different filesystem and `--one-file-system` is active.
+    /// Entry is on a different filesystem and `--one-file-system` is given
+    /// twice (`-xx`).
     SkipMountPoint,
+    /// Directory on a different filesystem under a single `-x`: created
+    /// without its contents (upstream FLAG_MOUNT_DIR, flist.c:1727-1728).
+    CopyMountPoint,
     /// Recurse into the directory.
     CopyDirectory,
     /// Copy the regular file.
@@ -470,7 +474,14 @@ pub(crate) fn plan_directory_entries<'a>(
             action = EntryAction::SkipNonRegular;
         }
 
+        // upstream: flist.c:1716-1731 make_file() - only a recursed content
+        // dir (FLAG_CONTENT_DIR set, so `-r`, flist.c:2762) on another device
+        // is a mount point: `-xx` drops it, `-x` sends it without contents.
+        // Without `-r` it is an ordinary directory, but its contents are not
+        // listed either, so `-m` prunes it all the same (flist.c:3677-3741).
+        let recursive = context.recursive_enabled();
         if matches!(action, EntryAction::CopyDirectory)
+            && (recursive || context.prune_empty_dirs_enabled())
             && context.sender_options().one_file_system_enabled()
             && let Some(root) = root_device
             && let Some(entry_device) = crate::local_copy::overrides::device_identifier(
@@ -479,7 +490,11 @@ pub(crate) fn plan_directory_entries<'a>(
             )
             && entry_device != root
         {
-            action = EntryAction::SkipMountPoint;
+            action = if recursive && context.sender_options().one_file_system_level() > 1 {
+                EntryAction::SkipMountPoint
+            } else {
+                EntryAction::CopyMountPoint
+            };
         }
 
         // upstream: flist.c:2054-2091 send_file_name() reads the entry's ACL

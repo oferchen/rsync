@@ -148,6 +148,8 @@ const UPSTREAM_OPTS: &[Opt] = &[
     flag(&["times"], Some('t'), true),
     flag(&["atimes"], Some('U'), true),
     flag(&["open-noatime"], None, true),
+    // rsync.h:644-646 - refused elsewhere, see unsupported_platform_options.rs.
+    #[cfg(any(target_os = "macos", windows))]
     flag(&["crtimes"], Some('N'), true),
     flag(&["omit-dir-times"], Some('O'), true),
     flag(&["omit-link-times"], Some('J'), true),

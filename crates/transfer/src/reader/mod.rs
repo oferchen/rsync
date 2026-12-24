@@ -12,8 +12,8 @@ mod server;
 #[cfg(test)]
 mod tests;
 
+pub use multiplex::RemoteExitError;
 pub(crate) use multiplex::{DeletedRender, LocalRole, MultiplexReader};
-pub use multiplex::{FileDeclinedError, RemoteExitError};
 pub use server::ServerReader;
 
 /// Reports whether the next `Read` call is serviceable entirely from an

@@ -18,7 +18,8 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use protocol::CompatibilityFlags;
-use protocol::flist::FileEntry;
+use protocol::codec::NDX_FLIST_OFFSET;
+use protocol::flist::{FileEntry, FileListWriter};
 
 use super::super::super::ReceiverContext;
 use super::super::super::directory::FailedDirectories;
@@ -290,6 +291,76 @@ fn io_error_before_a_segment_stops_later_deletes() {
             count_info(notice),
             usize::from(!ignore_errors),
             "notice count (ignore_errors={ignore_errors})"
+        );
+    }
+}
+
+/// All sub-lists are in before the walk starts, and `b`'s trailer carries an
+/// I/O error: `a`, walked before `b`, is still deleted in. `--hard-links`
+/// reads lists ahead, so there the error counts for `a` too.
+///
+/// upstream: generator.c:2925-2926 reads the next list only once the current
+/// one is done; generator.c:2858-2864 is the `--hard-links` lookahead.
+#[test]
+fn a_later_lists_trailer_error_does_not_stop_an_earlier_directory() {
+    logging::init(logging::VerbosityConfig::from_verbose_level(0));
+    // (hard_links, ignore_errors, what is left of [a/x, b/x, c/x])
+    for (hard_links, ignore_errors, left) in [
+        (false, false, [false, true, true]),
+        (true, false, [true, true, true]),
+        (false, true, [false, false, false]),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        populate(dest);
+        let mut handshake = test_handshake();
+        handshake.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
+        let mut ctx = ReceiverContext::new_for_test(
+            &handshake,
+            config(dest, |c| {
+                c.connection.client_mode = true;
+                c.flags.hard_links = hard_links;
+                c.deletion.ignore_errors = ignore_errors;
+            }),
+        );
+        let mut writer = FileListWriter::new(ctx.protocol());
+        let mut encode = |entries: &[FileEntry], io_error| {
+            let mut wire = Vec::new();
+            for entry in entries {
+                writer.write_entry(&mut wire, entry).unwrap();
+            }
+            writer.write_end(&mut wire, io_error).unwrap();
+            std::io::Cursor::new(wire)
+        };
+        let root = [".", "a", "b", "c"].map(|d| FileEntry::new_directory(d.into(), 0o755));
+        ctx.receive_file_list(&mut encode(&root, None)).unwrap();
+        for (slot, dir) in (1..).zip(DIRS) {
+            let list = [FileEntry::new_file(format!("{dir}/k").into(), 1, 0o644)];
+            let io_error = (dir == "b").then_some(IOERR_GENERAL);
+            ctx.receive_one_extra_segment(&mut encode(&list, io_error), NDX_FLIST_OFFSET - slot, 0)
+                .unwrap();
+        }
+        assert_eq!(
+            ctx.list_io_error_at(4),
+            ctx.flist_reader_io_error(),
+            "a segment without a recorded value takes every error received"
+        );
+        let mut stats = TransferStats::default();
+
+        for segment in 0..4 {
+            stats.io_error |= ctx.list_io_error_at(segment);
+            delete_segment(&mut ctx, segment, dest, &mut stats).unwrap();
+        }
+
+        assert_eq!(
+            DIRS.map(|dir| exists(dest, &format!("{dir}/x"))),
+            left,
+            "hard_links={hard_links} ignore_errors={ignore_errors}"
+        );
+        assert_eq!(
+            stats.io_error & IOERR_GENERAL != 0,
+            !ignore_errors,
+            "the error still reaches the exit code"
         );
     }
 }

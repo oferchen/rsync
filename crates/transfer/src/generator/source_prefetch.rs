@@ -113,7 +113,7 @@ pub(super) fn peek_whole_file_requests(
 /// Whole-file sources read ahead of their requests, keyed by flat file index.
 pub(super) struct SourcePrefetcher {
     enabled: bool,
-    ready: HashMap<usize, Vec<u8>>,
+    ready: HashMap<usize, fast_io::PrefetchedSource>,
     served: usize,
     batches: usize,
 }
@@ -161,7 +161,7 @@ impl SourcePrefetcher {
         codec: &NdxCodecEnum,
         shape: RequestShape,
         flist_frees: usize,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<fast_io::PrefetchedSource> {
         if !self.enabled || len > fast_io::PREFETCH_MAX_FILE_LEN {
             return None;
         }

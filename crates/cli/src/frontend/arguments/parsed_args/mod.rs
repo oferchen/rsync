@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use core::client::{
     AddressMode, DeleteMode, HumanReadableMode, StrongChecksumChoice, TcpFastOpenMode,
 };
+use core::server::server_argv::ArgvRefusal;
 
 use super::bandwidth::BandwidthArgument;
 use super::program_name::ProgramName;
@@ -73,9 +74,9 @@ pub struct ParsedArgs {
     /// `--remote-option`, `-M` - extra options for the remote process.
     pub remote_options: Vec<OsString>,
 
-    /// The first `-M` value a local transfer could not parse, which the
-    /// transfer's server side refuses instead of the client.
-    pub refused_remote_option: Option<OsString>,
+    /// The refusal of the first `-M` value a local transfer could not take,
+    /// which the transfer's server side reports instead of the client.
+    pub refused_remote_option: Option<ArgvRefusal>,
 
     /// The client's own option set when a local transfer applied `-M` values
     /// to its receiver half; `self` is then the receiver's.

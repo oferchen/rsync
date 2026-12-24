@@ -1112,7 +1112,7 @@ impl ReceiverContext {
             let recorded_rows = std::mem::take(&mut *self.itemize_rows.borrow_mut());
             let recorded_events = std::mem::take(&mut *self.event_rows.borrow_mut());
             let recorded_no_transfer = std::mem::take(&mut *self.no_transfer_itemize.borrow_mut());
-            stats.io_error |= self.flist_reader_io_error() | self.flist_io_error;
+            stats.io_error |= self.list_io_error_at(segment_idx) | self.flist_io_error;
             let head = if walk_dirs {
                 self.segment_root_head(segment_idx)
             } else {

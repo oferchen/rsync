@@ -13,6 +13,10 @@ use std::ffi::OsString;
 use clap::Command as ClapCommand;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 
+use core::server::server_argv::{
+    PlatformOption, unsupported_long_option, unsupported_short_option,
+};
+
 use super::short_options::{classify_long_options, classify_short_options};
 
 /// upstream: popt/popt.c:1638 `POPT_ERROR_NOARG`.
@@ -114,7 +118,8 @@ pub(crate) fn parse_popt_port(value: &str) -> Result<u16, &'static str> {
     u16::try_from(parse_popt_int(value)?).map_err(|_| OVERFLOW)
 }
 
-/// Refuses a number popt would refuse, and otherwise returns `argv` with every
+/// Refuses an option this platform cannot honour and a number popt would
+/// refuse, whichever comes first, and otherwise returns `argv` with every
 /// number popt converts rewritten as popt read it.
 ///
 /// A refusal is popt's line naming the token as typed
@@ -128,6 +133,9 @@ pub(crate) fn popt_numbers(
     program: &str,
 ) -> Result<Vec<OsString>, clap::Error> {
     let walk = popt_walk(command, argv);
+    if let Some(option) = walk.unsupported {
+        return Err(unsupported_option_error(program, option));
+    }
     match walk.refusal {
         Some((token, text)) if text == BAD_NUMBER || text == OVERFLOW => Err(option_error(
             program,
@@ -152,6 +160,26 @@ pub(crate) fn option_error(
     cause: impl std::fmt::Display,
 ) -> clap::Error {
     clap::Error::raw(kind, format!("{program}: {cause}\n"))
+}
+
+/// The client's refusal of an option this platform cannot honour.
+///
+/// upstream: options.c:1433-1448 `create_refuse_error()`.
+pub(crate) fn unsupported_option_error(program: &str, option: &PlatformOption) -> clap::Error {
+    option_error(
+        program,
+        ErrorKind::ValueValidation,
+        format_args!("This rsync does not support {option}"),
+    )
+}
+
+/// The first option in `argv` that this platform cannot honour, unless popt
+/// stops at something else before it.
+pub(crate) fn first_unsupported_option(
+    command: &ClapCommand,
+    argv: &[OsString],
+) -> Option<&'static PlatformOption> {
+    popt_walk(command, argv).unsupported
 }
 
 /// Replaces a `clap` failure with popt's line for the same `argv`, when popt
@@ -192,6 +220,8 @@ struct PoptWalk<'a> {
     argv: Vec<OsString>,
     /// The token and text of the first refusal, if the walk can tell.
     refusal: Option<(&'a str, &'static str)>,
+    /// The option the walk stopped at because this platform cannot honour it.
+    unsupported: Option<&'static PlatformOption>,
 }
 
 /// A number option whose value is the next token.
@@ -253,6 +283,7 @@ fn popt_walk<'a>(command: &ClapCommand, argv: &'a [OsString]) -> PoptWalk<'a> {
     let mut kept = rewritten.len();
     let mut awaiting: Option<(&'a str, Option<PendingNumber>)> = None;
     let mut tokens = argv.iter().enumerate().skip(1);
+    let mut unsupported = None;
 
     let refusal = 'walk: loop {
         let Some((index, token)) = tokens.next() else {
@@ -287,6 +318,12 @@ fn popt_walk<'a>(command: &ClapCommand, argv: &'a [OsString]) -> PoptWalk<'a> {
             let Some(&takes_value) = longs.get(name) else {
                 break None;
             };
+            if joined.is_none()
+                && let Some(option) = unsupported_long_option(name)
+            {
+                unsupported = Some(option);
+                break None;
+            }
             let number = number_longs.get(name).copied();
             match (takes_value, joined, number) {
                 (false, Some(_), _) => break Some((token, UNWANTED_ARGUMENT)),
@@ -324,6 +361,10 @@ fn popt_walk<'a>(command: &ClapCommand, argv: &'a [OsString]) -> PoptWalk<'a> {
                 if !flag_shorts.contains(&short) {
                     break 'walk None;
                 }
+                if let Some(option) = unsupported_short_option(short) {
+                    unsupported = Some(option);
+                    break 'walk None;
+                }
             }
             match number {
                 Some((offset, value, option, kind)) => {
@@ -357,5 +398,6 @@ fn popt_walk<'a>(command: &ClapCommand, argv: &'a [OsString]) -> PoptWalk<'a> {
     PoptWalk {
         argv: rewritten,
         refusal,
+        unsupported,
     }
 }

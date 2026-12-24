@@ -1044,7 +1044,7 @@ impl CopyContext<'_> {
             } else {
                 sparse_end
             };
-            writer.set_len(final_position).map_err(|error| {
+            set_output_length(writer, final_position).map_err(|error| {
                 LocalCopyError::io(
                     "truncate destination file",
                     destination.to_path_buf(),
@@ -1055,7 +1055,7 @@ impl CopyContext<'_> {
         } else if writes_in_place {
             // Truncate to the final output size in case the new file is
             // smaller than the old one.
-            writer.set_len(output_position).map_err(|error| {
+            set_output_length(writer, output_position).map_err(|error| {
                 LocalCopyError::io(
                     "truncate destination file",
                     destination.to_path_buf(),

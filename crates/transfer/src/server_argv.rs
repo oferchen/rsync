@@ -8,8 +8,13 @@
 use std::ffi::{OsStr, OsString};
 
 mod long_options;
+mod platform_options;
 
 pub use long_options::{LongOption, long_option};
+pub use platform_options::{
+    PlatformOption, SUPPORTS_CRTIMES, UNSUPPORTED_OPTIONS, unsupported_long_option,
+    unsupported_short_option,
+};
 
 /// The bare `--` that ends option processing.
 ///
@@ -54,7 +59,7 @@ pub fn split_at_end_of_options(args: &[OsString]) -> (&[OsString], &[OsString]) 
 /// am_server is set by that option (options.c:889), so an option refused before
 /// it reports `[client=...]`. popt's own errors also gain `on remote machine: `
 /// under am_server (options.c:2051-2054); rsync's own refusals never do.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArgvRefusal {
     /// The refusal text, without the program-name prefix.
     pub text: String,
@@ -74,6 +79,22 @@ impl ArgvRefusal {
         };
         Self {
             text: format!("{prefix}{token}: {error}"),
+            after_server,
+        }
+    }
+
+    /// The refusal of an option this platform cannot honour.
+    ///
+    /// upstream: options.c:1433-1448 `create_refuse_error()`.
+    #[must_use]
+    pub fn unsupported(option: &PlatformOption, after_server: bool) -> Self {
+        let who = if after_server {
+            "The server"
+        } else {
+            "This rsync"
+        };
+        Self {
+            text: format!("{who} does not support {option}"),
             after_server,
         }
     }
@@ -113,8 +134,9 @@ impl ArgvRefusal {
 ///
 /// # Errors
 ///
-/// Returns 3.5.1's refusal for an unknown short letter, a value-taking option
-/// with no value, or a remote option that does not start with a dash
+/// Returns 3.5.1's refusal for an unknown short letter, an option this platform
+/// cannot honour ([`UNSUPPORTED_OPTIONS`]), a value-taking option with no value,
+/// or a remote option that does not start with a dash
 /// (options.c:1764-1767).
 pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRefusal> {
     let (options, operands) = split_at_end_of_options(args);
@@ -184,6 +206,11 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
                 Some((name, value)) => (name, Some(value)),
                 None => (rest, None),
             };
+            if joined.is_none()
+                && let Some(option) = unsupported_long_option(name)
+            {
+                return Err(ArgvRefusal::unsupported(option, after_server));
+            }
             let kind = long_option(name);
             // popt binds a value-taking option's value from the next token
             // when it is not joined; join it so every later pass reads one.
@@ -238,6 +265,9 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
         for (offset, letter) in cluster.char_indices() {
             if !SHORT_OPTIONS.contains(letter) {
                 return Err(ArgvRefusal::popt(&text, "unknown option", after_server));
+            }
+            if let Some(option) = unsupported_short_option(letter) {
+                return Err(ArgvRefusal::unsupported(option, after_server));
             }
             if letter == 'F' {
                 filters.push(ArgvFilter::RsyncFilter);

@@ -187,7 +187,9 @@ fn a_mixed_read_ahead_window_batches_each_path_the_way_the_open_would() {
         [None, None, None]
     };
     assert_eq!(
-        read.iter().map(Option::as_deref).collect::<Vec<_>>(),
+        read.iter()
+            .map(|read| read.as_ref().map(|read| read.data.as_slice()))
+            .collect::<Vec<_>>(),
         expected
     );
 }

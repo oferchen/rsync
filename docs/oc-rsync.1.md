@@ -292,7 +292,7 @@ NEON) are used where available, with automatic scalar fallbacks.
 :   Disable access time preservation.
 
 **-N**, **--crtimes**
-:   Preserve creation times (macOS/Windows).
+:   Preserve creation times (macOS/Windows). Refused on other systems, as in rsync.
 
 **--no-crtimes**
 :   Disable creation time preservation.

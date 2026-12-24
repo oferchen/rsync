@@ -326,6 +326,7 @@ pub(super) fn process_links(
                 true,
                 Some(context.destination_root()),
             )?;
+            context.share_undelivered(&existing_target, destination);
             context.record_hard_link_for_path(source, metadata, destination);
             context.summary_mut().record_regular_file_matched();
             let total_bytes = Some(metadata.len());
@@ -496,6 +497,8 @@ pub(super) fn process_links(
                 }
             }
         }
+
+        context.share_undelivered(&existing_target, destination);
 
         // The alias notice is NOT emitted here. upstream hard_link_one()
         // (hlink.c:236-252) picks exactly one of two notices and the choice is

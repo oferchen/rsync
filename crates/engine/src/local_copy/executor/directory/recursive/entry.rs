@@ -15,7 +15,7 @@ use super::super::super::non_empty_path;
 use super::super::super::transcode_filename_component;
 use super::super::planner::{EntryAction, PlannedEntry};
 use super::batch::capture_batch_file_entry;
-use super::copy_directory_recursive;
+use super::{copy_directory_recursive, copy_mount_point_directory};
 
 /// Processes a single planned entry during directory recursion.
 ///
@@ -60,17 +60,22 @@ pub(super) fn process_planned_entry(
         EntryAction::SkipMountPoint => {
             // upstream: flist.c:1722-1725 - INFO_GTE(MOUNT, 1) gates
             // `rprintf(FINFO, "[%s] skipping mount-point dir %s", who_am_i(), thisname)`
-            // when `--one-file-system` (`-xx`) prunes a cross-device directory.
-            // The role prefix (`[sender]`) is added downstream by the renderer.
+            // when `-xx` prunes a cross-device directory; `thisname` is the
+            // file-list name and the local sender is `[sender]`.
             info_log!(
                 Mount,
                 1,
-                "skipping mount-point dir {}",
-                planned.entry.path.display()
+                "[sender] skipping mount-point dir {}",
+                logging::slash_path(&planned.relative)
             );
             context.record_skipped_mount_point(record_relative);
             return Ok(false);
         }
+        // upstream: flist.c:3677-3741 - `-m` drops every directory with nothing
+        // below it from the list, and a `-x` mount point is listed without its
+        // contents. It never reaches the generator, so neither its parent nor
+        // an entry of its name in the destination is touched.
+        EntryAction::CopyMountPoint if context.prune_empty_dirs_enabled() => return Ok(false),
         _ => {}
     }
 
@@ -120,8 +125,10 @@ fn dispatch_copy_action(
     // one merged directory entry. Returns kept=true - the destination entry
     // exists (the first operand's copy), so the parent is not empty for
     // `--prune-empty-dirs`.
-    if !matches!(planned.action, EntryAction::CopyDirectory)
-        && !context.claim_destination(target_buf)
+    if !matches!(
+        planned.action,
+        EntryAction::CopyDirectory | EntryAction::CopyMountPoint
+    ) && !context.claim_destination(target_buf)
     {
         return Ok(true);
     }
@@ -151,6 +158,9 @@ fn dispatch_copy_action(
             relative,
             root_device,
         ),
+        EntryAction::CopyMountPoint => {
+            copy_mount_point_directory(context, source, target_buf, entry_metadata, relative)
+        }
         EntryAction::CopyFile | EntryAction::CopyDeviceAsFile => {
             // Write NDX + iflags + sum_head preamble to the batch delta
             // buffer before file token data. This produces the correct

@@ -129,17 +129,19 @@ pub(crate) fn resolve_file_list_entries(
             continue;
         }
 
-        if operand_is_remote(entry.as_os_str()) {
-            continue;
-        }
-
-        // An absolute entry is only left alone on the legacy (non-files-from)
-        // path. `sanitize_path` strips a leading `/` itself, so bailing out
+        // A remote or absolute entry is only left alone on the legacy
+        // (non-files-from) path. A files-from line is always a name below the
+        // source directory: `h:x` is the file `h:x`, and no host is looked for
+        // in it, or the author of the list would choose where to connect
+        // (upstream: flist.c:2820-2822 reads the line and only sanitizes it).
+        // `sanitize_path` strips a leading `/` itself, so bailing out
         // here would make the clamp unreachable for exactly the entries that
         // most need it - upstream takes `/file` as relative to the transfer
         // root, not as a filesystem-absolute path (flist.c:2811 via
         // `util1.c`, which skips one leading slash before walking components).
-        if !files_from_active && Path::new(entry).is_absolute() {
+        if !files_from_active
+            && (operand_is_remote(entry.as_os_str()) || Path::new(entry).is_absolute())
+        {
             continue;
         }
 

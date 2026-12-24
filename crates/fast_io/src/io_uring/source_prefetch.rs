@@ -24,8 +24,11 @@ use io_uring::{IoUring, opcode, types};
 
 use super::config::is_io_uring_available;
 use super::per_thread_ring::{discard_thread_ring, with_ring};
+use crate::InodeId;
 use crate::confined_open::{LeafPolicy, confined_source_relative};
-use crate::source_prefetch::{PREFETCH_MAX_FILE_LEN, PrefetchOpen, PrefetchRequest};
+use crate::source_prefetch::{
+    PREFETCH_MAX_FILE_LEN, PrefetchOpen, PrefetchRequest, PrefetchedSource,
+};
 
 /// SQEs one submission may carry; the per-thread ring's depth.
 const SQ_DEPTH: usize = super::per_thread_ring::DEFAULT_RING_DEPTH as usize;
@@ -38,6 +41,7 @@ const TAG_MASK: u64 = 0xFFFF_FFFF_0000_0000;
 
 const STATX_MASK: u32 = rustix::fs::StatxFlags::TYPE
     .union(rustix::fs::StatxFlags::SIZE)
+    .union(rustix::fs::StatxFlags::INO)
     .bits();
 
 /// Per-file state; every pointer handed to the kernel points into one of these.
@@ -64,7 +68,7 @@ pub(crate) fn prefetch_sources(
     open: PrefetchOpen<'_>,
     noatime: bool,
     requests: &[PrefetchRequest<'_>],
-) -> Vec<Option<Vec<u8>>> {
+) -> Vec<Option<PrefetchedSource>> {
     let mut out = vec![None; requests.len()];
     if requests.is_empty() || !is_io_uring_available() {
         return out;
@@ -94,7 +98,13 @@ pub(crate) fn prefetch_sources(
     }
     for (slot, dst) in batch.slots.iter_mut().zip(out.iter_mut()) {
         if slot.stat_ok && slot.read_len >= 0 && slot.read_len as usize == slot.len {
-            *dst = Some(std::mem::take(&mut slot.buf));
+            *dst = Some(PrefetchedSource {
+                data: std::mem::take(&mut slot.buf),
+                inode: InodeId {
+                    dev: rustix::fs::makedev(slot.statx.stx_dev_major, slot.statx.stx_dev_minor),
+                    ino: slot.statx.stx_ino,
+                },
+            });
         }
     }
     out

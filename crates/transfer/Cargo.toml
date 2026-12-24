@@ -159,6 +159,8 @@ filetime = { workspace = true }
 test-support = { path = "../test-support", features = ["daemon"] }
 rustix = { workspace = true, features = ["fs", "process", "stdio"] }
 platform = { path = "../platform" }
+# Counts allocated bytes in tests/files_from_allocation_growth.rs.
+dhat = "0.3"
 criterion = { workspace = true }
 proptest = { workspace = true }
 rand = { workspace = true }

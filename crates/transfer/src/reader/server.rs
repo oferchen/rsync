@@ -354,6 +354,18 @@ impl<R: Read> ServerReader<R> {
 }
 
 impl<R: Read> ServerReader<R> {
+    /// Waits for the head of the next reply and returns the index of a file the
+    /// sender declined (`MSG_NO_SEND`) instead, or `None` when there is stream
+    /// data to read. A plain reader carries no messages.
+    ///
+    /// upstream: io.c:1854-1863 - `read_a_msg()` case `MSG_NO_SEND`.
+    pub(crate) fn next_declined(&mut self) -> io::Result<Option<i32>> {
+        match &mut self.inner {
+            ServerReaderInner::Multiplex(mux) => mux.next_declined(),
+            ServerReaderInner::Plain(_) | ServerReaderInner::Taken => Ok(None),
+        }
+    }
+
     /// Returns a view that reads the stream without multiplex demultiplexing.
     ///
     /// Below protocol 31 a pulling client forwards its `--files-from` names

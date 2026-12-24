@@ -378,35 +378,24 @@ fn receiver_without_a_daemon_filter_list_never_refuses_staging_dirs() {
     );
 }
 
-/// Builds a receiver whose module excludes `secret` and whose client asked for
-/// `basis` as an alternate-basis directory.
-///
-/// `requested` is what the peer wrote; `path` is set to the resolved shape the
-/// daemon's module-root confinement produces, so the fixture reproduces the
-/// real divergence between the two fields rather than assuming they agree.
-fn ctx_with_basis(requested: &str) -> ReceiverContext {
+/// Builds a receiver for the module at `root` that excludes the anchored
+/// `hidden`, with `path` as the basis directory the daemon opens.
+fn ctx_with_basis(root: &str, hidden: &str, path: &str) -> ReceiverContext {
     use engine::local_copy::{ReferenceDirectory, ReferenceDirectoryKind};
     use protocol::filters::{FilterRuleWireFormat, RuleType};
 
     let handshake = test_handshake();
     let mut config = test_config();
-    // ANCHORED, as a module `exclude = /secret` is. An UNANCHORED rule would
-    // match the basename at any depth and so match the resolved path too -
-    // making the fixture unable to tell `requested` from `path`, which is
-    // exactly the bug under test.
+    // ANCHORED, as a module `exclude = /secret` is.
     config.daemon_filter_rules = vec![FilterRuleWireFormat {
         rule_type: RuleType::Exclude,
-        pattern: "secret".into(),
+        pattern: hidden.into(),
         anchored: true,
         ..FilterRuleWireFormat::default()
     }];
-    config.connection.daemon_module_root = Some("/srv/mod".into());
-    let mut entry = ReferenceDirectory::new(ReferenceDirectoryKind::Link, requested);
-    // What the daemon's confinement pass leaves behind: the basis resolved
-    // against the destination and confined under the module root. Relative to
-    // the module that reads `dest/secret`, which an anchored rule cannot match.
-    entry.path = std::path::PathBuf::from(format!("/srv/mod/dest/{requested}"));
-    config.reference_directories = vec![entry];
+    config.connection.daemon_module_root = Some(root.into());
+    config.reference_directories =
+        vec![ReferenceDirectory::new(ReferenceDirectoryKind::Link, path)];
     ReceiverContext::new_for_test(&handshake, config)
 }
 
@@ -418,14 +407,9 @@ fn ctx_with_basis(requested: &str) -> ReceiverContext {
 /// This is a READ barrier distinct from the destination check: `--copy-dest`
 /// at an excluded directory copies excluded content into a destination the
 /// client can then pull back.
-///
-/// ⚠ The match must use the name the peer WROTE. oc resolves and confines the
-/// basis before the receiver sees it, so `path` reads `<module>/<dest>/secret`
-/// and an anchored `secret` rule can never match it - which is exactly how this
-/// check shipped inert the first time.
 #[test]
-fn daemon_excluded_basis_dir_is_refused_by_requested_name() {
-    let ctx = ctx_with_basis("secret");
+fn a_hidden_basis_dir_is_refused_with_code_1() {
+    let ctx = ctx_with_basis("/srv/mod", "secret", "/srv/mod/secret");
     let err = ctx
         .reject_daemon_excluded_basis_dirs()
         .expect_err("an excluded alternate-basis directory must refuse the session");
@@ -440,13 +424,52 @@ fn daemon_excluded_basis_dir_is_refused_by_requested_name() {
     // marker that selects it - without the tag the refusal would fall through
     // the mapper's catch-all to RERR_FILEIO (11) instead of upstream's 1.
     assert!(
-        err.get_ref().is_some_and(
-            <dyn std::error::Error + std::marker::Send + std::marker::Sync + 'static>::is::<
-                protocol::SyntaxViolation,
-            >
-        ),
+        crate::OptionsRejected::of(&err).is_some(),
         "the refusal must carry the RERR_SYNTAX marker"
     );
+    assert_eq!(crate::error::rerr_for_io_error(&err), 1);
+}
+
+/// The rules see the directory that is opened, by its name below the module.
+///
+/// upstream: main.c:1254 puts an absolute value below `module_dir`, and
+/// main.c:1272 cuts the module's path off again.
+#[test]
+fn a_basis_dir_is_judged_by_its_name_below_the_module() {
+    for (root, hidden, path, refused) in [
+        ("/srv/mod", "secret", "/srv/mod/secret", true),
+        ("/srv/mod", "sub/secret", "/srv/mod/sub/secret", true),
+        ("/srv/mod", "secret", "/srv/mod/secret/a/b", true),
+        ("/srv/mod", "secret", "/srv/mod/sub/secret", false),
+        ("/srv/mod", "secret", "/srv/mod/secret2", false),
+        ("/srv/mod", "secret", "/srv/mod", false),
+        // `path = /`: a rule begins at the root of the filesystem.
+        ("/", "srv/secret", "/srv/secret", true),
+        ("/", "srv/secret", "/srv/open", false),
+    ] {
+        let ctx = ctx_with_basis(root, hidden, path);
+        let outcome = ctx.reject_daemon_excluded_basis_dirs();
+        assert_eq!(
+            outcome.is_err_and(|err| crate::OptionsRejected::of(&err).is_some()),
+            refused,
+            "`exclude = /{hidden}` in the module at {root}, basis {path}"
+        );
+    }
+}
+
+/// upstream: main.c:1276-1284 - only an absolute `--partial-dir` is refused
+/// here. A relative one is checked with each file.
+#[test]
+fn a_hidden_absolute_partial_dir_is_refused_like_a_basis_dir() {
+    let check = |dir: &str| {
+        let mut ctx = ctx_with_staging(None, None);
+        ctx.config.partial_dir = Some(dir.into());
+        ctx.reject_daemon_excluded_staging_dirs()
+    };
+    let err = check("/srv/mod/secret").expect_err("a hidden --partial-dir is refused");
+    assert!(crate::OptionsRejected::of(&err).is_some());
+    assert!(check("/srv/mod/open").is_ok());
+    assert!(check("secret").is_ok());
 }
 
 /// Non-vacuity companion: with the SAME module filter, a basis the rules do not
@@ -454,7 +477,7 @@ fn daemon_excluded_basis_dir_is_refused_by_requested_name() {
 /// fixture that could not produce a pass - would look identical.
 #[test]
 fn daemon_allows_a_basis_dir_the_module_does_not_exclude() {
-    let ctx = ctx_with_basis("nosuch");
+    let ctx = ctx_with_basis("/srv/mod", "secret", "/srv/mod/nosuch");
     assert!(
         ctx.reject_daemon_excluded_basis_dirs().is_ok(),
         "an allowed basis must not refuse the session"

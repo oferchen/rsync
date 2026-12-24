@@ -6,7 +6,8 @@
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::{Component, Path, PathBuf};
 
 use rayon::prelude::*;
 
@@ -42,6 +43,31 @@ pub(crate) const fn wire_order_key(
 ) -> (bool, u32, usize) {
     (!is_root, readdir_index, walk_index)
 }
+
+/// The part of `path` below `anchor`, for an open confined beneath it.
+///
+/// Every relative path without a leading `..` lies below the anchor `.`, also
+/// one that is not spelled with it: `strip_prefix` alone finds no `./` in
+/// `src/f`.
+///
+/// # Errors
+///
+/// `EINVAL` for a path elsewhere, as for a `..` below the anchor. The walk only
+/// joins names to the operand it is anchored for, so none is expected; opening
+/// such a path without confinement would follow a replaced directory out of
+/// the source without a word.
+pub(crate) fn path_below_anchor<'a>(path: &'a Path, anchor: &Path) -> io::Result<&'a Path> {
+    if let Ok(relative) = path.strip_prefix(anchor) {
+        return Ok(relative);
+    }
+    if anchor == Path::new(".") && matches!(path.components().next(), Some(Component::Normal(_))) {
+        return Ok(path);
+    }
+    Err(io::Error::from_raw_os_error(EINVAL))
+}
+
+/// `EINVAL`, the same number on Unix and in the Windows C runtime.
+const EINVAL: i32 = 22;
 
 /// Which resolver a directory scan enumerates through.
 #[derive(Clone, Copy, Debug)]
@@ -87,8 +113,8 @@ pub(crate) fn read_directory_entries_sorted_reuse(
     read_directory_entries_sorted_parallel(path, pending, root, unstatable)
 }
 
-/// Lists `path`'s entry names, resolving every component beneath `anchor`
-/// when the directory lives inside it.
+/// Lists `path`'s entry names, resolving every component beneath the anchor of
+/// [`ScanRoot::Beneath`].
 ///
 /// The scan is a confinement decision in its own right: enumerating by path
 /// lets a parent raced into a symlink redirect the listing, so names from
@@ -96,10 +122,8 @@ pub(crate) fn read_directory_entries_sorted_reuse(
 /// confined walk resolves the directory and the names come from *that*
 /// descriptor.
 ///
-/// Falls back to the plain enumeration when there is no anchor, when the
-/// operand lives outside it (an absolute source the anchor does not prefix),
-/// or on a platform with no dirfd model - the same three conditions the
-/// confined source open already degrades on.
+/// The plain enumeration serves [`ScanRoot::Unconfined`] and a platform with no
+/// dirfd model. A directory outside the anchor is an error.
 ///
 /// A `--files-from` directory is listed through the ownership walk instead.
 ///
@@ -116,10 +140,10 @@ fn read_entry_names(path: &Path, root: ScanRoot<'_>) -> Result<Vec<OsString>, Lo
             .read_dir(path)
             .map_err(|error| LocalCopyError::io("read directory", path, error));
     }
-    if let ScanRoot::Beneath(root) = root
-        && let Ok(relative) = path.strip_prefix(root)
-    {
-        match fast_io::read_dir_confined(root, relative) {
+    if let ScanRoot::Beneath(root) = root {
+        let names = path_below_anchor(path, root)
+            .and_then(|relative| fast_io::read_dir_confined(root, relative));
+        match names {
             Ok(names) => return Ok(names),
             // No dirfd model on this platform; fall through to the plain scan.
             Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {}
@@ -367,6 +391,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_relative_path_lies_below_the_working_directory() {
+        let below = |path, anchor| path_below_anchor(Path::new(path), Path::new(anchor));
+        for (path, anchor, expected) in [
+            ("c", ".", "c"),
+            ("c/d", ".", "c/d"),
+            ("./c/d", ".", "c/d"),
+            (".", ".", ""),
+            ("c/d", "c", "d"),
+            ("../c/d", "..", "c/d"),
+        ] {
+            let relative = below(path, anchor).expect("below the anchor");
+            assert_eq!(relative, Path::new(expected), "{path} below {anchor}");
+        }
+        for (path, anchor) in [("..", "."), ("../c", "."), ("/c", "."), ("cd", "c")] {
+            let error = below(path, anchor).expect_err("outside the anchor");
+            assert_eq!(error.raw_os_error(), Some(EINVAL), "{path} below {anchor}");
+        }
+    }
+
+    /// A scan that cannot be confined must fail, not list by path.
+    #[test]
+    fn a_directory_outside_the_anchor_is_not_listed() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let anchor = temp.path().join("anchor");
+        fs::create_dir(&anchor).expect("create anchor");
+        read_entry_names(temp.path(), ScanRoot::Beneath(&anchor)).expect_err("outside");
+        read_entry_names(temp.path(), ScanRoot::Unconfined).expect("listed by path");
     }
 
     #[test]

@@ -48,10 +48,10 @@ use std::path::PathBuf;
 use protocol::ProtocolVersion;
 
 use crate::reader::ServerReader;
-use crate::receiver::SumHead;
+use crate::receiver::{SenderAttrs, SumHead};
 
 pub use self::request::{send_file_request, send_file_request_xattr};
-pub use self::streaming::{ResponseProgress, StreamingResult, process_file_response_streaming};
+pub use self::streaming::{StreamingResult, process_file_response_streaming};
 pub use crate::token_reader::TokenReader;
 
 /// Configuration for sending file transfer requests and processing responses.
@@ -468,115 +468,17 @@ pub(crate) fn open_usable_basis(
     file.metadata().ok()?.is_file().then_some(file)
 }
 
-/// Outcome of reading and validating one response header.
+/// Reads the sum head of a reply and resolves what its attributes name: the
+/// basis, the write target and the append offset.
 ///
-/// A sender answers a request either with the file's attributes and delta
-/// (`Header`) or, when it cannot open the file, with a `MSG_NO_SEND` decline
-/// (`Declined`). The decline is surfaced before `pending` is consumed, so the
-/// front request is handed back intact: the caller retires the declined entry
-/// by NDX, which - against an upstream sender - may name a still-outstanding
-/// later request rather than the awaited front.
-///
-/// upstream: io.c:1232-1281 `got_flist_entry_status(FES_NO_SEND, ndx)`.
-pub(crate) enum HeaderOutcome {
-    /// The awaited file's validated response header.
-    Header(ResponseHeader),
-    /// The sender declined a file; `pending` is the untouched front request and
-    /// `ndx` is the declined file's wire index.
-    Declined {
-        pending: crate::pipeline::PendingTransfer,
-        ndx: i32,
-    },
-    /// The sender sent `NDX_DONE` where a response was awaited: its next phase
-    /// boundary, which ends the pass whatever is still outstanding.
-    ///
-    /// upstream: receiver.c:852-876 - `recv_files()` reads `NDX_DONE` as a
-    /// phase advance and tracks no outstanding requests.
-    PhaseEnd,
-}
-
-/// Reads and validates the echoed NDX and sum_head from the sender response.
-///
-/// Returns [`HeaderOutcome::Header`] with the file path, basis path, signature,
-/// target size, sender attributes, and inplace flag; or
-/// [`HeaderOutcome::Declined`] when the sender answered with `MSG_NO_SEND`.
-///
-/// # Errors
-///
-/// Returns an error if the echoed NDX does not match the expected value.
+/// The caller has read the reply's index and attributes and matched them to
+/// `pending`, the request they answer.
 fn read_response_header<R: Read>(
     reader: &mut ServerReader<R>,
-    ndx_codec: &mut impl protocol::codec::NdxCodec,
     pending: crate::pipeline::PendingTransfer,
+    sender_attrs: SenderAttrs,
     ctx: &ResponseContext<'_>,
-    flist_sink: &mut impl crate::receiver::ndx_stream::FlistMarkerSink,
-) -> io::Result<HeaderOutcome> {
-    let expected_ndx = pending.ndx();
-
-    // upstream: rsync.c:323-448 `read_ndx_and_attrs()`. The NDX must be read
-    // through the marker-aware primitive, not the combined
-    // `read_with_codec_xattr` helper: `rsync.c:336-337` returns at `NDX_DONE`
-    // *before* consuming any attribute byte, and `NDX_DONE` is a single 0x00 at
-    // protocol >= 30. Reading the tail unconditionally would block in
-    // `read_exact` for two `iflags` bytes the peer never sends - see the note on
-    // `SenderAttrs::read_attrs_after_ndx`, which was split out for exactly this.
-    //
-    // The sink is the receiver's own context, which owns `file_list`,
-    // `ndx_segments` and `flist_eof`, so a sub-list marker arriving mid-response
-    // is receivable rather than fatal. Nothing widens on its own: the sink's
-    // `inc_recurse()` reads the negotiated compatibility flags, so a peer that
-    // never negotiated INC_RECURSE still trips the `rsync.c:344` gate on every
-    // marker, exactly as this driver behaved before. `last_file_ndx` is
-    // diagnostic context for that error only; it is not a classification input.
-    let read = crate::receiver::ndx_stream::read_ndx_and_attrs(
-        reader,
-        ndx_codec,
-        flist_sink,
-        ctx.config.preserve_xattrs,
-        ctx.config.want_xattr_optim,
-    );
-    let (echoed_ndx, sender_attrs) = match read {
-        Ok(Some(pair)) => pair,
-        // upstream: rsync.c:336-337 - `NDX_DONE` ends the phase before any
-        // attribute byte is read, and receiver.c:852-876 takes it as the
-        // sender's phase boundary even with a request unanswered.
-        Ok(None) => return Ok(HeaderOutcome::PhaseEnd),
-        Err(err) => {
-            // upstream: io.c:1854-1863 -> got_flist_entry_status(FES_NO_SEND, ndx)
-            // retires the declined entry by index. The sender emits MSG_NO_SEND
-            // the moment it fails to open a file (sender.c:670,725,753), which -
-            // against an upstream sender - can name a still-outstanding later
-            // request while this front is awaited. Hand `pending` back untouched
-            // so the caller retires the named entry by NDX instead of aborting;
-            // the front's response is still coming when the decline is not it.
-            if let Some(ndx) = crate::reader::FileDeclinedError::declined_ndx(&err) {
-                return Ok(HeaderOutcome::Declined { ndx, pending });
-            }
-            return Err(err);
-        }
-    };
-
-    // upstream: receiver.c:887-897 - `recv_files()` tests `F_IS_ACTIVE` on the
-    // entry the peer's index resolves to, before doing anything else with it. A
-    // peer that sent a duplicate name had one of the two slots `clear_file()`d
-    // by `flist_sort_and_clean()`; naming that slot again yields an entry with
-    // no name, which upstream would deref. This gate sits ABOVE the ordering
-    // comparison so the specific fault wins over the generic one: a cleared
-    // index is reported as cleared, not as "echoed the wrong NDX".
-    if !flist_sink.ndx_is_active(echoed_ndx) {
-        return Err(crate::receiver::ndx_stream::cleared_file_index(echoed_ndx));
-    }
-
-    // upstream: sender.c emits responses in NDX order; out-of-order is a protocol violation.
-    if echoed_ndx != expected_ndx {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "sender echoed NDX {echoed_ndx} but expected {expected_ndx} - protocol violation"
-            ),
-        ));
-    }
-
+) -> io::Result<ResponseHeader> {
     // upstream: receiver.c:995 remember_initial_stats() - a `%b` log field
     // counts the payload read from here on: sum head, tokens and file sum.
     let data_read_start = reader.data_read();
@@ -631,7 +533,7 @@ fn read_response_header<R: Read>(
         0
     };
 
-    Ok(HeaderOutcome::Header(ResponseHeader {
+    Ok(ResponseHeader {
         file_path,
         basis_path,
         signature,
@@ -644,7 +546,7 @@ fn read_response_header<R: Read>(
         append_offset,
         xattr_values: sender_attrs.xattr_values,
         data_read_start,
-    }))
+    })
 }
 
 /// Parsed response header from the sender after NDX and sum_head validation.
@@ -691,7 +593,6 @@ pub(crate) struct ResponseHeader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::receiver::SenderAttrs;
 
     #[test]
     fn resolve_use_inplace_writes_to_destination_for_inplace() {
@@ -1175,7 +1076,8 @@ mod tests {
         echo_bytes_with_iflags(ndx, SenderAttrs::ITEM_TRANSFER)
     }
 
-    /// Drives `read_response_header` over `wire` with `expected_ndx` outstanding.
+    /// Reads one reply from `wire`, with a request for `expected_ndx` as the
+    /// one it answers.
     fn read_header_for(
         receiver: &mut crate::receiver::ReceiverContext,
         wire: Vec<u8>,
@@ -1196,6 +1098,7 @@ mod tests {
         pending: crate::pipeline::PendingTransfer,
         config: &RequestConfig,
     ) -> io::Result<ResponseHeader> {
+        use crate::receiver::ndx_stream::{Reply, read_reply};
         use protocol::codec::MonotonicNdxWriter;
         let ctx = ResponseContext {
             config,
@@ -1211,16 +1114,10 @@ mod tests {
         };
         let mut reader = crate::reader::ServerReader::new_plain(std::io::Cursor::new(wire));
         let mut ndx_codec = MonotonicNdxWriter::new(31);
-        match read_response_header(&mut reader, &mut ndx_codec, pending, &ctx, receiver)? {
-            HeaderOutcome::Header(header) => Ok(header),
-            HeaderOutcome::Declined { ndx, .. } => Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("sender declined NDX {ndx}"),
-            )),
-            HeaderOutcome::PhaseEnd => Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "sender ended the phase",
-            )),
+        match read_reply(&mut reader, &mut ndx_codec, receiver, false, false)? {
+            Reply::Item(_, attrs) => read_response_header(&mut reader, pending, attrs, &ctx),
+            Reply::Declined(ndx) => panic!("a plain reader reported NDX {ndx} as declined"),
+            Reply::PhaseEnd => panic!("the wire holds no NDX_DONE"),
         }
     }
 
@@ -1326,29 +1223,6 @@ mod tests {
         let mut receiver = receiver_with_file_list(&["a.txt", "b.txt"], None);
         read_header_for(&mut receiver, echo_bytes(0), 0)
             .expect("a regular-file echo must not trip the non-regular guard");
-    }
-
-    /// NON-VACUITY COMPANION: a LIVE entry echoed out of order still produces the
-    /// ordering error, not the cleared-entry one.
-    ///
-    /// Without this, the guard could be written to reject every mismatched echo
-    /// and the test above would still pass - the fixture alone would not prove
-    /// that "cleared" is what is being detected.
-    #[test]
-    fn live_entry_echoed_out_of_order_still_reports_the_ordering_violation() {
-        let mut receiver = receiver_with_file_list(&["a.txt", "b.txt"], None);
-        let Err(err) = read_header_for(&mut receiver, echo_bytes(1), 0) else {
-            panic!("an out-of-order echo must be refused");
-        };
-        let text = err.to_string();
-        assert!(
-            text.contains("sender echoed NDX 1 but expected 0"),
-            "unexpected diagnostic: {text}"
-        );
-        assert!(
-            !text.contains("cleared file index"),
-            "the ordering fault must not be reported as a cleared entry: {text}"
-        );
     }
 
     /// One echo naming the partial-dir file as the basis: NDX, iflags

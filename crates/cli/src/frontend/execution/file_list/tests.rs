@@ -384,6 +384,34 @@ fn resolve_file_list_entries_files_from_clamp_keeps_the_entry_dot_marker() {
     assert_eq!(entries[0], expected.as_os_str());
 }
 
+/// A line that looks like a host is a file name (flist.c:2820-2822). The
+/// operand made from it must not look remote either, or a later check would
+/// connect to the host that the list names.
+#[cfg(unix)]
+#[test]
+fn resolve_file_list_entries_files_from_never_leaves_a_remote_operand() {
+    let cases = [
+        ("src/", "h:x", "src/./h:x"),
+        ("src/", "h::m", "src/./h::m"),
+        ("src/", "u@h:x", "src/./u@h:x"),
+        ("src/", "-oX=y:x", "src/./-oX=y:x"),
+        ("src/", "rsync:", "src/./rsync:"),
+        ("src/", "rsync://h/m", "src/./rsync:/h/m"),
+        ("src/", "ssh://h/m", "src/./ssh:/h/m"),
+        ("src/", "h:d/./x", "src/h:d/./x"),
+        (".", "h:x", "././h:x"),
+        ("./host:dir", "h:x", "./host:dir/./h:x"),
+        ("[a", "b]:c", "[a/./b]:c"),
+    ];
+    for (base, line, expected) in cases {
+        let mut entries = vec![OsString::from(line)];
+        let operands = vec![OsString::from(base), OsString::from("/dest")];
+        resolve_file_list_entries(&mut entries, &operands, false, true);
+        assert_eq!(entries[0], expected, "{line} below {base}");
+        assert!(!operand_is_remote(&entries[0]), "{line} below {base}");
+    }
+}
+
 #[test]
 fn resolve_file_list_entries_files_from_absolute_entry_is_taken_relative_to_the_root() {
     // upstream: `sanitize_path` skips one leading slash before walking the

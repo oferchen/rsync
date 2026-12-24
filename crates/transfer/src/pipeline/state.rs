@@ -120,17 +120,6 @@ impl PipelineState {
         self.pending.front()
     }
 
-    /// Re-inserts a transfer at the front of the window, undoing a `pop` whose
-    /// response turned out to belong to a different, out-of-order entry.
-    ///
-    /// The popped front is still awaited, so it must return to the head of the
-    /// FIFO; the `pop`'s `total_processed` bump is reversed to keep the counter
-    /// honest.
-    pub fn restore_front(&mut self, transfer: PendingTransfer) {
-        self.pending.push_front(transfer);
-        self.total_processed = self.total_processed.saturating_sub(1);
-    }
-
     /// Retires the outstanding request whose NDX equals `ndx`, wherever it sits
     /// in the window, returning its position when one is removed.
     ///

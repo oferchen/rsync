@@ -33,7 +33,6 @@ fn reference(path: &str) -> ReferenceDirectory {
     ReferenceDirectory {
         kind: ReferenceDirectoryKind::Copy,
         path: PathBuf::from(path),
-        requested: PathBuf::from(path),
     }
 }
 

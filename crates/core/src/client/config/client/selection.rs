@@ -182,6 +182,13 @@ impl ClientConfig {
     pub const fn from0(&self) -> bool {
         self.from0
     }
+
+    /// Whether the `--files-from` list of a local copy was read and names no
+    /// entry, so that nothing is transferred.
+    #[must_use]
+    pub const fn empty_file_list(&self) -> bool {
+        self.empty_file_list
+    }
 }
 
 #[cfg(test)]

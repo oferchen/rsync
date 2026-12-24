@@ -129,7 +129,8 @@ fn ssh_push_files_from_emits_relative_wire_names() {
     let mut reader = std::io::Cursor::new(Vec::<u8>::new());
     let entries = ctx
         .resolve_files_from_paths(&paths, &mut reader)
-        .expect("resolve_files_from_paths must succeed");
+        .expect("resolve_files_from_paths must succeed")
+        .expect("a list is configured");
     assert!(
         !entries.is_empty(),
         "the generator must read at least one entry from the local --files-from list"
@@ -249,8 +250,8 @@ fn ssh_push_without_files_from_path_walks_source_recursively() {
         .resolve_files_from_paths(&paths, &mut reader)
         .expect("resolve_files_from_paths must succeed");
     assert!(
-        entries.is_empty(),
-        "with no files_from_path the resolver must return no entries; \
+        entries.is_none(),
+        "with no files_from_path the resolver must report that there is no list; \
          the generator would fall back to build_file_list()"
     );
 }

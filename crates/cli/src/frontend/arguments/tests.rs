@@ -264,6 +264,7 @@ mod short_options {
         assert_eq!(parsed.xattrs, Some(2));
     }
 
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn crtimes_short_flag() {
         let parsed = parse_test_args(["-N", "src/", "dst/"]).expect("parse");

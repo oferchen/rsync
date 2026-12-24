@@ -1319,13 +1319,10 @@ pub(crate) fn emit_verbose<W: Write + ?Sized>(
                 continue;
             }
             ClientEventKind::SkippedMountPoint => {
-                writeln_wrapped(
-                    stdout,
-                    "skipping mount point \"",
-                    event.relative_path(),
-                    escape,
-                    "\"",
-                )?;
+                // Deliberately silent: rsync 3.5.2's only line for a `-xx`
+                // mount point is `[sender] skipping mount-point dir NAME`
+                // under INFO_GTE(MOUNT, 1) (flist.c:1722-1725), which the
+                // engine emits on the info channel.
                 continue;
             }
             ClientEventKind::MetadataReused => {
@@ -1669,6 +1666,21 @@ mod tests {
         // binary's stdout by `skipping_directory_prints_without_name_output`,
         // which compares whole lines, not by this unit.
         assert_eq!(render_verbose(event), "");
+    }
+
+    #[test]
+    fn skipped_mount_point_renders_nothing_because_the_engine_owns_the_notice() {
+        let event = ClientEvent::for_test(
+            PathBuf::from("mnt"),
+            ClientEventKind::SkippedMountPoint,
+            false,
+            Some(ClientEntryMetadata::for_test(ClientEntryKind::Directory)),
+            LocalCopyChangeSet::new(),
+        );
+        // rsync 3.5.2 prints `[sender] skipping mount-point dir mnt` at -vv
+        // (MOUNT is in info_verbosity[2]) and nothing at -v; a second,
+        // differently worded line from this renderer is not upstream output.
+        assert_eq!(render_verbose_scenario(vec![event], 2), "");
     }
 
     #[test]
