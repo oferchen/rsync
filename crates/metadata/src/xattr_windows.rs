@@ -2,25 +2,22 @@
 //!
 //! POSIX-style "extended attributes" map naturally onto NTFS ADS: each named
 //! attribute is exposed as an alternate data stream attached to the file.
-//! The stream syntax `path:streamname:$DATA` lets standard Win32 file APIs
-//! read, write, and delete individual streams. Listing all streams attached
-//! to a file requires the dedicated `FindFirstStreamW`/`FindNextStreamW`
-//! pair, which iterates every named data stream regardless of size.
+//! `fast_io::alternate_streams` opens the entry, and the streams through it.
 //!
 //! # Mapping
 //!
-//! - `list_attributes(path)` enumerates the named data streams through
-//!   `fast_io::alternate_streams::list_names`, which drops the unnamed
-//!   primary stream `::$DATA` and the `:`/`:$DATA` decoration so the name
+//! - `list_attributes(path)` lists the named data streams without the unnamed
+//!   primary stream `::$DATA` and the `:`/`:$DATA` decoration, so the name
 //!   matches the POSIX semantics expected by upstream rsync.
-//! - `read_attribute(path, name)` opens `path:name:$DATA` with
-//!   [`File::open`] and reads the whole stream. `ERROR_FILE_NOT_FOUND` and
-//!   `ERROR_PATH_NOT_FOUND` map to `Ok(None)`, mirroring `xattr::get` on
-//!   POSIX systems.
-//! - `write_attribute(path, name, value)` creates or truncates the stream
-//!   (`CREATE_ALWAYS`) and writes the value.
-//! - `remove_attribute(path, name)` deletes the stream path. Missing streams
+//! - `read_attribute(path, name)` reads the whole stream.
+//!   `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` map to `Ok(None)`,
+//!   mirroring `xattr::get` on POSIX systems.
+//! - `write_attribute(path, name, value)` creates or replaces the stream.
+//! - `remove_attribute(path, name)` removes the stream. Missing streams
 //!   return `Ok(())` so callers can blindly clear stale entries during sync.
+//!
+//! With `follow_symlinks` false the streams are those of the link itself, as
+//! upstream's `sys_lgetxattr()` and its kin act on the link (`lib/sysxattrs.c`).
 //!
 //! # Cross-platform parity
 //!
@@ -36,15 +33,11 @@
 //! mirror at the higher [`crate::xattr`] layer. This module supplies the
 //! per-attribute primitives that the cross-platform layer requires.
 
-use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::path::Path;
 
-use fast_io::to_extended_path;
-
-/// Suffix NTFS appends to the name of every named data stream.
-const STREAM_SUFFIX: &str = ":$DATA";
+use fast_io::alternate_streams;
 
 /// Win32 `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND`.
 const MISSING_ERRORS: [i32; 2] = [2, 3];
@@ -59,34 +52,17 @@ pub fn os_name_to_bytes(name: &std::ffi::OsStr) -> Vec<u8> {
     name.to_string_lossy().into_owned().into_bytes()
 }
 
-/// Builds the path `path:name:$DATA` that opens an alternate data stream as
-/// if it were a normal file.
-fn stream_path(path: &Path, name: &[u8]) -> io::Result<PathBuf> {
-    let name_str = std::str::from_utf8(name).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "xattr stream name must be valid UTF-8 on Windows",
-        )
-    })?;
-    if name_str.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "xattr stream name must not be empty",
-        ));
+/// The stream that holds the attribute `name`.
+fn stream_name(name: &[u8]) -> io::Result<&OsStr> {
+    let refused = |reason: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, reason));
+    match std::str::from_utf8(name) {
+        Err(_) => refused("xattr stream name must be valid UTF-8 on Windows"),
+        Ok("") => refused("xattr stream name must not be empty"),
+        Ok(name) if name.contains([':', '\0']) => {
+            refused("xattr stream name must not contain ':' or NUL")
+        }
+        Ok(name) => Ok(OsStr::new(name)),
     }
-    if name_str.contains(':') || name_str.contains('\0') {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "xattr stream name must not contain ':' or NUL",
-        ));
-    }
-    // Prefix the base path with `\\?\` so the assembled stream path retains
-    // long-path support when it reaches `CreateFileW` / `DeleteFileW`.
-    let mut stream = to_extended_path(path).into_owned().into_os_string();
-    stream.push(":");
-    stream.push(name_str);
-    stream.push(STREAM_SUFFIX);
-    Ok(PathBuf::from(stream))
 }
 
 /// Returns `true` when an [`io::Error`] indicates the file or stream
@@ -103,61 +79,38 @@ fn io_error_is_missing(error: &io::Error) -> bool {
 /// represents the file's main contents, not a user-visible extended
 /// attribute. Returns an empty vector when the volume does not support ADS
 /// (e.g. FAT32) or the file simply has no named streams.
-///
-/// The `_follow_symlinks` parameter is accepted for API parity with the
-/// Unix backend; NTFS reparse points are always traversed by the
-/// underlying `FindFirstStreamW` call.
-pub fn list_attributes(path: &Path, _follow_symlinks: bool) -> io::Result<Vec<OsString>> {
-    fast_io::alternate_streams::list_names(path)
+pub fn list_attributes(path: &Path, follow_symlinks: bool) -> io::Result<Vec<OsString>> {
+    alternate_streams::list_names(path, follow_symlinks)
 }
 
-/// Reads the contents of `path:name:$DATA` and returns them as a byte
-/// vector, or `Ok(None)` when the stream does not exist.
-///
-/// `_follow_symlinks` is ignored on Windows; reparse-point traversal is
-/// the default behaviour of `CreateFileW`.
+/// Reads the value of the attribute `name`, or `Ok(None)` when it does not
+/// exist.
 pub fn read_attribute(
     path: &Path,
     name: &[u8],
-    _follow_symlinks: bool,
+    follow_symlinks: bool,
 ) -> io::Result<Option<Vec<u8>>> {
-    let mut file = match File::open(stream_path(path, name)?) {
-        Ok(file) => file,
-        Err(error) if io_error_is_missing(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let mut buffer = Vec::with_capacity(256);
-    file.read_to_end(&mut buffer)?;
-    Ok(Some(buffer))
+    match alternate_streams::read(path, stream_name(name)?, follow_symlinks) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if io_error_is_missing(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
-/// Creates or replaces `path:name:$DATA` with the supplied value bytes.
-///
-/// `_follow_symlinks` is ignored on Windows; reparse-point traversal is
-/// the default behaviour of `CreateFileW`.
+/// Creates or replaces the attribute `name` with the supplied value bytes.
 pub fn write_attribute(
     path: &Path,
     name: &[u8],
     value: &[u8],
-    _follow_symlinks: bool,
+    follow_symlinks: bool,
 ) -> io::Result<()> {
-    // `create` + `truncate` is `CREATE_ALWAYS`: an empty value leaves an
-    // empty stream.
-    OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(stream_path(path, name)?)?
-        .write_all(value)
+    alternate_streams::write(path, stream_name(name)?, value, follow_symlinks)
 }
 
-/// Deletes `path:name:$DATA` from the file. Missing streams are not an
-/// error - this matches the POSIX `xattr::remove` semantics callers expect.
-///
-/// `_follow_symlinks` is ignored on Windows; reparse-point traversal is
-/// the default behaviour of `DeleteFileW`.
-pub fn remove_attribute(path: &Path, name: &[u8], _follow_symlinks: bool) -> io::Result<()> {
-    match fs::remove_file(stream_path(path, name)?) {
+/// Removes the attribute `name`. A missing one is not an error - this matches
+/// the POSIX `xattr::remove` semantics callers expect.
+pub fn remove_attribute(path: &Path, name: &[u8], follow_symlinks: bool) -> io::Result<()> {
+    match alternate_streams::remove(path, stream_name(name)?, follow_symlinks) {
         Err(error) if !io_error_is_missing(&error) => Err(error),
         _ => Ok(()),
     }
@@ -181,32 +134,12 @@ mod tests {
     }
 
     #[test]
-    fn stream_path_rejects_colon_in_name() {
-        let path = Path::new("C:\\tmp\\f.txt");
-        let err = stream_path(path, b"bad:name").expect_err("must reject");
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    }
-
-    #[test]
-    fn stream_path_rejects_empty_name() {
-        let path = Path::new("C:\\tmp\\f.txt");
-        let err = stream_path(path, b"").expect_err("must reject");
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    }
-
-    #[test]
-    fn stream_path_rejects_non_utf8() {
-        let path = Path::new("C:\\tmp\\f.txt");
-        let err = stream_path(path, &[0xff, 0xfe, 0xfd]).expect_err("must reject");
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    }
-
-    #[test]
-    fn stream_path_appends_data_suffix() {
-        let path = Path::new("C:\\tmp\\f.txt");
-        let stream = stream_path(path, b"foo").expect("build");
-        let s = stream.to_string_lossy();
-        assert!(s.ends_with(":foo:$DATA"), "got {s}");
+    fn a_name_that_is_no_stream_name_is_refused() {
+        for name in [&b"bad:name"[..], b"", b"a\0b", &[0xff, 0xfe, 0xfd]] {
+            let error = stream_name(name).expect_err("must reject");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{name:?}");
+        }
+        assert_eq!(stream_name(b"foo").expect("a name"), "foo");
     }
 
     #[test]
