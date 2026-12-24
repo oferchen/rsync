@@ -43,18 +43,20 @@ Accept -> configure_stream -> [PROXY header] -> resolve_hostname
   -> refused options check (refused? -> @ERROR -> EXIT)
   -> daemon param overrides
   -> authentication (denied? -> @ERROR -> EXIT)
+  -> fork of the process that waits for post-xfer exec
   -> early exec (failed? -> @ERROR -> EXIT)
+  -> pre-xfer exec and name converter processes start and wait
   -> read client args
+  -> pre-xfer exec gets them (failed? -> @ERROR -> EXIT)
   -> read-only / write-only check (violation? -> @ERROR -> EXIT)
   -> validate module path
   -> validate client paths in module
   -> chroot + privilege drop
-  -> name converter spawn
+  -> name converter gets the arguments
   -> build server config
   -> daemon filter rules
   -> Landlock sandbox
   -> setup TCP streams
-  -> pre-xfer exec (failed? -> @ERROR -> EXIT)
   -> build HandshakeResult
   -> execute_transfer (run_server_with_handshake)
   -> TCP shutdown

@@ -26,14 +26,14 @@
 //! symlinks along the path stay resolvable, only escapes beneath the
 //! anchor are refused with `EXDEV`.
 //!
-//! Off Linux there is no `openat2`, so the anchor is resolved by
+//! Without `openat2` - off Linux, on a kernel before 5.6, or under a seccomp
+//! filter that refuses it - the parent is resolved by
 //! [`DirSandbox::open_subdir_confined`](crate::dir_sandbox::DirSandbox::open_subdir_confined),
 //! oc's port of upstream's own portable resolver `ds_descend()`
 //! (`syscall.c:3032-3106`). It reaches the same decision on the same
-//! inputs and refuses with `ELOOP` rather than `EXDEV`. The confinement
-//! is the anchor descriptor itself, so it needs no confinement root -
-//! which is why it works for a non-daemon client, where upstream also
-//! leaves `confine_root` NULL (`syscall.c:169-170`).
+//! inputs. The confinement is the anchor descriptor itself, so it needs no
+//! confinement root - which is why it works for a non-daemon client, where
+//! upstream also leaves `confine_root` NULL (`syscall.c:169-170`).
 
 use std::ffi::OsStr;
 use std::io;
@@ -50,10 +50,10 @@ pub(super) enum ParentAnchor<'a> {
     /// issues the terminal `*at` op against `dirfd` with the leaf
     /// `name`.
     ///
-    /// Built by `openat2(RESOLVE_BENEATH)` on Linux and by the portable
-    /// per-component walk
+    /// Built by `openat2(RESOLVE_BENEATH)` where the kernel has it and by the
+    /// portable per-component walk
     /// ([`DirSandbox::open_subdir_confined`](crate::dir_sandbox::DirSandbox::open_subdir_confined))
-    /// elsewhere. Both admit a relative in-tree directory symlink and
+    /// everywhere else. Both admit a relative in-tree directory symlink and
     /// refuse anything that leaves the anchor.
     Anchored {
         /// Owned parent dirfd; kept alive by the caller for the
@@ -62,10 +62,10 @@ pub(super) enum ParentAnchor<'a> {
         /// Leaf component to pass to the terminal `*at` op.
         name: &'a OsStr,
     },
-    /// Nested anchoring does not apply (single-component path, no
-    /// sandbox, path mismatch) or the Linux kernel lacks `openat2` /
-    /// `RESOLVE_BENEATH`. The caller takes its current
-    /// single-component-or-path-based behaviour unchanged.
+    /// Nested anchoring does not apply: a single-component path, no
+    /// sandbox, or a path mismatch. The caller takes its current
+    /// single-component-or-path-based behaviour unchanged. A kernel without
+    /// `openat2` is never a reason.
     Fallback,
 }
 
@@ -78,11 +78,10 @@ pub(super) enum ParentAnchor<'a> {
 ///   `relative_path` has two or more `Normal` components, and the parent
 ///   resolved beneath the root.
 /// - [`ParentAnchor::Fallback`] when there is no sandbox, the path is a
-///   single component, the reconstructed path does not match, the
+///   single component, the reconstructed path does not match, or the
 ///   relative path contains a non-`Normal` component (`..`, `.`,
-///   absolute prefix), or - on Linux only - `openat2` /
-///   `RESOLVE_BENEATH` is unavailable on the running kernel. In every
-///   `Fallback` case the caller keeps its existing behaviour exactly.
+///   absolute prefix). In every `Fallback` case the caller keeps its
+///   existing behaviour exactly.
 ///
 /// # Errors
 ///
@@ -92,11 +91,7 @@ pub(super) enum ParentAnchor<'a> {
 /// it), plus `ENOENT` (missing interior component) and
 /// `ENOTDIR`. These are deliberate refusals - the caller must **not**
 /// fall back to a path-based syscall on this error, because doing so
-/// would re-open the TOCTOU window the anchor closes. Only `ENOSYS` /
-/// `EINVAL` on the Linux resolve flags are folded into
-/// [`ParentAnchor::Fallback`] (kernel lacks the capability). A Linux
-/// `EAGAIN` - a concurrent rename raced a `..` - is resolved with the
-/// confined walk instead.
+/// would re-open the TOCTOU window the anchor closes.
 pub(super) fn anchor_parent<'a>(
     sandbox: Option<&crate::dir_sandbox::DirSandbox>,
     dest_dir: &Path,
@@ -134,62 +129,50 @@ pub(super) fn anchor_parent<'a>(
     crate::walk_depth::check_secure_walk_depth(parent_names.len())?;
     let parent_rel: std::path::PathBuf = parent_names.iter().collect();
 
-    #[cfg(target_os = "linux")]
-    {
-        use crate::linux_capabilities::openat2_supported;
-        if openat2_supported() {
-            return match linux::openat2_parent_beneath(sandbox.current_dirfd(), &parent_rel) {
-                Ok(Some(dirfd)) => Ok(ParentAnchor::Anchored { dirfd, name: leaf }),
-                // ENOSYS / EINVAL: capability absent, degrade gracefully.
-                Ok(None) => Ok(ParentAnchor::Fallback),
-                // EAGAIN: a rename or mount elsewhere raced the kernel's
-                // resolution of a `..` in a followed symlink (openat2(2)). It
-                // is not a verdict on the path, so resolve with the confined
-                // walk - the same policy, and upstream's own resolver
-                // (`syscall.c:3032-3115`) - rather than refusing or degrading
-                // to a path-based op.
-                Err(err) if err.raw_os_error() == Some(libc::EAGAIN) => sandbox
-                    .open_subdir_confined(&parent_rel)
-                    .map(|dirfd| ParentAnchor::Anchored { dirfd, name: leaf }),
-                // upstream: syscall.c:3109-3170 - the secure walk refuses an
-                // escape with ELOOP; the kernel resolver says EXDEV.
-                Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
-                    Err(io::Error::from_raw_os_error(libc::ELOOP))
-                }
-                // Deliberate refusal (ELOOP/ENOENT/ENOTDIR): the op must
-                // fail, never silently re-resolve via a path.
-                Err(err) => Err(err),
-            };
-        }
-        Ok(ParentAnchor::Fallback)
-    }
+    // A refusal must stay a refusal: degrading to a path-based syscall would
+    // resolve every component through the ambient namespace and undo the walk
+    // that just said no. Nor does a missing `openat2` lead there. That sent
+    // the caller to an ownership walk which TRUSTS a euid-owned symlink and
+    // whose escape check is inert without a `SESSION_ROOT`, so on a client
+    // pull a planted directory symlink was followed straight out of the
+    // destination - the `malicious-server-partial-basis-symlink-overwrite`
+    // cell.
+    open_parent_beneath(sandbox, &parent_rel)
+        .map(|dirfd| ParentAnchor::Anchored { dirfd, name: leaf })
+}
 
-    #[cfg(not(target_os = "linux"))]
-    {
-        // No `openat2` here, but confinement does not require it: upstream's
-        // own resolver is a portable per-component walk, and oc already ports
-        // it as `DirSandbox::open_subdir_confined` (upstream `ds_descend`,
-        // `syscall.c:3032-3106`). It admits and refuses exactly what
-        // `RESOLVE_BENEATH` does - a relative in-tree directory symlink is
-        // followed, an absolute target or a `..` above the anchor is refused -
-        // so the two arms agree on policy and differ only in errno (`ELOOP`
-        // here, `EXDEV` there).
-        //
-        // Returning `Fallback` instead sent the caller to
-        // `ConfinedFallback::confined()`, whose ownership walk TRUSTS a
-        // euid-owned symlink and whose escape check is inert without a
-        // `SESSION_ROOT`. A non-daemon client pull has no confinement root, so
-        // a peer-planted `--partial-dir` symlink was followed straight out of
-        // the destination tree - the
-        // `malicious-server-partial-basis-symlink-overwrite` cell.
-        match sandbox.open_subdir_confined(&parent_rel) {
-            Ok(dirfd) => Ok(ParentAnchor::Anchored { dirfd, name: leaf }),
-            // A refusal must stay a refusal. Degrading to a path-based syscall
-            // here would re-resolve every component through the ambient
-            // namespace and undo the walk that just said no.
-            Err(err) => Err(err),
+/// Opens the directory `parent` names beneath the sandbox's current
+/// directory, following symlinks that stay inside and refusing one that
+/// leaves with `ELOOP`.
+///
+/// `openat2(RESOLVE_BENEATH)` answers in one call. Where it is missing, or
+/// cannot decide, [`DirSandbox::open_subdir_confined`](crate::dir_sandbox::DirSandbox::open_subdir_confined)
+/// walks the components with the same admissions and refusals.
+///
+/// upstream: syscall.c:3032-3106 `ds_descend()`
+fn open_parent_beneath(
+    sandbox: &crate::dir_sandbox::DirSandbox,
+    parent: &Path,
+) -> io::Result<OwnedFd> {
+    #[cfg(target_os = "linux")]
+    if crate::linux_capabilities::openat2_supported() {
+        match linux::openat2_parent_beneath(sandbox.current_dirfd(), parent) {
+            Ok(Some(dirfd)) => return Ok(dirfd),
+            // ENOSYS / EINVAL: refused in spite of the probe.
+            Ok(None) => {}
+            // EAGAIN: a rename or mount elsewhere raced the kernel's
+            // resolution of a `..` in a followed symlink (openat2(2)). It is
+            // not a verdict on the path.
+            Err(err) if err.raw_os_error() == Some(libc::EAGAIN) => {}
+            // upstream: syscall.c:3109-3170 - the secure walk refuses an
+            // escape with ELOOP; the kernel resolver says EXDEV.
+            Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
+                return Err(io::Error::from_raw_os_error(libc::ELOOP));
+            }
+            Err(err) => return Err(err),
         }
     }
+    sandbox.open_subdir_confined(parent)
 }
 
 /// The sandbox's held parent descriptor and the leaf name for
@@ -229,9 +212,9 @@ pub(super) fn held_leaf<'a>(
 /// - otherwise the parent is opened afresh by [`anchor_parent`].
 ///
 /// `Ok(None)` means no arm applies (no sandbox, a path that is not
-/// `dest_dir.join(relative_path)`, or a kernel without `RESOLVE_BENEATH`) and
-/// the caller takes its path-based fallback. A refusal from the confined
-/// walk is returned as an error, never folded into that fallback.
+/// `dest_dir.join(relative_path)`) and the caller takes its path-based
+/// fallback. A refusal from the confined walk is returned as an error, never
+/// folded into that fallback.
 ///
 /// upstream: rsync-3.5.2/syscall.c:3926-3939 held_dfd_for()
 pub(super) fn at_dest_leaf<T>(
@@ -274,29 +257,6 @@ fn check_secure_walk_parents(relative_path: &Path) -> io::Result<()> {
     crate::walk_depth::check_secure_walk_depth(parents)
 }
 
-/// Returns `true` when `anchor_parent` resolves a multi-component path's
-/// parent beneath the sandbox root on this host, and `false` when it degrades
-/// to the caller's path-based fallback.
-///
-/// This is the capability the `*_via_sandbox_or_fallback` family branches on,
-/// and it is **not** the same question as
-/// [`openat2_supported`](crate::openat2_supported):
-///
-/// - **Off Linux** anchoring is always available: the parent resolves through
-///   [`DirSandbox::open_subdir_confined`](crate::dir_sandbox::DirSandbox::open_subdir_confined),
-///   oc's port of upstream's portable `ds_descend()` (`syscall.c:3103-3177`),
-///   which needs no kernel support.
-/// - **On Linux** anchoring uses `openat2(RESOLVE_BENEATH)`, so it tracks
-///   `openat2_supported()`. A kernel below 5.6 is the one state that degrades.
-///
-/// Ask this rather than re-deriving it from `openat2_supported()`. The two
-/// predicates agreed until the portable arm landed, so a site still spelling
-/// the old formula asserts the pre-change contract while looking correct.
-#[must_use]
-pub fn nested_parent_anchoring_supported() -> bool {
-    !cfg!(target_os = "linux") || crate::linux_capabilities::openat2_supported()
-}
-
 #[cfg(target_os = "linux")]
 mod linux {
     use std::ffi::CString;
@@ -316,8 +276,8 @@ mod linux {
     ///
     /// Returns `Ok(None)` only on `ENOSYS` (kernel lacks the syscall
     /// despite the probe) or `EINVAL` (resolve flags unsupported), so
-    /// the caller can degrade to path-based resolution. Every other
-    /// error is a deliberate refusal and is returned verbatim.
+    /// the caller resolves with the portable walk. Every other error is a
+    /// deliberate refusal and is returned verbatim.
     pub(super) fn openat2_parent_beneath(
         parent_fd: BorrowedFd<'_>,
         parent_rel: &Path,

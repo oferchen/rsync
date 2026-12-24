@@ -277,6 +277,21 @@ pub fn file_identity(path: &Path) -> Option<FileIdentity> {
     }
 }
 
+/// Whether `a` and `b` lead to the same directory, links followed. `false`
+/// when either cannot be opened.
+#[cfg(windows)]
+pub(crate) fn same_directory(a: &Path, b: &Path) -> bool {
+    let identity = |path| {
+        let info = windows_file_info(path, true).ok()?;
+        Some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    };
+    identity(a).is_some_and(|a| identity(b) == Some(a))
+}
+
 /// Windows helper: opens `path` and returns its `BY_HANDLE_FILE_INFORMATION`.
 ///
 /// When `follow_reparse` is `true`, junctions and symlinks are followed to

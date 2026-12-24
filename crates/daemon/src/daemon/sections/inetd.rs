@@ -87,6 +87,8 @@ fn is_stdin_socket() -> bool {
 /// is true, `daemon_main()` redirects stdout/stderr to `/dev/null` and calls
 /// `start_daemon(STDIN_FILENO, STDIN_FILENO)`.
 fn serve_inetd_session(options: RuntimeOptions) -> Result<(), DaemonError> {
+    #[cfg(unix)]
+    SESSION_PROCESS.store(true, Ordering::Relaxed);
     // upstream: clientserver.c:1823 - start_daemon(STDIN_FILENO, STDIN_FILENO)
     // reads and writes the one inherited socket; stdout is not the client.
     let socket = inherited_stdin_socket().map_err(|err| {

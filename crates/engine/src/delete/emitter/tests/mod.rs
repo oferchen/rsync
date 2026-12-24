@@ -7,6 +7,8 @@
 //! - [`cohort`] - hardlink-cohort observer log.
 //! - [`unconfined_escape`] - baseline pinning the symlink escape the
 //!   path-based `RealDeleteFs` methods still allow without a session root.
+//! - [`windows_link`] - no `RealDeleteFs` method reaches behind a link that
+//!   leaves the destination, on Windows.
 //!
 //! Shared helpers (synthetic plan/entry builders, the [`ScriptedDeleteFs`]
 //! failure fake) live here.
@@ -35,6 +37,8 @@ mod error_policy;
 mod sandbox;
 #[cfg(unix)]
 mod unconfined_escape;
+#[cfg(windows)]
+mod windows_link;
 
 pub(super) fn entry(name: &str, kind: DeleteEntryKind) -> DeleteEntry {
     DeleteEntry::new(OsString::from(name), kind)

@@ -66,14 +66,6 @@ use fast_io::{
     symlinkat_via_sandbox_or_fallback, unlink_via_sandbox_or_fallback,
 };
 
-/// Returns whether `openat2(RESOLVE_BENEATH)` nested-parent anchoring is
-/// live on this host. When off (non-Linux, or Linux < 5.6), the helpers
-/// degrade to the path-based fallback and the interior-symlink guarantee
-/// is not enforced; Linux CI is the runtime gate for the refusal.
-fn nested_anchor_live() -> bool {
-    cfg!(target_os = "linux") && fast_io::openat2_supported()
-}
-
 /// Two-phase channel handshake. The receiver fires `proceed_tx` when
 /// it is about to issue the syscall; the attacker fires `done_tx`
 /// once its swap has been applied. Using bounded channels keeps the
@@ -455,9 +447,8 @@ fn scenario_3_repeated_race_keeps_sensitive_tree_untouched() {
 /// Before the nested-parent anchor, the leaf op fell to a path-based
 /// syscall that re-resolved `a/EVIL` through the ambient namespace,
 /// following the symlink and creating the entry outside the root. With
-/// the `openat2(RESOLVE_BENEATH)` parent anchor the interior escape is
-/// refused in-kernel (EXDEV/ELOOP/ENOTDIR) and the outside tree is never
-/// written. This is the exact gap `single_component_leaf` could not
+/// the confined parent open the interior escape is refused with ELOOP and
+/// the outside tree is never written. This is the exact gap `single_component_leaf` could not
 /// close: the leaf is single-component, but the *parent* path is not.
 #[test]
 fn scenario_4_interior_dir_symlink_escape_is_refused() {
@@ -485,31 +476,17 @@ fn scenario_4_interior_dir_symlink_escape_is_refused() {
         Path::new("payload"),
     );
 
-    if nested_anchor_live() {
-        let err = result.expect_err("interior-dir symlink escape must be refused");
-        let raw = err.raw_os_error();
-        assert!(
-            matches!(
-                raw,
-                Some(fast_io::errno::EXDEV | fast_io::errno::ELOOP | fast_io::errno::ENOTDIR)
-            ),
-            "expected EXDEV/ELOOP/ENOTDIR from the RESOLVE_BENEATH parent open, got {raw:?}"
-        );
-        assert!(
-            !outside.join("link").exists(),
-            "no entry may be created outside the destination root via the interior symlink"
-        );
-        assert!(
-            std::fs::read_dir(&outside)
-                .expect("read outside")
-                .next()
-                .is_none(),
-            "the outside tree must remain empty after the refused escape"
-        );
-    } else {
-        // No kernel RESOLVE_BENEATH: the helper degrades to the
-        // path-based fallback (today's behaviour). Assert the call is
-        // total; the security refusal is asserted on the Linux gate.
-        let _ = result;
-    }
+    let err = result.expect_err("interior-dir symlink escape must be refused");
+    assert_eq!(err.raw_os_error(), Some(fast_io::errno::ELOOP), "{err}");
+    assert!(
+        !outside.join("link").exists(),
+        "no entry may be created outside the destination root via the interior symlink"
+    );
+    assert!(
+        std::fs::read_dir(&outside)
+            .expect("read outside")
+            .next()
+            .is_none(),
+        "the outside tree must remain empty after the refused escape"
+    );
 }

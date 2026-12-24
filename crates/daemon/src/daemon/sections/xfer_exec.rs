@@ -10,6 +10,36 @@ fn xfer_exec_enabled() -> bool {
     std::env::var_os("RSYNC_NO_XFER_EXEC").is_none()
 }
 
+/// Operation not permitted, the same number on every platform with a chroot.
+#[cfg(unix)]
+const EPERM: i32 = 1;
+
+/// Refuses to start a hook only after the session has entered `module`, unless
+/// that leaves the session's root directory and user alone. Otherwise the
+/// hook's shell would be looked up inside the module.
+///
+/// This holds for every session that is not a process of its own: the listener
+/// that serves them refuses such modules and does not run as root.
+#[cfg(unix)]
+fn require_unconfined_session(definition: &ModuleDefinition) -> io::Result<()> {
+    if daemon_is_root() || module_confines_its_session(definition) {
+        return Err(io::Error::from_raw_os_error(EPERM));
+    }
+    Ok(())
+}
+
+/// The process that waits to run `post-xfer exec`, in the process it forked
+/// for the transfer; 0 where the session has only one process.
+static WAITING_PROCESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The waiting process, if this process runs a transfer for one.
+fn waiting_process() -> Option<u32> {
+    match WAITING_PROCESS.load(Ordering::Relaxed) {
+        0 => None,
+        pid => Some(pid),
+    }
+}
+
 /// Information about the current transfer request, used to populate
 /// environment variables for pre/post-xfer exec commands.
 ///
@@ -27,8 +57,8 @@ struct XferExecContext<'a> {
     /// Numbered client arguments for `RSYNC_ARG0`, `RSYNC_ARG1`, etc.
     ///
     /// upstream: clientserver.c:574-582 `start_pre_exec()` - the child sets
-    /// `RSYNC_ARG<n>` for each argument `write_pre_exec_args()` (:611) sent. `RSYNC_ARG0` is typically the
-    /// server command name (`rsync`), `RSYNC_ARG1..N` are the remaining args.
+    /// `RSYNC_ARG<n>` for each argument `write_pre_exec_args()` (:611) sent. See
+    /// [`HookRequest`].
     client_args: &'a [String],
 }
 
@@ -82,7 +112,10 @@ fn build_base_xfer_command(command: &str, ctx: &XferExecContext<'_>) -> ProcessC
     cmd.env("RSYNC_HOST_ADDR", ctx.host_addr);
     cmd.env("RSYNC_HOST_NAME", ctx.host_name);
     cmd.env("RSYNC_USER_NAME", ctx.user_name.unwrap_or_default());
-    cmd.env("RSYNC_PID", std::process::id().to_string());
+    // upstream: clientserver.c:966 sets it before the post-xfer fork, so every
+    // hook sees the pid of the waiting process.
+    let pid = waiting_process().unwrap_or_else(std::process::id);
+    cmd.env("RSYNC_PID", pid.to_string());
 
     cmd
 }
@@ -138,6 +171,8 @@ pub(crate) const EARLY_EXEC_REQUEST: &str = "(NONE)";
 /// `early_input` immediately after the exec-setup block (clientserver.c:1035),
 /// before the pre-xfer and name-converter args are written at all.
 ///
+/// The hook's stderr is the daemon's own, like that of every other hook.
+///
 /// Upstream: `clientserver.c:1000-1014` - `early_exec()` runs early in the
 /// connection, before argument exchange.
 fn run_early_exec(
@@ -152,9 +187,8 @@ fn run_early_exec(
         Stdio::null()
     });
     cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::piped());
 
-    let output = if let Some(data) = early_input {
+    let status = if let Some(data) = early_input {
         let mut child = cmd.spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
             // Best-effort: a hook that never reads stdin exits with the pipe
@@ -162,31 +196,19 @@ fn run_early_exec(
             let _ = stdin.write_all(data);
             drop(stdin);
         }
-        child.wait_with_output()?
+        child.wait()?
     } else {
-        cmd.output()?
+        cmd.status()?
     };
 
-    if output.status.success() {
+    if status.success() {
         Ok(Ok(()))
     } else {
-        let code = output.status.code().unwrap_or(-1);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr_trimmed = stderr.trim();
-
-        let message = if stderr_trimmed.is_empty() {
-            format!(
-                "early exec command failed with exit code {code} for module '{}'",
-                ctx.module_name
-            )
-        } else {
-            format!(
-                "early exec command failed with exit code {code} for module '{}': {stderr_trimmed}",
-                ctx.module_name
-            )
-        };
-
-        Ok(Err(message))
+        let code = status.code().unwrap_or(-1);
+        Ok(Err(format!(
+            "early exec command failed with exit code {code} for module '{}'",
+            ctx.module_name
+        )))
     }
 }
 
@@ -197,7 +219,8 @@ fn run_early_exec(
 /// and then closes the pipe.
 const PRE_EXEC_OUTPUT_LIMIT: u64 = 5120 - 1;
 
-/// Runs the pre-xfer exec command for a daemon module.
+/// Runs the pre-xfer exec command for a daemon module, in a session that
+/// cannot start it early (see [`PreparedHook::Deferred`]).
 ///
 /// Returns `None` when the hook exits 0, otherwise the failure text upstream
 /// reports to the client.
@@ -215,15 +238,24 @@ fn run_pre_xfer_exec(command: &str, ctx: &XferExecContext<'_>) -> io::Result<Opt
     cmd.stdout(Stdio::piped());
 
     let mut child = cmd.spawn()?;
-    let mut output = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        // upstream: clientserver.c:655 - "Just ignore the read error for now".
-        // Dropping the reader closes the pipe once the limit is reached.
-        let _ = stdout.take(PRE_EXEC_OUTPUT_LIMIT).read_to_end(&mut output);
-    }
+    let output = child.stdout.take().map(read_pre_exec_output);
     let status = child.wait()?;
 
-    Ok((!status.success()).then(|| pre_exec_failure_text("pre-xfer exec", status, &output)))
+    Ok(pre_xfer_verdict(status, &output.unwrap_or_default()))
+}
+
+/// Reads what a pre-exec hook prints, up to the limit.
+fn read_pre_exec_output(output: impl Read) -> Vec<u8> {
+    let mut text = Vec::new();
+    // upstream: clientserver.c:655 - "Just ignore the read error for now".
+    // Dropping the reader closes the pipe once the limit is reached.
+    let _ = output.take(PRE_EXEC_OUTPUT_LIMIT).read_to_end(&mut text);
+    text
+}
+
+/// Why `pre-xfer exec` refuses the transfer, unless it ended with 0.
+fn pre_xfer_verdict(status: std::process::ExitStatus, output: &[u8]) -> Option<String> {
+    (!status.success()).then(|| pre_exec_failure_text("pre-xfer exec", status, output))
 }
 
 /// Formats a failed pre-exec hook the way upstream reports it.
@@ -268,10 +300,10 @@ fn raw_wait_status(status: std::process::ExitStatus) -> i32 {
 /// for the child, then sets `RSYNC_RAW_STATUS` to the raw `wait_process()`
 /// result (which encodes both the exit code and any terminating signal) before
 /// cooking it via `WIFEXITED`/`WEXITSTATUS` into `RSYNC_EXIT_STATUS` (or -1 when
-/// the child was killed by a signal). oc runs the transfer in-process rather
-/// than forking, so the transfer always completes as a normal exit (a signal
-/// death is never observable at this point) and `exit_status` is already the
-/// cooked code. The raw wait encoding of a normally-exiting process with code
+/// the child was killed by a signal). [`wait_for_transfer`] does the same.
+/// This function is for a session that is a thread of the listener or runs on
+/// Windows: the transfer ended in this process, so `exit_status` is already
+/// the cooked code. The raw wait encoding of a normally-exiting process with code
 /// `N` is `N << 8`, which decodes back to `N` via `WEXITSTATUS`; mirroring that
 /// keeps `$RSYNC_RAW_STATUS` consistent with `$RSYNC_EXIT_STATUS` for hooks that
 /// read it. The raw encoding is a POSIX wait-status concept, so it is Unix-only.
@@ -285,14 +317,47 @@ fn run_post_xfer_exec(
     log_sink: Option<&SharedLogSink>,
 ) {
     let mut cmd = build_post_xfer_command(command, ctx);
-    // upstream: clientserver.c:985 - set_env_num("RSYNC_RAW_STATUS", status)
-    // is emitted before the cooked RSYNC_EXIT_STATUS; preserve that ordering.
     #[cfg(unix)]
     cmd.env("RSYNC_RAW_STATUS", (exit_status << 8).to_string());
     cmd.env("RSYNC_EXIT_STATUS", exit_status.to_string());
+    cmd.stderr(Stdio::piped());
+    spawn_post_xfer(cmd, ctx, log_sink);
+}
+
+/// Waits for the transfer process, runs `post-xfer exec` with its status and
+/// ends this process with the exit status of the transfer, or -1 if a signal
+/// killed it or the hook could not be started. The hook's own status does not
+/// matter.
+///
+/// upstream: clientserver.c:974-993
+#[cfg(unix)]
+fn wait_for_transfer(
+    transfer_pid: i32,
+    command: &str,
+    ctx: &XferExecContext<'_>,
+    log_sink: Option<&SharedLogSink>,
+) -> ! {
+    use std::os::unix::process::ExitStatusExt;
+
+    let raw = platform::session_fork::wait_for_raw_status(transfer_pid).unwrap_or(-1);
+    let status = std::process::ExitStatus::from_raw(raw).code().unwrap_or(-1);
+    let mut cmd = build_post_xfer_command(command, ctx);
+    cmd.env("RSYNC_RAW_STATUS", raw.to_string());
+    cmd.env("RSYNC_EXIT_STATUS", status.to_string());
+    cmd.stderr(Stdio::inherit());
+    let started = spawn_post_xfer(cmd, ctx, log_sink);
+    platform::session_fork::exit_child(if started { status } else { -1 });
+}
+
+/// Runs a prepared `post-xfer exec` command and logs its failure. Returns
+/// whether it could be started.
+fn spawn_post_xfer(
+    mut cmd: ProcessCommand,
+    ctx: &XferExecContext<'_>,
+    log_sink: Option<&SharedLogSink>,
+) -> bool {
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::piped());
 
     match cmd.output() {
         Ok(output) => {
@@ -307,6 +372,7 @@ fn run_post_xfer_exec(
                     log_message(log, &message);
                 }
             }
+            true
         }
         Err(err) => {
             if let Some(log) = log_sink {
@@ -317,6 +383,7 @@ fn run_post_xfer_exec(
                 let message = rsync_warning!(text).with_role(Role::Daemon);
                 log_message(log, &message);
             }
+            false
         }
     }
 }
@@ -467,13 +534,13 @@ mod xfer_exec_tests {
 
     #[cfg(unix)]
     #[test]
-    fn run_early_exec_captures_stderr() {
+    fn run_early_exec_does_not_report_stderr() {
         let ctx = test_context();
         let result = run_early_exec("echo 'early error' >&2; exit 1", &ctx, None)
             .expect("command should run");
         assert!(result.is_err());
         let msg = result.unwrap_err();
-        assert!(msg.contains("early error"));
+        assert!(!msg.contains("early error"));
     }
 
     #[cfg(unix)]

@@ -190,6 +190,12 @@ impl InetdServer {
         self.port
     }
 
+    /// The process ids of the sessions started so far.
+    #[must_use]
+    pub fn session_pids(&self) -> Vec<u32> {
+        lock(&self.sessions).iter().map(Child::id).collect()
+    }
+
     /// Stops accepting, then waits for every session to end on its own, so
     /// everything a session writes on its way out, such as its log lines, is
     /// on disk when this returns.

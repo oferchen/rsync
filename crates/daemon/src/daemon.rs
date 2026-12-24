@@ -418,6 +418,8 @@ pub(crate) fn apply_verbosity(level: u8) {
 /// Returns a `DaemonError` if configuration loading fails or the session
 /// encounters an I/O error.
 pub fn run_daemon_stdio(config: DaemonConfig) -> Result<(), DaemonError> {
+    #[cfg(unix)]
+    SESSION_PROCESS.store(true, Ordering::Relaxed);
     let brand = config.brand();
     // upstream: clientserver.c:1409-1417 `load_config()` - when invoked as
     // `--server --daemon` (rsh-spawned, am_daemon < 0) by a non-root user
@@ -697,11 +699,7 @@ pub fn run_async_daemon(mut config: DaemonConfig) -> Result<(), DaemonError> {
     // Reject privileged per-module settings for the same reason as the global
     // checks above.
     for module in modules.iter() {
-        if module.definition.uid.is_some()
-            || module.definition.gid.is_some()
-            || module.definition.unresolved_id.is_some()
-            || module.definition.use_chroot
-        {
+        if module_confines_its_session(&module.definition) {
             return Err(async_privileged_module_error());
         }
     }
@@ -932,6 +930,8 @@ include!("daemon/sections/name_converter.rs");
 include!("daemon/sections/module_access.rs");
 
 include!("daemon/sections/xfer_exec.rs");
+
+include!("daemon/sections/pending_hook.rs");
 
 include!("daemon/sections/symlink_munge.rs");
 

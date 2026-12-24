@@ -63,7 +63,6 @@ pub use metadata_ops::{
     secure_chown_at_dirfd, secure_utimes_at, secure_utimes_at_dirfd, utimensat,
     utimensat_via_sandbox_or_fallback,
 };
-pub use nested::nested_parent_anchoring_supported;
 pub use open::{
     create_new_via_sandbox_or_fallback, open_basis_via_sandbox_or_fallback,
     open_inplace_output_via_sandbox_or_fallback, open_write_via_sandbox_or_fallback, openat,

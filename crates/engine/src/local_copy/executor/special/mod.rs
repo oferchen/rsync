@@ -50,9 +50,7 @@ fn destination_stat(context: &CopyContext, destination: &Path) -> DestinationSta
     let looked_up = if context.entry_parent_pending(destination) {
         None
     } else {
-        Some(fast_io::destination_at::symlink_metadata_secure(
-            destination,
-        ))
+        Some(fast_io::destination_at::entry_metadata(destination))
     };
     match looked_up {
         None => DestinationStat {

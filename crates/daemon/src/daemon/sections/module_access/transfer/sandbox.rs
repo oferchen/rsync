@@ -505,6 +505,19 @@ impl PrivilegeOutcome {
             root_fd: None,
         }
     }
+
+    /// The directory the session finds the module in, or `None` if that is
+    /// still the module's own path.
+    fn session_root(&self) -> Option<&Path> {
+        if let Some(root) = self.served_root.as_deref() {
+            return Some(root);
+        }
+        if self.chroot_applied {
+            let inner = self.inner_module_path.as_deref();
+            return Some(inner.unwrap_or(Path::new("/")));
+        }
+        self.anchored_root.as_deref()
+    }
 }
 
 /// Validates that the module path exists and resolves it for this session.

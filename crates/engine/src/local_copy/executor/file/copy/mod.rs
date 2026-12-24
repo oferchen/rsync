@@ -84,7 +84,7 @@ pub(crate) fn copy_file(
             parent_refused = context.refused_pending_parent(destination).is_some();
             None
         }
-        None => match fast_io::destination_at::symlink_metadata_secure(destination) {
+        None => match fast_io::destination_at::entry_metadata(destination) {
             Ok(existing) => Some(existing),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {

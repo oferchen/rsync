@@ -739,8 +739,9 @@ fn handle_legacy_session(
     // operator hooks and the transfer itself are never measured against it.
     // oc's analogue is clearing the socket timeout the clamp left behind: the
     // deadline object goes out of scope here, but `SO_RCVTIMEO` would persist
-    // on the fd and bound every later read.
-    if let Some(socket) = deadline_socket.as_ref() {
+    // on the fd and bound every later read. The descriptor is closed here too:
+    // a process forked for a hook closes only the session's own.
+    if let Some(socket) = deadline_socket {
         let _ = socket.set_read_timeout(None);
     }
 
