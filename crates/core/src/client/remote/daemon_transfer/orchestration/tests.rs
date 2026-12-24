@@ -320,9 +320,44 @@ mod protect_args_daemon_tests {
         );
     }
 
+    /// Without a short option, only protocol 30 and later send a word of
+    /// letters. A daemon takes a lone `-` for a path, and a push then writes to
+    /// the root of the module.
+    #[test]
+    fn no_short_option_sends_no_lone_dash() {
+        let request = test_daemon_request();
+        for version in [28, 29, 30u8] {
+            let protocol = ProtocolVersion::try_from(version).unwrap();
+            for (is_sender, options) in [
+                (false, &["--server"][..]),
+                (true, &["--server", "--sender"][..]),
+            ] {
+                let words = |protect| {
+                    let config = ClientConfig::builder().protect_args(protect).build();
+                    let args = build_full_daemon_args(&config, &request, protocol, is_sender);
+                    let dot = args.iter().position(|arg| arg == ".").expect("a `.`");
+                    let (letters, other) = args[..dot]
+                        .iter()
+                        .cloned()
+                        .partition::<Vec<_>, _>(|arg| !arg.starts_with("--"));
+                    assert_eq!(other, options, "protocol {version}");
+                    letters
+                };
+                let (plain, secluded) = (words(None), words(Some(true)));
+                if version < 30 {
+                    assert!(plain.is_empty(), "protocol {version}: {plain:?}");
+                    assert_eq!(secluded, ["-s"], "protocol {version}");
+                } else {
+                    assert!(plain[0].starts_with("-e."), "{plain:?}");
+                    assert!(secluded[0].starts_with("-se."), "{secluded:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn build_full_args_no_capability_flags_protocol29() {
-        let config = ClientConfig::default();
+        let config = ClientConfig::builder().times(true).build();
         let request = test_daemon_request();
         let protocol = ProtocolVersion::try_from(29u8).unwrap();
         let args = build_full_daemon_args(&config, &request, protocol, false);

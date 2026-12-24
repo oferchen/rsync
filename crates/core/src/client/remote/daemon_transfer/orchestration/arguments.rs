@@ -288,9 +288,7 @@ pub(super) fn build_full_daemon_args(
         let capability_suffix = build_capability_string_suffix(advertise_inc_recurse);
         flag_string.push_str(&capability_suffix);
     }
-    if !flag_string.is_empty() {
-        args.push(flag_string);
-    }
+    args.extend(flags::short_option_word(flag_string));
 
     // upstream: options.c:2975-2983 - `--iconv=...` follows the flag string,
     // ahead of the protect-args `NULL` (see `unprotected_arg_count`).
