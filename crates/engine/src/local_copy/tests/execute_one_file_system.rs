@@ -908,6 +908,50 @@ fn double_one_file_system_never_skips_an_operand_that_is_a_mount_point() {
     );
 }
 
+/// WHY: `./c` has a parent to compare devices with, and `c` has none, so a
+/// check that asks for the parent's device drops the first and copies the
+/// second. rsync 3.5.2 never skips an operand, however it is spelled.
+///
+/// upstream: flist.c:3000-3007 - the operand sets `filesystem_dev` and is sent
+/// with FLAG_TOP_DIR, which flist.c:1719-1731 exempts from the mount check
+#[test]
+fn double_one_file_system_copies_a_mounted_operand_in_every_spelling() {
+    let temp = tempdir().expect("tempdir");
+    let mounted = temp.path().join("mounted");
+    fs::create_dir(&mounted).expect("create source");
+    fs::write(mounted.join("f"), b"content").expect("write file");
+    let start = std::env::current_dir().expect("current dir");
+    std::env::set_current_dir(temp.path()).expect("enter the parent");
+
+    let copied = ["mounted", "./mounted", "mounted/", "./mounted/"]
+        .map(OsString::from)
+        .into_iter()
+        .chain([mounted.into_os_string()])
+        .enumerate()
+        .map(|(index, operand)| {
+            let dest = temp.path().join(format!("dest{index}"));
+            fs::create_dir(&dest).expect("create dest");
+            let plan = LocalCopyPlan::from_operands(&[operand.clone(), dest.into_os_string()])
+                .expect("plan");
+            let summary = with_device_id_override(
+                |path, _metadata| Some(1 + u64::from(path.to_string_lossy().contains("mounted"))),
+                || {
+                    plan.execute_with_options(
+                        LocalCopyExecution::Apply,
+                        LocalCopyOptions::default().with_one_file_system_level(2),
+                    )
+                },
+            );
+            (operand, summary.expect("copy executes").files_copied())
+        })
+        .collect::<Vec<_>>();
+    std::env::set_current_dir(start).expect("leave the parent");
+
+    for (operand, files) in copied {
+        assert_eq!(files, 1, "{operand:?}");
+    }
+}
+
 #[test]
 fn double_one_file_system_allows_source_on_same_device_as_parent() {
     // With -xx, if the source directory is on the same device as its parent,
