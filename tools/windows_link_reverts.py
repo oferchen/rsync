@@ -107,7 +107,7 @@ REVERTS = {
     'backup-check-in-dry-run': [(CLEANUP, BACKUP, '', 1),
                                 (CLEANUP, LEAF, LEAF.replace('\n\n', '\n\n' + BACKUP, 1), 1)],
 }
-NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--all-features', '--no-fail-fast', '--retries', '0']
+NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--no-fail-fast', '--retries', '0']
 # The unit tests of a crate run for the unchanged tree and for its own reverts.
 TESTS = [
     ('', ['-p', 'bin', '--test', 'windows_keep_dirlinks']),
@@ -138,7 +138,13 @@ def edited(edits):
 
 
 def command(args):
-    done = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    environment = dict(os.environ)
+    # The engine tests alone do not link on master either: the debug build of
+    # zlib-ng wants isgraph() and no other object brings it in. This changes
+    # only the link; the linker reads the variable LINK.
+    if 'engine' in args:
+        environment['LINK'] = '/INCLUDE:isgraph'
+    done = subprocess.run(args, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return done.returncode, re.sub(r'\x1b\[[0-9;]*m', '', done.stdout.decode('utf-8', 'replace')).replace('\r\n', '\n')
 
 

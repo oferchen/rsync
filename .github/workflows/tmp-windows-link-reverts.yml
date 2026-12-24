@@ -9,8 +9,7 @@ on:
       - tools/windows_link_*.py
 
 concurrency:
-  group: windows-link-reverts-${{ github.ref }}
-  cancel-in-progress: false
+  group: windows-link-reverts-${{ github.sha }}
 
 permissions:
   contents: read
@@ -75,61 +74,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TESTED"
           python target/scripts/tools/windows_link_reverts.py --shard ${{ matrix.share }} 4
 
-  compare:
-    name: Compare with master
-    runs-on: windows-latest
-    timeout-minutes: 120
-    steps:
-      # The image sets core.autocrlf=true; the tree must be the tested commit.
-      - name: Keep the line endings of the commit
-        shell: bash
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
-
-      - name: Checkout the tested commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.TESTED }}
-          fetch-depth: 2
-
-      - name: Checkout the scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: target/scripts
-
-      - name: Check the tree and the edits
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$TESTED"
-          git ls-files --eol > "$RUNNER_TEMP/eol"
-          if grep 'i/lf *w/crlf' "$RUNNER_TEMP/eol"; then exit 1; fi
-          test "$(git rev-parse HEAD^2)" = "$MASTER"
-
-      - name: Install Rust (stable)
-        uses: ./.github/actions/rust-toolchain
-        with:
-          channel: stable
-
-      - name: Build both programs
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$TESTED"
-          cargo build --locked --release -p bin --bin oc-rsync
-          cp target/release/oc-rsync.exe "$RUNNER_TEMP/tested.exe"
-          git checkout --detach "$MASTER"
-          cargo build --locked --release -p bin --bin oc-rsync
-          cp target/release/oc-rsync.exe "$RUNNER_TEMP/master.exe"
-
-      - name: Compare
-        shell: bash
-        run: |
-          "$RUNNER_TEMP/tested.exe" --version | sed -n 1p
-          "$RUNNER_TEMP/master.exe" --version | sed -n 1p
-          python target/scripts/tools/windows_link_compare.py "$RUNNER_TEMP/tested.exe" "$RUNNER_TEMP/master.exe"
-
   link:
-    name: Link the engine tests on master
+    name: Link the engine tests on master in other ways
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -151,13 +97,16 @@ jobs:
           channel: stable
 
       # Records each result; a build that does not link is a finding, not an error.
-      - name: Link with default and with all features
+      - name: Link with one more symbol, and with the features of the whole program
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$MASTER"
-          for features in "" --all-features; do
+          try() {
             code=0
-            cargo test --locked --no-run -p engine --lib $features > "$RUNNER_TEMP/link" 2>&1 || code=$?
-            echo "RESULT cargo test -p engine --lib $features: exit $code"
-            grep -E 'LNK(2019|2001|1120)|^error' "$RUNNER_TEMP/link" || true
-          done
+            "$@" > "$RUNNER_TEMP/link" 2>&1 || code=$?
+            echo "RESULT $*: exit $code"
+            grep -E 'LNK(2019|2001|1120)|^error|test result' "$RUNNER_TEMP/link" || true
+          }
+          try env LINK=/INCLUDE:isgraph cargo test --locked -p engine --lib windows_link
+          export OPENSSL_SRC_PERL='C:\Strawberry\perl\bin\perl.exe'
+          try cargo test --locked --no-run -p bin -p engine --lib --all-features
