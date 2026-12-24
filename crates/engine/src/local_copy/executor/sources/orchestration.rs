@@ -866,7 +866,7 @@ pub(crate) fn copy_sources(
                 if entry_error.is_some() && listed_sources.contains(source.path()) {
                     continue;
                 }
-                context.set_source_anchor(source_confinement_anchor(source));
+                context.set_source_anchor(Some(source_confinement_anchor(source)));
                 // Without the held base no entry can be resolved through the
                 // ownership walk, so the operand fails rather than falling back
                 // to the path-following open the walk exists to replace.
@@ -1127,19 +1127,31 @@ fn completed_run_exit_error(
         None => None,
     }
 }
-/// Processes a single source entry in the copy operation.
+
+/// The directory `path` is looked up in: its parent, `.` for a bare name, and
+/// `path` itself for a root such as `/`.
+fn operand_parent(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
+        Some(parent) => parent,
+        None => path,
+    }
+}
+
 /// The directory the sender would `chdir` into for `source`, used as the
-/// confinement anchor for that operand's content reads.
+/// confinement anchor for that operand's directory listings and content reads.
 ///
-/// upstream: `rsync-3.5.2/main.c:981` chdirs to the transfer root before the
-/// sender runs, and `sender.c` opens file content confined beneath it. A
-/// trailing-slash operand (`src/`) transfers the directory's *contents*, so the
-/// operand itself is the root; otherwise the operand is the first entry and its
-/// parent is the root.
+/// A trailing-slash operand (`src/`) transfers the directory's *contents*, so
+/// the operand itself is the root; otherwise the operand is the first entry and
+/// the directory it is looked up in is the root. For a bare name (`src`) that
+/// is the working directory: without an anchor every directory below the
+/// operand would be resolved by path, and one replaced by a symlink during the
+/// run would be read wherever the link leads. Only the leaf of a path is safe
+/// from that by itself.
 ///
-/// Returns `None` when the operand has no parent (a bare relative name, or
-/// `/`), leaving the open to the `O_NOFOLLOW` leaf rule alone rather than
-/// anchoring somewhere arbitrary.
+/// upstream: `rsync-3.5.2/flist.c:2261-2331` `secure_opendir()` and
+/// `flist.c:346-388` `open_sender_source_path()` resolve every listing and
+/// every open beneath the operand, however it is spelled.
 ///
 /// The marker alone does not make the operand a root: upstream's chdir lands
 /// only when the name resolves to a DIRECTORY (`change_pathname()` ->
@@ -1148,16 +1160,15 @@ fn completed_run_exit_error(
 /// replaces the lstat only for a directory target) and is transferred as an
 /// entry under its parent, so the parent is its anchor. The stat follows
 /// symlinks because the chdir does.
-fn source_confinement_anchor(source: &SourceSpec) -> Option<PathBuf> {
+fn source_confinement_anchor(source: &SourceSpec) -> PathBuf {
     let path = source.path();
     if source.copy_contents() && fs::metadata(path).is_ok_and(|meta| meta.is_dir()) {
-        return Some(path.to_path_buf());
+        return path.to_path_buf();
     }
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(Path::to_path_buf)
+    operand_parent(path).to_path_buf()
 }
 
+/// Processes a single source entry in the copy operation.
 fn process_single_source(
     context: &mut CopyContext,
     plan: &LocalCopyPlan,
@@ -1922,6 +1933,26 @@ pub(super) fn delete_missing_source_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_name_is_anchored_at_the_working_directory() {
+        let anchor = |operand: &str| {
+            let source = SourceSpec::from_operand(&OsString::from(operand), false).expect("source");
+            source_confinement_anchor(&source)
+        };
+        for (operand, expected) in [
+            ("c", "."),
+            ("./c", "."),
+            ("p/c", "p"),
+            ("/c", "/"),
+            ("/", "/"),
+            ("..", ".."),
+        ] {
+            assert_eq!(anchor(operand), Path::new(expected), "{operand}");
+        }
+        // `/` as an operand is a directory's contents and never gets here.
+        assert_eq!(operand_parent(Path::new("/")), Path::new("/"));
+    }
 
     /// The paths of [`operand_worklist`] for `operands` (the last one is the
     /// destination) when `listed` are the operands that reach the file list.
