@@ -5,6 +5,7 @@ windows_handle_share.py ACTION ... one action, for the other process
 """
 import ctypes
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,19 @@ def replace_by_link(path, target):
     os.symlink(target, path, target_is_directory=True)
 
 
+def junction_in_place(path, target, access):
+    """FSCTL_SET_REPARSE_POINT: an empty directory becomes a junction."""
+    substitute, shown = ('\\??\\' + target).encode('utf-16-le'), target.encode('utf-16-le')
+    names = substitute + b'\0\0' + shown + b'\0\0'
+    data = struct.pack('<LHHHHHH', 0xA0000003, 8 + len(names), 0, 0, len(substitute), len(substitute) + 2, len(shown)) + names
+    handle = open_directory(path, access, READ | WRITE | SHARE_DELETE)
+    try:
+        size = wintypes.DWORD()
+        check(k.DeviceIoControl(H(handle), 0x900A4, data, len(data), None, 0, ctypes.byref(size), None))
+    finally:
+        k.CloseHandle(handle)
+
+
 def children(path):
     """Create, rename over and delete a file in the directory."""
     for name in ('n1', 'n2'):
@@ -80,6 +94,8 @@ ACTIONS = {
     'rename of the parent, POSIX call': lambda root: rename_posix(rf'{root}\p', rf'{root}\moved'),
     'delete (empty)': lambda root: os.rmdir(rf'{root}\p\a'),
     'delete, then a link at its name': lambda root: replace_by_link(rf'{root}\p\a', rf'{root}\out'),
+    'junction in place, write access': lambda root: junction_in_place(rf'{root}\p\a', rf'{root}\out', 0x40000000),
+    'junction in place, attribute access': lambda root: junction_in_place(rf'{root}\p\a', rf'{root}\out', WRITE_ATTR),
     'set read-only and back': lambda root: (check(k.SetFileAttributesW(rf'{root}\p\a', 0x11)),
                                             check(k.SetFileAttributesW(rf'{root}\p\a', 0x10))),
     'set the time': lambda root: os.utime(rf'{root}\p\a', (1e9, 1e9)),
@@ -143,7 +159,18 @@ HELD = {
     'list, share all': (LIST | TRAVERSE | ATTRIBUTES | SYNC, READ | WRITE | SHARE_DELETE),
     'list, no share delete': (LIST | TRAVERSE | ATTRIBUTES | SYNC, READ | WRITE),
     'attributes only, no share delete': (ATTRIBUTES | SYNC, READ | WRITE),
+    'list, share read only': (LIST | TRAVERSE | ATTRIBUTES | SYNC, READ),
+    'a file in it, as a copy has': 'file',
 }
+
+
+def hold(held, root):
+    if held == 'file':
+        handle = k.CreateFileW(rf'{root}\p\a\temp', 0x40000000, READ | WRITE | SHARE_DELETE, None, 2, 0x80, None)
+        if handle == INVALID:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return handle
+    return held and open_directory(rf'{root}\p\a', *held)
 
 
 def main():
@@ -157,7 +184,7 @@ def main():
             cells = []
             for held in HELD.values():
                 root = fixture()
-                handle = held and open_directory(rf'{root}\p\a', *held)
+                handle = hold(held, root)
                 cells.append(act(action, root))
                 if handle:
                     k.CloseHandle(handle)
@@ -177,6 +204,21 @@ def main():
     print('delete:', attempt('delete, then a link at its name', root), 'create:', create_beneath(handle, 'new'),
           'in out:', os.listdir(rf'{root}\out'))
     k.CloseHandle(handle)
+
+    for held in ('list, share all', 'list, no share delete', 'list, share read only'):
+        print(f'After the held directory became a junction to out in place ({held}):')
+        root = fixture()
+        handle = open_directory(rf'{root}\p\a', *HELD[held])
+        print('  junction:', attempt('junction in place, attribute access', root),
+              'create by handle:', create_beneath(handle, 'by-handle'))
+        try:
+            with open(rf'{root}\p\a\by-path', 'w'):
+                pass
+            print('  create by path: ok')
+        except OSError as error:
+            print('  create by path: error', error.winerror)
+        print('  in out:', os.listdir(rf'{root}\out'))
+        k.CloseHandle(handle)
 
 
 main()
