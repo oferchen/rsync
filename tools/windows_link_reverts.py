@@ -112,7 +112,8 @@ NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--no-fail-fast', '--retries',
 TESTS = [
     ('', ['-p', 'bin', '--test', 'windows_keep_dirlinks']),
     ('crates/fast_io/', ['-p', 'fast_io', '--lib', '-E', 'test(win_dest_walk) + test(reparse_point)']),
-    ('crates/engine/src/delete/', ['-p', 'engine', '--lib', '-E', 'test(windows_link)']),
+    ('crates/engine/src/delete/emitter/', ['-p', 'engine', '--lib', '-E', 'test(windows_link)']),
+    (COPY + 'executor/directory/recursive/checksum.rs', ['-p', 'engine', '--lib', '-E', 'test(windows_link)']),
 ]
 
 

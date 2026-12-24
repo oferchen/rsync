@@ -1,5 +1,55 @@
+diff --git a/crates/engine/src/local_copy/executor/directory/recursive/mod.rs b/crates/engine/src/local_copy/executor/directory/recursive/mod.rs
+index 5f5d305df..fc467c601 100644
+--- a/crates/engine/src/local_copy/executor/directory/recursive/mod.rs
++++ b/crates/engine/src/local_copy/executor/directory/recursive/mod.rs
+@@ -1148,4 +1148,45 @@ mod tests {
+             "hardlinked dest metadata must not be cached (mtime can change mid-pass)"
+         );
+     }
++
++    /// `--checksum` hashes every candidate, so a candidate behind a link that
++    /// leaves the destination means that a file outside is opened and read.
++    /// The copy refuses the entry later, which hides that read from its output.
++    ///
++    /// upstream: syscall.c:3103-3177 `ds_descend()`.
++    #[cfg(windows)]
++    #[test]
++    fn checksums_do_not_read_a_file_behind_a_windows_link() {
++        let dir = create_tempdir();
++        let source_dir = dir.path().join("src");
++        let dest_dir = dir.path().join("dst");
++        for parent in [&source_dir, &dest_dir.join("real"), &dir.path().join("out")] {
++            std::fs::create_dir_all(parent).unwrap();
++        }
++        let entry = create_test_entry(source_dir.join("file.txt"), "file.txt", 100);
++        std::fs::write(dest_dir.join("real").join("file.txt"), vec![0u8; 100]).unwrap();
++        std::fs::write(dir.path().join("out").join("file.txt"), vec![0u8; 100]).unwrap();
++        std::os::windows::fs::symlink_dir(r"..\out", dest_dir.join("link")).unwrap();
++        fast_io::confinement::set_entered_destination(&dest_dir).unwrap();
++
++        let plan = DirectoryPlan {
++            planned_entries: vec![PlannedEntry {
++                entry: &entry,
++                relative: PathBuf::from("file.txt"),
++                action: EntryAction::CopyFile,
++                metadata_override: None,
++                attrs: Default::default(),
++            }],
++            keep_names: Vec::new(),
++            deletion_enabled: false,
++            delete_timing: None,
++        };
++        let candidates = |name: &str| {
++            let (pairs, _) = collect_file_pairs_for_checksum(&plan, &dest_dir.join(name), None);
++            pairs.len()
++        };
++
++        assert_eq!(candidates("real"), 1, "a file inside is a candidate");
++        assert_eq!(candidates("link"), 0, "a file outside would be read");
++    }
+ }
 diff --git a/tests/windows_keep_dirlinks.rs b/tests/windows_keep_dirlinks.rs
-index 9807192..0dabc87 100644
+index 98071925b..5efa0e1b9 100644
 --- a/tests/windows_keep_dirlinks.rs
 +++ b/tests/windows_keep_dirlinks.rs
 @@ -264,7 +264,7 @@ fn a_second_copy_in_the_same_process_has_its_own_destination() {
@@ -11,21 +61,24 @@ index 9807192..0dabc87 100644
          (Extra::Nothing, &["-rK"], whole, STAT),
          (Extra::Nothing, &["-rtK"], whole, STAT),
          (Extra::Nothing, &["-rKn"], whole, STAT),
-@@ -285,6 +285,7 @@ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
+@@ -285,6 +285,9 @@ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
              UNLINK,
          ),
          (update, &["-rK"], whole, STAT),
++        // `-c` looks up the destination before the copy does. An outside file of
++        // the same name must not pass there as the file to update.
 +        (update, &["-rcK"], whole, STAT),
          (update, &["-rK", "--backup"], whole, STAT),
          (update, &["-rK", "--delay-updates"], whole, STAT),
          (update, &["-rK", "--partial-dir=.p"], whole, STAT),
-@@ -448,15 +449,17 @@ fn the_linked_directory_is_reported_when_its_acl_differs() {
+@@ -448,15 +451,18 @@ fn the_linked_directory_is_reported_when_its_acl_differs() {
  }
  
  /// The linked directory itself keeps its time and its mode. rsync 3.5.2 says
 -/// nothing about the refused time and exits 0; the refused mode is an error.
 +/// nothing about the refused time and exits 0; a refused mode is an error, but
-+/// not when the directory has it already.
++/// not when the directory has it already: a backup that runs every night must
++/// not fail for a directory that needs no change.
  #[test]
  fn the_linked_directory_keeps_its_time_and_mode() {
      let mut wrong = Vec::new();
@@ -42,7 +95,7 @@ index 9807192..0dabc87 100644
          ] {
              let temp = fixture(link);
              let root = temp.path();
-@@ -466,7 +469,7 @@ fn the_linked_directory_keeps_its_time_and_mode() {
+@@ -466,7 +472,7 @@ fn the_linked_directory_keeps_its_time_and_mode() {
              test_support::file_times::set_file_mtime(&sub, old).expect("set time");
              let writable = fs::metadata(&sub).expect("stat").permissions();
              let mut read_only = writable.clone();
@@ -51,7 +104,7 @@ index 9807192..0dabc87 100644
              fs::set_permissions(&sub, read_only).expect("read-only");
              let state = || {
                  let found = fs::metadata(root.join("outside")).expect("stat outside");
-@@ -485,7 +488,7 @@ fn the_linked_directory_keeps_its_time_and_mode() {
+@@ -485,7 +491,7 @@ fn the_linked_directory_keeps_its_time_and_mode() {
              });
              if state() != before || output.status.code() != Some(code) || reported != (code == 23) {
                  wrong.push(format!(
@@ -60,14 +113,15 @@ index 9807192..0dabc87 100644
                      state()
                  ));
              }
-@@ -653,3 +656,43 @@ fn links_that_may_be_followed_are_followed() {
+@@ -653,3 +659,44 @@ fn links_that_may_be_followed_are_followed() {
      }
      report(wrong);
  }
 +
 +/// A parent directory of a source path that exists only behind the link is a
 +/// new directory: its row says so, `mkdir` is the one error, and no attribute
-+/// of the directory outside is touched or reported.
++/// of the directory outside is touched or reported. A row that called it
++/// existing would tell the user that the parent is in the destination.
 +///
 +/// upstream: generator.c:1873-1887.
 +#[test]
