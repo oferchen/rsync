@@ -145,6 +145,13 @@ symlink inside a symlinked directory, fails with `mkstemp ... failed:
 Permission denied (13)` and exit 23. The bound keeps a very large destination
 from delaying the start of every transfer.
 
+With `-K` alone the same walk gives the server only the right to read those
+targets. rsync 3.5.2 lists the directory behind such a symlink with `--delete`
+and refuses to change anything in it; so does oc-rsync. If the walk did not reach
+the symlink, `opendir "l" failed: Permission denied (13)` is printed instead,
+and that error stops the later deletions of the run; files that rsync 3.5.2
+deletes then stay. Both exit 23.
+
 ### Environment variables
 
 [`oc-extension-env-reference.md`](./oc-extension-env-reference.md) is the
