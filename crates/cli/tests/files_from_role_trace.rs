@@ -81,7 +81,9 @@ fn copy(
     } else {
         "\n"
     };
-    let text: String = lines.iter().map(|line| format!("{line}{end}")).collect();
+    let text = lines
+        .iter()
+        .fold(String::new(), |text, line| text + line + end);
     fs::write(root.join("list"), text).expect("write list");
 
     let mut command = Command::new(program);
