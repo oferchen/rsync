@@ -425,6 +425,34 @@ mod tests {
         }
     }
 
+    /// WHY: a new directory at the old name makes that name exist again, but the
+    /// held base is still the one that was moved away. Only its inode tells the
+    /// two apart: both are on the same device.
+    #[test]
+    fn a_moved_base_is_refused_when_a_new_directory_takes_its_name() {
+        let (_tmp, top) = confined();
+        let source = top.join("root/src");
+        let file = source.join("f");
+        let base = FilesFromBase::open(&source).expect("enter the base");
+
+        let moved = top.join("outside/moved");
+        fs::rename(&source, &moved).expect("move the base away");
+        fs::create_dir(&source).expect("new directory at the old name");
+        fs::write(&file, "new").expect("write");
+
+        for (what, result) in [
+            ("remove", remove_f(&base, &source)),
+            ("stat", base.symlink_metadata(&file, false).map(drop)),
+            ("open", base.open_read(&file, false).map(drop)),
+            ("list", base.read_dir(&source).map(drop)),
+        ] {
+            let error = result.expect_err(what);
+            assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{what}");
+        }
+        assert!(moved.join("f").exists(), "the moved base lost its file");
+        assert!(file.exists(), "the new directory lost its file");
+    }
+
     /// WHY: only a link that appeared in between is refused. The operator's own
     /// link to the base is followed, as `chdir()` follows it, and a parent that
     /// may be searched but not read does not stop it.
