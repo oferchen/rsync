@@ -4,9 +4,9 @@
 //! upstream: syscall.c:3103-3177 `ds_descend()` follows a relative link that
 //! stays below the destination and refuses an absolute target and a rise above
 //! it. Nothing behind a refused link may be written, renamed or deleted. The
-//! rows were measured with rsync 3.5.2 on Linux, except that a backup is
-//! refused here: 3.5.2 renames the outside file. A junction always has an
-//! absolute target. The error number is Cygwin's for `ELOOP`.
+//! rows were measured with rsync 3.5.2 on Linux. A backup is refused as well. A
+//! junction always has an absolute target. The error number is Cygwin's for
+//! `ELOOP`.
 #![cfg(windows)]
 
 use std::fs;
