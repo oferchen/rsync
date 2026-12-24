@@ -20,6 +20,11 @@ use tempfile::{TempDir, tempdir};
 
 const PAST: i64 = 1_500_000_000;
 
+/// The value of the stream `two`, larger than any copy buffer.
+fn large() -> Vec<u8> {
+    (0..3_000_001u32).map(|at| (at % 251) as u8).collect()
+}
+
 fn stream(file: &Path, name: &str) -> PathBuf {
     PathBuf::from(format!("{}:{name}", file.display()))
 }
@@ -41,7 +46,7 @@ fn source() -> (TempDir, PathBuf, PathBuf) {
     fs::create_dir(temp.path().join("dst")).expect("create destination");
     fs::write(&file, b"new data").expect("write source");
     fs::write(stream(&file, "one"), b"1").expect("write stream");
-    fs::write(stream(&file, "two"), b"2").expect("write stream");
+    fs::write(stream(&file, "two"), large()).expect("write stream");
     filetime::set_file_mtime(&file, FileTime::from_unix_time(PAST, 0)).expect("set time");
     let copied = temp.path().join("dst/src/f");
     (temp, file, copied)
@@ -87,6 +92,7 @@ fn xattrs_copies_streams_and_keeps_time_and_attributes() {
                 fs::create_dir_all(copied.parent().expect("parent")).expect("create dest");
                 fs::write(&copied, b"old").expect("write old file");
                 fs::write(stream(&copied, "extra"), b"x").expect("write old stream");
+                fs::write(stream(&copied, "one"), b"old value").expect("write old stream");
             }
 
             let options = options.clone().xattrs(true).times(true).permissions(true);
@@ -99,11 +105,8 @@ fn xattrs_copies_streams_and_keeps_time_and_attributes() {
                 Some(&b"1"[..]),
                 "{row}"
             );
-            assert_eq!(
-                read_stream(&copied, "two").as_deref(),
-                Some(&b"2"[..]),
-                "{row}"
-            );
+            // No assert_eq: a failure would print the whole value.
+            assert!(read_stream(&copied, "two") == Some(large()), "{row}");
             assert_eq!(read_stream(&copied, "extra"), None, "{row}");
             assert_eq!(time(&copied), PAST, "{row}");
             assert!(
