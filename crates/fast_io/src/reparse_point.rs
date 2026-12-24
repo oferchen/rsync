@@ -92,9 +92,9 @@ const SYMLINK_FLAG_RELATIVE: u32 = 1;
 pub enum LinkTarget {
     /// A symlink whose target is relative to its own directory.
     Relative(PathBuf),
-    /// The root of a volume: a mounted folder. A junction made by hand to the
+    /// The root of a volume, by its stored name: a mounted folder. A junction made by hand to the
     /// root of a volume carries the same data and cannot be told apart.
-    Volume,
+    Volume(OsString),
     /// Any other target: absolute, from the root of the drive, a junction, or
     /// data this crate does not know.
     Other,
@@ -106,7 +106,16 @@ pub enum LinkTarget {
 ///
 /// The error of [`open`] or [`read_data`].
 pub fn link_target(path: &Path) -> io::Result<LinkTarget> {
-    Ok(parse_link_target(&read_data(&open(path)?)?))
+    target_of(&open(path)?)
+}
+
+/// [`link_target`] of an entry that is open already.
+///
+/// # Errors
+///
+/// The error of [`read_data`].
+pub(crate) fn target_of(link: &File) -> io::Result<LinkTarget> {
+    Ok(parse_link_target(&read_data(link)?))
 }
 
 /// [`link_target`] of a `REPARSE_DATA_BUFFER`; short data is
@@ -139,7 +148,7 @@ fn parse_link_target(data: &[u8]) -> LinkTarget {
         }
         Some(IO_REPARSE_TAG_MOUNT_POINT) => name(16)
             .filter(|target| is_volume_root(target))
-            .map(|_| LinkTarget::Volume),
+            .map(LinkTarget::Volume),
         _ => None,
     };
     target.unwrap_or(LinkTarget::Other)
@@ -195,7 +204,7 @@ mod tests {
             (symlink(1, ""), LinkTarget::Other),
             (symlink(0, r"\??\C:\a"), LinkTarget::Other),
             (symlink(0, VOLUME), LinkTarget::Other),
-            (mount(VOLUME), LinkTarget::Volume),
+            (mount(VOLUME), LinkTarget::Volume(VOLUME.into())),
             (mount(&folder), LinkTarget::Other),
             (mount(r"\??\C:\a"), LinkTarget::Other),
             (data(0xA000_001D, None, "a"), LinkTarget::Other),

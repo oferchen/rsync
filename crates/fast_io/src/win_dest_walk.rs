@@ -23,12 +23,12 @@ use crate::confinement::Placement;
 use crate::reparse_point::{LinkTarget, link_target};
 
 /// upstream: `rsync-3.5.2/syscall.c:3004` `SECURE_OPEN_MAXSYMLINKS`.
-const MAX_LINKS: usize = 40;
+pub(crate) const MAX_LINKS: usize = 40;
 
 /// The refusal: `WSAELOOP`, which Cygwin reports as `ELOOP`.
 pub(crate) const REFUSED: i32 = 10_062;
 
-fn refused() -> io::Error {
+pub(crate) fn refused() -> io::Error {
     io::Error::from_raw_os_error(REFUSED)
 }
 
@@ -108,7 +108,7 @@ fn walk(root: &Path, relative: &Path) -> io::Result<PathBuf> {
                 // (winsup/cygwin/path.cc:2638-2644). A junction made by hand to
                 // the root of a volume holds the same data; nothing tells the
                 // two apart, so it is entered as well.
-                LinkTarget::Volume => {}
+                LinkTarget::Volume(_) => {}
                 LinkTarget::Relative(target) if links < MAX_LINKS => {
                     links += 1;
                     push_names(&mut pending, &target)?;
@@ -124,7 +124,7 @@ fn walk(root: &Path, relative: &Path) -> io::Result<PathBuf> {
 }
 
 /// Puts the names of `path` on `pending`, the first one on top.
-fn push_names(pending: &mut Vec<OsString>, path: &Path) -> io::Result<()> {
+pub(crate) fn push_names(pending: &mut Vec<OsString>, path: &Path) -> io::Result<()> {
     let start = pending.len();
     for component in path.components() {
         match component {

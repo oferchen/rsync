@@ -339,7 +339,11 @@ pub mod vmsplice_writer;
 ///
 pub mod win_atomic_commit;
 #[cfg(windows)]
+mod win_at;
+#[cfg(windows)]
 mod win_dest_walk;
+#[cfg(windows)]
+mod win_held_dir;
 /// Windows extended-length path (`\\?\`) prefixing helper.
 pub mod win_path;
 /// NTFS sparse-file marking (`FSCTL_SET_SPARSE`) with a non-Windows no-op stub.

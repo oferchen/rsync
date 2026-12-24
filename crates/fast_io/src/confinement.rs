@@ -329,6 +329,7 @@ pub fn set_entered_destination(path: &Path) -> std::io::Result<()> {
         literal: path.to_path_buf(),
         full: full_path(path)?,
     };
+    crate::win_held_dir::enter(path)?;
     *ENTERED_DESTINATION
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(entered);
@@ -338,6 +339,7 @@ pub fn set_entered_destination(path: &Path) -> std::io::Result<()> {
 /// Forgets the destination an earlier run in this process entered.
 #[cfg(windows)]
 pub fn clear_entered_destination() {
+    crate::win_held_dir::leave();
     *ENTERED_DESTINATION
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
