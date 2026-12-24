@@ -100,10 +100,16 @@ pub(super) fn note_covered_operands(context: &mut CopyContext, operands: &[Liste
 /// (`read_errors_arrive_early`). `--delete-after` needs no such reading: the
 /// walk has met every error before the first deletion.
 ///
-/// The test for an operand that is not listed is temporary: one rule for when a
-/// read error is known, with one source or several, replaces it (#9301).
+/// With `--hard-links` under incremental recursion the directories are always
+/// read first, because upstream waits for 500 entries before its first deletion.
+/// In a larger tree upstream deletes until the error arrives, this copy nothing.
 ///
-/// upstream: flist.c:2682-2700, flist.c:2951-2955 and flist.c:3010-3018.
+/// The tests for an operand that is not listed and for hard links are temporary:
+/// one rule for when a read error is known, with one source or several, replaces
+/// them and counts the entries (#9301).
+///
+/// upstream: flist.c:2682-2700, flist.c:2951-2955, flist.c:3010-3018 and
+/// generator.c:2858-2864.
 pub(super) fn note_operand_read_errors(
     context: &mut CopyContext,
     plan: &LocalCopyPlan,
@@ -120,9 +126,10 @@ pub(super) fn note_operand_read_errors(
         return Ok(());
     }
     let knows_errors = context.delete_pass_knows_read_errors();
-    let reads_ahead = operands.len() < plan.sources().len()
-        && context.options().delete_timing() != Some(DeleteTiming::After)
-        && (knows_errors || context.read_errors_arrive_early());
+    let unlisted = operands.len() < plan.sources().len();
+    let waits_for_links = !knows_errors && context.options().hard_links_enabled();
+    let reads_ahead = context.options().delete_timing() != Some(DeleteTiming::After)
+        && (waits_for_links || unlisted && (knows_errors || context.read_errors_arrive_early()));
     let reads_all = reads_ahead || !walks_in_list_order(context, plan);
     let mut failed = Vec::new();
     for operand in operands.iter().filter(|operand| operand.expands) {

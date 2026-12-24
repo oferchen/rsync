@@ -551,6 +551,60 @@ mod delete_with_a_failing_operand {
         }
     }
 
+    /// `b/sub` cannot be read. With `--hard-links` upstream knows that before it
+    /// deletes in `a`, without them only when it reaches `b/sub`. When `b/sub`
+    /// can be read, `--hard-links` stops no deletion.
+    ///
+    /// upstream: generator.c:2858-2864 and generator.c:339-347.
+    #[cfg(unix)]
+    #[test]
+    fn hard_links_make_a_later_read_error_known_first() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        for timing in [Timing::During, Timing::Delay] {
+            for (mode, hard_links, expected) in [
+                (0o000, true, &["a", "b", "z"][..]),
+                (0o000, false, &["z"][..]),
+                (0o755, true, &[][..]),
+                (0o755, false, &[][..]),
+            ] {
+                let temp = fixture();
+                let (source, dest) = (temp.path().join("s"), temp.path().join("d"));
+                let closed = source.join("b/sub");
+                fs::create_dir(&closed).expect("source directory");
+                let chmod = |mode| {
+                    fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).expect("chmod");
+                };
+                chmod(mode);
+                let mut args: Vec<OsString> = ["a", "b", "z"]
+                    .map(|name| source.join(name).into_os_string())
+                    .into();
+                args.push(dest.clone().into_os_string());
+                let result = LocalCopyPlan::from_operands(&args)
+                    .expect("plan")
+                    .execute_with_options(
+                        LocalCopyExecution::Apply,
+                        options(timing)
+                            .inc_recurse(true)
+                            .recursive(true)
+                            .hard_links(hard_links),
+                    );
+                chmod(0o755);
+                let cell = format!("{timing:?} {mode:o} {hard_links}");
+                let code = result.err().map(|error| error.exit_code());
+                assert_eq!(code, (mode == 0).then_some(23), "{cell}");
+                let kept: Vec<_> = ["a", "b", "z"]
+                    .into_iter()
+                    .filter(|dir| dest.join(dir).join("old").exists())
+                    .collect();
+                assert_eq!(kept, expected, "{cell}");
+            }
+        }
+    }
+
     /// Copies 60 files from `a` before `b`, which holds a dangling link. rsync
     /// 3.5.2 keeps `a/sub/old` when it removes the source files, because it
     /// waits for the first 50 of them and hears of the error meanwhile. A dry
