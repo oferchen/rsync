@@ -25,9 +25,11 @@ enum Way {
     Pull,
     /// A push to a daemon with `use chroot = no` over the remote shell.
     Daemon,
+    Local,
 }
 
-const WAYS: [Way; 3] = [Way::Push, Way::Pull, Way::Daemon];
+/// The ways through the push and pull receiver.
+const REMOTE: [Way; 3] = [Way::Push, Way::Pull, Way::Daemon];
 
 /// What has the name of the socket before the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,17 +103,22 @@ impl Fixture {
             Way::Push => ("src/".to_owned(), format!("h:{root}/dst/")),
             Way::Pull => (format!("h:{root}/src/"), "dst/".to_owned()),
             Way::Daemon => ("src/".to_owned(), "h::mod/dst/".to_owned()),
+            Way::Local => ("src/".to_owned(), "dst/".to_owned()),
         };
         let rsync_path = match way {
             Way::Daemon => format!("{binary} --config={root}/d.conf"),
             _ => binary.to_owned(),
         };
-        let out = test_support::OcRsyncCliRunner::new()
+        let mut runner = test_support::OcRsyncCliRunner::new()
             .binary(PathBuf::from(binary))
-            .cwd(&self.root)
-            .arg("--rsh")
-            .arg(self.root.join("rsh.sh"))
-            .arg(format!("--rsync-path={rsync_path}"))
+            .cwd(&self.root);
+        if way != Way::Local {
+            runner = runner
+                .arg("--rsh")
+                .arg(self.root.join("rsh.sh"))
+                .arg(format!("--rsync-path={rsync_path}"));
+        }
+        let out = runner
             .args(options)
             .arg(source)
             .arg(destination)
@@ -173,7 +180,7 @@ fn assert_nothing_changes_outside(way: Way, options: &[&str], skipped: bool) {
 
 #[test]
 fn a_leaving_link_does_not_lead_a_socket_outside() {
-    for way in WAYS {
+    for way in REMOTE {
         for options in ["-rDK", "-aK"] {
             assert_nothing_changes_outside(way, &[options], NESTED_SOCKET_IS_SKIPPED);
         }
@@ -193,7 +200,7 @@ fn a_leaving_link_does_not_lead_a_placeholder_outside() {
 /// Inside the destination every old entry still makes way for the socket.
 #[test]
 fn a_socket_replaces_any_entry_inside_the_destination() {
-    for way in WAYS {
+    for way in REMOTE.into_iter().chain([Way::Local]) {
         for old in OLD {
             for name in ["e", "sub/e"] {
                 if name.contains('/') && NESTED_SOCKET_IS_SKIPPED {

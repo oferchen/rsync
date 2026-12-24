@@ -370,11 +370,13 @@ pub use options::{AttrsFlags, DestinationRoot, MetadataOptions};
 
 pub use special::{
     create_device_node, create_device_node_from_parts, create_device_node_with_fake_super,
-    create_fifo, create_fifo_node_from_parts, create_fifo_with_fake_super,
-    format_skipped_socket_message, socket_creation_unsupported,
+    create_fifo, create_fifo_node_from_parts, format_skipped_socket_message,
+    socket_creation_unsupported,
 };
 #[cfg(unix)]
-pub use special::{device_mknod_mode, device_word, fifo_mknod_mode, socket_mknod_mode};
+pub use special::{
+    create_node_beneath, device_mknod_mode, device_word, fifo_mknod_mode, socket_mknod_mode,
+};
 
 pub use xattr_send::{XattrRole, XattrSendOptions, XattrSyncFilters, dest_xattrs_differ};
 

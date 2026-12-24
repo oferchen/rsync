@@ -21,7 +21,6 @@ use logging::slash_path;
 use crate::local_copy::{CopyContext, upstream_io_error};
 
 /// Reports a failed `mknod` of a FIFO, socket, or device node.
-#[cfg(unix)]
 pub(crate) fn report_mknod_failure(
     context: &mut CopyContext,
     destination: &Path,

@@ -45,10 +45,6 @@ use crate::receiver::transfer::Settled;
 /// Creates the device, FIFO or socket of `entry`, or its `--fake-super`
 /// placeholder, beneath the confined parent of `node_path`.
 ///
-/// Where `mknodat(2)` makes no socket, a top-level one is bound by path as
-/// upstream does; a nested one stays refused with `EOPNOTSUPP`. Linux needs no
-/// bind: its `mknodat(2)` makes every type.
-///
 /// upstream: syscall.c:1461-1596 do_mknod_at()
 #[cfg(unix)]
 fn create_special_node(
@@ -58,9 +54,7 @@ fn create_special_node(
     entry: &FileEntry,
     fake_super: bool,
 ) -> std::io::Result<()> {
-    let relative_path = entry.path();
     let mode_bits = entry.mode() & 0o7777;
-    let is_socket = entry.file_type() == FileType::Socket;
     let (mode, dev) = if entry.is_device() {
         (
             metadata::device_mknod_mode(mode_bits, entry.is_block_device()),
@@ -69,32 +63,20 @@ fn create_special_node(
                 entry.rdev_minor().unwrap_or(0),
             ),
         )
-    } else if is_socket {
+    } else if entry.file_type() == FileType::Socket {
         (metadata::socket_mknod_mode(mode_bits), 0)
     } else {
         (metadata::fifo_mknod_mode(mode_bits), 0)
     };
-    let created = fast_io::mknodat_via_sandbox_or_fallback(
+    metadata::create_node_beneath(
         sandbox,
         dest_dir,
-        relative_path,
+        entry.path(),
         node_path,
         mode,
         dev,
         fake_super,
-    );
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    if created.is_err()
-        && is_socket
-        && !fake_super
-        && relative_path
-            .parent()
-            .is_none_or(|parent| parent.as_os_str().is_empty())
-    {
-        return metadata::create_fifo_node_from_parts(node_path, mode_bits, true, false)
-            .map_err(|error| error.into_parts().2);
-    }
-    created
+    )
 }
 
 impl ReceiverContext {

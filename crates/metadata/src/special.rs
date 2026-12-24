@@ -29,32 +29,6 @@ pub fn create_device_node(
     create_device_node_inner(destination, metadata)
 }
 
-/// Creates a FIFO or socket at `destination`, honouring `--fake-super`.
-///
-/// When `fake_super` is `true`, mirrors upstream `syscall.c:do_mknod()`'s
-/// `am_root < 0` branch: instead of issuing `mknod(2)`, a regular `0600`
-/// placeholder file is created so an unprivileged process can preserve the
-/// node's metadata in `user.rsync.%stat` (written separately by
-/// `store_fake_super`). When `fake_super` is `false`, behaviour matches
-/// [`create_fifo`].
-///
-/// # Errors
-///
-/// Returns [`MetadataError`] if the placeholder cannot be created or if the
-/// underlying mknod call fails.
-/// upstream: syscall.c:do_mknod() - placeholder substitution when am_root < 0
-pub fn create_fifo_with_fake_super(
-    destination: &Path,
-    metadata: &fs::Metadata,
-    fake_super: bool,
-) -> Result<(), MetadataError> {
-    if fake_super {
-        create_fake_super_placeholder(destination, "create fifo")
-    } else {
-        create_fifo_inner(destination, metadata)
-    }
-}
-
 /// Creates a device node at `destination`, honouring `--fake-super`.
 ///
 /// When `fake_super` is `true`, mirrors upstream `syscall.c:do_mknod()`'s
@@ -82,11 +56,66 @@ pub fn create_device_node_with_fake_super(
     }
 }
 
+/// Creates a FIFO, socket or device node, or its `--fake-super` placeholder,
+/// beneath the confined parent of `path`.
+///
+/// `path` is `dest_dir` joined with `relative`. `mode` carries the type bits,
+/// see [`fifo_mknod_mode`]; `dev` is `0` for a FIFO or socket. Nothing that
+/// exists is removed, except by the placeholder, which replaces its own name
+/// in the held directory.
+///
+/// Where `mknodat(2)` makes no socket, a top-level one is bound by path, as
+/// upstream does. Linux needs no bind: its `mknodat(2)` makes every type.
+///
+/// # Errors
+///
+/// The walk's refusal (`ELOOP`), or the creation errno. A nested socket that
+/// cannot be created is `EOPNOTSUPP`, whatever the kernel said.
+///
+/// upstream: syscall.c:1461-1596 do_mknod_at()
+#[cfg(unix)]
+pub fn create_node_beneath(
+    sandbox: Option<&fast_io::DirSandbox>,
+    dest_dir: &Path,
+    relative: &Path,
+    path: &Path,
+    mode: u32,
+    dev: u64,
+    fake_super: bool,
+) -> io::Result<()> {
+    let created = fast_io::mknodat_via_sandbox_or_fallback(
+        sandbox, dest_dir, relative, path, mode, dev, fake_super,
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    if let Err(error) = &created
+        && !refuses_every_primitive(error)
+        && !fake_super
+        && mode & 0o170_000 == fast_io::path_node::S_IFSOCK
+        && relative
+            .parent()
+            .is_none_or(|parent| parent.as_os_str().is_empty())
+    {
+        let mode_bits = permissions_mode("create socket", path, mode & 0o777)
+            .map_err(|error| error.into_parts().2)?;
+        return bind_socket_node(path, mode_bits);
+    }
+    created
+}
+
+/// Whether `error` stands for the name or its directory rather than for a
+/// system call that cannot make this type, so that no other call may be tried.
+#[cfg(unix)]
+fn refuses_every_primitive(error: &io::Error) -> bool {
+    use fast_io::errno::{EACCES, EEXIST, ELOOP};
+
+    matches!(error.raw_os_error(), Some(EACCES | EEXIST | ELOOP))
+}
+
 /// Creates a FIFO or socket node from wire-protocol components, honouring
 /// `--fake-super`.
 ///
 /// The protocol receiver holds only a `FileEntry` from the file list, not an
-/// on-disk [`fs::Metadata`], so it cannot use [`create_fifo_with_fake_super`].
+/// on-disk [`fs::Metadata`], so it cannot use [`create_fifo`].
 /// This entry point takes the raw permission bits and a socket/FIFO
 /// discriminator directly, mirroring upstream `generator.c:recv_generator`'s
 /// `FT_SPECIAL` branch, which materialises the node from the flist entry's
@@ -297,8 +326,10 @@ fn create_fifo_parts_inner(
 /// so the fallback is chosen per call, never per build.
 ///
 /// The fallback's result is the result: `mknod`'s errno is dropped, as
-/// upstream returns `mkfifo()` or the bind outcome directly. `mknod` is the
-/// first attempt, passed in so tests can make it fail.
+/// upstream returns `mkfifo()` or the bind outcome directly. Two errors are
+/// final: one about the name or its directory, and any for a socket on Linux,
+/// where `mknod` makes every type and a bind could only go to a wrong place.
+/// `mknod` is the first attempt, passed in so tests can make it fail.
 // upstream: syscall.c:1393-1431 do_mknod()
 #[cfg(unix)]
 fn create_special_node(
@@ -316,36 +347,40 @@ fn create_special_node(
     };
     let mode_bits = permissions_mode(context, destination, mode_bits & 0o777)?;
 
-    if mknod(destination, kind | u32::from(mode_bits)).is_ok() {
-        return Ok(());
+    match mknod(destination, kind | u32::from(mode_bits)) {
+        Ok(()) => return Ok(()),
+        Err(error)
+            if refuses_every_primitive(&error)
+                || is_socket && cfg!(any(target_os = "linux", target_os = "android")) =>
+        {
+            return Err(MetadataError::new(context, destination, error));
+        }
+        Err(_) => {}
     }
-    let fallback = if is_socket {
-        bind_socket_node(destination, mode_bits)
-    } else {
-        fast_io::mkfifo(destination, mode_bits)
-    };
-    fallback.map_err(|error| MetadataError::new(context, destination, error))
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    if is_socket {
+        return bind_socket_node(destination, mode_bits)
+            .map_err(|error| MetadataError::new(context, destination, error));
+    }
+    fast_io::mkfifo(destination, mode_bits)
+        .map_err(|error| MetadataError::new(context, destination, error))
 }
 
 /// Leaves a Unix-domain socket node at `destination` with `mode_bits`: binds
 /// a stream socket there, drops it, then applies the mode.
 ///
-/// A path that does not fit `sun_path` is refused with `ENAMETOOLONG` before
-/// anything is unlinked, as upstream's `strlcpy` length check runs first; a
-/// stale entry is unlinked (`ENOENT` tolerated) only after that check.
+/// A path that does not fit `sun_path` is refused with `ENAMETOOLONG`.
+/// Upstream unlinks an entry of that name first. This does not: the caller has
+/// already made way for the node, so an entry that is here now came later, or
+/// lies behind a swapped directory, and the bind fails instead.
 // upstream: syscall.c:1407-1430 do_mknod() - the S_ISSOCK fallback
-#[cfg(unix)]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 fn bind_socket_node(destination: &Path, mode_bits: u16) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
     if destination.as_os_str().len() >= fast_io::path_node::SOCKET_PATH_CAPACITY {
         return Err(io::Error::from_raw_os_error(fast_io::errno::ENAMETOOLONG));
-    }
-    if let Err(error) = fs::remove_file(destination)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        return Err(error);
     }
     drop(UnixListener::bind(destination)?);
     fs::set_permissions(
@@ -461,12 +496,13 @@ pub fn fifo_mknod_mode(mode_bits: u32) -> u32 {
 }
 
 /// Composes the `mknod(2)` mode word for a socket node. See
-/// [`fifo_mknod_mode`] for why this lives here.
+/// [`fifo_mknod_mode`] for why this lives here. Only the `0o777` bits are
+/// taken: the attribute step sets the others, and only with `--perms`.
 /// upstream: syscall.c:do_mknod_at() forwards `file->mode` (type | perms).
 #[cfg(unix)]
 #[must_use]
 pub fn socket_mknod_mode(mode_bits: u32) -> u32 {
-    fast_io::path_node::S_IFSOCK | (mode_bits & 0o7777)
+    fast_io::path_node::S_IFSOCK | (mode_bits & 0o777)
 }
 
 /// Composes the `mknod(2)` mode word for a character or block device node.
@@ -663,13 +699,12 @@ mod tests {
         );
     }
 
-    // A stale entry at the destination makes `mknod(2)` fail with EEXIST on
-    // every platform, so the socket comes from upstream's bind fallback
-    // (syscall.c:1407-1430): the entry is replaced, not reported, and the
-    // node carries the requested mode.
+    // Making way is the caller's step, and it runs beneath the held parent. An
+    // entry that is here all the same may lie behind a swapped directory, so it
+    // stays and the create fails.
     #[cfg(unix)]
     #[test]
-    fn create_socket_binds_node_with_permissions() {
+    fn create_socket_keeps_an_existing_entry_and_sets_permissions() {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
         use std::os::unix::net::UnixListener;
 
@@ -686,9 +721,11 @@ mod tests {
         let metadata = fs::symlink_metadata(&source_path).expect("source metadata after chmod");
         assert!(metadata.file_type().is_socket());
 
-        // A pre-existing entry at the destination must be replaced.
         let socket_path = temp.path().join("dest.sock");
-        fs::write(&socket_path, b"stale").expect("write stale destination");
+        fs::write(&socket_path, b"kept").expect("write old entry");
+        create_fifo(&socket_path, &metadata).expect_err("the name is taken");
+        assert_eq!(fs::read(&socket_path).expect("old entry"), b"kept");
+        fs::remove_file(&socket_path).expect("make way");
 
         create_fifo(&socket_path, &metadata).expect("create socket");
 
@@ -733,7 +770,7 @@ mod tests {
     }
 
     // upstream: syscall.c:1407-1430 do_mknod() - socket()+bind()+do_chmod()
-    #[cfg(unix)]
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
     #[test]
     fn a_socket_mknod_refuses_is_bound_with_the_requested_mode() {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -765,6 +802,34 @@ mod tests {
         }
     }
 
+    // Linux makes sockets with mknod(2), so its error is the answer and
+    // nothing is bound or removed by path.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_socket_mknod_refuses_is_not_bound_on_linux() {
+        let temp = test_support::create_tempdir();
+        let path = temp.path().join("sock");
+        let error = create_special_node(&path, 0o600, true, refusing_mknod)
+            .expect_err("mknod refused the socket");
+        assert_eq!(
+            error.source_error().raw_os_error(),
+            Some(fast_io::errno::EPERM)
+        );
+        assert!(fs::symlink_metadata(&path).is_err(), "nothing was created");
+    }
+
+    // The bind fallback must not clear the name either.
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    #[test]
+    fn the_bind_fallback_keeps_an_existing_entry() {
+        let temp = test_support::create_tempdir();
+        let path = temp.path().join("taken");
+        fs::write(&path, b"kept").expect("occupy name");
+
+        create_special_node(&path, 0o600, true, refusing_mknod).expect_err("the name is taken");
+        assert_eq!(fs::read(&path).expect("file kept"), b"kept");
+    }
+
     // upstream returns the fallback's errno, not mknod's: mkfifo over an
     // existing name reports EEXIST although mknod said EPERM.
     #[cfg(unix)]
@@ -784,11 +849,11 @@ mod tests {
     }
 
     // upstream: syscall.c:1410-1414 - the sun_path length check runs before
-    // unlink(), so an over-long name is refused and an existing file there
-    // is left in place.
-    #[cfg(unix)]
+    // anything else, so an over-long name is refused and an existing file
+    // there is left in place.
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
     #[test]
-    fn an_over_long_socket_path_is_refused_before_anything_is_unlinked() {
+    fn an_over_long_socket_path_is_refused_and_keeps_an_existing_file() {
         let temp = test_support::create_tempdir();
         let path = temp
             .path()
@@ -948,31 +1013,24 @@ mod tests {
         assert!(message.contains(&device_path.display().to_string()));
     }
 
-    /// Under `--fake-super`, `create_fifo_with_fake_super` must never call
-    /// `mknod(2)`. Instead it creates a regular 0600 placeholder so the
-    /// destination's would-be metadata can be captured separately in the
-    /// `user.rsync.%stat` xattr.
-    /// // upstream: syscall.c:do_mknod() under am_root < 0
+    /// Under `--fake-super` no node is made: a regular 0600 placeholder stands
+    /// for the FIFO or socket, and its metadata goes to `user.rsync.%stat`.
+    /// upstream: syscall.c:do_mknod_at() under am_root < 0
     #[cfg(unix)]
     #[test]
-    fn fake_super_replaces_mkfifo_with_regular_placeholder() {
-        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    fn fake_super_replaces_a_node_with_a_regular_placeholder() {
+        use std::os::unix::fs::PermissionsExt;
 
         let temp = test_support::create_tempdir();
-        let source_path = temp.path().join("source");
-        fs::File::create(&source_path).expect("create source");
-        let metadata = fs::metadata(&source_path).expect("metadata");
-
-        let dest = temp.path().join("placeholder.fifo");
-        create_fifo_with_fake_super(&dest, &metadata, true).expect("placeholder created");
-
-        let dest_meta = fs::symlink_metadata(&dest).expect("placeholder metadata");
-        assert!(
-            dest_meta.file_type().is_file(),
-            "fake-super must create a regular file, not a fifo"
-        );
-        assert!(!dest_meta.file_type().is_fifo());
-        assert_eq!(dest_meta.permissions().mode() & 0o777, 0o600);
+        let name = Path::new("placeholder");
+        let dest = temp.path().join(name);
+        for mode in [fifo_mknod_mode(0o644), socket_mknod_mode(0o644)] {
+            create_node_beneath(None, temp.path(), name, &dest, mode, 0, true)
+                .expect("placeholder created");
+            let stat = fs::symlink_metadata(&dest).expect("placeholder metadata");
+            assert!(stat.file_type().is_file());
+            assert_eq!(stat.permissions().mode() & 0o777, 0o600);
+        }
     }
 
     /// Same invariant for `create_device_node_with_fake_super`: never
@@ -1002,28 +1060,26 @@ mod tests {
         assert_eq!(dest_meta.permissions().mode() & 0o777, 0o600);
     }
 
-    /// When fake-super is disabled, `create_fifo_with_fake_super` falls
-    /// through to the real mknod path (subject to the same platform
-    /// availability as `create_fifo`).
+    /// Without fake-super the same call makes the real node.
     #[cfg(unix)]
     #[test]
-    fn create_fifo_with_fake_super_disabled_creates_real_fifo() {
-        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    fn a_node_beneath_its_parent_has_the_requested_type() {
+        use std::os::unix::fs::FileTypeExt;
 
         let temp = test_support::create_tempdir();
-        let source_path = temp.path().join("source");
-        fs::File::create(&source_path).expect("create source");
-        let mut permissions = fs::metadata(&source_path).expect("metadata").permissions();
-        permissions.set_mode(0o640);
-        fs::set_permissions(&source_path, permissions).expect("set permissions");
-        let metadata = fs::metadata(&source_path).expect("metadata after permissions");
+        let place = |name: &'static str| (Path::new(name), temp.path().join(name));
+        let (name, fifo) = place("fifo");
+        let mode = fifo_mknod_mode(0o640);
+        create_node_beneath(None, temp.path(), name, &fifo, mode, 0, false).expect("fifo");
+        let (name, sock) = place("sock");
+        let mode = socket_mknod_mode(0o640);
+        create_node_beneath(None, temp.path(), name, &sock, mode, 0, false).expect("socket");
 
-        let dest = temp.path().join("real.fifo");
-        create_fifo_with_fake_super(&dest, &metadata, false).expect("real fifo created");
-
-        let dest_meta = fs::symlink_metadata(&dest).expect("fifo metadata");
-        assert!(dest_meta.file_type().is_fifo());
+        let kind = |path: &Path| fs::symlink_metadata(path).expect("node").file_type();
+        assert!(kind(&fifo).is_fifo());
+        assert!(kind(&sock).is_socket());
     }
+
     // upstream: syscall.c:1484-1496 do_mknod_at() - the fake-super placeholder
     // is opened with O_NOFOLLOW, so a symlink planted at the leaf cannot
     // redirect the create into the file it names.
@@ -1040,7 +1096,7 @@ mod tests {
         let source = dir.path().join("source");
         fs::write(&source, b"").expect("write source");
         let meta = fs::metadata(&source).expect("stat source");
-        let error = create_fifo_with_fake_super(&dest, &meta, true)
+        let error = create_device_node_with_fake_super(&dest, &meta, true)
             .expect_err("a planted leaf symlink must not be followed");
         assert_eq!(
             error.source_error().raw_os_error(),
