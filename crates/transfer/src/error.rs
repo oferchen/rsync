@@ -263,8 +263,8 @@ pub fn flush_retry<W: Write>(writer: &mut W) -> io::Result<()> {
 /// # Mapping Rules
 ///
 /// - a tagged [`protocol::ProtocolViolation`] - `RERR_PROTOCOL` (2)
-/// - a tagged [`protocol::SyntaxViolation`] or a [`metadata::CopyAsError`] -
-///   `RERR_SYNTAX` (1)
+/// - a tagged [`protocol::SyntaxViolation`], a [`metadata::CopyAsError`] or a
+///   [`crate::OptionsRejected`] - `RERR_SYNTAX` (1)
 /// - a tagged [`crate::VersionExchangeError`] - `RERR_STREAMIO` (12), whatever
 ///   the errno: the version exchange runs through io.c safe_write()/safe_read()
 ///   (io.c:401-405, io.c:356-358), not perform_io()'s `RERR_SOCKETIO` arm
@@ -306,7 +306,9 @@ pub fn rerr_for_io_error(error: &io::Error) -> i32 {
     // tag it would fall through to the `_ => RERR_FILEIO` arm. A `--copy-as`
     // failure is one too (main.c:253-318 become_copy_as_user()).
     if error.get_ref().is_some_and(|inner| {
-        inner.is::<protocol::SyntaxViolation>() || inner.is::<metadata::CopyAsError>()
+        inner.is::<protocol::SyntaxViolation>()
+            || inner.is::<metadata::CopyAsError>()
+            || inner.is::<crate::OptionsRejected>()
     }) {
         return 1;
     }
