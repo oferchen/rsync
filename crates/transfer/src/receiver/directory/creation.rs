@@ -92,9 +92,8 @@ fn pre_transfer_stat(
 /// it, with the real mode restored afterward by `touch_up_dirs`.
 ///
 /// Mirrors upstream `generator.c:1941-1949`: when the receiver is not root,
-/// is not running `--fake-super`, is preserving permissions, and the target
-/// directory mode lacks full user `rwx` (`(mode & S_IRWXU) != S_IRWXU`), the
-/// generator chmods the directory to `mode | S_IRWXU` so `mkstemp()` can
+/// is not running `--fake-super`, and the target directory mode lacks full
+/// user `rwx` (`(mode & S_IRWXU) != S_IRWXU`), the generator chmods the directory to `mode | S_IRWXU` so `mkstemp()` can
 /// create temp files inside it, then sets `need_retouch_dir_perms` so the
 /// restrictive mode is reinstated at the end of the transfer
 /// (`generator.c:2594`, `fix_dir_perms`). Without this, a source
@@ -102,22 +101,33 @@ fn pre_transfer_stat(
 /// destination directory unwritable and every file transfer into it fails
 /// with `mkstemp ... Permission denied`.
 ///
-/// This `--perms` arm is a separate chmod after the `-p` apply, as upstream's
-/// is, so a refusal gets its own line (`raise_dir_for_transfer`); the
-/// `!preserve_perms` arm instead raises inside the `dest_mode()` apply
-/// (`metadata::apply_permissions_from_entry`) and its
-/// restore is recorded via [`ReceiverContext::record_dir_perm_restore`].
+/// This is a separate chmod after the attributes are set, as upstream's is, so
+/// a refusal gets its own line (`raise_dir_for_transfer`). Without `--perms`
+/// the apply itself also raises (`metadata::apply_permissions_from_entry`), and
+/// its restore is recorded via [`ReceiverContext::record_dir_perm_restore`].
 #[cfg(unix)]
-fn dir_needs_writable_transfer_mode(
-    preserve_perms: bool,
-    fake_super: bool,
-    real_mode: u32,
-) -> bool {
-    preserve_perms
-        && !fake_super
+fn dir_needs_writable_transfer_mode(fake_super: bool, real_mode: u32) -> bool {
+    !fake_super
         && !metadata::am_root()
         // upstream: generator.c:1941 - (file->mode & S_IRWXU) != S_IRWXU
         && (real_mode & 0o700) != 0o700
+}
+
+/// The permission bits of a directory whose raise has to be checked: the
+/// entry's with `--perms`, and without it the ones an existing directory keeps
+/// (rsync.c:470-480 `dest_mode()`). `None` for a directory this run makes
+/// without `--perms`: it is our own, so the raise in the apply is not refused.
+#[cfg(unix)]
+fn raise_base_mode(
+    preserve_perms: bool,
+    entry: &FileEntry,
+    pre_transfer: Option<&fast_io::EntryMetadata>,
+) -> Option<u32> {
+    if preserve_perms {
+        Some(entry.permissions())
+    } else {
+        pre_transfer.map(|existing| existing.mode() & 0o7777)
+    }
 }
 
 impl ReceiverContext {
@@ -744,14 +754,15 @@ impl ReceiverContext {
         for (dir_path, entry, _, pre_transfer) in &entry_snapshots {
             self.record_dir_perm_restore(dir_path, entry, metadata_opts, pre_transfer.as_ref());
         }
-        // The `--perms` raise runs after each directory's attributes are set,
-        // in flist order, as `recv_generator()` does.
+        // The raise runs after each directory's attributes are set, in flist
+        // order, as `recv_generator()` does.
         #[cfg(unix)]
         let mut raises = entry_snapshots
             .iter()
-            .map(|(dir_path, entry, _, _)| {
-                dir_needs_writable_transfer_mode(preserve_perms, fake_super, entry.permissions())
-                    .then(|| (dir_path.clone(), entry.permissions()))
+            .map(|(dir_path, entry, _, pre_transfer)| {
+                raise_base_mode(preserve_perms, entry, pre_transfer.as_ref())
+                    .filter(|&mode| dir_needs_writable_transfer_mode(fake_super, mode))
+                    .map(|mode| (dir_path.clone(), mode))
             })
             .collect::<Vec<_>>()
             .into_iter();
@@ -1312,6 +1323,8 @@ impl ReceiverContext {
         // apply below raises the directory to owner-rwx.
         #[cfg(unix)]
         self.record_dir_perm_restore(dir_path, entry, metadata_opts, pre_transfer.as_ref());
+        #[cfg(unix)]
+        let raise_from = raise_base_mode(metadata_opts.permissions(), entry, pre_transfer.as_ref());
         // upstream: generator.c:1932 - set_file_attrs() gets the existing
         // dir's stat, so same_mtime() skips a time it already carries.
         if let Err(e) = apply_metadata_with_pre_transfer_stat(
@@ -1386,12 +1399,10 @@ impl ReceiverContext {
         }
 
         #[cfg(unix)]
-        if dir_needs_writable_transfer_mode(
-            metadata_opts.permissions(),
-            metadata_opts.fake_super_enabled(),
-            entry.permissions(),
-        ) {
-            self.raise_dir_for_transfer(writer, sandbox, dest_dir, dir_path, entry.permissions());
+        if let Some(mode) = raise_from.filter(|&mode| {
+            dir_needs_writable_transfer_mode(metadata_opts.fake_super_enabled(), mode)
+        }) {
+            self.raise_dir_for_transfer(writer, sandbox, dest_dir, dir_path, mode);
         }
     }
 
@@ -2524,25 +2535,35 @@ mod touch_up_dirs_tests {
         );
     }
 
-    /// The writable-transfer helper mirrors upstream's `dir_tweaking` gate
-    /// (`generator.c:1904`): only a non-root receiver preserving perms on a
-    /// directory that lacks full user `rwx` needs the transient `u+rwx`.
+    /// The raise gate mirrors upstream's (`generator.c:1941`): a non-root
+    /// receiver without `--fake-super`, and a directory that lacks full user
+    /// `rwx`. It has no `--perms` condition; that option only decides which mode
+    /// is tested, the entry's or the one an existing directory keeps.
     #[cfg(unix)]
     #[test]
     fn writable_transfer_mode_helper_matches_upstream_gate() {
+        use std::os::unix::fs::PermissionsExt;
+
         let root = metadata::am_root();
-        // A read-only dir needs the tweak only when non-root + preserving perms.
+        assert_eq!(super::dir_needs_writable_transfer_mode(false, 0o555), !root);
+        assert!(!super::dir_needs_writable_transfer_mode(false, 0o755));
+        assert!(!super::dir_needs_writable_transfer_mode(true, 0o555));
+
+        let dir = test_support::create_tempdir();
+        let existing = dir.path().join("d");
+        fs::create_dir(&existing).unwrap();
+        fs::set_permissions(&existing, fs::Permissions::from_mode(0o577)).unwrap();
+        let stat = fast_io::EntryMetadata::from(fs::metadata(&existing).unwrap());
+        let entry = FileEntry::new_directory("d".into(), 0o755);
         assert_eq!(
-            super::dir_needs_writable_transfer_mode(true, false, 0o555),
-            !root
+            super::raise_base_mode(true, &entry, Some(&stat)),
+            Some(0o755)
         );
-        // A dir that already has full user rwx never needs the tweak.
-        assert!(!super::dir_needs_writable_transfer_mode(true, false, 0o755));
-        // Not preserving perms, or --fake-super, disables the tweak.
-        assert!(!super::dir_needs_writable_transfer_mode(
-            false, false, 0o555
-        ));
-        assert!(!super::dir_needs_writable_transfer_mode(true, true, 0o555));
+        assert_eq!(
+            super::raise_base_mode(false, &entry, Some(&stat)),
+            Some(0o577)
+        );
+        assert_eq!(super::raise_base_mode(false, &entry, None), None);
     }
 
     /// Regression for the `mkstemp ... Permission denied` (#250) data bug: a
