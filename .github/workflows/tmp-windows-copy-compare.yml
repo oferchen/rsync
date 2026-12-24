@@ -23,19 +23,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          path: scripts
 
       - name: Check out the build
         shell: bash
         run: |
           git config --global core.autocrlf false
-          sha=$(git -C scripts rev-parse "$MASTER^{commit}")
-          git clone -q scripts tree
-          git -C tree checkout -q "$sha"
-          git -C tree log --oneline -1
+          sha=$(git rev-parse "$MASTER^{commit}")
+          git clone -q . "$RUNNER_TEMP/tree"
+          git -C "$RUNNER_TEMP/tree" checkout -q "$sha"
+          git -C "$RUNNER_TEMP/tree" log --oneline -1
 
       - name: Install Rust (stable)
-        uses: ./tree/.github/actions/rust-toolchain
+        uses: ./.github/actions/rust-toolchain
         with:
           channel: stable
 
@@ -44,16 +43,16 @@ jobs:
         env:
           AWS_LC_SYS_PREBUILT_NASM: "1"
         run: |
-          cd tree
+          cd "$RUNNER_TEMP/tree"
           cargo build --locked --release -p bin --bin oc-rsync
           cp target/release/oc-rsync.exe "$RUNNER_TEMP/master.exe"
           "$RUNNER_TEMP/master.exe" --version | head -1
 
       - name: Table
         shell: pwsh
-        run: python scripts/tools/windows_copy_compare.py table "master=$env:RUNNER_TEMP\master.exe"
+        run: python tools/windows_copy_compare.py table "master=$env:RUNNER_TEMP\master.exe"
 
       # The same build twice shows how much the runner varies by itself.
       - name: Speed
         shell: pwsh
-        run: python scripts/tools/windows_copy_compare.py speed 7 "master=$env:RUNNER_TEMP\master.exe" "again=$env:RUNNER_TEMP\master.exe"
+        run: python tools/windows_copy_compare.py speed 7 "master=$env:RUNNER_TEMP\master.exe" "again=$env:RUNNER_TEMP\master.exe"
