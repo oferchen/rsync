@@ -420,6 +420,11 @@ impl CopyContext<'_> {
     /// `false` when the probe succeeds, so that nothing is wrong with the
     /// parent itself.
     ///
+    /// A parent that is itself a dangling symlink is not reported either:
+    /// `make_path()` takes the `EEXIST` of its `mkdir` for an existing
+    /// directory unless the name resolves to something else
+    /// (`util1.c:241-251`), and returns success.
+    ///
     /// upstream: `generator.c:1735-1763` - the check runs for the first of
     /// consecutive entries with the same `parent_dirname`, so one directory
     /// is reported once.
@@ -427,7 +432,9 @@ impl CopyContext<'_> {
         if self.refused_parents.contains(parent) {
             return true;
         }
-        let parent_error = self.confined_probe(parent, true);
+        let parent_error = self.confined_probe(parent, true).filter(|error| {
+            error.kind() != io::ErrorKind::NotFound || self.confined_probe(parent, false).is_some()
+        });
         if let Some(error) = &parent_error {
             self.refused_parents.insert(parent.to_path_buf());
             let what = format!(
@@ -438,6 +445,25 @@ impl CopyContext<'_> {
             super::executor::report_generator_failure(self, &what, shown.as_ref().unwrap_or(error));
         }
         parent_error.is_some()
+    }
+
+    /// The refusal of `destination`'s parent that keeps `--existing` from
+    /// skipping an entry whose parent is pending.
+    ///
+    /// upstream: `generator.c:1794-1801` - `--existing` skips an entry only when
+    /// its stat failed with `ENOENT`. Behind a refused parent it failed with
+    /// `ELOOP`, so the creation is tried and its failure reported. A dry run
+    /// creates nothing and reports nothing.
+    pub(in crate::local_copy) fn refused_pending_parent(
+        &self,
+        destination: &Path,
+    ) -> Option<io::Error> {
+        if !self.existing_only_enabled() || self.mode.is_dry_run() {
+            return None;
+        }
+        fast_io::destination_at::symlink_metadata_secure(destination.parent()?)
+            .err()
+            .filter(fast_io::is_symlink_refusal)
     }
 
     /// Returns whether an ancestor of `destination` not yet prepared this run is
