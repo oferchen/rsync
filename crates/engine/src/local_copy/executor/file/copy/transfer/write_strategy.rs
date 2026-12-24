@@ -250,7 +250,6 @@ fn open_named_temp(
         context.temp_directory_path(),
         Some(context.destination_root()),
     )?;
-    context.anchor_commit(&mut new_guard);
     if partial_dir_basis {
         new_guard.set_partial_dir_basis();
     }
@@ -359,13 +358,12 @@ pub(in crate::local_copy) fn open_destination_writer(
                 record_path.display(),
                 partial_file.display()
             );
-            let (mut new_guard, file) = DestinationWriteGuard::new_one_inplace(
+            let (new_guard, file) = DestinationWriteGuard::new_one_inplace(
                 destination,
                 partial_file,
                 partial_dir,
                 Some(context.destination_root()),
             )?;
-            context.anchor_commit(&mut new_guard);
             *staging_path = Some(new_guard.staging_path().to_path_buf());
             *guard = Some(new_guard);
             Ok(file)
@@ -396,10 +394,7 @@ pub(in crate::local_copy) fn open_destination_writer(
             #[cfg(unix)]
             let direct = fast_io::confined_create_new(context.destination_root(), destination);
             #[cfg(not(unix))]
-            let direct = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(destination);
+            let direct = fast_io::entry_fs::create_new(destination);
             match direct {
                 Ok(file) => Ok(file),
                 Err(error) => {

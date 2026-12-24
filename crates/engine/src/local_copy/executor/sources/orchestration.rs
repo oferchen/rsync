@@ -718,10 +718,7 @@ pub(crate) fn copy_sources(
                 && enters_root(&destination_state, destination_root_created, context.mode())
                 && !context.list_only_enabled()
             {
-                entry_error = context.mark_root_entered().err().map(|error| {
-                    let entry = DestinationEntry::Existing;
-                    LocalCopyError::destination_entry_failed(entry, destination_path, error)
-                });
+                context.mark_root_entered();
             }
             // upstream: main.c:1248-1250 do_server_recv() - a local copy's
             // receiver runs get_local_name(), then check_alt_basis_dirs(), on

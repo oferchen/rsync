@@ -7,7 +7,6 @@
 // upstream: receiver.c - temp file naming, util1.c:partial_dir_fname()
 
 use std::ffi::OsStr;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::local_copy::LocalCopyError;
@@ -36,7 +35,7 @@ pub(crate) fn partial_directory_destination_path(
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         parent.join(partial_dir)
     };
-    fs::create_dir_all(&base_dir)
+    fast_io::entry_fs::create_dir_all(&base_dir)
         .map_err(|error| LocalCopyError::io("create partial directory", base_dir.clone(), error))?;
     let file_name = destination.file_name().map_or_else(
         || OsStr::new("partial").to_os_string(),

@@ -587,8 +587,10 @@ fn copy_directory_recursive_inner(
                     }
                     None => return Err(error),
                 },
-                _ if context.implied_dirs_enabled() => fs::create_dir_all(destination),
-                _ => fs::create_dir(destination),
+                _ if context.implied_dirs_enabled() => {
+                    fast_io::entry_fs::create_dir_all(destination)
+                }
+                _ => fast_io::entry_fs::create_dir(destination),
             };
             if let Err(error) = created {
                 // upstream: generator.c:1910-1924 - the failed mkdir is the

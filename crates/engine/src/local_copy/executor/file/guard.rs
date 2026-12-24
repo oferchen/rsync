@@ -17,6 +17,7 @@ use crate::local_copy::LocalCopyError;
 use super::super::super::NEXT_TEMP_FILE_ID;
 use super::paths::{partial_dir_fname, temp_name_with_suffix};
 use crate::CleanupManager;
+use fast_io::entry_fs;
 
 /// Where an interrupted `--partial` temp file is finalised, and how the temp is
 /// cleaned up on failure. Mirrors upstream's `keep_partial`/`partial_dir`
@@ -184,7 +185,7 @@ fn temp_suffix() -> String {
 /// Returns an error if the file exists but cannot be removed due to permissions
 /// or other I/O errors.
 pub fn remove_existing_destination(path: &Path) -> Result<(), LocalCopyError> {
-    match fs::remove_file(path) {
+    match entry_fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(LocalCopyError::io(
@@ -201,23 +202,19 @@ pub fn remove_existing_destination(path: &Path) -> Result<(), LocalCopyError> {
 /// since this is called during error recovery where the original error takes
 /// priority.
 pub fn remove_incomplete_destination(destination: &Path) {
-    if let Err(error) = fs::remove_file(destination)
+    if let Err(error) = entry_fs::remove_file(destination)
         && error.kind() != io::ErrorKind::NotFound
     {
         // Preserve the original error from the transfer attempt.
     }
 }
 
-/// Creates the staging temp file with `create_new` semantics, reparse-point
-/// hardened on Windows.
+/// Creates the staging temp file with `create_new` semantics.
 ///
-/// On Windows the create routes through `fast_io::create_new_no_follow`
-/// (`CREATE_NEW` + `FILE_FLAG_OPEN_REPARSE_POINT`, the analog of `O_EXCL |
-/// O_NOFOLLOW`), so a symlink/junction pre-planted at the temp leaf is opened as
-/// the reparse point itself (and `CREATE_NEW` fails) rather than traversed,
-/// closing the CVE-2024-12747 residual on the temp-create side. This mirrors the
-/// transfer receiver's `temp_guard::try_create_new`. On every other platform it
-/// is the plain `create_new` open the local-copy guard has always used.
+/// On Windows `entry_fs::create_new` creates it in the open directory of the
+/// destination and never through a symlink or junction planted at its name
+/// (CVE-2024-12747).
+///
 /// Exclusively creates the staging temp, resolving through the ownership walk
 /// when the operator named a `--temp-dir`.
 ///
@@ -243,9 +240,8 @@ pub fn remove_incomplete_destination(destination: &Path) {
 fn create_new_temp(path: &Path, operator_path: bool) -> io::Result<fs::File> {
     #[cfg(windows)]
     {
-        // Windows was already hardened here; the walk is the Unix counterpart.
         let _ = operator_path;
-        fast_io::create_new_no_follow(path)
+        entry_fs::create_new(path)
     }
     #[cfg(not(windows))]
     {
@@ -259,17 +255,14 @@ fn create_new_temp(path: &Path, operator_path: bool) -> io::Result<fs::File> {
     }
 }
 
-/// Renames the staging temp onto the destination, reparse-point hardened on
-/// Windows and io_uring-accelerated on Linux.
+/// Renames the staging temp onto the destination, held to it on Windows and
+/// io_uring-accelerated on Linux.
 ///
-/// On Windows the rename routes through `fast_io::rename_no_follow`, which
-/// validates and pins the destination parent as a real directory (not a
-/// junction/mount-point swap) and renames the temp file by handle, so a
-/// concurrent reparse-point swap on the commit parent between temp-create and
-/// rename cannot redirect the committed file outside the destination tree
-/// (CVE-2024-12747 residual). This mirrors the transfer disk-commit
-/// `temp_guard::commit_rename_no_follow`. On other platforms it prefers an
-/// `IORING_OP_RENAMEAT` SQE, falling back to `std::fs::rename`.
+/// On Windows `entry_fs::commit` renames by handle into the open directory of
+/// the destination, so a directory that is replaced by a junction between the
+/// create and the commit does not lead the file elsewhere (CVE-2024-12747). On
+/// other platforms it prefers an `IORING_OP_RENAMEAT` SQE, falling back to
+/// `std::fs::rename`.
 ///
 /// `replace_existing` is always `true`: upstream `do_rename` overwrites the
 /// destination, matching `std::fs::rename`'s replace semantics.
@@ -301,7 +294,7 @@ fn hardened_rename(
     #[cfg(windows)]
     {
         let _ = dest_root;
-        fast_io::rename_no_follow(temp_path, final_path, true)
+        entry_fs::commit(temp_path, final_path)
     }
     #[cfg(not(windows))]
     {
@@ -336,20 +329,14 @@ fn cross_device_move(
     fast_io::confined_copy_then_unlink(dest_root, temp_path, final_path, false)
 }
 
-/// Non-Unix arm of [`cross_device_move`]: no `*at` resolver exists, so the
-/// destination is cleared and the bytes copied by path.
+/// Non-Unix arm of [`cross_device_move`].
 #[cfg(not(unix))]
 fn cross_device_move(
     temp_path: &Path,
     final_path: &Path,
     _dest_root: Option<&Path>,
 ) -> io::Result<()> {
-    match fs::remove_file(final_path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    fs::copy(temp_path, final_path)?;
-    fs::remove_file(temp_path)
+    entry_fs::commit_by_copy(temp_path, final_path)
 }
 
 /// Whether a `linkat(2)` failure means the platform cannot publish an anonymous
@@ -539,10 +526,6 @@ pub struct DestinationWriteGuard {
     /// Root of the destination tree, when the caller knows one. Confines the
     /// commit rename; see [`hardened_rename`].
     dest_root: Option<PathBuf>,
-    /// Name for the commit rename when the parent directory is an entered root
-    /// that is a symlink; see [`resolve_parent`](Self::resolve_parent).
-    #[cfg(windows)]
-    resolved_path: Option<PathBuf>,
 }
 
 impl DestinationWriteGuard {
@@ -638,8 +621,6 @@ impl DestinationWriteGuard {
                             committed: false,
                             keep_on_abort: false,
                             dest_root: dest_root.map(Path::to_path_buf),
-                            #[cfg(windows)]
-                            resolved_path: None,
                         },
                         file,
                     ));
@@ -738,40 +719,9 @@ impl DestinationWriteGuard {
                 // no abort ever unlinks it.
                 keep_on_abort: true,
                 dest_root: dest_root.map(Path::to_path_buf),
-                #[cfg(windows)]
-                resolved_path: None,
             },
             file,
         ))
-    }
-
-    /// Commits below `resolved` when the file's own directory is `link`, the
-    /// entered transfer root.
-    ///
-    /// `fast_io::rename_no_follow` refuses a reparse point as the parent, which
-    /// is what a symlinked root is. `resolved` was looked up once, when the root
-    /// was entered. Below any other directory nothing changes, and a directory
-    /// swapped for a link during the run is still refused.
-    ///
-    /// upstream: main.c:775-781 - the root is entered through its link and is
-    /// `.` from then on.
-    #[cfg(windows)]
-    pub(crate) fn resolve_parent(&mut self, link: &Path, resolved: &Path) {
-        if self.final_path.parent() == Some(link)
-            && let Some(name) = self.final_path.file_name()
-        {
-            self.resolved_path = Some(resolved.join(name));
-        }
-    }
-
-    /// The path every step of the commit writes: the rename, the removal of what
-    /// is in its way, and the copy across filesystems. Messages use `final_path`.
-    fn rename_target(&self) -> &Path {
-        #[cfg(windows)]
-        if let Some(resolved) = &self.resolved_path {
-            return resolved;
-        }
-        &self.final_path
     }
 
     /// Creates a write guard backed by an anonymous `O_TMPFILE` file descriptor.
@@ -812,8 +762,6 @@ impl DestinationWriteGuard {
                 committed: false,
                 keep_on_abort: false,
                 dest_root: dest_root.map(Path::to_path_buf),
-                #[cfg(windows)]
-                resolved_path: None,
             },
             writer,
         ))
@@ -1011,10 +959,10 @@ impl DestinationWriteGuard {
                             && if remove_dir.is_some() {
                                 fast_io::destination_at::remove_file_secure(&file).is_ok()
                             } else {
-                                fs::remove_file(&file).is_ok()
+                                entry_fs::remove_file(&file).is_ok()
                             };
                         if consumed && let Some(dir) = remove_dir {
-                            let _ = crate::local_copy::executor::remove_own_dir(dir);
+                            let _ = entry_fs::remove_dir(dir);
                         }
                     }
                     // upstream: receiver.c:1308-1316 - under `one_inplace`
@@ -1025,7 +973,7 @@ impl DestinationWriteGuard {
                     Some(PartialKind::OneInplace { remove_dir, .. }) => {
                         CleanupManager::global().unregister_partial(&temp_path);
                         if let Some(dir) = remove_dir {
-                            let _ = crate::local_copy::executor::remove_own_dir(dir);
+                            let _ = entry_fs::remove_dir(dir);
                         }
                     }
                     Some(PartialKind::Discard) => {
@@ -1056,20 +1004,18 @@ impl DestinationWriteGuard {
     /// Returns `true` when commit used a cross-device copy instead of rename.
     ///
     /// The rename dispatch and the EXDEV detection share the transfer
-    /// disk-commit path's robust primitives: on Windows the commit routes
-    /// through `fast_io::rename_no_follow` (handle-anchored, reparse-point
-    /// hardened - CVE-2024-12747 residual) and the cross-device fallback is
+    /// disk-commit path's robust primitives: the cross-device fallback is
     /// keyed on [`fast_io::is_cross_device`] (raw `ERROR_NOT_SAME_DEVICE` = 17
     /// on Windows / `EXDEV` on Unix), the single source of truth, so this guard
     /// and the transfer commit harden the same operation identically.
     fn commit_named_temp_file(&self, temp_path: PathBuf) -> Result<bool, LocalCopyError> {
         let mut tries = 4u32;
         loop {
-            match hardened_rename(&temp_path, self.rename_target(), self.dest_root.as_deref()) {
+            match hardened_rename(&temp_path, &self.final_path, self.dest_root.as_deref()) {
                 Ok(()) => return Ok(false),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     self.clear_rename_target()?;
-                    hardened_rename(&temp_path, self.rename_target(), self.dest_root.as_deref())
+                    hardened_rename(&temp_path, &self.final_path, self.dest_root.as_deref())
                         .map_err(|rename_error| self.rename_failure(&temp_path, rename_error))?;
                     return Ok(false);
                 }
@@ -1081,7 +1027,7 @@ impl DestinationWriteGuard {
                     self.clear_rename_target()?;
                 }
                 Err(error) if fast_io::is_cross_device(&error) => {
-                    cross_device_move(&temp_path, self.rename_target(), self.dest_root.as_deref())
+                    cross_device_move(&temp_path, &self.final_path, self.dest_root.as_deref())
                         .map_err(|copy_error| {
                             // upstream: rsync.c:919-921 - `copy %s -> "%s"`
                             // when robust_rename() fell back to a copy.
@@ -1104,10 +1050,9 @@ impl DestinationWriteGuard {
         }
     }
 
-    /// Removes what holds the final name, at the path the rename uses; an error
-    /// names the destination as the user gave it.
+    /// Removes what holds the final name.
     fn clear_rename_target(&self) -> Result<(), LocalCopyError> {
-        match fs::remove_file(self.rename_target()) {
+        match entry_fs::remove_file(&self.final_path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(LocalCopyError::io(
                 "remove existing destination",
                 self.final_path.clone(),
@@ -1835,10 +1780,8 @@ mod tests {
 
     /// CVE-2024-12747 residual: a junction swapped onto the destination parent
     /// between temp-create and commit must not redirect the committed file into
-    /// an attacker-controlled tree. The engine guard now anchors the commit
-    /// rename through `fast_io::rename_no_follow` (the same primitive the
-    /// transfer disk-commit path uses), which validates and pins the destination
-    /// parent as a real directory and refuses a reparse point. Junctions are
+    /// an attacker-controlled tree. No destination was entered here, so
+    /// `entry_fs::commit` refuses a parent that is a reparse point. Junctions are
     /// created without privilege, so this runs on unprivileged Windows CI; if
     /// even the junction fallback is unavailable the test skips.
     #[cfg(windows)]
@@ -1884,11 +1827,11 @@ mod tests {
         );
     }
 
-    /// A symlinked transfer root that was entered is the one reparse point a
-    /// commit goes through, by the path found on entry: a root link that leads
-    /// elsewhere by then changes nothing, also for the copy across filesystems.
-    /// A link at any other directory is refused, and so is a junction that took
-    /// the place of the entered directory. No message shows the resolved path.
+    /// A symlinked transfer root is followed when it is entered, and the
+    /// directory found then receives the file, also for the copy across
+    /// filesystems: neither another link at the name of the root nor a junction
+    /// in the place of the moved directory changes that. A link at any other
+    /// directory is refused, and so is a root that was not entered.
     #[cfg(windows)]
     #[test]
     fn a_commit_goes_through_the_entered_root_only() {
@@ -1910,14 +1853,7 @@ mod tests {
                 false,
                 false,
             ),
-            (
-                "directory swapped",
-                "f",
-                true,
-                Swap::Directory,
-                false,
-                false,
-            ),
+            ("directory swapped", "f", true, Swap::Directory, false, true),
             ("link swapped", "f", true, Swap::Link, false, true),
             ("copy", "f", true, Swap::None, true, true),
             ("copy, link swapped", "f", true, Swap::Link, true, true),
@@ -1934,15 +1870,14 @@ mod tests {
             };
             plant(&real, &link);
             plant(&other, &real.join("sub"));
-            let resolved = fs::canonicalize(&link).expect("resolve");
 
             // A temp file elsewhere is found whatever the root leads to, so only
             // the path of the final name decides.
-            let (mut guard, mut out) =
+            let (guard, mut out) =
                 DestinationWriteGuard::new(&link.join(file), false, None, Some(&stage))
                     .expect("guard");
             if entered {
-                guard.resolve_parent(&link, &resolved);
+                fast_io::confinement::set_entered_destination(&link).expect("enter");
             }
             out.write_all(b"new").expect("write");
             drop(out);
@@ -1971,11 +1906,7 @@ mod tests {
             if result.is_ok() != commits {
                 failures.push(format!("{case}: {result:?}"));
             }
-            if let Err(error) = &result
-                && format!("{error} {error:?}").contains(r"\\?\")
-            {
-                failures.push(format!("{case}: the resolved path is shown: {error:?}"));
-            }
+            fast_io::confinement::clear_entered_destination();
             let landed = fs::read(root.join("f")).ok();
             if landed.as_deref() != commits.then_some(b"new".as_slice()) {
                 failures.push(format!("{case}: the root holds {landed:?}"));

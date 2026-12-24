@@ -58,14 +58,13 @@ pub(in crate::local_copy) fn copy_special_as_regular_file(
             .open(destination)
             .map_err(|error| LocalCopyError::io("copy file", destination, error))?;
     } else {
-        let (mut new_guard, _file) = DestinationWriteGuard::new_confined(
+        let (new_guard, _file) = DestinationWriteGuard::new_confined(
             destination,
             partial_enabled,
             context.partial_directory_path(),
             context.temp_directory_path(),
             Some(context.destination_root()),
         )?;
-        context.anchor_commit(&mut new_guard);
         guard = Some(new_guard);
     }
 

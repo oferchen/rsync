@@ -87,22 +87,6 @@ pub(crate) fn remove_destination_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Removes an empty directory that this run made or used up, such as a
-/// relative `--partial-dir`, which may name a place outside the destination.
-/// On Windows it goes through the open parent directory: the copy may hold the
-/// directory itself.
-pub(crate) fn remove_own_dir(path: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use fast_io::destination_at::{Removal, remove_secure};
-        remove_secure(path, Removal::Directory)
-    }
-    #[cfg(not(windows))]
-    {
-        fs::remove_dir(path)
-    }
-}
-
 /// [`std::fs::remove_dir_all`], as [`remove_destination_file`].
 pub(crate) fn remove_destination_tree(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
@@ -113,26 +97,6 @@ pub(crate) fn remove_destination_tree(path: &Path) -> io::Result<()> {
     #[cfg(not(windows))]
     {
         fs::remove_dir_all(path)
-    }
-}
-
-/// Removes what stands at the name of a backup: a directory with its contents
-/// when `tree` is set, else a file. On Windows an entry below the destination
-/// goes through its open parent directory; a `--backup-dir` elsewhere is used
-/// by its path.
-pub(crate) fn remove_stale_backup(path: &Path, tree: bool) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use fast_io::destination_at::{Removal, remove_secure};
-        remove_secure(path, if tree { Removal::Tree } else { Removal::File })
-    }
-    #[cfg(not(windows))]
-    {
-        if tree {
-            fs::remove_dir_all(path)
-        } else {
-            fs::remove_file(path)
-        }
     }
 }
 

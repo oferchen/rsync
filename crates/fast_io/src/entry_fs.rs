@@ -1,0 +1,201 @@
+//! The calls of [`std::fs`] that make, move and remove names, for entries of
+//! the destination.
+//!
+//! On Windows an entry below the entered destination is reached through its
+//! open parent directory, so a directory that is replaced by a link during the
+//! run leads no call elsewhere. A path that lies elsewhere, such as an absolute
+//! `--backup-dir`, and every path under `--insecure-links` is used as it is. On
+//! other systems these are the functions of `std` themselves: Unix has its own
+//! confined calls, and what is left uses a path there.
+
+#[cfg(not(windows))]
+pub use std::fs::{
+    create_dir, create_dir_all, hard_link, remove_dir, remove_dir_all, remove_file, rename,
+};
+
+#[cfg(windows)]
+pub use held::{
+    commit, commit_by_copy, create_dir, create_dir_all, create_new, hard_link, remove_dir,
+    remove_dir_all, remove_file, rename,
+};
+
+#[cfg(windows)]
+mod held {
+    use std::fs::File;
+    use std::io;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
+    };
+
+    use crate::destination_at::{Removal, metadata_secure, remove_secure};
+    use crate::win_at::{self, Kind, Leaf, New};
+    use crate::win_dest_walk::Outside;
+    use crate::win_held_dir::{self, ParentLink};
+
+    /// [`std::fs::remove_file`].
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a link in the path ([`crate::is_symlink_refusal`]) or the
+    /// error of the call. So it is for every function here.
+    pub fn remove_file(path: &Path) -> io::Result<()> {
+        remove_secure(path, Removal::File)
+    }
+
+    /// [`std::fs::remove_dir`].
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`].
+    pub fn remove_dir(path: &Path) -> io::Result<()> {
+        remove_secure(path, Removal::Directory)
+    }
+
+    /// [`std::fs::remove_dir_all`]; below the destination each entry is tried
+    /// once.
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`].
+    pub fn remove_dir_all(path: &Path) -> io::Result<()> {
+        remove_secure(path, Removal::Tree)
+    }
+
+    /// [`std::fs::create_dir`].
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`].
+    pub fn create_dir(path: &Path) -> io::Result<()> {
+        match win_held_dir::entry(path, Outside::Allowed)? {
+            Some((parent, name)) => win_at::create(&parent, &name, New::Directory).map(drop),
+            None => std::fs::create_dir(path),
+        }
+    }
+
+    /// [`std::fs::create_dir_all`].
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`].
+    pub fn create_dir_all(path: &Path) -> io::Result<()> {
+        if path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        let made = match (create_dir(path), path.parent()) {
+            (Err(error), Some(above)) if error.kind() == io::ErrorKind::NotFound => {
+                create_dir_all(above)?;
+                create_dir(path)
+            }
+            (made, _) => made,
+        };
+        match made {
+            Err(_) if metadata_secure(path).is_ok_and(|found| found.is_dir()) => Ok(()),
+            made => made,
+        }
+    }
+
+    /// Creates a file that must not exist, for writing, renaming and removing.
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`]; `AlreadyExists` when the name is taken, by a link
+    /// too.
+    pub fn create_new(path: &Path) -> io::Result<File> {
+        match win_held_dir::entry(path, Outside::Allowed)? {
+            Some((parent, name)) => win_at::create(&parent, &name, New::File),
+            None => crate::create_new_no_follow(path),
+        }
+    }
+
+    /// [`std::fs::hard_link`]: `link` becomes a second name of `original`.
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`].
+    pub fn hard_link(original: &Path, link: &Path) -> io::Result<()> {
+        let (parent, name) = win_held_dir::place(original, ParentLink::Followed)?;
+        let original = win_at::open(&parent, &name, FILE_WRITE_ATTRIBUTES)?;
+        let (parent, name) = win_held_dir::place(link, ParentLink::Followed)?;
+        win_at::hard_link(&original, &parent, &name)
+    }
+
+    /// [`std::fs::rename`].
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`].
+    pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+        let (parent, name) = win_held_dir::place(from, ParentLink::Followed)?;
+        let entry = win_at::open(&parent, &name, DELETE | FILE_READ_ATTRIBUTES)?;
+        let (parent, name) = win_held_dir::place(to, ParentLink::Followed)?;
+        if entry.metadata()?.is_dir() {
+            win_held_dir::release_linked();
+        }
+        win_at::rename(&entry, &parent, &name)
+    }
+
+    /// Gives the finished temporary file `temp` its final name `path`, and
+    /// replaces a file there.
+    ///
+    /// # Errors
+    ///
+    /// As [`remove_file`]. Where no destination was entered, a parent directory
+    /// that is a link is refused as well. `PermissionDenied` when `temp` is a
+    /// link by now.
+    pub fn commit(temp: &Path, path: &Path) -> io::Result<()> {
+        let (_, _, staged) = open_temp(temp, DELETE | FILE_READ_ATTRIBUTES)?;
+        let (parent, name) = win_held_dir::place(path, ParentLink::Refused)?;
+        win_at::rename(&staged, &parent, &name)
+    }
+
+    /// [`commit`] across volumes: removes what has the name `path`, copies the
+    /// data of `temp` there and removes `temp`. A copy that fails leaves no
+    /// file. The attributes are the caller's to set.
+    ///
+    /// upstream: `rsync-3.5.2/util1.c:636-663` `robust_rename()` - `copy_file()`
+    /// clears the name first, and the result of the last unlink is not used.
+    ///
+    /// # Errors
+    ///
+    /// As [`commit`].
+    pub fn commit_by_copy(temp: &Path, path: &Path) -> io::Result<()> {
+        let (above_temp, temp_name, staged) = open_temp(temp, FILE_GENERIC_READ)?;
+        let (parent, name) = win_held_dir::place(path, ParentLink::Refused)?;
+        match win_at::remove(&parent, &name, Kind::NotDirectory) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let length = staged.metadata()?.len();
+        let made = win_at::create(&parent, &name, New::File)?;
+        let copied = crate::copy_file_range::copy_file_contents(&staged, &made, length);
+        drop(made);
+        if let Err(error) = copied {
+            let _ = win_at::remove(&parent, &name, Kind::NotDirectory);
+            return Err(error);
+        }
+        drop(staged);
+        let _ = win_at::remove(&above_temp, &temp_name, Kind::NotDirectory);
+        Ok(())
+    }
+
+    /// Opens `temp` itself. The `--temp-dir` is the user's, so a link in its
+    /// path is followed.
+    fn open_temp(temp: &Path, access: u32) -> io::Result<(Arc<File>, Leaf, File)> {
+        let (parent, name) = win_held_dir::place(temp, ParentLink::Followed)?;
+        let staged = win_at::open(&parent, &name, access)?;
+        if staged.metadata()?.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "refusing to commit: temp file resolved to a reparse point",
+            ));
+        }
+        Ok((parent, name, staged))
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests;

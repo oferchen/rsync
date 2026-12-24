@@ -102,8 +102,6 @@ impl<'a> CopyContext<'a> {
             verified_parents: HashMap::new(),
             refused_parents: HashSet::new(),
             root_entered: false,
-            #[cfg(windows)]
-            resolved_root: None,
             emitted_implied_dirs: HashSet::new(),
             expanded_source_roots: Vec::new(),
             sender_names_rooted: false,
@@ -519,38 +517,8 @@ impl<'a> CopyContext<'a> {
     }
 
     /// Records that the destination itself was entered as a directory.
-    ///
-    /// Windows pins no root, so a symlink is resolved here, once, as
-    /// `change_dir()` resolves it. A later lookup would follow a link that was
-    /// planted during the run. The path is used for the commit only, never in
-    /// a message.
-    ///
-    /// # Errors
-    ///
-    /// The root is a symlink that cannot be resolved.
-    pub(in crate::local_copy) fn mark_root_entered(&mut self) -> io::Result<()> {
-        #[cfg(windows)]
-        {
-            // `lstat` of `dest/` or `dest/.` may answer for the target, but the
-            // commit opens `dest`, the parent of a file in it.
-            let root = self.destination_root.components().as_path();
-            if fs::symlink_metadata(root)?.is_symlink() {
-                self.resolved_root = Some(fs::canonicalize(root)?);
-            }
-        }
+    pub(in crate::local_copy) const fn mark_root_entered(&mut self) {
         self.root_entered = true;
-        Ok(())
-    }
-
-    /// Lets `guard` commit a file directly below an entered, symlinked root.
-    /// On Unix the confined rename resolves the root by itself.
-    pub(in crate::local_copy) fn anchor_commit(&self, guard: &mut DestinationWriteGuard) {
-        #[cfg(windows)]
-        if let Some(resolved) = &self.resolved_root {
-            guard.resolve_parent(&self.destination_root, resolved);
-        }
-        #[cfg(not(windows))]
-        let _ = guard;
     }
 
     /// The destination, once it was entered as a directory; see

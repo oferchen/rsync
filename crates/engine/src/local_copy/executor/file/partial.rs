@@ -28,7 +28,6 @@
 //! - On resume, looked up in DIR/ for delta basis
 
 use std::env;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -214,7 +213,7 @@ impl PartialFileManager {
 
 /// Removes a file if it exists, succeeding if it doesn't exist.
 fn remove_if_exists(path: &Path) -> Result<(), LocalCopyError> {
-    match fs::remove_file(path) {
+    match fast_io::entry_fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(LocalCopyError::io(

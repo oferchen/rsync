@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use windows_sys::Win32::Foundation::{ERROR_INVALID_NAME, ERROR_PATH_NOT_FOUND};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
 use crate::confinement::Placement;
@@ -78,10 +78,14 @@ fn chain() -> MutexGuard<'static, Option<Chain>> {
 /// Opens `path` for its place only. Sharing everything lets others rename and
 /// remove the directory itself; Windows still refuses to rename one above it.
 pub(crate) fn open_place(path: &Path) -> io::Result<File> {
+    open_with(path, FILE_FLAG_BACKUP_SEMANTICS)
+}
+
+fn open_with(path: &Path, flags: u32) -> io::Result<File> {
     OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .custom_flags(flags)
         .open(path)
 }
 
@@ -148,6 +152,48 @@ pub(crate) fn entry(path: &Path, outside: Outside) -> io::Result<Option<(Arc<Fil
         return Ok(None);
     }
     parent(&relative).map(Some)
+}
+
+/// What [`place`] does when the directory of a path elsewhere is a link.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParentLink {
+    /// The directory is one the user named, so its link is followed.
+    Followed,
+    /// The link is refused, unless `--insecure-links` is given.
+    Refused,
+}
+
+/// The open directory of `path` and the name in it, wherever `path` lies. Below
+/// the entered destination this is [`entry`], elsewhere the directory is opened
+/// by its path for this call only.
+///
+/// # Errors
+///
+/// As [`entry`]; the refusal of a linked directory as `link` says.
+pub(crate) fn place(path: &Path, link: ParentLink) -> io::Result<(Arc<File>, Leaf)> {
+    if let Some(found) = entry(path, Outside::Allowed)? {
+        return Ok(found);
+    }
+    let path = as_windows_reads(path)?;
+    let name = Leaf::new(path.file_name().ok_or_else(refused)?)?;
+    let above = match path.parent() {
+        Some(above) if !above.as_os_str().is_empty() => above,
+        _ => Path::new("."),
+    };
+    let follow = link == ParentLink::Followed || crate::confinement::session_optout_allowed();
+    let directory = if follow {
+        open_place(above)?
+    } else {
+        let itself = open_with(
+            above,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        )?;
+        if itself.metadata()?.is_symlink() {
+            return Err(refused());
+        }
+        itself
+    };
+    Ok((Arc::new(directory), name))
 }
 
 /// `path` with each name as Windows reads it in a path. It drops more at the

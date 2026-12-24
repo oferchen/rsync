@@ -72,6 +72,5 @@ pub(crate) use special::{
 pub(crate) use special::create_symlink;
 pub(crate) use util::{
     destination_directory_metadata, follow_symlink_metadata, follow_transfer_root, non_empty_path,
-    remove_destination_dir, remove_destination_file, remove_destination_tree, remove_own_dir,
-    remove_stale_backup,
+    remove_destination_dir, remove_destination_file, remove_destination_tree,
 };

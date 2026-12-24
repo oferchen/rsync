@@ -1,0 +1,171 @@
+use super::*;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::confinement::set_entered_destination;
+
+/// An entered `root` with the directory `a`, and `outside` beside it. The
+/// entered destination is one per process; nextest runs each test in its own.
+fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let [root, outside] = ["root", "outside"].map(|name| temp.path().join(name));
+    fs::create_dir_all(root.join("a")).expect("a");
+    fs::create_dir(&outside).expect("outside");
+    fs::write(outside.join("f"), "outside").expect("f");
+    set_entered_destination(&root).expect("enter");
+    (temp, root, outside)
+}
+
+fn link(at: &Path, target: &Path) {
+    crate::create_directory_symlink_or_junction(target, at).expect("link");
+}
+
+fn list(directory: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(directory)
+        .expect("list")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("name")
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn write(path: &Path, content: &str) {
+    use std::io::Write;
+    create_new(path)
+        .expect("create")
+        .write_all(content.as_bytes())
+        .expect("write");
+}
+
+/// The directory of the current entry was moved and a link to `outside` took
+/// its name. Every call must work in the directory that was opened.
+#[test]
+fn no_call_follows_a_link_that_replaced_the_directory() {
+    let (_temp, root, outside) = fixture();
+    let at = |name: &str| root.join("a").join(name);
+    write(&at("one"), "one");
+    let moved = root.join("moved");
+    fs::rename(root.join("a"), &moved).expect("move a");
+    link(&root.join("a"), &outside);
+
+    write(&at("two"), "two");
+    create_dir(&at("d")).expect("create_dir");
+    remove_dir(&at("d")).expect("remove_dir");
+    hard_link(&at("one"), &at("second")).expect("hard_link");
+    rename(&at("two"), &at("backup")).expect("rename");
+    write(&at("temp"), "new");
+    commit(&at("temp"), &at("f")).expect("commit");
+    write(&at("temp"), "newer");
+    commit_by_copy(&at("temp"), &at("f")).expect("commit_by_copy");
+    remove_file(&at("one")).expect("remove_file");
+    create_dir_all(&at("e").join("g")).expect("create_dir_all");
+    remove_dir_all(&at("e")).expect("remove_dir_all");
+
+    assert_eq!(list(&moved), ["backup", "f", "second"]);
+    assert_eq!(fs::read_to_string(moved.join("f")).expect("f"), "newer");
+    assert_eq!(fs::read_to_string(moved.join("second")).expect("s"), "one");
+    assert_eq!(list(&outside), ["f"]);
+    assert_eq!(
+        fs::read_to_string(outside.join("f")).expect("outside"),
+        "outside"
+    );
+}
+
+/// A link that leaves the destination is refused by every call, and the entry
+/// inside that was to be moved or linked stays.
+#[test]
+fn a_link_that_leaves_the_destination_is_refused() {
+    let (_temp, root, outside) = fixture();
+    link(&root.join("l"), &outside);
+    write(&root.join("in"), "in");
+    let (inside, away) = (root.join("in"), root.join("l").join("new"));
+    let there = root.join("l").join("f");
+    let refusals = [
+        ("create_new", create_new(&away).map(drop)),
+        ("create_dir", create_dir(&away)),
+        ("create_dir_all", create_dir_all(&away.join("deeper"))),
+        ("hard_link", hard_link(&inside, &away)),
+        ("hard_link from", hard_link(&there, &root.join("x"))),
+        ("rename", rename(&inside, &away)),
+        ("rename from", rename(&there, &root.join("x"))),
+        ("commit", commit(&inside, &there)),
+        ("commit_by_copy", commit_by_copy(&inside, &there)),
+        ("remove_file", remove_file(&there)),
+        ("remove_dir_all", remove_dir_all(&there)),
+    ];
+    for (call, result) in refusals {
+        let error = result.expect_err(call);
+        assert!(crate::is_symlink_refusal(&error), "{call}: {error}");
+    }
+    assert_eq!(list(&root), ["a", "in", "l"]);
+    assert_eq!(list(&outside), ["f"]);
+}
+
+/// A `--backup-dir` or `--temp-dir` elsewhere is the user's: a link in its path
+/// is followed, in both directions.
+#[test]
+fn a_path_elsewhere_is_used_as_it_is() {
+    let (temp, root, outside) = fixture();
+    let elsewhere = temp.path().join("elsewhere");
+    link(&elsewhere, &outside);
+    write(&root.join("a").join("old"), "old");
+    rename(&root.join("a").join("old"), &elsewhere.join("old")).expect("backup");
+    write(&elsewhere.join("temp"), "new");
+    commit(&elsewhere.join("temp"), &root.join("a").join("f")).expect("commit");
+    create_dir_all(&elsewhere.join("x").join("y")).expect("create_dir_all");
+    assert_eq!(list(&outside), ["f", "old", "x"]);
+    assert_eq!(list(&root.join("a")), ["f"]);
+}
+
+/// What the callers tell apart by the kind of the error.
+#[test]
+fn errors_have_the_kind_of_the_calls_by_path() {
+    let (_temp, root, _) = fixture();
+    let at = |name: &str| root.join("a").join(name);
+    write(&at("f"), "f");
+    write(&at("temp"), "temp");
+    create_dir(&at("d")).expect("d");
+    write(&at("d").join("g"), "g");
+    let kind = |result: io::Result<()>| result.map_err(|error| error.kind());
+    let taken = Err(io::ErrorKind::AlreadyExists);
+    let missing = Err(io::ErrorKind::NotFound);
+    assert_eq!(kind(create_new(&at("f")).map(drop)), taken);
+    assert_eq!(kind(create_dir(&at("f"))), taken);
+    assert_eq!(kind(create_dir_all(&at("f"))), taken);
+    assert_eq!(kind(create_dir_all(&at("d"))), Ok(()));
+    assert_eq!(kind(hard_link(&at("temp"), &at("f"))), taken);
+    assert_eq!(kind(hard_link(&at("temp"), &at("d"))), taken);
+    assert_eq!(kind(rename(&at("no"), &at("f"))), missing);
+    assert_eq!(kind(create_dir(&at("no").join("x"))), missing);
+    assert_eq!(
+        kind(rename(&at("temp"), &at("d"))),
+        kind(fs::rename(at("temp"), at("d")))
+    );
+    commit_by_copy(&at("temp"), &at("d")).expect_err("a directory is not replaced");
+    assert_eq!(list(&root.join("a")), ["d", "f", "temp"]);
+    assert_eq!(list(&at("d")), ["g"]);
+}
+
+/// The temporary file was replaced by a link: the link must not get the final
+/// name.
+#[test]
+fn a_link_in_place_of_the_temporary_file_is_not_committed() {
+    let (_temp, root, outside) = fixture();
+    link(&root.join("temp"), &outside);
+    let path = root.join("f");
+    for result in [
+        commit(&root.join("temp"), &path),
+        commit_by_copy(&root.join("temp"), &path),
+    ] {
+        let error = result.expect_err("a link");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+    }
+    assert_eq!(list(&root), ["a", "temp"]);
+}

@@ -127,6 +127,8 @@ pub mod dir_sandbox;
 /// Unix-only: a directory entered once and held, in place of `chdir()`.
 #[cfg(unix)]
 mod entered_dir;
+/// `std::fs` calls on names, held to the destination on Windows.
+pub mod entry_fs;
 #[cfg(unix)]
 pub use entered_dir::{EnteredDir, source_parent_beneath};
 /// Metadata from whichever stat answered: `fstatat` or the path-based call.

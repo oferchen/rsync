@@ -98,7 +98,7 @@ where
 
 /// Creates a hard link from `source` to `destination`.
 ///
-/// Delegates to `fast_io::hard_link`, which issues a direct `linkat(2)` /
+/// Delegates to `fast_io::entry_fs::hard_link`, which issues a direct `linkat(2)` /
 /// `link(2)` syscall on every platform, matching upstream's
 /// `hlink.c:hard_link_one()` -> `syscall.c:do_link_at()`.
 pub(super) fn create_hard_link(source: &Path, destination: &Path) -> io::Result<()> {
@@ -111,7 +111,7 @@ pub(super) fn create_hard_link(source: &Path, destination: &Path) -> io::Result<
         return result;
     }
 
-    fast_io::hard_link(source, destination)
+    fast_io::entry_fs::hard_link(source, destination)
 }
 
 /// Hard-links a destination entry into the backup area.
@@ -150,7 +150,7 @@ pub(super) fn create_backup_hard_link(source: &Path, destination: &Path) -> io::
     }
     #[cfg(not(unix))]
     {
-        fast_io::hard_link(source, destination)
+        fast_io::entry_fs::hard_link(source, destination)
     }
 }
 
@@ -289,7 +289,7 @@ pub(super) fn backup_rename(from: &Path, to: &Path) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        fs::rename(from, to)
+        fast_io::entry_fs::rename(from, to)
     }
 }
 

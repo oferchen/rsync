@@ -117,7 +117,7 @@ pub fn create_partial_dir(dir: &Path) -> std::io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        std::fs::DirBuilder::new().recursive(true).create(dir)
+        fast_io::entry_fs::create_dir_all(dir)
     }
 }
 /// Removes a non-directory occupying the `--partial-dir` name so the staging

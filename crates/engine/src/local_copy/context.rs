@@ -379,10 +379,6 @@ pub(crate) struct CopyContext<'a> {
     refused_parents: HashSet<PathBuf>,
     /// Set once the destination itself was entered as a directory.
     root_entered: bool,
-    /// The directory an entered root leads to, when the root is a symlink. The
-    /// commit rename refuses a reparse point as the parent directory.
-    #[cfg(windows)]
-    resolved_root: Option<PathBuf>,
     /// Relative paths of implied parent directories already surfaced as flist
     /// entries during this transfer (`--relative`). Upstream's
     /// `send_implied_dirs()` (flist.c:2444) relies on `lastpath` plus

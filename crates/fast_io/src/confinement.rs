@@ -289,8 +289,8 @@ static DESTINATION_ROOT_FD: RwLock<Option<PinnedRoot>> = RwLock::new(None);
 
 /// The destination this process has entered.
 ///
-/// Windows holds no directory open: names below this path are resolved again
-/// for each call.
+/// `win_held_dir` holds the directory itself and the one of the current entry.
+/// Calls that still take a path resolve it below this one.
 #[cfg(windows)]
 static ENTERED_DESTINATION: RwLock<Option<EnteredDestination>> = RwLock::new(None);
 

@@ -231,7 +231,7 @@ impl CopyContext<'_> {
         existing: &fast_io::EntryMetadata,
     ) -> Result<(), LocalCopyError> {
         self.clear_obstructing_non_directory(parent, existing)?;
-        fs::create_dir_all(parent)
+        fast_io::entry_fs::create_dir_all(parent)
             .map_err(|error| LocalCopyError::io("create parent directory", parent, error))?;
         self.register_progress();
         Ok(())
@@ -627,7 +627,7 @@ impl CopyContext<'_> {
                 Ok(existing) if self.is_usable_parent(parent, &existing) => Ok(()),
                 Ok(existing) => self.replace_parent_entry_create(parent, &existing),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    fs::create_dir_all(parent).map_err(|error| {
+                    fast_io::entry_fs::create_dir_all(parent).map_err(|error| {
                         LocalCopyError::io("create parent directory", parent, error)
                     })?;
                     self.register_progress();
@@ -655,7 +655,7 @@ impl CopyContext<'_> {
                 // parent remains an error, matching upstream.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     if self.relative_paths_enabled() {
-                        fs::create_dir_all(parent).map_err(|error| {
+                        fast_io::entry_fs::create_dir_all(parent).map_err(|error| {
                             LocalCopyError::io("create parent directory", parent, error)
                         })?;
                         self.register_progress();

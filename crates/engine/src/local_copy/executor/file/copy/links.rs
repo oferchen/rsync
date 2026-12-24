@@ -154,17 +154,19 @@ pub(super) fn process_links(
         // basis. Non-Unix: hard-link and reapply metadata below.
         let mut attempted_commit = false;
         loop {
-            match fast_io::hard_link(&link_target, destination) {
+            match fast_io::entry_fs::hard_link(&link_target, destination) {
                 Ok(()) => break,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     remove_existing_destination(destination)?;
-                    fast_io::hard_link(&link_target, destination).map_err(|link_error| {
-                        LocalCopyError::io(
-                            "create hard link",
-                            destination.to_path_buf(),
-                            link_error,
-                        )
-                    })?;
+                    fast_io::entry_fs::hard_link(&link_target, destination).map_err(
+                        |link_error| {
+                            LocalCopyError::io(
+                                "create hard link",
+                                destination.to_path_buf(),
+                                link_error,
+                            )
+                        },
+                    )?;
                     break;
                 }
                 Err(error)

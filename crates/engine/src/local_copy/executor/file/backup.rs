@@ -84,14 +84,10 @@ pub fn copy_pre_image_to_backup(
         fast_io::operator_open_create_new_confined(backup_path, permissions.mode() & 0o7777)
             .map_err(failed(BackupCopyStep::Create))?
     };
-    // Non-Unix has no ownership walk to run; degrade to a plain create, as the
-    // other operator-path helpers do.
+    // Non-Unix has no ownership walk to run.
     #[cfg(not(unix))]
-    let mut writer = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(backup_path)
-        .map_err(failed(BackupCopyStep::Create))?;
+    let mut writer =
+        fast_io::entry_fs::create_new(backup_path).map_err(failed(BackupCopyStep::Create))?;
 
     io::copy(&mut reader, &mut writer).map_err(failed(BackupCopyStep::Copy))?;
     writer
@@ -134,7 +130,7 @@ fn remove_previous_backup(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     let removed = fast_io::operator_remove_file_confined(path);
     #[cfg(not(unix))]
-    let removed = fs::remove_file(path);
+    let removed = fast_io::entry_fs::remove_file(path);
     match removed {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
@@ -246,7 +242,7 @@ pub(crate) fn create_backup_parents(
     // parent already exists; upstream runs no copy_valid_path here (backup.c:195
     // vs :218), so a plain create_dir_all suffices with no attribute copy.
     let Some(backup_dir) = backup_dir else {
-        return fs::create_dir_all(parent).map_err(|error| {
+        return fast_io::entry_fs::create_dir_all(parent).map_err(|error| {
             BackupFailure::Other(LocalCopyError::io("create backup directory", parent, error))
         });
     };
@@ -335,11 +331,10 @@ fn create_backup_dir_confined(path: &Path) -> io::Result<()> {
     fast_io::operator_create_dir_all_confined(path, 0o777)
 }
 
-/// Non-Unix has no ownership walk to run; degrade to a plain recursive create,
-/// as the other operator-path helpers on this file do.
+/// Non-Unix has no ownership walk to run.
 #[cfg(not(unix))]
 fn create_backup_dir_confined(path: &Path) -> io::Result<()> {
-    fs::create_dir_all(path)
+    fast_io::entry_fs::create_dir_all(path)
 }
 
 /// The `--backup-dir` subdirectory chain a transfer session validated last.
@@ -506,10 +501,10 @@ fn remove_backup_dir_obstruction(path: &Path) -> io::Result<()> {
     fast_io::operator_remove_file_confined(path)
 }
 
-/// Non-Unix has no ownership walk to run; degrade to a plain unlink.
+/// Non-Unix has no ownership walk to run.
 #[cfg(not(unix))]
 fn remove_backup_dir_obstruction(path: &Path) -> io::Result<()> {
-    fs::remove_file(path)
+    fast_io::entry_fs::remove_file(path)
 }
 
 /// Copies a freshly-created backup subdirectory's attributes from the
