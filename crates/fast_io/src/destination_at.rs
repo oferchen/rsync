@@ -81,6 +81,113 @@ pub fn resolve_directory(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> 
     crate::win_dest_walk::resolve_directory(path)
 }
 
+/// What [`remove_entry`] and [`remove_secure`] remove.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// Anything but a directory; a link to a directory is not one.
+    File,
+    /// An empty directory, or a link to a directory.
+    Directory,
+    /// A directory with its contents, or a link to a directory.
+    Tree,
+}
+
+/// Removes an entry of the destination through its open parent directory; a
+/// path that is not below the entered destination is refused.
+///
+/// # Errors
+///
+/// The refusal of a link ([`crate::is_symlink_refusal`]) or of a path outside,
+/// or the error of the removal.
+#[cfg(windows)]
+pub fn remove_entry(path: &Path, what: Removal) -> io::Result<()> {
+    remove(path, what, crate::win_dest_walk::Outside::Refused)
+}
+
+/// [`remove_entry`], but a path outside the entered destination is used as it
+/// is.
+///
+/// # Errors
+///
+/// As [`remove_entry`], without the refusal of a path outside.
+#[cfg(windows)]
+pub fn remove_secure(path: &Path, what: Removal) -> io::Result<()> {
+    remove(path, what, crate::win_dest_walk::Outside::Allowed)
+}
+
+#[cfg(windows)]
+fn remove(path: &Path, what: Removal, outside: crate::win_dest_walk::Outside) -> io::Result<()> {
+    use crate::win_at::{self, Kind};
+    let Some((parent, name)) = crate::win_held_dir::entry(path, outside)? else {
+        return match what {
+            Removal::File => std::fs::remove_file(path),
+            Removal::Directory => std::fs::remove_dir(path),
+            Removal::Tree => std::fs::remove_dir_all(path),
+        };
+    };
+    if what != Removal::File {
+        crate::win_held_dir::release_linked();
+    }
+    match what {
+        Removal::File => win_at::remove(&parent, &name, Kind::NotDirectory),
+        Removal::Directory => win_at::remove(&parent, &name, Kind::Directory),
+        Removal::Tree => win_at::remove_tree(&parent, name),
+    }
+}
+
+/// The path of `name`, a name that a listing of `directory` gave.
+///
+/// On Windows a path drops dots and spaces at the end of a name, so the listed
+/// `g.` would name its neighbour `g`. Such a name gets the `\\?\` form of the
+/// path, in which Windows, and every call in this module, takes names as they
+/// are.
+#[must_use]
+pub fn listed_entry(directory: &Path, name: &std::ffi::OsStr) -> std::path::PathBuf {
+    #[cfg(windows)]
+    if crate::win_at::path_changes(name)
+        && let Some(verbatim) = verbatim(directory)
+    {
+        return verbatim.join(name);
+    }
+    directory.join(name)
+}
+
+/// `path` without `directory`, also when [`listed_entry`] put it in the
+/// `\\?\` form; `None` when it does not lie below.
+#[must_use]
+pub fn below<'a>(directory: &Path, path: &'a Path) -> Option<&'a Path> {
+    let below = path.strip_prefix(directory).ok();
+    #[cfg(windows)]
+    let below = below.or_else(|| path.strip_prefix(verbatim(directory)?).ok());
+    below
+}
+
+/// The `\\?\` form of `path`; `None` when it has none.
+#[cfg(windows)]
+fn verbatim(path: &Path) -> Option<std::path::PathBuf> {
+    use std::ffi::OsString;
+    use std::path::{Component, PathBuf, Prefix};
+    let full = std::path::absolute(path).ok()?;
+    let mut names = full.components();
+    let Some(Component::Prefix(prefix)) = names.next() else {
+        return None;
+    };
+    let mut text = match prefix.kind() {
+        Prefix::Disk(drive) => OsString::from(format!(r"\\?\{}:", char::from(drive))),
+        Prefix::UNC(server, share) => {
+            let mut text = OsString::from(r"\\?\UNC\");
+            text.push(server);
+            text.push(r"\");
+            text.push(share);
+            text
+        }
+        kind => return kind.is_verbatim().then_some(full),
+    };
+    text.push(names.as_path());
+    Some(PathBuf::from(text))
+}
+
 /// [`symlink_metadata_secure`] for an entry of the destination; see
 /// [`resolve_entry`].
 ///
@@ -267,7 +374,14 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
             crate::dir_sandbox::UnlinkFlags::File,
         );
     }
-    std::fs::remove_file(resolve_parent(path)?)
+    #[cfg(windows)]
+    {
+        remove_secure(path, Removal::File)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::remove_file(path)
+    }
 }
 
 /// `open(2)` of a destination entry whose directory components a peer can

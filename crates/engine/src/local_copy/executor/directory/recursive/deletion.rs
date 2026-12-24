@@ -175,7 +175,7 @@ pub(super) fn handle_empty_directory_pruning(
     created_directory_on_disk: bool,
 ) -> Result<bool, LocalCopyError> {
     if created_directory_on_disk {
-        fs::remove_dir(destination)
+        crate::local_copy::executor::remove_destination_dir(destination)
             .map_err(|error| LocalCopyError::io("remove empty directory", destination, error))?;
         if context
             .last_created_entry_path()

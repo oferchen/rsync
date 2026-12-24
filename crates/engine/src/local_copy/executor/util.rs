@@ -60,6 +60,46 @@ pub(crate) fn follow_transfer_root(
     }
 }
 
+/// `unlink(2)` of an entry that makes room in the destination. On Windows it
+/// goes through the open parent directory.
+pub(crate) fn remove_destination_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use fast_io::destination_at::{Removal, remove_secure};
+        remove_secure(path, Removal::File)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_file(path)
+    }
+}
+
+/// `rmdir(2)`, as [`remove_destination_file`].
+pub(crate) fn remove_destination_dir(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use fast_io::destination_at::{Removal, remove_secure};
+        remove_secure(path, Removal::Directory)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_dir(path)
+    }
+}
+
+/// [`std::fs::remove_dir_all`], as [`remove_destination_file`].
+pub(crate) fn remove_destination_tree(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use fast_io::destination_at::{Removal, remove_secure};
+        remove_secure(path, Removal::Tree)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_dir_all(path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

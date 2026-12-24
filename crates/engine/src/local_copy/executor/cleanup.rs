@@ -292,7 +292,7 @@ where
         let mut skipped = 0u64;
         for entry in &plan.extras {
             let name_path = PathBuf::from(entry.name.as_os_str());
-            let path = destination.join(&name_path);
+            let path = fast_io::destination_at::listed_entry(destination, &entry.name);
             let entry_relative = match relative {
                 Some(base) => base.join(&name_path),
                 None => name_path,
@@ -572,7 +572,7 @@ fn delete_extraneous_entries_capped<S: AsRef<OsStr>>(
     let mut skipped = 0u64;
     for entry in &plan.extras {
         let name_path = PathBuf::from(entry.name.as_os_str());
-        let path = destination.join(&name_path);
+        let path = fast_io::destination_at::listed_entry(destination, &entry.name);
         let entry_relative = match relative {
             Some(base) => base.join(&name_path),
             None => name_path,
@@ -1021,7 +1021,11 @@ fn plan_keeps_a_descendant(
             let name = Path::new(&entry.name);
             let entry_relative =
                 relative.map_or_else(|| name.to_path_buf(), |base| base.join(name));
-            subtree_keeps_an_entry(context, &destination.join(name), &entry_relative)
+            subtree_keeps_an_entry(
+                context,
+                &fast_io::destination_at::listed_entry(destination, &entry.name),
+                &entry_relative,
+            )
         })
 }
 
@@ -1038,9 +1042,15 @@ fn subtree_keeps_an_entry(context: &CopyContext, path: &Path, relative: &Path) -
     };
     entries.flatten().any(|entry| {
         let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        let child = relative.join(entry.file_name());
+        let name = entry.file_name();
+        let child = relative.join(&name);
         !context.allows_deletion(&child, is_dir)
-            || (is_dir && subtree_keeps_an_entry(context, &entry.path(), &child))
+            || (is_dir
+                && subtree_keeps_an_entry(
+                    context,
+                    &fast_io::destination_at::listed_entry(path, &name),
+                    &child,
+                ))
     })
 }
 
@@ -1061,16 +1071,18 @@ fn step_over_delete_failure(
 /// Rebuilds the transfer-relative name of `path`, an entry under the cleaned
 /// `destination` whose own transfer-relative name is `relative`.
 fn transfer_name(destination: &Path, relative: Option<&Path>, path: &Path) -> PathBuf {
-    let name = path.strip_prefix(destination).unwrap_or(path);
+    let name = fast_io::destination_at::below(destination, path).unwrap_or(path);
     relative.map_or_else(|| name.to_path_buf(), |base| base.join(name))
 }
 
-/// Inverse of [`transfer_name`]: the on-disk path of a transfer name.
+/// Inverse of [`transfer_name`]: the on-disk path of a listed transfer name.
 fn destination_path(destination: &Path, relative: Option<&Path>, name: &Path) -> PathBuf {
     let tail = relative
         .and_then(|base| name.strip_prefix(base).ok())
         .unwrap_or(name);
-    destination.join(tail)
+    tail.iter().fold(destination.to_path_buf(), |path, name| {
+        fast_io::destination_at::listed_entry(&path, name)
+    })
 }
 /// Reports a doomed directory the delete pass could not list and raises the
 /// general I/O error that stops every later deletion unless
@@ -1170,7 +1182,7 @@ fn remove_children_capped(
 
     let mut all_children_removed = complete;
     for child in children {
-        let child_path = path.join(&child.name);
+        let child_path = fast_io::destination_at::listed_entry(path, &child.name);
         let child_relative = entry_relative.join(&child.name);
         // upstream: delete.c:108-110 - get_dirlist() leaves out a child the
         // filters protect, and counts it so the directory stays non-empty.
@@ -1617,7 +1629,7 @@ fn apply_delete_side_effects(
             entry: index,
         };
         let name_path = PathBuf::from(entry.name.as_os_str());
-        let path = destination.join(&name_path);
+        let path = fast_io::destination_at::listed_entry(destination, &entry.name);
         let entry_relative = match relative {
             Some(base) => base.join(&name_path),
             None => name_path,
@@ -1648,14 +1660,13 @@ fn apply_delete_side_effects(
         );
 
         if is_dir {
-            // Reusable buffers for recursive subtree traversal - avoids
+            // Reusable buffer for the recursive subtree traversal - avoids
             // per-entry Path::join allocations inside the recursion.
-            let mut subtree_path = path.clone();
             let mut subtree_relative = entry_relative.clone();
             let mark = listings.len();
             if !collect_directory_subtree(
                 context,
-                &mut subtree_path,
+                &path,
                 &mut subtree_relative,
                 &mut rows,
                 &mut listings,
@@ -1839,21 +1850,20 @@ fn commit_deletion_rows(
 /// `remove_dir_all`. Matches upstream's per-entry counting in
 /// `delete_in_dir`.
 ///
-/// Uses `PathBuf::push`/`pop` on reusable buffers to avoid per-entry
-/// allocations from `Path::join` in the recursive traversal.
+/// Uses `PathBuf::push`/`pop` on a reusable buffer for the names to avoid
+/// per-entry allocations from `Path::join` in the recursive traversal.
 ///
 /// Returns `false` when a directory in the subtree could not be listed. Such
 /// a directory and its ancestors keep their unlisted contents, so they are
 /// reported as non-empty instead of deleted (upstream: delete.c:178-180).
 pub(crate) fn record_directory_subtree(
     context: &mut CopyContext,
-    path_buf: &mut PathBuf,
+    path: &Path,
     relative_buf: &mut PathBuf,
 ) -> Result<bool, LocalCopyError> {
     let mut rows = Vec::new();
     let mut listings = Listings::default();
-    let listed =
-        collect_directory_subtree(context, path_buf, relative_buf, &mut rows, &mut listings)?;
+    let listed = collect_directory_subtree(context, path, relative_buf, &mut rows, &mut listings)?;
     commit_deletion_rows(context, &listings, rows, &[]);
     Ok(listed)
 }
@@ -1867,15 +1877,15 @@ pub(crate) fn record_directory_subtree(
 /// and deletes from that list).
 fn collect_directory_subtree(
     context: &mut CopyContext,
-    path_buf: &mut PathBuf,
+    path: &Path,
     relative_buf: &mut PathBuf,
     rows: &mut Vec<DeletionRow>,
     listings: &mut Listings,
 ) -> Result<bool, LocalCopyError> {
-    let read_dir = match fs::read_dir(path_buf.as_path()) {
+    let read_dir = match fs::read_dir(path) {
         Ok(iter) => iter,
         Err(error) => {
-            let reported = report_unlistable_dir(context, path_buf, &error);
+            let reported = report_unlistable_dir(context, path, &error);
             return Ok(!reported || !failed_listing_keeps_dir(context));
         }
     };
@@ -1892,13 +1902,13 @@ fn collect_directory_subtree(
     // later fails.
     let mut extras: Vec<DeleteEntry> = Vec::new();
     let mut held: Option<HeldDir> = None;
-    let mut listed = stat_children(context, path_buf, read_dir, |context, child| {
+    let mut listed = stat_children(context, path, read_dir, |context, child| {
         if child.owner_write_grant.is_some() && !context.mode().is_dry_run() {
-            let held = held.get_or_insert_with(|| HeldDir::open(path_buf));
+            let held = held.get_or_insert_with(|| HeldDir::open(path));
             grant_owner_write_before_delete(
                 context,
                 held,
-                &path_buf.join(&child.name),
+                &path.join(&child.name),
                 &relative_buf.join(&child.name),
                 child.owner_write_grant,
             );
@@ -1911,7 +1921,7 @@ fn collect_directory_subtree(
     });
     extras.reverse();
     let listing = listings.push(
-        DeletePlan::from_extras(path_buf.clone(), extras),
+        DeletePlan::from_extras(path.to_path_buf(), extras),
         relative_buf.clone(),
     );
     let plan = listings.plan(listing);
@@ -1921,10 +1931,15 @@ fn collect_directory_subtree(
             listing,
             entry: index,
         };
-        path_buf.push(&entry.name);
         relative_buf.push(&entry.name);
         if is_dir(entry)
-            && !collect_directory_subtree(context, path_buf, relative_buf, rows, listings)?
+            && !collect_directory_subtree(
+                context,
+                &fast_io::destination_at::listed_entry(path, &entry.name),
+                relative_buf,
+                rows,
+                listings,
+            )?
         {
             rows.push(DeletionRow::NotEmpty(at));
             listed = false;
@@ -1935,7 +1950,6 @@ fn collect_directory_subtree(
             });
         }
         relative_buf.pop();
-        path_buf.pop();
     }
     Ok(listed)
 }

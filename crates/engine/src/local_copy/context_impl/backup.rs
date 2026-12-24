@@ -504,9 +504,9 @@ impl CopyContext<'_> {
         };
 
         let removal_result = if file_type.is_dir() {
-            fs::remove_dir_all(destination)
+            crate::local_copy::executor::remove_destination_tree(destination)
         } else {
-            fs::remove_file(destination)
+            crate::local_copy::executor::remove_destination_file(destination)
         };
 
         match removal_result {
@@ -536,12 +536,11 @@ impl CopyContext<'_> {
         destination: &Path,
         relative: Option<&Path>,
     ) -> Result<(), LocalCopyError> {
-        let mut subtree_path = destination.to_path_buf();
         let mut subtree_relative = relative.map_or_else(
             || destination.file_name().map_or_default(PathBuf::from),
             Path::to_path_buf,
         );
-        record_directory_subtree(self, &mut subtree_path, &mut subtree_relative)?;
+        record_directory_subtree(self, destination, &mut subtree_relative)?;
         Ok(())
     }
 }

@@ -16,7 +16,8 @@
 //!   [`fast_io::DirSandbox`] was wired to it, or the per-plan
 //!   `open_dir_at` refused a component - as well as on Windows and by
 //!   the [`RecordingDeleteFs`] test fake, which never touches the
-//!   filesystem. On unix these resolve through [`DELETE_CONFINEMENT`]
+//!   filesystem. On Windows they work on the open parent directory. On
+//!   unix these resolve through [`DELETE_CONFINEMENT`]
 //!   rather than `std::fs`, so the path is walked under upstream's
 //!   three-arm fallback contract instead of by the kernel with symlink
 //!   following fully enabled.
@@ -27,8 +28,6 @@
 //!   syscall and route through the sandbox helpers in
 //!   [`fast_io::dir_sandbox::at_syscalls`].
 
-#[cfg(not(unix))]
-use std::fs;
 use std::io;
 #[cfg(unix)]
 use std::os::fd::BorrowedFd;
@@ -38,6 +37,8 @@ use std::sync::Mutex;
 #[cfg(unix)]
 use std::ffi::OsStr;
 
+#[cfg(windows)]
+use fast_io::destination_at::{Removal, remove_entry};
 #[cfg(unix)]
 use fast_io::{UnlinkFlags, UnlinkResidue};
 
@@ -312,9 +313,9 @@ impl DeleteFs for RealDeleteFs {
         DELETE_CONFINEMENT.unlink_at(path, UnlinkFlags::File)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn unlink_file(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(fast_io::destination_at::resolve_entry(path)?)
+        remove_entry(path, Removal::File)
     }
 
     #[cfg(unix)]
@@ -322,9 +323,9 @@ impl DeleteFs for RealDeleteFs {
         DELETE_CONFINEMENT.rmdir_at(path)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn rmdir(&self, path: &Path) -> io::Result<()> {
-        fs::remove_dir(fast_io::destination_at::resolve_entry(path)?)
+        remove_entry(path, Removal::Directory)
     }
 
     #[cfg(unix)]
@@ -332,9 +333,9 @@ impl DeleteFs for RealDeleteFs {
         DELETE_CONFINEMENT.unlink_at(path, UnlinkFlags::File)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn unlink_symlink(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(fast_io::destination_at::resolve_entry(path)?)
+        remove_entry(path, Removal::File)
     }
 
     #[cfg(unix)]
@@ -342,9 +343,9 @@ impl DeleteFs for RealDeleteFs {
         DELETE_CONFINEMENT.unlink_at(path, UnlinkFlags::File)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn unlink_device(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(fast_io::destination_at::resolve_entry(path)?)
+        remove_entry(path, Removal::File)
     }
 
     #[cfg(unix)]
@@ -352,9 +353,9 @@ impl DeleteFs for RealDeleteFs {
         DELETE_CONFINEMENT.unlink_at(path, UnlinkFlags::File)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn unlink_special(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(fast_io::destination_at::resolve_entry(path)?)
+        remove_entry(path, Removal::File)
     }
 
     /// Recursively remove `path`.
@@ -371,9 +372,9 @@ impl DeleteFs for RealDeleteFs {
             .map(|_residue| ())
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
-        fs::remove_dir_all(fast_io::destination_at::resolve_entry(path)?)
+        remove_entry(path, Removal::Tree)
     }
 
     #[cfg(unix)]

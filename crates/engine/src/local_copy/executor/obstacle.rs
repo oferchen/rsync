@@ -76,6 +76,7 @@ use super::cleanup::{
     HeldDir, clear_make_room_contents_capped, grant_owner_write_before_delete, is_dir_not_empty,
     owner_write_grant,
 };
+use super::util::{remove_destination_dir, remove_destination_file};
 use crate::local_copy::{CopyContext, LocalCopyError};
 
 /// The kind of item the local-copy executor is clearing the way for.
@@ -146,7 +147,7 @@ pub(crate) fn clear_directory_obstacle(
         return Ok(true);
     }
 
-    match fs::remove_dir(destination) {
+    match remove_destination_dir(destination) {
         Ok(()) => {
             context.register_progress();
             Ok(true)
@@ -499,7 +500,9 @@ fn clear_contents(
                 let file_type = entry.file_type().map_err(|error| {
                     LocalCopyError::io("inspect directory entry", directory, error)
                 })?;
-                children.push((entry.file_name(), entry.path(), file_type));
+                let name = entry.file_name();
+                let path = fast_io::destination_at::listed_entry(directory, &name);
+                children.push((name, path, file_type));
             }
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -511,7 +514,7 @@ fn clear_contents(
         if file_type.is_dir() {
             clear_contents(context, &path, child_relative.as_deref())?;
             // DR_NOT_EMPTY here is benign; the parent's rmdir reports it.
-            match fs::remove_dir(&path) {
+            match remove_destination_dir(&path) {
                 Ok(()) => {}
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound || is_dir_not_empty(&error) => {}
@@ -537,7 +540,7 @@ fn clear_contents(
             )?;
         }
 
-        match fs::remove_file(&path) {
+        match remove_destination_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
