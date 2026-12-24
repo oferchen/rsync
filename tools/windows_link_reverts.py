@@ -107,8 +107,7 @@ REVERTS = {
     'backup-check-in-dry-run': [(CLEANUP, BACKUP, '', 1),
                                 (CLEANUP, LEAF, LEAF.replace('\n\n', '\n\n' + BACKUP, 1), 1)],
 }
-BUILD = ['cargo', 'build', '--locked', '-p', 'bin', '--bin', 'oc-rsync']
-NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--no-fail-fast', '--retries', '0']
+NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--all-features', '--no-fail-fast', '--retries', '0']
 # The unit tests of a crate run for the unchanged tree and for its own reverts.
 TESTS = [
     ('', ['-p', 'bin', '--test', 'windows_keep_dirlinks']),
@@ -143,20 +142,16 @@ def command(args):
     return done.returncode, re.sub(r'\x1b\[[0-9;]*m', '', done.stdout.decode('utf-8', 'replace')).replace('\r\n', '\n')
 
 
-def run(name, files=None):
-    code, text = command(BUILD)
-    if code:
-        print(text[-3000:])
-        return 'NO VERDICT: the build failed', []
+def run(name, files, tests=TESTS):
     failed = []
-    for part, args in TESTS:
-        if files and not any(file.startswith(part) for file in files):
+    for part, args in tests:
+        if not any(file.startswith(part) for file in files):
             continue
         code, text = command(NEXTEST + args)
         summary = re.search(r'Summary \[.*?\] *(.*)', text)
         if not summary:
             print(text[-3000:])
-            return 'NO VERDICT: no test ran', []
+            return 'NO VERDICT: the build failed or no test ran', []
         print(f'  {name}: {summary[1]}', flush=True)
         names = sorted(set(re.findall(r'(?:FAIL|TIMEOUT|ABORT)[A-Z0-9-]* \[.*?\] (?:\( *\d+/\d+\) )?\S+ (\S+)', text)))
         if bool(names) != bool(code):
@@ -198,11 +193,20 @@ def main():
                 print(text[-3000:])
         sys.exit(f'do not compile: {bad}' if bad else 0)
     share, shares = int(sys.argv[2]), int(sys.argv[3])
-    verdict, failed = run('unchanged')
-    if verdict != 'OPEN':
-        sys.exit(f'the unchanged tree must pass: {verdict} {failed}')
+    # ONLY names the reverts to run again; empty runs all of them.
+    names = os.environ.get('ONLY', '').split() or list(changes)
+    if set(names) - set(changes):
+        sys.exit(f'unknown: {set(names) - set(changes)}')
+    red = []
+    for part, args in TESTS:
+        verdict, failed = run('unchanged', [part], [(part, args)])
+        print(f'unchanged {" ".join(args)}: {"passed" if verdict == "OPEN" else verdict} {failed}', flush=True)
+        if verdict != 'OPEN':
+            red.append(args)
+    if red:
+        sys.exit(f'the unchanged tree must pass: {red}')
     verdicts = {}
-    for name in list(changes)[share::shares]:
+    for name in names[share::shares]:
         verdict, failed = with_edit(changes[name], lambda: run(name, changes[name]))
         verdicts[name] = verdict
         print(f'{verdict} {name}: {", ".join(failed) or "none"}', flush=True)

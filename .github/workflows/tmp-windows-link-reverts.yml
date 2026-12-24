@@ -10,13 +10,16 @@ on:
 
 concurrency:
   group: windows-link-reverts-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
   TESTED: bcc57f4cecb324fb265ed9615758d6bbba69e90e
+  MASTER: 8e1254fd7577d3bf31a1df738e223700ae0dc9f7
+  # The reverts to run again, by name; empty runs all 36.
+  ONLY: ""
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_INCREMENTAL: "1"
@@ -72,10 +75,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TESTED"
           python target/scripts/tools/windows_link_reverts.py --shard ${{ matrix.share }} 4
 
-  lookups:
-    name: Lookups per file
+  compare:
+    name: Compare with master
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       # The image sets core.autocrlf=true; the tree must be the tested commit.
       - name: Keep the line endings of the commit
@@ -88,6 +91,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TESTED }}
+          fetch-depth: 2
 
       - name: Checkout the scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,15 +104,60 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TESTED"
           git ls-files --eol > "$RUNNER_TEMP/eol"
           if grep 'i/lf *w/crlf' "$RUNNER_TEMP/eol"; then exit 1; fi
-          python target/scripts/tools/windows_link_lookups.py --check
+          test "$(git rev-parse HEAD^2)" = "$MASTER"
 
       - name: Install Rust (stable)
         uses: ./.github/actions/rust-toolchain
         with:
           channel: stable
 
-      - name: Count the lookups
+      - name: Build both programs
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$TESTED"
-          python target/scripts/tools/windows_link_lookups.py
+          cargo build --locked --release -p bin --bin oc-rsync
+          cp target/release/oc-rsync.exe "$RUNNER_TEMP/tested.exe"
+          git checkout --detach "$MASTER"
+          cargo build --locked --release -p bin --bin oc-rsync
+          cp target/release/oc-rsync.exe "$RUNNER_TEMP/master.exe"
+
+      - name: Compare
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/tested.exe" --version | sed -n 1p
+          "$RUNNER_TEMP/master.exe" --version | sed -n 1p
+          python target/scripts/tools/windows_link_compare.py "$RUNNER_TEMP/tested.exe" "$RUNNER_TEMP/master.exe"
+
+  link:
+    name: Link the engine tests on master
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      # The image sets core.autocrlf=true; the tree must be the tested commit.
+      - name: Keep the line endings of the commit
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.MASTER }}
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      # Records each result; a build that does not link is a finding, not an error.
+      - name: Link with default and with all features
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$MASTER"
+          for features in "" --all-features; do
+            code=0
+            cargo test --locked --no-run -p engine --lib $features > "$RUNNER_TEMP/link" 2>&1 || code=$?
+            echo "RESULT cargo test -p engine --lib $features: exit $code"
+            grep -E 'LNK(2019|2001|1120)|^error' "$RUNNER_TEMP/link" || true
+          done
