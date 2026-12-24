@@ -442,6 +442,24 @@ fn a_source_directory_adds_nothing_to_a_listed_name() {
     }
 }
 
+/// Without a marker there is nothing to take out. Messages and the `-R` name
+/// then show the directory as the user wrote it, with the same separators.
+#[test]
+fn a_source_directory_without_a_marker_keeps_its_text() {
+    for written in [
+        "/base",
+        "/base/src",
+        "s/",
+        "s//q",
+        "s/q/..",
+        ".s/s.",
+        "C:/a",
+    ] {
+        let directory = directory_without_markers(Path::new(written));
+        assert_eq!(directory.as_os_str(), written);
+    }
+}
+
 /// The resolver joins the line to that directory, so the first marker of the
 /// operand stands in front of the line.
 #[cfg(windows)]

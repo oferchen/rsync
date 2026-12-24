@@ -81,14 +81,20 @@ fn clamp_files_from_entry(entry: &OsStr) -> OsString {
 ///
 /// A directory with a `:` in a name is returned as written. Without its `./`,
 /// `./h:x` is a host, and `C:x` pushed onto a Windows path replaces it. No
-/// Windows directory has such a name, so no listed file is lost.
+/// Windows directory has such a name, so no listed file is lost. One without a
+/// marker keeps its text too: put together again, `/src` would be `\src`.
 ///
 /// upstream: flist.c:2799 enters `argv[0]` before the list is read, so a `/./`
 /// in it takes no part in the split of a line.
 pub(super) fn directory_without_markers(directory: &Path) -> PathBuf {
     let has_colon =
         |part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':'));
-    if directory.components().any(has_colon) {
+    // `components()` leaves out an inner `.`, so look for it in the text.
+    let has_marker = directory
+        .to_string_lossy()
+        .split(std::path::is_separator)
+        .any(|part| part == ".");
+    if !has_marker || directory.components().any(has_colon) {
         return directory.to_path_buf();
     }
     let whole: PathBuf = directory.components().collect();
