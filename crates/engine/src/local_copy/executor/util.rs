@@ -61,12 +61,12 @@ pub(crate) fn follow_transfer_root(
 }
 
 /// `unlink(2)` of an entry that makes room in the destination. On Windows it
-/// goes through the open parent directory.
+/// goes through the open parent directory, and a path elsewhere is refused.
 pub(crate) fn remove_destination_file(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
-        use fast_io::destination_at::{Removal, remove_secure};
-        remove_secure(path, Removal::File)
+        use fast_io::destination_at::{Removal, remove_entry};
+        remove_entry(path, Removal::File)
     }
     #[cfg(not(windows))]
     {
@@ -76,6 +76,22 @@ pub(crate) fn remove_destination_file(path: &Path) -> io::Result<()> {
 
 /// `rmdir(2)`, as [`remove_destination_file`].
 pub(crate) fn remove_destination_dir(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use fast_io::destination_at::{Removal, remove_entry};
+        remove_entry(path, Removal::Directory)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_dir(path)
+    }
+}
+
+/// Removes an empty directory that this run made or used up, such as a
+/// relative `--partial-dir`, which may name a place outside the destination.
+/// On Windows it goes through the open parent directory: the copy may hold the
+/// directory itself.
+pub(crate) fn remove_own_dir(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use fast_io::destination_at::{Removal, remove_secure};
@@ -91,8 +107,8 @@ pub(crate) fn remove_destination_dir(path: &Path) -> io::Result<()> {
 pub(crate) fn remove_destination_tree(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
-        use fast_io::destination_at::{Removal, remove_secure};
-        remove_secure(path, Removal::Tree)
+        use fast_io::destination_at::{Removal, remove_entry};
+        remove_entry(path, Removal::Tree)
     }
     #[cfg(not(windows))]
     {

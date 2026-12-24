@@ -292,7 +292,7 @@ where
         let mut skipped = 0u64;
         for entry in &plan.extras {
             let name_path = PathBuf::from(entry.name.as_os_str());
-            let path = fast_io::destination_at::listed_entry(destination, &entry.name);
+            let path = listed_path(destination, &entry.name)?;
             let entry_relative = match relative {
                 Some(base) => base.join(&name_path),
                 None => name_path,
@@ -456,8 +456,18 @@ fn remove_pinned_victims<F: DeleteFs>(
         if !kept.iter().any(|dir| name.starts_with(dir)) {
             continue;
         }
-        let path = destination_path(destination, relative, &name);
         let is_dir = kind == DeleteEntryKind::Dir;
+        let path = match destination_path(destination, relative, &name) {
+            Ok(path) => path,
+            Err(error) => {
+                failures.push(DeleteFailure {
+                    path: destination.join(&name),
+                    is_dir,
+                    error,
+                });
+                continue;
+            }
+        };
         let result = match kind {
             DeleteEntryKind::Dir => fs.rmdir(&path),
             DeleteEntryKind::Symlink => fs.unlink_symlink(&path),
@@ -572,7 +582,7 @@ fn delete_extraneous_entries_capped<S: AsRef<OsStr>>(
     let mut skipped = 0u64;
     for entry in &plan.extras {
         let name_path = PathBuf::from(entry.name.as_os_str());
-        let path = fast_io::destination_at::listed_entry(destination, &entry.name);
+        let path = listed_path(destination, &entry.name)?;
         let entry_relative = match relative {
             Some(base) => base.join(&name_path),
             None => name_path,
@@ -1021,11 +1031,9 @@ fn plan_keeps_a_descendant(
             let name = Path::new(&entry.name);
             let entry_relative =
                 relative.map_or_else(|| name.to_path_buf(), |base| base.join(name));
-            subtree_keeps_an_entry(
-                context,
-                &fast_io::destination_at::listed_entry(destination, &entry.name),
-                &entry_relative,
-            )
+            listed_path(destination, &entry.name).map_or(true, |path| {
+                subtree_keeps_an_entry(context, &path, &entry_relative)
+            })
         })
 }
 
@@ -1046,11 +1054,8 @@ fn subtree_keeps_an_entry(context: &CopyContext, path: &Path, relative: &Path) -
         let child = relative.join(&name);
         !context.allows_deletion(&child, is_dir)
             || (is_dir
-                && subtree_keeps_an_entry(
-                    context,
-                    &fast_io::destination_at::listed_entry(path, &name),
-                    &child,
-                ))
+                && listed_path(path, &name)
+                    .map_or(true, |path| subtree_keeps_an_entry(context, &path, &child)))
     })
 }
 
@@ -1068,6 +1073,13 @@ fn step_over_delete_failure(
     context.record_delete_io_error();
     false
 }
+
+/// The path of `name`, a name that a listing of `directory` gave.
+fn listed_path(directory: &Path, name: &OsStr) -> Result<PathBuf, LocalCopyError> {
+    fast_io::destination_at::listed_entry(directory, name)
+        .map_err(|error| LocalCopyError::io("name destination entry", directory, error))
+}
+
 /// Rebuilds the transfer-relative name of `path`, an entry under the cleaned
 /// `destination` whose own transfer-relative name is `relative`.
 fn transfer_name(destination: &Path, relative: Option<&Path>, path: &Path) -> PathBuf {
@@ -1076,13 +1088,18 @@ fn transfer_name(destination: &Path, relative: Option<&Path>, path: &Path) -> Pa
 }
 
 /// Inverse of [`transfer_name`]: the on-disk path of a listed transfer name.
-fn destination_path(destination: &Path, relative: Option<&Path>, name: &Path) -> PathBuf {
+fn destination_path(
+    destination: &Path,
+    relative: Option<&Path>,
+    name: &Path,
+) -> io::Result<PathBuf> {
     let tail = relative
         .and_then(|base| name.strip_prefix(base).ok())
         .unwrap_or(name);
-    tail.iter().fold(destination.to_path_buf(), |path, name| {
-        fast_io::destination_at::listed_entry(&path, name)
-    })
+    tail.iter()
+        .try_fold(destination.to_path_buf(), |path, name| {
+            fast_io::destination_at::listed_entry(&path, name)
+        })
 }
 /// Reports a doomed directory the delete pass could not list and raises the
 /// general I/O error that stops every later deletion unless
@@ -1182,7 +1199,7 @@ fn remove_children_capped(
 
     let mut all_children_removed = complete;
     for child in children {
-        let child_path = fast_io::destination_at::listed_entry(path, &child.name);
+        let child_path = listed_path(path, &child.name)?;
         let child_relative = entry_relative.join(&child.name);
         // upstream: delete.c:108-110 - get_dirlist() leaves out a child the
         // filters protect, and counts it so the directory stays non-empty.
@@ -1629,7 +1646,7 @@ fn apply_delete_side_effects(
             entry: index,
         };
         let name_path = PathBuf::from(entry.name.as_os_str());
-        let path = fast_io::destination_at::listed_entry(destination, &entry.name);
+        let path = listed_path(destination, &entry.name)?;
         let entry_relative = match relative {
             Some(base) => base.join(&name_path),
             None => name_path,
@@ -1935,7 +1952,7 @@ fn collect_directory_subtree(
         if is_dir(entry)
             && !collect_directory_subtree(
                 context,
-                &fast_io::destination_at::listed_entry(path, &entry.name),
+                &listed_path(path, &entry.name)?,
                 relative_buf,
                 rows,
                 listings,
@@ -2494,7 +2511,8 @@ mod pinned_victim_tests {
         for relative in [None, Some(Path::new("sub"))] {
             let on_disk = destination.join("x/y");
             let name = transfer_name(destination, relative, &on_disk);
-            assert_eq!(destination_path(destination, relative, &name), on_disk);
+            let rebuilt = destination_path(destination, relative, &name).expect("path");
+            assert_eq!(rebuilt, on_disk);
         }
     }
 

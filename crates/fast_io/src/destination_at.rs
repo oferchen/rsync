@@ -139,18 +139,38 @@ fn remove(path: &Path, what: Removal, outside: crate::win_dest_walk::Outside) ->
 /// The path of `name`, a name that a listing of `directory` gave.
 ///
 /// On Windows a path drops dots and spaces at the end of a name, so the listed
-/// `g.` would name its neighbour `g`. Such a name gets the `\\?\` form of the
-/// path, in which Windows, and every call in this module, takes names as they
-/// are.
-#[must_use]
-pub fn listed_entry(directory: &Path, name: &std::ffi::OsStr) -> std::path::PathBuf {
+/// `g.` would name its neighbour `g`. When a name of the result is of that
+/// kind, the whole path gets the `\\?\` form, in which Windows, and every call
+/// in this module, takes each name as it is: it means what was listed.
+///
+/// # Errors
+///
+/// `directory` has no such form, so nothing can be named safely.
+pub fn listed_entry(directory: &Path, name: &std::ffi::OsStr) -> io::Result<std::path::PathBuf> {
     #[cfg(windows)]
-    if crate::win_at::path_changes(name)
-        && let Some(verbatim) = verbatim(directory)
-    {
-        return verbatim.join(name);
+    if crate::win_at::path_changes(name) || crate::win_held_dir::has_changing_name(directory) {
+        return Ok(verbatim(directory)?.join(name));
     }
-    directory.join(name)
+    Ok(directory.join(name))
+}
+
+/// `relative` below `directory`, its names meant as in `like`: when `like` has
+/// the form that [`listed_entry`] gives, so has the result.
+///
+/// # Errors
+///
+/// As [`listed_entry`].
+pub fn join_like(directory: &Path, relative: &Path, like: &Path) -> io::Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    if is_verbatim(like) {
+        return relative
+            .iter()
+            .try_fold(directory.to_path_buf(), |path, name| {
+                listed_entry(&path, name)
+            });
+    }
+    let _ = like;
+    Ok(directory.join(relative))
 }
 
 /// `path` without `directory`, also when [`listed_entry`] put it in the
@@ -159,33 +179,54 @@ pub fn listed_entry(directory: &Path, name: &std::ffi::OsStr) -> std::path::Path
 pub fn below<'a>(directory: &Path, path: &'a Path) -> Option<&'a Path> {
     let below = path.strip_prefix(directory).ok();
     #[cfg(windows)]
-    let below = below.or_else(|| path.strip_prefix(verbatim(directory)?).ok());
+    let below = below.or_else(|| {
+        is_verbatim(path)
+            .then(|| verbatim(directory).ok())
+            .flatten()
+            .and_then(|directory| path.strip_prefix(directory).ok())
+    });
     below
 }
 
-/// The `\\?\` form of `path`; `None` when it has none.
 #[cfg(windows)]
-fn verbatim(path: &Path) -> Option<std::path::PathBuf> {
+fn is_verbatim(path: &Path) -> bool {
+    use std::path::Component;
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim()
+    )
+}
+
+/// The `\\?\` form of the directory that a listing of `path` reads.
+#[cfg(windows)]
+fn verbatim(path: &Path) -> io::Result<std::path::PathBuf> {
     use std::ffi::OsString;
     use std::path::{Component, PathBuf, Prefix};
-    let full = std::path::absolute(path).ok()?;
+    if is_verbatim(path) {
+        return Ok(path.to_path_buf());
+    }
+    // A listing asks for `path\*`, and Windows drops less from the end of a
+    // name inside a path than from the last one. So the full path is taken with
+    // a name behind it, too.
+    let mut full = std::path::absolute(path.join("x"))?;
+    full.pop();
     let mut names = full.components();
-    let Some(Component::Prefix(prefix)) = names.next() else {
-        return None;
-    };
-    let mut text = match prefix.kind() {
-        Prefix::Disk(drive) => OsString::from(format!(r"\\?\{}:", char::from(drive))),
-        Prefix::UNC(server, share) => {
-            let mut text = OsString::from(r"\\?\UNC\");
-            text.push(server);
-            text.push(r"\");
-            text.push(share);
-            text
-        }
-        kind => return kind.is_verbatim().then_some(full),
-    };
+    let mut text = OsString::from(r"\\?\");
+    match names.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::UNC(server, share) => {
+                text.push(r"UNC\");
+                text.push(server);
+                text.push(r"\");
+                text.push(share);
+            }
+            Prefix::DeviceNS(device) => text.push(device),
+            _ => text.push(prefix.as_os_str()),
+        },
+        _ => return Err(io::ErrorKind::InvalidFilename.into()),
+    }
     text.push(names.as_path());
-    Some(PathBuf::from(text))
+    Ok(PathBuf::from(text))
 }
 
 /// [`symlink_metadata_secure`] for an entry of the destination; see

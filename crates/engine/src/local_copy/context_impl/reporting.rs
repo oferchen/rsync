@@ -549,7 +549,7 @@ impl CopyContext<'_> {
         while let Some(entry) = self.deferred_ops.created_entries.pop() {
             match entry.kind {
                 CreatedEntryKind::Directory => {
-                    let _ = fs::remove_dir(&entry.path);
+                    let _ = crate::local_copy::executor::remove_own_dir(&entry.path);
                 }
                 CreatedEntryKind::File
                 | CreatedEntryKind::Symlink

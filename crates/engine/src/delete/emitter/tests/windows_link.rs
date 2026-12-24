@@ -86,7 +86,7 @@ fn a_listed_name_is_removed_and_its_neighbour_stays() {
         }
         let real = RealDeleteFs::default();
         let path = |name: &str| {
-            let path = listed_entry(&dest, name.as_ref());
+            let path = listed_entry(&dest, name.as_ref()).expect(name);
             assert_eq!(below(&dest, &path), Some(Path::new(name)));
             path
         };

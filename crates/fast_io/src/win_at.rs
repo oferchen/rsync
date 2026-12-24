@@ -11,7 +11,6 @@ use std::io;
 use std::mem::offset_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
 use std::ptr;
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
@@ -23,11 +22,11 @@ use windows_sys::Wdk::Storage::FileSystem::{
     NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER,
-    ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, NTSTATUS, OBJ_CASE_INSENSITIVE,
-    RtlNtStatusToDosError, STATUS_DELETE_PENDING, STATUS_INVALID_INFO_CLASS,
-    STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED, STATUS_OBJECT_NAME_INVALID,
-    STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
+    ERROR_DIR_NOT_EMPTY, ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_NAME,
+    ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, ERROR_SHARING_VIOLATION,
+    NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_DELETE_PENDING,
+    STATUS_INVALID_INFO_CLASS, STATUS_INVALID_PARAMETER, STATUS_NOT_SUPPORTED,
+    STATUS_OBJECT_NAME_INVALID, STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
@@ -44,45 +43,21 @@ use crate::win_dest_walk::refused;
 
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
-/// A name inside a directory, as a call relative to a handle takes it.
+/// A name inside a directory, exactly as the file system stores it.
 ///
-/// Such a call uses the name as it is, while a path call drops dots and spaces
-/// at its end. NTFS keeps `g` and `g.` apart, so where a name comes from
-/// decides which entry it means; each source has its own constructor.
+/// A call relative to a handle uses the name as it is, while a path drops dots
+/// and spaces at the end of a name. NTFS keeps `g` and `g.` apart, so a name
+/// that was not listed goes through [`std::path::absolute`] first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Leaf(Vec<u16>);
 
 impl Leaf {
-    /// A name from the user or the sender, read as a path call reads it:
-    /// without dots and spaces at its end.
-    ///
     /// # Errors
     ///
-    /// `ERROR_INVALID_NAME` for a name that a path call reads as a device, that
-    /// is empty, also without its dots and spaces, or that holds a separator:
-    /// an empty name means the directory itself, and `x\y` would pass through
+    /// `ERROR_INVALID_NAME` for a name that is empty, which would mean the
+    /// directory itself, or that holds a separator: `x\y` would pass through
     /// `x` unchecked.
-    pub(crate) fn named(name: &OsStr) -> io::Result<Self> {
-        let stored = Self::stored(name)?;
-        if !path_changes(name) {
-            return Ok(stored);
-        }
-        let directory = Path::new(r"C:\d");
-        let full = std::path::absolute(directory.join(name))?;
-        full.strip_prefix(directory)
-            .ok()
-            .and_then(Path::file_name)
-            .map(|name| Self(name.encode_wide().collect()))
-            .ok_or_else(|| os_error(ERROR_INVALID_NAME))
-    }
-
-    /// A name as the file system stores it: from a listing, from the target of
-    /// a link, or from a path that begins with `\\?\`.
-    ///
-    /// # Errors
-    ///
-    /// `ERROR_INVALID_NAME` for a name that is empty or holds a separator.
-    pub(crate) fn stored(name: &OsStr) -> io::Result<Self> {
+    pub(crate) fn new(name: &OsStr) -> io::Result<Self> {
         let units: Vec<u16> = name.encode_wide().collect();
         if units.is_empty()
             || units
@@ -95,19 +70,33 @@ impl Leaf {
     }
 }
 
-/// Whether Windows may read the name in another way than it is written: it
-/// ends in a dot or a space, or starts like `CON`, `PRN`, `AUX`, `NUL`, `COM1`
-/// or `LPT1`.
+/// Whether a path may read `name` in another way than it is written: it ends
+/// in a dot or a space, or it names a device, such as `NUL`, `con.txt` or
+/// `COM1`.
+///
+/// <https://learn.microsoft.com/dotnet/standard/io/file-path-formats> and
+/// <https://learn.microsoft.com/windows/win32/fileio/naming-a-file>
 pub(crate) fn path_changes(name: &OsStr) -> bool {
-    let name = name.as_encoded_bytes();
-    let device = |device: &&[u8; 3]| {
-        name.get(..3)
-            .is_some_and(|start| start.eq_ignore_ascii_case(*device))
+    let text = name.to_string_lossy();
+    if text.ends_with(['.', ' ']) {
+        return true;
+    }
+    let stem = text
+        .split(['.', ':'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ');
+    if !(3..=7).contains(&stem.len()) {
+        return false;
+    }
+    let stem = stem.to_ascii_uppercase();
+    let numbered = |device: &str| {
+        stem.strip_prefix(device)
+            .is_some_and(|number| number.chars().count() == 1)
     };
-    matches!(name.last(), Some(b'.' | b' '))
-        || [b"CON", b"PRN", b"AUX", b"NUL", b"COM", b"LPT"]
-            .iter()
-            .any(device)
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
+        || numbered("COM")
+        || numbered("LPT")
 }
 
 /// What [`create`] makes.
@@ -201,6 +190,10 @@ fn nt_open(
         )
     };
     if status < 0 {
+        // An entry that is being removed is gone for whoever opens it.
+        if status == STATUS_DELETE_PENDING && disposition == FILE_OPEN {
+            return Err(os_error(ERROR_FILE_NOT_FOUND));
+        }
         return Err(failure(directory, status));
     }
     // SAFETY: the call succeeded, so `handle` is open and has no other owner.
@@ -325,15 +318,27 @@ fn set_name(
     Ok(status)
 }
 
-/// Removes the entry itself; a link is removed, not what it leads to. A file
-/// is removed also with the read-only attribute, as `std::fs::remove_file`
-/// does; a directory is not, as in `std::fs::remove_dir`.
+/// Removes the entry itself; a link is removed, not what it leads to.
+///
+/// A read-only file is removed where the file system knows the newer form of
+/// the call, as NTFS does and FAT or a share does not; so it is with
+/// `std::fs::remove_file`. A read-only directory is kept, as by
+/// `std::fs::remove_dir`.
 ///
 /// # Errors
 ///
 /// As [`open`], `NotADirectory` or `IsADirectory` for the other kind, and
 /// `DirectoryNotEmpty`.
 pub(crate) fn remove(directory: &File, name: &Leaf, kind: Kind) -> io::Result<()> {
+    remove_entry(directory, name, kind, kind == Kind::NotDirectory)
+}
+
+fn remove_entry(
+    directory: &File,
+    name: &Leaf,
+    kind: Kind,
+    ignore_read_only: bool,
+) -> io::Result<()> {
     let entry = nt_open(
         directory,
         &name.0,
@@ -347,19 +352,19 @@ pub(crate) fn remove(directory: &File, name: &Leaf, kind: Kind) -> io::Result<()
     if kind == Kind::NotDirectory && entry.metadata()?.is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
-    remove_open(&entry, kind)
+    remove_open(&entry, ignore_read_only)
 }
 
-/// Removes the entry open as `entry`; see [`remove`] for the read-only
-/// attribute, which only the newer form can ignore.
+/// Removes the entry open as `entry`; only the newer form can ignore the
+/// read-only attribute.
 ///
 /// # Errors
 ///
 /// `DirectoryNotEmpty`, or the refusal of the file system.
 #[allow(unsafe_code)]
-fn remove_open(entry: &File, kind: Kind) -> io::Result<()> {
+fn remove_open(entry: &File, ignore_read_only: bool) -> io::Result<()> {
     let mut flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS;
-    if kind == Kind::NotDirectory {
+    if ignore_read_only {
         flags |= FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
     }
     let newer = FILE_DISPOSITION_INFO_EX { Flags: flags };
@@ -379,19 +384,26 @@ fn remove_open(entry: &File, kind: Kind) -> io::Result<()> {
     let error = io::Error::last_os_error();
     // A share, for one, knows only the older form. These are the errors after
     // which `std::fs::remove_dir_all` uses it.
-    if !matches!(
-        error.raw_os_error().map(i32::cast_unsigned),
-        Some(ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION)
-    ) {
-        return Err(error);
+    match error.raw_os_error().map(i32::cast_unsigned) {
+        Some(ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION) => {
+            remove_open_older(entry)
+        }
+        _ => Err(error),
     }
-    let older = FILE_DISPOSITION_INFO { DeleteFile: 1 };
-    // SAFETY: as above, for one FILE_DISPOSITION_INFO.
+}
+
+/// [`remove_open`] in the older form: the name is free when the last handle to
+/// the entry is closed.
+#[allow(unsafe_code)]
+fn remove_open_older(entry: &File) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    // SAFETY: the class reads one FILE_DISPOSITION_INFO, whose size is passed;
+    // the handle is borrowed open. `std` removes only by path.
     let ok = unsafe {
         SetFileInformationByHandle(
             entry.as_raw_handle(),
             FileDispositionInfo,
-            (&raw const older).cast(),
+            (&raw const info).cast(),
             size_of::<FILE_DISPOSITION_INFO>() as u32,
         )
     };
@@ -401,55 +413,83 @@ fn remove_open(entry: &File, kind: Kind) -> io::Result<()> {
     Ok(())
 }
 
+/// Calls `remove` again, up to 50 times as `std::fs::remove_dir_all` does,
+/// while it fails with `passing`: another program may be closing its handle.
+fn retry(passing: u32, remove: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    for _ in 1..50 {
+        match remove() {
+            Err(error) if error.raw_os_error() == Some(passing.cast_signed()) => {
+                std::thread::yield_now();
+            }
+            result => return result,
+        }
+    }
+    remove()
+}
+
+/// `Ok(None)` for an entry that is gone.
+fn unless_gone<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(found) => Ok(Some(found)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Removes the directory `name` with everything in it, or the link of that
-/// name. A link inside is removed, never entered.
+/// name. A link inside is removed, never entered. What another program removes
+/// meanwhile, a passing refusal and a read-only directory are treated as by
+/// `std::fs::remove_dir_all`.
 ///
 /// # Errors
 ///
-/// The first error of a call; what was removed until then stays removed.
+/// `NotFound` when there is no such entry; else the first error of a call, and
+/// what was removed until then stays removed.
 pub(crate) fn remove_tree(directory: &File, name: Leaf) -> io::Result<()> {
     struct Level {
         name: Leaf,
         handle: File,
         left: Vec<OsString>,
     }
-    // Not recursive: a tree can be deeper than the stack allows.
-    let mut levels: Vec<Level> = Vec::new();
-    let mut enter = Some(name);
-    loop {
-        if let Some(name) = enter.take() {
-            let parent = levels.last().map_or(directory, |level| &level.handle);
-            let handle = open(parent, &name, FILE_READ_ATTRIBUTES)?;
-            let left = if handle.metadata()?.is_symlink() {
-                Vec::new()
-            } else {
-                names(&handle)?
-            };
-            levels.push(Level { name, handle, left });
-        }
-        let Some(mut level) = levels.pop() else {
-            return Ok(());
+    let enter = |parent: &File, name: Leaf| {
+        let handle = open(parent, &name, FILE_READ_ATTRIBUTES)?;
+        let left = if handle.metadata()?.is_symlink() {
+            Vec::new()
+        } else {
+            names(&handle)?
         };
-        while let Some(child) = level.left.pop() {
-            let child = Leaf::stored(&child)?;
-            match remove(&level.handle, &child, Kind::NotDirectory) {
+        io::Result::Ok(Level { name, handle, left })
+    };
+    // Not recursive: a tree can be deeper than the stack allows.
+    let mut levels = vec![enter(directory, name)?];
+    while let Some(level) = levels.last_mut() {
+        if let Some(child) = level.left.pop() {
+            let child = Leaf::new(&child)?;
+            let removed = retry(ERROR_SHARING_VIOLATION, || {
+                remove_entry(&level.handle, &child, Kind::NotDirectory, true)
+            });
+            match removed {
                 Err(error) if error.kind() == io::ErrorKind::IsADirectory => {
-                    enter = Some(child);
-                    break;
+                    let below = unless_gone(enter(&level.handle, child))?;
+                    levels.extend(below);
                 }
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
+                removed => {
+                    unless_gone(removed)?;
+                }
             }
-        }
-        if enter.is_some() {
-            levels.push(level);
             continue;
         }
+        let Some(Level { name, handle, .. }) = levels.pop() else {
+            break;
+        };
         // On a share the name stays taken while a handle to it is open.
-        drop(level.handle);
+        drop(handle);
         let parent = levels.last().map_or(directory, |level| &level.handle);
-        remove(parent, &level.name, Kind::Directory)?;
+        unless_gone(retry(ERROR_DIR_NOT_EMPTY, || {
+            remove_entry(parent, &name, Kind::Directory, true)
+        }))?;
     }
+    Ok(())
 }
 
 /// The names in the open `directory`, without `.` and `..`.

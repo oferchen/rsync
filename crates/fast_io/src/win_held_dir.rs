@@ -13,14 +13,15 @@
 //!   part of the path.
 //! - `rsync-3.5.2/syscall.c:3103-3177` `ds_descend()` - the rule for one name.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use windows_sys::Win32::Foundation::ERROR_PATH_NOT_FOUND;
+use windows_sys::Win32::Foundation::{ERROR_INVALID_NAME, ERROR_PATH_NOT_FOUND};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE,
@@ -58,23 +59,12 @@ enum Step {
     Into(Leaf),
 }
 
-/// Reads one name of a path; [`Leaf::named`] or [`Leaf::stored`].
-type ReadName = fn(&OsStr) -> io::Result<Leaf>;
-
-/// How the names in `path` are meant: after `\\?\` exactly as written.
-fn reader(path: &Path) -> ReadName {
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim() => Leaf::stored,
-        _ => Leaf::named,
-    }
-}
-
 /// The names of a relative path. A path with a root is refused.
-fn steps(path: &Path, read: ReadName) -> io::Result<Vec<Step>> {
+fn steps(path: &Path) -> io::Result<Vec<Step>> {
     path.components()
         .filter(|component| *component != Component::CurDir)
         .map(|component| match component {
-            Component::Normal(name) => read(name).map(Step::Into),
+            Component::Normal(name) => Leaf::new(name).map(Step::Into),
             Component::ParentDir => Ok(Step::Up),
             _ => Err(refused()),
         })
@@ -148,7 +138,8 @@ pub(crate) fn entry(path: &Path, outside: Outside) -> io::Result<Option<(Arc<Fil
     if crate::confinement::session_optout_allowed() {
         return Ok(None);
     }
-    let relative = match crate::confinement::place_in_destination(path) {
+    let path = as_windows_reads(path)?;
+    let relative = match crate::confinement::place_in_destination(&path) {
         Placement::Below(_, relative) => relative,
         Placement::Outside if outside == Outside::Refused => return Err(refused()),
         Placement::Outside | Placement::NotEntered => return Ok(None),
@@ -156,19 +147,50 @@ pub(crate) fn entry(path: &Path, outside: Outside) -> io::Result<Option<(Arc<Fil
     if relative.file_name().is_none() {
         return Ok(None);
     }
-    parent(&relative, reader(path)).map(Some)
+    parent(&relative).map(Some)
+}
+
+/// `path` with each name as Windows reads it in a path. It drops more at the
+/// end of the last name than of one inside, and reads some names as devices;
+/// after `\\?\` it takes each name as it is.
+///
+/// # Errors
+///
+/// `ERROR_INVALID_NAME` for a device, or the error of finding the full path.
+fn as_windows_reads(path: &Path) -> io::Result<Cow<'_, Path>> {
+    if !has_changing_name(path) {
+        return Ok(Cow::Borrowed(path));
+    }
+    let full = std::path::absolute(path)?;
+    let device = matches!(
+        full.components().next(),
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::DeviceNS(_))
+    );
+    // A destination given as `\\.\C:\d` keeps that form; `NUL` gets it here.
+    if device && !path.as_os_str().as_encoded_bytes().starts_with(br"\\.\") {
+        return Err(io::Error::from_raw_os_error(
+            ERROR_INVALID_NAME.cast_signed(),
+        ));
+    }
+    Ok(Cow::Owned(full))
+}
+
+/// Whether Windows may read a name of `path` in another way than it is written.
+pub(crate) fn has_changing_name(path: &Path) -> bool {
+    path.components()
+        .any(|component| matches!(component, Component::Normal(name) if win_at::path_changes(name)))
 }
 
 /// The open directory of the entry `relative` and the name in it.
-fn parent(relative: &Path, read: ReadName) -> io::Result<(Arc<File>, Leaf)> {
-    let name = read(relative.file_name().ok_or_else(refused)?)?;
+fn parent(relative: &Path) -> io::Result<(Arc<File>, Leaf)> {
+    let name = Leaf::new(relative.file_name().ok_or_else(refused)?)?;
     let above = relative.parent().unwrap_or_else(|| Path::new(""));
-    Ok((directory(above, read)?, name))
+    Ok((directory(above)?, name))
 }
 
 /// The directory `relative` below the destination, open.
-fn directory(relative: &Path, read: ReadName) -> io::Result<Arc<File>> {
-    let wanted = steps(relative, read)?;
+fn directory(relative: &Path) -> io::Result<Arc<File>> {
+    let wanted = steps(relative)?;
     let mut guard = chain();
     let chain = guard.as_mut().ok_or_else(refused)?;
     if wanted.len() > MAX_DEPTH || wanted.contains(&Step::Up) {
@@ -244,7 +266,7 @@ fn descend(anchor: &Arc<File>, wanted: Vec<Step>) -> io::Result<Option<(Arc<File
                 LinkTarget::Volume(name) => opened.push(Arc::new(open_place(&volume_path(&name))?)),
                 LinkTarget::Relative(target) if links < MAX_LINKS => {
                     links += 1;
-                    pending.extend(steps(&target, Leaf::stored)?.into_iter().rev());
+                    pending.extend(steps(&target)?.into_iter().rev());
                 }
                 LinkTarget::Relative(_) | LinkTarget::Other => return Err(refused()),
             }

@@ -160,7 +160,7 @@ pub fn compute_backup_path(
 ) -> PathBuf {
     let relative_path = if let Some(rel) = relative {
         rel.to_path_buf()
-    } else if let Ok(stripped) = destination.strip_prefix(destination_root) {
+    } else if let Some(stripped) = fast_io::destination_at::below(destination_root, destination) {
         if stripped.as_os_str().is_empty() {
             destination
                 .file_name()
@@ -181,7 +181,7 @@ pub fn compute_backup_path(
         backup_name.push(suffix);
     }
 
-    let mut base = if let Some(dir) = backup_dir {
+    let base = if let Some(dir) = backup_dir {
         let mut base = if dir.is_absolute() {
             dir.to_path_buf()
         } else {
@@ -190,7 +190,7 @@ pub fn compute_backup_path(
         if let Some(parent) = relative_path.parent()
             && !parent.as_os_str().is_empty()
         {
-            base = base.join(parent);
+            base = join_as_named(&base, parent, destination);
         }
         base
     } else {
@@ -199,8 +199,17 @@ pub fn compute_backup_path(
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
     };
 
-    base.push(backup_name);
-    base
+    join_as_named(&base, Path::new(&backup_name), destination)
+}
+
+/// `relative` below `directory`, its names meant as in `like`. A listed `g.`
+/// must not get the backup name of its neighbour `g`.
+///
+/// Without a full form of `directory` the plain path is as unusable as that
+/// form would be, and the backup's own calls report it.
+fn join_as_named(directory: &Path, relative: &Path, like: &Path) -> PathBuf {
+    fast_io::destination_at::join_like(directory, relative, like)
+        .unwrap_or_else(|_| directory.join(relative))
 }
 
 /// Creates the intermediate directories leading to a backup path, mirroring
@@ -398,7 +407,7 @@ where
     if validated.is_none() {
         mkdir(&backup_root)?;
     }
-    let Ok(rel) = parent.strip_prefix(&backup_root) else {
+    let Some(rel) = fast_io::destination_at::below(&backup_root, parent) else {
         // parent is not under backup_root (unexpected path shape); fall back to
         // a plain create so the backup still lands somewhere valid.
         return mkdir(parent);
@@ -415,7 +424,7 @@ where
     });
     let mut current = backup_root.clone();
     for (index, component) in rel.components().enumerate() {
-        current.push(component.as_os_str());
+        current = join_as_named(&current, component.as_ref(), parent);
         if index < shared {
             continue;
         }
@@ -521,14 +530,14 @@ fn apply_backup_dir_attrs(
     created: &Path,
     metadata_options: &::metadata::MetadataOptions,
 ) {
-    let Ok(rel) = created.strip_prefix(backup_root) else {
+    let Some(rel) = fast_io::destination_at::below(backup_root, created) else {
         return;
     };
     if rel.as_os_str().is_empty() {
         return;
     }
 
-    let source_dir = destination_root.join(rel);
+    let source_dir = join_as_named(destination_root, rel, created);
     if let Ok(meta) = fs::symlink_metadata(&source_dir)
         && meta.is_dir()
     {
@@ -948,6 +957,27 @@ mod tests {
             OsStr::new("~"),
         );
         assert_eq!(result, PathBuf::from("/other/file.txt~"));
+    }
+
+    /// `s.` and `s` are two directories, and so are their backups.
+    #[cfg(windows)]
+    #[test]
+    fn a_listed_name_has_its_own_backup() {
+        use fast_io::destination_at::listed_entry;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (dest, bak) = (temp.path().join("dest"), temp.path().join("bak"));
+        let odd = listed_entry(&dest, OsStr::new("s.")).expect("s.");
+        let deeper = listed_entry(&odd, OsStr::new("d ")).expect("d");
+        let mut found: Vec<PathBuf> = [dest.join("s"), odd, deeper]
+            .iter()
+            .map(|directory| {
+                let (file, dir) = (directory.join("f"), Some(bak.as_path()));
+                compute_backup_path(&dest, &file, None, dir, OsStr::new(""))
+            })
+            .collect();
+        let bak = PathBuf::from(format!(r"\\?\{}", bak.display()));
+        assert_eq!(found.remove(0), temp.path().join("bak").join("s").join("f"));
+        assert_eq!(found, [bak.join(r"s.\f"), bak.join(r"s.\d \f")]);
     }
 
     #[test]

@@ -1014,7 +1014,7 @@ impl DestinationWriteGuard {
                                 fs::remove_file(&file).is_ok()
                             };
                         if consumed && let Some(dir) = remove_dir {
-                            let _ = fs::remove_dir(dir);
+                            let _ = crate::local_copy::executor::remove_own_dir(dir);
                         }
                     }
                     // upstream: receiver.c:1308-1316 - under `one_inplace`
@@ -1025,7 +1025,7 @@ impl DestinationWriteGuard {
                     Some(PartialKind::OneInplace { remove_dir, .. }) => {
                         CleanupManager::global().unregister_partial(&temp_path);
                         if let Some(dir) = remove_dir {
-                            let _ = fs::remove_dir(dir);
+                            let _ = crate::local_copy::executor::remove_own_dir(dir);
                         }
                     }
                     Some(PartialKind::Discard) => {

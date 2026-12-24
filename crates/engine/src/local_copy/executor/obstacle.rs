@@ -501,7 +501,8 @@ fn clear_contents(
                     LocalCopyError::io("inspect directory entry", directory, error)
                 })?;
                 let name = entry.file_name();
-                let path = fast_io::destination_at::listed_entry(directory, &name);
+                let path = fast_io::destination_at::listed_entry(directory, &name)
+                    .map_err(|error| LocalCopyError::io("read directory", directory, error))?;
                 children.push((name, path, file_type));
             }
         }

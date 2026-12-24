@@ -17,12 +17,12 @@ fn entered() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn create_in(relative: &str) -> io::Result<()> {
-    let (directory, name) = parent(Path::new(relative), Leaf::named)?;
+    let (directory, name) = parent(Path::new(relative))?;
     win_at::create(&directory, &name, New::File).map(drop)
 }
 
 fn open_dir(relative: &str) {
-    directory(Path::new(relative), Leaf::named).expect(relative);
+    directory(Path::new(relative)).expect(relative);
 }
 
 fn junction(link: &Path, target: &Path) {
@@ -81,7 +81,7 @@ fn the_chain_holds_the_current_directory_only() {
         (deep(65), 0),
         (PathBuf::from("."), 0),
     ] {
-        directory(&relative, Leaf::named).expect("open");
+        directory(&relative).expect("open");
         assert_eq!(held(), expected, "{}", relative.display());
     }
 }
@@ -95,7 +95,7 @@ fn looking_up_the_parent_frees_the_directory() {
     for held in [r"a\b", r"A\B", r"in\b"] {
         open_dir(held);
         fs::rename(root.join("a"), root.join("c")).expect_err("held below");
-        parent(Path::new("a"), Leaf::named).expect("look up");
+        parent(Path::new("a")).expect("look up");
         release_linked();
         fs::rename(root.join("a"), root.join("c")).expect(held);
         fs::rename(root.join("c"), root.join("a")).expect("back");
@@ -108,41 +108,153 @@ fn a_directory_held_through_a_link_below_the_entry_is_freed() {
     let (_temp, root) = entered();
     symlink_dir(r"a\b", root.join("in")).expect("link");
     symlink_dir(r"..\..", root.join("a").join("b").join("top")).expect("link");
-    let (found, name) = parent(Path::new(r"in\top\a"), Leaf::named).expect("look up");
+    let (found, name) = parent(Path::new(r"in\top\a")).expect("look up");
     let entry = win_at::open(&found, &name, FILE_READ_ATTRIBUTES | DELETE).expect("a");
-    let new_name = Leaf::named(OsStr::new("c")).expect("c");
+    let new_name = Leaf::new(OsStr::new("c")).expect("c");
     win_at::rename(&entry, &found, &new_name).expect_err("held below");
     release_linked();
     win_at::rename(&entry, &found, &new_name).expect("released");
     assert!(root.join("c").join("b").exists());
 }
 
-/// After `\\?\` and in the target of a link a name is used as it is written.
+/// In a path a name inside is read in another way than the last one, after
+/// `\\?\` and in the target of a link it is used as it is written. Each path
+/// must reach the entry that Windows reaches with it.
 #[test]
-fn a_stored_name_reaches_its_own_directory() {
-    let (_temp, root) = entered();
+fn a_path_reaches_what_windows_reaches_with_it() {
+    let (temp, root) = entered();
     let verbatim = fs::canonicalize(&root).expect("verbatim path");
-    for name in ["g", "g."] {
+    for name in ["g", "g.", "g ", "g.."] {
         fs::create_dir(verbatim.join(name)).expect(name);
+        for file in ["f", "f.", "NUL.txt"] {
+            let content = format!("{name}/{file}");
+            fs::write(verbatim.join(name).join(file), content).expect(file);
+        }
     }
     symlink_dir("g.", root.join("link")).expect("link");
-    let create = |path: PathBuf| {
-        let (directory, name) = entry(&path, Outside::Refused)
-            .expect("look up")
-            .expect("below the destination");
-        win_at::create(&directory, &name, New::File).expect("create");
-    };
-    create(root.join("g.").join("one"));
-    create(verbatim.join("g.").join("two"));
-    create(root.join("link").join("three"));
-    let count = |name| fs::read_dir(verbatim.join(name)).expect("list").count();
-    assert!(verbatim.join("g").join("one").exists());
-    assert_eq!((count("g"), count("g.")), (1, 2));
+    let names = ["g", "g.", "g ", "g..", "link"];
+    for base in [&root, &verbatim, &root.join(".")] {
+        for name in names {
+            for file in ["f", "f.", "NUL.txt"] {
+                let path = base.join(name).join(file);
+                let by_path = fs::read_to_string(&path);
+                let by_handle = entry(&path, Outside::Refused).and_then(|found| {
+                    let (directory, name) = found.expect("below the destination");
+                    let access = windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+                    std::io::read_to_string(win_at::open(&directory, &name, access)?)
+                });
+                let row = path.display();
+                match (by_path, by_handle) {
+                    (Ok(by_path), Ok(by_handle)) => assert_eq!(by_handle, by_path, "{row}"),
+                    (Err(_), Err(_)) => {}
+                    (by_path, by_handle) => panic!("{row}: {by_path:?} {by_handle:?}"),
+                }
+            }
+        }
+    }
+    drop(temp);
 }
 
-/// A mounted folder is entered by the name of its volume.
+/// What a listing shows is what [`listed_entry`] names, whatever Windows makes
+/// of the listed directory's own name. Removing one entry leaves the others.
+///
+/// [`listed_entry`]: crate::destination_at::listed_entry
 #[test]
-fn a_mounted_folder_is_entered() {
+fn a_listed_entry_is_the_one_that_was_listed() {
+    use crate::destination_at::{Removal, below, listed_entry, remove_entry};
+    let (_temp, root) = entered();
+    let verbatim = fs::canonicalize(&root).expect("verbatim path");
+    let directories = ["s", "s ", "s.", "s..", "s. ", "aux"];
+    for name in directories {
+        fs::create_dir(verbatim.join(name)).expect(name);
+        for file in ["x", "x.", "x ", "con"] {
+            let content = format!("{name}/{file}");
+            fs::write(verbatim.join(name).join(file), content).expect(file);
+        }
+    }
+    let count = || {
+        let count = |name| fs::read_dir(verbatim.join(name)).expect("list").count();
+        directories.map(count)
+    };
+    for name in directories {
+        let directory = root.join(name);
+        // Windows may read the name as a device, and then nothing is listed.
+        let Ok(listing) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for listed in listing {
+            let listed = listed.expect("entry").file_name();
+            let row = format!("{} {listed:?}", directory.display());
+            let path = listed_entry(&directory, &listed).expect(&row);
+            assert_eq!(below(&directory, &path), Some(Path::new(&listed)), "{row}");
+            let content = fs::read_to_string(&path).expect(&row);
+            let before = count();
+            remove_entry(&path, Removal::File).expect(&row);
+            let after = count();
+            let (owner, file) = content.split_once('/').expect("two names");
+            assert_eq!(OsStr::new(file), listed, "{row}");
+            for (at, name) in directories.into_iter().enumerate() {
+                let gone = usize::from(name == owner);
+                assert_eq!(after[at] + gone, before[at], "{row}: {name}");
+            }
+        }
+        assert_eq!(fs::read_dir(&directory).expect("list").count(), 0, "{name}");
+    }
+}
+
+/// A destination in the device form has a `\\?\` form too.
+#[test]
+fn a_listed_entry_below_a_device_path_is_exact() {
+    use crate::destination_at::listed_entry;
+    for (directory, expected) in [
+        (r"\\.\C:\d", r"\\?\C:\d\g."),
+        (r"\\server\share\d", r"\\?\UNC\server\share\d\g."),
+        (r"C:\d", r"\\?\C:\d\g."),
+        (r"\\?\C:\d.", r"\\?\C:\d.\g."),
+    ] {
+        let path = listed_entry(Path::new(directory), OsStr::new("g.")).expect(directory);
+        assert_eq!(path, Path::new(expected), "{directory}");
+    }
+}
+
+/// The directory of a file was moved and a link took its name while it was
+/// held: the next removal works in the directory that was opened.
+#[test]
+fn a_swap_between_two_removals_leads_nowhere() {
+    use crate::destination_at::{Removal, remove_entry};
+    let (temp, root) = entered();
+    for directory in [root.join("a"), temp.path().join("outside")] {
+        for file in ["one", "two"] {
+            fs::write(directory.join(file), b"x").expect(file);
+        }
+    }
+    remove_entry(&root.join("a").join("one"), Removal::File).expect("one");
+    fs::rename(root.join("a"), root.join("moved")).expect("move a");
+    junction(&root.join("a"), &temp.path().join("outside"));
+    remove_entry(&root.join("a").join("two"), Removal::File).expect("two");
+    assert!(temp.path().join("outside").join("two").exists());
+    assert!(!root.join("moved").join("two").exists());
+}
+
+/// The removal of a directory lets go of one below it that it reached through
+/// a link; else nobody could rename the directory afterwards.
+#[test]
+fn removing_a_directory_lets_go_below_it() {
+    use crate::destination_at::{Removal, remove_entry};
+    let (_temp, root) = entered();
+    symlink_dir(r"a\b", root.join("in")).expect("link");
+    symlink_dir(r"..\..", root.join("a").join("b").join("top")).expect("link");
+    let path = root.join("in").join("top").join("a");
+    let error = remove_entry(&path, Removal::Directory).expect_err("not empty");
+    assert_eq!(error.kind(), io::ErrorKind::DirectoryNotEmpty);
+    fs::rename(root.join("a"), root.join("c")).expect("nothing below is held");
+}
+
+/// The present state, not a decision: a folder that holds the name of a volume
+/// is entered, whoever made it. Whether a junction that a user forged can be
+/// told from a mounted folder is still open.
+#[test]
+fn a_folder_with_the_name_of_a_volume_is_entered_today() {
     use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE;
     let (temp, root) = entered();
     let full = std::path::absolute(temp.path()).expect("full path");
@@ -158,7 +270,7 @@ fn a_mounted_folder_is_entered() {
     assert!(volume.starts_with(r"\\?\Volume{"), "{shown:?}");
     fs::create_dir(root.join("mnt")).expect("mnt");
     let above = open_place(&root).expect("root");
-    let name = Leaf::named(OsStr::new("mnt")).expect("mnt");
+    let name = Leaf::new(OsStr::new("mnt")).expect("mnt");
     let folder = win_at::open(&above, &name, FILE_GENERIC_WRITE).expect("open");
     crate::win_symlink::make_junction(&folder, Path::new(&volume)).expect("mount");
     let target = target_of(&folder).expect("target");

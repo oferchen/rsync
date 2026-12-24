@@ -95,7 +95,7 @@ impl CopyContext<'_> {
         // upstream: receiver.c -- handle_partial_dir(partialptr, PDIR_DELETE)
         let dirs = std::mem::take(&mut self.deferred_ops.delay_staging_dirs);
         for dir in &dirs {
-            let _ = fs::remove_dir(dir);
+            let _ = crate::local_copy::executor::remove_own_dir(dir);
         }
 
         Ok(())

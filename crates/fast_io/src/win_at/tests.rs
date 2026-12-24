@@ -17,11 +17,7 @@ pub(super) fn before_listing() {
 }
 
 fn leaf(name: &str) -> Leaf {
-    Leaf::named(OsStr::new(name)).expect(name)
-}
-
-fn stored(name: &str) -> Leaf {
-    Leaf::stored(OsStr::new(name)).expect(name)
+    Leaf::new(OsStr::new(name)).expect(name)
 }
 
 /// `d` with the file `f`, and `other` beside it.
@@ -87,42 +83,29 @@ fn names_lists_a_large_directory() {
     assert_eq!(names(&held).expect("list").len(), 601);
 }
 
-/// A name must reach the same entry as the path with that name does.
+/// Only these may be read in another way; the others keep the plain path.
 #[test]
-fn a_name_is_what_a_path_makes_of_it() {
-    let (temp, held) = fixture();
+fn the_names_a_path_changes_are_recognised() {
+    for name in [
+        "a.", "a ", "a. .", "...", "nul", "NUL.txt", "con .x", "Com1", "lpt9.a", "CONIN$",
+    ] {
+        assert!(path_changes(OsStr::new(name)), "{name:?}");
+    }
     for name in [
         "a",
-        "b.",
-        "c ",
-        "d. .",
-        "e.txt",
         " f",
+        "e.txt",
         "nulls",
         "com",
+        "company",
+        "COM12",
         "contents.txt",
     ] {
-        fs::write(temp.path().join("d").join(name), name).expect(name);
-        let length = metadata(&held, &leaf(name)).expect(name).len();
-        assert_eq!(length, name.len() as u64, "{name:?}");
+        assert!(!path_changes(OsStr::new(name)), "{name:?}");
     }
-    type Read = fn(&OsStr) -> io::Result<Leaf>;
-    for (name, read) in [
-        ("NUL", Leaf::named as Read),
-        ("...", Leaf::named),
-        (". ", Leaf::named),
-        ("", Leaf::named),
-        ("", Leaf::stored),
-        (r"d\x", Leaf::named),
-        (r"d\x", Leaf::stored),
-        ("d/x", Leaf::stored),
-    ] {
-        let error = read(OsStr::new(name)).expect_err(name);
-        assert_eq!(
-            error.raw_os_error(),
-            Some(ERROR_INVALID_NAME.cast_signed()),
-            "{name:?}"
-        );
+    for name in ["", r"d\x", "d/x"] {
+        let error = Leaf::new(OsStr::new(name)).expect_err(name);
+        assert_eq!(error.raw_os_error(), Some(ERROR_INVALID_NAME.cast_signed()));
     }
 }
 
@@ -138,10 +121,10 @@ fn a_listed_name_is_not_its_neighbour() {
         }
         let listed = names(&held).expect("list");
         let listed = listed.iter().find(|name| *name == odd).expect(odd);
-        remove(&held, &Leaf::stored(listed).expect(odd), Kind::NotDirectory).expect(odd);
+        remove(&held, &Leaf::new(listed).expect(odd), Kind::NotDirectory).expect(odd);
         assert_eq!(fs::read_to_string(directory.join(plain)).expect(odd), plain);
         assert!(!names(&held).expect("list").iter().any(|name| name == odd));
-        remove(&held, &stored(plain), Kind::NotDirectory).expect(plain);
+        remove(&held, &leaf(plain), Kind::NotDirectory).expect(plain);
     }
 }
 
@@ -181,6 +164,86 @@ fn a_tree_is_removed_without_entering_a_link() {
     remove_tree(&held, leaf("l")).expect("link");
     assert_eq!(names(&held).expect("list"), ["f"]);
     assert!(temp.path().join("other").join("kept").exists());
+}
+
+/// Another program removes a file of the tree meanwhile, and a directory in it
+/// is read-only: `std::fs::remove_dir_all` removes the rest as well.
+#[test]
+fn a_tree_with_a_vanished_file_and_a_read_only_directory_is_removed() {
+    let (temp, held) = fixture();
+    let tree = temp.path().join("d").join("t");
+    fs::create_dir_all(tree.join("z")).expect("z");
+    for file in ["a", "b", r"z\c"] {
+        fs::write(tree.join(file), b"x").expect(file);
+    }
+    for path in [tree.join("z"), tree.join("b")] {
+        let mut permissions = fs::metadata(&path).expect("stat").permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).expect("read-only");
+    }
+    // `z` is entered first, after `t` was listed.
+    BEFORE_LISTING.set(Some(Box::new(move || {
+        BEFORE_LISTING.set(Some(Box::new(move || {
+            fs::remove_file(tree.join("a")).expect("a goes");
+        })));
+    })));
+    remove_tree(&held, leaf("t")).expect("tree");
+    assert_eq!(names(&held).expect("list"), ["f"]);
+    let error = remove_tree(&held, leaf("t")).expect_err("no such tree");
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+}
+
+/// A name that is still open elsewhere is given up after some tries.
+#[test]
+fn a_file_that_nobody_may_remove_ends_the_removal() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (temp, held) = fixture();
+    let tree = temp.path().join("d").join("t");
+    fs::create_dir(&tree).expect("t");
+    let used = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .share_mode(0)
+        .open(tree.join("used"))
+        .expect("used");
+    let error = remove_tree(&held, leaf("t")).expect_err("in use");
+    assert_eq!(
+        error.raw_os_error(),
+        Some(ERROR_SHARING_VIOLATION.cast_signed())
+    );
+    drop(used);
+    remove_tree(&held, leaf("t")).expect("free");
+}
+
+/// The form for shares and older file systems.
+#[test]
+fn the_older_form_removes_too() {
+    let (_temp, held) = fixture();
+    let entry = open(&held, &leaf("f"), DELETE).expect("open");
+    remove_open_older(&entry).expect("remove");
+    drop(entry);
+    assert!(names(&held).expect("list").is_empty());
+}
+
+/// A directory can tell `Foo` from `foo`.
+#[test]
+fn a_case_sensitive_directory_keeps_the_other_name() {
+    let (temp, _) = fixture();
+    let directory = temp.path().join("case");
+    fs::create_dir(&directory).expect("case");
+    let set = std::process::Command::new("fsutil")
+        .args(["file", "setCaseSensitiveInfo"])
+        .arg(&directory)
+        .arg("enable")
+        .output()
+        .expect("run fsutil");
+    assert!(set.status.success(), "{set:?}");
+    let held = open_place(&directory).expect("hold");
+    for name in ["Foo", "foo"] {
+        create(&held, &leaf(name), New::File).expect(name);
+    }
+    remove(&held, &leaf("foo"), Kind::NotDirectory).expect("foo");
+    assert_eq!(names(&held).expect("list"), ["Foo"]);
 }
 
 /// An existing name is not opened, and a removed directory is "not found".

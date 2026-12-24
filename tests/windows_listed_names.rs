@@ -81,3 +81,76 @@ fn delete_removes_the_listed_name_and_not_its_neighbour() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Both `g` and `g.` get a backup in one run, with their own old content, and
+/// so do files of one name in `s`, `s.` and `s.\d.`.
+#[test]
+fn neighbours_have_their_own_backups() {
+    let rows: [(&[&str], &[&str]); 2] = [
+        (
+            &["--backup", "--backup-dir=../bak"],
+            &[
+                "g.=old g.",
+                "g=old g",
+                "s./",
+                "s./d./",
+                "s./d./f=old s.d.",
+                "s./f=old s.",
+                "s/",
+                "s/f=old s",
+            ],
+        ),
+        (
+            &["--backup"],
+            &[
+                "g.~=old g.",
+                "g=new",
+                "g~=old g",
+                "s./",
+                "s./d./",
+                "s./d./f~=old s.d.",
+                "s./f~=old s.",
+                "s/",
+                "s/f=new",
+                "s/f~=old s",
+            ],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (options, expected) in rows {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = fs::canonicalize(temp.path()).expect("verbatim path");
+        fs::create_dir_all(root.join("src").join("s")).expect("src");
+        fs::create_dir_all(root.join("dest").join("s")).expect("dest");
+        fs::create_dir_all(root.join("dest").join("s.").join("d.")).expect("s.");
+        for (name, content) in [
+            (r"src\g", "new"),
+            (r"src\s\f", "new"),
+            (r"dest\g", "old g"),
+            (r"dest\s\f", "old s"),
+            (r"dest\g.", "old g."),
+            (r"dest\s.\f", "old s."),
+            (r"dest\s.\d.\f", "old s.d."),
+        ] {
+            fs::write(root.join(name), content).expect(name);
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_oc-rsync"))
+            .args(["-rt", "--delete"])
+            .args(options)
+            .args(["src/", "dest/"])
+            .current_dir(temp.path())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run oc-rsync");
+        let backups = root.join(if options.len() == 2 { "bak" } else { "dest" });
+        let found = if backups.exists() {
+            tree(&backups)
+        } else {
+            Vec::new()
+        };
+        if found != expected || output.status.code() != Some(0) {
+            wrong.push(format!("{options:?}: {found:?} {output:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

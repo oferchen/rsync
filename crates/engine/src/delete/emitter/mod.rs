@@ -381,7 +381,7 @@ impl<F: DeleteFs> DeleteEmitter<F> {
         #[cfg(unix)]
         let parent_handle = self.open_plan_dirfd(&plan.directory);
         for entry in &plan.extras {
-            let full = fast_io::destination_at::listed_entry(&plan.directory, &entry.name);
+            let full = fast_io::destination_at::listed_entry(&plan.directory, &entry.name)?;
             #[cfg(unix)]
             let parent_fd = parent_handle.as_ref().map(std::os::fd::AsFd::as_fd);
             #[cfg(not(unix))]
