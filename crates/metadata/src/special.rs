@@ -1082,6 +1082,32 @@ mod tests {
         assert!(kind(&sock).is_socket());
     }
 
+    // upstream: syscall.c:1525-1572 do_mknod_at() - the parent directory is
+    // resolved below the destination, so a directory swapped for a symlink
+    // during a local copy does not lead the placeholder outside.
+    #[cfg(unix)]
+    #[test]
+    fn fake_super_placeholder_does_not_follow_a_swapped_directory() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = fs::canonicalize(temp.path()).expect("canonicalize");
+        let (dest, outside) = (base.join("dst"), base.join("out"));
+        fs::create_dir(&dest).expect("create dst");
+        fs::create_dir(&outside).expect("create out");
+        fs::write(outside.join("null"), "kept").expect("outside file");
+        let anchor = fast_io::operator_open_destination(&dest).expect("open dst");
+        fast_io::confinement::pin_destination_root(&dest, anchor).expect("pin dst");
+        std::os::unix::fs::symlink("../out", dest.join("dev")).expect("swap directory");
+        let device = fs::metadata("/dev/null").expect("stat device");
+
+        let error = create_device_node_with_fake_super(&dest.join("dev/null"), &device, true)
+            .expect_err("the link leaves the destination");
+        fast_io::confinement::clear_destination_root();
+
+        let cause = error.into_parts().2;
+        assert_eq!(cause.raw_os_error(), Some(fast_io::errno::ELOOP), "{cause}");
+        assert_eq!(fs::read(outside.join("null")).expect("outside"), b"kept");
+    }
+
     // upstream: syscall.c:1484-1496 do_mknod_at() - the fake-super placeholder
     // is opened with O_NOFOLLOW, so a symlink planted at the leaf cannot
     // redirect the create into the file it names.
