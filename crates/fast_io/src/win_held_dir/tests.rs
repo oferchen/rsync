@@ -4,6 +4,7 @@ use std::os::windows::fs::symlink_dir;
 
 use crate::confinement::{LocalInsecureLinks, install_local_session};
 use crate::win_at::New;
+use windows_sys::Win32::Storage::FileSystem::DELETE;
 
 /// The chain is one per process; nextest runs each test in its own.
 fn entered() -> (tempfile::TempDir, PathBuf) {
@@ -16,8 +17,12 @@ fn entered() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn create_in(relative: &str) -> io::Result<()> {
-    let (directory, name) = parent(Path::new(relative))?;
+    let (directory, name) = parent(Path::new(relative), Leaf::named)?;
     win_at::create(&directory, &name, New::File).map(drop)
+}
+
+fn open_dir(relative: &str) {
+    directory(Path::new(relative), Leaf::named).expect(relative);
 }
 
 fn junction(link: &Path, target: &Path) {
@@ -39,7 +44,7 @@ fn a_replaced_directory_does_not_lead_outside() {
             .count(),
         1
     );
-    release();
+    open_dir("");
     let error = create_in(r"a\three").expect_err("the link is seen now");
     assert!(crate::is_symlink_refusal(&error), "{error}");
 }
@@ -76,22 +81,91 @@ fn the_chain_holds_the_current_directory_only() {
         (deep(65), 0),
         (PathBuf::from("."), 0),
     ] {
-        directory(&relative).expect("open");
+        directory(&relative, Leaf::named).expect("open");
         assert_eq!(held(), expected, "{}", relative.display());
     }
 }
 
-/// Windows refuses to rename a directory above a held one; the release must
-/// make it possible again.
+/// Windows refuses to rename a directory above a held one. The lookup of its
+/// parent must make it possible again, however the held one was spelled.
 #[test]
-fn a_released_directory_can_be_renamed() {
+fn looking_up_the_parent_frees_the_directory() {
     let (_temp, root) = entered();
-    directory(Path::new(r"a\b")).expect("hold");
-    fs::rename(root.join("a"), root.join("c")).expect_err("held below");
-    release_below(Path::new("other"));
-    fs::rename(root.join("a"), root.join("c")).expect_err("another name");
-    release_below(Path::new("a"));
-    fs::rename(root.join("a"), root.join("c")).expect("released");
+    symlink_dir("a", root.join("in")).expect("link");
+    for held in [r"a\b", r"A\B", r"in\b"] {
+        open_dir(held);
+        fs::rename(root.join("a"), root.join("c")).expect_err("held below");
+        parent(Path::new("a"), Leaf::named).expect("look up");
+        release_linked();
+        fs::rename(root.join("a"), root.join("c")).expect(held);
+        fs::rename(root.join("c"), root.join("a")).expect("back");
+    }
+}
+
+/// A link on the way to the parent can lead below the entry itself.
+#[test]
+fn a_directory_held_through_a_link_below_the_entry_is_freed() {
+    let (_temp, root) = entered();
+    symlink_dir(r"a\b", root.join("in")).expect("link");
+    symlink_dir(r"..\..", root.join("a").join("b").join("top")).expect("link");
+    let (found, name) = parent(Path::new(r"in\top\a"), Leaf::named).expect("look up");
+    let entry = win_at::open(&found, &name, FILE_READ_ATTRIBUTES | DELETE).expect("a");
+    let new_name = Leaf::named(OsStr::new("c")).expect("c");
+    win_at::rename(&entry, &found, &new_name).expect_err("held below");
+    release_linked();
+    win_at::rename(&entry, &found, &new_name).expect("released");
+    assert!(root.join("c").join("b").exists());
+}
+
+/// After `\\?\` and in the target of a link a name is used as it is written.
+#[test]
+fn a_stored_name_reaches_its_own_directory() {
+    let (_temp, root) = entered();
+    let verbatim = fs::canonicalize(&root).expect("verbatim path");
+    for name in ["g", "g."] {
+        fs::create_dir(verbatim.join(name)).expect(name);
+    }
+    symlink_dir("g.", root.join("link")).expect("link");
+    let create = |path: PathBuf| {
+        let (directory, name) = entry(&path, Outside::Refused)
+            .expect("look up")
+            .expect("below the destination");
+        win_at::create(&directory, &name, New::File).expect("create");
+    };
+    create(root.join("g.").join("one"));
+    create(verbatim.join("g.").join("two"));
+    create(root.join("link").join("three"));
+    let count = |name| fs::read_dir(verbatim.join(name)).expect("list").count();
+    assert!(verbatim.join("g").join("one").exists());
+    assert_eq!((count("g"), count("g.")), (1, 2));
+}
+
+/// A mounted folder is entered by the name of its volume.
+#[test]
+fn a_mounted_folder_is_entered() {
+    use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE;
+    let (temp, root) = entered();
+    let full = std::path::absolute(temp.path()).expect("full path");
+    let mut names = full.components();
+    let drive = names.next().expect("drive").as_os_str().to_owned();
+    names.next();
+    let shown = std::process::Command::new("mountvol")
+        .arg(format!(r"{}\", drive.to_string_lossy()))
+        .arg("/L")
+        .output()
+        .expect("run mountvol");
+    let volume = String::from_utf8_lossy(&shown.stdout).trim().to_owned();
+    assert!(volume.starts_with(r"\\?\Volume{"), "{shown:?}");
+    fs::create_dir(root.join("mnt")).expect("mnt");
+    let above = open_place(&root).expect("root");
+    let name = Leaf::named(OsStr::new("mnt")).expect("mnt");
+    let folder = win_at::open(&above, &name, FILE_GENERIC_WRITE).expect("open");
+    crate::win_symlink::make_junction(&folder, Path::new(&volume)).expect("mount");
+    let target = target_of(&folder).expect("target");
+    assert!(matches!(target, LinkTarget::Volume(_)), "{target:?}");
+    let inside = Path::new("mnt").join(names.as_path()).join("made");
+    create_in(inside.to_str().expect("text")).expect("create on the volume");
+    assert!(temp.path().join("made").exists());
 }
 
 /// The parent of a directory that was reached through a link is the parent of

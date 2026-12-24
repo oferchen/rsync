@@ -7,7 +7,6 @@
 
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
-use std::fs;
 use std::path::Path;
 
 use crate::local_copy::executor::decide_and_defer_delayed_deletions;

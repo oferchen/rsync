@@ -1,11 +1,27 @@
 use super::*;
+use std::cell::Cell;
 use std::fs;
 use std::io::Write;
 
 use crate::win_held_dir::open_place;
 
+thread_local! {
+    static BEFORE_LISTING: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+}
+
+/// Runs what a test placed between the two link checks of [`names`].
+pub(super) fn before_listing() {
+    if let Some(change) = BEFORE_LISTING.take() {
+        change();
+    }
+}
+
 fn leaf(name: &str) -> Leaf {
-    Leaf::new(OsStr::new(name), false).expect(name)
+    Leaf::named(OsStr::new(name)).expect(name)
+}
+
+fn stored(name: &str) -> Leaf {
+    Leaf::stored(OsStr::new(name)).expect(name)
 }
 
 /// `d` with the file `f`, and `other` beside it.
@@ -90,26 +106,81 @@ fn a_name_is_what_a_path_makes_of_it() {
         let length = metadata(&held, &leaf(name)).expect(name).len();
         assert_eq!(length, name.len() as u64, "{name:?}");
     }
-    let exact = Leaf::new(OsStr::new("g."), true).expect("exact");
-    create(&held, &exact, New::File).expect("create");
-    assert!(names(&held).expect("list").contains(&OsString::from("g.")));
-    for (name, exact) in [
-        ("NUL", false),
-        ("...", false),
-        (". ", false),
-        ("", false),
-        ("", true),
-        (r"d\x", false),
-        (r"d\x", true),
-        ("d/x", true),
+    type Read = fn(&OsStr) -> io::Result<Leaf>;
+    for (name, read) in [
+        ("NUL", Leaf::named as Read),
+        ("...", Leaf::named),
+        (". ", Leaf::named),
+        ("", Leaf::named),
+        ("", Leaf::stored),
+        (r"d\x", Leaf::named),
+        (r"d\x", Leaf::stored),
+        ("d/x", Leaf::stored),
     ] {
-        let error = Leaf::new(OsStr::new(name), exact).expect_err(name);
+        let error = read(OsStr::new(name)).expect_err(name);
         assert_eq!(
             error.raw_os_error(),
             Some(ERROR_INVALID_NAME.cast_signed()),
             "{name:?}"
         );
     }
+}
+
+/// A listed name means that entry and not the neighbour a path would make of
+/// it, or `--delete` would remove a file that is in the source.
+#[test]
+fn a_listed_name_is_not_its_neighbour() {
+    let (temp, held) = fixture();
+    let directory = fs::canonicalize(temp.path().join("d")).expect("verbatim path");
+    for (odd, plain) in [("g.", "g"), ("h ", "h"), ("i. .", "i"), ("NUL.txt", "NUL")] {
+        for name in [odd, plain] {
+            fs::write(directory.join(name), name).expect(name);
+        }
+        let listed = names(&held).expect("list");
+        let listed = listed.iter().find(|name| *name == odd).expect(odd);
+        remove(&held, &Leaf::stored(listed).expect(odd), Kind::NotDirectory).expect(odd);
+        assert_eq!(fs::read_to_string(directory.join(plain)).expect(odd), plain);
+        assert!(!names(&held).expect("list").iter().any(|name| name == odd));
+        remove(&held, &stored(plain), Kind::NotDirectory).expect(plain);
+    }
+}
+
+/// The directory becomes a link after the first check: the listing is then
+/// empty, which must not be taken for an empty directory.
+#[test]
+fn a_directory_that_becomes_a_link_while_it_is_listed_is_refused() {
+    let (temp, _) = fixture();
+    let other = temp.path().join("other");
+    fs::create_dir(temp.path().join("empty")).expect("empty");
+    let above = open_place(temp.path()).expect("parent");
+    let held = open_place(&temp.path().join("empty")).expect("hold");
+    assert!(names(&held).expect("list").is_empty());
+    let writable = open(&above, &leaf("empty"), FILE_GENERIC_WRITE).expect("open for writing");
+    BEFORE_LISTING.set(Some(Box::new(move || {
+        crate::win_symlink::make_junction(&writable, &other).expect("junction in place");
+    })));
+    let error = names(&held).expect_err("a link by now");
+    assert!(crate::is_symlink_refusal(&error), "{error}");
+}
+
+/// Everything below goes, a link inside only as a link, and a deep tree does
+/// not exhaust the stack.
+#[test]
+fn a_tree_is_removed_without_entering_a_link() {
+    use std::os::windows::fs::symlink_dir;
+    let (temp, held) = fixture();
+    let directory = fs::canonicalize(temp.path().join("d")).expect("verbatim path");
+    fs::write(temp.path().join("other").join("kept"), b"k").expect("kept");
+    let deep: std::path::PathBuf = std::iter::repeat_n("x", 2000).collect();
+    fs::create_dir_all(directory.join("t").join(deep)).expect("deep");
+    fs::create_dir_all(directory.join("t").join("s.").join("b")).expect("s.");
+    fs::write(directory.join("t").join("s.").join("f."), b"f").expect("f.");
+    symlink_dir(r"..\..\other", directory.join("t").join("l")).expect("link");
+    symlink_dir(r"..\other", directory.join("l")).expect("link");
+    remove_tree(&held, leaf("t")).expect("tree");
+    remove_tree(&held, leaf("l")).expect("link");
+    assert_eq!(names(&held).expect("list"), ["f"]);
+    assert!(temp.path().join("other").join("kept").exists());
 }
 
 /// An existing name is not opened, and a removed directory is "not found".

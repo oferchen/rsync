@@ -61,3 +61,44 @@ fn no_method_removes_an_entry_behind_a_link_that_leaves_the_destination() {
         );
     }
 }
+
+/// A listed name that ends in a dot or a space is not its neighbour, which may
+/// be in the source; also without an entered destination.
+#[test]
+fn a_listed_name_is_removed_and_its_neighbour_stays() {
+    use fast_io::destination_at::{below, listed_entry};
+    for entered in [true, false] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dest = temp.path().join("dest");
+        fs::create_dir(&dest).expect("dest");
+        let verbatim = fs::canonicalize(&dest).expect("verbatim path");
+        for name in ["g", "g.", "h", "h "] {
+            fs::write(verbatim.join(name), name).expect(name);
+        }
+        for name in ["s", "s."] {
+            fs::create_dir(verbatim.join(name)).expect(name);
+            fs::write(verbatim.join(name).join("f"), name).expect(name);
+        }
+        if entered {
+            fast_io::confinement::set_entered_destination(&dest).expect("enter");
+        } else {
+            fast_io::confinement::clear_entered_destination();
+        }
+        let real = RealDeleteFs::default();
+        let path = |name: &str| {
+            let path = listed_entry(&dest, name.as_ref());
+            assert_eq!(below(&dest, &path), Some(Path::new(name)));
+            path
+        };
+        real.unlink_file(&path("g.")).expect("g.");
+        real.unlink_file(&path("h ")).expect("h ");
+        real.remove_dir_all(&path("s.")).expect("s.");
+        let mut left: Vec<_> = fs::read_dir(&dest)
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["g", "h", "s"], "entered: {entered}");
+        assert_eq!(fs::read(dest.join("s").join("f")).expect("f"), b"s");
+    }
+}
