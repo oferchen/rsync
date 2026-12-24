@@ -864,7 +864,8 @@ fn a_swapped_destination_link_does_not_open_a_mount_point() {
         let anchor = fast_io::operator_open_destination(&dest).unwrap();
         fast_io::confinement::pin_destination_root(&dest, anchor).unwrap();
         let _unpin = Unpin;
-        let sandbox = std::sync::Arc::new(fast_io::DirSandbox::open_root(&dest).unwrap());
+        let sandbox = fast_io::DirSandbox::open_dest_anchor(&dest, Path::new("")).unwrap();
+        let sandbox = std::sync::Arc::new(sandbox);
 
         let mut ctx = receiver(config(&dest, timing), vec![top(".")]);
         mount(&mut ctx, &dest, &[("mnt", MOUNT)]);
