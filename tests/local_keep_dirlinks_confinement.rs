@@ -448,6 +448,14 @@ fn a_parent_directory_is_not_created_or_replaced_outside() {
             "{case}: {}",
             outcome.stdout
         );
+        assert!(
+            outcome
+                .stdout
+                .lines()
+                .any(|line| line == "cd+++++++++ sub/new/"),
+            "{case}: no row for the new directory `sub/new/`: {}",
+            outcome.stdout
+        );
     }
 }
 
