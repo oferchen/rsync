@@ -1,0 +1,26 @@
+# Temporary: measures what an open directory handle blocks. Not for master.
+name: Windows handle sharing (temporary)
+
+on:
+  push:
+    branches: [test/windows-linked-destination]
+    paths:
+      - .github/workflows/tmp-windows-handle-share.yml
+      - tools/windows_handle_share.py
+
+permissions:
+  contents: read
+
+jobs:
+  share:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Measure
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          fsutil fsinfo volumeinfo "$(cygpath -w "$TEMP" | cut -c1-2)" | grep -i "file system name" || true
+          python tools/windows_handle_share.py
