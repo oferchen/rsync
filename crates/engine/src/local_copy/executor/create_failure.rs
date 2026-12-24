@@ -7,6 +7,7 @@
 //!
 //! # Upstream Reference
 //!
+//! - `generator.c:2261-2265` - `recv_generator: failed to stat %s`
 //! - `generator.c:2490-2493` - `symlink %s -> "%s" failed`
 //! - `generator.c:2521-2522` - `mknod %s failed`
 //! - `hlink.c:486-487` - `link %s => %s failed`
@@ -29,6 +30,20 @@ pub(crate) fn report_mknod_failure(
     report(
         context,
         &format!("mknod {} failed", full_fname(destination)),
+        error,
+    );
+}
+
+/// Reports a regular file's destination that could not be examined for any
+/// reason but its absence.
+pub(crate) fn report_stat_failure(
+    context: &mut CopyContext,
+    destination: &Path,
+    error: &io::Error,
+) {
+    report(
+        context,
+        &format!("recv_generator: failed to stat {}", full_fname(destination)),
         error,
     );
 }

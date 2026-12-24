@@ -98,19 +98,21 @@ pub(crate) fn copy_fifo(
     #[cfg(not(all(any(unix, windows), feature = "acl")))]
     let itemize_acls = false;
 
-    let mut existing_metadata =
-        super::special_destination_stat(destination, metadata_options.fake_super_enabled())?;
-
-    let destination_previously_existed = existing_metadata.is_some();
-
-    if super::skip_by_existence_gate(
+    let stat = super::special_destination_stat(
         context,
-        existing_metadata.as_ref(),
-        record_path.as_deref(),
-        || LocalCopyMetadata::from_metadata(metadata, None),
-    ) {
+        destination,
+        metadata_options.fake_super_enabled(),
+    )?;
+    if super::skip_by_existence_gate(context, &stat, record_path.as_deref(), || {
+        LocalCopyMetadata::from_metadata(metadata, None)
+    }) {
         return Ok(());
     }
+    let super::DestinationStat {
+        existing: mut existing_metadata,
+        failure: stat_failure,
+    } = stat;
+    let destination_previously_existed = existing_metadata.is_some();
 
     if existing_metadata
         .as_ref()
@@ -170,7 +172,17 @@ pub(crate) fn copy_fifo(
     // could be deduped to an earlier FIFO we created
     let mut existing_hard_link_target = context.existing_hard_link_target(metadata);
 
-    if !context.prepare_entry_parent(destination)? {
+    let parent = context.prepare_entry_parent(destination)?;
+    if !mode.is_dry_run()
+        && super::creation_refused(
+            context,
+            destination,
+            metadata,
+            parent,
+            stat_failure,
+            |context, error| report_mknod_failure(context, destination, error),
+        )
+    {
         return Ok(());
     }
 

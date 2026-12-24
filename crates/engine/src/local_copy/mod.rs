@@ -112,8 +112,9 @@ pub use wire_tally::WireTotals;
 
 pub(crate) use context::DataMover;
 pub(crate) use context::{
-    CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, FinalizeMetadataParams,
-    InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext, SourceAttrs,
+    CopyContext, CopyOutcome, CreatedEntryKind, DeferredUpdate, DeltaBasis, EntryParent,
+    FinalizeMetadataParams, InplaceBackup, MATCHED_NONE, MetadataPathContext, OwnedPathContext,
+    SourceAttrs,
 };
 
 #[allow(unused_imports)] // REASON: convenience re-export; not all items used in every module

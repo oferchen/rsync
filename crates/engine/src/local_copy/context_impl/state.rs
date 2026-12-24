@@ -100,6 +100,7 @@ impl<'a> CopyContext<'a> {
             claimed_destinations: HashSet::new(),
             backup_dir_cache: BackupDirCache::default(),
             verified_parents: HashMap::new(),
+            refused_parents: HashSet::new(),
             root_entered: false,
             #[cfg(windows)]
             resolved_root: None,
