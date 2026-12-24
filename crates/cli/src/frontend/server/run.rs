@@ -173,14 +173,16 @@ fn landlock_root_for_dest(dest: &std::path::Path) -> Option<std::path::PathBuf> 
 ///   adding noise to any `-v` level.
 ///
 /// Whenever the ruleset was enforced, `Landlock` 2 (`--debug=landlock2`)
-/// adds the detail: every allowlisted path and, for a
-/// partial enforcement, the rights this kernel's ABI dropped.
+/// adds the detail: every allowlisted path, every path that is only
+/// `readable` and, for a partial enforcement, the rights this kernel's ABI
+/// dropped.
 ///
 /// [`is_supported`]: fast_io::landlock::is_supported
 fn surface_landlock_outcome(
     outcome: &fast_io::landlock::LandlockOutcome,
     root: &std::path::Path,
     allowed: &[&std::path::Path],
+    readable: &[&std::path::Path],
 ) {
     use fast_io::landlock::{EnforcementStatus, LandlockOutcome};
     let root_count = allowed.len();
@@ -192,10 +194,10 @@ fn surface_landlock_outcome(
                 1,
                 "landlock: fully enforced over {root_count} root(s)"
             );
-            trace_landlock_allowlist(allowed);
+            trace_landlock_allowlist(allowed, readable);
         }
         LandlockOutcome::Enforced(EnforcementStatus::PartiallyEnforced) => {
-            trace_landlock_allowlist(allowed);
+            trace_landlock_allowlist(allowed, readable);
             if let Some(dropped) = fast_io::landlock::best_effort_fs_downgrade() {
                 logging::debug_log!(
                     Landlock,
@@ -230,11 +232,18 @@ fn surface_landlock_outcome(
 }
 
 /// Traces every path the Landlock ruleset admits, at `Landlock` 2
-/// (`--debug=landlock2`): the detail behind the level-1 decision line.
-fn trace_landlock_allowlist(allowed: &[&std::path::Path]) {
+/// (`--debug=landlock2`): the detail behind the level-1 decision line. The
+/// paths that are only `readable` get a line of their own, if there are any.
+fn trace_landlock_allowlist(allowed: &[&std::path::Path], readable: &[&std::path::Path]) {
     if logging::debug_gte(logging::DebugFlag::Landlock, 2) {
-        let rendered: Vec<String> = allowed.iter().map(|p| p.display().to_string()).collect();
-        logging::debug_log!(Landlock, 2, "landlock: allowlist: {}", rendered.join(", "));
+        let render = |paths: &[&std::path::Path]| {
+            let rendered: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+            rendered.join(", ")
+        };
+        logging::debug_log!(Landlock, 2, "landlock: allowlist: {}", render(allowed));
+        if !readable.is_empty() {
+            logging::debug_log!(Landlock, 2, "landlock: read-only: {}", render(readable));
+        }
     }
 }
 
@@ -1035,13 +1044,24 @@ where
                 }
 
                 // upstream: syscall.c:139-144 symlink_optout_allowed() - with
-                // --keep-dirlinks a write through a destination symlink that
+                // --keep-dirlinks a change behind a destination symlink that
                 // leaves the destination is refused unless --insecure-links
-                // is given too. Only that pair needs rules for the targets:
-                // the rule for the destination covers the targets inside it.
+                // is given too, but the directory is listed in both cases
+                // (--delete, delete.c). A target that may not be listed would
+                // be an I/O error, and that stops the later deletions. So the
+                // targets are writable with the opt-out and readable without
+                // it. The rule for the destination covers those inside it.
                 // Symlinks that appear during the transfer get no rule.
-                if config.flags.keep_dirlinks && long_flags.insecure_links {
-                    collect_keep_dirlink_targets(&canonical_root, &mut allowed);
+                let mut dirlink_reads = Vec::new();
+                if config.flags.keep_dirlinks {
+                    let mut targets = Vec::new();
+                    collect_keep_dirlink_targets(&canonical_root, &mut targets);
+                    if long_flags.insecure_links {
+                        allowed.extend(targets);
+                    } else {
+                        targets.retain(|target| !target.starts_with(&canonical_root));
+                        dirlink_reads = targets;
+                    }
                 }
 
                 // upstream: backup.c:65-136 and receiver.c:820-849 - a
@@ -1068,8 +1088,9 @@ where
                     );
                 }
 
-                let (readable, link_sources) =
+                let (mut readable, link_sources) =
                     alt_basis_roots(&config.reference_directories, &anchors);
+                readable.append(&mut dirlink_reads);
                 let allowed_refs: Vec<&std::path::Path> =
                     allowed.iter().map(std::path::PathBuf::as_path).collect();
                 let readable_refs: Vec<&std::path::Path> =
@@ -1079,7 +1100,7 @@ where
                     .map(std::path::PathBuf::as_path)
                     .collect();
                 let outcome = restrict_to_paths(&allowed_refs, &readable_refs, &link_source_refs);
-                surface_landlock_outcome(&outcome, &canonical_root, &allowed_refs);
+                surface_landlock_outcome(&outcome, &canonical_root, &allowed_refs, &readable_refs);
             }
         }
     }
@@ -1312,8 +1333,8 @@ fn apply_log_format_itemize(fmt: &str, info: &mut core::server::InfoFlags) {
 }
 
 /// Collects the canonical directory targets of pre-existing destination
-/// symlink-to-directory entries so they can be added to the Landlock allowlist
-/// of a receiver that runs with `--keep-dirlinks` and `--insecure-links`.
+/// symlink-to-directory entries for the Landlock rules of a receiver that runs
+/// with `--keep-dirlinks`: writable with `--insecure-links`, readable without.
 ///
 /// Walks the real directory structure beneath `root` without descending into
 /// symlinks (avoiding loops); each symlink whose target resolves to a directory
@@ -1921,9 +1942,8 @@ mod keep_dirlink_target_tests {
     use super::collect_keep_dirlink_targets;
 
     /// A destination symlink resolving to a directory contributes its canonical
-    /// target so the Landlock allowlist permits writes through it under
-    /// `--insecure-links`; a symlink-to-file and a plain directory contribute
-    /// nothing.
+    /// target so the Landlock rules can cover it; a symlink-to-file and a plain
+    /// directory contribute nothing.
     #[test]
     fn collects_only_symlink_to_dir_targets() {
         let scratch = test_support::create_tempdir();
@@ -2046,14 +2066,24 @@ mod landlock_surfacing_tests {
     fn landlock_events(verbose_level: u8, outcome: &LandlockOutcome) -> Vec<DiagnosticEvent> {
         init(VerbosityConfig::from_verbose_level(verbose_level));
         drain_events();
-        surface_landlock_outcome(outcome, Path::new("/srv/dest"), &[Path::new("/srv/dest")]);
+        surface_landlock_outcome(
+            outcome,
+            Path::new("/srv/dest"),
+            &[Path::new("/srv/dest")],
+            &[Path::new("/srv/basis")],
+        );
         drain_events()
     }
     fn landlock_events_with(token: &str, outcome: &LandlockOutcome) -> Vec<DiagnosticEvent> {
         init(VerbosityConfig::default());
         logging::apply_debug_flag(token).expect("debug token parses");
         drain_events();
-        surface_landlock_outcome(outcome, Path::new("/srv/dest"), &[Path::new("/srv/dest")]);
+        surface_landlock_outcome(
+            outcome,
+            Path::new("/srv/dest"),
+            &[Path::new("/srv/dest")],
+            &[Path::new("/srv/basis")],
+        );
         drain_events()
     }
 
@@ -2223,6 +2253,11 @@ mod landlock_surfacing_tests {
             let events = landlock_events_with(token, &outcome);
             assert_eq!(
                 count_landlock_debug(&events, 2, "landlock: allowlist: /srv/dest"),
+                1,
+                "{token}: {events:?}"
+            );
+            assert_eq!(
+                count_landlock_debug(&events, 2, "landlock: read-only: /srv/basis"),
                 1,
                 "{token}: {events:?}"
             );
