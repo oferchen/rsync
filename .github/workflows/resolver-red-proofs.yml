@@ -1,0 +1,76 @@
+# Shows that the two tests for the text of a source directory notice when their
+# rule is gone. Each edit is made in the checkout only. Nothing is committed.
+name: Source directory red proofs
+'on':
+  push:
+    branches:
+    - ci/resolver-red-proofs
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  RESOLVER: crates/cli/src/frontend/execution/file_list/resolver.rs
+jobs:
+  red-proofs:
+    name: Source directory red proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # Not the shared setup action: that writes a cache.
+    - name: Install Rust
+      uses: ./.github/actions/rust-toolchain
+      with:
+        channel: stable
+        components: clippy
+        targets: x86_64-pc-windows-gnu
+    - name: Install cargo-nextest
+      uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+      with:
+        tool: cargo-nextest
+    - name: Tests with the rule in place
+      shell: bash
+      env:
+        NEXTEST_STATUS_LEVEL: pass
+      run: |
+        cargo nextest run --locked --no-fail-fast --all-features -p cli --lib \
+          -E 'test(file_list::tests) + test(resolve_file)'
+    - name: Each edit fails its own test
+      shell: bash
+      run: |
+        prove() {
+          local test=$1 new=$2 status=0
+          sed -i "s/if !has_marker || directory.components/$new/" "$RESOLVER"
+          git diff
+          test "$(git diff --name-only)" = "$RESOLVER"
+          cargo nextest run --locked --no-fail-fast --all-features -p cli --lib \
+            -E "test(/::$test\$/)" > red.log 2>&1 || status=$?
+          cat red.log
+          git checkout -q -- "$RESOLVER"
+          echo "$test: nextest ended with $status"
+          # 100: the test was built and run, and it failed. The panic must be
+          # the test's own assertion.
+          test "$status" = 100
+          grep -qE "FAIL .*::$test\$" red.log
+          grep -qE "panicked at crates/cli/src/frontend/execution/file_list/tests\.rs" red.log
+          grep -q "assertion .left == right. failed" red.log
+        }
+        # The source directory is kept as written.
+        prove a_source_directory_adds_nothing_to_a_listed_name \
+          'if directory.is_relative() || !has_marker || directory.components'
+        # Every source directory is put together again.
+        prove a_source_directory_without_a_marker_keeps_its_text \
+          'if (!has_marker \&\& false) || directory.components'
+    - name: Lints for Windows
+      shell: bash
+      run: |
+        test -z "$(git status --porcelain --untracked-files=no)"
+        bash tools/ci/ensure_apt_packages.sh gcc-mingw-w64-x86-64-posix
+        cargo clippy --locked -p cli --lib --tests --all-features --no-deps \
+          --target x86_64-pc-windows-gnu -- -D warnings
