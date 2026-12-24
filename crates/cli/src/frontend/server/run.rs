@@ -1034,17 +1034,13 @@ where
                     allowed.push(canon);
                 }
 
-                // upstream: generator.c:1782 - with --keep-dirlinks the
-                // receiver follows a destination symlink that resolves to a
-                // directory and writes through it, which upstream permits
-                // even when the target lives outside the transfer root. The
-                // Landlock allowlist would otherwise deny those writes
-                // (EACCES), so extend it with the canonical targets of any
-                // pre-existing destination symlink-to-directory entries. Only
-                // symlinks already present before the transfer are added, so
-                // the escape defense against a mid-transfer symlink swap is
-                // preserved for paths the user did not pre-establish.
-                if config.flags.keep_dirlinks {
+                // upstream: syscall.c:139-144 symlink_optout_allowed() - with
+                // --keep-dirlinks a write through a destination symlink that
+                // leaves the destination is refused unless --insecure-links
+                // is given too. Only that pair needs rules for the targets:
+                // the rule for the destination covers the targets inside it.
+                // Symlinks that appear during the transfer get no rule.
+                if config.flags.keep_dirlinks && long_flags.insecure_links {
                     collect_keep_dirlink_targets(&canonical_root, &mut allowed);
                 }
 
@@ -1316,16 +1312,14 @@ fn apply_log_format_itemize(fmt: &str, info: &mut core::server::InfoFlags) {
 }
 
 /// Collects the canonical directory targets of pre-existing destination
-/// symlink-to-directory entries so they can be added to the `--keep-dirlinks`
-/// Landlock allowlist.
+/// symlink-to-directory entries so they can be added to the Landlock allowlist
+/// of a receiver that runs with `--keep-dirlinks` and `--insecure-links`.
 ///
 /// Walks the real directory structure beneath `root` without descending into
 /// symlinks (avoiding loops); each symlink whose target resolves to a directory
 /// contributes its canonical path. The walk is bounded in depth and total
 /// entries so a hostile or pathological destination tree cannot stall receiver
-/// startup. Mirrors upstream's `--keep-dirlinks` trust model: the destination
-/// symlinks the user pre-established are followed even when their targets sit
-/// outside the transfer root (`generator.c:1745`).
+/// startup.
 fn collect_keep_dirlink_targets(root: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     const MAX_DEPTH: usize = 32;
     const MAX_ENTRIES: usize = 100_000;
@@ -1927,8 +1921,9 @@ mod keep_dirlink_target_tests {
     use super::collect_keep_dirlink_targets;
 
     /// A destination symlink resolving to a directory contributes its canonical
-    /// target so the `--keep-dirlinks` Landlock allowlist permits writes through
-    /// it; a symlink-to-file and a plain directory contribute nothing.
+    /// target so the Landlock allowlist permits writes through it under
+    /// `--insecure-links`; a symlink-to-file and a plain directory contribute
+    /// nothing.
     #[test]
     fn collects_only_symlink_to_dir_targets() {
         let scratch = test_support::create_tempdir();

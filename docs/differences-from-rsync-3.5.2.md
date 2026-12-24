@@ -142,7 +142,9 @@ reads at most 100,000 entries and does not enter symlinked directories. A
 write through a directory symlink the walk did not reach, or through a second
 symlink inside a symlinked directory, fails with `mkstemp ... failed:
 Permission denied (13)` and exit 23. The bound keeps a very large destination
-from delaying the start of every transfer.
+from delaying the start of every transfer. Without `--insecure-links` there is
+no walk and no such permission: `-K` then follows only symlinks that stay inside
+the destination, as in rsync 3.5.2.
 
 ### Environment variables
 
