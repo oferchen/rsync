@@ -287,7 +287,10 @@ fn keep_directory_writable(
 ///
 /// A refused chmod is not reported here: [`apply_final_directory_metadata`]
 /// makes the same change for every directory that is kept and prints the one
-/// line upstream prints.
+/// line upstream prints. Only with `--prune-empty-dirs` does it run after the
+/// contents. A directory that is pruned there needs no line, as upstream never
+/// visits it, and an error that ends the whole run in between is the one that is
+/// shown.
 #[cfg(unix)]
 pub(super) fn keep_preexisting_directory_writable(
     context: &CopyContext,

@@ -61,16 +61,38 @@ fn sudo_chown(path: &Path, uid: u32) {
     );
 }
 
-/// Copies `src/` (`a/k`, `a/sub/k`) over `dst/a`, a directory of another user
+/// What `src/a` holds.
+#[derive(Clone, Copy, Debug)]
+enum Source {
+    /// The files `k` and `sub/k`.
+    Files,
+    /// The file `k`, which cannot be read.
+    Unreadable,
+    /// Nothing.
+    Empty,
+}
+
+/// Copies `src/` over `dst/a`, a directory of another user
 /// with permission bits `mode` that holds the file `x`.
-fn copy(route: Route, mode: u32, options: &[&str]) -> Outcome {
+fn copy(route: Route, mode: u32, options: &[&str], source: Source) -> Outcome {
     let temp = tempfile::tempdir().expect("tempdir");
     let base = fs::canonicalize(temp.path()).expect("canonicalize");
-    fs::create_dir_all(base.join("src/a/sub")).expect("mkdir src");
-    fs::set_permissions(base.join("src/a"), fs::Permissions::from_mode(0o755))
-        .expect("chmod src/a");
-    fs::write(base.join("src/a/k"), "new\n").expect("write k");
-    fs::write(base.join("src/a/sub/k"), "new\n").expect("write sub/k");
+    let from = base.join("src/a");
+    fs::create_dir_all(&from).expect("mkdir src");
+    fs::set_permissions(&from, fs::Permissions::from_mode(0o755)).expect("chmod src/a");
+    match source {
+        Source::Files => {
+            fs::create_dir(from.join("sub")).expect("mkdir sub");
+            fs::write(from.join("k"), "new\n").expect("write k");
+            fs::write(from.join("sub/k"), "new\n").expect("write sub/k");
+        }
+        Source::Unreadable => {
+            fs::write(from.join("k"), "new\n").expect("write k");
+            fs::set_permissions(from.join("k"), fs::Permissions::from_mode(0o000))
+                .expect("chmod k");
+        }
+        Source::Empty => {}
+    }
     let dir = base.join("dst/a");
     fs::create_dir_all(&dir).expect("mkdir dst");
     fs::write(dir.join("x"), "extra\n").expect("write x");
@@ -125,7 +147,7 @@ fn refused(what: &str) -> String {
 
 fn assert_copied(route: Route, mode: u32, options: &[&str], errors: &[String], names: &[&str]) {
     let case = format!("{route:?} {mode:o} {options:?}");
-    let outcome = copy(route, mode, options);
+    let outcome = copy(route, mode, options, Source::Files);
     assert_eq!(outcome.names, names, "{case}: entries of dst/a");
     assert_eq!(outcome.errors, errors, "{case}: error lines");
     assert_eq!(outcome.code, Some(23), "{case}: exit code");
@@ -178,4 +200,47 @@ fn a_restrictive_target_mode_reports_both_refusals() {
         &[refused("set"), refused("modify")],
         &["k", "sub/k", "x"],
     );
+}
+
+/// With `--prune-empty-dirs` a local copy settles the directory after its
+/// contents. A file that cannot be read is still in the list, so rsync visits the
+/// directory and reports the chmod. A directory without files is not in the list:
+/// nothing is tried there and nothing is reported.
+///
+/// upstream: `rsync-3.5.2/flist.c:3677-3727`.
+#[test]
+fn a_pruned_directory_is_reported_only_if_it_is_listed() {
+    if nothing_is_refused() {
+        return;
+    }
+    let listed = copy(Route::Local, 0o577, &["-rm"], Source::Unreadable);
+    let lines = |line: &String| *line == refused("modify");
+    assert_eq!(listed.errors.iter().filter(|line| lines(line)).count(), 1);
+    assert_eq!(listed.code, Some(23), "{:?}", listed.errors);
+    assert_eq!(listed.names, ["x"]);
+
+    let pruned = copy(Route::Local, 0o577, &["-rm"], Source::Empty);
+    assert_eq!(pruned.errors, Vec::<String>::new());
+    assert_eq!(pruned.code, Some(0));
+    assert_eq!(pruned.names, ["x"]);
+}
+
+/// A dry run changes nothing, so nothing can be refused.
+#[test]
+fn a_dry_run_reports_no_refused_chmod() {
+    if nothing_is_refused() {
+        return;
+    }
+    for route in ROUTES {
+        for options in [&["-rn"][..], &["-rpn"], &["-rmn"]] {
+            let outcome = copy(route, 0o577, options, Source::Files);
+            assert_eq!(
+                outcome.errors,
+                Vec::<String>::new(),
+                "{route:?} {options:?}"
+            );
+            assert_eq!(outcome.code, Some(0), "{route:?} {options:?}");
+            assert_eq!(outcome.names, ["x"], "{route:?} {options:?}");
+        }
+    }
 }

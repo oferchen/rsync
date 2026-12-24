@@ -861,6 +861,16 @@ fn copy_directory_recursive_inner(
     if prune_enabled && !kept_any && !enumeration_failed {
         handle_empty_directory_pruning(context, destination, created_directory_on_disk)?;
         if let Some(error) = first_entry_io_error {
+            // upstream: flist.c:3677-3727 prunes by the list, and a file that
+            // cannot be sent is in it. So the directory was visited, and its
+            // refused chmod reported (generator.c:1932-1949). A file that is
+            // gone never got into the list.
+            if !created_directory_on_disk
+                && !error.is_vanished_error()
+                && !context.mode().is_dry_run()
+            {
+                apply_metadata(context)?;
+            }
             return Err(error);
         }
         return Ok(false);

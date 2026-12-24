@@ -93,13 +93,13 @@ fn pre_transfer_stat(
 ///
 /// Mirrors upstream `generator.c:1941-1949`: when the receiver is not root,
 /// is not running `--fake-super`, and the target directory mode lacks full
-/// user `rwx` (`(mode & S_IRWXU) != S_IRWXU`), the generator chmods the directory to `mode | S_IRWXU` so `mkstemp()` can
-/// create temp files inside it, then sets `need_retouch_dir_perms` so the
-/// restrictive mode is reinstated at the end of the transfer
-/// (`generator.c:2594`, `fix_dir_perms`). Without this, a source
-/// directory with a read-only mode (for example `0555`) leaves the
-/// destination directory unwritable and every file transfer into it fails
-/// with `mkstemp ... Permission denied`.
+/// user `rwx` (`(mode & S_IRWXU) != S_IRWXU`), the generator chmods the
+/// directory to `mode | S_IRWXU` so `mkstemp()` can create temp files inside
+/// it, then sets `need_retouch_dir_perms` so the restrictive mode is
+/// reinstated at the end of the transfer (`generator.c:2594`,
+/// `fix_dir_perms`). Without this, a source directory with a read-only mode
+/// (for example `0555`) leaves the destination directory unwritable and every
+/// file transfer into it fails with `mkstemp ... Permission denied`.
 ///
 /// This is a separate chmod after the attributes are set, as upstream's is, so
 /// a refusal gets its own line (`raise_dir_for_transfer`). Without `--perms`
