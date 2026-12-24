@@ -1,0 +1,106 @@
+diff --git a/tests/windows_keep_dirlinks.rs b/tests/windows_keep_dirlinks.rs
+index 9807192..0dabc87 100644
+--- a/tests/windows_keep_dirlinks.rs
++++ b/tests/windows_keep_dirlinks.rs
+@@ -264,7 +264,7 @@ fn a_second_copy_in_the_same_process_has_its_own_destination() {
+ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
+     let whole: &[&str] = &["src/", "dest/"];
+     let update = Extra::File("src/sub/old");
+-    let rows: [(Extra, &[&str], &[&str], &str); 18] = [
++    let rows: [(Extra, &[&str], &[&str], &str); 19] = [
+         (Extra::Nothing, &["-rK"], whole, STAT),
+         (Extra::Nothing, &["-rtK"], whole, STAT),
+         (Extra::Nothing, &["-rKn"], whole, STAT),
+@@ -285,6 +285,7 @@ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
+             UNLINK,
+         ),
+         (update, &["-rK"], whole, STAT),
++        (update, &["-rcK"], whole, STAT),
+         (update, &["-rK", "--backup"], whole, STAT),
+         (update, &["-rK", "--delay-updates"], whole, STAT),
+         (update, &["-rK", "--partial-dir=.p"], whole, STAT),
+@@ -448,15 +449,17 @@ fn the_linked_directory_is_reported_when_its_acl_differs() {
+ }
+ 
+ /// The linked directory itself keeps its time and its mode. rsync 3.5.2 says
+-/// nothing about the refused time and exits 0; the refused mode is an error.
++/// nothing about the refused time and exits 0; a refused mode is an error, but
++/// not when the directory has it already.
+ #[test]
+ fn the_linked_directory_keeps_its_time_and_mode() {
+     let mut wrong = Vec::new();
+     for link in LINKS {
+-        for (args, code) in [
+-            (["-rtK", "src/", "dest/"], 0),
+-            (["-rpK", "src/", "dest/"], 23),
+-            (["-rtpK", "src/", "dest/"], 23),
++        for (args, mode_differs, code) in [
++            (["-rtK", "src/", "dest/"], true, 0),
++            (["-rpK", "src/", "dest/"], true, 23),
++            (["-rtpK", "src/", "dest/"], true, 23),
++            (["-rtpK", "src/", "dest/"], false, 0),
+         ] {
+             let temp = fixture(link);
+             let root = temp.path();
+@@ -466,7 +469,7 @@ fn the_linked_directory_keeps_its_time_and_mode() {
+             test_support::file_times::set_file_mtime(&sub, old).expect("set time");
+             let writable = fs::metadata(&sub).expect("stat").permissions();
+             let mut read_only = writable.clone();
+-            read_only.set_readonly(true);
++            read_only.set_readonly(mode_differs);
+             fs::set_permissions(&sub, read_only).expect("read-only");
+             let state = || {
+                 let found = fs::metadata(root.join("outside")).expect("stat outside");
+@@ -485,7 +488,7 @@ fn the_linked_directory_keeps_its_time_and_mode() {
+             });
+             if state() != before || output.status.code() != Some(code) || reported != (code == 23) {
+                 wrong.push(format!(
+-                    "{link:?} {args:?}: {before:?}, {:?}, {output:?}",
++                    "{link:?} {args:?}, mode differs {mode_differs}: {before:?}, {:?}, {output:?}",
+                     state()
+                 ));
+             }
+@@ -653,3 +656,43 @@ fn links_that_may_be_followed_are_followed() {
+     }
+     report(wrong);
+ }
++
++/// A parent directory of a source path that exists only behind the link is a
++/// new directory: its row says so, `mkdir` is the one error, and no attribute
++/// of the directory outside is touched or reported.
++///
++/// upstream: generator.c:1873-1887.
++#[test]
++fn a_parent_directory_behind_the_link_is_not_an_existing_one() {
++    let mut wrong = Vec::new();
++    for link in LINKS {
++        let temp = fixture(link);
++        let root = temp.path();
++        write(&root.join("src").join("sub").join("od").join("x"), "x");
++        let parent = root.join("src").join("sub").join("od");
++        let old = filetime::FileTime::from_unix_time(1_000_000_000, 0);
++        test_support::file_times::set_file_mtime(&parent, old).expect("set time");
++        let time = || {
++            let found = fs::metadata(root.join("outside").join("od")).expect("stat outside");
++            found.modified().expect("time")
++        };
++        let before = time();
++
++        let output = run(root, &["-rtRKi", "src/./sub/od/x", "dest/"]);
++
++        let stdout = String::from_utf8_lossy(&output.stdout);
++        let stderr = String::from_utf8_lossy(&output.stderr);
++        let refusals = stderr.lines().filter(|line| line.ends_with(REFUSED));
++        let refusals: Vec<&str> = refusals.collect();
++        if output.status.code() != Some(23)
++            || !stdout.lines().any(|row| row == "cd+++++++++ sub/od/")
++            || refusals.len() != 1
++            || !refusals[0].contains(MKDIR)
++            || time() != before
++            || tree(&root.join("outside")) != OUTSIDE
++        {
++            wrong.push(format!("{link:?}: {output:?}"));
++        }
++    }
++    report(wrong);
++}
