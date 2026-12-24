@@ -41,7 +41,11 @@ fn recorded_directory_flags(
     let writer = std::sync::Arc::new(std::sync::Mutex::new(writer));
     let mut named = source.into_os_string();
     named.push(operand);
-    let plan = LocalCopyPlan::from_operands(&[named, dest.into_os_string()]).expect("plan");
+    let plan = LocalCopyPlan::from_operands_with_relative(
+        &[named, dest.into_os_string()],
+        options.relative_paths_enabled(),
+    )
+    .expect("plan");
     with_device_id_override(
         |path, _| Some(if path.ends_with("mnt") { 2 } else { 1 }),
         || {
@@ -98,6 +102,16 @@ fn a_batch_marks_directories_that_dirs_does_not_enter() {
         assert_eq!(
             recorded_directory_flags(protocol, "/sub", options()),
             [directory_flags("sub", false, false)],
+            "protocol {protocol}"
+        );
+    }
+    // With `--relative` a slash at the end keeps the name (SLASH_ENDING_NAME),
+    // and the contents are listed all the same.
+    let relative = || options().relative_paths(true);
+    for protocol in [29, 30, 32] {
+        assert_eq!(
+            recorded_directory_flags(protocol, "/./sub/", relative()),
+            [directory_flags("sub", true, true)],
             "protocol {protocol}"
         );
     }
