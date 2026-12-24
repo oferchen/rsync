@@ -1,7 +1,7 @@
 //! Temporary measurement: file data copied through handles against `CopyFileExW`,
 //! and entry operations relative to a held directory. Not for master.
 //!
-//! `windows_handle_copy copy DIR ROUNDS` prints one timing row per size and
+//! `windows_handle_copy copy DIR VOLUME [refs]` prints one timing row per size and
 //! variant; `windows_handle_copy probe DIR` prints one line per operation.
 #![allow(non_snake_case, clippy::upper_case_acronyms)]
 
@@ -395,74 +395,85 @@ fn same(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-fn copy_table(root: &Path, rounds: usize) -> io::Result<()> {
-    let all = [
-        V::CopyFileEx,
-        V::HandleBuffered,
-        V::HandleKernel,
-        V::HandleKernelUnbuffered,
-        V::HandleOverlapped(4),
-        V::HandleOverlapped(8),
-        V::ClonePath,
-        V::CloneHandle,
-        V::CopyFileExAgain,
-    ];
-    println!("size\tfiles\tflush\tvariant\tmedian_ms\tmin_ms\tmax_ms\tof_CopyFileExW");
-    for (size, count, flush) in [
-        (1u64 << 10, 1000, false),
-        (64 << 10, 1000, false),
-        (1 << 20, 100, false),
-        ((8 << 20) + 5, 30, false),
-        ((8 << 20) + 5, 30, true),
-        (1 << 30, 1, false),
-        (1 << 30, 1, true),
+/// Writes everything the volume still holds in memory, outside the timing.
+fn settle(volume: &str) -> io::Result<()> {
+    OpenOptions::new().read(true).write(true).share_mode(SHARE_ALL).open(volume)?.sync_all()
+}
+
+/// Opening a file without buffering drops its pages from the cache.
+fn forget(p: &Path) -> io::Result<()> {
+    OpenOptions::new().read(true).custom_flags(NO_BUFFERING).open(p).map(drop)
+}
+
+/// `volume` is a name such as `\\\\.\\D:`. Each variant follows each other one
+/// equally often (Williams design), so that no neighbour favours one of them.
+fn copy_table(root: &Path, volume: &str, refs: bool) -> io::Result<()> {
+    let mut all = vec![V::CopyFileEx, V::HandleBuffered, V::HandleKernel, V::CopyFileExAgain];
+    if refs {
+        all.extend([V::ClonePath, V::CloneHandle]);
+    }
+    let n = all.len();
+    println!("size\tfiles\tsource\tflush\tvariant\tmedian_ms\tmin_ms\tmax_ms\tratio_median\tratio_low\tratio_high");
+    for (size, count, cold, flush, squares) in [
+        (1u64 << 10, 1000, false, false, 6),
+        (64 << 10, 1000, false, false, 6),
+        (1 << 20, 100, false, false, 6),
+        ((8 << 20) + 5, 20, false, false, 3),
+        ((8 << 20) + 5, 20, true, false, 3),
+        (1 << 30, 1, false, false, 2),
+        (1 << 30, 1, true, false, 2),
+        (1 << 30, 1, true, true, 1),
     ] {
-        let base = root.join(format!("s{size}-{count}-{flush}"));
+        let base = root.join(format!("s{size}-{count}-{cold}-{flush}"));
         fs::create_dir_all(base.join("src"))?;
         let names: Vec<String> = (0..count).map(|i| format!("file{i:05}.dat")).collect();
-        for (i, n) in names.iter().enumerate() {
-            fill(&base.join("src").join(n), size, 77 + i as u64)?;
+        for (i, name) in names.iter().enumerate() {
+            fill(&base.join("src").join(name), size, 77 + i as u64)?;
         }
         let mut buf = Vec::new();
-        let mut times: Vec<(V, Result<Vec<f64>, String>)> = all.iter().map(|v| (*v, Ok(Vec::new()))).collect();
-        // Round 0 warms up and compares the content; the start moves by one each round.
-        for round in 0..=rounds {
-            for k in 0..all.len() {
-                let (v, seen) = &mut times[(k + round) % all.len()];
-                let Ok(list) = seen else { continue };
+        let mut times = vec![Vec::new(); n];
+        // Round 0 warms up and compares the content.
+        for round in 0..=squares * n {
+            for k in 0..n {
+                let step = if k % 2 == 1 { k.div_ceil(2) } else { n - k / 2 };
+                let which = (step + round) % n;
                 let dir = base.join(format!("d{round}-{k}"));
                 fs::create_dir(&dir)?;
                 let held = open_dir(&dir)?;
+                for name in &names {
+                    let source = base.join("src").join(name);
+                    if cold {
+                        forget(&source)?;
+                    } else {
+                        fs::read(&source)?;
+                    }
+                }
+                settle(volume)?;
                 let t = Instant::now();
-                let r = names.iter().try_for_each(|n| one(*v, &base.join("src").join(n), &dir, &held, n, &mut buf, flush));
+                for name in &names {
+                    one(all[which], &base.join("src").join(name), &dir, &held, name, &mut buf, flush)?;
+                }
                 let ms = t.elapsed().as_secs_f64() * 1e3;
-                match r {
-                    Err(e) => *seen = Err(e.to_string()),
-                    Ok(()) if round > 0 => list.push(ms),
-                    Ok(()) => {
-                        for n in &names {
-                            assert!(same(&base.join("src").join(n), &dir.join(n))?, "{v:?} {n} differs");
-                        }
+                if round > 0 {
+                    times[which].push(ms);
+                } else {
+                    for name in &names {
+                        assert!(same(&base.join("src").join(name), &dir.join(name))?, "{:?} {name} differs", all[which]);
                     }
                 }
                 drop(held);
                 fs::remove_dir_all(&dir)?;
             }
         }
-        let median = |l: &[f64]| {
-            let mut l = l.to_vec();
+        let quart = |mut l: Vec<f64>| {
             l.sort_by(f64::total_cmp);
-            (l[l.len() / 2], l[0], l[l.len() - 1])
+            (l[l.len() / 2], l[0], l[l.len() - 1], l[l.len() / 4], l[l.len() * 3 / 4])
         };
-        let reference = times[0].1.as_ref().map(|l| median(l).0).unwrap_or(f64::NAN);
-        for (v, r) in &times {
-            match r {
-                Ok(l) => {
-                    let (m, lo, hi) = median(l);
-                    println!("{size}\t{count}\t{flush}\t{v:?}\t{m:.1}\t{lo:.1}\t{hi:.1}\t{:.3}", m / reference);
-                }
-                Err(e) => println!("{size}\t{count}\t{flush}\t{v:?}\tnot run: {e}"),
-            }
+        for (v, l) in all.iter().zip(&times) {
+            let (m, lo, hi, ..) = quart(l.clone());
+            let ratios = l.iter().zip(&times[0]).map(|(a, b)| a / b).collect();
+            let (r, _, _, q1, q3) = quart(ratios);
+            println!("{size}\t{count}\t{}\t{flush}\t{v:?}\t{m:.1}\t{lo:.1}\t{hi:.1}\t{r:.3}\t{q1:.3}\t{q3:.3}", if cold { "cold" } else { "cached" });
         }
         fs::remove_dir_all(&base)?;
     }
@@ -625,6 +636,6 @@ fn main() -> io::Result<()> {
     println!("NtCopyFileChunk present: {}", copy_chunk_fn().is_some());
     match args[1].as_str() {
         "probe" => probe(&dir),
-        _ => copy_table(&dir, args[3].parse().expect("rounds")),
+        _ => copy_table(&dir, &args[3], args.get(4).is_some()),
     }
 }

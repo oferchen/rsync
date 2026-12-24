@@ -13,30 +13,27 @@ permissions:
 
 jobs:
   copy:
+    strategy:
+      fail-fast: false
+      matrix:
+        fs: [ntfs, refs]
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         shell: pwsh
         run: |
-          rustc --version
           rustc --edition 2024 -O tools/windows_handle_copy.rs -o "$env:RUNNER_TEMP\hc.exe"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          [Environment]::OSVersion.Version.ToString()
-          Get-Volume | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
-          Get-MpComputerStatus | Format-List RealTimeProtectionEnabled
-      - name: Entry operations relative to a held directory (NTFS)
-        shell: pwsh
-        run: |
-          & "$env:RUNNER_TEMP\hc.exe" probe "$env:RUNNER_TEMP\probe"
           exit $LASTEXITCODE
       - name: Copies on NTFS
+        if: matrix.fs == 'ntfs'
         shell: pwsh
         run: |
-          & "$env:RUNNER_TEMP\hc.exe" copy "$env:RUNNER_TEMP\copy" 9
+          & "$env:RUNNER_TEMP\hc.exe" copy "$env:RUNNER_TEMP\copy" "\\.\$($env:RUNNER_TEMP.Substring(0, 2))"
           exit $LASTEXITCODE
       - name: Copies on ReFS
+        if: matrix.fs == 'refs'
         shell: pwsh
         run: |
           $vhd = "$env:RUNNER_TEMP\refs.vhdx"
@@ -44,7 +41,5 @@ jobs:
           diskpart /s "$env:RUNNER_TEMP\dp.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Format-Volume -DriveLetter R -FileSystem ReFS -Confirm:$false | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
-          & "$env:RUNNER_TEMP\hc.exe" probe R:\probe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$env:RUNNER_TEMP\hc.exe" copy R:\copy 9
+          & "$env:RUNNER_TEMP\hc.exe" copy R:\copy "\\.\R:" refs
           exit $LASTEXITCODE
