@@ -759,3 +759,40 @@ fn production_drain_refuses_ancestor_symlink_escape() {
     );
     let _ = victim; // original in-tree path, documented for clarity
 }
+
+/// The parallel consumer removes the listed `g.` and `s.`, not `g` and `s`
+/// beside them, which the source has. A path drops the dot at the end.
+#[cfg(all(windows, feature = "parallel-delete-consumer"))]
+#[test]
+fn the_parallel_path_removes_the_listed_name() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().to_path_buf();
+    let verbatim = fs::canonicalize(&dir).expect("verbatim path");
+    for name in ["s", "s."] {
+        fs::create_dir(verbatim.join(name)).expect(name);
+    }
+    for name in ["g", "g.", r"s\f", r"s.\f"] {
+        touch(&verbatim, name);
+    }
+    for i in 0..64 {
+        touch(&verbatim, &format!("f{i:03}"));
+    }
+    let ctx = DeleteContext::new(dir.clone(), EmitterTiming::During);
+    ctx.observe_directory(dir.clone(), &[]);
+    ctx.begin_directory(vec![flist_file("g"), flist_dir("s")]);
+    ctx.publish_plan_for(&dir).expect("publish plan");
+    assert_eq!(ctx.plans.total_extras_count(), 66);
+
+    let parts = ctx.into_drain_parts().expect("drain parts");
+    let real = super::super::emitter::RealDeleteFs::default();
+    let outcome = DeleteContext::emit_parallel_from_parts(parts, real).expect("drain");
+
+    assert_eq!(outcome.exit_code, 0);
+    let mut left: Vec<_> = fs::read_dir(&verbatim)
+        .expect("list")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["g", "s"]);
+    assert!(verbatim.join("s").join("f").exists());
+}
