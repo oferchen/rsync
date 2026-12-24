@@ -218,7 +218,7 @@ impl GeneratorContext {
     ///
     /// Returns the per-file `XattrList` with `XSTATE_TODO` entries marked for
     /// the indices the generator requested, ready to be passed to
-    /// [`Self::write_ndx_iflags_and_xattr_response`]. Returns `None` when no
+    /// [`Self::send_xattr_response`]. Returns `None` when no
     /// xattr request is expected on the wire.
     ///
     /// # Upstream Reference
