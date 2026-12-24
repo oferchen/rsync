@@ -10,6 +10,36 @@ fn xfer_exec_enabled() -> bool {
     std::env::var_os("RSYNC_NO_XFER_EXEC").is_none()
 }
 
+/// Operation not permitted, the same number on every platform with a chroot.
+#[cfg(unix)]
+const EPERM: i32 = 1;
+
+/// Refuses to start a hook only after the session has entered `module`, unless
+/// that leaves the session's root directory and user alone. Otherwise the
+/// hook's shell would be looked up inside the module.
+///
+/// This holds for every session that is not a process of its own: the listener
+/// that serves them refuses such modules and does not run as root.
+#[cfg(unix)]
+fn require_unconfined_session(definition: &ModuleDefinition) -> io::Result<()> {
+    if daemon_is_root() || module_confines_its_session(definition) {
+        return Err(io::Error::from_raw_os_error(EPERM));
+    }
+    Ok(())
+}
+
+/// The process that waits to run `post-xfer exec`, in the process it forked
+/// for the transfer; 0 where the session has only one process.
+static WAITING_PROCESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The waiting process, if this process runs a transfer for one.
+fn waiting_process() -> Option<u32> {
+    match WAITING_PROCESS.load(Ordering::Relaxed) {
+        0 => None,
+        pid => Some(pid),
+    }
+}
+
 /// Information about the current transfer request, used to populate
 /// environment variables for pre/post-xfer exec commands.
 ///
@@ -82,7 +112,10 @@ fn build_base_xfer_command(command: &str, ctx: &XferExecContext<'_>) -> ProcessC
     cmd.env("RSYNC_HOST_ADDR", ctx.host_addr);
     cmd.env("RSYNC_HOST_NAME", ctx.host_name);
     cmd.env("RSYNC_USER_NAME", ctx.user_name.unwrap_or_default());
-    cmd.env("RSYNC_PID", std::process::id().to_string());
+    // upstream: clientserver.c:966 sets it before the post-xfer fork, so every
+    // hook sees the pid of the waiting process.
+    let pid = waiting_process().unwrap_or_else(std::process::id);
+    cmd.env("RSYNC_PID", pid.to_string());
 
     cmd
 }
@@ -268,10 +301,10 @@ fn raw_wait_status(status: std::process::ExitStatus) -> i32 {
 /// for the child, then sets `RSYNC_RAW_STATUS` to the raw `wait_process()`
 /// result (which encodes both the exit code and any terminating signal) before
 /// cooking it via `WIFEXITED`/`WEXITSTATUS` into `RSYNC_EXIT_STATUS` (or -1 when
-/// the child was killed by a signal). oc runs the transfer in-process rather
-/// than forking, so the transfer always completes as a normal exit (a signal
-/// death is never observable at this point) and `exit_status` is already the
-/// cooked code. The raw wait encoding of a normally-exiting process with code
+/// the child was killed by a signal). [`wait_for_transfer`] does the same.
+/// This function is for a session that is a thread of the listener or runs on
+/// Windows: the transfer ended in this process, so `exit_status` is already
+/// the cooked code. The raw wait encoding of a normally-exiting process with code
 /// `N` is `N << 8`, which decodes back to `N` via `WEXITSTATUS`; mirroring that
 /// keeps `$RSYNC_RAW_STATUS` consistent with `$RSYNC_EXIT_STATUS` for hooks that
 /// read it. The raw encoding is a POSIX wait-status concept, so it is Unix-only.
@@ -285,14 +318,47 @@ fn run_post_xfer_exec(
     log_sink: Option<&SharedLogSink>,
 ) {
     let mut cmd = build_post_xfer_command(command, ctx);
-    // upstream: clientserver.c:985 - set_env_num("RSYNC_RAW_STATUS", status)
-    // is emitted before the cooked RSYNC_EXIT_STATUS; preserve that ordering.
     #[cfg(unix)]
     cmd.env("RSYNC_RAW_STATUS", (exit_status << 8).to_string());
     cmd.env("RSYNC_EXIT_STATUS", exit_status.to_string());
+    cmd.stderr(Stdio::piped());
+    spawn_post_xfer(cmd, ctx, log_sink);
+}
+
+/// Waits for the transfer process, runs `post-xfer exec` with its status and
+/// ends this process with the exit status of the transfer, or -1 if a signal
+/// killed it or the hook could not be started. The hook's own status does not
+/// matter.
+///
+/// upstream: clientserver.c:974-993
+#[cfg(unix)]
+fn wait_for_transfer(
+    transfer_pid: i32,
+    command: &str,
+    ctx: &XferExecContext<'_>,
+    log_sink: Option<&SharedLogSink>,
+) -> ! {
+    use std::os::unix::process::ExitStatusExt;
+
+    let raw = platform::session_fork::wait_for_raw_status(transfer_pid).unwrap_or(-1);
+    let status = std::process::ExitStatus::from_raw(raw).code().unwrap_or(-1);
+    let mut cmd = build_post_xfer_command(command, ctx);
+    cmd.env("RSYNC_RAW_STATUS", raw.to_string());
+    cmd.env("RSYNC_EXIT_STATUS", status.to_string());
+    cmd.stderr(Stdio::inherit());
+    let started = spawn_post_xfer(cmd, ctx, log_sink);
+    platform::session_fork::exit_child(if started { status } else { -1 });
+}
+
+/// Runs a prepared `post-xfer exec` command and logs its failure. Returns
+/// whether it could be started.
+fn spawn_post_xfer(
+    mut cmd: ProcessCommand,
+    ctx: &XferExecContext<'_>,
+    log_sink: Option<&SharedLogSink>,
+) -> bool {
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::piped());
 
     match cmd.output() {
         Ok(output) => {
@@ -307,6 +373,7 @@ fn run_post_xfer_exec(
                     log_message(log, &message);
                 }
             }
+            true
         }
         Err(err) => {
             if let Some(log) = log_sink {
@@ -317,6 +384,7 @@ fn run_post_xfer_exec(
                 let message = rsync_warning!(text).with_role(Role::Daemon);
                 log_message(log, &message);
             }
+            false
         }
     }
 }

@@ -25,6 +25,7 @@
 #![cfg(unix)]
 
 use std::io;
+use std::os::fd::AsFd;
 
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitId, WaitIdOptions, WaitOptions, WaitStatus, waitid, waitpid};
@@ -174,6 +175,13 @@ pub fn terminate_process(pid: i32) -> io::Result<()> {
         nix::sys::signal::Signal::SIGTERM,
     )
     .map_err(io::Error::from)
+}
+
+/// Makes `input` and `output` the standard input and output of this process.
+pub fn replace_stdin_and_stdout(input: impl AsFd, output: impl AsFd) -> io::Result<()> {
+    nix::unistd::dup2_stdin(input)?;
+    nix::unistd::dup2_stdout(output)?;
+    Ok(())
 }
 
 /// Sends `SIGKILL` to every process in group `pgid`.
@@ -342,10 +350,20 @@ pub fn await_child_end(child_pid: i32) -> io::Result<()> {
 /// The shutdown counterpart to [`try_reap`]: a draining daemon must not leave
 /// a session half-served, so it waits rather than polling.
 pub fn wait_for_child(child_pid: i32) -> io::Result<ChildEnd> {
+    wait_for_status(child_pid).map(ChildEnd::from_status)
+}
+
+/// [`wait_for_child`] for a caller that hands the status on as `waitpid(2)`
+/// encodes it.
+pub fn wait_for_raw_status(child_pid: i32) -> io::Result<i32> {
+    wait_for_status(child_pid).map(WaitStatus::as_raw)
+}
+
+fn wait_for_status(child_pid: i32) -> io::Result<WaitStatus> {
     let pid = child(child_pid)?;
     loop {
         match waitpid(Some(pid), WaitOptions::empty()) {
-            Ok(Some((_, status))) => return Ok(ChildEnd::from_status(status)),
+            Ok(Some((_, status))) => return Ok(status),
             // Only `NOHANG` answers `None`; a blocking wait reports a status.
             Ok(None) => {}
             // Resuming a syscall the kernel never completed is not a retry

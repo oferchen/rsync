@@ -59,14 +59,22 @@ fn refuse_unsupported_peer_protocol(
 /// The hook is armed only once its directive has been expanded, which is
 /// upstream's fork point (`ctx.post_xfer_command`); an abort before it runs
 /// nothing, as a refusal before upstream's fork does.
+///
+/// A process forked by [`fork_transfer_process`] only makes sure that it exits
+/// with `exit_status`: the waiting process runs the hook.
 fn run_post_xfer_finalizer(
-    ctx: &ModuleRequestContext<'_>,
+    ctx: &mut ModuleRequestContext<'_>,
     module: &ModuleRuntime,
     host_name: &str,
     user_name: Option<&str>,
     client_args: &[String],
     exit_status: i32,
 ) {
+    if waiting_process().is_some() {
+        ctx.session_exit_code
+            .get_or_insert(SessionExit::Reported(ExitCode::from_raw(exit_status)));
+        return;
+    }
     let Some(command) = ctx.post_xfer_command.as_deref() else {
         return;
     };
@@ -83,6 +91,83 @@ fn run_post_xfer_finalizer(
     run_post_xfer_exec(command, &xfer_ctx, exit_status, ctx.log_sink);
 }
 
+/// The descriptor of the client's connection, unless that is the process's
+/// standard input and output.
+#[cfg(unix)]
+fn client_socket_fd(stream: &DaemonStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+
+    let socket = stream.tcp_stream().map(AsRawFd::as_raw_fd);
+    #[cfg(feature = "quic")]
+    let socket = socket.or_else(|| stream.quic_relay_stream().map(AsRawFd::as_raw_fd));
+    socket
+}
+
+/// Forks the process that runs the rest of the session, while this one waits
+/// to run `command` with its exit status. Only the new process returns.
+///
+/// The hook then runs however the transfer ends, also after an abort or a
+/// SIGKILL. A session that is a thread of the listener cannot be forked and
+/// keeps running the hook itself.
+///
+/// The session has no other thread here: the drain reader, the signal watcher
+/// and the transfer's own threads all start after the module is confined.
+///
+/// upstream: clientserver.c:968-995
+#[cfg(unix)]
+fn fork_transfer_process(
+    ctx: &mut ModuleRequestContext<'_>,
+    module: &ModuleRuntime,
+    host_name: &str,
+    user_name: Option<&str>,
+) -> io::Result<()> {
+    if ctx.post_xfer_command.is_none() {
+        return Ok(());
+    }
+    if !SESSION_PROCESS.load(Ordering::Relaxed) {
+        return require_unconfined_session(&module.definition);
+    }
+    let Some(command) = ctx.post_xfer_command.take() else {
+        return Ok(());
+    };
+    debug_assert_single_threaded();
+    let waiting = std::process::id();
+    let transfer_pid = match platform::session_fork::fork_session()? {
+        platform::session_fork::ForkSide::Child => {
+            WAITING_PROCESS.store(waiting, Ordering::Relaxed);
+            return Ok(());
+        }
+        platform::session_fork::ForkSide::Parent { child_pid } => child_pid,
+    };
+
+    // The client must see the end of the connection when the transfer process
+    // ends, not when the hook does. Under inetd or a remote shell the
+    // connection is also this process's standard input and output. Its standard
+    // error stays, for the hook: a remote shell shows it to the user.
+    let socket = client_socket_fd(ctx.reader.get_ref());
+    platform::session_fork::close_inherited_listeners(socket.as_slice());
+    let null = OpenOptions::new().read(true).write(true).open("/dev/null");
+    let replaced =
+        null.and_then(|null| platform::session_fork::replace_stdin_and_stdout(&null, &null));
+    if let Err(error) = replaced
+        && let Some(log) = ctx.log_sink
+    {
+        let text = format!("cannot open /dev/null: {error}");
+        log_message(log, &rsync_warning!(text).with_role(Role::Daemon));
+    }
+
+    let xfer_ctx = XferExecContext {
+        module_name: &module.name,
+        module_path: &module.path,
+        host_addr: ctx.peer.text(),
+        host_name,
+        user_name,
+        request: ctx.request,
+        client_args: &[],
+    };
+    wait_for_transfer(transfer_pid, &command, &xfer_ctx, ctx.log_sink);
+}
+
 /// Logs a refused shell hook; the session then ends with nothing sent.
 ///
 /// The hook may be an access check, so a template whose substitution carries
@@ -92,7 +177,9 @@ fn run_post_xfer_finalizer(
 ///
 /// upstream: `loadparm.c:267-274` - `rprintf(FLOG, ...)` then
 /// `exit_cleanup(RERR_UNSUPPORTED)`.
-fn refuse_shell_hook(ctx: &ModuleRequestContext<'_>, refusal: &ShellHookRefusal) {
+fn refuse_shell_hook(ctx: &mut ModuleRequestContext<'_>, refusal: &ShellHookRefusal) {
+    let exit = ExitCode::from_raw(RERR_UNSUPPORTED_EXIT_CODE);
+    *ctx.session_exit_code = Some(SessionExit::Refused(exit));
     if let Some(log) = ctx.log_sink {
         let message =
             rsync_error!(RERR_UNSUPPORTED_EXIT_CODE, refusal.log_line()).with_role(Role::Daemon);
@@ -388,6 +475,23 @@ fn process_approved_module(
             return Ok(());
         }
         ctx.post_xfer_command = hooks.take(Hook::PostXferExec);
+        #[cfg(unix)]
+        if let Err(error) =
+            fork_transfer_process(ctx, module, &hook_host_name, auth_user.as_deref())
+        {
+            // upstream: clientserver.c:969-973
+            if let Some(log) = ctx.log_sink {
+                let text = logging::rsyserr_io("rsync", "Receiver", "fork failed", &error);
+                log_message(log, &rsync_info!(text).with_role(Role::Daemon));
+            }
+            return send_error(
+                ctx.reader.get_mut(),
+                ctx.limiter,
+                &AtError::message("fork failed".to_string()),
+                SessionExit::Aborted,
+                ctx.session_exit_code,
+            );
+        }
         if let Err(refusal) = hooks.expand(Hook::EarlyExec, &hook_vars) {
             refuse_shell_hook(ctx, &refusal);
             run_post_xfer_finalizer(
