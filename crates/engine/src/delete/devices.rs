@@ -109,6 +109,20 @@ impl MountBoundary {
     pub const fn admits(self, device: u64) -> bool {
         !self.closed && device == self.device
     }
+
+    /// Whether the listing under `-xx` contains a directory on `device`.
+    ///
+    /// This is about the filesystem alone, unlike [`Self::admits`]: a closed
+    /// boundary refuses a directory on its own filesystem, but the directory
+    /// stays listed and so keeps its parent as not empty. Only one on another
+    /// filesystem is left out.
+    ///
+    /// upstream: flist.c:1719-1727 drops it; delete.c:144-152 lets one that is
+    /// listed pin its parent.
+    #[must_use]
+    pub const fn lists(self, device: u64) -> bool {
+        device == self.device
+    }
 }
 
 #[cfg(test)]
@@ -118,6 +132,16 @@ mod tests {
     const ROOT: u64 = 1;
     const MOUNT: u64 = 2;
     const OTHER: u64 = 3;
+
+    /// Closing the boundary changes what may be entered, not what is listed.
+    #[test]
+    fn a_closed_boundary_still_lists_its_own_filesystem() {
+        let open = MountBoundary::new(ROOT);
+        let closed = open.within(Some(MOUNT));
+        assert!(open.admits(ROOT) && open.lists(ROOT));
+        assert!(!closed.admits(ROOT) && closed.lists(ROOT));
+        assert!(!open.lists(MOUNT) && !closed.lists(MOUNT));
+    }
 
     /// `rsync src/ dst`: the root is the top directory, so what is mounted
     /// below it stays closed and the root's own filesystem stays open.

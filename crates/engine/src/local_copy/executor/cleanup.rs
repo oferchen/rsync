@@ -83,16 +83,29 @@ fn is_delete_mount_point(
     path: &Path,
     file_type: impl Into<fast_io::EntryFileType>,
 ) -> io::Result<bool> {
+    Ok(bounded_dir_device(boundary_dev, held, path, file_type)?
+        .is_some_and(|(boundary, dev)| crosses_mount_boundary(boundary, dev)))
+}
+
+/// The boundary and the device of `path`, or `None` when there is no boundary
+/// or `path` is not a directory.
+#[cfg(unix)]
+fn bounded_dir_device(
+    boundary_dev: Option<MountBoundary>,
+    held: &HeldDir,
+    path: &Path,
+    file_type: impl Into<fast_io::EntryFileType>,
+) -> io::Result<Option<(MountBoundary, u64)>> {
     let Some(boundary) = boundary_dev else {
-        return Ok(false);
+        return Ok(None);
     };
     if !file_type.into().is_dir() {
-        return Ok(false);
+        return Ok(None);
     }
     let metadata = held.symlink_metadata(path)?;
     Ok(
         crate::local_copy::overrides::destination_device(path, &metadata)
-            .is_some_and(|dev| crosses_mount_boundary(boundary, dev)),
+            .map(|dev| (boundary, dev)),
     )
 }
 
@@ -139,6 +152,8 @@ pub(super) fn listing_omits_mount_points(context: &CopyContext) -> bool {
 /// Such a directory is neither entered nor removed, and it does not mark its
 /// parent as non-empty: the parent's own `rmdir` meets it. An entry that
 /// cannot be looked up stays listed, and the check before its removal reports it.
+/// So does one that only a closed boundary refuses ([`MountBoundary::lists`]).
+#[cfg(unix)]
 pub(super) fn is_unlisted_mount_point(
     context: &CopyContext,
     boundary_dev: Option<MountBoundary>,
@@ -147,9 +162,20 @@ pub(super) fn is_unlisted_mount_point(
 ) -> bool {
     listing_omits_mount_points(context)
         && matches!(
-            is_delete_mount_point(boundary_dev, &HeldDir::default(), path, file_type),
-            Ok(true)
+            bounded_dir_device(boundary_dev, &HeldDir::default(), path, file_type),
+            Ok(Some((boundary, dev))) if !boundary.lists(dev)
         )
+}
+
+/// No device ids to compare: nothing is left out.
+#[cfg(not(unix))]
+pub(super) fn is_unlisted_mount_point(
+    _context: &CopyContext,
+    _boundary_dev: Option<MountBoundary>,
+    _path: &Path,
+    _file_type: fs::FileType,
+) -> bool {
+    false
 }
 
 /// Whether the directory at `path`, which stands in the way of another file

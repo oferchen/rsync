@@ -980,6 +980,32 @@ mod delete_one_file_system {
         fixture.check(&["gone/in/f", "gone/r/f"], &["gone/old"], Timing::During);
     }
 
+    /// The same under `-xx`. `gone/in` is on another filesystem than the pass
+    /// and is not listed. `gone/r` is on that of the pass: it is not entered,
+    /// but it is listed, so `gone` is not empty and no rmdir is tried on the
+    /// busy mount point. The dry run shows it, because it counts what it would
+    /// remove.
+    ///
+    /// upstream: flist.c:1719-1727 and delete.c:144-152.
+    #[test]
+    fn a_doubled_x_lists_a_mount_of_the_filesystem_of_the_pass() {
+        for timing in TIMINGS {
+            for (inside, deleted) in [(&["gone/in/f", "gone/r/f"][..], 0), (&["gone/in/f"][..], 1)]
+            {
+                let fixture =
+                    Fixture::new(&["top/f"], inside, &[("gone", MOUNT), ("gone/r", ROOT)]);
+                let summary = fixture.run(
+                    &["top", "gone"],
+                    LocalCopyExecution::DryRun,
+                    options(timing)
+                        .with_one_file_system_level(2)
+                        .delete_missing_args(true),
+                );
+                assert_eq!(summary.items_deleted(), deleted, "{timing:?} {inside:?}");
+            }
+        }
+    }
+
     /// `b/x` is gone from the source and lies below the operand `b`. It is
     /// still a missing argument: the pass over `b` leaves its name alone, and
     /// its own visit measures it against the device the pass is on. With

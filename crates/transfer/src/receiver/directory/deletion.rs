@@ -2949,11 +2949,9 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
             entries.retain(|(name, is_dir, is_symlink)| {
                 // An entry that cannot be looked up stays listed; the check
                 // before its removal reports it.
-                let mounted = matches!(
-                    self.is_mount_point(&target_path.join(name), *is_dir, *is_symlink),
-                    Ok(true)
-                );
-                if mounted {
+                let unlisted =
+                    self.is_unlisted_mount_point(&target_path.join(name), *is_dir, *is_symlink);
+                if unlisted {
                     info_log!(
                         Mount,
                         1,
@@ -2961,10 +2959,28 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
                         relative.join(name).display()
                     );
                 }
-                !mounted
+                !unlisted
             });
         }
         Ok(entries)
+    }
+
+    /// Whether [`Self::scan_dir`] leaves out `path`: a directory on another
+    /// filesystem. One that only a closed boundary refuses stays listed
+    /// ([`engine::delete::MountBoundary::lists`]).
+    fn is_unlisted_mount_point(&self, path: &Path, is_dir: bool, is_symlink: bool) -> bool {
+        #[cfg(unix)]
+        {
+            matches!(
+                self.bounded_dir_device(path, is_dir, is_symlink),
+                Ok(Some((boundary, device))) if !boundary.lists(device)
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, is_dir, is_symlink);
+            false
+        }
     }
 
     /// Whether [`Self::scan_dir`] leaves out the mount points it meets.
@@ -3195,18 +3211,32 @@ impl<W: crate::writer::MsgInfoSender + ?Sized> CappedDeleteState<'_, W> {
     /// The `lstat` failed, so nothing is known about the entry and it must stay.
     fn is_mount_point(&self, path: &Path, is_dir: bool, is_symlink: bool) -> io::Result<bool> {
         #[cfg(unix)]
-        if is_dir
-            && !is_symlink
-            && let Some(boundary) = self.boundary_dev
         {
-            return Ok(self
-                .receiver
-                .stat_dest_device(path, false)?
-                .is_some_and(|device| crosses_mount_boundary(boundary, device)));
+            Ok(self
+                .bounded_dir_device(path, is_dir, is_symlink)?
+                .is_some_and(|(boundary, device)| crosses_mount_boundary(boundary, device)))
         }
         #[cfg(not(unix))]
-        let _ = (path, is_dir, is_symlink);
-        Ok(false)
+        {
+            let _ = (path, is_dir, is_symlink);
+            Ok(false)
+        }
+    }
+
+    /// The boundary and the device of `path`, or `None` when there is no
+    /// boundary or `path` is not a directory.
+    #[cfg(unix)]
+    fn bounded_dir_device(
+        &self,
+        path: &Path,
+        is_dir: bool,
+        is_symlink: bool,
+    ) -> io::Result<Option<(engine::delete::MountBoundary, u64)>> {
+        let Some(boundary) = self.boundary_dev.filter(|_| is_dir && !is_symlink) else {
+            return Ok(None);
+        };
+        let device = self.receiver.stat_dest_device(path, false)?;
+        Ok(device.map(|device| (boundary, device)))
     }
 
     /// Whether the pass leaves the entry at `path` alone: a mount point, or an

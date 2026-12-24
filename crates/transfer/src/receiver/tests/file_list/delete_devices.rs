@@ -899,6 +899,40 @@ fn a_doubled_x_missing_operand_is_left_to_its_rmdir() {
     }
 }
 
+/// Under `-xx` the missing operand `zz` is a mount point. `zz/in` is on another
+/// filesystem than the pass and is not listed. `zz/r` is on that of the pass:
+/// it is not entered, but it is listed, so `zz` is not empty and no rmdir is
+/// tried on the busy mount point. The dry run shows it, because it counts what
+/// it would remove.
+///
+/// upstream: flist.c:1719-1727 and delete.c:144-152.
+#[test]
+fn a_doubled_x_lists_a_mount_of_the_filesystem_of_the_pass() {
+    for delete in [false, true] {
+        for (inside, deleted) in [(&["zz/in/f", "zz/r/f"][..], 0), (&["zz/in/f"][..], 1)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dest = tmp.path();
+            populate(dest, inside);
+            populate(dest, &["top/f"]);
+            let mut missing = file("zz");
+            missing.set_mode(0);
+            let mut config = config(dest, Timing::During);
+            config.flags.delete = delete;
+            config.flags.dry_run = true;
+            config.flags.one_file_system = 2;
+            config.file_selection.delete_missing_args = true;
+            let mut ctx = receiver(config, vec![missing, top("top"), file("top/f")]);
+            mount(&mut ctx, dest, &[("zz", MOUNT), ("zz/r", ROOT)]);
+
+            ctx.process_missing_args_sentinels(dest, None, &mut TestDeletionWriter)
+                .unwrap();
+
+            let cell = (delete, inside);
+            assert_eq!(ctx.effective_del_stats().dirs, deleted, "{cell:?}");
+        }
+    }
+}
+
 /// The destination is a symlink that is pointed at another tree after the run
 /// entered it. The mount point is found in the directory that was entered, so
 /// it stays, although the path now leads to an ordinary directory of that name.
