@@ -859,6 +859,39 @@ mod delete_with_a_failing_operand {
             }
         }
 
+        /// `b/` names the contents of `b` and `b` the directory, so both are in
+        /// the list. If the second is dropped, `d/b` is an extra directory and
+        /// is deleted with everything in it. `a.b` sorts ahead of `a`: its error
+        /// comes after the sweep of the destination itself, before any other.
+        ///
+        /// upstream: flist.c:2837-2845, flist.c:3600-3637, generator.c:339-347.
+        #[test]
+        fn a_directory_named_with_its_contents_is_kept_after_a_read_error() {
+            for (timing, expected) in [
+                (Timing::Before, &[".", "a", "b", "z"][..]),
+                (Timing::During, &["a", "b"][..]),
+                (Timing::Delay, &["a", "b"][..]),
+                (Timing::After, &[".", "a", "b", "z"][..]),
+            ] {
+                for operands in [["b/", "a", "b"], ["b", "a", "b/"]] {
+                    let temp = fixture();
+                    fs::create_dir(temp.path().join("s/b/a.b")).expect("subdirectory");
+                    dangle(&temp, "b/a.b");
+                    let options = options(timing).copy_links(true).inc_recurse(true);
+                    assert_eq!(
+                        left(&temp, &operands, options),
+                        expected,
+                        "{operands:?} {timing:?}"
+                    );
+                    assert!(temp.path().join("d/k").exists(), "{operands:?} {timing:?}");
+                    assert!(
+                        temp.path().join("d/b/k").exists(),
+                        "{operands:?} {timing:?}"
+                    );
+                }
+            }
+        }
+
         /// With incremental recursion the error arrives with the contents of
         /// `b`, so `a`, which sorts ahead of it, is swept and `z` is not, in
         /// whatever order the operands are given. Known from the start, it

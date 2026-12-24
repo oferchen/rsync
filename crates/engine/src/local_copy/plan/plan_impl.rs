@@ -86,6 +86,8 @@ impl LocalCopyPlan {
         // entries with identical paths via FLAG_DUPLICATE, keeping only the
         // first occurrence. We deduplicate source operands here to prevent
         // the same directory or file from being processed multiple times.
+        // `a/` and `a` are two entries, `.` and `a`, so neither repeats the
+        // other (flist.c:2837-2845).
         let all_sources: Vec<SourceSpec> = operands[..operands.len() - 1]
             .iter()
             .map(|operand| SourceSpec::from_operand(operand, relative_paths))
@@ -95,7 +97,7 @@ impl LocalCopyPlan {
         let mut occurrences: Vec<usize> = Vec::with_capacity(all_sources.len());
         let mut operand_order: Vec<usize> = Vec::with_capacity(all_sources.len());
         for source in all_sources {
-            match index_of.entry(source.path().to_path_buf()) {
+            match index_of.entry((source.path().to_path_buf(), source.copy_contents())) {
                 Entry::Occupied(slot) => {
                     occurrences[*slot.get()] += 1;
                     operand_order.push(*slot.get());
@@ -414,5 +416,23 @@ mod tests {
         let plan = LocalCopyPlan::from_operands(&operands).unwrap();
         assert_eq!(plan.operand_order(), [0, 1, 0, 2, 1]);
         assert_eq!(plan.source_occurrences(), [2, 2, 1]);
+    }
+
+    /// upstream: flist.c:2837-2845 - `src/` becomes the entry `.` and `src` the
+    /// entry `src`, so flist_sort_and_clean() (flist.c:3600-3637) merges
+    /// neither into the other. Dropping one leaves its files out of the copy
+    /// without an error.
+    #[test]
+    fn from_operands_keeps_a_directory_and_its_contents_apart() {
+        let operands = ["src/", "src", "src/", "src/.", "dst"].map(OsString::from);
+        let plan = LocalCopyPlan::from_operands(&operands).unwrap();
+        let contents: Vec<bool> = plan
+            .sources()
+            .iter()
+            .map(SourceSpec::copy_contents)
+            .collect();
+        assert_eq!(contents, [true, false]);
+        assert_eq!(plan.operand_order(), [0, 1, 0, 0]);
+        assert_eq!(plan.source_occurrences(), [3, 1]);
     }
 }
