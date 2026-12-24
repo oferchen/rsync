@@ -124,8 +124,14 @@ pub(super) fn apply_final_directory_metadata(
     // --delay-updates / in-place --backup copy fail EACCES when the deferred
     // rename/unlink tries to write into the now read-only directory.
     #[cfg(unix)]
-    let restore_mode =
-        keep_directory_writable(context.entered_root(), destination, &metadata_options)?;
+    let restore_mode = keep_directory_writable(
+        context,
+        destination,
+        metadata,
+        &metadata_options,
+        pre_transfer_meta,
+        &fname,
+    )?;
     #[cfg(not(unix))]
     let restore_mode: Option<u32> = None;
 
@@ -200,9 +206,15 @@ pub(super) fn apply_final_directory_metadata(
 /// The gate carries NO `--perms` condition - it is `!am_root && (file->mode &
 /// S_IRWXU) != S_IRWXU && dir_tweaking`, and `dir_tweaking = !(list_only ||
 /// solo_file || dry_run)` (generator.c:2743), all of which hold on this apply
-/// path. The applied mode is read back from the destination so a `--chmod`
-/// tweak and the `!preserve_perms` `dest_mode()` collapse are both reflected
-/// exactly.
+/// path. The tested mode is the one the directory SHOULD have (`file->mode`
+/// after `dest_mode()`), not the one on disk: when the directory belongs to
+/// another user and `-p` could not set its mode, that failure is already
+/// reported and a target with owner `rwx` asks for no raise. A directory this
+/// run created is read back instead, which keeps an inherited setgid bit.
+///
+/// A refused raise is reported and the transfer goes on (generator.c:1943-1947,
+/// `FERROR_XFER`, exit 23): the directory may still be writable through its
+/// group or other bits, so its contents must not be given up here.
 ///
 /// The restore is narrower than the raise: `touch_up_dirs` reinstates the
 /// strict mode only when `fix_dir_perms = !am_root && !(file->mode & S_IWUSR)`
@@ -211,27 +223,48 @@ pub(super) fn apply_final_directory_metadata(
 /// which is upstream's observed residue.
 #[cfg(unix)]
 fn keep_directory_writable(
-    entered_root: Option<&Path>,
+    context: &mut CopyContext,
     destination: &Path,
+    metadata: &fs::Metadata,
     metadata_options: &::metadata::MetadataOptions,
+    pre_transfer_meta: Option<&fast_io::EntryMetadata>,
+    fname: &str,
 ) -> Result<Option<u32>, LocalCopyError> {
+    use std::os::unix::fs::PermissionsExt;
+
     // upstream: generator.c:1941 gate - !am_root (false under --fake-super,
     // which stashes the intended mode in an xattr instead of the inode).
     if metadata_options.fake_super_enabled() || ::metadata::am_root() {
         return Ok(None);
     }
 
-    let applied = destination_directory_metadata(entered_root, destination)
-        .map_err(|error| LocalCopyError::io("stat", destination, error))?;
-    let mode = applied.mode() & 0o7777;
+    let mode = if pre_transfer_meta.is_some() {
+        ::metadata::directory_dest_mode(
+            destination,
+            metadata.permissions().mode(),
+            metadata_options,
+            pre_transfer_meta,
+        )
+    } else {
+        destination_directory_metadata(context.entered_root(), destination)
+            .map_err(|error| LocalCopyError::io("stat", destination, error))?
+            .mode()
+            & 0o7777
+    };
     // upstream: generator.c:1941 - (file->mode & S_IRWXU) != S_IRWXU.
     if mode & 0o700 == 0o700 {
         return Ok(None);
     }
 
     // upstream: generator.c:1942-1943 - gen_entry_chmod(fname, file, mode | S_IRWXU).
-    fast_io::destination_at::set_permissions(destination, mode | 0o700)
-        .map_err(|error| LocalCopyError::io("modify permissions on", destination, error))?;
+    if let Err(error) = fast_io::destination_at::set_permissions(destination, mode | 0o700) {
+        crate::local_copy::report_generator_failure(
+            context,
+            &format!("failed to modify permissions on {fname}"),
+            &error,
+        );
+        return Ok(None);
+    }
     // upstream: generator.c:2638 - fix_dir_perms = !am_root && !(file->mode &
     // S_IWUSR): only an owner-non-writable mode is reinstated last.
     Ok((mode & 0o200 == 0).then_some(mode))
@@ -252,12 +285,12 @@ fn keep_directory_writable(
 /// PRE-EXISTING directory keeps its on-disk bits until then, so the
 /// during-transfer mode must land here.
 ///
-/// A raise failure is non-fatal, exactly as upstream's is: generator.c:1944-1947
-/// reports `failed to modify permissions on %s` at `FERROR_XFER` severity and
-/// the transfer continues (exit 23 at the end).
+/// A refused chmod is not reported here: [`apply_final_directory_metadata`]
+/// makes the same change for every directory that is kept and prints the one
+/// line upstream prints.
 #[cfg(unix)]
 pub(super) fn keep_preexisting_directory_writable(
-    context: &mut CopyContext,
+    context: &CopyContext,
     destination: &Path,
     metadata: &fs::Metadata,
     pre_transfer_meta: Option<&fast_io::EntryMetadata>,
@@ -289,22 +322,13 @@ pub(super) fn keep_preexisting_directory_writable(
     if pre_transfer.mode() & 0o7777 == during {
         return;
     }
-    if let Err(error) = fast_io::destination_at::set_permissions(destination, during) {
-        // upstream: generator.c:1944-1947 - rsyserr(FERROR_XFER, ...) and the
-        // transfer continues.
-        logging::escape::eprint_terminal_fmt(format_args!(
-            "rsync: failed to modify permissions on \"{}\": {}",
-            destination.display(),
-            crate::local_copy::upstream_io_error(&error)
-        ));
-        context.record_generator_io_error();
-    }
+    let _ = fast_io::destination_at::set_permissions(destination, during);
 }
 
 /// Non-Unix stub: POSIX directory write/traversal bits do not apply.
 #[cfg(not(unix))]
 pub(super) fn keep_preexisting_directory_writable(
-    _context: &mut CopyContext,
+    _context: &CopyContext,
     _destination: &Path,
     _metadata: &fs::Metadata,
     _pre_transfer_meta: Option<&fast_io::EntryMetadata>,
