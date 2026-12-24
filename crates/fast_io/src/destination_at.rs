@@ -32,6 +32,72 @@ use std::path::Path;
 
 use crate::EntryMetadata;
 
+/// `path` with its parent resolved below the entered destination, for a call
+/// that takes a path.
+///
+/// On Windows a link in the parent is followed only while it stays below the
+/// destination. Elsewhere this is `path`: Unix resolves on a descriptor.
+///
+/// # Errors
+///
+/// The refusal of a link ([`crate::is_symlink_refusal`]) or the lookup's error.
+pub fn resolve_parent(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
+    #[cfg(windows)]
+    {
+        crate::win_dest_walk::resolve(path, crate::win_dest_walk::Outside::Allowed)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(std::borrow::Cow::Borrowed(path))
+    }
+}
+
+/// [`resolve_parent`] for an entry of the destination: on Windows a path that
+/// is not below the entered destination is refused, not used unchecked.
+///
+/// # Errors
+///
+/// As [`resolve_parent`], and the refusal of a path outside.
+pub fn resolve_entry(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
+    #[cfg(windows)]
+    {
+        crate::win_dest_walk::resolve(path, crate::win_dest_walk::Outside::Refused)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(std::borrow::Cow::Borrowed(path))
+    }
+}
+
+/// Resolves a directory of the destination whose own attributes are to be set,
+/// its last name included, so that they are not set behind a link that leaves
+/// the destination.
+///
+/// # Errors
+///
+/// The refusal of a link ([`crate::is_symlink_refusal`]) or the lookup's error.
+#[cfg(windows)]
+pub fn resolve_directory(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
+    crate::win_dest_walk::resolve_directory(path)
+}
+
+/// [`symlink_metadata_secure`] for an entry of the destination; see
+/// [`resolve_entry`].
+///
+/// # Errors
+///
+/// As [`symlink_metadata_secure`] and [`resolve_entry`].
+pub fn entry_metadata(path: &Path) -> io::Result<EntryMetadata> {
+    #[cfg(windows)]
+    {
+        std::fs::symlink_metadata(resolve_entry(path)?).map(EntryMetadata::Std)
+    }
+    #[cfg(not(windows))]
+    {
+        symlink_metadata_secure(path)
+    }
+}
+
 /// `lstat` for a destination path, anchored on the pinned destination.
 ///
 /// # Errors
@@ -44,7 +110,7 @@ pub fn symlink_metadata(path: &Path) -> io::Result<EntryMetadata> {
         return crate::dir_sandbox::fstatat_nofollow(fd.as_fd(), relative.as_os_str())
             .map(EntryMetadata::At);
     }
-    std::fs::symlink_metadata(path).map(EntryMetadata::Std)
+    std::fs::symlink_metadata(resolve_parent(path)?).map(EntryMetadata::Std)
 }
 
 /// `stat` for a destination path, anchored on the pinned destination.
@@ -59,7 +125,7 @@ pub fn metadata(path: &Path) -> io::Result<EntryMetadata> {
         return crate::dir_sandbox::fstatat_follow(fd.as_fd(), relative.as_os_str())
             .map(EntryMetadata::At);
     }
-    std::fs::metadata(path).map(EntryMetadata::Std)
+    std::fs::metadata(resolve_parent(path)?).map(EntryMetadata::Std)
 }
 
 /// `open(2)` of a destination path with `flags` and `mode`, anchored on the
@@ -201,7 +267,7 @@ pub fn remove_file_secure(path: &Path) -> io::Result<()> {
             crate::dir_sandbox::UnlinkFlags::File,
         );
     }
-    std::fs::remove_file(path)
+    std::fs::remove_file(resolve_parent(path)?)
 }
 
 /// `open(2)` of a destination entry whose directory components a peer can
@@ -334,6 +400,8 @@ pub fn set_permissions(path: &Path, mode: u32) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
+        #[cfg(windows)]
+        let path = &*resolve_directory(path)?;
         let mut permissions = std::fs::metadata(path)?.permissions();
         permissions.set_readonly(mode & 0o200 == 0);
         std::fs::set_permissions(path, permissions)
@@ -359,6 +427,8 @@ pub fn set_mtime(path: &Path, mtime: filetime::FileTime) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
+        #[cfg(windows)]
+        let path = &*resolve_directory(path)?;
         crate::set_path_times(path, None, Some(mtime), true)
     }
 }

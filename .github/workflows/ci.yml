@@ -128,7 +128,7 @@ jobs:
     - name: Regenerate Cargo.lock
       # A cold cache (new toolchain, new lockfile hash) leaves the registry
       # empty and the offline update cannot resolve anything; fetch the
-      # locked crates first, as cargo-lockfile-sync.yml does.
+      # locked crates first.
       run: |
         cargo fetch
         cargo update --workspace --offline
@@ -351,7 +351,7 @@ jobs:
       if: needs.changes.outputs.docs_only != 'true'
       # A cold cache (new toolchain, new lockfile hash) leaves the registry
       # empty and the offline update cannot resolve anything; fetch the
-      # locked crates first, as cargo-lockfile-sync.yml does.
+      # locked crates first.
       run: |
         cargo fetch
         cargo update --workspace --offline
@@ -407,7 +407,7 @@ jobs:
     - name: Regenerate Cargo.lock
       # A cold cache (new toolchain, new lockfile hash) leaves the registry
       # empty and the offline update cannot resolve anything; fetch the
-      # locked crates first, as cargo-lockfile-sync.yml does.
+      # locked crates first.
       run: |
         cargo fetch
         cargo update --workspace --offline

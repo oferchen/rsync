@@ -239,6 +239,9 @@ pub(crate) struct ConfigInputs {
     pub(crate) remote_options: Vec<OsString>,
     pub(crate) files_from: FilesFromSource,
     pub(crate) from0: bool,
+    /// The `--files-from` list of a local copy names no entry.
+    pub(crate) empty_file_list: bool,
+    pub(crate) listed_names: Option<core::client::ListedNames>,
 }
 
 /// Builds the base [`ClientConfigBuilder`] from the provided inputs.
@@ -517,7 +520,11 @@ pub(crate) fn build_base_config(mut inputs: ConfigInputs) -> ClientConfigBuilder
         || !matches!(inputs.name_level, NameOutputLevel::Disabled)
         || info_del_requested;
 
-    builder = builder.files_from(inputs.files_from).from0(inputs.from0);
+    builder = builder
+        .files_from(inputs.files_from)
+        .from0(inputs.from0)
+        .empty_file_list(inputs.empty_file_list)
+        .listed_names(inputs.listed_names);
 
     builder
         .force_event_collection(force_event_collection)

@@ -38,6 +38,9 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
         libc::SYS_fstat,
         libc::SYS_newfstatat,
         libc::SYS_statx,
+        // --remove-source-files asks whether a source whose inode number
+        // changed is on FUSE.
+        libc::SYS_fstatfs,
         libc::SYS_lseek,
         // SYS_fcntl is required by std::fs::File operations and socket I/O:
         // F_GETFL/F_SETFL toggle non-blocking, F_DUPFD clones descriptors, and

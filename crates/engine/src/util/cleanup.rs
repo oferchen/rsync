@@ -24,6 +24,8 @@ struct PartialEntry {
     temp: PathBuf,
     partial_dest: Option<PathBuf>,
     tweak_mtime: bool,
+    refuse_move: bool,
+    refusal_notice: Option<String>,
     unlink: Option<Box<dyn FnOnce() + Send>>,
 }
 
@@ -198,6 +200,88 @@ pub fn remove_partial_dir(partial_dir: Option<&Path>, staged_file: &Path) {
         let _ = std::fs::remove_dir(dir);
     }
 }
+/// Whether `partial_dir` is a `--partial-dir` rsync 3.5.2's receiver cannot
+/// reach through its secure relative open: a relative path with a `..`
+/// component, unless a daemon re-anchors it at its module root.
+///
+/// A file in such a partial dir is never the transfer's basis, so a commit
+/// never consumes it, and while confinement is active a move into it fails
+/// (see [`refuse_partial_dir_move`]). A daemon re-anchors a `..` path at the
+/// module root and lets the walk judge it, so it is not refused here - except
+/// in a module chrooted to its own root, where upstream does not re-anchor.
+///
+/// upstream: syscall.c:3356 `am_daemon && (!am_chrooted || module_dirlen)`
+/// (daemon re-anchor), syscall.c:3377-3381
+/// (`EINVAL` for a `..` component), receiver.c:1082-1086 (a relative
+/// partial-dir basis is opened through `secure_relative_open`) and
+/// receiver.c:1109-1123 (a basis that fails that open is dropped).
+#[must_use]
+pub fn partial_dir_climbs(partial_dir: &Path) -> bool {
+    partial_dir.is_relative()
+        && (!fast_io::confinement::session_is_daemon()
+            || fast_io::confinement::session_is_plain_chroot())
+        && partial_dir
+            .components()
+            .any(|component| component == std::path::Component::ParentDir)
+}
+
+/// Refuses a move into `partial_dir` the way rsync 3.5.2's rename does.
+///
+/// The caller creates the partial dir first: upstream's
+/// `handle_partial_dir(PDIR_CREATE)` resolves through the ownership walk,
+/// which accepts `..`. The rename that follows resolves its relative side
+/// through `secure_relative_open` and fails `EINVAL` for a `..` component.
+/// `--insecure-links` turns that secure rename off, and so does a daemon
+/// module chrooted to its own root: the move proceeds.
+///
+/// # Errors
+///
+/// `EINVAL` (`InvalidInput` off Unix) when [`partial_dir_climbs`] and the
+/// session has not opted out of symlink confinement.
+///
+/// upstream: syscall.c:2090-2091 `do_rename_at()` takes a plain rename unless
+/// `secure_relpath_active()` (syscall.c:117-130), then syscall.c:3377-3381.
+pub fn refuse_partial_dir_move(partial_dir: &Path) -> std::io::Result<()> {
+    if partial_dir_climbs(partial_dir)
+        && !fast_io::confinement::session_optout_allowed()
+        && !fast_io::confinement::session_is_plain_chroot()
+    {
+        return Err(climbing_partial_dir_refusal());
+    }
+    Ok(())
+}
+
+/// The error of a rename of `temp` into a partial dir that
+/// [`refuse_partial_dir_move`] refuses.
+///
+/// The rename judges its two sides in order: a `--temp-dir` side the ownership
+/// walk refuses fails first, with the walk's own error, and only then does the
+/// `..` of the partial dir fail with `EINVAL`.
+///
+/// upstream: syscall.c:2126-2141 (source side), then the relative destination
+/// side through `secure_relative_dirfd()` (syscall.c:3377-3381)
+#[must_use]
+pub fn refused_partial_dir_rename(temp: &Path) -> std::io::Error {
+    #[cfg(unix)]
+    if let Err(error) = fast_io::ConfinedFallback::transfer_relative().parent_at(temp) {
+        return error;
+    }
+    #[cfg(not(unix))]
+    let _ = temp;
+    climbing_partial_dir_refusal()
+}
+
+fn climbing_partial_dir_refusal() -> std::io::Error {
+    #[cfg(unix)]
+    {
+        std::io::Error::from_raw_os_error(fast_io::errno::EINVAL)
+    }
+    #[cfg(not(unix))]
+    {
+        std::io::ErrorKind::InvalidInput.into()
+    }
+}
+
 /// Moves an interrupted temp file to its partial destination, or removes it.
 ///
 /// upstream: `cleanup.c:_exit_cleanup()` calls `finish_transfer()` to rename the
@@ -213,56 +297,72 @@ pub fn remove_partial_dir(partial_dir: Option<&Path>, staged_file: &Path) {
 /// the temp). Renaming anyway would undo the ownership walk's refusal - the
 /// rename resolves the same path with plain libc and lands the file exactly
 /// where the walk declined to create the directory.
-pub fn finalize_partial(temp: &Path, partial_dest: Option<&Path>, tweak_mtime: bool) {
-    match partial_dest {
-        Some(dest) => {
-            if let Some(parent) = dest.parent()
-                && create_partial_dir(parent).is_err()
-            {
-                // upstream: receiver.c:1324 `do_unlink_at(fnametmp)` - the
-                // completed file is discarded rather than retained somewhere
-                // the operator did not name.
-                let _ = std::fs::remove_file(temp);
-                return;
-            }
-            // upstream: rsync.c:910-918 finish_transfer() - the temp gets its
-            // attributes before the rename, so the partial never stands at the
-            // destination with a current mtime. A temp whose directory the
-            // walk refuses is not renamed either: the rename takes that walk.
-            let stamped = if tweak_mtime {
-                stamp_partial_epoch(temp)
-            } else {
-                Ok(())
-            };
-            let moved = match stamped.and_then(|()| promote_partial(temp, dest)) {
-                // upstream: util1.c:634-660 robust_rename() - across
-                // filesystems the temp is copied into place, then unlinked;
-                // rsync.c:932-937 then sets the copy's attributes.
-                Err(error) if fast_io::is_cross_device(&error) => cross_device_promote(temp, dest)
-                    .map(|()| {
-                        if tweak_mtime {
-                            let _ = stamp_partial_epoch(dest);
-                        }
-                    }),
-                moved => moved,
-            };
-            match moved {
-                Ok(()) => {}
-                // upstream: rsync.c:923-925 finish_transfer() - a failed
-                // rename or copy unlinks the temp by its plain path
-                // (do_unlink_at; operator_path_resolve is off there,
-                // syscall.c:895-899), including after the ownership walk
-                // refused the rename. An already-committed transfer leaves no
-                // temp to remove.
-                Err(_) => {
-                    let _ = std::fs::remove_file(temp);
-                }
-            }
-        }
-        None => {
-            let _ = std::fs::remove_file(temp);
-        }
+///
+/// The rename and the epoch stamp reach the temp without following a symlink
+/// another user planted, across filesystems too; a temp whose move fails is
+/// unlinked.
+///
+/// `refuse_move` is [`refuse_partial_dir_move`]'s verdict for the partial dir:
+/// the directory is still created, then the temp is unlinked instead of
+/// moved, as upstream's `finish_transfer()` unlinks it when its rename fails
+/// (rsync.c:919-925). Returns `true` only on that path, where upstream has
+/// already printed the failed rename.
+pub fn finalize_partial(
+    temp: &Path,
+    partial_dest: Option<&Path>,
+    tweak_mtime: bool,
+    refuse_move: bool,
+) -> bool {
+    let Some(dest) = partial_dest else {
+        let _ = std::fs::remove_file(temp);
+        return false;
+    };
+    if let Some(parent) = dest.parent()
+        && create_partial_dir(parent).is_err()
+    {
+        // upstream: receiver.c:1324 `do_unlink_at(fnametmp)` - the
+        // completed file is discarded rather than retained somewhere
+        // the operator did not name.
+        let _ = std::fs::remove_file(temp);
+        return false;
     }
+    if refuse_move {
+        // upstream: rsync.c:923-925 - the temp is unlinked by its plain path.
+        let _ = std::fs::remove_file(temp);
+        return true;
+    }
+    // upstream: rsync.c:910-918 finish_transfer() - the temp gets its
+    // attributes before the rename, so the partial never stands at the
+    // destination with a current mtime. A temp whose directory the
+    // walk refuses is not renamed either: the rename takes that walk.
+    let stamped = if tweak_mtime {
+        stamp_partial_epoch(temp)
+    } else {
+        Ok(())
+    };
+    let moved = match stamped.and_then(|()| promote_partial(temp, dest)) {
+        // upstream: util1.c:634-660 robust_rename() - across
+        // filesystems the temp is copied into place, then unlinked;
+        // rsync.c:932-937 then sets the copy's attributes.
+        Err(error) if fast_io::is_cross_device(&error) => {
+            cross_device_promote(temp, dest).map(|()| {
+                if tweak_mtime {
+                    let _ = stamp_partial_epoch(dest);
+                }
+            })
+        }
+        moved => moved,
+    };
+    if moved.is_err() {
+        // upstream: rsync.c:923-925 finish_transfer() - a failed
+        // rename or copy unlinks the temp by its plain path
+        // (do_unlink_at; operator_path_resolve is off there,
+        // syscall.c:895-899), including after the ownership walk
+        // refused the rename. An already-committed transfer leaves no
+        // temp to remove.
+        let _ = std::fs::remove_file(temp);
+    }
+    false
 }
 
 /// Renames an interrupted temp onto its partial destination without following
@@ -467,11 +567,13 @@ impl CleanupManager {
     /// a signal handler's abort path can finalise it even if the owning thread
     /// never returns to run its RAII guard. `partial_dest` is `None` for a
     /// non-partial transfer (the temp is simply unlinked on abort).
+    /// `refuse_move` is passed on to [`finalize_partial`].
     pub fn register_partial(
         &self,
         temp: PathBuf,
         partial_dest: Option<PathBuf>,
         tweak_mtime: bool,
+        refuse_move: bool,
     ) {
         if let Some(state) = CLEANUP_MANAGER.get()
             && let Ok(mut state) = state.lock()
@@ -481,6 +583,37 @@ impl CleanupManager {
                 temp,
                 partial_dest,
                 tweak_mtime,
+                refuse_move,
+                refusal_notice: None,
+                unlink: None,
+            });
+        }
+    }
+
+    /// Registers a temp whose partial dir refuses the move, with the line the
+    /// abort sweep prints when it refuses it.
+    ///
+    /// upstream: cleanup.c:183-184 runs `finish_transfer()` on the abort path;
+    /// its rename into the partial dir fails, `rsyserr()` prints
+    /// `rename %s -> "%s"` (rsync.c:919-921), and the temp is unlinked
+    /// (rsync.c:922-924). `None` keeps the refusal silent, as a local copy's
+    /// receiver is when its parent has already gone.
+    pub fn register_refused_partial(
+        &self,
+        temp: PathBuf,
+        partial_dest: PathBuf,
+        refusal_notice: Option<String>,
+    ) {
+        if let Some(state) = CLEANUP_MANAGER.get()
+            && let Ok(mut state) = state.lock()
+        {
+            state.partials.retain(|entry| entry.temp != temp);
+            state.partials.push(PartialEntry {
+                temp,
+                partial_dest: Some(partial_dest),
+                tweak_mtime: false,
+                refuse_move: true,
+                refusal_notice,
                 unlink: None,
             });
         }
@@ -524,9 +657,25 @@ impl CleanupManager {
             temp,
             partial_dest: None,
             tweak_mtime: false,
+            refuse_move: false,
+            refusal_notice: None,
             unlink: Some(unlink),
         });
         Ok(created)
+    }
+
+    /// Removes `temp`'s partial entry and returns the refusal line it carries.
+    ///
+    /// The disk thread calls this when its own keep of an interrupted temp is
+    /// refused, so the line prints once whichever of it and
+    /// [`finalize_partials`](Self::finalize_partials) reaches the temp first.
+    /// upstream: rsync.c:919-921 prints it from `finish_transfer()`, which only
+    /// one of `_exit_cleanup()` and the receiver ever runs for a temp.
+    pub fn take_refusal_notice(&self, temp: &Path) -> Option<String> {
+        let state = CLEANUP_MANAGER.get()?;
+        let mut state = state.lock().ok()?;
+        let index = state.partials.iter().position(|entry| entry.temp == temp)?;
+        state.partials.swap_remove(index).refusal_notice
     }
 
     /// Removes a temp file from the partial registry after its guard committed
@@ -560,11 +709,17 @@ impl CleanupManager {
         for entry in entries {
             match entry.unlink {
                 Some(unlink) => unlink(),
-                None => finalize_partial(
-                    &entry.temp,
-                    entry.partial_dest.as_deref(),
-                    entry.tweak_mtime,
-                ),
+                None => {
+                    let refused = finalize_partial(
+                        &entry.temp,
+                        entry.partial_dest.as_deref(),
+                        entry.tweak_mtime,
+                        entry.refuse_move,
+                    );
+                    if refused && let Some(notice) = entry.refusal_notice {
+                        eprintln!("{notice}");
+                    }
+                }
             }
         }
     }
@@ -675,7 +830,7 @@ mod tests {
         let dest = dest_dir.join("f");
         let _exdev = ForceExdev::new();
 
-        finalize_partial(&temp, Some(&dest), true);
+        finalize_partial(&temp, Some(&dest), true, false);
 
         assert_eq!(fs::read(&dest).expect("the partial is kept"), b"partial");
         assert!(!temp.exists(), "the copy unlinks its source");
@@ -973,5 +1128,133 @@ mod tests {
         manager1.register_temp_file(PathBuf::from("/tmp/test_global.tmp"));
 
         assert_eq!(manager2.temp_file_count(), 1);
+    }
+
+    /// WHY: rsync 3.5.2 resolves a relative partial dir through
+    /// secure_relative_open(), which refuses a `..` component
+    /// (syscall.c:3377-3381) - but only outside a daemon, and an absolute
+    /// partial dir is the operator's own path, never resolved that way.
+    #[test]
+    fn only_a_relative_partial_dir_with_a_parent_component_climbs() {
+        assert!(partial_dir_climbs(Path::new("../out")));
+        assert!(partial_dir_climbs(Path::new("pd/../../out")));
+        assert!(!partial_dir_climbs(Path::new("pd")));
+        assert!(!partial_dir_climbs(Path::new("..pd")));
+        #[cfg(unix)]
+        assert!(!partial_dir_climbs(Path::new("/srv/../out")));
+    }
+
+    /// WHY: 3.5.2 re-anchors `..` at the module root only for
+    /// `!am_chrooted || module_dirlen` (syscall.c:3356). In a plain chroot it
+    /// refuses the open (EINVAL) but not the rename, which
+    /// secure_relpath_active() leaves alone there (syscall.c:117-131).
+    #[cfg(unix)]
+    #[test]
+    fn a_daemon_partial_dir_climbs_only_in_a_plain_chroot() {
+        use fast_io::confinement::{ModuleState, install_daemon_session};
+        for (root, chrooted, climbs) in [
+            ("/srv/m", false, false),
+            ("/inner", true, false),
+            ("/", true, true),
+        ] {
+            install_daemon_session(ModuleState {
+                root: Some(PathBuf::from(root)),
+                chrooted,
+                selected: true,
+                ..ModuleState::default()
+            });
+            assert_eq!(partial_dir_climbs(Path::new("../out")), climbs, "{root}");
+            assert!(
+                refuse_partial_dir_move(Path::new("../out")).is_ok(),
+                "{root}"
+            );
+        }
+    }
+
+    /// WHY: the rename into a climbing partial dir fails EINVAL in 3.5.2
+    /// (syscall.c:2090-2091, :3377-3381); an in-tree one is renamed into.
+    #[test]
+    fn a_move_into_a_climbing_partial_dir_is_refused_with_einval() {
+        let error = refuse_partial_dir_move(Path::new("../out")).unwrap_err();
+        #[cfg(unix)]
+        assert_eq!(error.raw_os_error(), Some(fast_io::errno::EINVAL));
+        #[cfg(not(unix))]
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(refuse_partial_dir_move(Path::new("pd")).is_ok());
+    }
+
+    /// WHY: an abort keeps the temp by moving it into the partial dir. 3.5.2
+    /// makes the dir (cleanup.c:169-170), the move is refused, and the temp
+    /// is unlinked (rsync.c:919-925): nothing is kept outside the
+    /// destination and no temp is left behind.
+    #[test]
+    fn a_refused_partial_move_makes_the_dir_and_unlinks_the_temp() {
+        let dir = tempdir().unwrap();
+        let temp = dir.path().join(".f.XXXXXX");
+        fs::write(&temp, b"partial").unwrap();
+        let dest = dir.path().join("out").join("f");
+
+        assert!(finalize_partial(&temp, Some(&dest), false, true));
+
+        assert!(dest.parent().unwrap().is_dir(), "the partial dir is made");
+        assert!(!dest.exists(), "the temp is not moved into it");
+        assert!(!temp.exists(), "the temp is unlinked");
+    }
+
+    /// WHY: the same abort with the move allowed keeps the partial, so the
+    /// test above fails if the refusal stops being honoured.
+    #[test]
+    fn an_allowed_partial_move_keeps_the_partial() {
+        let dir = tempdir().unwrap();
+        let temp = dir.path().join(".f.XXXXXX");
+        fs::write(&temp, b"partial").unwrap();
+        let dest = dir.path().join("out").join("f");
+
+        assert!(!finalize_partial(&temp, Some(&dest), false, false));
+
+        assert_eq!(fs::read(&dest).unwrap(), b"partial");
+        assert!(!temp.exists());
+    }
+
+    /// WHY: `--insecure-links` turns the secure rename off, so 3.5.2 moves the
+    /// file into a `..` partial dir (syscall.c:2090-2091).
+    #[cfg(unix)]
+    #[test]
+    fn insecure_links_allow_the_move_into_a_climbing_partial_dir() {
+        use fast_io::confinement::{LocalInsecureLinks, install_local_session};
+        assert!(refuse_partial_dir_move(Path::new("../out")).is_err());
+
+        install_local_session(LocalInsecureLinks::from_local_flag(true), None);
+
+        assert!(refuse_partial_dir_move(Path::new("../out")).is_ok());
+    }
+
+    /// WHY: at an abort the sweep, not the receiver, handles the registered
+    /// temp. A refusal must hold there too, or the file outside the destination
+    /// is overwritten (cleanup.c:183-184, rsync.c:919-925).
+    #[test]
+    fn the_abort_sweep_keeps_the_file_a_refused_partial_would_replace() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let manager = CleanupManager::global();
+        for with_notice in [false, true] {
+            let dir = tempdir().unwrap();
+            let temp = dir.path().join(".f.XXXXXX");
+            fs::write(&temp, b"partial").unwrap();
+            let dest = dir.path().join("out").join("f");
+            fs::create_dir(dest.parent().unwrap()).unwrap();
+            fs::write(&dest, b"unrelated").unwrap();
+
+            manager.reset_for_testing();
+            if with_notice {
+                manager.register_refused_partial(temp.clone(), dest.clone(), None);
+            } else {
+                manager.register_partial(temp.clone(), Some(dest.clone()), false, true);
+            }
+            manager.finalize_partials();
+
+            assert_eq!(fs::read(&dest).unwrap(), b"unrelated", "{with_notice}");
+            assert!(!temp.exists(), "the temp is unlinked, {with_notice}");
+        }
+        manager.reset_for_testing();
     }
 }

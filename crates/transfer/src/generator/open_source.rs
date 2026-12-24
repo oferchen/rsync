@@ -143,7 +143,7 @@ impl SourceOpen {
     pub(crate) fn prefetch(
         &self,
         requests: &[fast_io::PrefetchRequest<'_>],
-    ) -> Vec<Option<Vec<u8>>> {
+    ) -> Vec<Option<fast_io::PrefetchedSource>> {
         // A walked `--files-from` entry has no batched equivalent; leaving
         // every request to the synchronous open keeps the walk the only
         // resolver.
@@ -160,6 +160,20 @@ impl SourceOpen {
         fast_io::prefetch_sources(open, noatime, requests)
     }
 
+    /// Enters the operand directory `base` beneath the module root and holds
+    /// it.
+    ///
+    /// upstream: `util1.c:1430-1450` - `secure_relative_dirfd()`, `fchdir()`.
+    #[cfg(unix)]
+    pub(crate) fn enter_operand_dir(&self, base: &Path) -> io::Result<fast_io::EnteredDir> {
+        if let Some(root) = self.confine_root.as_deref()
+            && let Ok(relative) = base.strip_prefix(root.root())
+        {
+            return root.enter_dir(relative);
+        }
+        fast_io::EnteredDir::enter(base)
+    }
+
     /// Opens `path` under this policy.
     ///
     /// upstream: `rsync-3.5.2/sender.c:687-691` - the confined pair
@@ -169,6 +183,14 @@ impl SourceOpen {
         #[cfg(test)]
         if let Some(hook) = self.before_open {
             hook(path);
+        }
+        // upstream: sender.c:700-701 - a list entry opens through the ownership
+        // walk from the held base, never beneath a pinned root. The base is
+        // held only where no module applies, and the walk judges the
+        // confinement root itself.
+        #[cfg(unix)]
+        if let Some(base) = self.files_from.as_deref() {
+            return base.open_read(path, self.noatime);
         }
         #[cfg(unix)]
         if let Some(root) = self.confine_root.as_deref() {
@@ -190,12 +212,6 @@ impl SourceOpen {
             // A source path that is not beneath the module root should never
             // happen for a legitimate daemon transfer; fail safe by falling
             // through to the O_NOFOLLOW open rather than following symlinks.
-        }
-        // upstream: sender.c:700-701 - a list entry opens through the ownership
-        // walk from the held base, never beneath a pinned root.
-        #[cfg(unix)]
-        if let Some(base) = self.files_from.as_deref() {
-            return base.open_read(path, self.noatime);
         }
         // upstream: sender.c:702-712 - a path beneath a pinned source root is
         // opened beneath it; any other path falls through to the leaf-only
@@ -231,7 +247,7 @@ fn prefetch_beneath_roots(
     uncovered: fast_io::PrefetchOpen<'_>,
     noatime: bool,
     requests: &[fast_io::PrefetchRequest<'_>],
-) -> Vec<Option<Vec<u8>>> {
+) -> Vec<Option<fast_io::PrefetchedSource>> {
     use std::os::fd::AsFd;
     let mut out = vec![None; requests.len()];
     let mut plain = Vec::new();
@@ -282,7 +298,11 @@ fn prefetch_beneath_roots(
 
 /// Writes each batched result back to its slot in the caller's request order.
 #[cfg(unix)]
-fn scatter(out: &mut [Option<Vec<u8>>], slots: &[usize], data: Vec<Option<Vec<u8>>>) {
+fn scatter(
+    out: &mut [Option<fast_io::PrefetchedSource>],
+    slots: &[usize],
+    data: Vec<Option<fast_io::PrefetchedSource>>,
+) {
     for (&slot, data) in slots.iter().zip(data) {
         out[slot] = data;
     }

@@ -767,3 +767,64 @@ fn implied_dirs_replaces_the_same_dest_symlink_with_a_real_directory() {
         "nothing may be written through the replaced symlink"
     );
 }
+
+/// A parent that the confined lookup did not find is a symlink to a missing
+/// name. Its target can appear, or the symlink can be changed, before the copy
+/// acts on that result; following it then would write to a place nobody checked.
+///
+/// upstream: syscall.c:3655-3659 secure_mkstemp() - no parent, no temp file.
+#[cfg(unix)]
+#[test]
+fn relative_no_implied_dirs_does_not_open_below_a_parent_that_was_missing() {
+    type Later = fn(&Path);
+    let appears: Later = |root| fs::create_dir(root.join("dst/nowhere")).expect("create nowhere");
+    let repointed: Later = |root| {
+        fs::remove_file(root.join("dst/sub")).expect("unlink sub");
+        std::os::unix::fs::symlink("../out", root.join("dst/sub")).expect("symlink out");
+    };
+    let base = || {
+        LocalCopyOptions::default()
+            .relative_paths(true)
+            .implied_dirs(false)
+            .keep_dirlinks(true)
+    };
+    let variants = [
+        ("plain", base()),
+        ("--partial", base().partial(true)),
+        ("--inplace", base().inplace(true)),
+    ];
+    for (options_name, options) in variants {
+        for (later_name, later) in [("appears", appears), ("repointed", repointed)] {
+            let case = format!("{options_name}, target {later_name}");
+            let temp = tempdir().expect("tempdir");
+            let root = temp.path().to_path_buf();
+            for dir in ["src/sub", "dst", "out"] {
+                fs::create_dir_all(root.join(dir)).expect("create dir");
+            }
+            fs::write(root.join("src/sub/f"), b"new").expect("write f");
+            std::os::unix::fs::symlink("nowhere", root.join("dst/sub")).expect("symlink nowhere");
+            let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+            crate::local_copy::context::set_after_refused_parent({
+                let (root, ran) = (root.clone(), std::rc::Rc::clone(&ran));
+                move || {
+                    later(&root);
+                    ran.set(true);
+                }
+            });
+
+            let operands =
+                [root.join("src/./sub/f"), root.join("dst")].map(PathBuf::into_os_string);
+            let error = LocalCopyPlan::from_operands(&operands)
+                .expect("plan")
+                .execute_with_options(LocalCopyExecution::Apply, options.clone())
+                .expect_err("the file cannot be created");
+
+            assert!(ran.get(), "{case}: the lookup was not reached");
+            assert_eq!(error.exit_code(), 23, "{case}: {error}");
+            for dir in ["out", "dst/nowhere"] {
+                let entries = fs::read_dir(root.join(dir)).map_or(0, Iterator::count);
+                assert_eq!(entries, 0, "{case}: created below {dir}");
+            }
+        }
+    }
+}

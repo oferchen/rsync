@@ -217,6 +217,37 @@ where
     result
 }
 
+#[cfg(test)]
+thread_local! {
+    static REFUSE_OUTPUT_LENGTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `action` with every [`set_output_length`] on this thread refused.
+#[cfg(test)]
+pub(crate) fn with_refused_output_length<R>(action: impl FnOnce() -> R) -> R {
+    struct ResetGuard;
+
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            REFUSE_OUTPUT_LENGTH.set(false);
+        }
+    }
+
+    REFUSE_OUTPUT_LENGTH.set(true);
+    let _guard = ResetGuard;
+    action()
+}
+
+/// Sets the length of an output file; in tests the call can be refused.
+pub(super) fn set_output_length(file: &fs::File, length: u64) -> io::Result<()> {
+    #[cfg(test)]
+    if REFUSE_OUTPUT_LENGTH.get() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+
+    file.set_len(length)
+}
+
 /// Renames a destination entry to its backup location.
 ///
 /// On Unix both endpoints are resolved by the ownership walk

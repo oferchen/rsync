@@ -1009,6 +1009,106 @@ fn cross_device_symlink_backup_does_not_apply_an_acl_through_the_link() {
     );
 }
 
+/// Replaces a `--fake-super` placeholder recorded as `mode` with a regular file
+/// while the backup area is on another filesystem. Returns the backup's path
+/// and the fixture that keeps it alive.
+#[cfg(all(unix, feature = "xattr"))]
+fn replace_placeholder_with_cross_device_backup(
+    mode: u32,
+    rdev: Option<(u32, u32)>,
+    preserve: bool,
+) -> (PathBuf, tempfile::TempDir) {
+    let temp = create_tempdir();
+    let source = temp.path().join("source");
+    let dest_root = temp.path().join("dest");
+    let backup_dir = temp.path().join("backups");
+    fs::create_dir_all(&source).expect("create source");
+    fs::create_dir_all(&dest_root).expect("create dest");
+    fs::write(source.join("victim"), b"replacement").expect("write source");
+    let placeholder = dest_root.join("victim");
+    fs::write(&placeholder, b"").expect("write placeholder");
+    ::metadata::store_fake_super(
+        &placeholder,
+        &::metadata::FakeSuperStat {
+            mode,
+            uid: 0,
+            gid: 0,
+            rdev,
+        },
+    )
+    .expect("record the placeholder's stat");
+
+    let mut operand = source.into_os_string();
+    operand.push("/");
+    let operands = vec![operand, dest_root.into_os_string()];
+    let plan = LocalCopyPlan::from_operands(&operands).expect("plan");
+    let options = LocalCopyOptions::default()
+        .times(true)
+        .fake_super(true)
+        .devices(preserve)
+        .specials(preserve)
+        .with_backup_directory(Some(backup_dir.clone()));
+
+    let cross_device = || io::Error::from_raw_os_error(super::CROSS_DEVICE_ERROR_CODE);
+    with_hard_link_override(
+        move |_, _| Err(cross_device()),
+        || {
+            with_backup_rename_override(
+                move |_, _| Some(Err(cross_device())),
+                || {
+                    plan.execute_with_options(LocalCopyExecution::Apply, options)
+                        .expect("copy succeeds")
+                },
+            )
+        },
+    );
+
+    assert_eq!(
+        fs::read(&placeholder).expect("read the new file"),
+        b"replacement"
+    );
+    (backup_dir.join("victim~"), temp)
+}
+
+/// A `--fake-super` placeholder is a regular inode that stands for a FIFO or a
+/// device. Its backup on another filesystem must be a placeholder with the same
+/// record; judging the inode instead drops the only copy without a word.
+///
+/// upstream: backup.c:275 `x_lstat()` reads the stored type, :358-365 recreates
+/// the node; testsuite/fake-super-backup-fifo-regression_test.py.
+#[cfg(all(unix, feature = "xattr"))]
+#[test]
+fn cross_device_backup_keeps_a_fake_super_placeholder() {
+    for (mode, rdev) in [(0o010_644, None), (0o020_640, Some((105, 73)))] {
+        let (backup, _temp) = replace_placeholder_with_cross_device_backup(mode, rdev, true);
+
+        let kept = fs::symlink_metadata(&backup)
+            .unwrap_or_else(|error| panic!("backup of mode {mode:o} is missing: {error}"));
+        assert!(kept.file_type().is_file(), "the backup is a placeholder");
+        let record = ::metadata::load_fake_super(&backup)
+            .expect("read the backup's record")
+            .expect("the backup carries a record");
+        assert_eq!(record.mode, mode);
+        assert_eq!(
+            record.rdev.unwrap_or((0, 0)),
+            rdev.unwrap_or((0, 0)),
+            "device number of mode {mode:o}"
+        );
+    }
+}
+
+/// Without `--devices` and `--specials` the stored type is declined, so the
+/// placeholder must not be backed up as the regular file its inode is.
+///
+/// upstream: backup.c:386-397 `make_bak: skipping non-regular file`.
+#[cfg(all(unix, feature = "xattr"))]
+#[test]
+fn cross_device_backup_declines_a_placeholder_without_specials() {
+    let (backup, _temp) = replace_placeholder_with_cross_device_backup(0o010_644, None, false);
+
+    assert!(fs::symlink_metadata(&backup).is_err());
+}
+
 #[test]
 fn backup_with_special_characters_in_filename() {
     let ctx = test_helpers::setup_copy_test();

@@ -205,28 +205,17 @@ pub(crate) fn copy_symlink_immediate(
         return Ok(());
     }
 
-    let mut destination_metadata = match fast_io::destination_at::symlink_metadata(destination) {
-        Ok(existing) => Some(existing),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(LocalCopyError::io(
-                "inspect existing destination",
-                destination.to_path_buf(),
-                error,
-            ));
-        }
-    };
-
-    let destination_previously_existed = destination_metadata.is_some();
-
-    if super::skip_by_existence_gate(
-        context,
-        destination_metadata.as_ref(),
-        record_path.as_deref(),
-        || LocalCopyMetadata::from_metadata(metadata, Some(target.clone())),
-    ) {
+    let stat = super::destination_stat(context, destination);
+    if super::skip_by_existence_gate(context, &stat, record_path.as_deref(), || {
+        LocalCopyMetadata::from_metadata(metadata, Some(target.clone()))
+    }) {
         return Ok(());
     }
+    let super::DestinationStat {
+        existing: mut destination_metadata,
+        failure: stat_failure,
+    } = stat;
+    let destination_previously_existed = destination_metadata.is_some();
 
     if destination_metadata
         .as_ref()
@@ -417,7 +406,17 @@ pub(crate) fn copy_symlink_immediate(
         return Ok(());
     }
 
-    if !context.prepare_entry_parent(destination)? {
+    let parent = context.prepare_entry_parent(destination)?;
+    if !mode.is_dry_run()
+        && super::creation_refused(
+            context,
+            destination,
+            metadata,
+            parent,
+            stat_failure,
+            |context, error| report_symlink_failure(context, destination, &target, error),
+        )
+    {
         return Ok(());
     }
 

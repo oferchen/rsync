@@ -201,6 +201,7 @@ pub(crate) fn build_server_config_for_generator(
     let plan = config.files_from().resolve_for(true, config.from0());
     if let Some(path) = plan.sender_files_from_path {
         server_config.file_selection.files_from_path = Some(path);
+        server_config.file_selection.files_from_stdin = plan.sender_reads_stdin;
         server_config.file_selection.from0 = plan.sender_from0;
     }
 

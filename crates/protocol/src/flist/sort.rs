@@ -434,20 +434,19 @@ pub(super) fn resolve_duplicate(
         (false, true) => true,
         // Keep the directory (write) over the plain file (read).
         (true, false) => false,
-        // Both directories - keep the first, merge the survivor's vital dir
-        // flags from the dropped duplicate. upstream: flist.c:3628-3632
-        // (!am_sender) `fp->flags |= file->flags & (FLAG_TOP_DIR|FLAG_CONTENT_DIR)`.
-        // TOP_DIR scopes --delete, so a surviving duplicate that lost it could
-        // wrongly become delete-eligible. (oc collapses upstream's separate
-        // FLAG_IMPLIED_DIR into the top_dir/content_dir state at read time, so
-        // only these two flags are represented here.)
+        // Both directories - keep the first and merge the vital flags into it.
+        // upstream: flist.c:3628-3632 (!am_sender) `fp->flags |= file->flags &
+        // (FLAG_TOP_DIR|FLAG_CONTENT_DIR); fp->flags &= file->flags |
+        // ~FLAG_IMPLIED_DIR;`. oc holds FLAG_IMPLIED_DIR as a top directory
+        // without content, so the survivor is implied only if both were, and
+        // an implied copy contributes no FLAG_TOP_DIR.
         (true, true) => {
-            if read.top_dir() {
-                write.set_top_dir(true);
-            }
-            if read.content_dir() {
-                write.set_content_dir(true);
-            }
+            let implied = |e: &FileEntry| e.top_dir() && !e.content_dir();
+            let top = |e: &FileEntry| e.top_dir() && e.content_dir();
+            let merged_top = top(write) || top(read) || (implied(write) && implied(read));
+            let merged_content = write.content_dir() || read.content_dir();
+            write.set_top_dir(merged_top);
+            write.set_content_dir(merged_content);
             stats.flags_merged += 1;
             false
         }
@@ -1489,5 +1488,49 @@ mod tests {
             [("tmp", true), ("tmp", false)],
             "both entries stay active"
         );
+    }
+
+    /// Every pairing of the four directory states the wire can carry, merged
+    /// as flist.c:3628-3632 does: the survivor is an implied parent only when
+    /// both copies were. A directory named on its own `--files-from` line and
+    /// also implied by another line is a requested directory, so
+    /// `--no-implied-dirs` must still set its attributes (generator.c:1848).
+    #[test]
+    fn duplicate_directory_stays_implied_only_if_both_copies_were() {
+        // (top_dir, content_dir); implied is a top directory without content.
+        const IMPLIED: (bool, bool) = (true, false);
+        const PLAIN: (bool, bool) = (false, false);
+        const CONTENT: (bool, bool) = (false, true);
+        const TOP: (bool, bool) = (true, true);
+        let cases = [
+            (IMPLIED, IMPLIED, IMPLIED),
+            (IMPLIED, PLAIN, PLAIN),
+            (IMPLIED, CONTENT, CONTENT),
+            (IMPLIED, TOP, TOP),
+            (PLAIN, PLAIN, PLAIN),
+            (PLAIN, CONTENT, CONTENT),
+            (PLAIN, TOP, TOP),
+            (CONTENT, CONTENT, CONTENT),
+            (CONTENT, TOP, TOP),
+            (TOP, TOP, TOP),
+        ];
+        let dir = |(top, content)| {
+            let mut entry = FileEntry::new_directory("d".into(), 0o755);
+            entry.set_top_dir(top);
+            entry.set_content_dir(content);
+            entry
+        };
+        for (a, b, want) in cases {
+            for (first, second) in [(a, b), (b, a)] {
+                let (list, _) = flist_clean(vec![dir(first), dir(second)], false, false);
+                let kept: Vec<_> = list.iter().filter(|e| e.is_active()).collect();
+                assert_eq!(kept.len(), 1, "{first:?} + {second:?}");
+                assert_eq!(
+                    (kept[0].top_dir(), kept[0].content_dir()),
+                    want,
+                    "{first:?} + {second:?}"
+                );
+            }
+        }
     }
 }

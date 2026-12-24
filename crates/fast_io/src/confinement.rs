@@ -286,6 +286,138 @@ pub fn pinned_root_fd_for(path: &Path) -> Option<std::sync::Arc<std::os::fd::Own
 /// (relative) - `open_no_attacker_symlinks_dirfd()` then `fchdir()`.
 #[cfg(unix)]
 static DESTINATION_ROOT_FD: RwLock<Option<PinnedRoot>> = RwLock::new(None);
+
+/// The destination this process has entered.
+///
+/// Windows holds no directory open: names below this path are resolved again
+/// for each call.
+#[cfg(windows)]
+static ENTERED_DESTINATION: RwLock<Option<EnteredDestination>> = RwLock::new(None);
+
+#[cfg(windows)]
+struct EnteredDestination {
+    /// The path as the caller spells it.
+    literal: PathBuf,
+    /// The same path in full; see [`full_path`].
+    full: PathBuf,
+}
+
+/// Where a path lies in relation to the entered destination.
+#[cfg(windows)]
+pub(crate) enum Placement {
+    /// No destination was entered.
+    NotEntered,
+    /// The destination, and the part of the path below it (`.` for itself).
+    Below(PathBuf, PathBuf),
+    /// Not below the destination, in any spelling.
+    Outside,
+}
+
+/// Records `path` as the destination that was entered.
+///
+/// A link in `path` itself is the operator's own and is not judged.
+///
+/// upstream: `rsync-3.5.2/main.c:865` `get_local_name()` - every later name is
+/// relative to the directory `change_dir()` entered.
+///
+/// # Errors
+///
+/// The full form of `path` cannot be found.
+#[cfg(windows)]
+pub fn set_entered_destination(path: &Path) -> std::io::Result<()> {
+    let entered = EnteredDestination {
+        literal: path.to_path_buf(),
+        full: full_path(path)?,
+    };
+    *ENTERED_DESTINATION
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(entered);
+    Ok(())
+}
+
+/// Forgets the destination an earlier run in this process entered.
+#[cfg(windows)]
+pub fn clear_entered_destination() {
+    *ENTERED_DESTINATION
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// Places `path` in relation to the entered destination.
+///
+/// A path that is spelled in another way than the destination (`dst` against
+/// `.\dst`, `C:dst` or `\\?\C:\dir\dst`) is compared in full. Names that
+/// differ are not proof of another directory, because Windows ignores case and
+/// has short names, so the directory at the same depth is compared by identity.
+#[cfg(windows)]
+pub(crate) fn place_in_destination(path: &Path) -> Placement {
+    let entered = ENTERED_DESTINATION
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(entered) = entered.as_ref() else {
+        return Placement::NotEntered;
+    };
+    remainder_beneath(&entered.literal, path)
+        .or_else(|| {
+            let full = full_path(path).ok()?;
+            remainder_beneath(&entered.full, &full)
+                .or_else(|| remainder_by_identity(&entered.full, &full))
+        })
+        .map_or(Placement::Outside, |relative| {
+            Placement::Below(entered.literal.clone(), relative)
+        })
+}
+
+/// The part of `path` below `root` when the names of `path` down to the depth
+/// of `root` lead to the same directory. Both are full paths.
+#[cfg(windows)]
+fn remainder_by_identity(root: &Path, path: &Path) -> Option<PathBuf> {
+    let depth = root.components().count();
+    let mut components = path.components();
+    let candidate: PathBuf = components.by_ref().take(depth).collect();
+    if candidate.components().count() != depth || !crate::same_fs::same_directory(root, &candidate)
+    {
+        return None;
+    }
+    let relative = components.as_path();
+    Some(if relative.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        relative.to_path_buf()
+    })
+}
+
+/// `path` from its drive or share on, without `.`, `..` and the `\\?\` form.
+/// Windows removes `..` by name too, before it looks at any directory.
+#[cfg(windows)]
+fn full_path(path: &Path) -> std::io::Result<PathBuf> {
+    use std::path::{Component, Prefix};
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    let full = std::path::absolute(path)?;
+    let mut components = full.components();
+    let mut plain = std::ffi::OsString::from(r"\\");
+    match components.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(drive) => {
+                plain = format!("{}:", char::from(drive)).into();
+            }
+            Prefix::VerbatimUNC(server, share) => {
+                plain.push(server);
+                plain.push(r"\");
+                plain.push(share);
+            }
+            _ => return Ok(full),
+        },
+        _ => return Ok(full),
+    }
+    plain.push(components.as_path());
+    Ok(PathBuf::from(plain))
+}
+
 /// Pin `anchor` as the destination root that `spelling` names.
 ///
 /// `anchor` is the descriptor the ownership walk opened for the destination;
@@ -452,7 +584,7 @@ pub(crate) fn pinned_destination_spelling_above(path: &Path) -> Option<PathBuf> 
 /// Upstream refuses the same component up front (`syscall.c`
 /// `path_has_dotdot_component`); here the answer is simply "not anchorable",
 /// which leaves the caller on the path it used before.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn remainder_beneath(root: &Path, path: &Path) -> Option<PathBuf> {
     let relative = path.strip_prefix(root).ok()?;
     if relative
@@ -621,6 +753,21 @@ pub fn session_is_daemon() -> bool {
 #[must_use]
 pub fn session_is_chrooted() -> bool {
     SESSION_CHROOTED.load(Ordering::Relaxed)
+}
+
+/// Whether this session is a daemon module chrooted to its own root, with no
+/// inner module boundary below it.
+///
+/// The chroot is then the only confinement: upstream turns its secure relative
+/// opens' module re-anchor off, and `secure_relpath_active()` is 0. A module
+/// path holding `/./` keeps an inner boundary and answers `false`.
+///
+/// upstream: `clientserver.c:917` leaves `module_dirlen` 0 there;
+/// `syscall.c:3356` and `syscall.c:117-131` test `!am_chrooted || module_dirlen`.
+#[must_use]
+pub fn session_is_plain_chroot() -> bool {
+    // The root is kept canonicalized, which on Windows is not spelled "/".
+    session_is_chrooted() && session_confinement_root().is_none_or(|root| root.parent().is_none())
 }
 
 /// Which end of the transfer this process is.
@@ -895,6 +1042,27 @@ mod tests {
             selected: true,
             insecure_links: ModuleInsecureLinks::default(),
         }
+    }
+
+    /// WHY: only a module chrooted to its own root lets the chroot stand in for
+    /// the module boundary. Counting an inner `/./` module as plain would drop
+    /// its boundary; counting an unchrooted one would drop confinement.
+    #[test]
+    fn a_plain_chroot_has_no_inner_module_boundary() {
+        for (root, chrooted, plain) in [
+            ("/", true, true),
+            ("/inner", true, false),
+            ("/", false, false),
+        ] {
+            let module = ModuleState {
+                chrooted,
+                ..module_at(root)
+            };
+            install_session(&daemon(Role::Receiver, module));
+            assert_eq!(session_is_plain_chroot(), plain, "{root} {chrooted}");
+        }
+        install_session(&not_daemon(Role::Receiver));
+        assert!(!session_is_plain_chroot());
     }
 
     /// [`install_session`] must publish `am_chrooted`, not merely accept it.

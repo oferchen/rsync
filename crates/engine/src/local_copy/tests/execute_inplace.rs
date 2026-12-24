@@ -1053,3 +1053,323 @@ fn execute_inplace_dry_run_does_not_modify() {
     assert_eq!(summary.files_copied(), 1);
     assert_eq!(fs::read(&destination).expect("read dest"), b"original");
 }
+
+/// Bytes with no zero, except a 1 MiB zero run in the middle: a sparse copy has
+/// a hole to make, and a lost byte cannot read as a kept one. Larger than any
+/// copy buffer, so a cut at open cannot hide behind the first read.
+fn dense_with_a_zero_run(tag: u8) -> Vec<u8> {
+    const MIB: usize = 1024 * 1024;
+    let mut data: Vec<u8> = (0..3 * MIB)
+        .map(|i| ((i.wrapping_mul(31) % 127) as u8 + 1) | tag)
+        .collect();
+    data[MIB..2 * MIB].fill(0);
+    data
+}
+
+/// Runs `operands` with `--ignore-times --inplace` plus `options`.
+fn rewrite_in_place(
+    operands: [&Path; 2],
+    options: LocalCopyOptions,
+) -> Result<LocalCopySummary, LocalCopyError> {
+    let operands = operands.map(|operand| operand.as_os_str().to_os_string());
+    LocalCopyPlan::from_operands(&operands)
+        .expect("plan")
+        .execute_with_options(
+            LocalCopyExecution::Apply,
+            options.inplace(true).ignore_times(true),
+        )
+}
+
+/// A file that is source and destination at once keeps its contents: the
+/// in-place output is opened without `O_TRUNC` and cut only after the data has
+/// been written. With `--sparse` rsync 3.5.2 cuts first and loses all it has not
+/// read yet; that loss is not copied.
+// upstream: receiver.c:1221-1225 (open), :664-671 (final length), :501-503
+// (sparse).
+#[test]
+fn inplace_keeps_a_file_that_is_its_own_source() {
+    let data = dense_with_a_zero_run(0);
+    let variants = [
+        ("plain", LocalCopyOptions::default()),
+        ("sparse", LocalCopyOptions::default().sparse(true)),
+        ("preallocate", LocalCopyOptions::default().preallocate(true)),
+        (
+            "sparse and preallocate",
+            LocalCopyOptions::default().sparse(true).preallocate(true),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, options) in variants {
+        for layout in ["hard link", "linked dest", "same dir", "same file"] {
+            let temp = tempdir().expect("tempdir");
+            let source_dir = temp.path().join("src");
+            let dest_dir = temp.path().join("dest");
+            let file = source_dir.join("f");
+            fs::create_dir(&source_dir).expect("create source");
+            fs::write(&file, &data).expect("write source");
+            // The trailing separator copies the contents of the directory.
+            let contents = source_dir.join("");
+            let result = match layout {
+                "hard link" => {
+                    fs::create_dir(&dest_dir).expect("create dest");
+                    fs::hard_link(&file, dest_dir.join("f")).expect("link");
+                    rewrite_in_place([&contents, &dest_dir], options.clone())
+                }
+                "linked dest" => {
+                    #[cfg(unix)]
+                    std::os::unix::fs::symlink("src", &dest_dir).expect("symlink");
+                    #[cfg(windows)]
+                    std::os::windows::fs::symlink_dir("src", &dest_dir).expect("symlink");
+                    rewrite_in_place([&contents, &dest_dir], options.clone())
+                }
+                "same dir" => rewrite_in_place([&contents, &source_dir], options.clone()),
+                _ => rewrite_in_place([&file, &file], options.clone()),
+            };
+            if let Err(error) = result {
+                failures.push(format!("{name}, {layout}: {error}"));
+            }
+            if fs::read(&file).expect("read") != data {
+                failures.push(format!("{name}, {layout}: the file lost data"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The final length is the new file's, whichever way the size changes and
+/// whatever a reservation did to it.
+// upstream: receiver.c:492 (reservation), :664-671 (final length).
+#[test]
+fn inplace_sets_the_length_of_the_new_file() {
+    let new = dense_with_a_zero_run(0);
+    for old_len in [0, 1, new.len() - 1, new.len(), new.len() + 1, 2 * new.len()] {
+        for (sparse, preallocate) in [(false, false), (false, true), (true, false), (true, true)] {
+            let temp = tempdir().expect("tempdir");
+            let source = temp.path().join("source");
+            let destination = temp.path().join("dest");
+            fs::write(&source, &new).expect("write source");
+            fs::write(&destination, vec![0xCC; old_len]).expect("write destination");
+            rewrite_in_place(
+                [&source, &destination],
+                LocalCopyOptions::default()
+                    .sparse(sparse)
+                    .preallocate(preallocate),
+            )
+            .expect("copy succeeds");
+            assert!(
+                fs::read(&destination).expect("read") == new,
+                "old length {old_len}, sparse {sparse}, preallocate {preallocate}"
+            );
+        }
+    }
+}
+
+/// Asks for a stop once the first chunk has been written.
+struct StopAfterFirstChunk(Option<u64>);
+
+impl LocalCopyRecordHandler for StopAfterFirstChunk {
+    fn handle(&mut self, _record: LocalCopyRecord) {}
+
+    fn handle_progress(&mut self, progress: LocalCopyProgress<'_>) {
+        if self.0.is_none() && progress.bytes_transferred() > 0 {
+            self.0 = Some(progress.bytes_transferred());
+            fast_io::signal::mark_shutdown();
+        }
+    }
+}
+
+/// An interrupted `--inplace` copy keeps the part of the old file it has not
+/// overwritten yet: the length changes only after the last byte.
+// upstream: receiver.c:664-671 is reached after the token loop only.
+#[test]
+fn an_interrupted_inplace_copy_keeps_the_rest_of_the_old_file() {
+    struct ClearStop;
+    impl Drop for ClearStop {
+        fn drop(&mut self) {
+            fast_io::signal::reset_shutdown_for_testing();
+        }
+    }
+
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    let destination = temp.path().join("dest");
+    let new = dense_with_a_zero_run(0);
+    let old = vec![0xCC_u8; new.len() + 4096];
+    fs::write(&source, &new).expect("write source");
+    fs::write(&destination, &old).expect("write destination");
+
+    let operands = [source, destination.clone()].map(PathBuf::into_os_string);
+    let mut stop = StopAfterFirstChunk(None);
+    let _clear = ClearStop;
+    let error = LocalCopyPlan::from_operands(&operands)
+        .expect("plan")
+        .execute_with_options_and_handler(
+            LocalCopyExecution::Apply,
+            LocalCopyOptions::default().inplace(true),
+            Some(&mut stop),
+        )
+        .expect_err("the copy was asked to stop");
+    assert!(
+        matches!(error.kind(), LocalCopyErrorKind::Interrupted),
+        "{error:?}"
+    );
+
+    let written = usize::try_from(stop.0.expect("a chunk was written")).expect("fits");
+    assert!(written < new.len(), "the stop came before the end");
+    let left = fs::read(&destination).expect("read");
+    assert_eq!(left.len(), old.len(), "the old length stays");
+    assert!(left[..written] == new[..written], "the new data so far");
+    assert!(
+        left[written..] == old[written..],
+        "the rest of the old file"
+    );
+}
+
+/// A `--partial-dir` entry is rewritten in place too. An entry that is a hard
+/// link of the source must not cut the source, and `--sparse` must not leave the
+/// entry's old bytes where the new file has zeros.
+// upstream: receiver.c:1283 passes `inplace || one_inplace` as inplace_sizing.
+#[test]
+fn a_partial_dir_entry_is_rewritten_like_an_inplace_file() {
+    let new = dense_with_a_zero_run(0);
+    for sparse in [false, true] {
+        for whole_file in [false, true] {
+            for linked in [false, true] {
+                let case = format!("sparse {sparse}, whole file {whole_file}, linked {linked}");
+                let temp = tempdir().expect("tempdir");
+                let source = temp.path().join("source");
+                let destination = temp.path().join("dest");
+                let partial = temp.path().join(".partial");
+                let entry = partial.join("dest");
+                fs::write(&source, &new).expect("write source");
+                fs::create_dir(&partial).expect("create partial dir");
+                if linked {
+                    fs::hard_link(&source, &entry).expect("link");
+                } else {
+                    fs::write(&entry, vec![0xCC; new.len() + 4096]).expect("write entry");
+                }
+
+                let operands = [source.clone(), destination.clone()].map(PathBuf::into_os_string);
+                LocalCopyPlan::from_operands(&operands)
+                    .expect("plan")
+                    .execute_with_options(
+                        LocalCopyExecution::Apply,
+                        LocalCopyOptions::default()
+                            .sparse(sparse)
+                            .whole_file(whole_file)
+                            .partial(true)
+                            .with_partial_directory(Some(".partial")),
+                    )
+                    .expect("copy succeeds");
+                assert!(!entry.exists(), "{case}: the entry was not used");
+                assert!(fs::read(&source).expect("read") == new, "{case}: source");
+                assert!(
+                    fs::read(&destination).expect("read") == new,
+                    "{case}: destination"
+                );
+            }
+        }
+    }
+}
+
+/// Whether `--hard-links` links the second name of a file that was written in
+/// place. Off Unix the first name is not recorded there, because
+/// `fs::Metadata` holds no file identity to record it under, so the second
+/// name gets a full copy of its own.
+const INPLACE_COPY_IS_LINKED: bool = cfg!(unix);
+
+/// A destination whose length could not be set is not a copy of its source, so
+/// `--remove-source-files` keeps the source and every name linked to that
+/// destination. A name that got a full copy of its own may go.
+/// rsync 3.5.2 removes them after a refused final cut; that loss is not copied.
+// upstream: receiver.c:664-671 (the refusal is only reported), :1344-1347
+// (MSG_SUCCESS); sender.c successful_send() removes the source.
+#[test]
+fn a_refused_length_keeps_the_source_of_remove_source_files() {
+    let new = dense_with_a_zero_run(0);
+    let old = vec![0xCC_u8; new.len() + 4096];
+    let variants = [
+        ("plain", LocalCopyOptions::default(), true),
+        (
+            "delta",
+            LocalCopyOptions::default().whole_file(false),
+            false,
+        ),
+        ("sparse", LocalCopyOptions::default().sparse(true), false),
+    ];
+    for (name, options, goes_on) in variants {
+        for names in ["one name", "two names", "two names, linked before"] {
+            let case = format!("{name}, {names}");
+            let one_file = match names {
+                "one name" => false,
+                "two names" => INPLACE_COPY_IS_LINKED,
+                _ => true,
+            };
+            let temp = tempdir().expect("tempdir");
+            let source = temp.path().join("src");
+            let dest = temp.path().join("dest");
+            fs::create_dir(&source).expect("create source");
+            fs::create_dir(&dest).expect("create dest");
+            fs::write(source.join("a"), &new).expect("write source");
+            fs::write(dest.join("a"), &old).expect("write destination");
+            if names != "one name" {
+                fs::hard_link(source.join("a"), source.join("b")).expect("link source");
+            }
+            if names == "two names, linked before" {
+                fs::hard_link(dest.join("a"), dest.join("b")).expect("link destination");
+            }
+
+            let mut operand = source.clone().into_os_string();
+            operand.push(std::path::MAIN_SEPARATOR_STR);
+            let operands = [operand, dest.clone().into_os_string()];
+            let run = |options: LocalCopyOptions| {
+                LocalCopyPlan::from_operands(&operands)
+                    .expect("plan")
+                    .execute_with_options(
+                        LocalCopyExecution::Apply,
+                        options
+                            .inplace(true)
+                            .ignore_times(true)
+                            .hard_links(true)
+                            .remove_source_files(true),
+                    )
+            };
+
+            let error = with_refused_output_length(|| run(options.clone()))
+                .expect_err("the refusal must be reported");
+            assert_eq!(error.exit_code(), 23, "{case}: {error:?}");
+            assert!(
+                fs::read(source.join("a")).expect("source kept") == new,
+                "{case}: a"
+            );
+            if names != "one name" {
+                let kept = source.join("b").exists();
+                let delivered = fs::read(dest.join("b")).is_ok_and(|data| data == new);
+                assert!(kept || delivered, "{case}: b is lost");
+                assert!(kept || !(goes_on && one_file), "{case}: b is a link of a");
+            }
+            if goes_on {
+                let left = fs::read(dest.join("a")).expect("read");
+                assert!(left[..new.len()] == new[..], "{case}: the new data");
+                assert!(
+                    left[new.len()..] == old[new.len()..],
+                    "{case}: the old tail"
+                );
+                if one_file {
+                    assert!(
+                        fs::read(dest.join("b")).expect("the run went on") == left,
+                        "{case}: b has the data of a"
+                    );
+                }
+            }
+
+            run(options.clone()).expect("the next run succeeds");
+            assert!(
+                fs::read(dest.join("a")).expect("read") == new,
+                "{case}: next run"
+            );
+            assert!(!source.join("a").exists(), "{case}: a is moved");
+            assert!(!source.join("b").exists(), "{case}: b is moved");
+        }
+    }
+}

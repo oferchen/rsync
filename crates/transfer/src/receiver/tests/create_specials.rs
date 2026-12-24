@@ -315,3 +315,150 @@ fn receiver_applies_the_acl_to_a_fifo_entry() {
         "the FIFO must carry its named-user ACL entry",
     );
 }
+
+/// Records what a server sends its client about a node it did not create.
+#[derive(Default)]
+struct Reports {
+    warnings: Vec<String>,
+    errors: Vec<String>,
+}
+
+impl Write for Reports {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl MsgInfoSender for Reports {
+    fn send_msg_warning(&mut self, data: &[u8]) -> io::Result<()> {
+        self.warnings
+            .push(String::from_utf8_lossy(data).into_owned());
+        Ok(())
+    }
+    fn send_msg_error_xfer(&mut self, data: &[u8]) -> io::Result<()> {
+        self.errors.push(String::from_utf8_lossy(data).into_owned());
+        Ok(())
+    }
+}
+
+/// A nested socket that cannot be created is skipped with a warning and leaves
+/// the exit code clear; a top-level one is an error like any other node. The
+/// name is too long for any filesystem, so the create itself fails.
+///
+/// upstream: syscall.c:1577-1586 do_mknod_at() turns the errno of a nested
+/// socket into `EOPNOTSUPP`; generator.c:2551-2565 atomic_create() prints the
+/// notice for that errno and `mknod %s failed` for every other.
+#[test]
+fn only_a_nested_socket_that_fails_is_skipped_with_a_warning() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dest = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+    std::fs::create_dir(dest.join("sub")).expect("mkdir");
+    let long = "s".repeat(300);
+    for (name, warnings, errors) in [(format!("sub/{long}"), 1, 0), (long, 0, 1)] {
+        let handshake = test_handshake();
+        let mut ctx = ReceiverContext::new_for_test(&handshake, special_receiver_config());
+        ctx.file_list = vec![FileEntry::new_socket(name.into(), 0o755)].into();
+        let sandbox = fast_io::DirSandbox::open_root(&dest).expect("sandbox");
+        let mut reports = Reports::default();
+        ctx.create_specials(&dest, None, None, Some(&sandbox), &mut reports)
+            .expect("a refused node does not stop the run");
+        assert_eq!(reports.warnings.len(), warnings, "{:?}", reports.warnings);
+        assert_eq!(reports.errors.len(), errors, "{:?}", reports.errors);
+        assert!(
+            reports.warnings.iter().all(|line| line
+                .starts_with("skipping socket (creation unsupported here): \"")
+                && line.ends_with("\"\n")),
+            "{:?}",
+            reports.warnings
+        );
+        assert!(
+            reports.errors.iter().all(|line| line.contains("mknod \"")),
+            "{:?}",
+            reports.errors
+        );
+    }
+}
+
+/// A nested socket that cannot be created, for each kind of old entry. The
+/// notice for a skipped socket leaves the exit code clear, so a lost file must
+/// not go with it.
+///
+/// upstream: generator.c:2512-2571 atomic_create() makes the node under a
+/// temporary name first, so without `--temp-dir` a file that stood there stays.
+/// A directory is removed before that, and one that is not empty is an error
+/// (delete.c:272-285).
+#[test]
+fn a_nested_socket_that_fails_never_loses_a_file_without_an_error() {
+    for old in ["file", "empty directory", "full directory"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dest = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+        let path = dest.join("sub/e");
+        std::fs::create_dir(dest.join("sub")).expect("mkdir");
+        if old == "file" {
+            std::fs::write(&path, "old").expect("old file");
+        } else {
+            std::fs::create_dir(&path).expect("old directory");
+        }
+        if old == "full directory" {
+            std::fs::write(path.join("k"), "old").expect("old content");
+        }
+        let handshake = test_handshake();
+        let mut ctx = ReceiverContext::new_for_test(&handshake, special_receiver_config());
+        ctx.file_list = vec![FileEntry::new_socket("sub/e".into(), 0o755)].into();
+        let sandbox = fast_io::DirSandbox::open_root(&dest).expect("sandbox");
+        let mut reports = Reports::default();
+
+        let _full = fast_io::test_seams::fail_mknodat(fast_io::errno::ENOSPC);
+        ctx.create_specials(&dest, None, None, Some(&sandbox), &mut reports)
+            .expect("a refused node does not stop the run");
+
+        let cell = format!("{old}: {:?} {:?}", reports.warnings, reports.errors);
+        match old {
+            "file" => {
+                let kept = std::fs::read(&path).is_ok_and(|data| data == b"old");
+                assert!(kept || reports.errors.len() == 1, "{cell}");
+            }
+            "empty directory" => {
+                assert!(std::fs::symlink_metadata(&path).is_err(), "{cell}");
+                assert_eq!(reports.warnings.len() + reports.errors.len(), 1, "{cell}");
+            }
+            _ => {
+                assert_eq!(std::fs::read(path.join("k")).expect(&cell), b"old");
+                let refused = "could not make way for new special file: sub/e";
+                assert!(
+                    reports.errors.iter().any(|line| line.contains(refused)),
+                    "{cell}"
+                );
+                assert!(reports.warnings.is_empty(), "{cell}");
+            }
+        }
+    }
+}
+
+/// The set-ID and sticky bits of a source socket are not taken over without
+/// `--perms`. Nothing removes them later, so the create must not set them.
+///
+/// upstream: rsync.c:482-484 dest_mode(), which generator.c:1976 calls before
+/// the node is created
+#[test]
+fn a_new_socket_without_perms_has_no_set_id_bits() {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dest = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+    let handshake = test_handshake();
+    let mut config = special_receiver_config();
+    config.flags.perms = false;
+    let mut ctx = ReceiverContext::new_for_test(&handshake, config);
+    ctx.file_list = vec![FileEntry::new_socket("e".into(), 0o7755)].into();
+    let sandbox = fast_io::DirSandbox::open_root(&dest).expect("sandbox");
+    ctx.create_specials(&dest, None, None, Some(&sandbox), &mut Reports::default())
+        .expect("create socket");
+
+    let stat = std::fs::symlink_metadata(dest.join("e")).expect("socket");
+    assert!(stat.file_type().is_socket());
+    assert_eq!(stat.permissions().mode() & 0o7000, 0);
+}

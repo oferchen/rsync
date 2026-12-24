@@ -42,6 +42,7 @@ mod itemize;
 mod list_line;
 mod loopchk;
 pub(crate) mod ndx_stream;
+mod options_rejected;
 mod pipeline_setup;
 mod quick_check;
 mod stats;
@@ -59,6 +60,7 @@ pub(crate) use crate::parallel_io::ParallelThresholds;
 use signature;
 
 pub use self::backup_dir::{BackupDirRefusal, check_backup_dir};
+pub(crate) use self::basis::open_relative_partial;
 pub use self::basis::{
     BasisFileConfig, BasisFileResult, ChecksumThreadsPolicy, InplaceBackupSpec,
     find_basis_file_with_config, set_checksum_threads_policy,
@@ -70,6 +72,7 @@ pub(in crate::receiver) use self::dest_root::{DestRootFailure, dest_root_failure
 pub use self::dest_root::{
     DestRootMkdirError, DestRootSelectError, SelectStep, ensure_dest_root_exists,
 };
+pub use self::options_rejected::OptionsRejected;
 pub(in crate::receiver) use self::pipeline_setup::{
     PipelineSetup, apply_acls_from_receiver_cache, compile_daemon_filter_set,
     compile_daemon_merge_configs,

@@ -40,6 +40,8 @@ use std::io;
 use std::path::Path;
 
 use crate::local_copy::CopyContext;
+#[cfg(unix)]
+use crate::local_copy::executor::path_below_anchor;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -163,19 +165,16 @@ fn open_source_handle(
         // do_open_checklinks, an unconfined open that follows the leaf.
         return open_plain(path, use_noatime);
     }
-    if let Some(root) = anchor
-        && let Ok(relative) = path.strip_prefix(root)
-    {
+    if let Some(root) = anchor {
         return fast_io::open_source_confined(
             root,
-            relative,
+            path_below_anchor(path, root)?,
             fast_io::LeafPolicy::Nofollow,
             use_noatime,
         );
     }
-    // No anchor, or a source outside it (an absolute operand reached through a
-    // path the anchor does not prefix): fall back to the leaf rule alone rather
-    // than anchoring somewhere the operand does not live.
+    // Every operand of a copy has an anchor (`source_confinement_anchor`), so
+    // only an open that belongs to no operand comes here.
     open_source_nofollow_leaf(path, use_noatime)
 }
 
@@ -389,6 +388,19 @@ mod tests {
         let _ = error;
     }
 
+    /// A file outside the anchor is refused, not opened by its path: the leaf
+    /// rule does not protect the directories before the leaf.
+    #[cfg(unix)]
+    #[test]
+    fn a_source_outside_the_anchor_is_not_opened() {
+        let base = tempfile::tempdir().unwrap();
+        let anchor = base.path().join("anchor");
+        std::fs::create_dir(&anchor).unwrap();
+        let file = base.path().join("f");
+        std::fs::write(&file, b"payload").unwrap();
+        open_source_file(&file, false, Some(&anchor), false).expect_err("outside the anchor");
+    }
+
     /// Builds `base/src/f` and `base/outside/f`, and a context whose anchor
     /// `src` is recorded by identity.
     #[cfg(unix)]
@@ -432,6 +444,45 @@ mod tests {
             .open_source_content(&root.join("f"))
             .expect_err("a replaced anchor must be refused");
         assert_eq!(error.raw_os_error(), Some(fast_io::errno::ELOOP));
+    }
+    /// A directory replaced after it was looked at is refused as a source
+    /// argument and scanned as a `--files-from` entry.
+    ///
+    /// WHY: upstream records source arguments only (`rsync-3.5.2/flist.c:2978`,
+    /// `!use_ff_fd`). A list entry goes through the ownership walk, so a deploy
+    /// tool that renames a new directory into place must not lose it.
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_directory_is_refused_as_an_operand_but_not_as_a_list_entry() {
+        use crate::local_copy::operands::SourceSpec;
+        use crate::local_copy::{LocalCopyExecution, LocalCopyOptions};
+        for listed in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let entry = base.path().join("./src/");
+            std::fs::create_dir(&entry).unwrap();
+            let spec = SourceSpec::from_operand(&entry.into_os_string(), true).unwrap();
+            let mut context = CopyContext::new(
+                LocalCopyExecution::Apply,
+                LocalCopyOptions::default()
+                    .relative_paths(true)
+                    .files_from(listed),
+                None,
+                base.path().join("dst"),
+            );
+            context.set_source_anchor(Some(spec.path().to_path_buf()));
+            context.set_files_from_base(&spec).unwrap();
+
+            std::fs::rename(base.path().join("src"), base.path().join("moved")).unwrap();
+            std::fs::create_dir(base.path().join("src")).unwrap();
+
+            let refused = context.pinned_anchor_error(spec.path());
+            let expected = (!listed).then_some(fast_io::errno::ELOOP);
+            assert_eq!(
+                refused.and_then(|error| error.raw_os_error()),
+                expected,
+                "listed: {listed}"
+            );
+        }
     }
     /// Once held, the anchor keeps naming the directory it was recorded as, so
     /// a later swap cannot redirect reads outside the tree.

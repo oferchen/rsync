@@ -231,15 +231,25 @@ pub(super) fn commit_file(
             create_dir_all_sandboxed(config.backup_env(), parent, 0o700)
                 .map_err(tag_partial_dir)?;
         }
-        let result =
-            stage_into_partial_dir(config, cleanup_guard.path(), &staging_path).map_err(|e| {
-                crate::temp_guard::attach_commit_op_between(
-                    crate::temp_guard::CommitOp::Rename,
-                    cleanup_guard.path(),
-                    Some(&staging_path),
-                    e,
-                )
-            })?;
+        let tag_rename = |e| {
+            crate::temp_guard::attach_commit_op_between(
+                crate::temp_guard::CommitOp::Rename,
+                cleanup_guard.path(),
+                Some(&staging_path),
+                e,
+            )
+        };
+        // upstream: receiver.c:1328 finish_transfer(partialptr, ...) renames
+        // through do_rename_at(), which refuses a `..` partial dir
+        // (syscall.c:2090-2091, :3377-3381) after the dir was made above; the
+        // temp is then unlinked (rsync.c:919-925) when the guard drops.
+        if let Some(dir) = configured_partial_dir(config) {
+            engine::refuse_partial_dir_move(dir)
+                .map_err(|_| engine::refused_partial_dir_rename(cleanup_guard.path()))
+                .map_err(tag_rename)?;
+        }
+        let result = stage_into_partial_dir(config, cleanup_guard.path(), &staging_path)
+            .map_err(tag_rename)?;
         CleanupManager::global().unregister_temp_file(cleanup_guard.path());
         cleanup_guard.keep();
         return Ok(CommitOutcome {
@@ -299,10 +309,8 @@ pub(super) fn commit_file(
     cleanup_guard.keep();
     // upstream: receiver.c:1308-1316 - once the file is committed, a basis that
     // came from the partial directory (FNAMECMP_PARTIAL_DIR) is unlinked and the
-    // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE). The
-    // removal is unconditional for --partial-dir successes: when no partial
-    // basis existed the unlink is a harmless no-op.
-    remove_partial_dir_basis(config, &begin.file_path);
+    // now-empty partial-dir is rmdir'd via handle_partial_dir(PDIR_DELETE).
+    remove_partial_dir_basis(config, begin);
     Ok(CommitOutcome {
         was_copy,
         delayed_path: None,
@@ -318,13 +326,18 @@ pub(super) fn commit_file(
 /// filesystem untouched. The absolute-`--partial-dir` exemption belongs to
 /// [`engine::remove_partial_dir`], which owns upstream `util1.c:1601-1602` for
 /// both of oc's removal sites.
-fn remove_partial_dir_basis(config: &DiskCommitConfig, dest_path: &Path) {
+fn remove_partial_dir_basis(config: &DiskCommitConfig, begin: &BeginMessage) {
     let PartialMode::PartialDir(ref dir) = config.partial_mode else {
         return;
     };
-    let Some(partial) = crate::temp_guard::partial_dir_fname(dest_path, dir) else {
+    let Some(partial) = crate::temp_guard::partial_dir_fname(&begin.file_path, dir) else {
         return;
     };
+    // upstream: receiver.c:1307 removes only `fnamecmp == partialptr`. An entry
+    // the basis open refused (receiver.c:1109-1123) is not this transfer's.
+    if begin.xattr_basis.as_deref() != Some(partial.as_path()) {
+        return;
+    }
     remove_partial_basis_confined(config, &partial);
     #[cfg(unix)]
     crate::robust_rename::remove_partial_dir(commit_anchor(config), Some(dir), &partial);
@@ -497,6 +510,16 @@ pub(super) fn retain_partial_file(
                     e
                 );
                 return Ok(backup_notice);
+            }
+            // The registry holds the refused move's line for the abort sweep.
+            // Taking it leaves this thread to print the line; on an abort, an
+            // entry already gone means the sweep has printed it and unlinked
+            // the temp. upstream: only one process runs finish_transfer().
+            if engine::refuse_partial_dir_move(dir).is_err() {
+                let notice = CleanupManager::global().take_refusal_notice(&temp_path);
+                if zero_mtime && notice.is_none() {
+                    return Ok(backup_notice);
+                }
             }
             // upstream: rsync.c:910-913 - finish_transfer() stats the temp for
             // its attributes, and reports a refused walk, before the rename.

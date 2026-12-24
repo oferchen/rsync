@@ -9,6 +9,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
+use super::super::super::follow_transfer_root;
 use crate::existence_gate::{DestinationEntry, ExistenceSkip};
 use crate::local_copy::{
     CopyContext, LocalCopyAction, LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
@@ -50,7 +51,8 @@ impl DestinationState {
 ///
 /// Handles various cases:
 /// - Destination is already a directory: returns `Ready`
-/// - Destination is a symlink to a directory with `--keep-dirlinks`: returns `Ready`
+/// - Destination is a symlink to a directory and the entered transfer root,
+///   or `--keep-dirlinks` is set: returns `Ready`
 /// - Destination exists but is not a directory: removes it and returns `Missing`
 /// - Destination doesn't exist: returns `Missing`
 /// - The existence gate skips the entry: returns `Skipped` before any removal
@@ -67,13 +69,16 @@ pub(super) fn check_destination_state(
     destination: &Path,
     relative: Option<&Path>,
 ) -> Result<DestinationState, LocalCopyError> {
-    let existing = match fast_io::destination_at::symlink_metadata_secure(destination) {
+    let existing = match fast_io::destination_at::entry_metadata(destination) {
         _ if context.entry_parent_pending(destination) => {
+            if context.refused_pending_parent(destination).is_some() {
+                return Ok(DestinationState::Missing);
+            }
             return Ok(
                 gated(context, DestinationEntry::Missing).unwrap_or(DestinationState::Missing)
             );
         }
-        Ok(existing) => existing,
+        Ok(existing) => follow_transfer_root(context.entered_root(), destination, existing),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(
                 gated(context, DestinationEntry::Missing).unwrap_or(DestinationState::Missing)

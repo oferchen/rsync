@@ -38,6 +38,34 @@ pub fn files_same_device(_a: &File, _b: &File) -> Option<bool> {
     None
 }
 
+/// Returns whether two open files are one file: the same name, or hard links.
+///
+/// `None` when an identity cannot be read. A caller about to destroy one file's
+/// contents must treat that as "may be the same file".
+#[must_use]
+pub fn same_open_file(a: &File, b: &File) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        Some(InodeId::of(&a.metadata().ok()?)? == InodeId::of(&b.metadata().ok()?)?)
+    }
+
+    #[cfg(windows)]
+    {
+        let (a, b) = (windows_handle_info(a).ok()?, windows_handle_info(b).ok()?);
+        Some(
+            a.dwVolumeSerialNumber == b.dwVolumeSerialNumber
+                && a.nFileIndexHigh == b.nFileIndexHigh
+                && a.nFileIndexLow == b.nFileIndexLow,
+        )
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (a, b);
+        None
+    }
+}
+
 /// Returns whether two paths reside on the same filesystem device.
 ///
 /// Stats both paths and compares their POSIX `st_dev`. Use this when the
@@ -103,6 +131,105 @@ pub fn volume_id(path: &Path) -> Option<u64> {
     }
 }
 
+/// Device and inode number of one file, compact enough to keep per list entry.
+///
+/// Two equal values name the same file only while the file exists: an inode
+/// number can be used again after a deletion, and some network and FUSE file
+/// systems give one file another number later.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct InodeId {
+    /// `st_dev`.
+    pub dev: u64,
+    /// `st_ino`.
+    pub ino: u64,
+}
+
+impl InodeId {
+    /// The identity in `metadata`; `None` off Unix, where the standard library
+    /// reports none.
+    #[must_use]
+    pub fn of(metadata: &std::fs::Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                dev: metadata.dev(),
+                ino: metadata.ino(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            None
+        }
+    }
+
+    /// The identity in `metadata`; `None` off Unix.
+    #[must_use]
+    pub fn of_entry(metadata: &crate::EntryMetadata) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            Some(Self {
+                dev: metadata.dev(),
+                ino: metadata.ino(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            None
+        }
+    }
+
+    /// Whether `present`, found now under the same name, is still this file.
+    ///
+    /// A FUSE file system may give a file another inode number once the kernel
+    /// has dropped the old one, so other numbers prove nothing there. `on_fuse`
+    /// is asked only when the numbers differ on one device; another device is
+    /// always another file.
+    #[must_use]
+    pub fn is_still(self, present: Self, on_fuse: impl FnOnce() -> bool) -> bool {
+        self == present || (self.dev == present.dev && on_fuse())
+    }
+}
+
+/// Whether the open file or directory `fd` is on a FUSE file system.
+///
+/// One `fstatfs(2)`. `false` when the type cannot be read, and on a platform
+/// that does not report one.
+#[cfg(unix)]
+#[must_use]
+pub fn is_fuse(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        // linux/magic.h FUSE_SUPER_MAGIC, which rustix does not name.
+        const FUSE_SUPER_MAGIC: u32 = 0x6573_5546;
+        rustix::fs::fstatfs(fd).is_ok_and(|fs| fs.f_type as u32 == FUSE_SUPER_MAGIC)
+    }
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd"
+    ))]
+    {
+        // "macfuse", "osxfuse", "fusefs", "fuse".
+        nix::sys::statfs::fstatfs(fd).is_ok_and(|fs| fs.filesystem_type_name().contains("fuse"))
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd"
+    )))]
+    {
+        let _ = fd;
+        false
+    }
+}
+
 /// Stable per-file identity (volume, file index/inode, hard-link count).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FileIdentity {
@@ -150,6 +277,21 @@ pub fn file_identity(path: &Path) -> Option<FileIdentity> {
     }
 }
 
+/// Whether `a` and `b` lead to the same directory, links followed. `false`
+/// when either cannot be opened.
+#[cfg(windows)]
+pub(crate) fn same_directory(a: &Path, b: &Path) -> bool {
+    let identity = |path| {
+        let info = windows_file_info(path, true).ok()?;
+        Some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    };
+    identity(a).is_some_and(|a| identity(b) == Some(a))
+}
+
 /// Windows helper: opens `path` and returns its `BY_HANDLE_FILE_INFORMATION`.
 ///
 /// When `follow_reparse` is `true`, junctions and symlinks are followed to
@@ -162,13 +304,10 @@ fn windows_file_info(
 ) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
 
-    use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        GetFileInformationByHandle,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
 
     let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
@@ -181,6 +320,20 @@ fn windows_file_info(
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(flags)
         .open(path)?;
+    windows_handle_info(&file)
+}
+
+/// Windows helper: the `BY_HANDLE_FILE_INFORMATION` of an open file.
+#[cfg(windows)]
+fn windows_handle_info(
+    file: &File,
+) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
 
     // SAFETY: `BY_HANDLE_FILE_INFORMATION` is plain-old-data with no invalid
     // bit patterns, so a zeroed value is valid before the call fills it. `file`
@@ -232,6 +385,23 @@ mod volume_tests {
     use super::*;
 
     #[test]
+    fn hard_links_are_one_open_file_and_a_copy_is_not() {
+        let dir = test_support::create_tempdir();
+        let (name, link, copy) = (
+            dir.path().join("name"),
+            dir.path().join("link"),
+            dir.path().join("copy"),
+        );
+        std::fs::write(&name, b"same bytes").expect("write");
+        std::fs::hard_link(&name, &link).expect("link");
+        std::fs::copy(&name, &copy).expect("copy");
+        let open = |path: &Path| File::open(path).expect("open");
+        assert_eq!(same_open_file(&open(&name), &open(&name)), Some(true));
+        assert_eq!(same_open_file(&open(&name), &open(&link)), Some(true));
+        assert_eq!(same_open_file(&open(&name), &open(&copy)), Some(false));
+    }
+
+    #[test]
     fn volume_id_agrees_for_a_file_and_its_parent() {
         // A file and the directory that contains it always live on the same
         // volume, so their identities must match on every platform that
@@ -265,5 +435,43 @@ mod volume_tests {
         assert_eq!(id_a.file_index, id_b.file_index);
         assert_eq!(id_a.nlink, 2);
         assert_eq!(id_b.nlink, 2);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod inode_id_tests {
+    use super::{InodeId, is_fuse};
+    use std::os::fd::AsFd;
+
+    const COPIED: InodeId = InodeId { dev: 1, ino: 10 };
+
+    /// The common case must not pay the `fstatfs(2)`, and a file on another
+    /// device is never the one copied, whatever the file system.
+    #[test]
+    fn the_file_system_is_asked_only_for_other_numbers_on_one_device() {
+        let asked = || -> bool { panic!("the file system was asked") };
+        assert!(COPIED.is_still(COPIED, asked));
+        assert!(!COPIED.is_still(InodeId { dev: 2, ino: 10 }, asked));
+    }
+
+    #[test]
+    fn other_numbers_are_another_file_except_on_fuse() {
+        let renumbered = InodeId { dev: 1, ino: 11 };
+        assert!(COPIED.is_still(renumbered, || true));
+        assert!(!COPIED.is_still(renumbered, || false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_is_not_fuse() {
+        let proc = std::fs::File::open("/proc").expect("open /proc");
+        assert!(!is_fuse(proc.as_fd()));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn dev_is_not_fuse() {
+        let dev = std::fs::File::open("/dev").expect("open /dev");
+        assert!(!is_fuse(dev.as_fd()));
     }
 }

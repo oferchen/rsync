@@ -64,9 +64,6 @@ pub fn forward_files_from<R: Read, W: Write>(
 ) -> io::Result<()> {
     let mut buf = vec![0u8; 4096];
     let mut current_entry: Vec<u8> = Vec::new();
-    // Tracks whether the last byte written to the wire was a NUL, so the
-    // EOF terminator length matches upstream's `ff_lastchar` semantics.
-    let mut last_emitted_nul = false;
 
     loop {
         let n = reader.read(&mut buf)?;
@@ -90,7 +87,6 @@ pub fn forward_files_from<R: Read, W: Write>(
                 if !current_entry.is_empty() {
                     write_filesfrom_entry(writer, &current_entry, iconv)?;
                     current_entry.clear();
-                    last_emitted_nul = true;
                 }
                 // upstream: io.c:491-556 - collapse runs of consecutive '\0'.
             } else {
@@ -102,16 +98,12 @@ pub fn forward_files_from<R: Read, W: Write>(
     // Flush a trailing entry that lacks a terminating NUL.
     if !current_entry.is_empty() {
         write_filesfrom_entry(writer, &current_entry, iconv)?;
-        current_entry.clear();
-        last_emitted_nul = true;
     }
 
-    // upstream: io.c:464 - write_buf(iobuf.out_fd, "\0\0", ff_lastchar ? 2 : 1).
-    if last_emitted_nul {
-        writer.write_all(b"\0")?;
-    } else {
-        writer.write_all(b"\0\0")?;
-    }
+    // upstream: io.c:464 - `write_buf(iobuf.out_fd, "\0\0", ff_lastchar ? 2 : 1)`.
+    // Every entry above ends in its own NUL and `ff_lastchar` starts as NUL
+    // (io.c:132), so one byte ends the list, an empty one too.
+    writer.write_all(b"\0")?;
     writer.flush()?;
 
     Ok(())
@@ -314,6 +306,9 @@ mod tests {
         assert_eq!(output, b"file1.txt\0file2.txt\0\0");
     }
 
+    /// A second NUL would be read as the start of the next message.
+    ///
+    /// upstream: io.c:464 with `ff_lastchar` still NUL (io.c:132).
     #[test]
     fn forward_empty_input() {
         let input = b"";
@@ -322,7 +317,18 @@ mod tests {
 
         forward_files_from(&mut reader, &mut output, false, None).unwrap();
 
-        assert_eq!(output, b"\0\0");
+        assert_eq!(output, b"\0");
+    }
+
+    #[test]
+    fn forward_only_blank_lines() {
+        for (input, eol_nulls) in [(&b"\n\r\n\n"[..], false), (&b"\0\0"[..], true)] {
+            let mut output = Vec::new();
+
+            forward_files_from(&mut Cursor::new(input), &mut output, eol_nulls, None).unwrap();
+
+            assert_eq!(output, b"\0", "{input:?}");
+        }
     }
 
     #[test]

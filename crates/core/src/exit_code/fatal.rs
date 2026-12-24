@@ -4,7 +4,10 @@
 use std::io;
 
 use engine::local_copy::upstream_io_error;
-use transfer::{DestRootMkdirError, DestRootSelectError, ForkPoint, PeerWriteError, ServerRole};
+use transfer::{
+    DestRootMkdirError, DestRootSelectError, FilesFromBaseError, ForkPoint, OptionsRejected,
+    PeerWriteError, ServerRole,
+};
 
 use crate::branding::Brand;
 
@@ -42,14 +45,17 @@ pub fn server_who(role: ServerRole, fork_point: &ForkPoint, error: &io::Error) -
 /// followed by `exit_cleanup(code)`, or `None` for any other failure.
 ///
 /// upstream: xattrs.c:1253-1258 get_stat_xattr() (RERR_FILEIO),
-/// main.c:817-821 get_local_name() (RERR_FILEIO), util2.c:73-80 my_alloc()
-/// (RERR_MALLOC), and every RERR_PROTOCOL refusal, e.g. exclude.c:1924-1926
+/// main.c:817-821 get_local_name() (RERR_FILEIO), main.c:1284-1287
+/// do_server_recv() (RERR_SYNTAX), util2.c:73-80 my_alloc() (RERR_MALLOC),
+/// and every RERR_PROTOCOL refusal, e.g. exclude.c:1924-1926
 #[must_use]
 pub fn cause_line_exit_code(error: &io::Error) -> Option<ExitCode> {
     if metadata::is_corrupt_fake_super(error) || DestRootMkdirError::of(error).is_some() {
         Some(ExitCode::FileIo)
-    } else if DestRootSelectError::of(error).is_some() {
+    } else if DestRootSelectError::of(error).is_some() || FilesFromBaseError::of(error).is_some() {
         Some(ExitCode::FileSelect)
+    } else if OptionsRejected::of(error).is_some() {
+        Some(ExitCode::Syntax)
     } else if PeerWriteError::of(error).is_some() {
         Some(ExitCode::SocketIo)
     } else if error.get_ref().is_some_and(
@@ -112,6 +118,10 @@ pub fn fatal_report_lines(
         // upstream: main.c:798-803 and :865-869 - the same get_local_name()
         // call, so the same pre-fork role and rsyserr() program prefix as the
         // mkdir above.
+        lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
+    } else if let Some(failed) = FilesFromBaseError::of(error) {
+        // upstream: flist.c:2799-2803 send_file_list() - rsyserr() in the
+        // sender, before the first file-list byte.
         lines.push(format!("{}: [{role}] {failed}\n", brand.client_program_name()).into_bytes());
     } else if let Some(failed) = PeerWriteError::of(error) {
         // upstream: io.c:961-967 perform_io() - `rsyserr(FERROR_SOCKET, errno,
@@ -269,6 +279,18 @@ mod tests {
         );
         assert!(trailer.contains("[sender="), "{trailer}");
         assert!(trailer.ends_with('\n'));
+
+        let lines = fatal_report_lines(
+            &OptionsRejected.into(),
+            ExitCode::Syntax,
+            Role::PreForkReceiver,
+            Brand::Upstream,
+        );
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            lines[0],
+            b"Your options have been rejected by the server.\n"
+        );
 
         let plain = io::Error::other("boom");
         let lines = fatal_report_lines(

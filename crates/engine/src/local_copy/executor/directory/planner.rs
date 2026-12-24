@@ -33,8 +33,12 @@ pub(crate) enum EntryAction {
     SkipExcluded,
     /// Entry is a non-regular file type that is not being preserved.
     SkipNonRegular,
-    /// Entry is on a different filesystem and `--one-file-system` is active.
+    /// Entry is on a different filesystem and `--one-file-system` is given
+    /// twice (`-xx`).
     SkipMountPoint,
+    /// Directory on a different filesystem under a single `-x`: created
+    /// without its contents (upstream FLAG_MOUNT_DIR, flist.c:1727-1728).
+    CopyMountPoint,
     /// Recurse into the directory.
     CopyDirectory,
     /// Copy the regular file.
@@ -98,7 +102,6 @@ fn placeholder_action(
     context: &CopyContext,
     action: EntryAction,
     recorded_mode: u32,
-    keep_name: &mut bool,
 ) -> EntryAction {
     const S_IFMT: u32 = 0o170_000;
     if !matches!(action, EntryAction::CopyFile) || context.list_only_enabled() {
@@ -113,10 +116,7 @@ fn placeholder_action(
     };
     match special {
         (true, special) => special,
-        (false, _) => {
-            *keep_name = false;
-            EntryAction::SkipNonRegular
-        }
+        (false, _) => EntryAction::SkipNonRegular,
     }
 }
 
@@ -129,6 +129,10 @@ fn placeholder_action(
 /// An excluded directory is never descended into, `--prune-empty-dirs`
 /// included: upstream `flist.c:1735-1739` `make_file()` drops every excluded
 /// name before the receiving side prunes the finished list.
+///
+/// A non-regular entry that is only skipped keeps its name: upstream lists it,
+/// prints the notice when the generator reaches it (generator.c:2150-2156), and
+/// delete_in_dir() matches by name whatever the type (generator.c:378-381).
 fn decide_entry_action(
     context: &CopyContext,
     relative_path: &Path,
@@ -178,7 +182,6 @@ fn decide_entry_action(
         if context.links_enabled() || list_only || context.copy_unsafe_links_enabled() {
             return Ok(EntryAction::CopySymlink);
         }
-        *keep_name = false;
         return Ok(EntryAction::SkipNonRegular);
     }
 
@@ -186,7 +189,6 @@ fn decide_entry_action(
         if context.may_create_specials() || list_only {
             return Ok(EntryAction::CopyFifo);
         }
-        *keep_name = false;
         return Ok(EntryAction::SkipNonRegular);
     }
 
@@ -197,7 +199,6 @@ fn decide_entry_action(
         if context.may_create_devices() || list_only {
             return Ok(EntryAction::CopyDevice);
         }
-        *keep_name = false;
         return Ok(EntryAction::SkipNonRegular);
     }
 
@@ -388,7 +389,7 @@ pub(crate) fn plan_directory_entries<'a>(
         )?;
         #[cfg(all(unix, feature = "xattr"))]
         if let Some(recorded) = &recorded {
-            action = placeholder_action(context, action, recorded.mode, &mut keep_name);
+            action = placeholder_action(context, action, recorded.mode);
         }
 
         // When --copy-unsafe-links is active, the planner must dereference
@@ -415,7 +416,6 @@ pub(crate) fn plan_directory_entries<'a>(
                                         action = EntryAction::CopyFifo;
                                         metadata_override = Some(target_metadata);
                                     } else {
-                                        keep_name = false;
                                         action = EntryAction::SkipNonRegular;
                                         metadata_override = None;
                                     }
@@ -427,12 +427,10 @@ pub(crate) fn plan_directory_entries<'a>(
                                         action = EntryAction::CopyDevice;
                                         metadata_override = Some(target_metadata);
                                     } else {
-                                        keep_name = false;
                                         action = EntryAction::SkipNonRegular;
                                         metadata_override = None;
                                     }
                                 } else {
-                                    keep_name = false;
                                     action = EntryAction::SkipNonRegular;
                                     metadata_override = None;
                                 }
@@ -440,7 +438,9 @@ pub(crate) fn plan_directory_entries<'a>(
                             Err(_) => {
                                 // upstream: flist.c:1680-1685 - dangling symlink
                                 // whose target was to be dereferenced by
-                                // --copy-unsafe-links; log and skip.
+                                // --copy-unsafe-links; log and skip. It never
+                                // enters the file list, so its name protects
+                                // nothing from the delete pass.
                                 logging::escape::eprint_terminal_fmt(format_args!(
                                     "symlink has no referent: {}",
                                     entry.path.display()
@@ -471,11 +471,17 @@ pub(crate) fn plan_directory_entries<'a>(
             && !context.links_enabled()
             && !context.list_only_enabled()
         {
-            keep_name = false;
             action = EntryAction::SkipNonRegular;
         }
 
+        // upstream: flist.c:1716-1731 make_file() - only a recursed content
+        // dir (FLAG_CONTENT_DIR set, so `-r`, flist.c:2762) on another device
+        // is a mount point: `-xx` drops it, `-x` sends it without contents.
+        // Without `-r` it is an ordinary directory, but its contents are not
+        // listed either, so `-m` prunes it all the same (flist.c:3677-3741).
+        let recursive = context.recursive_enabled();
         if matches!(action, EntryAction::CopyDirectory)
+            && (recursive || context.prune_empty_dirs_enabled())
             && context.sender_options().one_file_system_enabled()
             && let Some(root) = root_device
             && let Some(entry_device) = crate::local_copy::overrides::device_identifier(
@@ -484,7 +490,11 @@ pub(crate) fn plan_directory_entries<'a>(
             )
             && entry_device != root
         {
-            action = EntryAction::SkipMountPoint;
+            action = if recursive && context.sender_options().one_file_system_level() > 1 {
+                EntryAction::SkipMountPoint
+            } else {
+                EntryAction::CopyMountPoint
+            };
         }
 
         // upstream: flist.c:2054-2091 send_file_name() reads the entry's ACL

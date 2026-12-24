@@ -10,8 +10,14 @@
 //! Both patterns must be the same length, so multiplex frame headers stay
 //! valid. A pattern that never appeared is an error (exit 1 after the server
 //! exits): a test must not pass on a relay that rewrote nothing.
+//!
+//! No other name in the source may share a prefix with the part of a name that
+//! is replaced. A sender leaves out the bytes a name has in common with the
+//! name it wrote before (upstream: flist.c:857-894 send_file_entry()), and it
+//! writes names in directory read order, so such a neighbour removes the start
+//! of the pattern from the stream on some filesystems only. Entries below a
+//! replaced directory are harmless: they are written after it.
 
-#[cfg(unix)]
 fn main() {
     use std::env;
     use std::ffi::OsString;
@@ -158,10 +164,4 @@ fn main() {
         exit(1);
     }
     exit(status.code().unwrap_or(1));
-}
-
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("rewrite-rsh: only Unix remote shells pass the connection on stdio");
-    std::process::exit(1);
 }

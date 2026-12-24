@@ -92,14 +92,10 @@ fn lstat_via_sandbox_takes_at_path_for_single_component() {
 }
 
 #[test]
-fn lstat_via_sandbox_multi_component_anchors_or_falls_back() {
+fn lstat_via_sandbox_multi_component_is_anchored() {
     // A multi-component relative path resolves its parent beneath the
-    // sandbox anchor wherever anchoring is available - via
-    // openat2(RESOLVE_BENEATH) on Linux, via the portable per-component
-    // walk elsewhere - and degrades to the path-based fallback only on a
-    // Linux kernel without openat2. Assert the correct outcome variant
-    // for each state and confirm the reported dev/ino matches the real
-    // entry either way.
+    // sandbox anchor, via openat2(RESOLVE_BENEATH) or the portable
+    // per-component walk, and never degrades to the path-based fallback.
     let (_keep, root) = test_support::create_canonical_tempdir();
     std::fs::create_dir(root.join("sub")).expect("mkdir sub");
     std::fs::write(root.join("sub/file"), b"hello").expect("write");
@@ -109,17 +105,10 @@ fn lstat_via_sandbox_multi_component_anchors_or_falls_back() {
     let link = root.join(rel);
     let outcome = lstat_via_sandbox_or_fallback(Some(&sandbox), &root, rel, &link).expect("lstat");
 
-    if nested_anchor_live() {
-        assert!(
-            matches!(outcome, EntryMetadata::At(_)),
-            "multi-component paths must anchor beneath the sandbox root wherever anchoring is available"
-        );
-    } else {
-        assert!(
-            matches!(outcome, EntryMetadata::Std(_)),
-            "multi-component paths degrade to the path-based fallback on a Linux kernel without openat2"
-        );
-    }
+    assert!(
+        matches!(outcome, EntryMetadata::At(_)),
+        "multi-component paths must anchor beneath the sandbox root"
+    );
 
     let std_meta = std::fs::symlink_metadata(&link).expect("std stat");
     assert_eq!(outcome.dev(), std_meta.dev());
@@ -1912,23 +1901,9 @@ fn read_dir_view_via_sandbox_matches_std_for_subdir_listing() {
 // These cover the interior-directory TOCTOU gap the single-component
 // fast path could not close: for `dest/a/b/leaf` the leaf op must be
 // confined to a parent resolved beneath the sandbox root, so a swapped
-// interior symlink (`a/b -> outside`) cannot redirect the op. On Linux
-// 5.6+ the anchor refuses the escape in-kernel (EXDEV/ELOOP/ENOTDIR);
-// off Linux the portable per-component walk refuses it with ELOOP. Only
-// a Linux kernel lacking `openat2` degrades to the path-based
-// behaviour, which these tests account for.
-
-/// Returns whether parent anchoring is live on this host.
-///
-/// Anchoring needs no kernel support off Linux: `anchor_parent` resolves
-/// the parent with `DirSandbox::open_subdir_confined`, oc's port of
-/// upstream's portable `ds_descend()` (`syscall.c:3103-3177`). So the one
-/// state that degrades to the path-based fallback is a Linux kernel
-/// without `openat2(RESOLVE_BENEATH)`. Off implies that fallback is
-/// exercised.
-fn nested_anchor_live() -> bool {
-    super::nested_parent_anchoring_supported()
-}
+// interior symlink (`a/b -> outside`) cannot redirect the op. The kernel
+// refuses the escape where it has `openat2`, the portable per-component
+// walk everywhere else; both report ELOOP.
 
 #[test]
 fn nested_symlinkat_via_sandbox_creates_under_interior_dir() {
@@ -2000,23 +1975,12 @@ fn nested_symlinkat_via_sandbox_refuses_interior_symlink_escape() {
         Path::new("payload"),
     );
 
-    if nested_anchor_live() {
-        let err = result.expect_err("interior symlink escape must be refused");
-        let raw = err.raw_os_error();
-        assert!(
-            matches!(raw, Some(libc::EXDEV | libc::ELOOP | libc::ENOTDIR)),
-            "expected EXDEV/ELOOP/ENOTDIR, got {raw:?}"
-        );
-        assert!(
-            !outside.join("pwned").exists(),
-            "no entry may be created outside the root"
-        );
-    } else {
-        // Without openat2 the helper degrades to the path-based fallback,
-        // which follows the symlink (today's behaviour). Assert only that
-        // the call is total; the security guarantee is the Linux gate.
-        let _ = result;
-    }
+    let err = result.expect_err("interior symlink escape must be refused");
+    assert_eq!(err.raw_os_error(), Some(libc::ELOOP), "{err}");
+    assert!(
+        !outside.join("pwned").exists(),
+        "no entry may be created outside the root"
+    );
 }
 
 #[test]
@@ -2037,20 +2001,12 @@ fn nested_unlinkat_via_sandbox_refuses_interior_symlink_escape() {
     let result =
         unlink_via_sandbox_or_fallback(Some(&sandbox), &root, rel, &link_path, UnlinkFlags::File);
 
-    if nested_anchor_live() {
-        let err = result.expect_err("unlink through interior symlink escape must be refused");
-        let raw = err.raw_os_error();
-        assert!(
-            matches!(raw, Some(libc::EXDEV | libc::ELOOP | libc::ENOTDIR)),
-            "expected EXDEV/ELOOP/ENOTDIR, got {raw:?}"
-        );
-        assert!(
-            victim.exists(),
-            "outside victim must survive a refused unlink"
-        );
-    } else {
-        let _ = result;
-    }
+    let err = result.expect_err("unlink through interior symlink escape must be refused");
+    assert_eq!(err.raw_os_error(), Some(libc::ELOOP), "{err}");
+    assert!(
+        victim.exists(),
+        "outside victim must survive a refused unlink"
+    );
 }
 
 #[test]
@@ -2162,22 +2118,87 @@ fn nested_fifo_via_sandbox_refuses_interior_symlink_escape() {
         false,
     );
 
-    if nested_anchor_live() {
-        let err = result.expect_err("interior symlink escape must be refused");
-        let raw = err.raw_os_error();
-        assert!(
-            matches!(raw, Some(libc::EXDEV | libc::ELOOP | libc::ENOTDIR)),
-            "expected EXDEV/ELOOP/ENOTDIR, got {raw:?}"
-        );
-        assert!(
-            !outside.join("pwned").exists(),
-            "no FIFO node may be created outside the sandbox root"
-        );
-    } else {
-        // Without openat2 the helper degrades to the path-based fallback; the
-        // security guarantee is the anchoring gate, matching the sibling
-        // symlink escape test's contract.
-        let _ = result;
+    let err = result.expect_err("interior symlink escape must be refused");
+    assert_eq!(err.raw_os_error(), Some(libc::ELOOP), "{err}");
+    assert!(
+        !outside.join("pwned").exists(),
+        "no FIFO node may be created outside the sandbox root"
+    );
+}
+
+/// The `S_IFSOCK` type bits with permission bits, see [`fifo_mode`].
+fn socket_mode() -> u32 {
+    crate::path_node::S_IFSOCK | 0o755
+}
+
+/// Creates the socket `rel` beneath `root` through a sandbox on it.
+fn create_socket(root: &Path, rel: &str) -> std::io::Result<()> {
+    let sandbox = DirSandbox::open_root(root).expect("sandbox");
+    mknodat_via_sandbox_or_fallback(
+        Some(&sandbox),
+        root,
+        Path::new(rel),
+        &root.join(rel),
+        socket_mode(),
+        0,
+        false,
+    )
+}
+
+/// A socket behind a leaving link is refused with the walk's own error, and
+/// the outside entry of that name stays. `EOPNOTSUPP` would make the caller
+/// skip it with exit 0.
+#[test]
+fn nested_socket_via_sandbox_refuses_interior_symlink_escape() {
+    let (_keep, base) = test_support::create_canonical_tempdir();
+    let (root, outside) = (base.join("root"), base.join("outside"));
+    std::fs::create_dir(&root).expect("mkdir root");
+    std::fs::create_dir(&outside).expect("mkdir outside");
+    std::fs::write(outside.join("e"), "kept").expect("outside file");
+    symlink("../outside", root.join("evil")).expect("plant escaping symlink");
+
+    let error = create_socket(&root, "evil/e").expect_err("the escape must be refused");
+    assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{error}");
+    let kept = std::fs::read(outside.join("e")).expect("outside file");
+    assert_eq!(kept, b"kept");
+}
+
+/// `mknodat(2)` makes every type on Linux, nested or not.
+#[cfg(target_os = "linux")]
+#[test]
+fn socket_via_sandbox_is_created_at_every_depth() {
+    use std::os::unix::fs::FileTypeExt;
+
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    std::fs::create_dir(root.join("a")).expect("mkdir a");
+    for rel in ["e", "a/e"] {
+        create_socket(&root, rel).expect(rel);
+        let stat = std::fs::symlink_metadata(root.join(rel)).expect("stat socket");
+        assert!(stat.file_type().is_socket(), "{rel}");
+    }
+}
+
+/// An entry that is in the way is never removed here. A top-level socket keeps
+/// the kernel's error, a nested one is `EOPNOTSUPP` (syscall.c:1577-1586).
+#[test]
+fn failed_socket_via_sandbox_keeps_the_entry_in_the_way() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    std::fs::create_dir(root.join("a")).expect("mkdir a");
+    for rel in ["e", "a/e"] {
+        std::fs::write(root.join(rel), "kept").expect("old file");
+        let error = create_socket(&root, rel).expect_err(rel);
+        if rel == "a/e" {
+            assert_eq!(
+                error.raw_os_error(),
+                Some(libc::EOPNOTSUPP),
+                "{rel}: {error}"
+            );
+        }
+        #[cfg(target_os = "linux")]
+        if rel == "e" {
+            assert_eq!(error.raw_os_error(), Some(libc::EEXIST), "{rel}: {error}");
+        }
+        assert_eq!(std::fs::read(root.join(rel)).expect("old file"), b"kept");
     }
 }
 
@@ -3040,4 +3061,210 @@ fn linkat_via_sandbox_held_parent_is_not_redirected_by_a_symlink_swap() {
         0,
         "nothing is created outside the destination"
     );
+}
+
+/// Without `openat2` a nested name is still created, renamed and removed
+/// beneath the pinned destination: a parent swapped for a symlink out of it
+/// is refused, and one that is a real directory works.
+///
+/// WHY: a kernel before 5.6, or a seccomp filter, must cost the kernel's own
+/// resolver only, not the confinement: a removal that went by the plain path
+/// deleted the outside file (#9493).
+///
+/// upstream: rsync-3.5.2/syscall.c:3032-3106 `ds_descend()`
+#[cfg(target_os = "linux")]
+#[test]
+fn nested_names_stay_beneath_the_destination_without_openat2() {
+    struct Unpin;
+    impl Drop for Unpin {
+        fn drop(&mut self) {
+            crate::confinement::clear_destination_root();
+        }
+    }
+
+    crate::linux_capabilities::pretend_openat2_is_missing();
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let (dest, outside) = (root.join("dest"), root.join("outside"));
+    std::fs::create_dir_all(dest.join("d/m")).expect("mkdir dest");
+    std::fs::create_dir(&outside).expect("mkdir outside");
+    let anchor = std::fs::File::open(&dest).expect("open dest");
+    crate::confinement::pin_destination_root(&dest, anchor.into()).expect("pin dest");
+    let _unpin = Unpin;
+    let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
+    let create = |rel: &str| {
+        create_new_via_sandbox_or_fallback(
+            Some(&sandbox),
+            &dest,
+            Path::new(rel),
+            &dest.join(rel),
+            0o600,
+        )
+    };
+    let rename = |from: &str, to: &str| {
+        renameat_via_sandbox_or_fallback(
+            Some(&sandbox),
+            &dest,
+            Path::new(from),
+            &dest.join(from),
+            &dest,
+            Path::new(to),
+            &dest.join(to),
+            true,
+        )
+    };
+    let unlink = |rel: &str| {
+        unlink_via_sandbox_or_fallback(
+            Some(&sandbox),
+            &dest,
+            Path::new(rel),
+            &dest.join(rel),
+            UnlinkFlags::File,
+        )
+    };
+
+    create("d/m/temp").expect("create in a real directory");
+    rename("d/m/temp", "d/m/name").expect("rename in a real directory");
+    unlink("d/m/name").expect("unlink in a real directory");
+    create("d/temp").expect("the file to move");
+
+    std::fs::rename(dest.join("d/m"), root.join("moved")).expect("move aside");
+    symlink(&outside, dest.join("d/m")).expect("plant");
+    std::fs::write(outside.join("kept"), b"kept").expect("bait");
+
+    for (what, refused) in [
+        ("create", create("d/m/temp").map(drop)),
+        ("rename", rename("d/temp", "d/m/name")),
+        ("unlink", unlink("d/m/kept")),
+    ] {
+        let error = refused.expect_err(what);
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{what}: {error}");
+    }
+    let left: Vec<_> = std::fs::read_dir(&outside)
+        .expect("read outside")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(left, ["kept"]);
+}
+
+/// The other operations on a nested name give the same answer without
+/// `openat2`: a new directory, symlink, FIFO, socket or hard link, a stat, and the
+/// removal of a directory, none of which may leave the destination.
+///
+/// WHY: each has its own path-based fallback, and one that is still reached
+/// follows the planted symlink with exit 0.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_nested_operation_follows_an_escaping_parent_without_openat2() {
+    crate::linux_capabilities::pretend_openat2_is_missing();
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    let (dest, outside) = (root.join("dest"), root.join("outside"));
+    std::fs::create_dir_all(dest.join("d")).expect("mkdir dest");
+    std::fs::create_dir_all(outside.join("kept")).expect("mkdir outside");
+    std::fs::write(dest.join("leader"), b"x").expect("leader");
+    symlink(&outside, dest.join("d/m")).expect("plant");
+    let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
+    let sandbox = Some(&sandbox);
+    let (new, new_path) = (Path::new("d/m/new"), dest.join("d/m/new"));
+    let (kept, kept_path) = (Path::new("d/m/kept"), dest.join("d/m/kept"));
+
+    for (what, refused) in [
+        (
+            "mkdir",
+            mkdirat_via_sandbox_or_fallback(sandbox, &dest, new, &new_path, 0o755),
+        ),
+        (
+            "symlink",
+            symlinkat_via_sandbox_or_fallback(sandbox, &dest, new, &new_path, Path::new("t")),
+        ),
+        (
+            "mkfifo",
+            mknodat_via_sandbox_or_fallback(sandbox, &dest, new, &new_path, fifo_mode(), 0, false),
+        ),
+        (
+            "socket",
+            mknodat_via_sandbox_or_fallback(
+                sandbox,
+                &dest,
+                new,
+                &new_path,
+                socket_mode(),
+                0,
+                false,
+            ),
+        ),
+        (
+            "link",
+            linkat_via_sandbox_or_fallback(sandbox, &dest.join("leader"), &dest, new, &new_path),
+        ),
+        (
+            "lstat",
+            lstat_via_sandbox_or_fallback(sandbox, &dest, kept, &kept_path).map(drop),
+        ),
+        (
+            "rmdir",
+            unlink_via_sandbox_or_fallback(sandbox, &dest, kept, &kept_path, UnlinkFlags::Dir),
+        ),
+    ] {
+        let error = refused.expect_err(what);
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{what}: {error}");
+    }
+    let left: Vec<_> = std::fs::read_dir(&outside)
+        .expect("read outside")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(left, ["kept"]);
+}
+
+/// The walk that stands in for `openat2` still follows a symlink that stays
+/// inside the destination, as rsync 3.5.2 does (syscall.c:3103-3177).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_nested_name_behind_an_inner_symlink_works_without_openat2() {
+    crate::linux_capabilities::pretend_openat2_is_missing();
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    std::fs::create_dir_all(root.join("a/b")).expect("mkdir a/b");
+    symlink("b", root.join("a/blink")).expect("inner symlink");
+    let sandbox = DirSandbox::open_root(&root).expect("sandbox");
+
+    let rel = Path::new("a/blink/new");
+    mkdirat_via_sandbox_or_fallback(Some(&sandbox), &root, rel, &root.join(rel), 0o755)
+        .expect("mkdir through the inner symlink");
+
+    assert!(root.join("a/b/new").is_dir());
+}
+
+/// A `--fake-super` file is created with a plain open, so the open itself must
+/// not follow a symlink out of the sandbox, not even the user's own.
+///
+/// upstream: syscall.c:1007-1053 do_symlink_at()
+#[test]
+fn openat_via_sandbox_stays_below_the_sandbox_root() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base = std::fs::canonicalize(temp.path()).expect("canonicalize");
+    let (dest, outside) = (base.join("dst"), base.join("out"));
+    std::fs::create_dir_all(dest.join("real")).expect("create dst");
+    std::fs::create_dir(&outside).expect("create out");
+    std::fs::write(outside.join("e"), "kept").expect("outside file");
+    std::os::unix::fs::symlink("../out", dest.join("leaves")).expect("leaving link");
+    std::os::unix::fs::symlink("real", dest.join("stays")).expect("inner link");
+    let sandbox = DirSandbox::open_root(&dest).expect("sandbox");
+    let create = |relative: &str| {
+        openat_via_sandbox_or_fallback(
+            Some(&sandbox),
+            &dest,
+            Path::new(relative),
+            &dest.join(relative),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+            0o600,
+        )
+    };
+
+    for relative in ["leaves/e", "leaves/new"] {
+        let error = create(relative).expect_err("the link leaves the root");
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{relative}");
+    }
+    assert_eq!(std::fs::read(outside.join("e")).expect("outside"), b"kept");
+    assert!(!outside.join("new").exists());
+    create("stays/new").expect("a link that stays inside is followed");
+    assert!(dest.join("real/new").is_file());
 }

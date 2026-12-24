@@ -1,4 +1,4 @@
-use super::{ClientConfig, FilesFromSource, ModifyWindow};
+use super::{ClientConfig, FilesFromSource, ListedNames, ModifyWindow};
 
 impl ClientConfig {
     /// Returns the minimum file size filter, if configured.
@@ -181,6 +181,20 @@ impl ClientConfig {
     #[doc(alias = "-0")]
     pub const fn from0(&self) -> bool {
         self.from0
+    }
+
+    /// The `--files-from` list a local copy hands to its sender, when it runs as
+    /// sender and `--server` child.
+    #[must_use]
+    pub const fn listed_names(&self) -> Option<&ListedNames> {
+        self.listed_names.as_ref()
+    }
+
+    /// Whether the `--files-from` list of a local copy was read and names no
+    /// entry, so that nothing is transferred.
+    #[must_use]
+    pub const fn empty_file_list(&self) -> bool {
+        self.empty_file_list
     }
 }
 

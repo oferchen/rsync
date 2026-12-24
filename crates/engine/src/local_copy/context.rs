@@ -37,7 +37,7 @@ use super::{
     SparseWriteState, compute_backup_path, copy_entry_to_backup, copy_pre_image_to_backup,
     create_backup_parents, delete_extraneous_entries, dir_merge_file_present,
     filter_program_local_error, load_dir_merge_rules_recursive, map_metadata_error,
-    record_directory_subtree, remove_source_entry_if_requested, resolve_dir_merge_path,
+    record_directory_subtree, remove_opened_source_if_requested, resolve_dir_merge_path,
     should_skip_copy, skip_matched_sparse, symlink_target_is_safe, trace_make_backup_copy,
     trace_make_backup_device, trace_make_backup_hlink, trace_make_backup_rename,
     trace_make_backup_symlink, write_sparse_chunk,
@@ -80,7 +80,7 @@ fn path_display_bytes(path: &std::path::Path) -> Vec<u8> {
 }
 use protocol::flist::FileListWriter;
 
-use super::overrides::{backup_rename, create_backup_hard_link};
+use super::overrides::{backup_rename, create_backup_hard_link, set_output_length};
 #[cfg(target_os = "linux")]
 use super::overrides::{cached_parent_device, same_filesystem};
 
@@ -135,6 +135,8 @@ pub(crate) struct SourceAttrs {
     /// The whole-file `--checksum` sum, read only while a batch is written.
     /// `None` for a file that could not be read in full.
     pub(crate) checksum: Option<checksums::parallel::FileDigest>,
+    /// The file opened to copy the entry; `None` until one is.
+    pub(crate) opened: Option<fast_io::InodeId>,
 }
 
 pub(crate) struct CopyContext<'a> {
@@ -318,6 +320,9 @@ pub(crate) struct CopyContext<'a> {
     /// this flag drives the final `RERR_PARTIAL` (exit 23) exit code.
     // upstream: generator.c:2533-2565, hlink.c:500; log.c:417-418 got_xfer_error
     create_error: bool,
+    /// Destinations that do not hold the contents of their source although the
+    /// copy ran to its end, so `--remove-source-files` must keep the source.
+    undelivered: HashSet<PathBuf>,
     /// Set when the delete emitter reported a genuine swallowed unlink/rmdir
     /// error during the recursive peel (an `EACCES` and friends the walker
     /// logged and stepped over). The pass keeps deleting the rest of the
@@ -374,6 +379,14 @@ pub(crate) struct CopyContext<'a> {
     /// path's same-filesystem gate. `None` means verified but device not yet
     /// resolved.
     verified_parents: HashMap<PathBuf, Option<u64>>,
+    /// Parent directories whose failed creation was already reported.
+    refused_parents: HashSet<PathBuf>,
+    /// Set once the destination itself was entered as a directory.
+    root_entered: bool,
+    /// The directory an entered root leads to, when the root is a symlink. The
+    /// commit rename refuses a reparse point as the parent directory.
+    #[cfg(windows)]
+    resolved_root: Option<PathBuf>,
     /// Relative paths of implied parent directories already surfaced as flist
     /// entries during this transfer (`--relative`). Upstream's
     /// `send_implied_dirs()` (flist.c:2444) relies on `lastpath` plus
