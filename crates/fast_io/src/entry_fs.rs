@@ -17,7 +17,8 @@ pub use std::fs::{
 #[cfg(windows)]
 pub use held::{
     clone_new, clones_files_into, commit, commit_by_copy, create_dir, create_dir_all, create_new,
-    hard_link, open_in_place, remove_dir, remove_dir_all, remove_file, rename, symlink,
+    hard_link, move_by_copy, open_in_place, remove_dir, remove_dir_all, remove_file, rename,
+    symlink,
 };
 
 /// Opens a file for writing where it is; with `create` it is made when it does
@@ -289,11 +290,26 @@ mod held {
     ///
     /// As [`commit`].
     pub fn commit_by_copy(temp: &Path, path: &Path) -> io::Result<()> {
+        copy_over(temp, path, ParentLink::Refused)
+    }
+
+    /// [`commit_by_copy`] into a directory that the user named, such as a
+    /// `--partial-dir`: a link in its path is followed. Below the destination
+    /// both are the same.
+    ///
+    /// # Errors
+    ///
+    /// As [`commit`].
+    pub fn move_by_copy(temp: &Path, path: &Path) -> io::Result<()> {
+        copy_over(temp, path, ParentLink::Followed)
+    }
+
+    fn copy_over(temp: &Path, path: &Path, parent: ParentLink) -> io::Result<()> {
         let (above_temp, temp_name, staged) = open_temp(temp, FILE_GENERIC_READ)?;
         let staged = win_at::content(staged, || {
             win_at::open_through(&above_temp, &temp_name, FILE_GENERIC_READ)
         })?;
-        let (parent, name) = win_held_dir::place(path, ParentLink::Refused)?;
+        let (parent, name) = win_held_dir::place(path, parent)?;
         match win_at::remove(&parent, &name, Kind::NotDirectory) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}

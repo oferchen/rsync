@@ -847,8 +847,13 @@ impl DestinationWriteGuard {
             let error = attach_commit_op_between(CommitOp::Rename, temp_path, Some(&staged), error);
             return Err(LocalCopyError::io("stage delayed update", &staged, error));
         }
-        hardened_rename(temp_path, &staged, self.dest_root.as_deref())
-            .map_err(|error| LocalCopyError::io("stage delayed update", &staged, error))?;
+        // The user named the partial dir, so a link in its path is followed.
+        // Below the destination the directory is still the held one.
+        #[cfg(windows)]
+        let moved = entry_fs::rename(temp_path, &staged);
+        #[cfg(not(windows))]
+        let moved = hardened_rename(temp_path, &staged, self.dest_root.as_deref());
+        moved.map_err(|error| LocalCopyError::io("stage delayed update", &staged, error))?;
         CleanupManager::global().unregister_partial(temp_path);
         // The pending commit now renames the staged entry onto the destination,
         // and `partial_dest()` still points at that same entry, so a drop before
@@ -2005,6 +2010,30 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// `--delay-updates` with an absolute `--partial-dir` that is a link of the
+    /// user: the file is staged behind it and then delivered.
+    #[cfg(windows)]
+    #[test]
+    fn a_delayed_update_is_staged_behind_the_users_own_link() {
+        let temp = tempdir().expect("tempdir");
+        let [real, link, dest] = ["real", "partial", "dest"].map(|name| temp.path().join(name));
+        fs::create_dir(&real).expect("real");
+        fs::create_dir(&dest).expect("dest");
+        fast_io::create_directory_symlink_or_junction(&real, &link).expect("link");
+        fast_io::confinement::set_entered_destination(&dest).expect("enter");
+        let (mut guard, mut out) =
+            DestinationWriteGuard::new(&dest.join("f"), true, Some(&link), None).expect("guard");
+        out.write_all(b"new").expect("write");
+        drop(out);
+        let staged = guard.stage_into_partial_dir().expect("stage");
+        assert_eq!(staged, Some(link.join("f")));
+        assert_eq!(fs::read(real.join("f")).expect("staged"), b"new");
+        guard.commit().expect("commit");
+        fast_io::confinement::clear_entered_destination();
+        assert_eq!(fs::read(dest.join("f")).expect("delivered"), b"new");
+        assert!(!real.join("f").exists());
     }
 
     #[test]

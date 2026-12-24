@@ -161,7 +161,7 @@ pub fn clear_partial_dir_obstruction(dir: &Path) -> std::io::Result<()> {
         // Leaving it means the staging open follows the link and the confined
         // rename makes the refusal, which is upstream's outcome for that shape.
         Ok(metadata) if metadata.is_symlink() => Ok(()),
-        Ok(_) => std::fs::remove_file(dir),
+        Ok(_) => fast_io::entry_fs::remove_file(dir),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     }
@@ -197,7 +197,7 @@ pub fn remove_partial_dir(partial_dir: Option<&Path>, staged_file: &Path) {
         return;
     }
     if let Some(dir) = staged_file.parent() {
-        let _ = std::fs::remove_dir(dir);
+        let _ = fast_io::entry_fs::remove_dir(dir);
     }
 }
 /// Whether `partial_dir` is a `--partial-dir` rsync 3.5.2's receiver cannot
@@ -314,7 +314,7 @@ pub fn finalize_partial(
     refuse_move: bool,
 ) -> bool {
     let Some(dest) = partial_dest else {
-        let _ = std::fs::remove_file(temp);
+        let _ = fast_io::entry_fs::remove_file(temp);
         return false;
     };
     if let Some(parent) = dest.parent()
@@ -323,12 +323,12 @@ pub fn finalize_partial(
         // upstream: receiver.c:1324 `do_unlink_at(fnametmp)` - the
         // completed file is discarded rather than retained somewhere
         // the operator did not name.
-        let _ = std::fs::remove_file(temp);
+        let _ = fast_io::entry_fs::remove_file(temp);
         return false;
     }
     if refuse_move {
         // upstream: rsync.c:923-925 - the temp is unlinked by its plain path.
-        let _ = std::fs::remove_file(temp);
+        let _ = fast_io::entry_fs::remove_file(temp);
         return true;
     }
     // upstream: rsync.c:910-918 finish_transfer() - the temp gets its
@@ -360,7 +360,7 @@ pub fn finalize_partial(
         // syscall.c:895-899), including after the ownership walk
         // refused the rename. An already-committed transfer leaves no
         // temp to remove.
-        let _ = std::fs::remove_file(temp);
+        let _ = fast_io::entry_fs::remove_file(temp);
     }
     false
 }
@@ -375,9 +375,14 @@ pub fn finalize_partial(
 /// upstream: cleanup.c:182-183 finish_transfer() -> robust_rename() ->
 /// syscall.c:2126-2141 do_rename_at()
 fn promote_partial(temp: &Path, dest: &Path) -> std::io::Result<()> {
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     if tests::FORCE_EXDEV.with(std::cell::Cell::get) {
-        return Err(std::io::Error::from_raw_os_error(fast_io::errno::EXDEV));
+        #[cfg(unix)]
+        let code = fast_io::errno::EXDEV;
+        // ERROR_NOT_SAME_DEVICE
+        #[cfg(not(unix))]
+        let code = 17;
+        return Err(std::io::Error::from_raw_os_error(code));
     }
     #[cfg(unix)]
     {
@@ -385,7 +390,7 @@ fn promote_partial(temp: &Path, dest: &Path) -> std::io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        std::fs::rename(temp, dest)
+        fast_io::entry_fs::rename(temp, dest)
     }
 }
 
@@ -401,10 +406,14 @@ fn cross_device_promote(temp: &Path, dest: &Path) -> std::io::Result<()> {
     {
         fast_io::confined_copy_then_unlink(None, temp, dest, false)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        fast_io::entry_fs::move_by_copy(temp, dest)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         std::fs::copy(temp, dest)?;
-        let _ = std::fs::remove_file(temp);
+        let _ = fast_io::entry_fs::remove_file(temp);
         Ok(())
     }
 }
@@ -420,24 +429,35 @@ fn cross_device_promote(temp: &Path, dest: &Path) -> std::io::Result<()> {
 /// (op_pin opens the leaf `O_NOFOLLOW`), rsync.c:772-777
 /// (`do_futimens(op_leaf_fd)`)
 fn stamp_partial_epoch(path: &Path) -> std::io::Result<()> {
-    let times = std::fs::FileTimes::new().set_modified(std::time::SystemTime::UNIX_EPOCH);
-    #[cfg(unix)]
-    let file = {
-        use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
-        use std::os::fd::AsFd;
-        let flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
-        let confined = fast_io::ConfinedFallback::transfer_relative();
-        match confined.parent_at(path)? {
-            Some((dir, leaf)) => fast_io::openat(dir.as_fd(), &leaf, flags | O_NOFOLLOW, 0),
-            None => confined.open_at(path, flags, 0),
+    #[cfg(windows)]
+    {
+        let epoch = Some(filetime::FileTime::from_unix_time(0, 0));
+        match fast_io::set_path_times(path, None, epoch, false) {
+            Err(error) if fast_io::is_symlink_refusal(&error) => Err(error),
+            _ => Ok(()),
         }
-    };
-    #[cfg(not(unix))]
-    let file = std::fs::File::options().write(true).open(path);
-    if let Ok(file) = file {
-        let _ = file.set_times(times);
     }
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        let times = std::fs::FileTimes::new().set_modified(std::time::SystemTime::UNIX_EPOCH);
+        #[cfg(unix)]
+        let file = {
+            use fast_io::open_flags::{O_CLOEXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY};
+            use std::os::fd::AsFd;
+            let flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
+            let confined = fast_io::ConfinedFallback::transfer_relative();
+            match confined.parent_at(path)? {
+                Some((dir, leaf)) => fast_io::openat(dir.as_fd(), &leaf, flags | O_NOFOLLOW, 0),
+                None => confined.open_at(path, flags, 0),
+            }
+        };
+        #[cfg(not(unix))]
+        let file = std::fs::File::options().write(true).open(path);
+        if let Ok(file) = file {
+            let _ = file.set_times(times);
+        }
+        Ok(())
+    }
 }
 
 /// Cleanup manager for tracking and cleaning up temporary resources.
@@ -772,7 +792,7 @@ impl CleanupManagerState {
 
     fn cleanup_temp_files(&mut self) {
         for path in &self.temp_files {
-            let _ = std::fs::remove_file(path);
+            let _ = fast_io::entry_fs::remove_file(path);
         }
         self.temp_files.clear();
     }
@@ -788,15 +808,14 @@ mod tests {
 
     // Test-only fault injection: makes `promote_partial` report `EXDEV`, so the
     // cross-device arm runs without a second filesystem.
-    #[cfg(unix)]
     thread_local! {
         pub(super) static FORCE_EXDEV: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     struct ForceExdev;
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     impl ForceExdev {
         fn new() -> Self {
             FORCE_EXDEV.with(|c| c.set(true));
@@ -804,7 +823,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     impl Drop for ForceExdev {
         fn drop(&mut self) {
             FORCE_EXDEV.with(|c| c.set(false));
@@ -1214,6 +1233,55 @@ mod tests {
 
         assert_eq!(fs::read(&dest).unwrap(), b"partial");
         assert!(!temp.exists());
+    }
+
+    /// WHY: an interrupted file is kept below the destination that was entered,
+    /// also when a directory of its path became a link after the last file was
+    /// written, and a link at its own name is replaced, not written through. The
+    /// temp comes from a `--temp-dir`, so only the kept name decides.
+    #[cfg(windows)]
+    #[test]
+    fn a_kept_partial_stays_below_the_entered_destination() {
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+        for copied in [false, true] {
+            for linked in ["directory", "file"] {
+                let row = format!("copied {copied}, linked {linked}");
+                let dir = tempdir().unwrap();
+                let [dest, outside, stage] =
+                    ["dest", "outside", "stage"].map(|name| dir.path().join(name));
+                for path in [&dest, &outside, &stage] {
+                    fs::create_dir(path).unwrap();
+                }
+                let temp = stage.join(".f.XXXXXX");
+                fs::write(&temp, b"partial").unwrap();
+                fs::write(outside.join("f"), b"outside").unwrap();
+                fast_io::confinement::set_entered_destination(&dest).unwrap();
+                if linked == "directory" {
+                    symlink_dir(&outside, dest.join("sub")).unwrap();
+                } else {
+                    fs::create_dir(dest.join("sub")).unwrap();
+                    symlink_file(outside.join("f"), dest.join("sub").join("f")).unwrap();
+                }
+                let kept = dest.join("sub").join("f");
+                let force = copied.then(ForceExdev::new);
+                finalize_partial(&temp, Some(&kept), true, false);
+                drop(force);
+                fast_io::confinement::clear_entered_destination();
+
+                assert_eq!(fs::read(outside.join("f")).unwrap(), b"outside", "{row}");
+                assert!(!temp.exists(), "{row}");
+                if linked == "file" {
+                    let found = fs::symlink_metadata(&kept).unwrap();
+                    assert!(found.is_file(), "{row}");
+                    assert_eq!(
+                        found.modified().unwrap(),
+                        std::time::SystemTime::UNIX_EPOCH,
+                        "{row}"
+                    );
+                    assert_eq!(fs::read(&kept).unwrap(), b"partial", "{row}");
+                }
+            }
+        }
     }
 
     /// WHY: `--insecure-links` turns the secure rename off, so 3.5.2 moves the

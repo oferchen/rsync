@@ -2,9 +2,9 @@
 //! counterparts of `openat`, `mkdirat`, `renameat`, `linkat` and `unlinkat`.
 //!
 //! The last name is always opened as itself, never followed; only
-//! [`open_through`] differs. When the open
-//! directory was turned into a link in place, or was removed, every call here
-//! fails and nothing is changed anywhere else.
+//! [`open_through`] differs. When the open directory was turned into a link in
+//! place, or was removed, every call here fails and nothing is changed anywhere
+//! else.
 
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::File;
