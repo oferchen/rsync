@@ -400,7 +400,10 @@ fn a_dry_run_of_the_daemon_alone_sends_no_file() {
                     }
                     // The daemon ends with 2. A client that pulls is told so
                     // from protocol 31 on (cleanup.c:242-257); below, the
-                    // closed connection is an error of its own.
+                    // closed connection is an error of its own. That holds
+                    // for old files in the destination, as here: without them
+                    // a client of rsync 3.5.2 stops by itself, with other
+                    // codes below protocol 31.
                     let code = if direction == Push || told { 2 } else { 12 };
                     // Below protocol 31 a daemon of oc-rsync closes a refused
                     // pull about 5 seconds late (#9456), so one row is enough.
