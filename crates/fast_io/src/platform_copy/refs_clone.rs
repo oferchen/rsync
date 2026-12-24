@@ -91,13 +91,27 @@ pub(crate) fn clone_whole(source: &File, destination: &File, cluster_size: u64) 
     // The ioctl clones whole clusters, so the destination must cover the
     // aligned length first; it is trimmed back to the real size afterwards.
     destination.set_len(aligned)?;
-    let whole = DuplicateExtentsParams {
-        source_offset: 0,
-        target_offset: 0,
-        byte_count: aligned,
-    };
-    duplicate_extents(source, destination, &whole)?;
+    for piece in pieces(aligned) {
+        duplicate_extents(source, destination, &piece)?;
+    }
     destination.set_len(size)
+}
+
+/// The most that one clone call gets. The limit is just below 4 GiB
+/// (<https://learn.microsoft.com/windows/win32/fileio/block-cloning>); this is
+/// a multiple of every cluster size.
+const PIECE: u64 = 1 << 31;
+
+/// The clone calls for a file of `length` bytes.
+fn pieces(length: u64) -> impl Iterator<Item = DuplicateExtentsParams> {
+    (0..length.div_ceil(PIECE)).map(move |index| {
+        let offset = index * PIECE;
+        DuplicateExtentsParams {
+            source_offset: offset,
+            target_offset: offset,
+            byte_count: PIECE.min(length - offset),
+        }
+    })
 }
 
 /// Opens the clone source for reading, letting other readers share it.
@@ -162,4 +176,30 @@ pub(super) fn duplicate_extents(
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PIECE, pieces};
+
+    #[test]
+    fn pieces_cover_the_file_and_stay_below_the_limit() {
+        let lengths = [(65_536, 1), (PIECE, 1), (PIECE + 65_536, 2), (5 << 30, 3)];
+        for (length, count) in lengths {
+            let mut end = 0;
+            let mut calls = 0;
+            for piece in pieces(length) {
+                assert_eq!(piece.source_offset, end, "{length}");
+                assert_eq!(piece.target_offset, end, "{length}");
+                assert!(
+                    piece.byte_count > 0 && piece.byte_count < 4 << 30,
+                    "{length}"
+                );
+                end += piece.byte_count;
+                calls += 1;
+            }
+            assert_eq!((end, calls), (length, count), "{length}");
+        }
+        assert_eq!(pieces(0).count(), 0);
+    }
 }
