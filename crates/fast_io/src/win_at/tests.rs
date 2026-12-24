@@ -93,8 +93,17 @@ fn a_name_is_what_a_path_makes_of_it() {
     let exact = Leaf::new(OsStr::new("g."), true).expect("exact");
     create(&held, &exact, New::File).expect("create");
     assert!(names(&held).expect("list").contains(&OsString::from("g.")));
-    for name in ["NUL", "...", ". "] {
-        let error = Leaf::new(OsStr::new(name), false).expect_err(name);
+    for (name, exact) in [
+        ("NUL", false),
+        ("...", false),
+        (". ", false),
+        ("", false),
+        ("", true),
+        (r"d\x", false),
+        (r"d\x", true),
+        ("d/x", true),
+    ] {
+        let error = Leaf::new(OsStr::new(name), exact).expect_err(name);
         assert_eq!(
             error.raw_os_error(),
             Some(ERROR_INVALID_NAME.cast_signed()),
@@ -202,4 +211,48 @@ fn a_symlink_has_the_data_that_windows_gives_it() {
             );
         }
     }
+}
+
+/// The read-only attribute decides as it does for the calls of `std` by path:
+/// a file is removed, a directory is not, and a rename gives the same result.
+#[test]
+fn a_read_only_entry_is_treated_as_by_path() {
+    let (temp, held) = fixture();
+    let directory = temp.path().join("d");
+    let read_only = |name: &str| {
+        let path = directory.join(name);
+        let mut permissions = fs::metadata(&path).expect(name).permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).expect(name);
+    };
+    for name in ["one", "two", "three", "four"] {
+        fs::write(directory.join(name), b"old").expect(name);
+        read_only(name);
+    }
+    for name in ["sub", "sub2"] {
+        fs::create_dir(directory.join(name)).expect(name);
+        read_only(name);
+    }
+    fs::remove_file(directory.join("one")).expect("std removes a read-only file");
+    remove(&held, &leaf("two"), Kind::NotDirectory).expect("so do we");
+    assert_eq!(
+        remove(&held, &leaf("sub"), Kind::Directory).is_ok(),
+        fs::remove_dir(directory.join("sub2")).is_ok(),
+        "rmdir"
+    );
+
+    fs::write(directory.join("new3"), b"new").expect("new3");
+    let by_path = fs::rename(directory.join("new3"), directory.join("three")).is_ok();
+    let new = create(&held, &leaf("new4"), New::File).expect("new4");
+    (&new).write_all(b"new").expect("write");
+    assert_eq!(
+        rename(&new, &held, &leaf("four")).is_ok(),
+        by_path,
+        "rename"
+    );
+    drop(new);
+    assert_eq!(
+        fs::read(directory.join("four")).expect("four"),
+        fs::read(directory.join("three")).expect("three")
+    );
 }

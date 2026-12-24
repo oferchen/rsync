@@ -44,6 +44,13 @@ struct Chain {
     held: Vec<(OsString, Arc<File>)>,
 }
 
+impl Chain {
+    /// The directory `relative`, walked from the destination.
+    fn walk(&self, relative: &Path) -> io::Result<Arc<File>> {
+        descend(&self.root, relative, self.exact)?.ok_or_else(refused)
+    }
+}
+
 fn chain() -> MutexGuard<'static, Option<Chain>> {
     CHAIN.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -59,12 +66,17 @@ pub(crate) fn open_place(path: &Path) -> io::Result<File> {
 }
 
 /// Holds `root`, the destination that was entered. A link in `root` itself is
-/// the operator's own and is followed.
+/// the operator's own and is followed. With `--insecure-links` nothing is held.
 ///
 /// # Errors
 ///
 /// The error of opening `root`.
 pub(crate) fn enter(root: &Path) -> io::Result<()> {
+    // upstream: syscall.c:126-127 secure_relpath_active()
+    if crate::confinement::session_optout_allowed() {
+        leave();
+        return Ok(());
+    }
     let exact = matches!(
         root.components().next(),
         Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim()
@@ -133,7 +145,7 @@ pub(crate) fn directory(relative: &Path) -> io::Result<Arc<File>> {
         // upstream: syscall.c:3841-3850 - release first, so that the handles
         // of the walk do not come on top of the held ones.
         chain.held.clear();
-        return descend(vec![Arc::clone(&chain.root)], relative, chain.exact);
+        return chain.walk(relative);
     };
     let common = chain
         .held
@@ -142,16 +154,21 @@ pub(crate) fn directory(relative: &Path) -> io::Result<Arc<File>> {
         .take_while(|(held, name)| held.0 == **name)
         .count();
     chain.held.truncate(common);
-    for name in &names[common..] {
-        let mut above = vec![Arc::clone(&chain.root)];
-        above.extend(chain.held.iter().map(|(_, held)| Arc::clone(held)));
-        let opened = descend(above, Path::new(name), chain.exact)?;
+    for (at, name) in names.iter().enumerate().skip(common) {
+        let above = chain.held.last().map_or(&chain.root, |(_, held)| held);
+        // The held directory above may itself have been reached through a link,
+        // so only the walk from the destination knows what is above it.
+        // upstream: syscall.c:3862-3867 and :3074-3077 - `..` at the held
+        // parent gives up, and the caller resolves the path from the start.
+        let opened = match descend(above, Path::new(name), chain.exact)? {
+            Some(opened) => opened,
+            None => chain.walk(&names[..=at].iter().collect::<PathBuf>())?,
+        };
         chain.held.push(((*name).to_os_string(), opened));
     }
-    Ok(chain
-        .held
-        .last()
-        .map_or_else(|| Arc::clone(&chain.root), |(_, held)| Arc::clone(held)))
+    Ok(Arc::clone(
+        chain.held.last().map_or(&chain.root, |(_, held)| held),
+    ))
 }
 
 /// The open parent of the entry `relative` and the name in it.
@@ -166,29 +183,29 @@ pub(crate) fn parent(relative: &Path) -> io::Result<(Arc<File>, Leaf)> {
     Ok((directory, Leaf::new(name, exact)?))
 }
 
-/// Walks `relative` from the last directory of `above`, whose first one is the
-/// destination. A link is read from the handle that was opened for its name,
-/// so what is judged is what is followed.
-fn descend(mut above: Vec<Arc<File>>, relative: &Path, exact: bool) -> io::Result<Arc<File>> {
+/// Opens the directory `relative` names below `anchor`, or returns `None` when
+/// a `..` rises above `anchor`. A link is read from the handle that was opened
+/// for its name, so what is judged is what is followed.
+fn descend(anchor: &Arc<File>, relative: &Path, exact: bool) -> io::Result<Option<Arc<File>>> {
+    let mut opened: Vec<Arc<File>> = Vec::new();
     let mut links = 0usize;
     let mut pending = Vec::new();
     push_names(&mut pending, relative)?;
     while let Some(name) = pending.pop() {
         if name == ".." {
-            above.pop();
-            if above.is_empty() {
-                return Err(refused());
+            if opened.pop().is_none() {
+                return Ok(None);
             }
             continue;
         }
-        let current = above.last().ok_or_else(refused)?;
-        let opened = win_at::open(current, &Leaf::new(&name, exact)?, FILE_READ_ATTRIBUTES)?;
-        let found = opened.metadata()?;
+        let current = opened.last().unwrap_or(anchor);
+        let entry = win_at::open(current, &Leaf::new(&name, exact)?, FILE_READ_ATTRIBUTES)?;
+        let found = entry.metadata()?;
         if found.is_symlink() {
-            match target_of(&opened)? {
+            match target_of(&entry)? {
                 // The volume is opened by its own name, so a folder that is
                 // changed after its data was read cannot choose another place.
-                LinkTarget::Volume(name) => above.push(Arc::new(open_place(&volume_path(&name))?)),
+                LinkTarget::Volume(name) => opened.push(Arc::new(open_place(&volume_path(&name))?)),
                 LinkTarget::Relative(target) if links < MAX_LINKS => {
                     links += 1;
                     push_names(&mut pending, &target)?;
@@ -196,14 +213,14 @@ fn descend(mut above: Vec<Arc<File>>, relative: &Path, exact: bool) -> io::Resul
                 LinkTarget::Relative(_) | LinkTarget::Other => return Err(refused()),
             }
         } else if found.is_dir() {
-            above.push(Arc::new(opened));
+            opened.push(Arc::new(entry));
         } else {
             return Err(io::Error::from_raw_os_error(
                 ERROR_PATH_NOT_FOUND.cast_signed(),
             ));
         }
     }
-    above.pop().ok_or_else(refused)
+    Ok(Some(opened.pop().unwrap_or_else(|| Arc::clone(anchor))))
 }
 
 /// `\??\Volume{GUID}\` as a path that Win32 opens: `\\?\Volume{GUID}\`.

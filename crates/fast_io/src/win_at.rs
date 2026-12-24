@@ -56,10 +56,19 @@ impl Leaf {
     ///
     /// # Errors
     ///
-    /// `ERROR_INVALID_NAME` for a name that a path call reads as a device, or
-    /// that is empty without its dots and spaces.
+    /// `ERROR_INVALID_NAME` for a name that a path call reads as a device, that
+    /// is empty, also without its dots and spaces, or that holds a separator:
+    /// an empty name means the directory itself, and `x\y` would pass through
+    /// `x` unchecked.
     pub(crate) fn new(name: &OsStr, exact: bool) -> io::Result<Self> {
         let units: Vec<u16> = name.encode_wide().collect();
+        if units.is_empty()
+            || units
+                .iter()
+                .any(|unit| [b'\\', b'/'].map(u16::from).contains(unit))
+        {
+            return Err(os_error(ERROR_INVALID_NAME));
+        }
         if exact || !may_change(&units) {
             return Ok(Self(units));
         }
@@ -308,7 +317,9 @@ fn set_name(
     Ok(status)
 }
 
-/// Removes the entry itself; a link is removed, not what it leads to.
+/// Removes the entry itself; a link is removed, not what it leads to. A file
+/// is removed also with the read-only attribute, as `std::fs::remove_file`
+/// does; a directory is not, as in `std::fs::remove_dir`.
 ///
 /// # Errors
 ///
@@ -328,19 +339,19 @@ pub(crate) fn remove(directory: &File, name: &Leaf, kind: Kind) -> io::Result<()
     if kind == Kind::NotDirectory && entry.metadata()?.is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
-    remove_open(&entry, false)
+    remove_open(&entry, kind)
 }
 
-/// Removes the entry open as `entry`. `read_only` also removes one with the
-/// read-only attribute, where the file system can.
+/// Removes the entry open as `entry`; see [`remove`] for the read-only
+/// attribute, which only the newer form can ignore.
 ///
 /// # Errors
 ///
 /// `DirectoryNotEmpty`, or the refusal of the file system.
 #[allow(unsafe_code)]
-pub(crate) fn remove_open(entry: &File, read_only: bool) -> io::Result<()> {
+fn remove_open(entry: &File, kind: Kind) -> io::Result<()> {
     let mut flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS;
-    if read_only {
+    if kind == Kind::NotDirectory {
         flags |= FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
     }
     let newer = FILE_DISPOSITION_INFO_EX { Flags: flags };
@@ -382,14 +393,25 @@ pub(crate) fn remove_open(entry: &File, read_only: bool) -> io::Result<()> {
 ///
 /// # Errors
 ///
-/// The refusal when `directory` is a link by now, so that it is not taken for
-/// an empty directory; otherwise the error of the listing.
-#[allow(unsafe_code)]
+/// The refusal when `directory` is a link, before the listing or after it: a
+/// link lists as an empty directory. Otherwise the error of the listing.
 pub(crate) fn names(directory: &File) -> io::Result<Vec<OsString>> {
-    const WORDS: usize = 8 * 1024;
+    refuse_link(directory)?;
+    let found = list(directory)?;
+    refuse_link(directory)?;
+    Ok(found)
+}
+
+fn refuse_link(directory: &File) -> io::Result<()> {
     if directory.metadata()?.is_symlink() {
         return Err(refused());
     }
+    Ok(())
+}
+
+#[allow(unsafe_code)]
+fn list(directory: &File) -> io::Result<Vec<OsString>> {
+    const WORDS: usize = 8 * 1024;
     // An empty name opens the directory again, with the access to list it.
     let listed = nt_open(
         directory,
