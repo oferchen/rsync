@@ -1119,7 +1119,16 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
             // never authorises writing through a device node.
             .write_devices(config.write_devices())
             .append(config.append())
-            .append_verify(config.append_verify())
+            // upstream: compat.c:665-667 - below protocol 30 `--append` checks
+            // the data that is already there. The batch header is written
+            // before that (main.c:1948), so it keeps the option as given.
+            .append_verify(
+                config.append_verify()
+                    || config.append()
+                        && config
+                            .protocol_version()
+                            .is_some_and(|protocol| protocol.as_u8() < 30),
+            )
             .partial(config.partial())
             .force_replacements(config.force_replacements())
             .list_only(config.list_only())
