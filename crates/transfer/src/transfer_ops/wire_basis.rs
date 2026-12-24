@@ -161,7 +161,6 @@ mod tests {
         ReferenceDirectory {
             kind: ReferenceDirectoryKind::Link,
             path: PathBuf::from(path),
-            requested: PathBuf::from(path),
         }
     }
 
