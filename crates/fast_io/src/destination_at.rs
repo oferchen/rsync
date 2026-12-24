@@ -492,12 +492,8 @@ pub fn open_read(path: &Path) -> io::Result<std::fs::File> {
     {
         use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
         use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
-        let file = open_entry(path, FILE_GENERIC_READ, LastName::Itself, Outside::Allowed)?;
-        let found = file.metadata()?;
-        if found.is_symlink() {
-            return Err(crate::win_held_dir::refused());
-        }
-        if found.is_dir() {
+        let file = crate::win_held_dir::open_content(path, FILE_GENERIC_READ)?;
+        if file.metadata()?.is_dir() {
             // `File::open` gives this error for a directory.
             return Err(io::Error::from_raw_os_error(
                 ERROR_ACCESS_DENIED.cast_signed(),

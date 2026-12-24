@@ -290,6 +290,9 @@ mod held {
     /// As [`commit`].
     pub fn commit_by_copy(temp: &Path, path: &Path) -> io::Result<()> {
         let (above_temp, temp_name, staged) = open_temp(temp, FILE_GENERIC_READ)?;
+        let staged = win_at::content(staged, || {
+            win_at::open_through(&above_temp, &temp_name, FILE_GENERIC_READ)
+        })?;
         let (parent, name) = win_held_dir::place(path, ParentLink::Refused)?;
         match win_at::remove(&parent, &name, Kind::NotDirectory) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),

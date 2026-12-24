@@ -272,6 +272,26 @@ pub(crate) fn open_entry(
     Err(refused())
 }
 
+/// Opens the file `path` for `access` to its content. A link at the last name is
+/// refused.
+///
+/// # Errors
+///
+/// As [`entry`] and [`win_at::content`], and the error of the open.
+pub(crate) fn open_content(path: &Path, access: u32) -> io::Result<File> {
+    let access = access | FILE_READ_ATTRIBUTES;
+    match entry(path, Outside::Allowed)? {
+        Some((above, name)) => win_at::content(win_at::open(&above, &name, access)?, || {
+            win_at::open_through(&above, &name, access)
+        }),
+        None => {
+            let flags = FILE_FLAG_BACKUP_SEMANTICS;
+            let opened = open_with(path, access, flags | FILE_FLAG_OPEN_REPARSE_POINT)?;
+            win_at::content(opened, || open_with(path, access, flags))
+        }
+    }
+}
+
 /// What [`place`] does when the directory of a path elsewhere is a link.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParentLink {

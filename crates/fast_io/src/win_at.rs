@@ -1,7 +1,8 @@
 //! Calls on an entry named relative to an open directory: the Windows
 //! counterparts of `openat`, `mkdirat`, `renameat`, `linkat` and `unlinkat`.
 //!
-//! The last name is always opened as itself, never followed. When the open
+//! The last name is always opened as itself, never followed; only
+//! [`open_through`] differs. When the open
 //! directory was turned into a link in place, or was removed, every call here
 //! fails and nothing is changed anywhere else.
 
@@ -10,6 +11,7 @@ use std::fs::File;
 use std::io;
 use std::mem::offset_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr;
 
@@ -31,14 +33,15 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
-    FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_TEMPORARY, FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
-    FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FULL_DIR_INFO, FILE_GENERIC_READ,
-    FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_STREAM_INFO, FileBasicInfo,
-    FileDispositionInfo, FileDispositionInfoEx, FileFullDirectoryInfo,
-    FileFullDirectoryRestartInfo, FileStandardInfo, FileStreamInfo, GetFileInformationByHandleEx,
-    SYNCHRONIZE, SetFileInformationByHandle,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_TEMPORARY, FILE_BASIC_INFO,
+    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
+    FILE_FULL_DIR_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
+    FILE_STREAM_INFO, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
+    FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileStandardInfo, FileStreamInfo,
+    GetFileInformationByHandleEx, SYNCHRONIZE, SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -148,7 +151,7 @@ pub(crate) fn open(directory: &File, name: &Leaf, access: u32) -> io::Result<Fil
 ///
 /// # Errors
 ///
-/// As [`open`]; the refusal of a link; the error for a directory.
+/// As [`open`] and [`content`]; the error for a directory.
 pub(crate) fn open_in_place(directory: &File, name: &Leaf, create: bool) -> io::Result<File> {
     let disposition = if create { FILE_OPEN_IF } else { FILE_OPEN };
     let access = FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES;
@@ -159,8 +162,53 @@ pub(crate) fn open_in_place(directory: &File, name: &Leaf, create: bool) -> io::
         disposition,
         FILE_NON_DIRECTORY_FILE,
     )?;
-    refuse_link(&file)?;
-    Ok(file)
+    content(file, || open_through(directory, name, access))
+}
+
+/// Opens the file `name` with the content that its file system gives, not the
+/// data that is stored for a reparse point. A link at that name is followed, so
+/// the result needs [`content`].
+///
+/// # Errors
+///
+/// As [`open`].
+pub(crate) fn open_through(directory: &File, name: &Leaf, access: u32) -> io::Result<File> {
+    nt_open_with(
+        directory,
+        &name.0,
+        access,
+        FILE_OPEN,
+        FILE_NON_DIRECTORY_FILE,
+    )
+}
+
+/// The handle for the content of the file that was `opened` as an entry.
+///
+/// A reparse point is not always a link. Data Deduplication and cloud folders
+/// store a file as one, and opened as an entry it shows what is stored: holes,
+/// not the content. Then `again`, the same open without that flag, gives the
+/// content, and it must have reached the same file.
+///
+/// # Errors
+///
+/// The refusal of a link, also of one that took the name meanwhile; the error of
+/// `again`.
+pub(crate) fn content(opened: File, again: impl FnOnce() -> io::Result<File>) -> io::Result<File> {
+    const STORED_ELSEWHERE: u32 = FILE_ATTRIBUTE_REPARSE_POINT
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    let found = opened.metadata()?;
+    if found.is_symlink() {
+        return Err(refused());
+    }
+    if found.is_dir() || found.file_attributes() & STORED_ELSEWHERE == 0 {
+        return Ok(opened);
+    }
+    let content = again()?;
+    match crate::same_fs::same_open_file(&opened, &content) {
+        Some(true) => Ok(content),
+        _ => Err(refused()),
+    }
 }
 
 /// Opens `directory` itself once more, for another `access`.
@@ -293,13 +341,25 @@ pub(crate) fn create(directory: &File, name: &Leaf, what: New) -> io::Result<Fil
     nt_open(directory, &name.0, access, FILE_CREATE, kind)
 }
 
-#[allow(unsafe_code)]
+/// Opens or creates the entry itself: a link is not followed.
 fn nt_open(
     directory: &File,
     name: &[u16],
     access: u32,
     disposition: u32,
     kind: u32,
+) -> io::Result<File> {
+    let kind = kind | FILE_OPEN_REPARSE_POINT;
+    nt_open_with(directory, name, access, disposition, kind)
+}
+
+#[allow(unsafe_code)]
+fn nt_open_with(
+    directory: &File,
+    name: &[u16],
+    access: u32,
+    disposition: u32,
+    options: u32,
 ) -> io::Result<File> {
     let bytes = u16::try_from(size_of_val(name)).map_err(|_| os_error(ERROR_INVALID_NAME))?;
     let object = UNICODE_STRING {
@@ -331,9 +391,7 @@ fn nt_open(
             FILE_ATTRIBUTE_NORMAL,
             SHARE_ALL,
             disposition,
-            kind | FILE_OPEN_REPARSE_POINT
-                | FILE_OPEN_FOR_BACKUP_INTENT
-                | FILE_SYNCHRONOUS_IO_NONALERT,
+            options | FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT,
             ptr::null(),
             0,
         )

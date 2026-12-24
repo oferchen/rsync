@@ -2,6 +2,7 @@ use super::*;
 use std::cell::Cell;
 use std::fs;
 use std::io::Write;
+use std::path::Path;
 
 use crate::win_held_dir::open_place;
 
@@ -436,4 +437,74 @@ fn the_read_only_attribute_changes_alone() {
         assert_eq!(both & SETTABLE, expected, "{both:#x}");
         set_attributes(&entry, 0).expect("writable, for the cleanup");
     }
+}
+
+/// Marks `file` as a reparse point that is no link, as Data Deduplication and
+/// cloud folders do. No driver knows this tag, so only the stored data can be
+/// had, and an open that asks for the content fails.
+#[allow(unsafe_code)]
+fn store_elsewhere(file: &Path) {
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+
+    const TAG: u32 = 0x1234;
+    let mut data = TAG.to_le_bytes().to_vec();
+    data.extend(4u32.to_le_bytes());
+    data.extend([7; 16]);
+    data.extend([0; 4]);
+    let entry = fs::File::options().write(true).open(file).expect("open");
+    let mut returned = 0;
+    // SAFETY: `entry` is open, `data` is one complete REPARSE_GUID_DATA_BUFFER
+    // whose length is passed, and the call is synchronous.
+    let ok = unsafe {
+        DeviceIoControl(
+            entry.as_raw_handle(),
+            FSCTL_SET_REPARSE_POINT,
+            data.as_ptr().cast(),
+            data.len() as u32,
+            ptr::null_mut(),
+            0,
+            &raw mut returned,
+            ptr::null_mut(),
+        )
+    };
+    assert_ne!(ok, 0, "{}", io::Error::last_os_error());
+}
+
+/// What such a file stores is not its content: a backup or a basis made of it
+/// would be wrong, and a write into it would destroy the file.
+#[test]
+fn stored_data_of_a_reparse_point_is_never_taken_for_the_content() {
+    use windows_sys::Win32::Foundation::ERROR_CANT_ACCESS_FILE;
+    let (temp, held) = fixture();
+    let path = temp.path().join("d").join("f");
+    store_elsewhere(&path);
+    let found = metadata(&held, &leaf("f")).expect("stat");
+    assert!(found.is_file() && !found.is_symlink(), "{found:?}");
+    let opened = [
+        open_in_place(&held, &leaf("f"), false),
+        open_in_place(&held, &leaf("f"), true),
+        crate::destination_at::open_read(&path),
+    ];
+    for result in opened {
+        let error = result.expect_err("no driver gives the content");
+        assert_eq!(
+            error.raw_os_error(),
+            Some(ERROR_CANT_ACCESS_FILE.cast_signed())
+        );
+    }
+}
+
+/// The second open finds the file by its name, which can lead to another file
+/// by then.
+#[test]
+fn the_content_must_come_from_the_file_that_was_opened() {
+    let (temp, held) = fixture();
+    store_elsewhere(&temp.path().join("d").join("f"));
+    fs::write(temp.path().join("other").join("f"), b"outside").expect("outside");
+    let file = || open(&held, &leaf("f"), FILE_GENERIC_READ).expect("f");
+    content(file(), || Ok(file())).expect("the same file");
+    let outside = || fs::File::open(temp.path().join("other").join("f"));
+    let error = content(file(), outside).expect_err("another file");
+    assert!(crate::is_symlink_refusal(&error), "{error}");
 }
