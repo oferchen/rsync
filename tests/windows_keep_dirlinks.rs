@@ -362,6 +362,60 @@ fn each_spelling_of_the_destination_is_checked() {
     report(wrong);
 }
 
+/// The destination and a directory above it given by their short names. The
+/// test needs a volume that has short names and fails on one that has none.
+#[test]
+fn a_short_name_of_the_destination_is_checked() {
+    let long = "destination with a long name";
+    let short = "DESTIN~1";
+    let mut wrong = Vec::new();
+    for link in ["outside", "inside"] {
+        for spelling in ["LONG", "SHORT", r"FULL\LONG", r"FULL\SHORT", r"TRUE\SHORT"] {
+            let temp = fixture(Link::Relative);
+            let root = temp.path();
+            let dest = root.join(long);
+            fs::rename(root.join("dest"), &dest).expect("rename dest");
+            if !root.join(short).exists() {
+                let set = Command::new("fsutil")
+                    .args(["file", "setshortname"])
+                    .arg(&dest)
+                    .arg(short)
+                    .output()
+                    .expect("run fsutil");
+                assert!(
+                    root.join(short).exists(),
+                    "this test needs a volume with short names: {set:?}"
+                );
+            }
+            let (options, code, dir, want): (&[&str], i32, _, &[&str]) = if link == "inside" {
+                fs::remove_dir(dest.join("sub")).expect("remove link");
+                write(&dest.join("real").join("old"), "o");
+                symlink_dir("real", dest.join("sub")).expect("symlink");
+                let want = &["real/", "real/n=n", "real/old=o", "sub@"];
+                (&["-rK"], 0, long, want)
+            } else {
+                (&["-rK", "--delete"], 23, "outside", OUTSIDE)
+            };
+            // The long form of every name, such as `runneradmin` for `RUNNER~1`.
+            let canonical = fs::canonicalize(root).expect("canonicalize");
+            let operand = spelling
+                .replace("LONG", long)
+                .replace("SHORT", short)
+                .replace("FULL", &root.display().to_string())
+                .replace("TRUE", &canonical.display().to_string());
+            let args = [options, &["src/", &operand]].concat();
+            let output = run(root, &args);
+            let found = tree(&root.join(dir));
+            if output.status.code() != Some(code) || found != want {
+                wrong.push(format!(
+                    "{operand}, link {link}: {dir} {found:?}, {output:?}"
+                ));
+            }
+        }
+    }
+    report(wrong);
+}
+
 /// The links that rsync follows still work: one that stays below the
 /// destination, any link with `--insecure-links`, and links in the
 /// destination argument itself.

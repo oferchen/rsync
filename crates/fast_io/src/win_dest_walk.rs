@@ -249,6 +249,69 @@ mod tests {
         std::env::set_current_dir(std::env::temp_dir()).expect("leave the fixture");
     }
 
+    /// Gives `dir`\`long` the short name `short`. A volume may not make short
+    /// names by itself; without one the caller would prove nothing, so it fails.
+    fn assert_short_name(dir: &Path, long: &str, short: &str) {
+        if !dir.join(short).exists() {
+            let set = std::process::Command::new("fsutil")
+                .args(["file", "setshortname"])
+                .arg(dir.join(long))
+                .arg(short)
+                .output()
+                .expect("run fsutil");
+            assert!(
+                dir.join(short).exists(),
+                "this test needs a volume with short names: {set:?}"
+            );
+        }
+        assert!(
+            crate::same_fs::same_directory(&dir.join(long), &dir.join(short)),
+            "{short} is another directory than {long}"
+        );
+    }
+
+    /// A short name is the same place as its long name, for the destination and
+    /// for a directory above it. A neighbour with a similar one is not.
+    #[test]
+    fn a_short_name_of_the_destination_is_recognised() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let above = temp.path().join("directory above the destination");
+        let root = above.join("destination with a long name");
+        fs::create_dir_all(root.join("real")).expect("real");
+        fs::create_dir_all(above.join("outside")).expect("outside");
+        symlink_dir(r"..\outside", root.join("link with a long name")).expect("link");
+        assert_short_name(temp.path(), "directory above the destination", "DIRECT~1");
+        assert_short_name(&above, "destination with a long name", "DESTIN~1");
+        fs::create_dir_all(above.join("destination of another run")).expect("neighbour");
+        assert_short_name(&above, "destination of another run", "DESTIN~2");
+        let spellings = [
+            root.clone(),
+            fs::canonicalize(&root).expect("long names only"),
+            above.join("DESTIN~1"),
+            above.join("destin~1"),
+            temp.path().join(r"DIRECT~1\destination with a long name"),
+            temp.path().join(r"DIRECT~1\DESTIN~1"),
+        ];
+        for entered in &spellings {
+            crate::confinement::set_entered_destination(entered).expect("enter");
+            for spelling in &spellings {
+                let row = format!("{} in {}", spelling.display(), entered.display());
+                for outside in [Outside::Allowed, Outside::Refused] {
+                    let entry = spelling.join("link with a long name").join("f");
+                    let error = resolve(&entry, outside).expect_err(&row);
+                    assert_eq!(error.raw_os_error(), Some(REFUSED), "{row}");
+                }
+                resolve(&spelling.join("real").join("f"), Outside::Refused).expect(&row);
+            }
+            for neighbour in ["DESTIN~2", "destination of another run", "outside"] {
+                let path = above.join(neighbour).join("f");
+                assert!(resolve(&path, Outside::Refused).is_err(), "{neighbour}");
+                assert_eq!(resolve(&path, Outside::Allowed).expect(neighbour), path);
+            }
+        }
+        crate::confinement::clear_entered_destination();
+    }
+
     #[test]
     fn a_loop_of_links_is_refused() {
         let (_temp, root) = fixture();
