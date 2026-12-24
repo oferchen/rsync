@@ -1,0 +1,50 @@
+# Temporary: measures file copies through handles. Not for master.
+name: Windows handle copy (temporary)
+
+on:
+  push:
+    branches: [test/windows-linked-destination]
+    paths:
+      - .github/workflows/tmp-windows-handle-copy.yml
+      - tools/windows_handle_copy.rs
+
+permissions:
+  contents: read
+
+jobs:
+  copy:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        shell: pwsh
+        run: |
+          rustc --version
+          rustc --edition 2024 -O tools/windows_handle_copy.rs -o "$env:RUNNER_TEMP\hc.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [Environment]::OSVersion.Version.ToString()
+          Get-Volume | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
+          Get-MpComputerStatus | Format-List RealTimeProtectionEnabled
+      - name: Entry operations relative to a held directory (NTFS)
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\hc.exe" probe "$env:RUNNER_TEMP\probe"
+          exit $LASTEXITCODE
+      - name: Copies on NTFS
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\hc.exe" copy "$env:RUNNER_TEMP\copy" 9
+          exit $LASTEXITCODE
+      - name: Copies on ReFS
+        shell: pwsh
+        run: |
+          $vhd = "$env:RUNNER_TEMP\refs.vhdx"
+          "create vdisk file=`"$vhd`" maximum=12000 type=expandable`nselect vdisk file=`"$vhd`"`nattach vdisk`ncreate partition primary`nassign letter=R" | Set-Content -Encoding ascii "$env:RUNNER_TEMP\dp.txt"
+          diskpart /s "$env:RUNNER_TEMP\dp.txt"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Format-Volume -DriveLetter R -FileSystem ReFS -Confirm:$false | Format-Table DriveLetter, FileSystem, Size, SizeRemaining
+          & "$env:RUNNER_TEMP\hc.exe" probe R:\probe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\hc.exe" copy R:\copy 9
+          exit $LASTEXITCODE
