@@ -131,6 +131,10 @@ pub fn linkat(
 ///
 /// upstream: syscall.c:1493-1495 do_mknod_at() - mknodat() on the walked parent
 pub fn mknodat(dirfd: BorrowedFd<'_>, name: &OsStr, mode: u32, dev: u64) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-seams"))]
+    if let Some(error) = crate::test_seams::mknodat_failure() {
+        return Err(error);
+    }
     let c_name =
         CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
 

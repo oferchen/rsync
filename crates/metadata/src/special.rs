@@ -832,6 +832,27 @@ mod tests {
         assert_eq!(fs::read(&path).expect("file kept"), b"kept");
     }
 
+    // These errors stand for the name or its directory. A second call by path
+    // could only succeed in another place, so none is made.
+    #[cfg(unix)]
+    #[test]
+    fn no_second_call_follows_an_error_about_the_name() {
+        use fast_io::errno::{EACCES, EEXIST, ELOOP};
+
+        let temp = test_support::create_tempdir();
+        let path = temp.path().join("node");
+        for errno in [EACCES, EEXIST, ELOOP] {
+            for is_socket in [false, true] {
+                let error = create_special_node(&path, 0o600, is_socket, |_, _| {
+                    Err(io::Error::from_raw_os_error(errno))
+                })
+                .expect_err("the first error is final");
+                assert_eq!(error.source_error().raw_os_error(), Some(errno));
+                assert!(fs::symlink_metadata(&path).is_err(), "{errno} {is_socket}");
+            }
+        }
+    }
+
     // upstream returns the fallback's errno, not mknod's: mkfifo over an
     // existing name reports EEXIST although mknod said EPERM.
     #[cfg(unix)]
