@@ -879,3 +879,43 @@ fn a_swapped_destination_link_does_not_open_a_mount_point() {
         }
     }
 }
+
+/// Under `-x` a directory is deleted only when its device is known. Without
+/// search permission on its parent it can be listed but not looked up, so
+/// nothing says that it is no mount point: it is kept, not counted, and the
+/// failed lookup makes the run exit 23. A dry run shows the decision alone,
+/// since a real removal would fail on the same permission.
+///
+/// upstream: flist.c:1696-1699 `make_file()` - `readlink_stat(%s) failed` and
+/// `io_error |= IOERR_GENERAL`; the entry never enters the dirlist.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_looked_up_is_not_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        eprintln!("skipped: root is never refused a lookup");
+        return;
+    }
+    let set_mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    for (mode, deleted) in [(0o700, 1), (0o600, 0)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path();
+        let parent = dest.join("top/parent");
+        std::fs::create_dir_all(parent.join("extra")).unwrap();
+        let mut config = config(dest, Timing::During);
+        config.flags.dry_run = true;
+        let mut ctx = receiver(config, vec![top("top"), dir("top/parent")]);
+        mount(&mut ctx, dest, &[]);
+
+        set_mode(&parent, mode);
+        let stats = sweep(&mut ctx, dest, Timing::During);
+        set_mode(&parent, 0o700);
+
+        assert_eq!(stats.delete_stats.dirs, deleted, "mode {mode:o}");
+        let failed = ctx.delete_io_error.get() & crate::generator::io_error_flags::IOERR_GENERAL;
+        assert_eq!(failed != 0, deleted == 0, "mode {mode:o}");
+    }
+}
