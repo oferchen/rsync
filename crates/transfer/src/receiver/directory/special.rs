@@ -283,6 +283,19 @@ impl ReceiverContext {
                     }
                 }
 
+                // Apple's mknodat(2) makes no socket, so a nested one is known
+                // to fail. A --fake-super placeholder is a regular file.
+                let skips_socket = entry.file_type() == FileType::Socket
+                    && !self.config.fake_super
+                    && metadata::socket_creation_unsupported(relative_path);
+                // What stands at the name stays then, except a directory.
+                // upstream: generator.c:2512-2526 - only `dir_in_the_way` is
+                // deleted before the node is tried
+                if skips_socket && existing.as_ref().is_some_and(|old| !old.is_dir()) {
+                    self.warn_socket_skipped(writer, dest_dir, &node_path);
+                    continue;
+                }
+
                 // upstream: generator.c:2132 atomic_create(..., del_for_flag) -
                 // one decision for the obstacle: rmdir a directory, back up or
                 // unlink anything else. The refusal is reported inside, so a
@@ -310,12 +323,7 @@ impl ReceiverContext {
                     continue;
                 }
 
-                // Apple's mknodat(2) makes no socket, so a nested one is known
-                // to fail. A --fake-super placeholder is a regular file.
-                if entry.file_type() == FileType::Socket
-                    && !self.config.fake_super
-                    && metadata::socket_creation_unsupported(relative_path)
-                {
+                if skips_socket {
                     self.warn_socket_skipped(writer, dest_dir, &node_path);
                     continue;
                 }

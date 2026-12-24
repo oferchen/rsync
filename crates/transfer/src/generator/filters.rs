@@ -406,7 +406,9 @@ impl GeneratorContext {
             .cloned()
             .unwrap_or_else(|| PathBuf::from("."));
 
-        let filenames = if self.config.file_selection.files_from_stdin {
+        let filenames = if let Some(names) = &self.config.file_selection.files_from_names {
+            names.clone()
+        } else if self.config.file_selection.files_from_stdin {
             // upstream: options.c:2678-2679 - the pushing client's own stdin,
             // read with the local-file rules (flist.c:2790 leaves
             // `reading_remotely` false).

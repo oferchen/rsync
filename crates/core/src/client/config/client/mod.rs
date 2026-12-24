@@ -10,8 +10,8 @@ use compress::zlib::CompressionLevel;
 use super::builder::ClientConfigBuilder;
 use super::{
     AddressMode, BandwidthLimit, BindAddress, CompressRequest, CompressionSetting, DeleteMode,
-    FilesFromSource, FilterRuleSpec, IconvSetting, ReferenceDirectory, StrongChecksumChoice,
-    TcpFastOpenMode, TransferTimeout,
+    FilesFromSource, FilterRuleSpec, IconvSetting, ListedNames, ReferenceDirectory,
+    StrongChecksumChoice, TcpFastOpenMode, TransferTimeout,
 };
 
 /// Configuration describing the requested client operation.
@@ -326,6 +326,7 @@ pub struct ClientConfig {
     pub(super) files_from: FilesFromSource,
     pub(super) from0: bool,
     pub(super) empty_file_list: bool,
+    pub(super) listed_names: Option<ListedNames>,
     pub(super) no_motd: bool,
     /// Pre-loaded password override for daemon authentication.
     ///
@@ -545,6 +546,7 @@ impl Default for ClientConfig {
             files_from: FilesFromSource::None,
             from0: false,
             empty_file_list: false,
+            listed_names: None,
             no_motd: false,
             password_override: None,
             remote_options: Vec::new(),
