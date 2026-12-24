@@ -74,8 +74,8 @@ use std::path::{Path, PathBuf};
 
 use super::cleanup::{
     HeldDir, clear_make_room_contents_capped, grant_owner_write_before_delete, is_dir_not_empty,
-    is_unlisted_mount_point, listing_omits_mount_points, note_unlisted_mount_point,
-    owner_write_grant,
+    is_unlisted_mount_point, listing_omits_mount_points, may_be_mount_point,
+    note_unlisted_mount_point, owner_write_grant,
 };
 use crate::local_copy::{CopyContext, LocalCopyError};
 
@@ -209,7 +209,9 @@ fn peel_or_probe(
             owner_write_grant(&metadata, context.options().am_root_nonzero()),
         );
     }
-    if !recurse {
+    // A mount point can never be removed, so its files would be lost for
+    // nothing: it is only probed, as without DEL_RECURSE.
+    if !recurse || may_be_mount_point(context, destination) {
         let listing = probe_directory(context, destination, relative)?;
         for name in &listing.unlisted_mount_points {
             note_unlisted_mount_point(name);

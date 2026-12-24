@@ -62,6 +62,19 @@ pub fn metadata(path: &Path) -> io::Result<EntryMetadata> {
     std::fs::metadata(path).map(EntryMetadata::Std)
 }
 
+/// The directory that holds `path`: `.` for a name without a directory part,
+/// where [`Path::parent`] gives an empty path that no call accepts.
+#[must_use]
+pub fn directory_of(path: &Path) -> Option<&Path> {
+    path.parent().map(|parent| {
+        if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        }
+    })
+}
+
 /// `open(2)` of a destination path with `flags` and `mode`, anchored on the
 /// pinned destination. `O_CLOEXEC` is always added.
 ///
@@ -413,4 +426,23 @@ pub fn with_anchored_path<T>(path: &Path, call: impl FnOnce(Option<&Path>) -> T)
         return call(None);
     }
     call(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{directory_of, metadata};
+    use std::path::Path;
+
+    /// A caller compares an entry with the directory that holds it, so that
+    /// directory must be one that can be looked up, also for a bare name.
+    #[test]
+    fn the_directory_of_a_bare_name_can_be_looked_up() {
+        let bare = directory_of(Path::new("a")).expect("a directory");
+        assert_eq!(bare, Path::new("."));
+        assert!(metadata(bare).expect("stat").is_dir());
+        for (path, directory) in [("d/a", "d"), ("./a", "."), ("/a", "/")] {
+            assert_eq!(directory_of(Path::new(path)), Some(Path::new(directory)));
+        }
+        assert_eq!(directory_of(Path::new("/")), None);
+    }
 }

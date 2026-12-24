@@ -1380,6 +1380,24 @@ impl ReceiverContext {
         pass.or_else(|| self.dest_device(dest_dir, true))
     }
 
+    /// Whether the directory at `path`, which stands in the way of another file
+    /// type, may be a mount point under `--one-file-system`.
+    ///
+    /// It is compared with its own parent directory, not with
+    /// [`Self::make_room_device`]: that can be the destination root's
+    /// filesystem, and an ordinary directory below a mount point differs from
+    /// it. A directory that cannot be looked up may be one.
+    #[cfg(unix)]
+    fn may_be_mount_point(&self, path: &Path) -> bool {
+        if self.config.flags.one_file_system == 0 {
+            return false;
+        }
+        let own = self.dest_device(path, false);
+        let parent = fast_io::destination_at::directory_of(path)
+            .and_then(|parent| self.dest_device(parent, true));
+        own.is_none() || own != parent
+    }
+
     /// The content directories of the whole list at which the delete pass
     /// changes device, in list order, each with its new device. Empty when an
     /// earlier I/O error keeps the pass from running.
@@ -2715,6 +2733,10 @@ impl ReceiverContext {
     /// and raises IOERR_GENERAL for the rest of the run, as `get_dirlist()`
     /// does, so later delete passes skip their deletions.
     ///
+    /// Under `--one-file-system` a directory that is itself a mount point is
+    /// left as it is and `Ok(false)` returned: it cannot be removed, so its
+    /// files would be lost for nothing. rsync 3.5.2 empties it first.
+    ///
     /// # Upstream Reference
     ///
     /// - `generator.c:1629` / `generator.c:2481` - `delete_mode || force_delete ? DEL_RECURSE : 0`
@@ -2731,6 +2753,10 @@ impl ReceiverContext {
         #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
         writer: &mut W,
     ) -> io::Result<bool> {
+        #[cfg(unix)]
+        if self.may_be_mount_point(path) {
+            return Ok(false);
+        }
         let mut state = CappedDeleteState {
             dest_dir,
             #[cfg(unix)]

@@ -152,6 +152,36 @@ pub(super) fn is_unlisted_mount_point(
         )
 }
 
+/// Whether the directory at `path`, which stands in the way of another file
+/// type, may be a mount point under `--one-file-system`.
+///
+/// It is compared with its own parent directory, not with
+/// `make_room_device()`: that can be the destination root's filesystem, and an
+/// ordinary directory below a mount point differs from it. A directory that
+/// cannot be looked up may be one, so nothing in it is deleted.
+///
+/// rsync 3.5.2 has no such check: delete.c:141-149 looks at the children only,
+/// so it empties the mounted directory and then fails to remove it.
+#[cfg(unix)]
+pub(super) fn may_be_mount_point(context: &CopyContext, path: &Path) -> bool {
+    if !context.one_file_system_enabled() {
+        return false;
+    }
+    let device = |path: &Path, metadata: io::Result<fast_io::EntryMetadata>| {
+        crate::local_copy::overrides::destination_device(path, &metadata.ok()?)
+    };
+    let own = device(path, fast_io::destination_at::symlink_metadata(path));
+    let parent = fast_io::destination_at::directory_of(path)
+        .and_then(|parent| device(parent, fast_io::destination_at::metadata(parent)));
+    own.is_none() || own != parent
+}
+
+/// No device ids to compare: nothing is a mount point.
+#[cfg(not(unix))]
+pub(super) fn may_be_mount_point(_context: &CopyContext, _path: &Path) -> bool {
+    false
+}
+
 /// upstream: flist.c:1722-1725 - `[%s] skipping mount-point dir %s`; the
 /// generator lists what it deletes.
 pub(super) fn note_unlisted_mount_point(name: &Path) {

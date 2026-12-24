@@ -530,6 +530,56 @@ fn an_ordinary_directory_in_the_way_on_a_mounted_operand_is_cleared() {
     }
 }
 
+/// A mount point at the name of a new file cannot be removed, so emptying it
+/// would lose its files and still not deliver the new one. rsync 3.5.2 does
+/// that; the refusal comes before the first deletion here. `top/x` is measured
+/// against `top`, so it is refused also when it is back on the root's
+/// filesystem, and an ordinary directory below a mount point is not
+/// (see the tests around this one).
+#[test]
+fn a_mount_point_at_the_name_of_a_file_keeps_its_files() {
+    let cells: [(&str, &[(&str, u64)]); 3] = [
+        ("x", &[("x", MOUNT)]),
+        ("top/x", &[("top/x", MOUNT)]),
+        ("top/x", &[("top", MOUNT), ("top/x", ROOT)]),
+    ];
+    for (name, mounts) in cells {
+        for level in [1, 2] {
+            for timing in TIMINGS {
+                let tmp = tempfile::tempdir().unwrap();
+                let dest = tmp.path();
+                let kept = [format!("{name}/in"), format!("{name}/d/in")];
+                populate(dest, &[&kept[0], &kept[1]]);
+                let mut config = config(dest, timing);
+                config.flags.one_file_system = level;
+                let mut ctx = receiver(config, vec![top("top"), file(name)]);
+                mount(&mut ctx, dest, mounts);
+
+                let cell = (name, mounts, level, timing);
+                assert!(!make_room(&ctx, dest, name), "{cell:?}");
+                for path in &kept {
+                    assert!(exists(dest, path), "{path} of {cell:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Without `-x` the filesystems do not matter, as in rsync 3.5.2.
+#[test]
+fn without_one_file_system_a_mount_point_in_the_way_is_emptied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path();
+    populate(dest, &["x/in"]);
+    let mut config = config(dest, Timing::During);
+    config.flags.one_file_system = 0;
+    let mut ctx = receiver(config, vec![file("x")]);
+    mount(&mut ctx, dest, &[("x", MOUNT)]);
+
+    make_room(&ctx, dest, "x");
+    assert!(!exists(dest, "x/in"));
+}
+
 /// `--delete-before` has listed `z` by the time `top/x` is replaced, so the
 /// root's device decides there; a pass during the walk is still in `top`.
 ///
