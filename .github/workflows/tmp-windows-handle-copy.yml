@@ -13,12 +13,8 @@ permissions:
 
 jobs:
   copy:
-    strategy:
-      fail-fast: false
-      matrix:
-        kind: [smb, big]
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Measure
@@ -26,15 +22,11 @@ jobs:
         run: |
           rustc --edition 2024 -O tools/windows_handle_copy.rs -o "$env:RUNNER_TEMP\hc.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "memory: $((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)"
-          $drive = $env:RUNNER_TEMP.Substring(0, 2)
+          "=== local"
+          & "$env:RUNNER_TEMP\hc.exe" probe "$env:RUNNER_TEMP\local"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory "$env:RUNNER_TEMP\m" | Out-Null
-          $dir = "$env:RUNNER_TEMP\m"
-          if ('${{ matrix.kind }}' -eq 'smb') {
-            New-SmbShare -Name m -Path $dir -FullAccess Everyone | Format-Table Name, Path
-            $dir = '\\localhost\m'
-            & "$env:RUNNER_TEMP\hc.exe" probe "$dir\probe"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          & "$env:RUNNER_TEMP\hc.exe" copy "$dir\copy" "\\.\$drive" '${{ matrix.kind }}'
+          New-SmbShare -Name m -Path "$env:RUNNER_TEMP\m" -FullAccess Everyone | Out-Null
+          "=== share"
+          & "$env:RUNNER_TEMP\hc.exe" probe '\\localhost\m\probe'
           exit $LASTEXITCODE

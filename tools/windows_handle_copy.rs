@@ -556,7 +556,7 @@ fn names(p: &Path) -> String {
 /// directory became a junction in place, and after it was moved and a junction
 /// took its name.
 fn probe(root: &Path) -> io::Result<()> {
-    let ops = ["create", "mkdir", "rename in", "link in", "junction", "delete", "read dir", "times", "named stream", "list streams", "handle rename Win32"];
+    let ops = ["is it a link", "is it a link, attributes only", "reopen by empty name", "create", "mkdir", "rename in", "link in", "junction", "delete", "read dir", "times", "named stream", "list streams", "handle rename Win32"];
     println!("state\toperation\tresult\toutside\theld directory");
     for state in ["plain", "junction in place", "moved"] {
         for (i, op) in ops.iter().enumerate() {
@@ -571,6 +571,7 @@ fn probe(root: &Path) -> io::Result<()> {
                 fs::write(a.join("keep"), b"inside")?;
             }
             let held = open_dir(&a)?;
+            let light = OpenOptions::new().access_mode(0x80).share_mode(SHARE_ALL).custom_flags(BACKUP).open(&a)?;
             let mut now = a.clone();
             if state == "junction in place" {
                 let w = OpenOptions::new().access_mode(0x100).share_mode(SHARE_ALL).custom_flags(BACKUP | OPEN_REPARSE).open(&a)?;
@@ -585,6 +586,9 @@ fn probe(root: &Path) -> io::Result<()> {
             let sync = O_SYNC | O_REPARSE;
             let source = || OpenOptions::new().access_mode(DELETE | SYNCHRONIZE | 0x180).share_mode(SHARE_ALL).open(base.join("tmp"));
             let result: io::Result<String> = (|| match *op {
+                "is it a link" => held.metadata().map(|m| format!("is_symlink={} is_dir={}", m.is_symlink(), m.is_dir())),
+                "is it a link, attributes only" => light.metadata().map(|m| format!("is_symlink={} is_dir={}; create: {:?}", m.is_symlink(), m.is_dir(), at(&light, "new", GENERIC_WRITE, FILE_CREATE, sync | O_NON_DIRECTORY).map(drop).map_err(|e| e.to_string()))),
+                "reopen by empty name" => list_by_handle(&at(&light, "", 0x1, FILE_OPEN, sync | O_DIRECTORY)?, 10, 104, 60).map(|v| format!("{v:?}")),
                 "create" => at(&held, "new", GENERIC_WRITE, FILE_CREATE, sync | O_NON_DIRECTORY).map(|_| "ok".into()),
                 "mkdir" => at(&held, "new", 0x100, FILE_CREATE, sync | O_DIRECTORY).map(|_| "ok".into()),
                 "rename in" => set_named(&source()?, &held, "new", 10).map(|()| "ok".into()),
@@ -597,10 +601,17 @@ fn probe(root: &Path) -> io::Result<()> {
                     let f = at(&held, "keep", DELETE, FILE_OPEN, sync)?;
                     let flags = 0x1u32 | 0x2 | 0x10;
                     // SAFETY: class 21 is FileDispositionInfoEx, one u32 of flags.
-                    if unsafe { SetFileInformationByHandle(f.as_raw_handle(), 21, (&raw const flags).cast(), 4) } == 0 {
+                    if unsafe { SetFileInformationByHandle(f.as_raw_handle(), 21, (&raw const flags).cast(), 4) } != 0 {
+                        return Ok("ok".into());
+                    }
+                    let first = last();
+                    let old = 1u8;
+                    // SAFETY: class 4 is FileDispositionInfo, one byte.
+                    if unsafe { SetFileInformationByHandle(f.as_raw_handle(), 4, (&raw const old).cast(), 1) } == 0 {
                         return Err(last());
                     }
-                    Ok("ok".into())
+                    drop(f);
+                    Ok(format!("ok with the older form, after {first}; name taken again: {:?}", at(&held, "keep", GENERIC_WRITE, FILE_CREATE, sync).map(drop).map_err(|e| e.to_string())))
                 }
                 // FileIdBothDirectoryInfo (10): name length at 60, name at 104.
                 "read dir" => list_by_handle(&held, 10, 104, 60).map(|v| format!("{v:?}")),
