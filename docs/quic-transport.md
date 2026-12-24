@@ -155,6 +155,13 @@ oc-rsync -av --quic --quic-ca ca-cert.pem host::module/path/ dest/
 oc-rsync -av --quic --quic-ca ca-cert.pem rsync://host/module/path/ dest/
 ```
 
+One pull can name several sources of one daemon. As with `rsync://`, each later
+source must name the same host, port and user, or no host at all
+(`quic://host/module/a quic:///module/b` or `::module/b`). Another host, port or
+user is refused with exit 1 before anything is connected, and so is a mix of
+`quic://` with `rsync://` or a leading `host::module`, even with `--quic`. The
+case of the scheme does not matter.
+
 | Flag | Meaning |
 |---|---|
 | `--quic` | Use QUIC for a daemon target |
