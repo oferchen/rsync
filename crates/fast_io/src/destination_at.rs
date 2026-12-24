@@ -69,6 +69,18 @@ pub fn resolve_entry(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
     }
 }
 
+/// Resolves a directory of the destination whose own attributes are to be set,
+/// its last name included, so that they are not set behind a link that leaves
+/// the destination.
+///
+/// # Errors
+///
+/// The refusal of a link ([`crate::is_symlink_refusal`]) or the lookup's error.
+#[cfg(windows)]
+pub fn resolve_directory(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
+    crate::win_dest_walk::resolve_directory(path)
+}
+
 /// [`symlink_metadata_secure`] for an entry of the destination; see
 /// [`resolve_entry`].
 ///
@@ -388,6 +400,8 @@ pub fn set_permissions(path: &Path, mode: u32) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
+        #[cfg(windows)]
+        let path = &*resolve_directory(path)?;
         let mut permissions = std::fs::metadata(path)?.permissions();
         permissions.set_readonly(mode & 0o200 == 0);
         std::fs::set_permissions(path, permissions)
@@ -413,6 +427,8 @@ pub fn set_mtime(path: &Path, mtime: filetime::FileTime) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
+        #[cfg(windows)]
+        let path = &*resolve_directory(path)?;
         crate::set_path_times(path, None, Some(mtime), true)
     }
 }

@@ -254,6 +254,55 @@ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
     report(wrong);
 }
 
+/// The linked directory itself keeps its time and its mode. rsync 3.5.2 says
+/// nothing about the refused time and exits 0; the refused mode is an error.
+#[test]
+fn the_linked_directory_keeps_its_time_and_mode() {
+    let mut wrong = Vec::new();
+    for link in LINKS {
+        for (args, code) in [
+            (["-rtK", "src/", "dest/"], 0),
+            (["-rpK", "src/", "dest/"], 23),
+            (["-rtpK", "src/", "dest/"], 23),
+        ] {
+            let temp = fixture(link);
+            let root = temp.path();
+            let sub = root.join("src").join("sub");
+            fs::remove_file(sub.join("n")).expect("remove n");
+            let old = filetime::FileTime::from_unix_time(1_000_000_000, 0);
+            filetime::set_file_mtime(&sub, old).expect("set time");
+            let mut permissions = fs::metadata(&sub).expect("stat").permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&sub, permissions.clone()).expect("read-only");
+            let state = || {
+                let found = fs::metadata(root.join("outside")).expect("stat outside");
+                (
+                    found.modified().expect("time"),
+                    found.permissions().readonly(),
+                )
+            };
+            let before = state();
+
+            let output = run(root, &args);
+
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let reported = stderr.lines().any(|line| {
+                line.contains("failed to set permissions on ") && line.ends_with(REFUSED)
+            });
+            if state() != before || output.status.code() != Some(code) || reported != (code == 23) {
+                wrong.push(format!(
+                    "{link:?} {args:?}: {before:?}, {:?}, {output:?}",
+                    state()
+                ));
+            }
+            // A read-only directory cannot be removed with the fixture.
+            permissions.set_readonly(false);
+            fs::set_permissions(&sub, permissions).expect("writable");
+        }
+    }
+    report(wrong);
+}
+
 /// The destination is checked in whatever way it is spelled.
 #[test]
 fn each_spelling_of_the_destination_is_checked() {
@@ -269,6 +318,8 @@ fn each_spelling_of_the_destination_is_checked() {
         "DRIVEdest",
         "FULL",
         r"\\?\FULL",
+        "DEST",
+        "UPPER",
         ".",
     ];
     for spelling in spellings {
@@ -284,7 +335,8 @@ fn each_spelling_of_the_destination_is_checked() {
             let full = dest.components().as_path().display().to_string();
             let operand = spelling
                 .replace("DRIVE", full.get(..2).expect("drive"))
-                .replace("FULL", &full);
+                .replace("FULL", &full)
+                .replace("UPPER", &full.to_uppercase());
             let source = root.join("src").display().to_string() + "/";
             let directory = if spelling == "." { &dest } else { root };
             let options = if link == "inside" {

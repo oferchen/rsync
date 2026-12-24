@@ -71,6 +71,34 @@ pub(super) fn apply_final_directory_metadata(
     } else {
         context.metadata_options()
     };
+    #[cfg(windows)]
+    if let Err(error) = fast_io::destination_at::resolve_directory(destination)
+        && fast_io::is_symlink_refusal(&error)
+    {
+        #[cfg(feature = "acl")]
+        let acls = preserve_acls;
+        #[cfg(not(feature = "acl"))]
+        let acls = false;
+        let mode_differs = metadata_options.permissions()
+            && fs::metadata(destination).is_ok_and(|found| {
+                found.permissions().readonly() != metadata.permissions().readonly()
+            });
+        // rsync 3.5.2 leaves a directory behind a link that leaves the
+        // destination as it is. It reports the refused mode; it says nothing
+        // about the refused time.
+        if acls || mode_differs {
+            crate::local_copy::report_generator_failure(
+                context,
+                &format!(
+                    "failed to set permissions on {}",
+                    crate::local_copy::full_fname(destination)
+                ),
+                &error,
+            );
+        }
+        return Ok(());
+    }
+
     // upstream: generator.c:1932 - the generator's set_file_attrs() on the
     // directory. A trailing-slash source root is the flist entry `.`, which
     // full_fname() renders as `<dest>/.`.
@@ -443,7 +471,7 @@ fn apply_relative_intermediate_dir_mtimes(
             _ => continue,
         };
 
-        let Ok(dst_meta) = fast_io::destination_at::symlink_metadata_secure(&dst_dir) else {
+        let Ok(dst_meta) = fast_io::destination_at::entry_metadata(&dst_dir) else {
             continue;
         };
         if !dst_meta.file_type().is_dir() {

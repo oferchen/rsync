@@ -66,6 +66,25 @@ pub(crate) fn resolve(path: &Path, outside: Outside) -> io::Result<Cow<'_, Path>
     Ok(Cow::Owned(walk(&root, parent)?.join(leaf)))
 }
 
+/// `path`, a directory of the destination, with every link resolved, its own
+/// name included.
+///
+/// It is `path` itself in the cases named at [`resolve`], and when it is not
+/// below the entered destination.
+///
+/// # Errors
+///
+/// The refusal of a link that leaves the destination, or a lookup's error.
+pub(crate) fn resolve_directory(path: &Path) -> io::Result<Cow<'_, Path>> {
+    if crate::confinement::session_optout_allowed() {
+        return Ok(Cow::Borrowed(path));
+    }
+    match crate::confinement::place_in_destination(path) {
+        Placement::Below(root, relative) => walk(&root, &relative).map(Cow::Owned),
+        Placement::Outside | Placement::NotEntered => Ok(Cow::Borrowed(path)),
+    }
+}
+
 /// The directory `relative` names below `root`, free of links.
 fn walk(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     let mut current = root.to_path_buf();
@@ -197,6 +216,9 @@ mod tests {
             format!("{drive}root"),
             full.display().to_string(),
             format!(r"\\?\{}", full.display()),
+            "ROOT".to_owned(),
+            full.display().to_string().to_uppercase(),
+            full.display().to_string().to_lowercase(),
         ];
         for entered in &spellings {
             crate::confinement::set_entered_destination(Path::new(entered)).expect("enter");
@@ -208,6 +230,9 @@ mod tests {
                 }
                 let entry = Path::new(spelling).join("real").join("f");
                 resolve(&entry, Outside::Refused).expect(spelling);
+                let link = Path::new(spelling).join("link");
+                assert!(resolve_directory(&link).is_err(), "{entered} {spelling}");
+                resolve_directory(Path::new(spelling)).expect(spelling);
             }
             for elsewhere in [r"outside\old", r"root\..\outside\old", "rootless"] {
                 let path = Path::new(elsewhere);

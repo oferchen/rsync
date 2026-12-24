@@ -29,7 +29,7 @@ pub(crate) fn destination_directory_metadata(
     entered_root: Option<&Path>,
     path: &Path,
 ) -> io::Result<fast_io::EntryMetadata> {
-    let existing = fast_io::destination_at::symlink_metadata_secure(path)?;
+    let existing = fast_io::destination_at::entry_metadata(path)?;
     Ok(follow_transfer_root(entered_root, path, existing))
 }
 

@@ -1618,7 +1618,7 @@ fn emit_relative_implied_parents(
         let existing_meta = if context.entry_parent_pending(&destination_dir) {
             None
         } else {
-            fast_io::destination_at::symlink_metadata_secure(&destination_dir)
+            fast_io::destination_at::entry_metadata(&destination_dir)
                 .ok()
                 .filter(|meta| meta.file_type().is_dir())
         };

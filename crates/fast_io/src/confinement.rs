@@ -346,7 +346,9 @@ pub fn clear_entered_destination() {
 /// Places `path` in relation to the entered destination.
 ///
 /// A path that is spelled in another way than the destination (`dst` against
-/// `.\dst`, `C:dst` or `\\?\C:\dir\dst`) is compared in full.
+/// `.\dst`, `C:dst` or `\\?\C:\dir\dst`) is compared in full. Names that
+/// differ are not proof of another directory, because Windows ignores case and
+/// has short names, so the directory at the same depth is compared by identity.
 #[cfg(windows)]
 pub(crate) fn place_in_destination(path: &Path) -> Placement {
     let entered = ENTERED_DESTINATION
@@ -356,10 +358,33 @@ pub(crate) fn place_in_destination(path: &Path) -> Placement {
         return Placement::NotEntered;
     };
     remainder_beneath(&entered.literal, path)
-        .or_else(|| remainder_beneath(&entered.full, &full_path(path).ok()?))
+        .or_else(|| {
+            let full = full_path(path).ok()?;
+            remainder_beneath(&entered.full, &full)
+                .or_else(|| remainder_by_identity(&entered.full, &full))
+        })
         .map_or(Placement::Outside, |relative| {
             Placement::Below(entered.literal.clone(), relative)
         })
+}
+
+/// The part of `path` below `root` when the names of `path` down to the depth
+/// of `root` lead to the same directory. Both are full paths.
+#[cfg(windows)]
+fn remainder_by_identity(root: &Path, path: &Path) -> Option<PathBuf> {
+    let depth = root.components().count();
+    let mut components = path.components();
+    let candidate: PathBuf = components.by_ref().take(depth).collect();
+    if candidate.components().count() != depth || !crate::same_fs::same_directory(root, &candidate)
+    {
+        return None;
+    }
+    let relative = components.as_path();
+    Some(if relative.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        relative.to_path_buf()
+    })
 }
 
 /// `path` from its drive or share on, without `.`, `..` and the `\\?\` form.

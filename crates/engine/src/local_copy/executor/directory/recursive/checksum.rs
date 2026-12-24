@@ -82,7 +82,7 @@ pub(crate) fn collect_file_pairs_for_checksum(
         // confined walk keeps a file behind a leaving `--keep-dirlinks` symlink
         // out of the cache: copy_file() takes a cached entry without a lookup
         // of its own, so the refusal has to happen here.
-        let dest_metadata = match fast_io::destination_at::symlink_metadata_secure(&target_path) {
+        let dest_metadata = match fast_io::destination_at::entry_metadata(&target_path) {
             Ok(meta) if meta.file_type().is_file() => meta,
             _ => continue, // Skip if destination doesn't exist or isn't a regular file
         };
