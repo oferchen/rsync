@@ -128,8 +128,8 @@ impl NameConverter {
     /// answers queries on the same pipe.
     ///
     /// upstream: clientserver.c:1189-1190
-    fn from_hook(hook: PendingHook, request: &str, client_args: &[String]) -> Self {
-        let (process, stdin, stdout) = hook.release(request, client_args);
+    fn from_hook(hook: PendingHook, request: &HookRequest) -> Self {
+        let (process, stdin, stdout) = hook.release(request);
         process.leave();
         Self::new(stdin.into(), stdout.into())
     }

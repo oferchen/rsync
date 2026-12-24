@@ -130,8 +130,7 @@ impl PendingHook {
     /// upstream: clientserver.c:615-639 `write_pre_exec_args()`
     fn release(
         self,
-        request: &str,
-        client_args: &[String],
+        request: &HookRequest,
     ) -> (WaitingHookProcess, io::PipeWriter, io::PipeReader) {
         let Self {
             mut sender,
@@ -139,7 +138,7 @@ impl PendingHook {
             process,
         } = self;
         let mut message = Vec::new();
-        for text in std::iter::once(request).chain(client_args.iter().map(String::as_str)) {
+        for text in std::iter::once(&request.request).chain(&request.arguments) {
             message.extend_from_slice(text.as_bytes());
             message.push(0);
         }
@@ -152,10 +151,10 @@ impl PendingHook {
     /// does.
     ///
     /// upstream: clientserver.c:641-690 `finish_pre_exec()`
-    fn finish(self, request: &str, client_args: &[String]) -> io::Result<Option<String>> {
+    fn finish(self, request: &HookRequest) -> io::Result<Option<String>> {
         use std::os::unix::process::ExitStatusExt;
 
-        let (process, sender, output) = self.release(request, client_args);
+        let (process, sender, output) = self.release(request);
         drop(sender);
         let output = read_pre_exec_output(output);
         let status = process.wait()?;

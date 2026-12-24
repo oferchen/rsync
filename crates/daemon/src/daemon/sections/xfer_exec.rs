@@ -57,8 +57,8 @@ struct XferExecContext<'a> {
     /// Numbered client arguments for `RSYNC_ARG0`, `RSYNC_ARG1`, etc.
     ///
     /// upstream: clientserver.c:574-582 `start_pre_exec()` - the child sets
-    /// `RSYNC_ARG<n>` for each argument `write_pre_exec_args()` (:611) sent. `RSYNC_ARG0` is typically the
-    /// server command name (`rsync`), `RSYNC_ARG1..N` are the remaining args.
+    /// `RSYNC_ARG<n>` for each argument `write_pre_exec_args()` (:611) sent. See
+    /// [`HookRequest`].
     client_args: &'a [String],
 }
 

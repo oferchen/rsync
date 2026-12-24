@@ -51,6 +51,72 @@ fn daemon_request(client_args: &[String]) -> Option<String> {
     request
 }
 
+/// What `pre-xfer exec` and the name converter learn about a request: the
+/// values of `RSYNC_REQUEST` and `RSYNC_ARG<n>`.
+#[derive(Debug, Default)]
+struct HookRequest {
+    request: String,
+    arguments: Vec<String>,
+}
+
+impl HookRequest {
+    /// Builds both values from the client's argument vector.
+    ///
+    /// `module_root` is where the session finds the module now. `sanitize`
+    /// says whether paths are taken relative to it, as opposed to a module
+    /// that is the root of a chroot.
+    ///
+    /// upstream: io.c:1500-1532 `read_args()` puts `rsyncd` first and passes
+    /// each line after the `.` through `glob_expand_module()`
+    /// (util1.c:884-917), which removes the module's name.
+    /// clientserver.c:619-620 names a missing request.
+    fn new(
+        client_args: &[String],
+        module_name: &str,
+        module_root: &std::path::Path,
+        sanitize: bool,
+    ) -> Self {
+        let options = client_args.iter().position(|arg| arg == ".");
+        let options = options.map_or(client_args.len(), |dot| dot + 1);
+        let mut arguments = vec!["rsyncd".to_owned()];
+        arguments.extend_from_slice(&client_args[..options]);
+        for tail in extract_module_relative_paths(client_args, module_name) {
+            for path in expand_hook_path(module_root, &tail) {
+                arguments.push(match path.as_str() {
+                    _ if sanitize => path,
+                    "." => "/".to_owned(),
+                    _ => format!("/{path}"),
+                });
+            }
+        }
+        Self {
+            request: daemon_request(client_args).unwrap_or_else(|| EARLY_EXEC_REQUEST.to_owned()),
+            arguments,
+        }
+    }
+}
+
+/// Cleans a path below the module and expands its wildcards. A pattern that
+/// matches nothing is kept.
+///
+/// upstream: util1.c:835-881 `glob_expand()`
+fn expand_hook_path(module_root: &std::path::Path, tail: &str) -> Vec<String> {
+    let path = filters::sanitize_path::sanitize_path_keep_dot_dirs(tail);
+    if !tail_has_glob_metachar(&path) {
+        return vec![path];
+    }
+    let matches: Vec<String> = expand_relative_glob(module_root, &path)
+        .iter()
+        .filter_map(|found| found.strip_prefix(module_root).ok()?.to_str())
+        .map(str::to_owned)
+        .collect();
+    if matches.is_empty() {
+        vec![path]
+    } else {
+        matches
+    }
+}
+
 /// Renders upstream's per-request daemon log line.
 ///
 /// upstream: clientserver.c:1212-1223 - two arms keyed on whether the session
@@ -116,6 +182,42 @@ mod daemon_request_line_tests {
 
     fn peer() -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(10, 0, 0, 7))
+    }
+
+    // WHY: a hook decides by these values which paths a client may have. Each
+    // row was measured with rsync 3.5.2, without a chroot and with one.
+    #[test]
+    fn a_hook_learns_the_request_and_the_paths_below_the_module() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for name in ["a", "b"] {
+            std::fs::create_dir(dir.path().join(name)).expect("mkdir");
+            std::fs::write(dir.path().join(name).join("x"), "").expect("file");
+        }
+        for (operands, plain, chrooted) in [
+            (&["m/a/x"][..], &["a/x"][..], &["/a/x"][..]),
+            (&["m/"], &["."], &["/"]),
+            (&["m/a/"], &["a/"], &["/a/"]),
+            (&["m/a/x", "m/b"], &["a/x", "b"], &["/a/x", "/b"]),
+            (&["m/*/x"], &["a/x", "b/x"], &["/a/x", "/b/x"]),
+            (&["m/no*"], &["no*"], &["/no*"]),
+            (&["m/a/./x"], &["a/./x"], &["/a/./x"]),
+            (&["m/./a//x"], &["./a/x"], &["/./a/x"]),
+            (&["m/a/../b"], &["b"], &["/b"]),
+            (&["m/../b"], &["b"], &["/b"]),
+            (&["m/mm"], &["mm"], &["/mm"]),
+        ] {
+            let options = ["--server", "--sender", "-r", "."];
+            let argv = args(&[&options, operands].concat());
+            for (sanitize, paths) in [(true, plain), (false, chrooted)] {
+                let seen = HookRequest::new(&argv, "m", dir.path(), sanitize);
+                assert_eq!(seen.request, operands.join(" "));
+                let expected = [&["rsyncd"], &options[..], paths].concat();
+                assert_eq!(seen.arguments, expected, "{operands:?} {sanitize}");
+            }
+        }
+        let seen = HookRequest::new(&args(&["--server", "."]), "m", dir.path(), true);
+        assert_eq!(seen.request, "(NONE)");
+        assert_eq!(seen.arguments, ["rsyncd", "--server", "."]);
     }
 
     /// The shape every `daemon-*` testsuite cell drives: options, the `.`

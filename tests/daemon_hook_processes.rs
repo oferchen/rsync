@@ -10,7 +10,7 @@
 
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -273,6 +273,120 @@ fn every_hook_sees_the_same_session() {
         assert!(
             pre.starts_with(&format!("{post} m")),
             "{cell}: {pre}, {post}"
+        );
+    }
+}
+
+// WHY: a hook that refuses some paths let every client in, because it saw only
+// the module's name.
+#[test]
+fn a_pre_xfer_hook_can_refuse_a_path() {
+    for program in programs() {
+        let lab = Lab::new();
+        fs::create_dir(lab.path("out")).expect("mkdir");
+        for file in ["mod/open", "mod/private"] {
+            fs::write(lab.path(file), "data").expect("file");
+        }
+        let seen = lab.reporting("seen", "echo $RSYNC_REQUEST $RSYNC_ARG0 $RSYNC_ARG1");
+        let lines = format!(
+            "use chroot = no\npre-xfer exec = {seen}; case $RSYNC_REQUEST in m/private*) exit 1;; esac\n"
+        );
+        let server = lab.serve(&program, &lines, &[], devnull());
+        for (name, allowed) in [("open", true), ("private", false)] {
+            let status = lab
+                .client(&program)
+                .arg(format!("rsync://127.0.0.1:{}/m/{name}", server.port()))
+                .arg("out/")
+                .status()
+                .expect("client");
+            let cell = format!("{} {name}", program.display());
+            assert_eq!(status.success(), allowed, "{cell}");
+            assert_eq!(lab.path("out").join(name).exists(), allowed, "{cell}");
+            let seen = lab.report("seen").expect("report");
+            assert_eq!(seen, format!("m/{name} rsyncd --server"), "{cell}");
+        }
+        server.finish().expect("session");
+    }
+}
+
+/// Names the module as a client and sends `options` with no path after them.
+fn request_without_a_path(server: &InetdServer, options: &str) {
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port())).expect("connect");
+    let limit = Some(Duration::from_secs(120));
+    stream.set_read_timeout(limit).expect("timeout");
+    let text = format!("@RSYNCD: 32.0 sha512 sha256 sha1 md5 md4\nm\n{options}\0.\0\0");
+    stream.write_all(text.as_bytes()).expect("request");
+    stream.shutdown(Shutdown::Write).expect("shutdown");
+    // How the session ends does not matter here, only that it does.
+    let _ = stream.read_to_end(&mut Vec::new());
+}
+
+// WHY: administrators write hooks for the values that rsync gives them.
+#[test]
+fn the_hooks_learn_the_same_request_from_both_programs() {
+    // The text ends with the name that takes it past 1024 bytes.
+    let long: Vec<String> = (0..40).map(|n| format!("m/{n:040}")).collect();
+    let long: Vec<&str> = long.iter().map(String::as_str).collect();
+    let all = "echo \"$RSYNC_REQUEST\"; env | grep ^RSYNC_ARG | sort -V";
+    for (option, paths, push) in [
+        ("-r", &["m/d/x"][..], false),
+        ("-r", &["m/d/x", "m/one"], false),
+        ("-r", &["m/"], false),
+        ("-r", &["m/o*"], false),
+        ("-r", &["m/d/../one"], false),
+        ("-rs", &["m/d/x", "m/o*"], false),
+        ("-r", &long, false),
+        ("-r", &["m/d/"], true),
+        ("-r", &[], false),
+    ] {
+        let mut seen = Vec::new();
+        for program in programs() {
+            let lab = Lab::new();
+            for dir in ["mod/d", "out"] {
+                fs::create_dir(lab.path(dir)).expect("mkdir");
+                fs::set_permissions(lab.path(dir), Permissions::from_mode(0o777)).expect("chmod");
+            }
+            for file in ["mod/d/x", "mod/one"] {
+                fs::write(lab.path(file), "data").expect("file");
+            }
+            let lines = format!(
+                "use chroot = no\npre-xfer exec = {}\nname converter = {}; {ANSWER_ALL}\n",
+                lab.reporting("pre", all),
+                lab.reporting("converter", all),
+            );
+            let server = lab.serve(&program, &lines, &[], devnull());
+            if paths.is_empty() {
+                request_without_a_path(&server, "--server\0--sender\0-r");
+            } else {
+                let mut client = lab.client(&oc_rsync_bin());
+                client.arg(option);
+                if push {
+                    client.arg("src/");
+                }
+                for path in paths {
+                    client.arg(format!("rsync://127.0.0.1:{}/{path}", server.port()));
+                }
+                if !push {
+                    client.arg("out/");
+                }
+                // Some of the names do not exist.
+                client.status().expect("client");
+            }
+            server.finish().expect("session");
+            let pre = lab.report("pre").expect("pre-xfer exec");
+            let converter = wait_for("the converter", || lab.report("converter"));
+            assert_eq!(pre, converter, "{} {paths:?}", program.display());
+            seen.push(pre);
+        }
+        let request = seen[0].lines().next().expect("request");
+        if paths.is_empty() {
+            assert_eq!(request, "(NONE)");
+        } else {
+            assert!(paths.join(" ").starts_with(request), "{request}");
+        }
+        assert!(
+            seen.windows(2).all(|pair| pair[0] == pair[1]),
+            "{option} {paths:?}: {seen:#?}"
         );
     }
 }

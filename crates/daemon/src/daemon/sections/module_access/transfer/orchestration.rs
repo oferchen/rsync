@@ -786,14 +786,24 @@ fn process_approved_module(
     // borrow is released before the FSM transition mutates ctx.conn_state.
     let host_name_owned = ctx.host_display().to_owned();
 
+    let hook_request = if pre_xfer.is_some() || name_converter.is_some() {
+        HookRequest::new(
+            &client_args,
+            &module.name,
+            privilege_outcome.session_root().unwrap_or(&module.path),
+            module.sanitize_paths(),
+        )
+    } else {
+        HookRequest::default()
+    };
     let xfer_ctx = XferExecContext {
         module_name: &module.name,
         module_path: &module.path,
         host_addr: ctx.peer.text(),
         host_name: &host_name_owned,
         user_name: auth_user.as_deref(),
-        request: ctx.request,
-        client_args: &client_args,
+        request: &hook_request.request,
+        client_args: &hook_request.arguments,
     };
 
     // upstream: clientserver.c:1184-1187 - the pre-xfer hook is handed the
@@ -804,7 +814,7 @@ fn process_approved_module(
     // here, ahead of the refuse-options and read-only/write-only checks.
     let pre_xfer = pre_xfer.map(|hook| match hook {
         #[cfg(unix)]
-        PreparedHook::Waiting(hook) => hook.finish(ctx.request, &client_args),
+        PreparedHook::Waiting(hook) => hook.finish(&hook_request),
         PreparedHook::Deferred(command) => run_pre_xfer_exec(&command, &xfer_ctx),
     });
     // upstream: clientserver.c:1189-1190 - the converter gets its arguments
@@ -812,9 +822,7 @@ fn process_approved_module(
     // so it also runs for a client that is refused.
     #[cfg(unix)]
     let name_converter = name_converter.map(|hook| match hook {
-        PreparedHook::Waiting(hook) => {
-            Ok(NameConverter::from_hook(hook, ctx.request, &client_args))
-        }
+        PreparedHook::Waiting(hook) => Ok(NameConverter::from_hook(hook, &hook_request)),
         PreparedHook::Deferred(command) => NameConverter::spawn(&command),
     });
     if let Some(outcome) = pre_xfer {
@@ -1090,23 +1098,9 @@ fn process_approved_module(
     let effective_module;
     // An unchrooted module whose root is now the working directory is served
     // as `.`; see `enter_pinned_module_root`.
-    let config_module = if let Some(served_root) = privilege_outcome.served_root.as_deref() {
-        effective_module = ModuleRuntime::from(chroot_adjusted_definition(
-            &module.definition,
-            Some(served_root),
-        ));
-        &effective_module
-    } else if privilege_outcome.chroot_applied {
-        effective_module = ModuleRuntime::from(chroot_adjusted_definition(
-            &module.definition,
-            privilege_outcome.inner_module_path.as_deref(),
-        ));
-        &effective_module
-    } else if let Some(anchored_root) = privilege_outcome.anchored_root.as_deref() {
-        effective_module = ModuleRuntime::from(chroot_adjusted_definition(
-            &module.definition,
-            Some(anchored_root),
-        ));
+    let config_module = if let Some(root) = privilege_outcome.session_root() {
+        effective_module =
+            ModuleRuntime::from(chroot_adjusted_definition(&module.definition, Some(root)));
         &effective_module
     } else {
         module
