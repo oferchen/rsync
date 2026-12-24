@@ -176,14 +176,20 @@ def places():
     root = Path(tempfile.mkdtemp(prefix="vol", dir=os.environ["RUNNER_TEMP"]))
     shared = root / "shared"
     shared.mkdir()
-    tool("powershell", "-Command", f"New-SmbShare -Name vol -Path '{shared}' -FullAccess Everyone")
-    found = {"ntfs": root / "ntfs", "share": Path(r"\\localhost\vol")}
+    tool("powershell", "-Command", f"New-SmbShare -Name {root.name} -Path '{shared}' -FullAccess Everyone")
+    found = {"ntfs": root / "ntfs", "share": Path(rf"\\localhost\{root.name}")}
     found["ntfs"].mkdir()
     for system in ("fat32", "exfat", "refs"):
         try:
             found[system] = make_volume(root, system)
         except RuntimeError as error:
             print(f"{system}: no volume: {str(error)[-300:]!r}", flush=True)
+    for place, directory in found.items():
+        system, flags = ctypes.create_unicode_buffer(64), wintypes.DWORD()
+        top = str(directory) + "\\" if place not in ("ntfs", "share") else None
+        done = top and K.GetVolumeInformationW(top, None, 0, None, None, ctypes.byref(flags), system, 64)
+        shown = f"{system.value}, flags {flags.value:#x}" if done else "not asked" if not top else "no answer"
+        print(f"place | {place} | {shown}", flush=True)
     return root, found
 
 
@@ -191,7 +197,7 @@ def volumes(builds):
     root, found = places()
     number = 0
     rows = [(["-rt"], kind, place, None) for place in found for kind in KINDS]
-    rows += [(["-rtX"], "Zone.Identifier", place, None) for place in found]
+    rows += [(["-rtX"], kind, place, None) for place in found for kind in ("plain", "Zone.Identifier")]
     rows += [(["-rtP"], kind, "ntfs", None) for kind in ("hidden", "encrypted")]
     rows += [(["-rt"], kind, "ntfs", "plain") for kind in ("hidden", "not indexed", "encrypted", "compressed")]
     rows += [(["-rt"], "plain", "ntfs", old) for old in ("hidden", "system", "encrypted", "compressed")]

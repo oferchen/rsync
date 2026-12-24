@@ -48,14 +48,6 @@ jobs:
           cp target/release/oc-rsync.exe "$RUNNER_TEMP/master.exe"
           "$RUNNER_TEMP/master.exe" --version | head -1
 
-      - name: Streams
+      - name: Volumes and updates
         shell: pwsh
-        run: python tools/windows_copy_compare.py streams
-
-      - name: Read-only files
-        shell: pwsh
-        run: python tools/windows_copy_compare.py readonly "master=$env:RUNNER_TEMP\master.exe"
-
-      - name: Deduplicated files
-        shell: pwsh
-        run: python tools/windows_copy_compare.py dedup "master=$env:RUNNER_TEMP\master.exe"
+        run: python tools/windows_copy_compare.py volumes "master=$env:RUNNER_TEMP\master.exe"
