@@ -171,6 +171,8 @@ pub(crate) const EARLY_EXEC_REQUEST: &str = "(NONE)";
 /// `early_input` immediately after the exec-setup block (clientserver.c:1035),
 /// before the pre-xfer and name-converter args are written at all.
 ///
+/// The hook's stderr is the daemon's own, like that of every other hook.
+///
 /// Upstream: `clientserver.c:1000-1014` - `early_exec()` runs early in the
 /// connection, before argument exchange.
 fn run_early_exec(
@@ -185,9 +187,8 @@ fn run_early_exec(
         Stdio::null()
     });
     cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::piped());
 
-    let output = if let Some(data) = early_input {
+    let status = if let Some(data) = early_input {
         let mut child = cmd.spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
             // Best-effort: a hook that never reads stdin exits with the pipe
@@ -195,31 +196,19 @@ fn run_early_exec(
             let _ = stdin.write_all(data);
             drop(stdin);
         }
-        child.wait_with_output()?
+        child.wait()?
     } else {
-        cmd.output()?
+        cmd.status()?
     };
 
-    if output.status.success() {
+    if status.success() {
         Ok(Ok(()))
     } else {
-        let code = output.status.code().unwrap_or(-1);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr_trimmed = stderr.trim();
-
-        let message = if stderr_trimmed.is_empty() {
-            format!(
-                "early exec command failed with exit code {code} for module '{}'",
-                ctx.module_name
-            )
-        } else {
-            format!(
-                "early exec command failed with exit code {code} for module '{}': {stderr_trimmed}",
-                ctx.module_name
-            )
-        };
-
-        Ok(Err(message))
+        let code = status.code().unwrap_or(-1);
+        Ok(Err(format!(
+            "early exec command failed with exit code {code} for module '{}'",
+            ctx.module_name
+        )))
     }
 }
 
@@ -230,7 +219,8 @@ fn run_early_exec(
 /// and then closes the pipe.
 const PRE_EXEC_OUTPUT_LIMIT: u64 = 5120 - 1;
 
-/// Runs the pre-xfer exec command for a daemon module.
+/// Runs the pre-xfer exec command for a daemon module, in a session that
+/// cannot start it early (see [`PreparedHook::Deferred`]).
 ///
 /// Returns `None` when the hook exits 0, otherwise the failure text upstream
 /// reports to the client.
@@ -248,15 +238,24 @@ fn run_pre_xfer_exec(command: &str, ctx: &XferExecContext<'_>) -> io::Result<Opt
     cmd.stdout(Stdio::piped());
 
     let mut child = cmd.spawn()?;
-    let mut output = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        // upstream: clientserver.c:655 - "Just ignore the read error for now".
-        // Dropping the reader closes the pipe once the limit is reached.
-        let _ = stdout.take(PRE_EXEC_OUTPUT_LIMIT).read_to_end(&mut output);
-    }
+    let output = child.stdout.take().map(read_pre_exec_output);
     let status = child.wait()?;
 
-    Ok((!status.success()).then(|| pre_exec_failure_text("pre-xfer exec", status, &output)))
+    Ok(pre_xfer_verdict(status, &output.unwrap_or_default()))
+}
+
+/// Reads what a pre-exec hook prints, up to the limit.
+fn read_pre_exec_output(output: impl Read) -> Vec<u8> {
+    let mut text = Vec::new();
+    // upstream: clientserver.c:655 - "Just ignore the read error for now".
+    // Dropping the reader closes the pipe once the limit is reached.
+    let _ = output.take(PRE_EXEC_OUTPUT_LIMIT).read_to_end(&mut text);
+    text
+}
+
+/// Why `pre-xfer exec` refuses the transfer, unless it ended with 0.
+fn pre_xfer_verdict(status: std::process::ExitStatus, output: &[u8]) -> Option<String> {
+    (!status.success()).then(|| pre_exec_failure_text("pre-xfer exec", status, output))
 }
 
 /// Formats a failed pre-exec hook the way upstream reports it.
@@ -535,13 +534,13 @@ mod xfer_exec_tests {
 
     #[cfg(unix)]
     #[test]
-    fn run_early_exec_captures_stderr() {
+    fn run_early_exec_does_not_report_stderr() {
         let ctx = test_context();
         let result = run_early_exec("echo 'early error' >&2; exit 1", &ctx, None)
             .expect("command should run");
         assert!(result.is_err());
         let msg = result.unwrap_err();
-        assert!(msg.contains("early error"));
+        assert!(!msg.contains("early error"));
     }
 
     #[cfg(unix)]

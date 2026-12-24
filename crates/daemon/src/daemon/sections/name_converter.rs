@@ -7,11 +7,15 @@
 /// upstream: clientserver.c:1028-1029 spawns the converter with
 /// `start_pre_exec()` and talks to it over two pipes (`namecvt_call()`,
 /// clientserver.c:1311). Requests are `"{cmd} {arg}\n"`, responses are single
-/// lines. Upstream spawns it before the chroot (:1050) and the privilege drop
-/// (:1122); oc spawns it after both (`module_access/transfer/orchestration.rs`).
+/// lines. It starts before the chroot and the change of user; see
+/// [`PendingHook`].
+///
+/// Dropping this closes both pipes, which is how the converter learns that the
+/// session is over. As in upstream it is neither killed nor waited for, so it
+/// can finish its work. The session's process exits right after, and init
+/// reaps the converter.
 #[cfg(unix)]
 struct NameConverter {
-    child: std::process::Child,
     /// The request/answer pipes, or the reason they can no longer be used.
     ///
     /// A converter that has died stays dead: the state lives in the type, so a
@@ -25,8 +29,8 @@ struct NameConverter {
 /// The two halves of the converter's line protocol.
 #[cfg(unix)]
 struct ConverterStream {
-    stdin: io::BufWriter<std::process::ChildStdin>,
-    stdout: io::BufReader<std::process::ChildStdout>,
+    stdin: io::BufWriter<fs::File>,
+    stdout: io::BufReader<fs::File>,
 }
 
 /// Why the converter can no longer be spoken to.
@@ -104,21 +108,39 @@ impl ConverterStream {
 
 #[cfg(unix)]
 impl NameConverter {
-    /// Spawns the converter subprocess through [`hook_shell_command`].
+    /// Spawns the converter subprocess through [`hook_shell_command`], in a
+    /// session that cannot start it early (see [`PreparedHook::Deferred`]).
     fn spawn(command: &str) -> io::Result<Self> {
         let mut child = hook_shell_command(command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
             .spawn()?;
 
-        let stdin = io::BufWriter::new(child.stdin.take().expect("stdin piped"));
-        let stdout = io::BufReader::new(child.stdout.take().expect("stdout piped"));
+        let stdin = child.stdin.take().expect("stdin piped");
+        let stdout = child.stdout.take().expect("stdout piped");
+        // This process goes on after the session, so it has to reap the
+        // converter, however long that takes to finish.
+        thread::Builder::new().spawn(move || child.wait())?;
+        Ok(Self::new(stdin.into(), stdout.into()))
+    }
 
-        Ok(Self {
-            child,
-            stream: Ok(ConverterStream { stdin, stdout }),
-        })
+    /// Sends a waiting converter the request and arguments, after which it
+    /// answers queries on the same pipe.
+    ///
+    /// upstream: clientserver.c:1189-1190
+    fn from_hook(hook: PendingHook, request: &str, client_args: &[String]) -> Self {
+        let (process, stdin, stdout) = hook.release(request, client_args);
+        process.leave();
+        Self::new(stdin.into(), stdout.into())
+    }
+
+    fn new(stdin: std::os::fd::OwnedFd, stdout: std::os::fd::OwnedFd) -> Self {
+        Self {
+            stream: Ok(ConverterStream {
+                stdin: io::BufWriter::new(stdin.into()),
+                stdout: io::BufReader::new(stdout.into()),
+            }),
+        }
     }
 
     /// Sends a query to the converter and reads one line of response.
@@ -234,16 +256,6 @@ fn parse_converter_id(answer: &str) -> Option<u32> {
         return None;
     }
     answer.parse().ok()
-}
-
-#[cfg(unix)]
-impl Drop for NameConverter {
-    fn drop(&mut self) {
-        // Send SIGKILL and reap to prevent zombie processes.
-        // The stdin pipe is closed when BufWriter is dropped, signalling EOF.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 #[cfg(unix)]

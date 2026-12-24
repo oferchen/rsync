@@ -931,6 +931,8 @@ include!("daemon/sections/module_access.rs");
 
 include!("daemon/sections/xfer_exec.rs");
 
+include!("daemon/sections/pending_hook.rs");
+
 include!("daemon/sections/symlink_munge.rs");
 
 include!("daemon/sections/proxy_protocol.rs");

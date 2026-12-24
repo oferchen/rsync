@@ -191,12 +191,50 @@ fn refuse_shell_hook(ctx: &mut ModuleRequestContext<'_>, refusal: &ShellHookRefu
 ///
 /// The discriminants are upstream's read order in the `||` chain at
 /// clientserver.c:959-960.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Hook {
     EarlyExec,
     PreXferExec,
     PostXferExec,
     NameConverter,
+}
+
+/// Ends a session whose hook process could not be started.
+///
+/// upstream: clientserver.c:1021-1025, :1030-1034
+fn abort_hook_start(
+    ctx: &mut ModuleRequestContext<'_>,
+    module: &ModuleRuntime,
+    host_name: &str,
+    user_name: Option<&str>,
+    hook: Hook,
+    cause: &io::Error,
+) -> io::Result<()> {
+    let text = if hook == Hook::NameConverter {
+        "name-converter exec preparation failed"
+    } else {
+        "pre-xfer exec preparation failed"
+    };
+    if let Some(log) = ctx.log_sink {
+        let line = logging::rsyserr_io("rsync", "Receiver", text, cause);
+        log_message(log, &rsync_info!(line).with_role(Role::Daemon));
+    }
+    send_error(
+        ctx.reader.get_mut(),
+        ctx.limiter,
+        &AtError::message(text.to_string()),
+        SessionExit::Aborted,
+        ctx.session_exit_code,
+    )?;
+    run_post_xfer_finalizer(
+        ctx,
+        module,
+        host_name,
+        user_name,
+        &[],
+        MODULE_ABORT_EXIT_CODE,
+    );
+    Ok(())
 }
 
 /// A module's exec-hook directives, each expanded at most once.
@@ -596,6 +634,12 @@ fn process_approved_module(
         }
     }
 
+    let mut pre_xfer = None;
+    let mut name_converter = None;
+    #[cfg(unix)]
+    let mut foreign = Vec::from_iter(client_socket_fd(ctx.reader.get_ref()));
+    #[cfg(not(unix))]
+    let mut foreign = Vec::new();
     if exec_enabled {
         for hook in [Hook::PreXferExec, Hook::NameConverter] {
             if let Err(refusal) = hooks.expand(hook, &hook_vars) {
@@ -610,10 +654,31 @@ fn process_approved_module(
                 );
                 return Ok(());
             }
+            let Some(command) = hooks.take(hook) else {
+                continue;
+            };
+            let hook_ctx = XferExecContext {
+                module_name: &module.name,
+                module_path: &module.path,
+                host_addr: ctx.peer.text(),
+                host_name: &hook_host_name,
+                user_name: auth_user.as_deref(),
+                request: EARLY_EXEC_REQUEST,
+                client_args: &[],
+            };
+            match PreparedHook::prepare(command, &module.definition, &hook_ctx, &foreign) {
+                Ok(prepared) if hook == Hook::PreXferExec => {
+                    foreign.extend(prepared.pipe_fds());
+                    pre_xfer = Some(prepared);
+                }
+                Ok(prepared) => name_converter = Some(prepared),
+                Err(error) => {
+                    let user = auth_user.as_deref();
+                    return abort_hook_start(ctx, module, &hook_host_name, user, hook, &error);
+                }
+            }
         }
     }
-    let pre_xfer_command = hooks.take(Hook::PreXferExec).filter(|_| exec_enabled);
-    let name_converter_command = hooks.take(Hook::NameConverter).filter(|_| exec_enabled);
 
     // upstream: clientserver.c:1054-1127 - chroot + setgid + setuid run BEFORE
     // `@RSYNCD: OK` (:1152), so their `@ERROR: chroot/setgid/setuid failed`
@@ -737,8 +802,23 @@ fn process_approved_module(
     // post-OK fatal exit with a refused option (:1254-1268), and wins over it:
     // `err_msg` is printed in preference to option_error(). So the hook runs
     // here, ahead of the refuse-options and read-only/write-only checks.
-    if let Some(expanded_command) = pre_xfer_command.as_deref() {
-        let failure = match run_pre_xfer_exec(expanded_command, &xfer_ctx) {
+    let pre_xfer = pre_xfer.map(|hook| match hook {
+        #[cfg(unix)]
+        PreparedHook::Waiting(hook) => hook.finish(ctx.request, &client_args),
+        PreparedHook::Deferred(command) => run_pre_xfer_exec(&command, &xfer_ctx),
+    });
+    // upstream: clientserver.c:1189-1190 - the converter gets its arguments
+    // here, before the hook's verdict (:1263) or any later refusal is reported,
+    // so it also runs for a client that is refused.
+    #[cfg(unix)]
+    let name_converter = name_converter.map(|hook| match hook {
+        PreparedHook::Waiting(hook) => {
+            Ok(NameConverter::from_hook(hook, ctx.request, &client_args))
+        }
+        PreparedHook::Deferred(command) => NameConverter::spawn(&command),
+    });
+    if let Some(outcome) = pre_xfer {
+        let failure = match outcome {
             Ok(failure) => failure,
             // upstream: clientserver.c:1021-1024 - a hook that cannot be started
             // is logged with its errno and reported by this fixed text.
@@ -957,12 +1037,9 @@ fn process_approved_module(
         return Ok(());
     };
 
-    // Spawn the name converter after privilege reduction so it runs with
-    // reduced privileges inside the chroot. Deviation from upstream:
-    // clientserver.c:1024-1031 starts it before the chroot and privilege drop.
     #[cfg(unix)]
-    let _name_converter_guard = if let Some(expanded) = name_converter_command {
-        match NameConverter::spawn(&expanded) {
+    let _name_converter_guard = if let Some(started) = name_converter {
+        match started {
             Ok(nc) => Some(install_name_converter(nc)),
             Err(err) => {
                 if let Some(log) = ctx.log_sink {
@@ -1000,7 +1077,7 @@ fn process_approved_module(
     };
 
     #[cfg(not(unix))]
-    let _ = name_converter_command;
+    let _ = name_converter;
     #[cfg(windows)]
     let _name_converter_guard = Some(install_windows_name_converter());
 

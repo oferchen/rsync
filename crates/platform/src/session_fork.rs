@@ -99,6 +99,10 @@ pub fn exit_child(code: i32) -> ! {
 /// `logfile_close` counterpart to mirror. A blanket close-all sweep would
 /// silence the child's own diagnostics.
 ///
+/// The exception is a process that waits beside the session to run a hook: it
+/// also closes the accepted stream and the pipes of other hooks, because the
+/// far end must see the session end.
+///
 /// # Errors are unrecoverable, not ignorable
 ///
 /// `close(2)` on a descriptor this process owns fails only on `EBADF`, which
