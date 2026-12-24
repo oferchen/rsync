@@ -1,57 +1,103 @@
 //! Windows ReFS block cloning through `FSCTL_DUPLICATE_EXTENTS_TO_FILE`.
 //!
 //! Files are opened with `std::fs::OpenOptions`, so every handle is owned by
-//! a `File` and closed on every return path. Only the cluster-size query and
-//! the ioctl itself remain FFI calls.
+//! a `File` and closed on every return path. Only the two ioctls are FFI calls.
 //!
 //! upstream: ReFS block cloning is an oc-rsync optimization (no upstream equivalent).
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, GetDiskFreeSpaceW};
+use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows_sys::Win32::System::IO::DeviceIoControl;
-use windows_sys::Win32::System::Ioctl::{DUPLICATE_EXTENTS_DATA, FSCTL_DUPLICATE_EXTENTS_TO_FILE};
+use windows_sys::Win32::System::Ioctl::{
+    DUPLICATE_EXTENTS_DATA, FSCTL_DUPLICATE_EXTENTS_TO_FILE, FSCTL_GET_INTEGRITY_INFORMATION,
+    FSCTL_GET_INTEGRITY_INFORMATION_BUFFER,
+};
 
 use super::dispatch::DuplicateExtentsParams;
 
-/// Returns the cluster size of the volume holding `path`.
+/// The cluster size of the ReFS volume that holds the open `entry`, a file or a
+/// directory. Every offset and length passed to the clone ioctl must be a
+/// multiple of it.
 ///
-/// Every offset and length passed to the clone ioctl must be a multiple of it.
+/// # Errors
+///
+/// The refusal of a file system that is not ReFS.
 #[allow(unsafe_code)]
-pub(super) fn cluster_size(path: &Path) -> io::Result<u64> {
-    let root = path.ancestors().last().unwrap_or(path);
-    let root_wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
-    let (mut sectors_per_cluster, mut bytes_per_sector) = (0u32, 0u32);
-    let (mut free_clusters, mut total_clusters) = (0u32, 0u32);
+pub(crate) fn cluster_size(entry: &File) -> io::Result<u64> {
+    let mut found = FSCTL_GET_INTEGRITY_INFORMATION_BUFFER::default();
+    let mut returned = 0u32;
 
-    // SAFETY: `root_wide` is a NUL-terminated UTF-16 string that outlives the
-    // call, and the four out-pointers address live stack `u32`s. The
-    // `windows` crate's safe wrappers are not a dependency of fast_io, so the
-    // windows-sys binding is called directly.
+    // SAFETY: `entry` is borrowed for the whole call, `found` is a live value
+    // of the size that is passed with it, and no input buffer is given. No
+    // OVERLAPPED is passed, so the call is synchronous and nothing is
+    // referenced after it returns. The `windows` crate's safe wrappers are not
+    // a dependency of fast_io.
     let ok = unsafe {
-        GetDiskFreeSpaceW(
-            root_wide.as_ptr(),
-            &raw mut sectors_per_cluster,
-            &raw mut bytes_per_sector,
-            &raw mut free_clusters,
-            &raw mut total_clusters,
+        DeviceIoControl(
+            entry.as_raw_handle(),
+            FSCTL_GET_INTEGRITY_INFORMATION,
+            std::ptr::null(),
+            0,
+            (&raw mut found).cast(),
+            size_of::<FSCTL_GET_INTEGRITY_INFORMATION_BUFFER>() as u32,
+            &raw mut returned,
+            std::ptr::null_mut(),
         )
     };
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    match u64::from(sectors_per_cluster) * u64::from(bytes_per_sector) {
+    match found.ClusterSizeInBytes {
         0 => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "cluster size is zero",
         )),
-        size => Ok(size),
+        size => Ok(u64::from(size)),
     }
+}
+
+/// [`cluster_size`] of `directory`, or `None` when it is not on ReFS. The
+/// answer for the last directory is kept, so the files of one directory cost
+/// one question.
+pub(crate) fn directory_cluster_size(directory: &Arc<File>) -> Option<u64> {
+    static LAST: Mutex<Option<(Weak<File>, Option<u64>)>> = Mutex::new(None);
+
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((asked, answer)) = last.as_ref()
+        && std::ptr::eq(asked.as_ptr(), Arc::as_ptr(directory))
+    {
+        return *answer;
+    }
+    let answer = cluster_size(directory).ok();
+    *last = Some((Arc::downgrade(directory), answer));
+    answer
+}
+
+/// Makes the empty file `destination` a clone of `source`: both share the
+/// blocks until one is written.
+///
+/// # Errors
+///
+/// The error of a call; `destination` may then have any size.
+pub(crate) fn clone_whole(source: &File, destination: &File, cluster_size: u64) -> io::Result<()> {
+    let size = source.metadata()?.len();
+    let aligned = size.next_multiple_of(cluster_size);
+    // The ioctl clones whole clusters, so the destination must cover the
+    // aligned length first; it is trimmed back to the real size afterwards.
+    destination.set_len(aligned)?;
+    let whole = DuplicateExtentsParams {
+        source_offset: 0,
+        target_offset: 0,
+        byte_count: aligned,
+    };
+    duplicate_extents(source, destination, &whole)?;
+    destination.set_len(size)
 }
 
 /// Opens the clone source for reading, letting other readers share it.
@@ -105,7 +151,7 @@ pub(super) fn duplicate_extents(
             dst.as_raw_handle(),
             FSCTL_DUPLICATE_EXTENTS_TO_FILE,
             std::ptr::from_ref(&data).cast(),
-            std::mem::size_of::<DUPLICATE_EXTENTS_DATA>() as u32,
+            size_of::<DUPLICATE_EXTENTS_DATA>() as u32,
             std::ptr::null_mut(),
             0,
             &raw mut bytes_returned,

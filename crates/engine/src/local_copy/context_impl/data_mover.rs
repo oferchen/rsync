@@ -11,13 +11,14 @@ const BATCH_LITERAL_CHUNK: usize = protocol::wire::CHUNK_SIZE;
 /// second time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DataMover {
-    /// The destination shares the source's extents (`FICLONE`, `clonefile`):
+    /// The destination shares the source's extents (`FICLONE`, `clonefile`,
+    /// a ReFS block clone):
     /// no data is read or written. Only the platforms with a clone strategy
     /// have it.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     Clone,
     /// The kernel copies the bytes without them reaching user space
-    /// (`copy_file_range`, the io_uring copy, `CopyFileExW`).
+    /// (`copy_file_range`, the io_uring copy).
     Kernel,
 }
 
@@ -34,7 +35,7 @@ impl CopyContext<'_> {
     pub(crate) const fn mover_allowed(&self, mover: DataMover) -> bool {
         match mover {
             DataMover::Kernel => self.batch_delta_buf.is_none(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             DataMover::Clone => true,
         }
     }

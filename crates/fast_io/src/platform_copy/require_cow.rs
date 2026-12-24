@@ -88,7 +88,7 @@ fn copy_via_reflink(src: &Path, dst: &Path) -> io::Result<CopyResult> {
 }
 
 /// Windows: require `FSCTL_DUPLICATE_EXTENTS_TO_FILE` on a ReFS volume.
-/// No fallback to `CopyFileExW` or `std::fs::copy`.
+/// No fallback to `std::fs::copy`.
 #[cfg(target_os = "windows")]
 fn copy_via_reflink(src: &Path, dst: &Path) -> io::Result<CopyResult> {
     match dispatch::try_refs_reflink_impl(src, dst) {

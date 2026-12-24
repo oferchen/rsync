@@ -206,7 +206,6 @@ block2 = ["dep:block2"]
 test-seams = []
 
 [target.'cfg(windows)'.dependencies]
-# CopyFileExW for Windows-optimized file copy with no-buffering support;
 # Win32_Networking_WinSock added for WSARecv/WSASend in iocp::socket (#1928);
 # Win32_System_Pipes added for CreatePipe-based tests of anonymous-handle
 # rejection in writer_from_file (#1929).
@@ -308,7 +307,7 @@ harness = false
 
 # Cross-platform synchronous copy-path bench: per-host throughput of the
 # unified DefaultPlatformCopy dispatcher (FICLONE / copy_file_range on
-# Linux, clonefile / fcopyfile on macOS, CopyFileExW / ReFS reflink on
+# Linux, clonefile / fcopyfile on macOS, ReFS reflink on
 # Windows) against the std::fs::copy baseline. The bench file compiles
 # on every platform; the actual CopyMethod picked per cell is recorded
 # on stderr at bench start so each host's Criterion report can be

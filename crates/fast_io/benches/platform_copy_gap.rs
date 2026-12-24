@@ -7,8 +7,7 @@
 //!   `std::fs::copy`.
 //! - macOS: `clonefile` (APFS CoW) -> `fcopyfile` (kernel-accelerated copy) ->
 //!   `std::fs::copy`.
-//! - Windows: ReFS `FSCTL_DUPLICATE_EXTENTS_TO_FILE` -> `CopyFileExW` (with
-//!   `COPY_FILE_NO_BUFFERING` above 4 MiB) -> `std::fs::copy`.
+//! - Windows: ReFS `FSCTL_DUPLICATE_EXTENTS_TO_FILE` -> `std::fs::copy`.
 //!
 //! The three kernels cannot be cross-compared directly: a `clonefile` number on
 //! an APFS Mac and a `copy_file_range` number on an ext4 Linux box reflect
@@ -36,7 +35,7 @@
 //! ```text
 //! Linux:   platform_copy = 2.6x std_baseline   (chose Ficlone)
 //! macOS:   platform_copy = 14.0x std_baseline  (chose Clonefile - O(1) CoW)
-//! Windows: platform_copy = 1.1x std_baseline   (chose CopyFileEx)
+//! Windows: platform_copy = 1.0x std_baseline   (chose StandardCopy)
 //! => CoW wins are dominated by filesystem support (APFS, ReFS, Btrfs/XFS).
 //!    On non-CoW filesystems the gap collapses to syscall efficiency only.
 //! ```
@@ -177,7 +176,6 @@ fn annotate_cell_method(label: &str, payload_size: usize) {
                     | CopyMethod::Clonefile
                     | CopyMethod::Copyfile
                     | CopyMethod::ReFsReflink
-                    | CopyMethod::CopyFileEx
                     | CopyMethod::StandardCopy
             ));
         }
@@ -203,7 +201,6 @@ fn run_platform_copy(copier: &DefaultPlatformCopy, pairs: &[(PathBuf, PathBuf)])
                 | CopyMethod::Clonefile
                 | CopyMethod::Copyfile
                 | CopyMethod::ReFsReflink
-                | CopyMethod::CopyFileEx
                 | CopyMethod::StandardCopy
         ));
     }

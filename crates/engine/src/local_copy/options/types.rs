@@ -388,7 +388,7 @@ pub struct LocalCopyOptions {
     ///
     /// Defaults to [`DefaultPlatformCopy`], which selects the best available
     /// mechanism (FICLONE/copy_file_range on Linux, clonefile/fcopyfile on
-    /// macOS, ReFS reflink/CopyFileExW on Windows) with portable fallback.
+    /// macOS, ReFS reflink on Windows) with portable fallback.
     /// Tests can inject a fake implementation to verify dispatch.
     pub(super) platform_copy: Arc<dyn PlatformCopy>,
     /// I/O-level zero-copy policy for the file *content* path, mirroring

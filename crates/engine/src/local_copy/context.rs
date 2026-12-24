@@ -23,7 +23,7 @@ use super::filter_program::{
 use super::store_effective_fake_super_if_requested;
 #[cfg(all(unix, feature = "xattr"))]
 use super::sync_nfsv4_acls_if_requested;
-#[cfg(all(unix, feature = "xattr"))]
+#[cfg(all(any(unix, windows), feature = "xattr"))]
 use super::sync_xattrs_if_requested;
 #[cfg(all(any(unix, windows), feature = "acl"))]
 use super::{apply_source_acls_if_requested, sync_acls_if_requested};

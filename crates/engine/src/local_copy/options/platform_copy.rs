@@ -2,7 +2,7 @@
 //!
 //! Exposes a setter and accessor for the `platform_copy` field on
 //! [`LocalCopyOptions`]. The strategy is consulted by whole-file copy
-//! paths (clonefile/CopyFileExW/std::fs::copy fallbacks) so callers and
+//! paths (clonefile/ReFS reflink/std::fs::copy fallbacks) so callers and
 //! tests can substitute a custom implementation.
 
 use std::sync::Arc;

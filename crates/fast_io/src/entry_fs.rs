@@ -16,8 +16,8 @@ pub use std::fs::{
 
 #[cfg(windows)]
 pub use held::{
-    commit, commit_by_copy, create_dir, create_dir_all, create_new, hard_link, open_in_place,
-    remove_dir, remove_dir_all, remove_file, rename, symlink,
+    clone_new, clones_files_into, commit, commit_by_copy, create_dir, create_dir_all, create_new,
+    hard_link, open_in_place, remove_dir, remove_dir_all, remove_file, rename, symlink,
 };
 
 /// Opens a file for writing where it is; with `create` it is made when it does
@@ -48,6 +48,8 @@ mod held {
     };
 
     use crate::destination_at::{Removal, remove_secure};
+    use crate::platform_copy::refs_clone;
+    use crate::same_fs::files_same_device;
     use crate::win_at::{self, Kind, Leaf, New};
     use crate::win_held_dir::{self, LastName, Outside, ParentLink, open_entry};
     use crate::win_symlink;
@@ -133,6 +135,38 @@ mod held {
             Some((parent, name)) => win_at::create(&parent, &name, New::File),
             None => crate::create_new_no_follow(path),
         }
+    }
+
+    /// Whether a new file at `path` can be a clone: its directory is on ReFS.
+    #[must_use]
+    pub fn clones_files_into(path: &Path) -> bool {
+        win_held_dir::place(path, ParentLink::Followed)
+            .is_ok_and(|(parent, _)| refs_clone::directory_cluster_size(&parent).is_some())
+    }
+
+    /// Creates a file that must not exist as a clone of the open `source`, whose
+    /// blocks it shares until one of the two is written. `false` when that is
+    /// not possible here, which takes one ReFS volume for both; no file is left
+    /// then.
+    ///
+    /// # Errors
+    ///
+    /// As [`create_new`].
+    pub fn clone_new(source: &File, path: &Path) -> io::Result<bool> {
+        let (parent, name) = win_held_dir::place(path, ParentLink::Followed)?;
+        let Some(cluster_size) = refs_clone::directory_cluster_size(&parent) else {
+            return Ok(false);
+        };
+        if files_same_device(source, &parent) != Some(true) {
+            return Ok(false);
+        }
+        let file = win_at::create(&parent, &name, New::File)?;
+        let cloned = refs_clone::clone_whole(source, &file, cluster_size).is_ok();
+        drop(file);
+        if !cloned {
+            win_at::remove(&parent, &name, Kind::NotDirectory)?;
+        }
+        Ok(cloned)
     }
 
     /// Opens a file for writing where it is; with `create` it is made when it

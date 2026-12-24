@@ -47,7 +47,7 @@ fn start_iouring_data_write() -> Instant {
 /// Returns whether the current transfer is eligible for the io_uring path.
 ///
 /// Reads the gate flags off [`TransferFlags`] like `clonefile::eligible`,
-/// `ficlone::eligible` and `wincopy::eligible` do, so every whole-file mover
+/// `ficlone::eligible` and `refs_clone::eligible` do, so every whole-file mover
 /// consumes the one owner of `whole_file_enabled` instead of re-deriving it.
 /// Without that conjunct `--no-whole-file` was honoured by the other movers
 /// and ignored here whenever no basis existed to build a delta signature

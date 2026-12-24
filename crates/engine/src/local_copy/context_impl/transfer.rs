@@ -699,7 +699,7 @@ impl CopyContext<'_> {
         // `--no-whole-file` disqualifies it as well. This is the fourth mover
         // that hands a whole file to the kernel unread, and the other three
         // already refuse on that flag - `clonefile::eligible`,
-        // `ficlone::eligible` and `wincopy::eligible` each carry
+        // `ficlone::eligible` and `refs_clone::eligible` each carry
         // `whole_file_enabled`. Leaving it off here made the executor decline a
         // reflink of a file while still handing the identical file to io_uring
         // or copy_file_range, so the operator's request was honoured by three

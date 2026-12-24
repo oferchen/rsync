@@ -14,7 +14,7 @@ platforms and filesystem types (NFS, FUSE, etc.).
 
 - `io_uring` - Linux 5.6+ batched syscalls (statx, rename, linkat, read, write)
 - `iocp` - Windows I/O Completion Ports for overlapped async file I/O
-- `platform_copy` - trait abstracting FICLONE/copy_file_range/clonefile/CopyFileExW
+- `platform_copy` - trait abstracting FICLONE/copy_file_range/clonefile/ReFS block clones
 - `copy_file_range` - zero-copy file-to-file on Linux 4.5+
 - `sendfile` - zero-copy file-to-socket
 - `splice` / `vmsplice_writer` - zero-copy socket-to-file (Linux)
@@ -46,4 +46,4 @@ platforms and filesystem types (NFS, FUSE, etc.).
 - **Linux**: io_uring (5.6+), SQPOLL (5.13+), copy_file_range, splice,
   vmsplice, sendfile, Landlock LSM, FICLONE
 - **macOS**: clonefile, fcopyfile, F_NOCACHE, writev, kqueue
-- **Windows**: CopyFileExW, IOCP, ReFS reflink, TransmitFile
+- **Windows**: IOCP, ReFS reflink, TransmitFile

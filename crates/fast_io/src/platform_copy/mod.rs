@@ -11,7 +11,7 @@
 //! |----------|---------|-----------|----------|
 //! | Linux | `FICLONE` (CoW reflink, Btrfs/XFS) | `copy_file_range` (zero-copy) | `std::fs::copy` |
 //! | macOS | `clonefile` (CoW, APFS) | `fcopyfile` (kernel-accelerated) | `std::fs::copy` |
-//! | Windows | ReFS `FSCTL_DUPLICATE_EXTENTS` (CoW) | `CopyFileExW` (no-buffering) | `std::fs::copy` |
+//! | Windows | ReFS `FSCTL_DUPLICATE_EXTENTS` (CoW) | - | `std::fs::copy` |
 //!
 //! # Design
 //!
@@ -50,7 +50,7 @@ pub mod cow_detect;
 mod dispatch;
 mod no_zero_copy;
 #[cfg(target_os = "windows")]
-mod refs_clone;
+pub(crate) mod refs_clone;
 mod require_cow;
 #[cfg(test)]
 mod tests;
@@ -75,7 +75,7 @@ pub use types::{CopyMethod, CopyResult, PlatformCopy};
 ///
 /// - **Linux**: `FICLONE` (CoW reflink) then `copy_file_range` then `std::fs::copy`
 /// - **macOS**: `clonefile` (CoW) then `fcopyfile` (kernel-accelerated) then `std::fs::copy`
-/// - **Windows**: ReFS `FSCTL_DUPLICATE_EXTENTS` reflink, then `CopyFileExW` with no-buffering for files > 4MB
+/// - **Windows**: ReFS `FSCTL_DUPLICATE_EXTENTS` reflink then `std::fs::copy`
 ///
 /// All paths automatically fall back to standard copy on failure.
 #[derive(Debug, Clone, Copy, Default)]
@@ -107,7 +107,7 @@ impl PlatformCopy for DefaultPlatformCopy {
 ///
 /// Forces every whole-file copy through the portable `std::fs::copy`
 /// fallback, bypassing `FICLONE`, `copy_file_range`, `clonefile`,
-/// `fcopyfile`, `FSCTL_DUPLICATE_EXTENTS`, and `CopyFileExW`. The result
+/// `fcopyfile` and `FSCTL_DUPLICATE_EXTENTS`. The result
 /// always reports [`CopyMethod::StandardCopy`] so callers that probe
 /// [`CopyResult::is_zero_copy`] (such as the macOS clonefile fast path)
 /// transparently fall through to the regular copy code path.
@@ -146,8 +146,7 @@ impl PlatformCopy for NoCowPlatformCopy {
 /// of file size when both files are on the same ReFS volume.
 ///
 /// The ioctl requires cluster-aligned offsets and byte count. This function
-/// queries the cluster size at runtime via `GetDiskFreeSpaceW`, rounds the file
-/// size up to the nearest cluster boundary for the ioctl, then truncates the
+/// queries the cluster size at runtime, rounds the file size up to the nearest cluster boundary for the ioctl, then truncates the
 /// destination to the actual file size afterward.
 ///
 /// # Constraints

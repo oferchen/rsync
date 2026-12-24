@@ -237,7 +237,7 @@ pub(crate) fn add_transfer_behavior_options(command: ClapCommand) -> ClapCommand
                     .help(
                         "Allow copy-on-write reflinks for whole-file copies \
                          (default). Uses FICLONE/copy_file_range on Linux, \
-                         clonefile/fcopyfile on macOS, and ReFS/CopyFileExW \
+                         clonefile/fcopyfile on macOS, and ReFS block clones \
                          on Windows when the destination filesystem supports \
                          them, with portable fallback otherwise.",
                     )

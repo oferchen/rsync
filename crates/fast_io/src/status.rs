@@ -403,7 +403,7 @@ fn io_uring_status_detail_impl() -> String {
 ///   (runtime-probed together), `FICLONE`, `O_TMPFILE`, `io_uring`
 ///   (runtime-probed), `send_zc` (io_uring plus the `iouring-send-zc` feature)
 /// - **macOS**: `clonefile`, `fcopyfile`, `F_NOCACHE`, `writev`
-/// - **Windows**: `CopyFileEx`, `ReFS reflink`, `IOCP` (runtime-probed)
+/// - **Windows**: `ReFS reflink`, `IOCP` (runtime-probed)
 #[must_use]
 pub fn platform_io_capabilities() -> Vec<&'static str> {
     let mut caps = Vec::new();
@@ -450,7 +450,6 @@ pub fn platform_io_capabilities() -> Vec<&'static str> {
 
     #[cfg(target_os = "windows")]
     {
-        caps.push("CopyFileEx");
         caps.push("ReFS reflink");
         caps.push("FILE_FLAG_DELETE_ON_CLOSE");
         if is_iocp_available() {
@@ -507,7 +506,7 @@ mod tests {
 
         #[cfg(target_os = "windows")]
         {
-            assert!(caps.contains(&"CopyFileEx"));
+            assert!(caps.contains(&"ReFS reflink"));
             assert!(caps.contains(&"ReFS reflink"));
             assert!(caps.contains(&"FILE_FLAG_DELETE_ON_CLOSE"));
         }

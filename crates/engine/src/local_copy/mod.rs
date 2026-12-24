@@ -76,7 +76,6 @@ mod options;
 mod overrides;
 pub mod pipelined_state;
 mod plan;
-pub mod win_copy;
 mod wire_tally;
 
 pub use alt_basis::{anchored_basis_dir_warning, check_alt_basis_dir_at};
@@ -156,7 +155,7 @@ pub(crate) use metadata_sync::{
 };
 pub(crate) use metadata_sync::{fake_super_destination_stat, fake_super_source_stat};
 
-#[cfg(all(unix, feature = "xattr"))]
+#[cfg(all(any(unix, windows), feature = "xattr"))]
 pub(crate) use metadata_sync::sync_xattrs_if_requested;
 
 #[cfg(all(unix, feature = "xattr"))]

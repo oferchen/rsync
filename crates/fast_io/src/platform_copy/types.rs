@@ -40,11 +40,6 @@ pub enum CopyMethod {
     /// of file size when both files are on the same ReFS volume.
     ReFsReflink,
 
-    /// Windows `CopyFileExW` API - with optional `COPY_FILE_NO_BUFFERING`.
-    ///
-    /// Bypasses system cache for large files (> 4MB), reducing memory pressure.
-    CopyFileEx,
-
     /// Standard buffered read/write - portable fallback.
     ///
     /// Uses `std::fs::copy` or manual read/write loop with 256KB buffer.
@@ -60,7 +55,6 @@ impl fmt::Display for CopyMethod {
             Self::Clonefile => write!(f, "clonefile"),
             Self::Copyfile => write!(f, "copyfile"),
             Self::ReFsReflink => write!(f, "ReFS reflink"),
-            Self::CopyFileEx => write!(f, "CopyFileExW"),
             Self::StandardCopy => write!(f, "standard copy"),
         }
     }
@@ -123,7 +117,7 @@ pub trait PlatformCopy: fmt::Debug + Send + Sync {
     /// Copies a file from `src` to `dst`, selecting the best platform mechanism.
     ///
     /// The `size_hint` parameter is advisory - it helps select the optimal copy
-    /// strategy (e.g., unbuffered I/O for large files on Windows) but the actual
+    /// strategy (e.g., `copy_file_range` on Linux) but the actual
     /// number of bytes copied may differ if the file size changes between stat
     /// and copy.
     ///

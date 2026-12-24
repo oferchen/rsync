@@ -39,8 +39,6 @@ pub enum CopyMethodKind {
     CopyFileRange,
     /// Windows ReFS `FSCTL_DUPLICATE_EXTENTS_TO_FILE` block clone.
     ReFsReflink,
-    /// Windows `CopyFileExW`.
-    CopyFileEx,
     /// Linux io_uring registered-buffer data write.
     IoUring,
     /// Portable userspace read/write loop (or delta reconstruction).
@@ -49,12 +47,11 @@ pub enum CopyMethodKind {
 
 impl CopyMethodKind {
     /// Every variant, in display order. Indexed by `self as usize`.
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 6] = [
         Self::Clonefile,
         Self::Ficlone,
         Self::CopyFileRange,
         Self::ReFsReflink,
-        Self::CopyFileEx,
         Self::IoUring,
         Self::Standard,
     ];
@@ -68,7 +65,6 @@ impl CopyMethodKind {
             Self::Ficlone => "FICLONE (CoW)",
             Self::CopyFileRange => "copy_file_range",
             Self::ReFsReflink => "ReFS reflink (CoW)",
-            Self::CopyFileEx => "CopyFileExW",
             Self::IoUring => "io_uring",
             Self::Standard => "standard",
         }
@@ -92,7 +88,6 @@ impl CopyMethodKind {
             CopyMethod::Ficlone => Self::Ficlone,
             CopyMethod::CopyFileRange => Self::CopyFileRange,
             CopyMethod::ReFsReflink => Self::ReFsReflink,
-            CopyMethod::CopyFileEx => Self::CopyFileEx,
             CopyMethod::Copyfile | CopyMethod::StandardCopy => Self::Standard,
         }
     }
@@ -176,7 +171,7 @@ pub struct LocalCopySummary {
     destination_root_created: bool,
     // Per-method copy counts, indexed by `CopyMethodKind as usize`. Populated
     // only by the local-copy fast paths; drives the `Copy method` stats line.
-    copy_methods: [u64; 7],
+    copy_methods: [u64; 6],
 }
 
 impl LocalCopySummary {

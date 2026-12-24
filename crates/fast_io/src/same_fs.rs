@@ -31,8 +31,16 @@ pub fn files_same_device(a: &File, b: &File) -> Option<bool> {
     }
 }
 
-/// Non-unix stub: device identity is not compared, so the result is `None`.
-#[cfg(not(unix))]
+/// Returns whether two open files are on one volume, by its serial number.
+#[cfg(windows)]
+#[must_use]
+pub fn files_same_device(a: &File, b: &File) -> Option<bool> {
+    let (a, b) = (windows_handle_info(a).ok()?, windows_handle_info(b).ok()?);
+    Some(a.dwVolumeSerialNumber == b.dwVolumeSerialNumber)
+}
+
+/// Other platforms: device identity is not compared, so the result is `None`.
+#[cfg(not(any(unix, windows)))]
 #[must_use]
 pub fn files_same_device(_a: &File, _b: &File) -> Option<bool> {
     None

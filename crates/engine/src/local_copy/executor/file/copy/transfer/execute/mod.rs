@@ -12,7 +12,7 @@
 //! - `clonefile` - macOS APFS clonefile fast path (whole-file CoW)
 //! - `ficlone` - Linux FICLONE fast path (whole-file CoW on Btrfs/XFS/bcachefs)
 //! - `iouring` - Linux io_uring registered-buffer data-write fast path
-//! - `wincopy` - Windows `CopyFileExW` / ReFS reflink fast path
+//! - `refs_clone` - Windows ReFS block clone (whole-file CoW)
 
 #[cfg(target_os = "macos")]
 mod clonefile;
@@ -64,9 +64,9 @@ mod clone_fallback_tests {
 mod ficlone;
 #[cfg(all(target_os = "linux", feature = "iouring-data-writes"))]
 mod iouring;
-mod skip;
 #[cfg(target_os = "windows")]
-mod wincopy;
+mod refs_clone;
+mod skip;
 
 use std::fs;
 use std::io::{Seek, SeekFrom};
@@ -150,9 +150,8 @@ pub(in crate::local_copy) fn execute_transfer_once(
         // Read straight off `flags` at the record site below, which needs it
         // after the transfer has run.
         xattrs_changed: _,
-        // Consumed by the standard-path finalize call below on Unix; on
-        // Windows the `CopyFileExW` fast path reconciles ADS itself, so this
-        // field is unused in the standard path there.
+        // Consumed by the standard-path finalize call below on Unix. On
+        // Windows the step that applies the metadata asks the options.
         #[cfg(all(unix, feature = "xattr"))]
         preserve_xattrs,
         #[cfg(all(windows, feature = "xattr"))]
@@ -413,27 +412,23 @@ pub(in crate::local_copy) fn execute_transfer_once(
         return Ok(TransferOutcome::Complete);
     }
 
-    // Fast path: Windows CopyFileExW / ReFS reflink for new whole-file copies.
-    // Without this branch the executor falls into the generic read/write loop
-    // which on Windows degenerates into a synchronous 256 KiB ReadFile/WriteFile
-    // copy. The dispatcher hands large files COPY_FILE_NO_BUFFERING and
-    // attempts FSCTL_DUPLICATE_EXTENTS_TO_FILE on ReFS volumes first.
+    // Fast path: a block clone for new whole-file copies on a ReFS volume.
     #[cfg(target_os = "windows")]
     if device_as_file_size.is_none()
-        && wincopy::eligible(
+        && refs_clone::eligible(
             context,
+            metadata,
             existing_metadata,
             flags,
             copy_source_override.is_some(),
         )
-        && wincopy::try_copy(
+        && refs_clone::try_clone(
             context,
             source,
             destination,
             metadata,
             metadata_options.clone(),
             record_path,
-            existing_metadata,
             destination_previously_existed,
             file_type,
             relative,

@@ -879,7 +879,7 @@ impl<'a> LocalCopyOptionsBuilder<'a> {
     ///
     /// `Auto` and `Enabled` leave both in place, so the platform fallback
     /// chain (`FICLONE`/`copy_file_range` on Linux, `clonefile`/`fcopyfile` on
-    /// macOS, `CopyFileExW`/ReFS on Windows) remains active by default.
+    /// macOS, ReFS on Windows) remains active by default.
     fn apply_zero_copy_policy(
         options: LocalCopyOptions,
         config: &ClientConfig,

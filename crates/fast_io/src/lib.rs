@@ -38,13 +38,12 @@
 //! - **Zero-copy file transfer** using `copy_file_range` for file-to-file copies
 //! - **Zero-copy socket send** using `sendfile` for file-to-socket transfers
 //! - **Zero-copy socket receive** using `splice` for socket-to-file transfers (Linux)
-//! - **Windows optimized copy** using `CopyFileExW` with optional no-buffering
 //! - **ReFS reflink** via `FSCTL_DUPLICATE_EXTENTS_TO_FILE` for instant CoW on Windows
 //! - **Windows IOCP** for overlapped async file I/O (optional, `iocp` feature)
 //! - **io_uring** for batched syscalls on Linux (optional, `io_uring` feature)
 //! - **macOS optimized writes** using `F_NOCACHE` (cache bypass) and `writev` (scatter-gather)
 //! - **macOS event loop** using `kqueue` / `kevent` for readiness-driven I/O
-//! - **Platform copy trait** abstracting `copy_file_range`, `clonefile`, `CopyFileExW`
+//! - **Platform copy trait** abstracting `copy_file_range`, `clonefile` and ReFS block clones
 //! - **Cached sorting** with Schwartzian transform
 //!
 //! # I/O Fallback Chain
@@ -284,8 +283,6 @@ pub mod clone_file_range;
 /// Offset-aware basis-to-destination range copy via `copy_file_range(2)` for
 /// the delta-apply COPY-token fast path (IUD-10).
 pub mod copy_basis_range;
-/// Windows `CopyFileExW` file copy with automatic fallback.
-pub mod copy_file_ex;
 /// High-performance file copying with tiered fallback.
 pub mod copy_file_range;
 /// Uncached bulk file writer that lands chunks via `pwritev2` + `RWF_DONTCACHE`.

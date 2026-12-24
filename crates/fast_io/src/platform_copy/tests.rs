@@ -36,7 +36,6 @@ fn copy_result_is_zero_copy() {
     assert!(CopyResult::new(0, CopyMethod::Clonefile).is_zero_copy());
     assert!(CopyResult::new(0, CopyMethod::ReFsReflink).is_zero_copy());
     assert!(!CopyResult::new(0, CopyMethod::Copyfile).is_zero_copy());
-    assert!(!CopyResult::new(0, CopyMethod::CopyFileEx).is_zero_copy());
     assert!(!CopyResult::new(0, CopyMethod::StandardCopy).is_zero_copy());
 }
 
@@ -47,7 +46,6 @@ fn copy_method_display() {
     assert_eq!(CopyMethod::Clonefile.to_string(), "clonefile");
     assert_eq!(CopyMethod::Copyfile.to_string(), "copyfile");
     assert_eq!(CopyMethod::ReFsReflink.to_string(), "ReFS reflink");
-    assert_eq!(CopyMethod::CopyFileEx.to_string(), "CopyFileExW");
     assert_eq!(CopyMethod::StandardCopy.to_string(), "standard copy");
 }
 
@@ -216,7 +214,7 @@ fn preferred_method_large_file() {
     assert_eq!(method, CopyMethod::Ficlone);
 
     #[cfg(target_os = "windows")]
-    assert_eq!(method, CopyMethod::CopyFileEx);
+    assert_eq!(method, CopyMethod::StandardCopy);
 }
 
 #[test]
@@ -582,8 +580,7 @@ fn refs_reflink_fails_on_missing_source() {
 #[cfg(target_os = "windows")]
 #[test]
 fn dispatch_falls_back_from_reflink_on_ntfs() {
-    // When is_refs returns false (NTFS), the dispatch chain should skip
-    // reflink and proceed to CopyFileExW or standard copy.
+    // On NTFS there is no block clone, so the bytes are copied.
     let temp = test_support::create_tempdir();
     let content = b"fallback test content";
     let src = setup_source(temp.path(), "refs_fallback_src.txt", content);
@@ -592,20 +589,12 @@ fn dispatch_falls_back_from_reflink_on_ntfs() {
     let copier = DefaultPlatformCopy::new();
     let result = copier
         .copy_file(&src, &dst, content.len() as u64)
-        .expect("copy should succeed via CopyFileExW fallback");
+        .expect("copy should succeed");
 
     let dst_content = std::fs::read(&dst).expect("read destination");
     assert_eq!(dst_content, content);
 
-    // On NTFS, should use CopyFileEx or StandardCopy (not ReFsReflink)
-    assert!(
-        matches!(
-            result.method,
-            CopyMethod::CopyFileEx | CopyMethod::StandardCopy
-        ),
-        "expected CopyFileEx or StandardCopy on NTFS, got {:?}",
-        result.method
-    );
+    assert_eq!(result.method, CopyMethod::StandardCopy);
 }
 
 #[test]

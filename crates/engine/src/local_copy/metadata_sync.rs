@@ -5,23 +5,23 @@ use ::metadata::MetadataError;
 
 #[cfg(any(
     all(unix, any(feature = "acl", feature = "xattr")),
-    all(windows, feature = "acl")
+    all(windows, any(feature = "acl", feature = "xattr"))
 ))]
 use std::path::Path;
 
 #[cfg(any(
     all(unix, any(feature = "acl", feature = "xattr")),
-    all(windows, feature = "acl")
+    all(windows, any(feature = "acl", feature = "xattr"))
 ))]
 use super::LocalCopyExecution;
 
 #[cfg(all(any(unix, windows), feature = "xattr"))]
 use super::FilterProgram;
 
-#[cfg(all(unix, feature = "xattr"))]
+#[cfg(all(any(unix, windows), feature = "xattr"))]
 use ::filters::XattrSide;
 
-#[cfg(all(unix, feature = "xattr"))]
+#[cfg(all(any(unix, windows), feature = "xattr"))]
 use ::metadata::XattrSyncFilters;
 
 #[cfg(all(any(unix, windows), feature = "acl"))]
@@ -40,7 +40,7 @@ use ::metadata::nfsv4_acl::sync_nfsv4_acls;
 /// # Errors
 ///
 /// Returns [`LocalCopyError`] if writing the destination's xattrs fails.
-#[cfg(all(unix, feature = "xattr"))]
+#[cfg(all(any(unix, windows), feature = "xattr"))]
 pub(crate) fn sync_xattrs_if_requested(
     preserve_xattrs: bool,
     mode: LocalCopyExecution,

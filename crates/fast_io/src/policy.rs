@@ -154,8 +154,8 @@ impl IoUringPolicy {
 /// Policy controlling copy-on-write reflink usage for whole-file copies.
 ///
 /// This enum allows callers to disable CoW (`FICLONE`/`copy_file_range` on
-/// Linux, `clonefile`/`fcopyfile` on macOS, `FSCTL_DUPLICATE_EXTENTS`/
-/// `CopyFileExW` on Windows) and force the portable `std::fs::copy`
+/// Linux, `clonefile`/`fcopyfile` on macOS, `FSCTL_DUPLICATE_EXTENTS`
+/// on Windows) and force the portable `std::fs::copy`
 /// fallback. Useful for benchmarking, diagnostics, or when downstream
 /// tooling does not handle reflinks correctly.
 ///
@@ -199,7 +199,7 @@ pub enum CowPolicy {
     ///
     /// Forces every whole-file copy through the standard buffered fallback,
     /// bypassing `FICLONE`, `copy_file_range`, `clonefile`, `fcopyfile`,
-    /// `FSCTL_DUPLICATE_EXTENTS`, and `CopyFileExW`. Useful when destination
+    /// and `FSCTL_DUPLICATE_EXTENTS`. Useful when destination
     /// filesystems mishandle reflinks or for measuring CoW performance gains.
     Disabled,
 }

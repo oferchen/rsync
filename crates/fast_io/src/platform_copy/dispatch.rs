@@ -97,17 +97,16 @@ pub(super) fn platform_copy_impl(
     Ok(CopyResult::new(bytes, CopyMethod::StandardCopy))
 }
 
-/// Windows: check for ReFS reflink support, then try `CopyFileExW`, fall back to `std::fs::copy`.
+/// Windows: a block clone on a ReFS volume, otherwise `std::fs::copy`.
 ///
-/// On ReFS volumes, attempts `FSCTL_DUPLICATE_EXTENTS_TO_FILE` for instant
-/// copy-on-write block cloning before falling back to `CopyFileExW`. The
-/// reflink path is O(1) regardless of file size when both files reside on
-/// the same ReFS volume.
+/// `FSCTL_DUPLICATE_EXTENTS_TO_FILE` is O(1) regardless of file size when both
+/// files reside on the same ReFS volume.
 #[cfg(target_os = "windows")]
-pub(super) fn platform_copy_impl(src: &Path, dst: &Path, size_hint: u64) -> io::Result<CopyResult> {
-    /// Threshold above which `COPY_FILE_NO_BUFFERING` is used (4MB).
-    const NO_BUFFERING_THRESHOLD: u64 = 4 * 1024 * 1024;
-
+pub(super) fn platform_copy_impl(
+    src: &Path,
+    dst: &Path,
+    _size_hint: u64,
+) -> io::Result<CopyResult> {
     let is_refs =
         crate::refs_detect::is_refs_filesystem(dst.parent().unwrap_or(dst)).unwrap_or(false);
 
@@ -120,16 +119,8 @@ pub(super) fn platform_copy_impl(src: &Path, dst: &Path, size_hint: u64) -> io::
         }
     }
 
-    let use_no_buffering = size_hint > NO_BUFFERING_THRESHOLD;
-
-    match try_copy_file_ex(src, dst, use_no_buffering) {
-        Ok(bytes) => Ok(CopyResult::new(bytes, CopyMethod::CopyFileEx)),
-        Err(_) => {
-            let _ = std::fs::remove_file(dst);
-            let bytes = std::fs::copy(src, dst)?;
-            Ok(CopyResult::new(bytes, CopyMethod::StandardCopy))
-        }
-    }
+    let bytes = std::fs::copy(src, dst)?;
+    Ok(CopyResult::new(bytes, CopyMethod::StandardCopy))
 }
 
 /// Fallback for platforms without specialized copy optimizations.
@@ -226,60 +217,12 @@ pub(super) fn fcopyfile_impl(_src: &Path, _dst: &Path) -> io::Result<()> {
     ))
 }
 
-/// Windows `CopyFileExW` FFI wrapper.
-#[cfg(target_os = "windows")]
-pub(super) fn try_copy_file_ex(src: &Path, dst: &Path, use_no_buffering: bool) -> io::Result<u64> {
-    use std::os::windows::ffi::OsStrExt;
-
-    let src_wide: Vec<u16> = src
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let dst_wide: Vec<u16> = dst
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-
-    /// `COPY_FILE_NO_BUFFERING` flag for `CopyFileExW` - bypasses system cache
-    /// for large file copies, reducing memory pressure.
-    const COPY_FILE_NO_BUFFERING: u32 = 0x0000_1000;
-
-    let flags: u32 = if use_no_buffering {
-        COPY_FILE_NO_BUFFERING
-    } else {
-        0
-    };
-
-    // SAFETY: src_wide and dst_wide are null-terminated UTF-16 slices.
-    // Progress callback, data, and cancel pointers are null (unused).
-    let result = unsafe {
-        windows_sys::Win32::Storage::FileSystem::CopyFileExW(
-            src_wide.as_ptr(),
-            dst_wide.as_ptr(),
-            None,
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            flags,
-        )
-    };
-
-    if result != 0 {
-        let metadata = std::fs::metadata(dst)?;
-        Ok(metadata.len())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
 /// Windows ReFS `FSCTL_DUPLICATE_EXTENTS_TO_FILE` reflink wrapper.
 ///
 /// Creates a copy-on-write block clone on ReFS volumes. Both source and
 /// destination must reside on the same ReFS volume. The ioctl requires
 /// cluster-aligned offsets and byte count, so this function queries the
-/// cluster size via `GetDiskFreeSpaceW` and rounds the file size up to
-/// the nearest cluster boundary.
+/// cluster size and rounds the file size up to the nearest cluster boundary.
 ///
 /// # Constraints
 ///
@@ -294,28 +237,16 @@ pub(super) fn try_copy_file_ex(src: &Path, dst: &Path, use_no_buffering: bool) -
 /// - Microsoft docs: `FSCTL_DUPLICATE_EXTENTS_TO_FILE` control code.
 #[cfg(target_os = "windows")]
 pub(super) fn try_refs_reflink_impl(src: &Path, dst: &Path) -> io::Result<()> {
-    use super::refs_clone::{cluster_size, duplicate_extents, open_destination, open_source};
+    use super::refs_clone::{clone_whole, cluster_size, open_destination, open_source};
 
-    let cluster_size = cluster_size(dst)?;
-    let file_size = std::fs::metadata(src)?.len();
-    if file_size == 0 {
+    let source = open_source(src)?;
+    if source.metadata()?.len() == 0 {
         std::fs::File::create(dst)?;
         return Ok(());
     }
-    let aligned_size = file_size.div_ceil(cluster_size) * cluster_size;
-
-    let source = open_source(src)?;
     let destination = open_destination(dst, true)?;
-    // The ioctl clones whole clusters, so the destination must cover the
-    // aligned length first; it is trimmed back to the real size afterwards.
-    destination.set_len(aligned_size)?;
-    let params = DuplicateExtentsParams {
-        source_offset: 0,
-        target_offset: 0,
-        byte_count: aligned_size,
-    };
-    duplicate_extents(&source, &destination, &params)?;
-    destination.set_len(file_size)
+    let cluster_size = cluster_size(&destination)?;
+    clone_whole(&source, &destination, cluster_size)
 }
 
 /// Windows ReFS partial-file reflink via `FSCTL_DUPLICATE_EXTENTS_TO_FILE`.
@@ -358,10 +289,11 @@ pub(super) fn try_refs_reflink_range_impl(
     if byte_count == 0 {
         return Ok(());
     }
-    let cluster_size = cluster_size(dst)?;
-    let params = compute_duplicate_extents_params(src_offset, dst_offset, byte_count, cluster_size);
     // The caller pre-creates and pre-sizes the destination for a partial clone.
-    duplicate_extents(&open_source(src)?, &open_destination(dst, false)?, &params)
+    let destination = open_destination(dst, false)?;
+    let cluster_size = cluster_size(&destination)?;
+    let params = compute_duplicate_extents_params(src_offset, dst_offset, byte_count, cluster_size);
+    duplicate_extents(&open_source(src)?, &destination, &params)
 }
 
 /// Non-Windows stub for partial ReFS reflink.
@@ -562,26 +494,11 @@ pub(super) fn platform_preferred_method(_size: u64) -> CopyMethod {
     CopyMethod::Clonefile
 }
 
-/// Windows: prefer `CopyFileExW` with no-buffering for large files.
+/// Other platforms: standard copy.
 ///
-/// On ReFS volumes, the dispatch chain attempts `FSCTL_DUPLICATE_EXTENTS_TO_FILE`
-/// first (instant CoW clone). This advisory method cannot determine the filesystem
-/// type without a path, so it reports the non-reflink preference. The actual
-/// method selection happens at runtime in `platform_copy_impl`.
-#[cfg(target_os = "windows")]
-pub(super) fn platform_preferred_method(size: u64) -> CopyMethod {
-    /// Threshold above which `COPY_FILE_NO_BUFFERING` is used (4MB).
-    const NO_BUFFERING_THRESHOLD: u64 = 4 * 1024 * 1024;
-
-    if size > NO_BUFFERING_THRESHOLD {
-        CopyMethod::CopyFileEx
-    } else {
-        CopyMethod::StandardCopy
-    }
-}
-
-/// Other platforms: always standard copy.
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+/// Windows clones on ReFS volumes, which this advisory method cannot see
+/// without a path; `platform_copy_impl` selects the method at run time.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(super) fn platform_preferred_method(_size: u64) -> CopyMethod {
     CopyMethod::StandardCopy
 }

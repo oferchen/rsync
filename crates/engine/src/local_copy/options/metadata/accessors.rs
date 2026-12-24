@@ -213,8 +213,7 @@ impl LocalCopyOptions {
     /// Reports whether extended attribute preservation has been requested.
     ///
     /// On Windows the "extended attributes" surface is NTFS Alternate Data
-    /// Streams; the Windows `CopyFileExW` fast path consults this to decide
-    /// whether the streams the kernel copied must be stripped afterwards.
+    /// Streams.
     #[must_use]
     pub const fn preserve_xattrs(&self) -> bool {
         self.preserve_xattrs

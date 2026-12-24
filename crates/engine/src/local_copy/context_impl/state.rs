@@ -630,9 +630,26 @@ impl<'a> CopyContext<'a> {
                 }
             }
         })();
+        // Writing a stream sets the time of the file, and a read-only file
+        // refuses it, so the streams come first here. Their failure is reported
+        // after the other attributes are set.
+        // upstream: rsync.c:713-716 set_file_attrs() - set_xattr() comes first.
+        #[cfg(all(windows, feature = "xattr"))]
+        let streams = sync_xattrs_if_requested(
+            self.xattrs_enabled(),
+            mode,
+            source_attrs.xattrs.as_ref(),
+            destination,
+            false,
+            self.receiver_filter_program.as_ref(),
+            Some(self.destination_root()),
+            self.options.am_root_level(),
+        );
         #[cfg(not(unix))]
         let attrs = apply_file_metadata_with_options(destination, metadata, &metadata_options);
         self.settle_set_file_attrs("receiver", attrs)?;
+        #[cfg(all(windows, feature = "xattr"))]
+        streams?;
 
         #[cfg(all(unix, feature = "xattr"))]
         {

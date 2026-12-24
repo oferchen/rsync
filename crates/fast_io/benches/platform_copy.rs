@@ -3,7 +3,7 @@
 //! Measures throughput of each copy mechanism available on the current platform:
 //! - Linux: io_uring, copy_file_range, FICLONE, standard copy
 //! - macOS: clonefile, fcopyfile, standard copy
-//! - Windows: CopyFileExW, ReFS reflink, standard copy
+//! - Windows: ReFS reflink, standard copy
 //! - All platforms: standard buffered copy fallback
 //!
 //! Run with: `cargo bench -p fast_io -- platform_copy`
@@ -44,7 +44,7 @@ fn create_source_file(dir: &TempDir, size: usize) -> std::path::PathBuf {
 
 /// Benchmarks `DefaultPlatformCopy::copy_file` which auto-selects the best
 /// mechanism for the current platform (clonefile/fcopyfile on macOS,
-/// FICLONE/copy_file_range on Linux, CopyFileExW on Windows, std::fs::copy
+/// FICLONE/copy_file_range on Linux, ReFS reflink on Windows, std::fs::copy
 /// as fallback).
 fn bench_platform_copy_dispatch(c: &mut Criterion) {
     let mut group = c.benchmark_group("platform_copy/dispatch");

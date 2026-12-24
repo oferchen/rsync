@@ -39,7 +39,7 @@ fn is_removed_line(message: &str) -> bool {
     message.contains("literal bytes in")                    // "transferred <f>: N literal bytes in Ss"
         || message.contains("bytes (CoW)")                  // clonefile.rs
         || message.contains("bytes (FICLONE)")              // ficlone.rs
-        || message.starts_with("wincopy ")                  // wincopy.rs
+        || message.starts_with("wincopy ")                  // Windows copy
         || (message.starts_with("skipping ") && message.contains(": ")) // record_metadata_only_skip
         || (message.starts_with("sending ")
             && message.contains(": ")

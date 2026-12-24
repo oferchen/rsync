@@ -437,7 +437,7 @@ fn mover_progress_updates(whole_file_enabled: bool) -> (usize, u64) {
 /// The kernel content tier (io_uring, then `copy_file_range`) moves the file
 /// without the process ever reading it. That is the same "send the whole file
 /// as-is" that `--whole-file` names, and the executor's three other tiers -
-/// `clonefile::eligible`, `ficlone::eligible`, `wincopy::eligible` - already
+/// `clonefile::eligible`, `ficlone::eligible`, `refs_clone::eligible` - already
 /// decline it when the operator asked for the delta algorithm. This tier did
 /// not, so a reflink of a file was refused while an identical io_uring handoff
 /// of the same file was not, and nothing that observes the source being read

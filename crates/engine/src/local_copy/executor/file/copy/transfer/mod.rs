@@ -93,8 +93,7 @@ pub(super) struct TransferFlags {
     /// Whether to preserve extended attributes.
     ///
     /// On Unix this is POSIX extended attributes; on Windows it maps `-X`
-    /// onto NTFS Alternate Data Streams so the `CopyFileExW` fast path can
-    /// decide whether to keep or strip the streams the kernel copied.
+    /// onto NTFS Alternate Data Streams.
     #[cfg(all(any(unix, windows), feature = "xattr"))]
     pub preserve_xattrs: bool,
     /// Whether the destination's extended attributes differed from the
@@ -115,23 +114,6 @@ pub(super) struct TransferFlags {
 }
 
 impl TransferFlags {
-    /// Returns whether xattrs preservation is effectively enabled,
-    /// accounting for compile-time feature flags.
-    ///
-    /// The sole caller is `wincopy::reconcile_copied_ads`, itself
-    /// `#[cfg(feature = "xattr")]` inside the `#[cfg(target_os = "windows")]`
-    /// `wincopy` module: it decides whether to keep or strip the Alternate Data
-    /// Streams `CopyFileExW` copied. The gate is that intersection exactly,
-    /// because `-D warnings` makes an unused method fatal.
-    ///
-    /// The itemize `x` column is driven by `xattrs_changed` instead, because
-    /// upstream reports it from a comparison rather than from the flag.
-    #[cfg(all(target_os = "windows", feature = "xattr"))]
-    #[inline]
-    pub(super) const fn xattrs_enabled(self) -> bool {
-        self.preserve_xattrs
-    }
-
     /// Returns whether ACL preservation is effectively enabled,
     /// accounting for compile-time feature flags.
     #[inline]
