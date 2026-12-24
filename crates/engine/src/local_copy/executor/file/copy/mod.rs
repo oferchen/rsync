@@ -17,7 +17,8 @@ use logging::debug_log;
 
 use crate::existence_gate::DestinationEntry;
 use crate::local_copy::{
-    CopyContext, LocalCopyAction, LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
+    CopyContext, EntryParent, LocalCopyAction, LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
+    report_stat_failure,
 };
 
 #[cfg(test)]
@@ -87,14 +88,7 @@ pub(crate) fn copy_file(
                 // reason but ENOENT (a parent the secure walk refuses) is
                 // reported FERROR_XFER and the file skipped.
                 let shown = fast_io::refusal_errno::reported_refusal(&error);
-                crate::local_copy::executor::report_generator_failure(
-                    context,
-                    &format!(
-                        "recv_generator: failed to stat {}",
-                        crate::local_copy::executor::full_fname(destination)
-                    ),
-                    shown.as_ref().unwrap_or(&error),
-                );
+                report_stat_failure(context, destination, shown.as_ref().unwrap_or(&error));
                 return Ok(true);
             }
         },
@@ -303,8 +297,13 @@ pub(crate) fn copy_file(
         return Ok(true);
     }
 
-    if !context.prepare_entry_parent(destination)? {
-        return Ok(true);
+    match context.prepare_entry_parent(destination)? {
+        EntryParent::Ready => {}
+        EntryParent::Reported => return Ok(true),
+        EntryParent::Refused(error) => {
+            report_stat_failure(context, destination, &error);
+            return Ok(true);
+        }
     }
 
     if existing::handle_update_skip(
