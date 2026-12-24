@@ -111,6 +111,11 @@ fn a_client_refuses_every_spelling() {
             // The first refusal in the order of the command line counts.
             &["-N", "--version"],
             &["-N", "--bogus"],
+            &["--crtimes", "--version"],
+            &["--crtimes", "--bogus"],
+            // A value that looks like an option does not hide what follows it.
+            &["--suffix", "-x", "-N"],
+            &["-M", "-x", "-N"],
         ] {
             let dir = fixture(&program);
             let args = [&["-r"], options, &["src/", "dst/"]].concat();
@@ -202,7 +207,13 @@ fn a_server_names_a_joined_value_first() {
 #[test]
 fn a_forwarded_option_is_refused_by_the_far_side() {
     for (client, server) in pairs() {
-        for option in ["-M-N", "-M--crtimes"] {
+        for options in [
+            &["-M-N"][..],
+            &["-M--crtimes"],
+            &["-M-N", "-M--bogus"],
+            &["-M--crtimes", "-M--bogus"],
+            &["-M--suffix", "-M-x", "-M-N"],
+        ] {
             for (from, to) in [("src/", "lh:dst/"), ("lh:src/", "dst/"), ("src/", "dst/")] {
                 if server != client && !from.contains(':') && !to.contains(':') {
                     continue;
@@ -210,10 +221,10 @@ fn a_forwarded_option_is_refused_by_the_far_side() {
                 let dir = fixture(&server);
                 let shell = dir.path().join("rsh").display().to_string();
                 let path = format!("--rsync-path={}", server.display());
-                let args = ["-r", option, "-e", &shell, &path, from, to];
+                let args = [options, &["-r", "-e", &shell, &path, from, to]].concat();
                 let (code, stderr) = run(&dir, &client, &args);
                 let cell = format!(
-                    "{} to {}, {option} {from} {to}: {stderr:?}",
+                    "{} to {}, {options:?} {from} {to}: {stderr:?}",
                     client.display(),
                     server.display()
                 );
@@ -221,6 +232,26 @@ fn a_forwarded_option_is_refused_by_the_far_side() {
                 assert_eq!(stderr[0], SERVER, "{cell}");
                 assert!(!dir.path().join("dst").exists(), "{cell}");
             }
+        }
+    }
+}
+
+/// The forked half of a local copy names the first bad option, not always this
+/// one.
+#[test]
+fn a_local_copy_names_an_unknown_forwarded_option_first() {
+    for program in programs() {
+        for option in ["-M--crtimes", "-M-N"] {
+            let dir = fixture(&program);
+            let args = ["-r", "-M--bogus", option, "src/", "dst/"];
+            let (code, stderr) = run(&dir, &program, &args);
+            let cell = format!("{} {option}: {stderr:?}", program.display());
+            assert_eq!(code, Some(12), "{cell}");
+            assert_eq!(
+                stderr[0], "rsync: on remote machine: --bogus: unknown option",
+                "{cell}"
+            );
+            assert!(!dir.path().join("dst").exists(), "{cell}");
         }
     }
 }
