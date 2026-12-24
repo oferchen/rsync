@@ -1131,8 +1131,7 @@ fn a_nested_socket_that_fails_never_loses_a_file_with_exit_0() {
         }
         let mut operand = source.into_os_string();
         operand.push("/");
-        let plan =
-            LocalCopyPlan::from_operands(&[operand, dest.clone().into_os_string()]).expect("plan");
+        let plan = LocalCopyPlan::from_operands(&[operand, dest.into_os_string()]).expect("plan");
 
         logging::init(logging::VerbosityConfig::default());
         logging::drain_events();
@@ -1147,7 +1146,7 @@ fn a_nested_socket_that_fails_never_loses_a_file_with_exit_0() {
             .iter()
             .filter(|event| format!("{event:?}").contains("skipping socket"))
             .count();
-        let exit = result.as_ref().err().map(|error| error.exit_code());
+        let exit = result.as_ref().err().map(LocalCopyError::exit_code);
         let cell = format!("{old}: exit {exit:?}, {notices} notices");
         match old {
             "nothing" => assert_eq!((exit, notices), (None, 1), "{cell}"),
