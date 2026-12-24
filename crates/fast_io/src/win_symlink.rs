@@ -144,118 +144,156 @@ fn try_create_symlink(target: &Path, link: &Path, directory: bool) -> io::Result
     Err(io::Error::last_os_error())
 }
 
-/// Builds a junction (mount-point reparse point) at `link` pointing to the
-/// absolute location of `target`, mirroring `mklink /J`.
+/// Creates a junction (mount-point reparse point) at `link` that leads to
+/// `target`, without the symlink privilege.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 fn create_junction(target: &Path, link: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
 
-    use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     };
-    use windows_sys::Win32::System::IO::DeviceIoControl;
-    use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
-
-    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
-    const MAX_REPARSE_DATA_BUFFER_SIZE: usize = 16 * 1024;
-    // \\?\  verbatim prefix that canonicalize() prepends.
-    const VERBATIM_PREFIX: [u16; 4] = [0x5C, 0x5C, 0x3F, 0x5C];
-    // \??\  NT-namespace prefix a mount-point substitute name requires.
-    const NT_PREFIX: [u16; 4] = [0x5C, 0x3F, 0x3F, 0x5C];
-
-    // Junctions store an absolute NT-namespace target. Resolve `target` (which
-    // may be relative) against the real filesystem when it exists, else fall
-    // back to a lexical absolute path.
-    let absolute = match std::fs::canonicalize(target) {
-        Ok(p) => p,
-        Err(_) => std::path::absolute(target)?,
-    };
-
-    let mut dos: Vec<u16> = absolute.as_os_str().encode_wide().collect();
-    if dos.starts_with(&VERBATIM_PREFIX) {
-        dos.drain(0..VERBATIM_PREFIX.len());
-    }
-
-    let mut substitute: Vec<u16> = NT_PREFIX.to_vec();
-    substitute.extend_from_slice(&dos);
-    let print = dos;
-
-    let substitute_bytes = substitute.len() * 2;
-    let print_bytes = print.len() * 2;
-    // PathBuffer holds substitute + NUL + print + NUL (UTF-16 units).
-    let path_buffer_bytes = substitute_bytes + 2 + print_bytes + 2;
-    // MountPointReparseBuffer prefix is four USHORT offset/length fields.
-    let reparse_data_length = 8 + path_buffer_bytes;
-    // Full buffer: ReparseTag(4) + ReparseDataLength(2) + Reserved(2) + data.
-    let total = 8 + reparse_data_length;
-    if total > MAX_REPARSE_DATA_BUFFER_SIZE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "junction target path exceeds the maximum reparse-point size",
-        ));
-    }
-
-    let mut buf: Vec<u8> = Vec::with_capacity(total);
-    buf.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
-    buf.extend_from_slice(&(reparse_data_length as u16).to_le_bytes());
-    buf.extend_from_slice(&0u16.to_le_bytes()); // Reserved
-    buf.extend_from_slice(&0u16.to_le_bytes()); // SubstituteNameOffset
-    buf.extend_from_slice(&(substitute_bytes as u16).to_le_bytes()); // SubstituteNameLength
-    buf.extend_from_slice(&((substitute_bytes + 2) as u16).to_le_bytes()); // PrintNameOffset
-    buf.extend_from_slice(&(print_bytes as u16).to_le_bytes()); // PrintNameLength
-    for unit in &substitute {
-        buf.extend_from_slice(&unit.to_le_bytes());
-    }
-    buf.extend_from_slice(&0u16.to_le_bytes()); // substitute NUL
-    for unit in &print {
-        buf.extend_from_slice(&unit.to_le_bytes());
-    }
-    buf.extend_from_slice(&0u16.to_le_bytes()); // print NUL
 
     // A junction is an empty directory carrying the reparse point.
     std::fs::create_dir(link)?;
-
-    let dir = match std::fs::OpenOptions::new()
+    let made = std::fs::OpenOptions::new()
         .write(true)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(link)
-    {
-        Ok(dir) => dir,
-        Err(err) => {
-            let _ = std::fs::remove_dir(link);
-            return Err(err);
-        }
-    };
+        .and_then(|directory| make_junction(&directory, target));
+    if made.is_err() {
+        let _ = std::fs::remove_dir(link);
+    }
+    made
+}
 
-    let handle = dir.as_raw_handle() as HANDLE;
-    let mut bytes_returned: u32 = 0;
-    // SAFETY: `handle` is a live directory handle owned by `dir`, opened with
-    // write access and reparse-point semantics. `buf` is a correctly laid-out
-    // REPARSE_DATA_BUFFER of `buf.len()` bytes. FSCTL_SET_REPARSE_POINT writes
-    // no output, so the out buffer is null / zero-length; `lpBytesReturned`
-    // points at a valid u32 and `lpOverlapped` is null for the synchronous
-    // handle.
+/// `\??\`, the form of a full path inside reparse data.
+#[cfg(windows)]
+const NT_PREFIX: [u16; 4] = [0x5C, 0x3F, 0x3F, 0x5C];
+
+/// Turns the open, empty `directory` into a junction to `target`.
+///
+/// # Errors
+///
+/// `target` has no full form, is too long, or the file system refuses.
+#[cfg(windows)]
+pub(crate) fn make_junction(directory: &std::fs::File, target: &Path) -> io::Result<()> {
+    use crate::reparse_point::IO_REPARSE_TAG_MOUNT_POINT;
+
+    // A junction stores a full path. Resolve `target` against the real file
+    // system when it exists, else by its text.
+    let full = match std::fs::canonicalize(target) {
+        Ok(path) => path,
+        Err(_) => std::path::absolute(target)?,
+    };
+    let stored = nt_form(&full);
+    let shown = &stored[NT_PREFIX.len()..];
+    set_reparse_data(directory, IO_REPARSE_TAG_MOUNT_POINT, None, &stored, shown)
+}
+
+/// Turns the open, empty `entry`, a file or a directory, into a symbolic link
+/// with the text `target`, as `CreateSymbolicLinkW` stores it.
+///
+/// # Errors
+///
+/// `ERROR_PRIVILEGE_NOT_HELD` without the privilege and outside developer
+/// mode; `target` has no full form or is too long.
+#[cfg(windows)]
+pub(crate) fn make_symlink(entry: &std::fs::File, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Component;
+
+    use crate::reparse_point::{IO_REPARSE_TAG_SYMLINK, SYMLINK_FLAG_RELATIVE};
+
+    let shown: Vec<u16> = target.as_os_str().encode_wide().collect();
+    if matches!(target.components().next(), Some(Component::Prefix(_))) {
+        let stored = nt_form(&std::path::absolute(target)?);
+        set_reparse_data(entry, IO_REPARSE_TAG_SYMLINK, Some(0), &stored, &shown)
+    } else {
+        set_reparse_data(
+            entry,
+            IO_REPARSE_TAG_SYMLINK,
+            Some(SYMLINK_FLAG_RELATIVE),
+            &shown,
+            &shown,
+        )
+    }
+}
+
+/// The full path `path` as reparse data stores it.
+#[cfg(windows)]
+fn nt_form(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const SEP: u16 = b'\\' as u16;
+    const VERBATIM: [u16; 4] = [SEP, SEP, b'?' as u16, SEP];
+    let path: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let mut stored = NT_PREFIX.to_vec();
+    if let Some(rest) = path.strip_prefix(&VERBATIM) {
+        stored.extend_from_slice(rest);
+    } else if let Some(share) = path.strip_prefix(&[SEP, SEP]) {
+        stored.extend("UNC\\".encode_utf16());
+        stored.extend_from_slice(share);
+    } else {
+        stored.extend_from_slice(&path);
+    }
+    stored
+}
+
+/// Writes a `REPARSE_DATA_BUFFER` with `tag` to the open `entry`. `flags` is
+/// the field that a symbolic link has and a junction does not.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn set_reparse_data(
+    entry: &std::fs::File,
+    tag: u32,
+    flags: Option<u32>,
+    stored: &[u16],
+    shown: &[u16],
+) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+
+    const HEADER: usize = 8;
+    let (stored_bytes, shown_bytes) = (size_of_val(stored), size_of_val(shown));
+    // Four offsets and lengths, the flags, and both names with a NUL each.
+    let length = 8 + flags.map_or(0, |_| 4) + stored_bytes + 2 + shown_bytes + 2;
+    if HEADER + length > crate::reparse_point::MAXIMUM_DATA_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "link target path exceeds the maximum reparse-point size",
+        ));
+    }
+    let mut data = Vec::with_capacity(HEADER + length);
+    data.extend(tag.to_le_bytes());
+    for field in [length, 0, 0, stored_bytes, stored_bytes + 2, shown_bytes] {
+        data.extend((field as u16).to_le_bytes());
+    }
+    data.extend(flags.into_iter().flat_map(u32::to_le_bytes));
+    for unit in stored.iter().chain(&[0]).chain(shown).chain(&[0]) {
+        data.extend(unit.to_le_bytes());
+    }
+    let mut returned = 0u32;
+    // SAFETY: `entry` is borrowed open; `data` is a complete buffer whose length
+    // is passed. The control code returns no data, `returned` is a live local,
+    // and without an OVERLAPPED the call is synchronous. `std` creates links
+    // only by path.
     let ok = unsafe {
         DeviceIoControl(
-            handle,
+            entry.as_raw_handle(),
             FSCTL_SET_REPARSE_POINT,
-            buf.as_ptr().cast::<core::ffi::c_void>(),
-            buf.len() as u32,
+            data.as_ptr().cast(),
+            data.len() as u32,
             std::ptr::null_mut(),
             0,
-            &raw mut bytes_returned,
+            &raw mut returned,
             std::ptr::null_mut(),
         )
     };
     if ok == 0 {
-        let err = io::Error::last_os_error();
-        drop(dir);
-        let _ = std::fs::remove_dir(link);
-        return Err(err);
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }

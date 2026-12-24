@@ -71,6 +71,8 @@ pub mod session_fork;
 pub mod session_process;
 /// Signal handler registration and shared atomic flags.
 pub mod signal;
+#[cfg(windows)]
+pub mod symlink_privilege;
 /// Host user and group database lookups (Unix).
 #[cfg(unix)]
 pub mod user_db;

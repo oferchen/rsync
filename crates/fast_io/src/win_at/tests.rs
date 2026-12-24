@@ -113,3 +113,93 @@ fn create_reports_a_taken_name_and_a_removed_directory() {
     let error = create(&held, &leaf("f"), New::File).expect_err("removed");
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
 }
+
+/// The held directory was turned into a junction in place: nothing may happen
+/// where it leads to, and the caller must see a refused link.
+#[test]
+fn a_directory_that_became_a_link_refuses_every_call() {
+    let (temp, _) = fixture();
+    let other = temp.path().join("other");
+    fs::write(other.join("f"), b"outside").expect("f");
+    fs::create_dir(other.join("sub")).expect("sub");
+    let tmp = temp.path().join("tmp");
+    let path = temp.path().join("held");
+    fs::create_dir(&path).expect("held");
+    let held = open_place(&path).expect("hold");
+    let outside = open_place(temp.path()).expect("parent");
+    let entry = create(&outside, &leaf("tmp"), New::File).expect("tmp");
+    let writable = open(&outside, &leaf("held"), FILE_GENERIC_WRITE).expect("open for writing");
+    crate::win_symlink::make_junction(&writable, &other).expect("junction in place");
+    assert_eq!(
+        fs::read(path.join("f")).expect("the junction works"),
+        b"outside"
+    );
+
+    let refusals = [
+        ("create", create(&held, &leaf("new"), New::File).map(drop)),
+        (
+            "mkdir",
+            create(&held, &leaf("new"), New::Directory).map(drop),
+        ),
+        (
+            "open",
+            open(&held, &leaf("f"), FILE_GENERIC_WRITE).map(drop),
+        ),
+        ("stat", metadata(&held, &leaf("f")).map(drop)),
+        ("rename", rename(&entry, &held, &leaf("f"))),
+        ("link", hard_link(&entry, &held, &leaf("new"))),
+        ("unlink", remove(&held, &leaf("f"), Kind::NotDirectory)),
+        ("rmdir", remove(&held, &leaf("sub"), Kind::Directory)),
+        ("list", names(&held).map(drop)),
+    ];
+    for (call, result) in refusals {
+        let error = result.expect_err(call);
+        assert!(crate::is_symlink_refusal(&error), "{call}: {error}");
+    }
+    assert_eq!(fs::read(other.join("f")).expect("read"), b"outside");
+    assert_eq!(fs::read_dir(&other).expect("list").count(), 2);
+    assert!(tmp.exists());
+}
+
+/// A link made through a handle must hold the same data as one that Windows
+/// makes by path, or other programs read it in another way.
+#[test]
+fn a_symlink_has_the_data_that_windows_gives_it() {
+    use crate::reparse_point::{open as open_link, read_data};
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+
+    let (temp, held) = fixture();
+    let directory = temp.path().join("d");
+    let targets = [
+        r"f",
+        r"..\other",
+        "a/b",
+        r"\rooted",
+        r"C:\none\x",
+        r"\\server\share\x",
+        r"\\?\C:\none",
+        r".\f",
+        "f.",
+    ];
+    for (i, target) in targets.into_iter().enumerate() {
+        type ByPath = fn(&str, &Path) -> io::Result<()>;
+        let file: ByPath = |target, link| symlink_file(target, link);
+        let folder: ByPath = |target, link| symlink_dir(target, link);
+        for (what, by_path) in [(New::File, file), (New::Directory, folder)] {
+            let (one, two) = (format!("path{i}{what:?}"), format!("handle{i}{what:?}"));
+            by_path(target, &directory.join(&one)).expect(target);
+            let entry = create(&held, &leaf(&two), what).expect(target);
+            platform::symlink_privilege::with_symlink_privilege(|| {
+                crate::win_symlink::make_symlink(&entry, Path::new(target))
+            })
+            .expect(target);
+            drop(entry);
+            let data = |name| read_data(&open_link(&directory.join(name)).expect("open"));
+            assert_eq!(
+                data(&two).expect("data"),
+                data(&one).expect("data"),
+                "{target} {what:?}"
+            );
+        }
+    }
+}

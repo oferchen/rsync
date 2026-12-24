@@ -219,6 +219,10 @@ criterion = { workspace = true }
 proptest = { workspace = true }
 test-support = { path = "../test-support" }
 
+[target.'cfg(windows)'.dev-dependencies]
+# A link made through a handle needs the thread's symlink privilege.
+platform = { path = "../platform" }
+
 [target.'cfg(unix)'.dev-dependencies]
 # The signal tests mask a signal on one thread and raise it on another.
 nix = { workspace = true, features = ["signal"] }

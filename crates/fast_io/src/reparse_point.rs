@@ -81,11 +81,11 @@ pub fn read_data(handle: &impl AsRawHandle) -> io::Result<Vec<u8>> {
 
 /// `IO_REPARSE_TAG_MOUNT_POINT` (`winnt.h`), the tag of a junction and of a
 /// volume mount point.
-const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+pub(crate) const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
 /// `IO_REPARSE_TAG_SYMLINK` (`winnt.h`).
-const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+pub(crate) const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
 /// `SYMLINK_FLAG_RELATIVE` ([MS-FSCC] 2.1.2.4).
-const SYMLINK_FLAG_RELATIVE: u32 = 1;
+pub(crate) const SYMLINK_FLAG_RELATIVE: u32 = 1;
 
 /// Where a reparse point that `std` calls a symlink leads.
 #[derive(Debug, PartialEq, Eq)]
