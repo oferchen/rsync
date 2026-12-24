@@ -270,7 +270,7 @@ fn the_linked_directory_keeps_its_time_and_mode() {
             let sub = root.join("src").join("sub");
             fs::remove_file(sub.join("n")).expect("remove n");
             let old = filetime::FileTime::from_unix_time(1_000_000_000, 0);
-            filetime::set_file_mtime(&sub, old).expect("set time");
+            test_support::file_times::set_file_mtime(&sub, old).expect("set time");
             let mut permissions = fs::metadata(&sub).expect("stat").permissions();
             permissions.set_readonly(true);
             fs::set_permissions(&sub, permissions.clone()).expect("read-only");
