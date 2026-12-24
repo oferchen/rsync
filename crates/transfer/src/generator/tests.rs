@@ -5317,7 +5317,8 @@ mod files_from {
         let sent = |part: &[u8]| wire.windows(part.len()).any(|bytes| bytes == part);
         assert!(sent(b"/file"), "{wire:?}");
         assert!(sent(b"sub"), "{wire:?}");
-        assert!(!wire.contains(&b'\\'), "{wire:?}");
+        // A single `\` proves nothing: a byte of a time can have its value.
+        assert!(!sent(br"\file"), "{wire:?}");
     }
 
     #[test]

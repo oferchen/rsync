@@ -85,7 +85,7 @@ fn clamp_files_from_entry(entry: &OsStr) -> OsString {
 ///
 /// upstream: flist.c:2799 enters `argv[0]` before the list is read, so a `/./`
 /// in it takes no part in the split of a line.
-fn directory_without_markers(directory: &Path) -> PathBuf {
+pub(super) fn directory_without_markers(directory: &Path) -> PathBuf {
     let has_colon =
         |part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':'));
     if directory.components().any(has_colon) {
