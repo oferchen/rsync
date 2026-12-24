@@ -206,10 +206,9 @@ reproducible and dependency drift cannot slip in unnoticed.
   invocation in a workflow or CI script that lacks `--locked`; its allowlist
   of exempt calls needs reviewer sign-off.
 - **Automation.** Dependabot ([`.github/dependabot.yml`](./.github/dependabot.yml))
-  opens grouped dependency PRs every Monday.
-  [`cargo-lockfile-sync.yml`](./.github/workflows/cargo-lockfile-sync.yml)
-  pushes a refreshed `Cargo.lock` to any first-party PR that edits a workspace
-  `Cargo.toml`, and posts the patch as a comment on fork PRs.
+  opens grouped dependency PRs every Monday. Nothing refreshes the lockfile of
+  a PR for you: after an edit of a workspace `Cargo.toml`, commit the new
+  `Cargo.lock` with it, or the `--locked` builds in CI fail.
 
 ---
 

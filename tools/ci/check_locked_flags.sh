@@ -96,10 +96,6 @@ GATED_SUBCOMMANDS=(
 # the repo-relative path. Add new entries only with reviewer signoff
 # and document the rationale here.
 #
-# The lockfile-sync workflow (`cargo-lockfile-sync.yml`) only invokes
-# `cargo update`, which is not a gated subcommand, so it needs no explicit
-# allowlist entry.
-#
 # check_fuzz_workspaces.sh:40 - the fuzz-workspace guard runs `cargo check`
 # WITHOUT --locked on purpose. The excluded fuzz workspaces commit no
 # Cargo.lock; each run resolves a fresh one, so there is nothing for
