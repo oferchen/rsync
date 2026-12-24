@@ -118,7 +118,8 @@ impl CopyOutcome {
 /// `FileListWriter::set_pending_acl` takes them.
 pub(crate) type BatchSourceAcl = (protocol::acl::RsyncAcl, Option<protocol::acl::RsyncAcl>);
 
-/// One entry's ACL and xattrs, read once by the sender half of a local copy.
+/// What the sender half of a local copy read once for one entry: its ACL and
+/// xattrs, and the checksum a batch records for it.
 ///
 /// upstream: flist.c:2054-2091 send_file_name() reads both as it lists the
 /// entry; the receiver half applies what the list carried and never reads
@@ -131,6 +132,9 @@ pub(crate) struct SourceAttrs {
     /// The access ACL and, for a directory, the default ACL.
     #[cfg(all(target_os = "linux", feature = "acl"))]
     pub(crate) acls: Option<::metadata::LocalAcls>,
+    /// The whole-file `--checksum` sum, read only while a batch is written.
+    /// `None` for a file that could not be read in full.
+    pub(crate) checksum: Option<checksums::parallel::FileDigest>,
     /// The file opened to copy the entry; `None` until one is.
     pub(crate) opened: Option<fast_io::InodeId>,
 }
@@ -499,6 +503,9 @@ pub(crate) struct CopyContext<'a> {
     /// Used to compute the traversal→sorted index mapping that upstream's
     /// `flist_sort_and_clean()` produces after reading the batch flist.
     batch_entry_sort_data: Vec<(Vec<u8>, bool)>,
+    /// Traversal indices of the entries the batch's reader clears as
+    /// duplicates of another operand's entry.
+    batch_cleared_entries: HashSet<i32>,
     /// `(st_dev, st_ino)` to the traversal index of the entry that first
     /// carried that inode, for `--write-batch -H`.
     ///

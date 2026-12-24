@@ -32,7 +32,8 @@ use super::destination::{
 };
 use super::file_total::{FileTotal, file_total, listed_operands, parse_operand_merge_files};
 use super::handlers::{
-    handle_directory_contents_copy, handle_directory_copy, handle_non_directory_source,
+    capture_implied_parent, handle_directory_contents_copy, handle_directory_copy,
+    handle_non_directory_source,
 };
 use super::metadata::{compute_relative_paths, fetch_source_metadata, operand_stat_path};
 use super::types::{DestinationState, SourceMetadataResult, SourceProcessingContext};
@@ -1487,8 +1488,15 @@ fn emit_relative_implied_parents(
             // options.c:2316-2317 forces it on for --files-from, which takes
             // the operand's own path and never reaches this branch.
             if context.xfer_dirs_enabled() {
-                context.record_file_list_entry(non_empty_path(dot.as_path()));
-                context.summary_mut().record_directory_total();
+                // upstream: flist.c:2929-2942 - the sender enters the anchor
+                // and stats "." there, so a symlink to a directory is followed
+                // and an anchor it cannot enter adds no entry.
+                let anchor_meta = fs::metadata(anchor).ok();
+                if let Some(meta) = &anchor_meta {
+                    context.record_file_list_entry(non_empty_path(dot.as_path()));
+                    context.summary_mut().record_directory_total();
+                    capture_implied_parent(context, anchor, destination_path, &dot, meta)?;
+                }
 
                 // The leading-dot "." maps to the destination transfer root. When
                 // that root is freshly created this run, upstream itemizes it
@@ -1501,10 +1509,10 @@ fn emit_relative_implied_parents(
                 let root_created = destination_root_created
                     || (context.mode().is_dry_run() && !destination_path.exists());
                 if itemize
-                    && let Ok(meta) = fs::symlink_metadata(anchor)
+                    && let Some(meta) = &anchor_meta
                     && meta.file_type().is_dir()
                 {
-                    let snapshot = LocalCopyMetadata::from_metadata(&meta, None);
+                    let snapshot = LocalCopyMetadata::from_metadata(meta, None);
                     let snapshot_len = snapshot.len();
                     let record = if root_created {
                         context.summary_mut().record_directory();
@@ -1534,7 +1542,7 @@ fn emit_relative_implied_parents(
                         // `--stats` (fed by record_file_list_entry above) still
                         // counted it.
                         let change_set = LocalCopyChangeSet::for_existing_directory(
-                            &meta,
+                            meta,
                             &existing,
                             &metadata_options,
                             omit_dir_times,
@@ -1618,6 +1626,13 @@ fn emit_relative_implied_parents(
         // --no-implied-dirs.
         context.record_file_list_entry(non_empty_path(relative_path.as_path()));
         context.summary_mut().record_directory_total();
+        capture_implied_parent(
+            context,
+            &source_dir,
+            &destination_dir,
+            &relative_path,
+            &source_meta,
+        )?;
 
         // --no-implied-dirs (itemize == false): the receiver applies no source
         // attributes, so there is no itemize/verbose row and no created-dir
@@ -1758,7 +1773,8 @@ fn retouch_relative_implied_dirs(
     Ok(())
 }
 
-/// Applies `source_dir`'s directory metadata to `dest_dir`, silently skipping
+/// Applies `source_dir`'s directory metadata to `dest_dir`, following a symlink
+/// at `source_dir` as the sender does (upstream: flist.c:2506), silently skipping
 /// the pair when either side is not a directory we can stat. Mirrors the
 /// best-effort stance of upstream `set_file_attrs` for implied dirs - the
 /// transfer is allowed to proceed even when an implied parent is unstable
@@ -1769,7 +1785,7 @@ fn stamp_directory_from_source(
     source_dir: &Path,
     metadata_options: &::metadata::MetadataOptions,
 ) -> Result<(), LocalCopyError> {
-    let source_meta = match fs::symlink_metadata(source_dir) {
+    let source_meta = match fs::metadata(source_dir) {
         Ok(meta) if meta.file_type().is_dir() => meta,
         _ => return Ok(()),
     };
