@@ -285,6 +285,8 @@ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
             UNLINK,
         ),
         (update, &["-rK"], whole, STAT),
+        // `-c` looks up the destination before the copy does. An outside file of
+        // the same name must not pass there as the file to update.
         (update, &["-rcK"], whole, STAT),
         (update, &["-rK", "--backup"], whole, STAT),
         (update, &["-rK", "--delay-updates"], whole, STAT),
@@ -450,7 +452,8 @@ fn the_linked_directory_is_reported_when_its_acl_differs() {
 
 /// The linked directory itself keeps its time and its mode. rsync 3.5.2 says
 /// nothing about the refused time and exits 0; a refused mode is an error, but
-/// not when the directory has it already.
+/// not when the directory has it already: a backup that runs every night must
+/// not fail for a directory that needs no change.
 #[test]
 fn the_linked_directory_keeps_its_time_and_mode() {
     let mut wrong = Vec::new();
@@ -659,7 +662,8 @@ fn links_that_may_be_followed_are_followed() {
 
 /// A parent directory of a source path that exists only behind the link is a
 /// new directory: its row says so, `mkdir` is the one error, and no attribute
-/// of the directory outside is touched or reported.
+/// of the directory outside is touched or reported. A row that called it
+/// existing would tell the user that the parent is in the destination.
 ///
 /// upstream: generator.c:1873-1887.
 #[test]
