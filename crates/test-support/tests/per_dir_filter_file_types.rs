@@ -1,0 +1,514 @@
+//! What stands at the name of a per-directory filter file is chosen by whoever
+//! can write to the scanned directory.
+//!
+//! A FIFO there must not block a push or pull, and `--delete` must not remove what
+//! its rules may protect, so the run ends with exit 11, or with 12 where 3.5.2's
+//! client does not learn its peer's code. rsync 3.5.2 waits for a writer
+//! (exclude.c:1683), so only oc-rsync runs those cells. Everything else that has
+//! no rules to read is passed over, as in 3.5.2.
+//!
+//! When the 3.5.2 oracle resolves (`OC_RSYNC_UPSTREAM_BIN_3_5_2`, required
+//! under `OC_RSYNC_UPSTREAM_COMPAT=1`) the other cells also run with 3.5.2.
+
+#![cfg(all(unix, feature = "daemon"))]
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use tempfile::TempDir;
+use test_support::oc_daemon::OcDaemon;
+use test_support::{UpstreamVersion, oc_rsync_bin, require_upstream_rsync};
+
+const ENTRIES: [&str; 4] = ["secret", "sub/secret", "extra", "sub/extra"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    Local,
+    Push,
+    Pull,
+    /// The client names the per-directory rule.
+    DaemonPush,
+    /// The module names it.
+    ModuleRule,
+}
+
+fn write(path: &Path, content: &str) {
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(path, content).expect("write fixture");
+}
+
+/// `dst/m` holds [`ENTRIES`], which `src/m` lacks. `.more` protects `secret`.
+fn fixture() -> TempDir {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path();
+    for name in ["keep", "sub/keep"] {
+        write(&root.join("src/m").join(name), "new\n");
+    }
+    for name in ENTRIES {
+        write(&root.join("dst/m").join(name), "only here\n");
+    }
+    for side in ["src", "dst"] {
+        write(&root.join(side).join("m/.more"), "- secret\n");
+    }
+    dir
+}
+
+fn left(root: &Path) -> Vec<&'static str> {
+    ENTRIES
+        .into_iter()
+        .filter(|name| root.join("dst/m").join(name).exists())
+        .collect()
+}
+
+/// Copies `src/` to `dst/` with `program` on both ends.
+fn copy(program: &Path, root: &Path, route: Route, options: &[&str]) -> Output {
+    let program_name = program.display();
+    let at = root.display();
+    let rule = if route == Route::ModuleRule {
+        "filter = : .rules\n"
+    } else {
+        ""
+    };
+    write(
+        &root.join("conf"),
+        &format!(
+            "use chroot = no\nlog file = {at}/log\n[dst]\npath = {at}/dst\nread only = no\ntransfer logging = yes\nlog format = %o %f\n{rule}"
+        ),
+    );
+    let command = match route {
+        Route::DaemonPush | Route::ModuleRule => {
+            // Not `exec`: the shell stays to collect the daemon and to say so.
+            // The traps keep a signal from the client away from the shell.
+            format!(
+                "trap : HUP TERM USR1 USR2\n{program_name} --server --daemon --config={at}/conf .\necho $? > {at}/ended"
+            )
+        }
+        // The client runs `<rsh> <host> <command...>`; drop the host.
+        _ => "shift\nexec \"$@\"".to_owned(),
+    };
+    let rsh = root.join("lsh");
+    write(&rsh, &format!("#!/bin/sh\n{command}\n"));
+    fs::set_permissions(&rsh, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let (src, dst) = (format!("{at}/src/"), format!("{at}/dst/"));
+    let (from, to) = match route {
+        Route::Local => (src, dst),
+        Route::Push => (src, format!("localhost:{dst}")),
+        Route::Pull => (format!("localhost:{src}"), dst),
+        Route::DaemonPush | Route::ModuleRule => (src, "localhost::dst/".to_owned()),
+    };
+    Command::new(program)
+        .arg("-r")
+        .args(options)
+        .arg("-e")
+        .arg(&rsh)
+        .arg(format!("--rsync-path={program_name}"))
+        .arg(from)
+        .arg(to)
+        .output()
+        .expect("run rsync")
+}
+
+/// Runs `run`, and opens both ends of `fifo` when it hangs, so that a blocked
+/// reader ends. Returns the output and whether that was needed.
+fn unblocking(fifo: PathBuf, run: impl FnOnce() -> Output) -> (Output, bool) {
+    let (done, finished) = mpsc::channel::<()>();
+    let watch = thread::spawn(move || {
+        let mut wait = Duration::from_secs(60);
+        let mut hung = false;
+        while finished.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
+            hung = true;
+            wait = Duration::from_millis(20);
+            let _ = fs::OpenOptions::new().read(true).write(true).open(&fifo);
+        }
+        hung
+    });
+    let output = run();
+    drop(done);
+    (output, watch.join().expect("watch"))
+}
+
+/// Receives the daemon's exit status once its parent has collected it.
+fn daemon_end(root: &Path) -> mpsc::Receiver<String> {
+    let ended = root.join("ended");
+    fast_io::mkfifo(&ended, 0o600_u32).expect("mkfifo");
+    let (send, status) = mpsc::channel();
+    // Not joined: without a daemon the open never returns.
+    thread::spawn(move || send.send(fs::read_to_string(ended).expect("read status")));
+    status
+}
+
+/// A FIFO, or a symlink to one, at `m/.rules` on either side.
+fn check_fifo(route: Route) {
+    let oc = oc_rsync_bin();
+    let sides: &[&str] = match route {
+        // The module's rule is read in the module only.
+        Route::ModuleRule => &["dst"],
+        _ => &["src", "dst"],
+    };
+    for side in sides {
+        for linked in [false, true] {
+            for mode in ["--delete", "--delete-before", "--delete-delay"] {
+                let dir = fixture();
+                let root = dir.path();
+                let rules = root.join(side).join("m/.rules");
+                let fifo = if linked {
+                    // Inside the side: a server does not read outside it.
+                    symlink("../pipe", &rules).expect("symlink");
+                    root.join(side).join("pipe")
+                } else {
+                    rules
+                };
+                fast_io::mkfifo(&fifo, 0o600_u32).expect("mkfifo");
+                let mut options = vec![mode, "--filter=P /pipe"];
+                if route != Route::ModuleRule {
+                    options.push("--filter=: .rules");
+                }
+                let daemon = matches!(route, Route::DaemonPush | Route::ModuleRule)
+                    .then(|| daemon_end(root));
+                let (output, hung) = unblocking(fifo, || copy(&oc, root, route, &options));
+                let cell = format!("{route:?}, FIFO in {side}, linked {linked}, {mode}");
+                assert!(!hung, "{cell}: hangs");
+                // upstream: cleanup.c:253 - a sender does not flush its
+                // MSG_ERROR_EXIT, so the client sees only the connection close.
+                let code = if route == Route::Pull && *side == "src" {
+                    12
+                } else {
+                    11
+                };
+                assert_eq!(output.status.code(), Some(code), "{cell}: {output:?}");
+                assert_eq!(left(root), ENTRIES, "{cell}");
+                let printed = String::from_utf8_lossy(&output.stderr);
+                if let Some(daemon) = daemon {
+                    let status = daemon
+                        .recv_timeout(Duration::from_secs(60))
+                        .unwrap_or_else(|error| panic!("{cell}: daemon still runs: {error}"));
+                    let module = root.join("dst").display().to_string();
+                    assert!(!printed.contains(&module), "{cell}: {printed}");
+                    if *side == "dst" {
+                        assert_eq!(status.trim(), "11", "{cell}");
+                        let line = "failed to open exclude file m/.rules: it is a FIFO";
+                        let log = fs::read_to_string(root.join("log")).expect("daemon log");
+                        assert!(log.contains(line), "{cell}: {log}");
+                        assert!(printed.contains(line), "{cell}: {printed}");
+                    }
+                } else {
+                    assert!(
+                        printed.contains("failed to open exclude file ")
+                            && printed.contains("/m/.rules: it is a FIFO"),
+                        "{cell}: {printed}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fifo_stops_a_push() {
+    check_fifo(Route::Push);
+}
+
+#[test]
+fn a_fifo_stops_a_pull() {
+    check_fifo(Route::Pull);
+}
+
+#[test]
+fn a_fifo_stops_a_daemon_push() {
+    check_fifo(Route::DaemonPush);
+}
+
+#[test]
+fn a_fifo_at_the_name_in_a_modules_rule_stops_a_push() {
+    check_fifo(Route::ModuleRule);
+}
+
+/// The daemon closes a session it stops, also where the client is not told to
+/// exit and would wait for it.
+///
+/// upstream: cleanup.c:245-258 - below protocol 31 a generator sends no
+/// `MSG_ERROR_EXIT`.
+#[test]
+fn a_fifo_ends_a_daemon_session_at_every_protocol() {
+    for (protocol, code) in [(29, 12), (30, 12), (31, 11), (32, 11), (33, 11)] {
+        let dir = fixture();
+        let root = dir.path();
+        fast_io::mkfifo(&root.join("dst/m/.rules"), 0o600_u32).expect("mkfifo");
+        let session = daemon_end(root);
+        let at = root.display();
+        let conf = root.join("conf");
+        write(
+            &conf,
+            &format!(
+                "use chroot = no\nlog file = {at}/log\n[dst]\npath = {at}/dst\nread only = no\n\
+                 post-xfer exec = echo $RSYNC_EXIT_STATUS > {at}/ended\n"
+            ),
+        );
+        let daemon = OcDaemon::builder(&conf).spawn().expect("spawn daemon");
+        let output = Command::new(oc_rsync_bin())
+            .args(["-r", "--delete", "--filter=: .rules"])
+            .arg(format!("--protocol={protocol}"))
+            // Ends a client whose daemon keeps the connection, with exit 30.
+            .arg("--timeout=60")
+            .arg(format!("{at}/src/"))
+            .arg(format!("rsync://127.0.0.1:{}/dst/", daemon.port()))
+            .output()
+            .expect("run client");
+        assert_eq!(output.status.code(), Some(code), "{protocol}: {output:?}");
+        assert_eq!(left(root), ENTRIES, "{protocol}");
+        let printed = String::from_utf8_lossy(&output.stderr);
+        let line = "failed to open exclude file m/.rules: it is a FIFO";
+        assert!(printed.contains(line), "{protocol}: {printed}");
+        let status = session
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|error| panic!("{protocol}: session still runs: {error}"));
+        assert_eq!(status.trim(), "11", "{protocol}");
+    }
+}
+
+/// Passes one connection on to `daemon`, and nothing the client sends once the
+/// daemon has printed `text`. The daemon's side stays open until it closes it.
+fn silencing_relay(daemon: u16, text: &'static str) -> (u16, JoinHandle<io::Result<bool>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind relay");
+    let port = listener.local_addr().expect("relay address").port();
+    let relay = thread::spawn(move || -> io::Result<bool> {
+        let (mut client, _) = listener.accept()?;
+        let mut server = TcpStream::connect(("127.0.0.1", daemon))?;
+        let silent = Arc::new(AtomicBool::new(false));
+        let (mut from_client, mut to_server) = (client.try_clone()?, server.try_clone()?);
+        let silenced = Arc::clone(&silent);
+        thread::spawn(move || -> io::Result<()> {
+            let mut buffer = [0; 4096];
+            loop {
+                let count = from_client.read(&mut buffer)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                if !silenced.load(Ordering::SeqCst) {
+                    to_server.write_all(&buffer[..count])?;
+                }
+            }
+        });
+        let mut seen = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let count = server.read(&mut buffer).unwrap_or(0);
+            if count == 0 {
+                // Fails when the client has already gone.
+                let _ = client.shutdown(Shutdown::Both);
+                return Ok(silent.load(Ordering::SeqCst));
+            }
+            seen.extend_from_slice(&buffer[..count]);
+            if seen.windows(text.len()).any(|part| part == text.as_bytes()) {
+                silent.store(true, Ordering::SeqCst);
+            }
+            // A client that has gone does not end the daemon's side.
+            let _ = client.write_all(&buffer[..count]);
+        }
+    });
+    (port, relay)
+}
+
+/// A client that neither answers nor hangs up does not hold a stopped session.
+///
+/// upstream: main.c:1150-1157 - after the fork the generator reads its receiver,
+/// so noop_io_until_death() (cleanup.c:254) does not wait for the client.
+#[test]
+fn a_silent_client_does_not_hold_a_stopped_session() {
+    for protocol in 28..=33 {
+        let dir = fixture();
+        let root = dir.path();
+        fast_io::mkfifo(&root.join("dst/m/.rules"), 0o600_u32).expect("mkfifo");
+        let session = daemon_end(root);
+        let at = root.display();
+        let conf = root.join("conf");
+        write(
+            &conf,
+            &format!(
+                "use chroot = no\nlog file = {at}/log\n[dst]\npath = {at}/dst\nread only = no\n\
+                 filter = : .rules\npost-xfer exec = echo $RSYNC_EXIT_STATUS > {at}/ended\n"
+            ),
+        );
+        let daemon = OcDaemon::builder(&conf).spawn().expect("spawn daemon");
+        let (port, relay) = silencing_relay(daemon.port(), "it is a FIFO");
+        let mut client = Command::new(oc_rsync_bin())
+            .args(["-r", "--delete"])
+            .arg(format!("--protocol={protocol}"))
+            .arg(format!("{at}/src/"))
+            .arg(format!("rsync://127.0.0.1:{port}/dst/"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn client");
+        // Only ends a failing test, before a wait bounded at 60 seconds would.
+        let status = session.recv_timeout(Duration::from_secs(45));
+        let _ = client.kill();
+        client.wait().expect("reap client");
+        let status = status.unwrap_or_else(|error| panic!("{protocol}: session runs: {error}"));
+        assert_eq!(status.trim(), "11", "{protocol}");
+        // Without this a client that was never silenced would pass too.
+        let silenced = relay.join().expect("join relay").expect("relay runs");
+        assert!(silenced, "{protocol}: the client was still heard");
+        assert_eq!(left(root), ENTRIES, "{protocol}");
+    }
+}
+
+/// WHY: what was deleted before the run stopped is gone, so its `deleting` line
+/// and its line in the daemon log must not be lost with the run.
+///
+/// No filter file is a FIFO when the pass starts. The backup of the FIFO `x`
+/// is named `z/bak/x.rules`, and the extra directory `z/bak` is removed later.
+#[test]
+fn deletions_before_the_stop_are_still_reported() {
+    let oc = oc_rsync_bin();
+    for route in [Route::Push, Route::Pull, Route::DaemonPush] {
+        // `--max-delete` deletes one entry at a time, not one directory per task.
+        for serial in [false, true] {
+            for mode in ["--delete-before", "--delete-after", "--delete-delay"] {
+                if mode == "--delete-delay" && !serial {
+                    // This pass reads no filter file again.
+                    continue;
+                }
+                let dir = TempDir::new().expect("tempdir");
+                let root = dir.path();
+                write(&root.join("src/z/keep"), "new\n");
+                write(&root.join("dst/old"), "only here\n");
+                write(&root.join("dst/z/bak/in"), "only here\n");
+                fast_io::mkfifo(&root.join("dst/x"), 0o600_u32).expect("mkfifo");
+                let backups = if route == Route::DaemonPush {
+                    "/z/bak".to_owned()
+                } else {
+                    root.join("dst/z/bak").display().to_string()
+                };
+                let backups = format!("--backup-dir={backups}");
+                let mut options = vec![
+                    mode,
+                    "-iD",
+                    "--backup",
+                    &backups,
+                    "--suffix=.rules",
+                    "--no-inc-recursive",
+                    "--filter=: x.rules",
+                ];
+                if serial {
+                    options.push("--max-delete=100");
+                }
+                let output = copy(&oc, root, route, &options);
+                let cell = format!("{route:?} {mode}, serial {serial}: {output:?}");
+                assert_eq!(output.status.code(), Some(11), "{cell}");
+                assert!(root.join("dst/z/bak/in").exists(), "{cell}");
+                let printed = String::from_utf8_lossy(&output.stdout);
+                let log = fs::read_to_string(root.join("log")).unwrap_or_default();
+                for name in ["x", "old"] {
+                    assert!(!root.join("dst").join(name).exists(), "{cell}");
+                    let row = format!("*deleting   {name}");
+                    assert_eq!(
+                        printed.lines().filter(|line| *line == row).count(),
+                        1,
+                        "{cell}"
+                    );
+                    if route == Route::DaemonPush {
+                        let row = format!("del. {name}");
+                        let rows = log.lines().filter(|line| line.ends_with(&row)).count();
+                        assert_eq!(rows, 1, "{cell}: {log}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn programs() -> Vec<PathBuf> {
+    let mut programs = vec![oc_rsync_bin()];
+    if let Some(upstream) = require_upstream_rsync(UpstreamVersion::V3_5_2) {
+        programs.push(upstream.binary().to_path_buf());
+    }
+    programs
+}
+
+/// A filter file the user names may be a pipe, as from `<(...)`.
+///
+/// upstream: exclude.c:1683 - the same blocking open for every filter file.
+#[test]
+fn rules_are_read_from_a_pipe_the_user_names() {
+    for program in programs() {
+        for route in [Route::Local, Route::Push, Route::Pull] {
+            for option in ["--exclude-from=", "--filter=. "] {
+                let dir = fixture();
+                let root = dir.path();
+                let pipe = root.join("pipe");
+                fast_io::mkfifo(&pipe, 0o600_u32).expect("mkfifo");
+                let named = format!("{option}{}", pipe.display());
+                // Blocks until the program opens the pipe; not joined, as a
+                // program that never does would then hang the test.
+                thread::spawn(move || fs::write(pipe, "- secret\n"));
+                let output = copy(&program, root, route, &[&named, "--delete"]);
+                let cell = format!("{route:?} {option} {}", program.display());
+                assert_eq!(output.status.code(), Some(0), "{cell}: {output:?}");
+                assert_eq!(left(root), ["secret", "sub/secret"], "{cell}");
+            }
+        }
+    }
+}
+
+/// The rules of `.more` still count next to a `.rules` that has none.
+///
+/// upstream: exclude.c:1703-1722 - a failed open without `XFLG_FATAL_ERRORS`
+/// returns; exclude.c:1765 - the first getc() on a directory fails.
+#[test]
+fn what_has_no_rules_is_passed_over() {
+    for program in programs() {
+        for route in [Route::Push, Route::Pull] {
+            'kinds: for kind in [
+                "directory",
+                "socket",
+                "link to /dev/null",
+                "link to itself",
+                "unreadable file",
+            ] {
+                let dir = fixture();
+                let root = dir.path();
+                for side in ["src", "dst"] {
+                    let rules = root.join(side).join("m/.rules");
+                    match kind {
+                        "directory" => fs::create_dir(&rules).expect("mkdir"),
+                        // The socket stays after its listener is closed.
+                        "socket" => drop(UnixListener::bind(&rules).expect("bind")),
+                        "link to /dev/null" => symlink("/dev/null", &rules).expect("symlink"),
+                        "link to itself" => symlink(".rules", &rules).expect("symlink"),
+                        _ => {
+                            fs::write(&rules, "- *\n").expect("write");
+                            fs::set_permissions(&rules, fs::Permissions::from_mode(0o000))
+                                .expect("chmod");
+                            if fs::read(&rules).is_ok() {
+                                // Root reads the file whatever its mode is.
+                                continue 'kinds;
+                            }
+                        }
+                    }
+                }
+                // The first rule keeps `.rules` itself out of the copy.
+                let options = [
+                    "--filter=- .rules",
+                    "--filter=: .rules",
+                    "--filter=: .more",
+                    "--delete",
+                ];
+                let output = copy(&program, root, route, &options);
+                let cell = format!("{route:?} {kind} {}", program.display());
+                assert_eq!(output.status.code(), Some(0), "{cell}: {output:?}");
+                assert_eq!(left(root), ["secret", "sub/secret"], "{cell}");
+            }
+        }
+    }
+}

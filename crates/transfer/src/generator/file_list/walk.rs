@@ -34,6 +34,11 @@ use super::batch_stat::{StatResult, batch_stat_dir_entries};
 fn filter_chain_error(dir: &Path, error: filters::FilterChainError) -> io::Error {
     match error {
         filters::FilterChainError::Parse { message, .. } => protocol::syntax_violation(message),
+        filters::FilterChainError::Io { source, .. }
+            if filters::PerDirMergeStop::of(&source).is_some() =>
+        {
+            source
+        }
         other => io::Error::other(format!(
             "filter chain error in \"{}\": {other} {}{}",
             dir.display(),

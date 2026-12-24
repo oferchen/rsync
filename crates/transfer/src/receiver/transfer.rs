@@ -633,14 +633,12 @@ impl ReceiverContext {
                     // unlinks the remembered victims after the whole transfer
                     // has completed.
                     let (delete_stats, io_bits) = if self.delete_pass_uses_serial_executor() {
-                        let (delete_stats, io_bits, removed) = self.execute_remembered_deletions(
+                        self.execute_remembered_deletions(
                             dest_dir,
                             #[cfg(unix)]
                             sandbox,
                             writer,
-                        )?;
-                        self.record_daemon_log_deletions(&removed);
-                        (delete_stats, io_bits)
+                        )?
                     } else {
                         let victims = std::mem::take(&mut self.delayed_delete_victims);
                         let (delete_stats, io_bits, removed) = self.execute_delayed_deletions(
@@ -879,10 +877,6 @@ impl ReceiverContext {
         if collect_only {
             // upstream: generator.c:387-388 remember_delete() for --delete-delay.
             self.delayed_delete_victims.extend(victims);
-        } else {
-            // upstream: delete.c:delete_item() -> log.c:1012 log_delete() writes
-            // each removal to the module log as delete_in_dir() makes it.
-            self.record_daemon_log_deletions(&victims);
         }
         // upstream: delete.c:241-256 - one global stats.deleted_* tally feeds
         // the single NDX_DEL_STATS frame (main.c:228-240).
@@ -903,13 +897,12 @@ impl ReceiverContext {
     where
         W: Write + crate::writer::MsgInfoSender + ?Sized,
     {
-        let (delete_stats, io_bits, deleted) = self.delete_extraneous_files(
+        let (delete_stats, io_bits) = self.delete_extraneous_files(
             dest_dir,
             #[cfg(unix)]
             sandbox,
             writer,
         )?;
-        self.record_daemon_log_deletions(&deleted);
         stats.io_error |= io_bits;
         stats.delete_stats = delete_stats;
         // Carry the per-type counters into the receiver context so the goodbye

@@ -1399,3 +1399,54 @@ fn filter_chain_sided_merge_file_gives_unsided_rules_its_side() {
     assert_eq!(guard.pushed_count(), 1);
     chain.leave_directory(guard);
 }
+
+/// Going on without the rules of a FIFO would let `--delete` remove what they
+/// protect, and waiting for a writer would block the run.
+#[cfg(unix)]
+#[test]
+fn a_fifo_under_a_merge_files_name_stops_the_run() {
+    let dir = test_support::create_tempdir();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(sub.join(".more"), "- secret\n").unwrap();
+    fast_io::mkfifo(&sub.join(".rules"), 0o600_u32).unwrap();
+
+    let mut chain = FilterChain::empty();
+    chain.add_merge_config(DirMergeConfig::new(".rules"));
+    chain.add_merge_config(DirMergeConfig::new(".more"));
+    let error = chain
+        .reload_for_directory(dir.path(), Path::new("sub"))
+        .expect_err("a FIFO has no rules to go by");
+    let stop = crate::PerDirMergeStop::of(&error).expect("names the file");
+    assert_eq!(
+        stop.to_string(),
+        format!(
+            "failed to open exclude file {}/.rules: it is a FIFO",
+            sub.display()
+        )
+    );
+}
+
+/// upstream: exclude.c:1703-1722 and :1765 - what cannot be opened or read adds
+/// no rules, and the directory's other merge files still count.
+#[cfg(unix)]
+#[test]
+fn a_directory_or_socket_under_a_merge_files_name_adds_no_rules() {
+    let dir = test_support::create_tempdir();
+    std::fs::create_dir(dir.path().join(".dir")).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(dir.path().join(".socket")).unwrap();
+    std::fs::write(dir.path().join(".more"), "- secret\n").unwrap();
+
+    let mut chain = FilterChain::empty();
+    for name in [
+        ".dir",
+        ".socket",
+        ".dir/below-nothing",
+        ".more/below-a-file",
+        ".more",
+    ] {
+        chain.add_merge_config(DirMergeConfig::new(name));
+    }
+    let _guard = chain.enter_directory(dir.path()).unwrap();
+    assert!(!chain.allows(Path::new("secret"), false));
+}

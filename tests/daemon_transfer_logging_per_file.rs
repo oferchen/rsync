@@ -1167,6 +1167,36 @@ fn push_file_over_non_empty_dir_logs_its_contents_as_del_rows() {
     );
 }
 
+/// With `--max-delete` the log holds only what was removed before the limit, and
+/// still no row for the directory that had to make room (measured with rsync
+/// 3.5.2).
+#[test]
+fn push_file_over_non_empty_dir_logs_no_row_past_the_delete_limit() {
+    let Some((text, status)) = run_module_log(
+        "\ttransfer logging = yes\n\tlog format = %o|%f|%n|%i\n",
+        &[],
+        &["-rt", "--delete", "--max-delete=1"],
+        true,
+        |src, module| {
+            fs::write(src.join("x"), b"x").expect("src file");
+            fs::create_dir_all(module.join("x/sub")).expect("mkdir");
+            fs::write(module.join("x/a"), b"a").expect("a");
+            fs::write(module.join("x/sub/b"), b"b").expect("b");
+        },
+        "Deletions stopped due to --max-delete limit (2 skipped)",
+        "",
+    ) else {
+        println!("SKIP: no loopback port available");
+        return;
+    };
+    assert_eq!(status.code(), Some(23), "log:\n{text}");
+    assert_eq!(
+        lines_from(&text, "del.|"),
+        ["del.|x/sub/b|x/sub/b|*deleting  "],
+        "log:\n{text}"
+    );
+}
+
 /// Plants a regular file `x` in the push source over a non-empty `x/` in the
 /// module, which a push without `--delete` cannot clear.
 fn plant_file_over_non_empty_dir(src: &Path, module: &Path) {

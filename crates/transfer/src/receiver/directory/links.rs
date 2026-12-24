@@ -185,7 +185,7 @@ impl ReceiverContext {
             }
             // upstream: generator.c:1699-1713 - the daemon filter is checked
             // before the symlink branch.
-            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry) {
+            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
             }
 
@@ -540,7 +540,7 @@ impl ReceiverContext {
                 continue;
             }
             // upstream: generator.c:1699-1713 - see the unix arm above.
-            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry) {
+            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
             }
 
@@ -1131,7 +1131,7 @@ impl ReceiverContext {
                 }
                 // upstream: generator.c:1699-1713 - a follower is refused by
                 // the daemon filter before hard_link_check() links it.
-                if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry) {
+                if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                     continue;
                 }
                 if self.existing_only_skips_follower(entry, dest_dir) {
