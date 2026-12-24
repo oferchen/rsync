@@ -271,9 +271,10 @@ fn the_linked_directory_keeps_its_time_and_mode() {
             fs::remove_file(sub.join("n")).expect("remove n");
             let old = filetime::FileTime::from_unix_time(1_000_000_000, 0);
             test_support::file_times::set_file_mtime(&sub, old).expect("set time");
-            let mut permissions = fs::metadata(&sub).expect("stat").permissions();
-            permissions.set_readonly(true);
-            fs::set_permissions(&sub, permissions.clone()).expect("read-only");
+            let writable = fs::metadata(&sub).expect("stat").permissions();
+            let mut read_only = writable.clone();
+            read_only.set_readonly(true);
+            fs::set_permissions(&sub, read_only).expect("read-only");
             let state = || {
                 let found = fs::metadata(root.join("outside")).expect("stat outside");
                 (
@@ -296,8 +297,7 @@ fn the_linked_directory_keeps_its_time_and_mode() {
                 ));
             }
             // A read-only directory cannot be removed with the fixture.
-            permissions.set_readonly(false);
-            fs::set_permissions(&sub, permissions).expect("writable");
+            fs::set_permissions(&sub, writable).expect("writable");
         }
     }
     report(wrong);
