@@ -19,8 +19,8 @@ use crate::frontend::progress::{ProgressOutputConfig, StderrMode};
 use crate::frontend::{
     arguments::{ChecksumThreadsSetting, ParsedArgs, StopRequest},
     execution::{
-        STREAM_IO_ERROR, SYNTAX_ERROR, UnsupportedOption, chown::ParsedChown, exit_trailer,
-        extract_operands, load_file_list_operands, operand_is_remote, parse_chown_argument,
+        STREAM_IO_ERROR, SYNTAX_ERROR, chown::ParsedChown, exit_trailer, extract_operands,
+        load_file_list_operands, operand_is_remote, parse_chown_argument,
         resolve_file_list_entries, resolve_files_from_source, resolve_iconv_setting,
     },
 };
@@ -28,6 +28,7 @@ use core::client::{BatchConfig, BatchMode, HumanReadableMode};
 use core::{
     message::{ProcessPhase, Role},
     rsync_error,
+    server::server_argv::ArgvRefusal,
 };
 use engine::operand::{OperandKind, classify_operand};
 use logging::VerbosityConfig;
@@ -41,7 +42,7 @@ use std::path::{Path, PathBuf};
 
 use crate::frontend::execution::resolve_stop_options;
 
-/// Reports a `-M` value a local transfer's server side does not know.
+/// Reports a `-M` value a local transfer's server side refuses.
 ///
 /// upstream: pipe.c:144-149 - the forked child refuses it with the remote
 /// prefix and exits RERR_SYNTAX, then the parent reads EOF on the pipe and
@@ -50,12 +51,11 @@ use crate::frontend::execution::resolve_stop_options;
 /// `am_starting_up`) and has not forked, so it is the lone `Receiver`:
 /// 3.5.2 prints `... at pipe.c(149) [Receiver=3.5.2]`.
 fn refuse_local_remote_option<Err: Write>(
-    option: UnsupportedOption,
+    refusal: &ArgvRefusal,
     stderr: &mut MessageSink<Err>,
 ) -> i32 {
     let program = stderr.brand().client_program_name();
-    let refusal = option.remote_refusal_line(program);
-    let _ = stderr.write_escaped_line(&refusal);
+    let _ = stderr.write_escaped_line(&format!("{program}: {}", refusal.text));
     let child = Role::who_am_i(true, false, ProcessPhase::BeforeFork);
     fail_with_message(exit_trailer(SYNTAX_ERROR, child), stderr);
     let _ = writeln!(
@@ -648,11 +648,8 @@ where
 
     let bind_address = resolve_bind_address(bind_address_raw.as_ref(), stderr)?;
 
-    if let Some(option) = refused_remote_option {
-        return Err(refuse_local_remote_option(
-            UnsupportedOption::new(option),
-            stderr,
-        ));
+    if let Some(refusal) = refused_remote_option {
+        return Err(refuse_local_remote_option(&refusal, stderr));
     }
 
     let remainder = match extract_operands(raw_remainder) {
@@ -816,6 +813,16 @@ where
     // is NOT a hostspec. Remote files-from (`:path` or `host:path`) are read
     // by the server, so the client never opens them.
     let files_from_resolved = resolve_files_from_source(&files_from);
+    // upstream: main.c:1529-1533 start_client() - rprintf(FERROR) and
+    // exit_cleanup(RERR_SYNTAX) once both operands proved local. --read-batch
+    // takes the other branch (main.c:1542) and never gets here.
+    if files_from_resolved.is_remote() && !has_remote_operand && read_batch.is_none() {
+        let cause = rsync_error!(
+            1,
+            "--files-from cannot be remote when the transfer is local"
+        );
+        return Err(fail_with_setup_error(cause, Role::Sender, stderr));
+    }
     // upstream: options.c:2678-2679 - `--files-from=-` is the one descriptor 0,
     // and a remote transfer gives it a single reader: main.c:1432-1435
     // start_filesfrom_forwarding() on a pull. The transfer reads the list
@@ -833,6 +840,25 @@ where
     };
 
     let files_from_active = !files_from.is_empty();
+    let empty_file_list = files_from_active && !has_remote_operand && file_list_operands.is_empty();
+
+    // upstream: main.c:672, flist.c:2798-2803 - the sender of a local copy enters
+    // the source argument and takes the names from the list. A split run needs
+    // both; the operands below hold the two already joined.
+    let listed_names = (files_from_active
+        && !has_remote_operand
+        && core::client::local_copy_options_use_server_child(
+            &niceness,
+            &remote_options,
+            list_only,
+            write_batch.is_some() || only_write_batch.is_some() || read_batch.is_some(),
+        ))
+    .then(|| remainder.first().cloned())
+    .flatten()
+    .map(|base| core::client::ListedNames {
+        base,
+        names: file_list_operands.clone(),
+    });
 
     resolve_file_list_entries(
         &mut file_list_operands,
@@ -1067,10 +1093,10 @@ where
             }
         }
     } else {
-        // No --files-from, or --files-from with empty list: use the
-        // original positional args (source + dest). An empty file list
-        // with --files-from still needs source+dest operands so the
-        // transfer engine can validate them and succeed with zero work.
+        // No --files-from, or a list that names no entry. For the latter
+        // `empty_file_list` says that the source operand is only the directory
+        // the list is relative to: both operands are still checked, and nothing
+        // is transferred.
         transfer_operands.append(&mut file_list_operands);
         transfer_operands.extend(remainder);
     }
@@ -1422,6 +1448,8 @@ where
         remote_options,
         files_from: files_from_resolved,
         from0,
+        empty_file_list,
+        listed_names,
     };
 
     let builder = config::build_base_config(config_inputs);

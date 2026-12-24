@@ -17,13 +17,14 @@ use logging::debug_log;
 
 use crate::existence_gate::DestinationEntry;
 use crate::local_copy::{
-    CopyContext, LocalCopyAction, LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
+    CopyContext, EntryParent, LocalCopyAction, LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
+    report_stat_failure,
 };
 
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use transfer::take_fsync_call_count;
-use transfer::{TransferFlags, execute_transfer};
+use transfer::{TransferFlags, execute_transfer, missing_parent_failure};
 
 /// Copies a single file from source to destination.
 ///
@@ -76,10 +77,14 @@ pub(crate) fn copy_file(
     // Reuse the destination lstat gathered by the checksum-mode prefetch when
     // present; otherwise lstat here. This keeps checksum mode at one generator
     // link_stat per destination instead of two. upstream: generator.c:recv_generator().
+    let mut parent_refused = false;
     let mut existing_metadata = match context.take_cached_destination_metadata(destination) {
         Some(cached) => Some(cached),
-        None if context.entry_parent_pending(destination) => None,
-        None => match fast_io::destination_at::symlink_metadata_secure(destination) {
+        None if context.entry_parent_pending(destination) => {
+            parent_refused = context.refused_pending_parent(destination).is_some();
+            None
+        }
+        None => match fast_io::destination_at::entry_metadata(destination) {
             Ok(existing) => Some(existing),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
@@ -87,14 +92,7 @@ pub(crate) fn copy_file(
                 // reason but ENOENT (a parent the secure walk refuses) is
                 // reported FERROR_XFER and the file skipped.
                 let shown = fast_io::refusal_errno::reported_refusal(&error);
-                crate::local_copy::executor::report_generator_failure(
-                    context,
-                    &format!(
-                        "recv_generator: failed to stat {}",
-                        crate::local_copy::executor::full_fname(destination)
-                    ),
-                    shown.as_ref().unwrap_or(&error),
-                );
+                report_stat_failure(context, destination, shown.as_ref().unwrap_or(&error));
                 return Ok(true);
             }
         },
@@ -115,10 +113,14 @@ pub(crate) fn copy_file(
     // gate reads the lstat taken BEFORE either make-way removal
     // (generator.c:2149 / 2477-2483), so a skipped entry leaves any obstacle
     // standing. The skip itself is recorded once the batch iflags are settled.
-    let existence_skip = context.existence_skip(
-        false,
-        DestinationEntry::from_optional(existing_metadata.as_ref()),
-    );
+    let existence_skip = if parent_refused {
+        None
+    } else {
+        context.existence_skip(
+            false,
+            DestinationEntry::from_optional(existing_metadata.as_ref()),
+        )
+    };
     if existing_metadata
         .as_ref()
         .is_some_and(|existing| existing.file_type().is_dir())
@@ -303,8 +305,20 @@ pub(crate) fn copy_file(
         return Ok(true);
     }
 
-    if !context.prepare_entry_parent(destination)? {
-        return Ok(true);
+    match context.prepare_entry_parent(destination)? {
+        EntryParent::Ready => {}
+        EntryParent::Reported => return Ok(true),
+        // upstream: generator.c:2261-2265 - a stat that fails with ENOENT is a
+        // missing file, not an error, so the receiver's own open fails. That
+        // failure is reported here without an open: the parent is a symlink
+        // that can lead somewhere else by now.
+        EntryParent::Refused(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_parent_failure(context, destination, error));
+        }
+        EntryParent::Refused(error) => {
+            report_stat_failure(context, destination, &error);
+            return Ok(true);
+        }
     }
 
     if existing::handle_update_skip(

@@ -78,8 +78,11 @@ pub(crate) fn collect_file_pairs_for_checksum(
         // upstream: generator.c:recv_generator() lstats the destination once
         // (link_stat). Use a nofollow lstat here: a symlink destination is not a
         // regular-file checksum candidate (upstream removes it and writes the
-        // file), so file_type().is_file() must be false for a symlink.
-        let dest_metadata = match fast_io::destination_at::symlink_metadata(&target_path) {
+        // file), so file_type().is_file() must be false for a symlink. The
+        // confined walk keeps a file behind a leaving `--keep-dirlinks` symlink
+        // out of the cache: copy_file() takes a cached entry without a lookup
+        // of its own, so the refusal has to happen here.
+        let dest_metadata = match fast_io::destination_at::entry_metadata(&target_path) {
             Ok(meta) if meta.file_type().is_file() => meta,
             _ => continue, // Skip if destination doesn't exist or isn't a regular file
         };

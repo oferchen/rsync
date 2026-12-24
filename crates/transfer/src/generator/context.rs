@@ -208,6 +208,18 @@ pub struct GeneratorContext {
     /// deterministically. `None` by default.
     #[cfg(test)]
     pub(crate) before_source_open: Option<fn(&std::path::Path)>,
+    /// The device `-x` compares a recursed directory against: the device of
+    /// the operand being listed, or of the directory an incremental sub-list
+    /// expands.
+    ///
+    /// upstream: flist.c:107 `filesystem_dev`, set at flist.c:3000-3001 and
+    /// :2591.
+    pub(crate) filesystem_dev: Option<u64>,
+    /// Test-only device override for the `-x` boundary check: returns the
+    /// device to use for a path, or `None` to keep the real one. Lets a test
+    /// place a directory on "another filesystem" without a mount.
+    #[cfg(test)]
+    pub(crate) device_override: Option<fn(&std::path::Path) -> Option<u64>>,
     /// Accumulated deletion statistics received via NDX_DEL_STATS messages.
     /// (upstream: main.c:238-247 `read_del_stats()`)
     pub(crate) delete_stats: DeleteStats,
@@ -315,6 +327,13 @@ pub struct GeneratorContext {
     /// [`Self::filesfrom_owner_walk_active`] does not hold.
     #[cfg(unix)]
     pub(crate) files_from_base: Option<Arc<fast_io::FilesFromBase>>,
+    /// The stat of `.` in the `--files-from` directory just entered, handed to
+    /// the walk of a dot-dir line so `.` is answered from the opened directory
+    /// instead of a second resolution by path.
+    ///
+    /// upstream: flist.c:2927-2948 - change_pathname() enters the directory,
+    /// then the `.` name is stat'd inside it.
+    pub(crate) files_from_dir_metadata: Option<io::Result<fast_io::EntryMetadata>>,
     /// The last whole-file sum sent, which `%C` shows for a transfer
     /// (upstream's `sender_file_sum` global).
     pub(crate) sender_file_sum: std::cell::Cell<[u8; crate::progress::MAX_FILE_SUM_LEN]>,
@@ -450,6 +469,9 @@ impl GeneratorContext {
             lazy_flist_override: None,
             #[cfg(test)]
             before_source_open: None,
+            filesystem_dev: None,
+            #[cfg(test)]
+            device_override: None,
             delete_stats: DeleteStats::new(),
             del_stats_echo: None,
             flist_send_stats: super::FlistSendStats::default(),
@@ -468,6 +490,7 @@ impl GeneratorContext {
             source_roots: Arc::new(fast_io::SourceRoots::new()),
             #[cfg(unix)]
             files_from_base: None,
+            files_from_dir_metadata: None,
             sender_file_sum: std::cell::Cell::new([0; crate::progress::MAX_FILE_SUM_LEN]),
             daemon_log_byte_counts: std::cell::Cell::new((0, 0)),
         }
@@ -1119,13 +1142,43 @@ impl GeneratorContext {
     ///
     /// upstream: `rsync-3.5.2/syscall.c:149-154` `filesfrom_owner_walk_active()`.
     #[cfg(unix)]
-    fn filesfrom_owner_walk_active(&self) -> bool {
+    pub(in crate::generator) fn filesfrom_owner_walk_active(&self) -> bool {
         let flags = &self.config.flags;
         self.config.connection.served_module_root().is_none()
             && !flags.copy_links
             && !flags.copy_unsafe_links
             && !flags.copy_dirlinks
             && !fast_io::confinement::session_optout_allowed()
+    }
+
+    /// Checks that the `--files-from` base can be entered, and holds it for the
+    /// entries when the ownership walk is active.
+    ///
+    /// A daemon resolves the base through the confined walk first, so a module
+    /// symlink that leads out of the module is refused with `ELOOP` and nothing
+    /// about its target is reported. Any other sender enters it as it stands;
+    /// under `--confine-root` each entry is then judged and refused.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `rsync-3.5.2/flist.c:2799-2803` - `change_dir(argv[0])`
+    /// - `rsync-3.5.2/util1.c:1351-1470` `change_dir()` - the `am_daemon` arms,
+    ///   and the plain `chdir()` of a sender
+    ///
+    /// # Errors
+    ///
+    /// The error `chdir` would report for the base.
+    pub(in crate::generator) fn enter_files_from_base(&mut self, base: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.config.connection.served_module_root().is_some() && self.confine_root().is_some() {
+            fast_io::enter_confined_dir(base)?;
+        }
+        if let Some(error) = engine::local_copy::files_from_base_failure(base) {
+            return Err(error);
+        }
+        #[cfg(unix)]
+        self.hold_files_from_base(base)?;
+        Ok(())
     }
 
     /// Holds the `--files-from` base, the source argument upstream's sender
@@ -1194,6 +1247,12 @@ impl GeneratorContext {
     /// producer of a module confinement root - is itself Unix-only. On non-Unix
     /// this is the plain `read_link` it has always been.
     pub(in crate::generator) fn read_source_link(&self, full_path: &Path) -> io::Result<PathBuf> {
+        // upstream: flist.c:480-481 scan_readlink() - a list entry is read
+        // through the ownership walk.
+        #[cfg(unix)]
+        if let Some(base) = self.files_from_base.as_deref() {
+            return base.read_link(full_path);
+        }
         #[cfg(unix)]
         if let Some(root) = self.confine_root() {
             // oc keeps absolute source paths, so the confinement-relative

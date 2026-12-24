@@ -178,7 +178,7 @@ pub use self::delta_config::DeltaGeneratorConfig;
 pub use self::error_exit::{ExitWaitFailure, split_exit_wait};
 pub use self::flags::{InfoFlags, NumericIds, ParseFlagError, ParsedServerFlags};
 pub use self::fork_point::ForkPoint;
-pub use self::generator::{GeneratorContext, GeneratorStats, io_error_flags};
+pub use self::generator::{FilesFromBaseError, GeneratorContext, GeneratorStats, io_error_flags};
 pub use self::handshake::{
     HandshakeResult, IoTimeoutReapply, VersionExchangeError, VersionExchangeStep,
     perform_handshake, perform_handshake_with_max, perform_legacy_handshake,
@@ -187,8 +187,9 @@ pub use self::handshake::{
 pub use self::iobuf::PeerWriteError;
 pub use self::reader::RemoteExitError;
 pub use self::receiver::{
-    BackupDirRefusal, DestRootMkdirError, DestRootSelectError, ListOnlyEntry, ReceiverContext,
-    ReplayStreamError, ReplayStreamFault, SelectStep, SumHead, TransferStats, check_backup_dir,
+    BackupDirRefusal, DestRootMkdirError, DestRootSelectError, ListOnlyEntry, OptionsRejected,
+    ReceiverContext, ReplayStreamError, ReplayStreamFault, SelectStep, SumHead, TransferStats,
+    check_backup_dir,
 };
 pub use self::role::ServerRole;
 pub use self::setup::SafeReadError;

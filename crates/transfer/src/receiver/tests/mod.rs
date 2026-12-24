@@ -42,6 +42,7 @@ mod file_list;
 mod generator_keepalive;
 mod hard_links;
 mod incremental_flist_banner;
+mod legacy_content_dir;
 mod mode_dispatch;
 #[cfg(unix)]
 mod munge_symlinks;

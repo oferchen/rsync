@@ -17,6 +17,7 @@ use protocol::filters::{FilterRuleWireFormat, read_filter_list};
 
 use filters::FilterChain;
 
+use crate::OptionsRejected;
 use crate::flist_banner::{FlistBanner, FlistSide, with_client_stream};
 #[cfg(unix)]
 use crate::receiver::dest_root::ModuleRoot;
@@ -575,19 +576,22 @@ impl ReceiverContext {
             return Ok(());
         };
         for reference in &self.config.reference_directories {
-            // The basis is matched by the name the peer WROTE, not the path oc
-            // resolved it to: the daemon rewrites `path` to
-            // `<module>/<dest>/secret` while confining it, and no module-anchored
-            // rule could ever match that. See `ReferenceDirectory::requested`.
-            let cleaned = self.daemon_filter_name(&reference.requested);
-            if cleaned.as_os_str().is_empty() || filters.allows_name(&cleaned, true) {
-                continue;
+            // `path` is the directory that is opened. The daemon put it below
+            // the module root, an absolute value as main.c:1254 does and a
+            // relative one below the destination, so without that root it has
+            // the name the rules are written for. A symlink in it is judged by
+            // its own name, as every name the module's rules see.
+            let name = self.daemon_filter_name(&reference.path);
+            // Each parent too: a pull of `a/b/f` is refused when `/a` is
+            // hidden (flist.c:556 path_is_daemon_excluded()), so the basis must
+            // not give access to it either.
+            let hidden = name
+                .ancestors()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .any(|dir| !filters.allows_name(dir, true));
+            if hidden {
+                return Err(OptionsRejected.into());
             }
-            // upstream: main.c:1285 - the refusal text carries no path; the
-            // rejected option is reported to the daemon's own log, not the peer.
-            return Err(protocol::syntax_violation(
-                "Your options have been rejected by the server.",
-            ));
         }
         Ok(())
     }
@@ -602,13 +606,9 @@ impl ReceiverContext {
     /// `"Your options have been rejected by the server."` and exits
     /// `RERR_SYNTAX`.
     ///
-    /// Unlike the basis-directory check above, this matches the value oc has
-    /// already stored rather than the name the peer wrote. That is upstream's
-    /// own ordering, not a shortcut: `options.c:2418-2425` sanitises both
-    /// options IN PLACE first (rootdir `NULL`, i.e. `module_dir`), so by the
-    /// time the filter block runs, `backup_dir` is already the operational,
-    /// module-rooted path. A basis directory has no such prior pass, which is
-    /// why `ReferenceDirectory` must retain `requested` and this must not.
+    /// Like the basis-directory check above, this matches the module-rooted
+    /// path that is opened: `options.c:2418-2425` sanitises both options in
+    /// place first (rootdir `NULL`, i.e. `module_dir`).
     ///
     /// `is_dir` is `true`, mirroring upstream's single `check_filter(..., 1)`:
     /// both options always name a directory.
@@ -649,9 +649,10 @@ impl ReceiverContext {
     /// Two things about that block are load-bearing and are the reason this is
     /// a separate function rather than another entry in the staging array:
     ///
-    /// - It is gated on `*partial_dir == '/'`. By the time it runs, an absolute
-    ///   value has already been re-rooted at `module_dir` by the `sanitize_path`
-    ///   at `main.c:1275`, so "absolute" means "module-anchored", while a
+    /// - It is gated on `*partial_dir == '/'`, a path with a root. On Windows
+    ///   that is not `is_absolute()`, which also asks for a drive. By the time
+    ///   it runs, a rooted value has already been re-rooted at `module_dir` by
+    ///   the `sanitize_path` at `main.c:1275`, so it is module-anchored, while a
     ///   relative value still names a directory beside each destination file and
     ///   is covered by the destination check instead. oc reaches the same state
     ///   through `clamp_basis_to_module` on the daemon's client-arg path, so the
@@ -672,17 +673,13 @@ impl ReceiverContext {
         let Some(dir) = self.config.partial_dir.as_deref() else {
             return Ok(());
         };
-        if !dir.is_absolute() {
+        if !dir.has_root() {
             return Ok(());
         }
         if filters.allows_name(&self.daemon_filter_name(dir), true) {
             return Ok(());
         }
-        // upstream: main.c:1285 - the refusal text carries no path; the rejected
-        // option goes to the daemon's log, not the peer.
-        Err(protocol::syntax_violation(
-            "Your options have been rejected by the server.",
-        ))
+        Err(OptionsRejected.into())
     }
     /// Refuses a destination argument that the daemon module's own filter list
     /// excludes.
@@ -805,7 +802,12 @@ impl ReceiverContext {
             dest_arg.map_or_else(|| "<NULL>".into(), |arg| arg.to_string_lossy())
         );
 
-        self.reject_daemon_excluded_destination(&dest_dir)?;
+        // upstream: main.c:725-726 - get_local_name() returns before any check
+        // or change_dir() of the destination in listing mode.
+        let list_only = self.config.flags.list_only;
+        if !list_only {
+            self.reject_daemon_excluded_destination(&dest_dir)?;
+        }
 
         // upstream: main.c:1259-1288 - the daemon receiver vets the client's
         // alternate-basis directories against the module filter list right after
@@ -840,7 +842,7 @@ impl ReceiverContext {
         // enters through the ownership walk, so a foreign-owned symlink is
         // refused at the step that names it. The walked descriptor is pinned
         // below. The daemon server keeps its anchored arm instead.
-        let entered = if self.is_empty_client_flist(file_count) {
+        let entered = if self.is_empty_client_flist(file_count) || list_only {
             EnteredRoot::unentered(DestRoot::Present)
         } else {
             ensure_dest_root(
@@ -1291,9 +1293,16 @@ impl ReceiverContext {
     /// the single flist entry's name in place to match the operand
     /// basename and points `dest_dir` at the operand's parent. Every
     /// downstream `dest_dir.join(entry.path())` then resolves to the
-    /// operand path the client requested. Behaviour is unchanged when:
+    /// operand path the client requested.
     ///
-    /// - `file_count != 1` (multi-file transfer goes into a directory).
+    /// An empty list takes the same branch with no entry to rename: upstream
+    /// enters the operand's parent, dry run or not, and neither creates nor
+    /// looks into the operand. A client handed an empty list ends before the
+    /// result is used (`main.c:1443`).
+    ///
+    /// Behaviour is unchanged when:
+    ///
+    /// - `file_count > 1` (multi-file transfer goes into a directory).
     /// - `trailing_slash` (caller asked for directory semantics).
     /// - The lone entry is a directory.
     /// - The operand already exists as a directory (treat as directory).
@@ -1325,12 +1334,15 @@ impl ReceiverContext {
     ) -> PathBuf {
         use std::path::Path;
 
-        if file_count != 1 || trailing_slash {
+        if file_count > 1 || trailing_slash {
             return dest_dir;
         }
-        if self.config.flags.skip_dest_writes() {
-            // Dry-run and list-only never touch disk, so the directory-vs-file
-            // ambiguity does not change observable output. Keep behaviour stable.
+        if self.config.flags.list_only {
+            return dest_dir;
+        }
+        if file_count == 1 && self.config.flags.skip_dest_writes() {
+            // A dry run never touches disk, so the directory-vs-file ambiguity
+            // does not change observable output. Keep behaviour stable.
             return dest_dir;
         }
         // An existing directory at the operand keeps the directory branch

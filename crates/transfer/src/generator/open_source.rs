@@ -184,6 +184,14 @@ impl SourceOpen {
         if let Some(hook) = self.before_open {
             hook(path);
         }
+        // upstream: sender.c:700-701 - a list entry opens through the ownership
+        // walk from the held base, never beneath a pinned root. The base is
+        // held only where no module applies, and the walk judges the
+        // confinement root itself.
+        #[cfg(unix)]
+        if let Some(base) = self.files_from.as_deref() {
+            return base.open_read(path, self.noatime);
+        }
         #[cfg(unix)]
         if let Some(root) = self.confine_root.as_deref() {
             // Reconstruct the module-relative path and open it confined
@@ -204,12 +212,6 @@ impl SourceOpen {
             // A source path that is not beneath the module root should never
             // happen for a legitimate daemon transfer; fail safe by falling
             // through to the O_NOFOLLOW open rather than following symlinks.
-        }
-        // upstream: sender.c:700-701 - a list entry opens through the ownership
-        // walk from the held base, never beneath a pinned root.
-        #[cfg(unix)]
-        if let Some(base) = self.files_from.as_deref() {
-            return base.open_read(path, self.noatime);
         }
         // upstream: sender.c:702-712 - a path beneath a pinned source root is
         // opened beneath it; any other path falls through to the leaf-only

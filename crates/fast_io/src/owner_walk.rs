@@ -1459,7 +1459,15 @@ pub fn operator_open_dir(path: &Path) -> io::Result<OwnedFd> {
 
 /// Open the source directory `path` for a session with a confinement root:
 /// the ownership walk, then the root judges where it landed.
-pub(crate) fn enter_confined_dir(path: &Path) -> io::Result<OwnedFd> {
+///
+/// The ownership rule alone would follow a module's own symlink that leads out
+/// of the module, because its owner is trusted.
+///
+/// # Errors
+///
+/// `ELOOP` when a component is an untrusted-owner symlink or the resolved path
+/// lies outside the confinement root; otherwise as for [`operator_open_dir`].
+pub fn enter_confined_dir(path: &Path) -> io::Result<OwnedFd> {
     let mut landed = None;
     let dir = owner_walk_open_tracked(
         path,

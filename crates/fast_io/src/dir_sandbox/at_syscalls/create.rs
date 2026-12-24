@@ -131,6 +131,10 @@ pub fn linkat(
 ///
 /// upstream: syscall.c:1493-1495 do_mknod_at() - mknodat() on the walked parent
 pub fn mknodat(dirfd: BorrowedFd<'_>, name: &OsStr, mode: u32, dev: u64) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-seams"))]
+    if let Some(error) = crate::test_seams::mknodat_failure() {
+        return Err(error);
+    }
     let c_name =
         CString::new(name.as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
 
@@ -266,15 +270,25 @@ pub(crate) fn fake_super_placeholder_at(dirfd: BorrowedFd<'_>, name: &OsStr) -> 
 
 /// Create a special node - or its `--fake-super` placeholder - at `name`
 /// beneath the confined `dirfd`.
+///
+/// `path_bind_allowed` tells whether rsync 3.5.2 would go on to bind a socket
+/// by path here: a name without a parent, or the `--insecure-links` opt-out.
+/// Such a socket keeps the `mknodat(2)` errno, so that the caller can report
+/// it or bind the socket itself. Any other socket fails with `EOPNOTSUPP`.
+///
+/// upstream: syscall.c:1577-1586 do_mknod_at() - the S_ISSOCK arm
 fn create_special_leaf(
     dirfd: BorrowedFd<'_>,
     name: &OsStr,
     mode: u32,
     dev: u64,
     fake_super: bool,
+    path_bind_allowed: bool,
 ) -> io::Result<()> {
     if fake_super {
         fake_super_placeholder_at(dirfd, name)
+    } else if path_bind_allowed && (mode as libc::mode_t) & libc::S_IFMT == libc::S_IFSOCK {
+        mknodat(dirfd, name, mode, dev)
     } else {
         mknodat_with_retry(dirfd, name, mode, dev)
     }
@@ -607,10 +621,10 @@ pub fn symlinkat_via_sandbox_or_fallback(
     crate::ConfinedFallback::confined().symlink_at(target, link_path)
 }
 
-/// Materialise a FIFO or device node at `node_path` beneath a confined parent
-/// dirfd, mirroring the every-type body of upstream's `do_mknod_at()`.
+/// Materialise a FIFO, socket or device node at `node_path` beneath a confined
+/// parent dirfd, mirroring the every-type body of upstream's `do_mknod_at()`.
 ///
-/// The receiver creates FIFO and device nodes named in the file list; a
+/// The receiver creates the special nodes named in the file list; a
 /// path-based `mknod(2)` on `dest_dir.join(relative_path)` re-resolves every
 /// parent component through the ambient namespace, so a parent flipped to a
 /// symlink between the receiver's decide-to-create moment and the syscall
@@ -622,22 +636,25 @@ pub fn symlinkat_via_sandbox_or_fallback(
 /// - `relative_path` nested and its parent resolves beneath the sandbox anchor
 ///   (`openat2(RESOLVE_BENEATH)` on Linux, the `ds_descend` port elsewhere):
 ///   create the leaf against that parent dirfd.
-/// - otherwise the ownership-walk fallback ([`ConfinedFallback`](crate::ConfinedFallback)):
-///   a foreign-owned symlink on the parent chain is refused, not followed.
+/// - otherwise the walk beneath the pinned destination
+///   ([`ConfinedFallback::transfer_relative`](crate::ConfinedFallback::transfer_relative)):
+///   a symlink that leaves the destination is refused, whoever owns it.
 ///   There is deliberately no path from a walk *failure* to a plain full-path
 ///   `mknod` - a refusal that retries unconfined is not a refusal. The one
 ///   path-based create is arm 1, taken only under the explicit
 ///   `--insecure-links` opt-out, which is upstream's `return do_mknod(pathname)`.
 ///
-/// `mode` carries the file-type bits (`S_IFIFO`, `S_IFCHR`, `S_IFBLK`) with the
-/// permission bits, exactly as upstream forwards `file->mode`; `dev` is the
-/// device word (`0` for a FIFO). `fake_super` selects the `0600` regular-file
+/// `mode` carries the file-type bits (`S_IFIFO`, `S_IFSOCK`, `S_IFCHR`,
+/// `S_IFBLK`) with the permission bits, exactly as upstream forwards
+/// `file->mode`; `dev` is the device word (`0` for a FIFO or socket). `fake_super` selects the `0600` regular-file
 /// placeholder, created against the SAME verified parent.
 ///
 /// # Errors
 ///
-/// The terminal `mknodat`/`mkfifoat`/`openat` errno, or the ownership walk's
-/// refusal (`ELOOP` / `EXDEV`). A socket beneath a real dirfd is `EOPNOTSUPP`.
+/// The terminal `mknodat`/`mkfifoat`/`openat` errno, or the walk's
+/// refusal (`ELOOP` / `EXDEV`). A nested socket that `mknodat(2)` cannot make
+/// is `EOPNOTSUPP`; a top-level one keeps the `mknodat(2)` errno, because
+/// upstream binds that one by path and the caller decides about it.
 ///
 /// upstream: rsync-3.5.2/syscall.c:1461-1596 do_mknod_at() - the secure_relpath
 /// arm (split parent + mknodat on the held dirfd), including the mkfifoat retry
@@ -654,17 +671,22 @@ pub fn mknodat_via_sandbox_or_fallback(
     if let Some(sandbox) = sandbox
         && let Some(leaf) = single_component_leaf(dest_dir, relative_path, node_path)
     {
-        return create_special_leaf(sandbox.current_dirfd(), leaf, mode, dev, fake_super);
+        return create_special_leaf(sandbox.current_dirfd(), leaf, mode, dev, fake_super, true);
     }
     if let ParentAnchor::Anchored { dirfd, name } =
         anchor_parent(sandbox, dest_dir, relative_path, node_path)?
     {
-        return create_special_leaf(dirfd.as_fd(), name, mode, dev, fake_super);
+        return create_special_leaf(dirfd.as_fd(), name, mode, dev, fake_super, false);
     }
-    match crate::ConfinedFallback::confined().parent_at(node_path)? {
-        Some((parent, leaf)) => {
-            create_special_leaf(parent.as_fd(), leaf.as_os_str(), mode, dev, fake_super)
-        }
+    match crate::ConfinedFallback::transfer_relative().parent_at(node_path)? {
+        Some((parent, leaf)) => create_special_leaf(
+            parent.as_fd(),
+            leaf.as_os_str(),
+            mode,
+            dev,
+            fake_super,
+            single_component_leaf(dest_dir, relative_path, node_path).is_some(),
+        ),
         // Arm 1: the explicit `--insecure-links` opt-out, upstream's
         // `return do_mknod(pathname)`; the caller supplies the path-based op,
         // exactly as upstream's `dfd >= 0 ? ..._atfd(...) : ...(fname)` ternary.
@@ -674,6 +696,7 @@ pub fn mknodat_via_sandbox_or_fallback(
             mode,
             dev,
             fake_super,
+            true,
         ),
     }
 }

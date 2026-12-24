@@ -12,21 +12,22 @@ use compress::algorithm::CompressionAlgorithm;
 
 use crate::frontend::ProgramName;
 use crate::frontend::arguments::popt_error::{
-    option_error, parse_popt_port, popt_error, popt_numbers,
+    first_unsupported_option, option_error, parse_popt_port, popt_error, popt_numbers,
+    unsupported_option_error,
 };
 use crate::frontend::arguments::short_options::{
     expand_short_options, hoist_options_before_operands,
 };
 use crate::frontend::command_builder::clap_command;
 use crate::frontend::execution::{
-    UnsupportedOption, extract_operands, parse_checksum_seed_argument,
-    parse_compress_level_argument,
+    extract_operands, parse_checksum_seed_argument, parse_compress_level_argument,
 };
 use crate::frontend::filter_rules::{FilterOrderToken, build_filter_order};
 use crate::frontend::progress::{NameOutputLevel, ProgressSetting, StderrMode};
 use core::client::{
     AddressMode, DeleteMode, HumanReadableMode, StrongChecksumChoice, TcpFastOpenMode,
 };
+use core::server::server_argv::{ArgvRefusal, PlatformOption, UNSUPPORTED_OPTIONS};
 use engine::operand::operand_is_remote;
 
 use super::coerce::{parse_checksum_threads, parse_thread_count};
@@ -408,7 +409,7 @@ fn leftover_tokens(matches: &clap::ArgMatches) -> Vec<OsString> {
 /// (main.c:1913), and only the local server child parses `remote_options[]`
 /// (pipe.c:143-148). So a direct unknown option keeps the client refusal, and
 /// the child's refusal applies to the leftover tokens the re-parse added.
-fn refused_local_remote_option(direct: &[OsString], folded: &[OsString]) -> Option<OsString> {
+fn refused_local_remote_option(direct: &[OsString], folded: &[OsString]) -> Option<ArgvRefusal> {
     if extract_operands(direct.to_vec()).is_err() {
         return None;
     }
@@ -422,9 +423,25 @@ fn refused_local_remote_option(direct: &[OsString], folded: &[OsString]) -> Opti
             None => added.push(token.clone()),
         }
     }
-    extract_operands(added)
-        .err()
-        .map(UnsupportedOption::into_option)
+    extract_operands(added).err().map(|unsupported| {
+        let option = unsupported.into_option();
+        ArgvRefusal::popt(&option.to_string_lossy(), "unknown option", true)
+    })
+}
+
+/// The option `clap` parsed that this platform cannot honour.
+///
+/// The walk in popt's order refuses such an option first; this covers a
+/// command line on which that walk gave up. `--help` ends upstream's parse
+/// before a later option counts, and an unknown option is refused in its own
+/// right.
+fn given_unsupported_option(matches: &clap::ArgMatches) -> Option<&'static PlatformOption> {
+    if matches.get_flag("help") || extract_operands(leftover_tokens(matches)).is_err() {
+        return None;
+    }
+    UNSUPPORTED_OPTIONS
+        .iter()
+        .find(|option| matches.get_flag(option.long))
 }
 
 /// Relaxes clap's duplicate-occurrence error to popt's last-wins rule.
@@ -492,6 +509,10 @@ where
             )
         })?;
 
+    if let Some(option) = given_unsupported_option(&matches) {
+        return Err(unsupported_option_error(program_name.as_str(), option));
+    }
+
     // A local transfer applies its `-M` values to its receiver half, exactly as
     // upstream's forked server child does: pipe.c:144-149 local_child() re-runs
     // parse_arguments() over them in the child only. The fold is the receiver's
@@ -503,10 +524,17 @@ where
     if let Some(folded) = local_remote_option_argv(&matches, &raw) {
         let direct = leftover_tokens(&matches);
         let command = apply_last_wins_pairs(popt_last_wins(clap_command(program_name.as_str())));
+        let unsupported = first_unsupported_option(&command, &folded);
         let folded = hoist_options_before_operands(&command, folded);
         let folded = expand_short_options(&command, folded);
         let receiver = command.try_get_matches_from(folded.clone())?;
-        refused_remote_option = refused_local_remote_option(&direct, &leftover_tokens(&receiver));
+        refused_remote_option = unsupported
+            .map(|option| ArgvRefusal::unsupported(option, true))
+            .or_else(|| refused_local_remote_option(&direct, &leftover_tokens(&receiver)))
+            .or_else(|| {
+                given_unsupported_option(&receiver)
+                    .map(|option| ArgvRefusal::unsupported(option, true))
+            });
         sender = Some((std::mem::replace(&mut matches, receiver), args));
         args = folded;
     }
@@ -527,7 +555,7 @@ fn parsed_args_from_matches(
     mut matches: clap::ArgMatches,
     args: &[OsString],
     program_name: ProgramName,
-    refused_remote_option: Option<OsString>,
+    refused_remote_option: Option<ArgvRefusal>,
 ) -> Result<ParsedArgs, clap::Error> {
     check_basis_dirs(&matches, program_name.as_str())?;
     #[cfg(not(feature = "quic"))]

@@ -51,6 +51,22 @@ pub enum FilesFromSource {
     },
 }
 
+/// A `--files-from` list that was already read, with the directory its names
+/// are relative to.
+///
+/// A list can be readable only once (standard input, a pipe), so the names are
+/// handed on instead of the place they came from.
+///
+/// upstream: `flist.c:2798-2803` - the sender enters `argv[0]`, then takes the
+/// names from the descriptor opened while the options were parsed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ListedNames {
+    /// The source argument.
+    pub base: std::ffi::OsString,
+    /// The names, without blank and comment lines.
+    pub names: Vec<std::ffi::OsString>,
+}
+
 /// Direction-resolved `--files-from` wiring for a single transfer.
 ///
 /// Upstream rsync uses a single files-from file descriptor: a remote
@@ -68,6 +84,9 @@ pub struct FilesFromPlan {
     /// means open a local file; `None` means the local side is not the sender
     /// for this source.
     pub sender_files_from_path: Option<String>,
+    /// The local sender reads the list from its own standard input, not from
+    /// the peer, although [`Self::sender_files_from_path`] is `-`.
+    pub sender_reads_stdin: bool,
     /// `from0` paired with [`Self::sender_files_from_path`].
     pub sender_from0: bool,
     /// The `--files-from` argument to forward to the remote peer's argv.
@@ -127,6 +146,7 @@ impl FilesFromSource {
                 if is_push {
                     FilesFromPlan {
                         sender_files_from_path: Some("-".to_owned()),
+                        sender_reads_stdin: true,
                         sender_from0: from0,
                         ..FilesFromPlan::default()
                     }
@@ -351,6 +371,10 @@ mod tests {
     fn resolve_stdin_push_reads_dash() {
         let plan = FilesFromSource::Stdin.resolve_for(true, false);
         assert_eq!(plan.sender_files_from_path.as_deref(), Some("-"));
+        assert!(
+            plan.sender_reads_stdin,
+            "the list is the client's own stdin"
+        );
         assert!(!plan.stage_local_bytes);
         assert_eq!(plan.remote_arg, None);
     }
@@ -368,6 +392,7 @@ mod tests {
         let src = FilesFromSource::RemoteFile("/remote/list".to_owned());
         let plan = src.resolve_for(true, false);
         assert_eq!(plan.sender_files_from_path.as_deref(), Some("-"));
+        assert!(!plan.sender_reads_stdin, "the peer forwards the list");
         assert!(plan.sender_from0);
         assert_eq!(plan.remote_arg.as_deref(), Some("/remote/list"));
         assert!(!plan.remote_from0);
