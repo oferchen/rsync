@@ -1,6 +1,10 @@
 //! Windows security descriptors read from and written to a path, as SDDL or
 //! as a list of DACL entries.
 //!
+//! The entry is opened first, below the destination in its held directory, and
+//! the descriptor goes through that handle. A link is followed; one that leaves
+//! the destination is refused ([`crate::is_symlink_refusal`]).
+//!
 //! The descriptor's owner, group and DACL travel as one SDDL string, so an
 //! oc-to-oc transfer can carry an NTFS DACL verbatim. The entry list serves
 //! the lossy mapping to and from rsync's POSIX-style ACL wire format. The SACL is never read:
@@ -8,16 +12,17 @@
 //! No upstream counterpart; upstream rsync reads POSIX ACLs only
 //! (`acls.c:get_rsync_acl()`).
 
+use std::fs::File;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW,
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_FILE_OBJECT, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION, AclSizeInformation,
@@ -32,8 +37,24 @@ use windows_sys::Win32::Security::{
 pub use windows_sys::Win32::Storage::FileSystem::{
     FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
 };
+use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC, WRITE_OWNER};
+use windows_sys::Win32::System::SystemServices::ACCESS_SYSTEM_SECURITY;
 
-use crate::to_extended_path;
+use crate::win_held_dir::{LastName, Outside, open_entry};
+
+/// Opens `path` to read its descriptor and for what else `access` names.
+///
+/// It is opened for its attributes, too: without that right Windows takes a
+/// file for a directory when it adds the inherited entries, and gives it the
+/// ones that are meant for directories (measured on Windows Server 2025).
+fn open(path: &Path, access: u32) -> io::Result<File> {
+    open_entry(
+        path,
+        READ_CONTROL | access,
+        LastName::Followed,
+        Outside::Allowed,
+    )
+}
 
 /// Reads the owner, group and DACL of `path` as an SDDL string.
 ///
@@ -43,15 +64,15 @@ use crate::to_extended_path;
 /// without security descriptors (`ERROR_NOT_SUPPORTED`, e.g. FAT32) from a
 /// real failure.
 pub fn read_sddl(path: &Path) -> io::Result<String> {
-    let wide = wide_path(path);
+    let entry = open(path, 0)?;
     let info = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
     let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
-    // SAFETY: `wide` is NUL-terminated and outlives the call; the null
+    // SAFETY: `entry` stays open across the call; the null
     // owner/group/ACL out-pointers ask for no separate copies; `descriptor`
     // receives a `LocalAlloc` buffer that `LocalBuffer` frees.
     let status = unsafe {
-        GetNamedSecurityInfoW(
-            wide.as_ptr(),
+        GetSecurityInfo(
+            entry.as_raw_handle(),
             SE_FILE_OBJECT,
             info,
             ptr::null_mut(),
@@ -132,13 +153,13 @@ pub fn write_sddl(path: &Path, sddl: &str) -> io::Result<()> {
         return Ok(());
     }
 
-    let wide = wide_path(path);
+    let entry = open(path, parts.access())?;
     // SAFETY: the SID and ACL pointers point into `descriptor`, which stays
     // alive until the end of this function; null pointers are passed only
-    // for components absent from `parts.info`. `wide` is NUL-terminated.
+    // for components absent from `parts.info`. `entry` stays open.
     let status = unsafe {
-        SetNamedSecurityInfoW(
-            wide.as_ptr(),
+        SetSecurityInfo(
+            entry.as_raw_handle(),
             SE_FILE_OBJECT,
             parts.info,
             parts.owner,
@@ -182,14 +203,14 @@ pub struct DaclEntry {
 ///
 /// Returns the Win32 error as an OS error, as [`read_sddl`] does.
 pub fn read_dacl(path: &Path) -> io::Result<Option<Vec<Option<DaclEntry>>>> {
-    let wide = wide_path(path);
+    let entry = open(path, 0)?;
     let mut dacl: *mut ACL = ptr::null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
-    // SAFETY: `wide` is NUL-terminated and outlives the call; `dacl` points
+    // SAFETY: `entry` stays open across the call; `dacl` points
     // into `descriptor`, a `LocalAlloc` buffer that `LocalBuffer` frees.
     let status = unsafe {
-        GetNamedSecurityInfoW(
-            wide.as_ptr(),
+        GetSecurityInfo(
+            entry.as_raw_handle(),
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION,
             ptr::null_mut(),
@@ -313,12 +334,12 @@ pub fn write_allow_dacl(path: &Path, entries: &[(Vec<u8>, u32)]) -> io::Result<(
         }
     }
 
-    let wide = wide_path(path);
-    // SAFETY: `wide` is NUL-terminated; `acl` points into `buffer`, which
+    let entry = open(path, WRITE_DAC)?;
+    // SAFETY: `entry` stays open across the call; `acl` points into `buffer`, which
     // outlives the call; the owner, group and SACL are not set.
     let status = unsafe {
-        SetNamedSecurityInfoW(
-            wide.as_ptr(),
+        SetSecurityInfo(
+            entry.as_raw_handle(),
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION,
             ptr::null_mut(),
@@ -416,6 +437,21 @@ impl DescriptorParts {
             sacl,
         })
     }
+
+    /// The access that writing the named components needs.
+    fn access(&self) -> u32 {
+        [
+            (
+                OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
+                WRITE_OWNER,
+            ),
+            (DACL_SECURITY_INFORMATION, WRITE_DAC),
+            (SACL_SECURITY_INFORMATION, ACCESS_SYSTEM_SECURITY),
+        ]
+        .into_iter()
+        .filter(|(component, _)| self.info & component != 0)
+        .fold(0, |access, (_, needed)| access | needed)
+    }
 }
 
 /// Selects the DACL inheritance flag from the parsed descriptor's control
@@ -434,16 +470,6 @@ fn dacl_protection(control: u16) -> OBJECT_SECURITY_INFORMATION {
     } else {
         PROTECTED_DACL_SECURITY_INFORMATION
     }
-}
-
-/// NUL-terminated wide path in extended-length form, so descriptors past
-/// `MAX_PATH` stay reachable.
-fn wide_path(path: &Path) -> Vec<u16> {
-    to_extended_path(path)
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
 }
 
 /// A `LocalAlloc` buffer returned by a Win32 call, freed on drop.
@@ -556,5 +582,109 @@ mod tests {
         let file = dir.path().join("f");
         std::fs::write(&file, b"x").expect("write");
         assert!(write_sddl(&file, "not-a-sddl-string").is_err());
+    }
+
+    /// A descriptor set through the handle is the one that the call by name
+    /// gives, for a directory with contents, for a file, and with each of the
+    /// inheritance flags.
+    #[test]
+    fn a_descriptor_by_handle_equals_the_one_by_name() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        for (at, dacl) in [
+            "D:AI(A;OICI;FA;;;WD)(A;OICI;FR;;;BG)",
+            "D:P(A;OICI;FA;;;WD)",
+            "D:(A;;FA;;;WD)(A;;FR;;;BG)",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let seen = ["name", "handle"].map(|way| {
+                let directory = temp.path().join(format!("{way}{at}"));
+                std::fs::create_dir_all(directory.join("sub")).expect("sub");
+                std::fs::write(directory.join("f"), b"x").expect("f");
+                for entry in [directory.clone(), directory.join("f")] {
+                    if way == "name" {
+                        write_by_name(&entry, dacl);
+                    } else {
+                        write_sddl(&entry, dacl).expect("write");
+                    }
+                }
+                [
+                    directory.clone(),
+                    directory.join("f"),
+                    directory.join("sub"),
+                ]
+                .map(|entry| read_sddl(&entry).expect("read"))
+            });
+            assert_eq!(seen[0], seen[1], "{dacl}");
+        }
+    }
+
+    /// `SetNamedSecurityInfoW` with the DACL of `sddl`.
+    fn write_by_name(path: &Path, sddl: &str) {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Security::Authorization::SetNamedSecurityInfoW;
+        let text: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
+        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        // SAFETY: both texts end in NUL; `descriptor` receives a `LocalAlloc`
+        // buffer, freed below, and the ACL points into it.
+        let status = unsafe {
+            let ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &raw mut descriptor,
+                ptr::null_mut(),
+            );
+            assert_ne!(ok, 0, "{}", io::Error::last_os_error());
+            let parts = DescriptorParts::of(descriptor).expect("parts");
+            SetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                parts.info,
+                parts.owner,
+                parts.group,
+                parts.dacl,
+                parts.sacl,
+            )
+        };
+        drop(LocalBuffer(descriptor));
+        assert_eq!(status, ERROR_SUCCESS);
+    }
+
+    /// The descriptor goes to the file in the held directory when a link took
+    /// the name of that directory, and never through a link that leaves the
+    /// destination.
+    #[test]
+    fn a_descriptor_does_not_leave_the_destination() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("root");
+        let outside = temp.path().join("outside");
+        for directory in [&root.join("a"), &outside] {
+            std::fs::create_dir_all(directory).expect("directory");
+            std::fs::write(directory.join("f"), b"x").expect("f");
+        }
+        let before = [&outside, &outside.join("f")].map(|path| read_sddl(path).expect("read"));
+        crate::confinement::set_entered_destination(&root).expect("enter");
+        let file = root.join("a").join("f");
+        read_sddl(&file).expect("hold a");
+        std::fs::rename(root.join("a"), root.join("moved")).expect("move a");
+        crate::win_symlink::create_directory_symlink_or_junction(&outside, &root.join("a"))
+            .expect("link");
+        write_sddl(&file, "D:P(A;;FA;;;WD)").expect("the file that was held");
+        for error in [
+            write_sddl(&root.join("a"), "D:P(A;;FA;;;WD)").expect_err("the link"),
+            write_allow_dacl(&root.join("a"), &[(EVERYONE.to_vec(), FILE_GENERIC_READ)])
+                .expect_err("the link"),
+            read_sddl(&root.join("a")).expect_err("the link"),
+            read_dacl(&root.join("a")).expect_err("the link"),
+        ] {
+            assert!(crate::is_symlink_refusal(&error), "{error}");
+        }
+        crate::confinement::clear_entered_destination();
+        let moved = read_sddl(&root.join("moved").join("f")).expect("moved");
+        assert!(moved.contains("(A;;FA;;;WD)"), "{moved}");
+        let after = [&outside, &outside.join("f")].map(|path| read_sddl(path).expect("read"));
+        assert_eq!(after, before);
     }
 }
