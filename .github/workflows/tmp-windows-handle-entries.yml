@@ -30,11 +30,12 @@ jobs:
             & "$env:RUNNER_TEMP\he.exe" "$env:RUNNER_TEMP\he$mode"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          $vhd = "$env:RUNNER_TEMP\refs.vhdx"
-          "create vdisk file=`"$vhd`" maximum=12000 type=expandable`nselect vdisk file=`"$vhd`"`nattach vdisk`ncreate partition primary`nassign letter=R" | Set-Content -Encoding ascii "$env:RUNNER_TEMP\dp.txt"
-          diskpart /s "$env:RUNNER_TEMP\dp.txt" | Out-Null
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Format-Volume -DriveLetter R -FileSystem ReFS -Confirm:$false | Out-Null
-          "=== ReFS, developer mode 1"
-          & "$env:RUNNER_TEMP\he.exe" R:\he
-          exit $LASTEXITCODE
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\m" | Out-Null
+          New-SmbShare -Name m -Path "$env:RUNNER_TEMP\m" -FullAccess Everyone | Out-Null
+          foreach ($mode in 0, 1) {
+            Set-ItemProperty -Path $key -Name AllowDevelopmentWithoutDevLicense -Type DWord -Value $mode
+            "=== share, developer mode $mode"
+            & "$env:RUNNER_TEMP\he.exe" "\\localhost\m\he$mode"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          fsutil behavior query SymlinkEvaluation

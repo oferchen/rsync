@@ -23,6 +23,10 @@ unsafe extern "system" {
     fn CreateRestrictedToken(t: H, flags: u32, n: u32, a: *const c_void, m: u32, b: *const c_void, k: u32, c: *const c_void, out: *mut H) -> i32;
     fn ImpersonateLoggedOnUser(t: H) -> i32;
     fn RevertToSelf() -> i32;
+    fn DuplicateTokenEx(t: H, access: u32, a: *const c_void, level: i32, kind: i32, out: *mut H) -> i32;
+    fn LookupPrivilegeValueW(system: *const u16, name: *const u16, luid: *mut [u32; 2]) -> i32;
+    fn AdjustTokenPrivileges(t: H, off: i32, new: *const [u32; 4], len: u32, old: *mut c_void, got: *mut u32) -> i32;
+    fn SetThreadToken(thread: *const H, t: H) -> i32;
 }
 
 const BACKUP: u32 = 0x0200_0000;
@@ -72,7 +76,7 @@ fn show(name: &str, r: io::Result<()>) {
 }
 
 fn symlinks(root: &Path, who: &str) -> io::Result<()> {
-    let d = root.join(who.replace(' ', "-"));
+    let d = root.join(who.replace([' ', ','], "-"));
     fs::create_dir_all(&d)?;
     fs::write(d.join("t"), b"target")?;
     show(&format!("{who}: CreateSymbolicLinkW"), link_by_path(&d.join("a"), "t", 0));
@@ -124,11 +128,39 @@ fn held(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Runs `action` with a copy of the process token on this thread; the symlink
+/// privilege is switched on in the copy when `on` is set.
+fn with_copy(on: bool, action: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let (mut t, mut copy, mut luid) = (null_mut(), null_mut(), [0u32; 2]);
+    let name = wide(Path::new("SeCreateSymbolicLinkPrivilege"));
+    // SAFETY: plain token calls on live locals. 2 and 2 are SecurityImpersonation
+    // and TokenImpersonation; the array is TOKEN_PRIVILEGES with one entry.
+    let ok = unsafe {
+        OpenProcessToken(GetCurrentProcess(), 0x2, &mut t) != 0
+            && DuplicateTokenEx(t, 0x8 | 0x20 | 0x4, null(), 2, 2, &mut copy) != 0
+            && LookupPrivilegeValueW(null(), name.as_ptr(), &mut luid) != 0
+            && (!on || AdjustTokenPrivileges(copy, 0, &[1, luid[0], luid[1], 2], 0, null_mut(), null_mut()) != 0)
+            && SetThreadToken(null(), copy) != 0
+    };
+    if !ok {
+        return Err(io::Error::last_os_error());
+    }
+    let result = action();
+    // SAFETY: takes the token off this thread again.
+    if unsafe { SetThreadToken(null(), null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    result
+}
+
 fn main() -> io::Result<()> {
     let root = PathBuf::from(std::env::args().nth(1).expect("directory"));
     fs::create_dir_all(&root)?;
     held(&root.join("held"))?;
     symlinks(&root, "administrator")?;
+    with_copy(false, || symlinks(&root, "copied token"))?;
+    with_copy(true, || symlinks(&root, "copied token, privilege on"))?;
+    symlinks(&root, "administrator again")?;
     let (mut t, mut r) = (null_mut(), null_mut());
     // SAFETY: plain token calls on live locals; 1 is DISABLE_MAX_PRIVILEGE.
     let ok = unsafe {
