@@ -39,7 +39,7 @@ jobs:
       env:
         NEXTEST_STATUS_LEVEL: pass
       run: |
-        cargo nextest run --locked --no-fail-fast --all-features -p cli --lib \
+        cargo nextest run --color never --locked --no-fail-fast --all-features -p cli --lib \
           -E 'test(file_list::tests) + test(resolve_file)'
     - name: Each edit fails its own test
       shell: bash
@@ -49,7 +49,7 @@ jobs:
           sed -i "s/if !has_marker || directory.components/$new/" "$RESOLVER"
           git diff
           test "$(git diff --name-only)" = "$RESOLVER"
-          cargo nextest run --locked --no-fail-fast --all-features -p cli --lib \
+          cargo nextest run --color never --locked --no-fail-fast --all-features -p cli --lib \
             -E "test(/::$test\$/)" > red.log 2>&1 || status=$?
           cat red.log
           git checkout -q -- "$RESOLVER"
