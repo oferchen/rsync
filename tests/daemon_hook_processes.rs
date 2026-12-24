@@ -8,6 +8,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::fmt::Write as _;
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
@@ -406,35 +407,53 @@ fn the_hooks_learn_the_same_request_from_both_programs() {
 // daemon got from its caller is not meant: like rsync 3.5.2, it passes that on.
 #[test]
 fn a_hook_inherits_only_its_own_descriptors() {
-    let lab = Lab::new();
-    // The standard error of the daemon is such a pipe. A CI runner has more.
-    let (_errors, stderr) = io::pipe().expect("pipe");
-    let inherited = open_descriptors();
     let list = "for fd in /proc/$$/fd/*; do readlink $fd; done";
-    let lines = format!(
-        "use chroot = no\npre-xfer exec = {}\nname converter = {}; {ANSWER_ALL}\n\
-         post-xfer exec = {}\n",
-        lab.reporting("pre", list),
-        lab.reporting("converter", list),
-        lab.reporting("post", list),
-    );
-    let stderr = File::from(OwnedFd::from(stderr));
-    let server = lab.serve(&oc_rsync_bin(), &lines, &[], stderr);
-    lab.expect_push(&oc_rsync_bin(), &server);
-    server.finish().expect("session");
-    // Input and answer; post-xfer exec has neither.
-    for (hook, pipes) in [("pre", 2), ("converter", 2), ("post", 0)] {
-        let open = wait_for(hook, || lab.report(hook));
-        let (passed_on, own): (Vec<_>, Vec<_>) = open
-            .lines()
-            .partition(|target| inherited.iter().any(|known| known == target));
-        assert!(
-            passed_on.iter().any(|target| target.starts_with("pipe:")),
-            "{hook}: {open}"
-        );
-        let count = |kind| own.iter().filter(|target| target.starts_with(kind)).count();
-        assert_eq!(count("socket:"), 0, "{hook}: {own:?}");
-        assert_eq!(count("pipe:"), pipes, "{hook}: {own:?}");
+    let all = &["pre", "converter", "post"][..];
+    for program in programs() {
+        // The hooks of rsync 3.5.2 that read input are looked at one by one.
+        let sessions = if program == oc_rsync_bin() {
+            vec![all]
+        } else {
+            vec![&["pre", "post"][..], &["converter", "post"]]
+        };
+        for hooks in sessions {
+            let lab = Lab::new();
+            // The caller hands the daemon this file. Whatever else the test
+            // itself was started with, such as the pipes of a CI runner, is in
+            // `inherited`.
+            fs::write(lab.path("known"), "").expect("file");
+            let known = fs::canonicalize(lab.path("known")).expect("known");
+            let known = known.to_str().expect("utf-8");
+            let inherited = open_descriptors();
+            let mut lines = "use chroot = no\n".to_owned();
+            for hook in hooks {
+                let report = lab.reporting(hook, list);
+                match *hook {
+                    "pre" => writeln!(lines, "pre-xfer exec = {report}"),
+                    "converter" => writeln!(lines, "name converter = {report}; {ANSWER_ALL}"),
+                    _ => writeln!(lines, "post-xfer exec = {report}"),
+                }
+                .expect("a string takes every line");
+            }
+            let caller = ["sh", "-c", "exec \"$@\" 7<\"$0\"", known];
+            let server = lab.serve(&program, &lines, &caller, devnull());
+            lab.expect_push(&program, &server);
+            server.finish().expect("session");
+            for hook in hooks {
+                let open = wait_for(hook, || lab.report(hook));
+                let (passed_on, own): (Vec<_>, Vec<_>) = open
+                    .lines()
+                    .filter(|target| !inherited.iter().any(|other| other == target))
+                    .partition(|target| *target == known);
+                let program = program.display();
+                assert_eq!(passed_on, [known], "{program} {hook}: {open}");
+                let count = |kind| own.iter().filter(|target| target.starts_with(kind)).count();
+                assert_eq!(count("socket:"), 0, "{program} {hook}: {own:?}");
+                // Input and answer; post-xfer exec has neither.
+                let pipes = if *hook == "post" { 0 } else { 2 };
+                assert_eq!(count("pipe:"), pipes, "{program} {hook}: {own:?}");
+            }
+        }
     }
 }
 
