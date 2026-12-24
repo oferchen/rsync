@@ -923,12 +923,12 @@ fn double_one_file_system_copies_a_mounted_operand_in_every_spelling() {
     let start = std::env::current_dir().expect("current dir");
     std::env::set_current_dir(temp.path()).expect("enter the parent");
 
-    let copied = ["mounted", "./mounted", "mounted/", "./mounted/"]
-        .map(OsString::from)
+    let operands = ["mounted", "./mounted", "mounted/", "./mounted/"].map(OsString::from);
+    let skipped = operands
         .into_iter()
         .chain([mounted.into_os_string()])
         .enumerate()
-        .map(|(index, operand)| {
+        .filter(|(index, operand)| {
             let dest = temp.path().join(format!("dest{index}"));
             fs::create_dir(&dest).expect("create dest");
             let plan = LocalCopyPlan::from_operands(&[operand.clone(), dest.into_os_string()])
@@ -942,14 +942,13 @@ fn double_one_file_system_copies_a_mounted_operand_in_every_spelling() {
                     )
                 },
             );
-            (operand, summary.expect("copy executes").files_copied())
+            summary.expect("copy executes").files_copied() != 1
         })
+        .map(|(_, operand)| operand)
         .collect::<Vec<_>>();
     std::env::set_current_dir(start).expect("leave the parent");
 
-    for (operand, files) in copied {
-        assert_eq!(files, 1, "{operand:?}");
-    }
+    assert_eq!(skipped, [""; 0], "operands that were not copied");
 }
 
 #[test]
