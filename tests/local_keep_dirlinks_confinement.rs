@@ -13,6 +13,7 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -22,15 +23,15 @@ use filetime::FileTime;
 use tempfile::TempDir;
 use test_support::file_times::set_file_mtime;
 
-#[cfg(target_os = "linux")]
-const REFUSED: &str = "Too many levels of symbolic links (40)";
-#[cfg(not(target_os = "linux"))]
-const REFUSED: &str = "Too many levels of symbolic links (62)";
-
 const SKIPPING: &str = "*** Skipping any contents from this failed directory ***";
 
 /// 2001-09-09T01:46:40Z, so that a changed time cannot be missed.
 const OLD: i64 = 1_000_000_000;
+
+/// The C library's text for `errno`, which differs between glibc and musl.
+fn errno_text(errno: i32) -> String {
+    logging::upstream_errno_text(&io::Error::from_raw_os_error(errno))
+}
 
 /// `src/`, `out/` and `dst/` with `dst/sub -> ../out`, a link that leaves the
 /// destination. `src/z` sorts after everything below `src/sub`.
@@ -142,11 +143,13 @@ impl Outcome {
 }
 
 fn refused(what: &str, name: &str) -> String {
-    format!("rsync: [generator] {what} \"|{name} failed: {REFUSED}")
+    let refused = errno_text(libc::ELOOP);
+    format!("rsync: [generator] {what} \"|{name} failed: {refused}")
 }
 
 fn unexamined(name: &str) -> String {
-    format!("rsync: [generator] recv_generator: failed to stat \"|{name}\": {REFUSED}")
+    let refused = errno_text(libc::ELOOP);
+    format!("rsync: [generator] recv_generator: failed to stat \"|{name}\": {refused}")
 }
 
 fn as_strs(lines: &[String]) -> Vec<&str> {
@@ -501,35 +504,47 @@ fn a_dangling_link_in_a_parents_place_is_replaced() {
 /// the first failure is the one of the entry itself.
 #[test]
 fn without_implied_directories_a_dangling_link_stays() {
-    let missing = "No such file or directory (2)";
-    let fixture = Fixture::new();
-    fixture.write("src/sub/f", "new");
-    symlink("t", fixture.path("src/sub/l")).expect("symlink l");
-    fs::remove_file(fixture.path("dst/sub")).expect("unlink sub");
-    symlink("nowhere", fixture.path("dst/sub")).expect("symlink nowhere");
-
-    let args = [
-        "-rlRK",
-        "--no-implied-dirs",
-        "src/./sub/f",
-        "src/./sub/l",
-        "dst/",
+    let missing = errno_text(libc::ENOENT);
+    let mkstemp = "mkstemp \"|/dst/sub/.f.XXXXXX\" failed: ";
+    let open = "open \"|/dst/sub/f\" failed: ";
+    let rename = "rename \"|/tmp/f.XXXXXX\" -> \"sub/f\": ";
+    let cases: [(&[&str], &str); 6] = [
+        (&[], mkstemp),
+        (&["--partial"], mkstemp),
+        (&["--delay-updates"], mkstemp),
+        (&["--inplace"], open),
+        (&["--append"], open),
+        (&["--temp-dir=../tmp"], rename),
     ];
-    let outcome = fixture.run(&args);
+    for (options, failure) in cases {
+        let fixture = Fixture::new();
+        fixture.write("src/sub/f", "new");
+        fs::create_dir(fixture.path("tmp")).expect("create tmp");
+        symlink("t", fixture.path("src/sub/l")).expect("symlink l");
+        fs::remove_file(fixture.path("dst/sub")).expect("unlink sub");
+        symlink("nowhere", fixture.path("dst/sub")).expect("symlink nowhere");
 
-    let file = format!("rsync: [receiver] mkstemp \"|/dst/sub/.f.XXXXXX\" failed: {missing}");
-    let link = format!("rsync: [generator] symlink \"|/dst/sub/l\" -> \"t\" failed: {missing}");
-    let mut messages = outcome.messages();
-    messages.sort_unstable();
-    assert_eq!(outcome.code, Some(23), "{:#?}", outcome.stderr);
-    assert_eq!(messages.len(), 2, "{messages:#?}");
-    for (message, line) in messages.iter().zip([&link, &file]) {
-        let (head, tail) = line.split_once('|').expect("line");
-        assert!(
-            message.starts_with(head) && message.ends_with(tail),
-            "{messages:#?}"
-        );
+        let operands = ["src/./sub/f", "src/./sub/l", "dst/"];
+        let outcome =
+            fixture.run(&[&["-rlRK", "--no-implied-dirs"][..], options, &operands].concat());
+
+        let file = format!("rsync: [receiver] {failure}{missing}");
+        let link = format!("rsync: [generator] symlink \"|/dst/sub/l\" -> \"t\" failed: {missing}");
+        let mut messages = outcome.messages();
+        messages.sort_unstable();
+        assert_eq!(outcome.code, Some(23), "{options:?}: {:#?}", outcome.stderr);
+        assert_eq!(messages.len(), 2, "{options:?}: {messages:#?}");
+        for (message, line) in messages.iter().zip([&link, &file]) {
+            let (head, tail) = line.split_once('|').expect("line");
+            assert!(
+                message.starts_with(head) && message.ends_with(tail),
+                "{options:?}: {messages:#?}"
+            );
+        }
+        let target = fs::read_link(fixture.path("dst/sub")).expect("dst/sub is still a link");
+        assert_eq!(target, Path::new("nowhere"), "{options:?}");
+        assert!(!fixture.path("dst/nowhere").exists(), "{options:?}");
+        let left = fs::read_dir(fixture.path("tmp")).expect("read tmp").count();
+        assert_eq!(left, 0, "{options:?}: left in the temp directory");
     }
-    let target = fs::read_link(fixture.path("dst/sub")).expect("dst/sub is still a link");
-    assert_eq!(target, Path::new("nowhere"));
 }

@@ -24,7 +24,7 @@ use crate::local_copy::{
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) use transfer::take_fsync_call_count;
-use transfer::{TransferFlags, execute_transfer};
+use transfer::{TransferFlags, execute_transfer, missing_parent_failure};
 
 /// Copies a single file from source to destination.
 ///
@@ -309,9 +309,12 @@ pub(crate) fn copy_file(
         EntryParent::Ready => {}
         EntryParent::Reported => return Ok(true),
         // upstream: generator.c:2261-2265 - a stat that fails with ENOENT is a
-        // missing file, not an error. The receiver's mkstemp then fails
-        // (receiver.c:465-468).
-        EntryParent::Refused(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        // missing file, not an error, so the receiver's own open fails. That
+        // failure is reported here without an open: the parent is a symlink
+        // that can lead somewhere else by now.
+        EntryParent::Refused(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(missing_parent_failure(context, destination, error));
+        }
         EntryParent::Refused(error) => {
             report_stat_failure(context, destination, &error);
             return Ok(true);
