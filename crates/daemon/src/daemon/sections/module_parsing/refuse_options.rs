@@ -795,6 +795,10 @@ fn is_option_refused(
     if long_name == "iconv" && module.charset.as_deref().map_or("", str::trim).is_empty() {
         return true;
     }
+    // upstream: options.c:1108-1125 - what the platform cannot honour.
+    if core::server::server_argv::unsupported_long_option(long_name).is_some() {
+        return true;
+    }
 
     refused
 }
