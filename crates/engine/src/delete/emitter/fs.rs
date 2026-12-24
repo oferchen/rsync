@@ -314,7 +314,7 @@ impl DeleteFs for RealDeleteFs {
 
     #[cfg(not(unix))]
     fn unlink_file(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(fast_io::destination_at::resolve_parent(path)?)
+        fs::remove_file(fast_io::destination_at::resolve_entry(path)?)
     }
 
     #[cfg(unix)]
@@ -324,7 +324,7 @@ impl DeleteFs for RealDeleteFs {
 
     #[cfg(not(unix))]
     fn rmdir(&self, path: &Path) -> io::Result<()> {
-        fs::remove_dir(fast_io::destination_at::resolve_parent(path)?)
+        fs::remove_dir(fast_io::destination_at::resolve_entry(path)?)
     }
 
     #[cfg(unix)]
@@ -334,7 +334,7 @@ impl DeleteFs for RealDeleteFs {
 
     #[cfg(not(unix))]
     fn unlink_symlink(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(fast_io::destination_at::resolve_parent(path)?)
+        fs::remove_file(fast_io::destination_at::resolve_entry(path)?)
     }
 
     #[cfg(unix)]
@@ -344,7 +344,7 @@ impl DeleteFs for RealDeleteFs {
 
     #[cfg(not(unix))]
     fn unlink_device(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(fast_io::destination_at::resolve_parent(path)?)
+        fs::remove_file(fast_io::destination_at::resolve_entry(path)?)
     }
 
     #[cfg(unix)]
@@ -354,7 +354,7 @@ impl DeleteFs for RealDeleteFs {
 
     #[cfg(not(unix))]
     fn unlink_special(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(fast_io::destination_at::resolve_parent(path)?)
+        fs::remove_file(fast_io::destination_at::resolve_entry(path)?)
     }
 
     /// Recursively remove `path`.
@@ -373,7 +373,7 @@ impl DeleteFs for RealDeleteFs {
 
     #[cfg(not(unix))]
     fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
-        fs::remove_dir_all(fast_io::destination_at::resolve_parent(path)?)
+        fs::remove_dir_all(fast_io::destination_at::resolve_entry(path)?)
     }
 
     #[cfg(unix)]

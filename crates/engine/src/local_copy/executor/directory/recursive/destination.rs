@@ -69,7 +69,7 @@ pub(super) fn check_destination_state(
     destination: &Path,
     relative: Option<&Path>,
 ) -> Result<DestinationState, LocalCopyError> {
-    let existing = match fast_io::destination_at::symlink_metadata_secure(destination) {
+    let existing = match fast_io::destination_at::entry_metadata(destination) {
         _ if context.entry_parent_pending(destination) => {
             return Ok(
                 gated(context, DestinationEntry::Missing).unwrap_or(DestinationState::Missing)

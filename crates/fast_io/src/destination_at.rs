@@ -44,11 +44,45 @@ use crate::EntryMetadata;
 pub fn resolve_parent(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
     #[cfg(windows)]
     {
-        crate::win_dest_walk::resolve(path)
+        crate::win_dest_walk::resolve(path, crate::win_dest_walk::Outside::Allowed)
     }
     #[cfg(not(windows))]
     {
         Ok(std::borrow::Cow::Borrowed(path))
+    }
+}
+
+/// [`resolve_parent`] for an entry of the destination: on Windows a path that
+/// is not below the entered destination is refused, not used unchecked.
+///
+/// # Errors
+///
+/// As [`resolve_parent`], and the refusal of a path outside.
+pub fn resolve_entry(path: &Path) -> io::Result<std::borrow::Cow<'_, Path>> {
+    #[cfg(windows)]
+    {
+        crate::win_dest_walk::resolve(path, crate::win_dest_walk::Outside::Refused)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(std::borrow::Cow::Borrowed(path))
+    }
+}
+
+/// [`symlink_metadata_secure`] for an entry of the destination; see
+/// [`resolve_entry`].
+///
+/// # Errors
+///
+/// As [`symlink_metadata_secure`] and [`resolve_entry`].
+pub fn entry_metadata(path: &Path) -> io::Result<EntryMetadata> {
+    #[cfg(windows)]
+    {
+        std::fs::symlink_metadata(resolve_entry(path)?).map(EntryMetadata::Std)
+    }
+    #[cfg(not(windows))]
+    {
+        symlink_metadata_secure(path)
     }
 }
 

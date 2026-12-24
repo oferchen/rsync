@@ -92,8 +92,8 @@ const SYMLINK_FLAG_RELATIVE: u32 = 1;
 pub enum LinkTarget {
     /// A symlink whose target is relative to its own directory.
     Relative(PathBuf),
-    /// A mounted folder, by the name of its volume. A junction that was made by
-    /// hand with such a name carries the same data and cannot be told apart.
+    /// The root of a volume: a mounted folder. A junction made by hand to the
+    /// root of a volume carries the same data and cannot be told apart.
     Volume,
     /// Any other target: absolute, from the root of the drive, a junction, or
     /// data this crate does not know.
@@ -136,23 +136,28 @@ fn parse_link_target(data: &[u8]) -> LinkTarget {
                 .map(LinkTarget::Relative)
         }
         Some(IO_REPARSE_TAG_MOUNT_POINT) => name(16)
-            .filter(|target| names_a_volume(target))
+            .filter(|target| is_volume_root(target))
             .map(|_| LinkTarget::Volume),
         _ => None,
     };
     target.unwrap_or(LinkTarget::Other)
 }
 
-/// Whether `target` starts with `\??\Volume{`, the form a mounted folder has.
+/// Whether `target` is exactly `\??\Volume{GUID}\`, as Windows stores it for a
+/// mounted folder.
 ///
-/// Cygwin takes this prefix for a directory and every other target of the
-/// mount-point tag for a link (`winsup/cygwin/path.cc:2638-2644`, 3.6.12).
-fn names_a_volume(target: &OsStr) -> bool {
+/// Cygwin tests only the start (`winsup/cygwin/path.cc:2638-2644`, 3.6.12) and
+/// so also enters a folder on a volume. No Windows tool mounts one; it is a
+/// junction made by hand.
+fn is_volume_root(target: &OsStr) -> bool {
     const PREFIX: &str = r"\??\Volume{";
-    target
-        .to_str()
-        .and_then(|target| target.get(..PREFIX.len()))
-        .is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
+    const GUID_LEN: usize = 36;
+    target.to_str().is_some_and(|target| {
+        target
+            .get(..PREFIX.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
+            && target.get(PREFIX.len() + GUID_LEN..) == Some(r"}\")
+    })
 }
 
 #[cfg(test)]
@@ -189,7 +194,7 @@ mod tests {
             (symlink(0, r"\??\C:\a"), LinkTarget::Other),
             (symlink(0, VOLUME), LinkTarget::Other),
             (mount(VOLUME), LinkTarget::Volume),
-            (mount(&folder), LinkTarget::Volume),
+            (mount(&folder), LinkTarget::Other),
             (mount(r"\??\C:\a"), LinkTarget::Other),
             (data(0xA000_001D, None, "a"), LinkTarget::Other),
             (Vec::new(), LinkTarget::Other),

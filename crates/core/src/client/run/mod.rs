@@ -225,6 +225,11 @@ fn run_client_internal(
         return Err(missing_operands_error());
     }
 
+    // The destination of an earlier run in this process must not answer for
+    // this one, whichever way it transfers.
+    #[cfg(windows)]
+    fast_io::confinement::clear_entered_destination();
+
     apply_max_alloc(&config);
 
     // upstream: main.c:1059-1074 do_recv() - the receiver validates --temp-dir
@@ -504,8 +509,6 @@ fn run_client_internal(
     // run in this process must not answer for this one.
     #[cfg(unix)]
     fast_io::confinement::clear_destination_root();
-    #[cfg(windows)]
-    fast_io::confinement::set_entered_destination(None);
 
     let filter_program =
         filters::compile_filter_program(config.filter_rules(), config.delete_excluded())?;

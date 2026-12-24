@@ -1278,7 +1278,7 @@ fn delete_leaf(
     // A backup renames the entry by its path, so a link that leaves the
     // destination is refused before it.
     #[cfg(windows)]
-    if let Err(error) = fast_io::destination_at::resolve_parent(path)
+    if let Err(error) = fast_io::destination_at::resolve_entry(path)
         && fast_io::is_symlink_refusal(&error)
     {
         return Ok(step_over_delete_failure(

@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use crate::confinement::Placement;
 use crate::reparse_point::{LinkTarget, link_target};
 
 /// upstream: `rsync-3.5.2/syscall.c:3004` `SECURE_OPEN_MAXSYMLINKS`.
@@ -31,21 +32,32 @@ fn refused() -> io::Error {
     io::Error::from_raw_os_error(REFUSED)
 }
 
+/// What to do with a path that is not below the entered destination.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outside {
+    /// The path may lie elsewhere, such as an alternate basis directory.
+    Allowed,
+    /// The path is an entry of the destination, so it must be below it.
+    Refused,
+}
+
 /// `path` with its parent resolved below the entered destination.
 ///
 /// It is `path` itself when no destination was entered, when `path` is that
-/// destination or not below it, and with `--insecure-links`.
+/// destination, and with `--insecure-links`.
 ///
 /// # Errors
 ///
-/// The refusal of a link, or the error of a lookup.
-pub(crate) fn resolve(path: &Path) -> io::Result<Cow<'_, Path>> {
+/// The refusal of a link or of a path outside, or the error of a lookup.
+pub(crate) fn resolve(path: &Path, outside: Outside) -> io::Result<Cow<'_, Path>> {
     // upstream: syscall.c:126-127 secure_relpath_active()
     if crate::confinement::session_optout_allowed() {
         return Ok(Cow::Borrowed(path));
     }
-    let Some((root, relative)) = crate::confinement::entered_destination_relative(path) else {
-        return Ok(Cow::Borrowed(path));
+    let (root, relative) = match crate::confinement::place_in_destination(path) {
+        Placement::Below(root, relative) => (root, relative),
+        Placement::Outside if outside == Outside::Refused => return Err(refused()),
+        Placement::Outside | Placement::NotEntered => return Ok(Cow::Borrowed(path)),
     };
     let Some(leaf) = relative.file_name() else {
         return Ok(Cow::Borrowed(path));
@@ -73,7 +85,10 @@ fn walk(root: &Path, relative: &Path) -> io::Result<PathBuf> {
         let next = current.join(name);
         if std::fs::symlink_metadata(&next)?.is_symlink() {
             match link_target(&next)? {
-                // As before: followed, whatever volume it names.
+                // A mounted folder is a directory for Cygwin, so rsync enters it
+                // (winsup/cygwin/path.cc:2638-2644). A junction made by hand to
+                // the root of a volume holds the same data; nothing tells the
+                // two apart, so it is entered as well.
                 LinkTarget::Volume => {}
                 LinkTarget::Relative(target) if links < MAX_LINKS => {
                     links += 1;
@@ -161,6 +176,52 @@ mod tests {
             assert_refused(&root, &format!(r"{name}\deep"));
         }
         assert_refused(&root, "..");
+    }
+
+    /// Every spelling of the destination is recognised, or a link below it
+    /// would go unchecked. A path elsewhere is refused for an entry.
+    #[test]
+    fn each_spelling_of_the_destination_is_recognised() {
+        let (temp, root) = fixture();
+        symlink_dir(r"..\outside", root.join("link")).expect("link");
+        std::env::set_current_dir(temp.path()).expect("enter the fixture");
+        let full = std::path::absolute("root").expect("full path");
+        let drive = full.to_str().expect("text").get(..2).expect("drive");
+        let spellings = [
+            "root".to_owned(),
+            r".\root".to_owned(),
+            "./root/".to_owned(),
+            r"root\.".to_owned(),
+            r"none\..\root".to_owned(),
+            r"root\real\..".to_owned(),
+            format!("{drive}root"),
+            full.display().to_string(),
+            format!(r"\\?\{}", full.display()),
+        ];
+        for entered in &spellings {
+            crate::confinement::set_entered_destination(Path::new(entered)).expect("enter");
+            for spelling in &spellings {
+                let entry = Path::new(spelling).join("link").join("f");
+                for outside in [Outside::Allowed, Outside::Refused] {
+                    let error = resolve(&entry, outside).expect_err(spelling);
+                    assert_eq!(error.raw_os_error(), Some(REFUSED), "{entered} {spelling}");
+                }
+                let entry = Path::new(spelling).join("real").join("f");
+                resolve(&entry, Outside::Refused).expect(spelling);
+            }
+            for elsewhere in [r"outside\old", r"root\..\outside\old", "rootless"] {
+                let path = Path::new(elsewhere);
+                assert!(resolve(path, Outside::Refused).is_err(), "{elsewhere}");
+                assert_eq!(resolve(path, Outside::Allowed).expect(elsewhere), path);
+            }
+        }
+        crate::confinement::clear_entered_destination();
+        let path = Path::new(r"outside\old");
+        assert_eq!(
+            resolve(path, Outside::Refused).expect("no destination"),
+            path
+        );
+        std::env::set_current_dir(std::env::temp_dir()).expect("leave the fixture");
     }
 
     #[test]

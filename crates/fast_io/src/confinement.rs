@@ -286,35 +286,111 @@ pub fn pinned_root_fd_for(path: &Path) -> Option<std::sync::Arc<std::os::fd::Own
 /// (relative) - `open_no_attacker_symlinks_dirfd()` then `fchdir()`.
 #[cfg(unix)]
 static DESTINATION_ROOT_FD: RwLock<Option<PinnedRoot>> = RwLock::new(None);
-/// The path of the destination this process has entered.
+
+/// The destination this process has entered.
 ///
 /// Windows holds no directory open: names below this path are resolved again
 /// for each call.
 #[cfg(windows)]
-static ENTERED_DESTINATION: RwLock<Option<PathBuf>> = RwLock::new(None);
+static ENTERED_DESTINATION: RwLock<Option<EnteredDestination>> = RwLock::new(None);
 
-/// Records `path` as the destination that was entered, or forgets the last one.
+#[cfg(windows)]
+struct EnteredDestination {
+    /// The path as the caller spells it.
+    literal: PathBuf,
+    /// The same path in full; see [`full_path`].
+    full: PathBuf,
+}
+
+/// Where a path lies in relation to the entered destination.
+#[cfg(windows)]
+pub(crate) enum Placement {
+    /// No destination was entered.
+    NotEntered,
+    /// The destination, and the part of the path below it (`.` for itself).
+    Below(PathBuf, PathBuf),
+    /// Not below the destination, in any spelling.
+    Outside,
+}
+
+/// Records `path` as the destination that was entered.
 ///
 /// A link in `path` itself is the operator's own and is not judged.
 ///
 /// upstream: `rsync-3.5.2/main.c:865` `get_local_name()` - every later name is
 /// relative to the directory `change_dir()` entered.
+///
+/// # Errors
+///
+/// The full form of `path` cannot be found.
 #[cfg(windows)]
-pub fn set_entered_destination(path: Option<&Path>) {
+pub fn set_entered_destination(path: &Path) -> std::io::Result<()> {
+    let entered = EnteredDestination {
+        literal: path.to_path_buf(),
+        full: full_path(path)?,
+    };
     *ENTERED_DESTINATION
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = path.map(Path::to_path_buf);
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(entered);
+    Ok(())
 }
 
-/// The entered destination and the part of `path` below it, or `None` when
-/// `path` is not below it.
+/// Forgets the destination an earlier run in this process entered.
 #[cfg(windows)]
-pub(crate) fn entered_destination_relative(path: &Path) -> Option<(PathBuf, PathBuf)> {
+pub fn clear_entered_destination() {
+    *ENTERED_DESTINATION
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// Places `path` in relation to the entered destination.
+///
+/// A path that is spelled in another way than the destination (`dst` against
+/// `.\dst`, `C:dst` or `\\?\C:\dir\dst`) is compared in full.
+#[cfg(windows)]
+pub(crate) fn place_in_destination(path: &Path) -> Placement {
     let entered = ENTERED_DESTINATION
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let root = entered.as_ref()?;
-    Some((root.clone(), remainder_beneath(root, path)?))
+    let Some(entered) = entered.as_ref() else {
+        return Placement::NotEntered;
+    };
+    remainder_beneath(&entered.literal, path)
+        .or_else(|| remainder_beneath(&entered.full, &full_path(path).ok()?))
+        .map_or(Placement::Outside, |relative| {
+            Placement::Below(entered.literal.clone(), relative)
+        })
+}
+
+/// `path` from its drive or share on, without `.`, `..` and the `\\?\` form.
+/// Windows removes `..` by name too, before it looks at any directory.
+#[cfg(windows)]
+fn full_path(path: &Path) -> std::io::Result<PathBuf> {
+    use std::path::{Component, Prefix};
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    let full = std::path::absolute(path)?;
+    let mut components = full.components();
+    let mut plain = std::ffi::OsString::from(r"\\");
+    match components.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(drive) => {
+                plain = format!("{}:", char::from(drive)).into();
+            }
+            Prefix::VerbatimUNC(server, share) => {
+                plain.push(server);
+                plain.push(r"\");
+                plain.push(share);
+            }
+            _ => return Ok(full),
+        },
+        _ => return Ok(full),
+    }
+    plain.push(components.as_path());
+    Ok(PathBuf::from(plain))
 }
 
 /// Pin `anchor` as the destination root that `spelling` names.

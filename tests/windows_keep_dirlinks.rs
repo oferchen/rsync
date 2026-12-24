@@ -254,6 +254,62 @@ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
     report(wrong);
 }
 
+/// The destination is checked in whatever way it is spelled.
+#[test]
+fn each_spelling_of_the_destination_is_checked() {
+    let mut wrong = Vec::new();
+    let spellings = [
+        "dest",
+        "dest/",
+        r"dest\",
+        r"dest\.",
+        r".\dest",
+        "./dest/",
+        r"src\..\dest",
+        "DRIVEdest",
+        "FULL",
+        r"\\?\FULL",
+        ".",
+    ];
+    for spelling in spellings {
+        for link in ["outside", "inside"] {
+            let temp = fixture(Link::Relative);
+            let root = temp.path();
+            let dest = root.join("dest");
+            if link == "inside" {
+                fs::remove_dir(dest.join("sub")).expect("remove link");
+                write(&dest.join("real").join("old"), "o");
+                symlink_dir("real", dest.join("sub")).expect("symlink");
+            }
+            let full = dest.components().as_path().display().to_string();
+            let operand = spelling
+                .replace("DRIVE", full.get(..2).expect("drive"))
+                .replace("FULL", &full);
+            let source = root.join("src").display().to_string() + "/";
+            let directory = if spelling == "." { &dest } else { root };
+            let options = if link == "inside" {
+                "-rK"
+            } else {
+                "-rK --delete"
+            };
+            let args: Vec<&str> = options.split(' ').chain([&*source, &*operand]).collect();
+            let output = run(directory, &args);
+            let (code, dir, want): (i32, _, &[&str]) = if link == "inside" {
+                (0, "dest", &["real/", "real/n=n", "real/old=o", "sub@"])
+            } else {
+                (23, "outside", OUTSIDE)
+            };
+            let found = tree(&root.join(dir));
+            if output.status.code() != Some(code) || found != want {
+                wrong.push(format!(
+                    "{operand}, link {link}: {dir} {found:?}, {output:?}"
+                ));
+            }
+        }
+    }
+    report(wrong);
+}
+
 /// The links that rsync follows still work: one that stays below the
 /// destination, any link with `--insecure-links`, and links in the
 /// destination argument itself.

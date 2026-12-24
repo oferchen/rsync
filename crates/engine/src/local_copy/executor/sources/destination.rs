@@ -86,7 +86,7 @@ fn pin_entered(directory: &Path) -> io::Result<()> {
 fn pin_entered(directory: &Path) -> io::Result<()> {
     searchable(directory)?;
     #[cfg(windows)]
-    fast_io::confinement::set_entered_destination(Some(directory));
+    fast_io::confinement::set_entered_destination(directory)?;
     Ok(())
 }
 

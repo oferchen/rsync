@@ -79,7 +79,7 @@ pub(crate) fn copy_file(
     let mut existing_metadata = match context.take_cached_destination_metadata(destination) {
         Some(cached) => Some(cached),
         None if context.entry_parent_pending(destination) => None,
-        None => match fast_io::destination_at::symlink_metadata_secure(destination) {
+        None => match fast_io::destination_at::entry_metadata(destination) {
             Ok(existing) => Some(existing),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
