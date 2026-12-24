@@ -26,6 +26,8 @@ upstream's 3.5.2 test suite. One entry per change; see the linked PRs for detail
 
 ### Security
 
+- A push or pull with `-K --fake-super` no longer writes a symlink's stand-in file through a destination symlink that leaves the destination. A file there was overwritten, exit 0. The entry is refused and the run exits 23, as with rsync 3.5.2 (syscall.c:1007-1053). A local copy of a device no longer follows a directory that is swapped for such a symlink during the run (#9704)
+
 **CVE index.** Of the 33 rsync 3.5.0 CVEs, 30 are fixed, 1 is partially fixed and 2 do not apply. Status and evidence per CVE are in [SECURITY.md](./SECURITY.md); this table lists the merged PRs.
 
 | CVE | Status | PRs |
