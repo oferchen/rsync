@@ -99,7 +99,7 @@ fn ordered_operands(sources: &[SourceSpec], relative_paths: bool) -> Vec<&Source
 /// order. A repeat costs the one `link_stat()` upstream also spends on it.
 fn operand_worklist(
     plan: &LocalCopyPlan,
-    listed: &HashSet<&Path>,
+    listed: &HashSet<(&Path, bool)>,
     relative_paths: bool,
 ) -> Vec<SourceSpec> {
     let sources = plan.sources();
@@ -107,10 +107,10 @@ fn operand_worklist(
         .operand_order()
         .iter()
         .map(|&index| &sources[index])
-        .filter(|source| !listed.contains(source.path()));
+        .filter(|source| !listed.contains(&source.key()));
     let ordered = ordered_operands(sources, relative_paths)
         .into_iter()
-        .filter(|source| listed.contains(source.path()));
+        .filter(|source| listed.contains(&source.key()));
     unlisted.chain(ordered).cloned().collect()
 }
 
@@ -741,9 +741,9 @@ pub(crate) fn copy_sources(
                     dest_dir_pending,
                 );
             }
-            let listed_sources: HashSet<&Path> = operands
+            let listed_sources: HashSet<(&Path, bool)> = operands
                 .iter()
-                .map(|operand| plan.sources()[operand.index].path())
+                .map(|operand| plan.sources()[operand.index].key())
                 .collect();
 
             // upstream: main.c:817-828 - the pre-flight mkdir always prints
@@ -843,7 +843,7 @@ pub(crate) fn copy_sources(
                 // upstream: the sender's file list, with every link_stat and
                 // `skipping directory` notice, is complete before the receiver
                 // fails to enter the destination; nothing listed is transferred.
-                if entry_error.is_some() && listed_sources.contains(source.path()) {
+                if entry_error.is_some() && listed_sources.contains(&source.key()) {
                     continue;
                 }
                 context.set_source_anchor(source_confinement_anchor(source));
@@ -1893,7 +1893,13 @@ mod tests {
     fn worklist(operands: &[&str], listed: &[&str]) -> Vec<PathBuf> {
         let operands: Vec<OsString> = operands.iter().copied().map(OsString::from).collect();
         let plan = LocalCopyPlan::from_operands(&operands).expect("plan builds");
-        let listed: HashSet<&Path> = listed.iter().map(Path::new).collect();
+        let listed: Vec<SourceSpec> = listed
+            .iter()
+            .map(|operand| {
+                SourceSpec::from_operand(&OsString::from(operand), false).expect("operand parses")
+            })
+            .collect();
+        let listed = listed.iter().map(SourceSpec::key).collect();
         operand_worklist(&plan, &listed, false)
             .iter()
             .map(|source| source.path().to_path_buf())
@@ -1936,6 +1942,21 @@ mod tests {
         assert_eq!(
             worklist(&["listed", "missing", "listed", "dst"], &["listed"]),
             ["missing", "listed"].map(PathBuf::from)
+        );
+    }
+
+    /// `l` can be listed when `l/` is not: a dangling symlink is copied as a
+    /// link, and its contents are an error, which upstream reports before it
+    /// transfers anything (flist.c:2948-2957).
+    #[test]
+    fn an_unlisted_contents_operand_runs_ahead_of_the_listed_one() {
+        assert_eq!(
+            worklist(&["l", "z", "l/", "dst"], &["l", "z"]),
+            ["l", "l", "z"].map(PathBuf::from)
+        );
+        assert_eq!(
+            worklist(&["z", "l", "l/", "dst"], &["z", "l/"]),
+            ["l", "z", "l"].map(PathBuf::from)
         );
     }
 }

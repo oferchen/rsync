@@ -174,6 +174,15 @@ impl SourceSpec {
     pub(crate) const fn copy_contents(&self) -> bool {
         self.copy_contents
     }
+
+    /// What tells two operands apart: `a/` lists the contents of `a` and `a`
+    /// lists the entry itself, so the same path can name both.
+    ///
+    /// upstream: flist.c:2837-2845 - the marker becomes the `name_type`, not
+    /// part of the name.
+    pub(crate) fn key(&self) -> (&Path, bool) {
+        (&self.path, self.copy_contents)
+    }
 }
 
 /// Destination operand capturing directory semantics requested by the caller.
