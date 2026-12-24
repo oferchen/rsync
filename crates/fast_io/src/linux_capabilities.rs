@@ -39,6 +39,9 @@ pub fn openat2_supported() -> bool {
     imp::openat2_supported()
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use imp::pretend_openat2_is_missing;
+
 #[cfg(target_os = "linux")]
 mod imp {
     use std::sync::OnceLock;
@@ -54,6 +57,17 @@ mod imp {
         // Re-read in case another thread won the race; both writers wrote
         // the same value, so the observed result is stable.
         OPENAT2_AVAILABLE.get().copied().unwrap_or(result)
+    }
+
+    /// Makes this process behave as on a kernel older than 5.6. The answer is
+    /// kept for the life of the process, so only a test that runs in its own
+    /// may ask for it.
+    #[cfg(test)]
+    pub(crate) fn pretend_openat2_is_missing() {
+        assert!(
+            !OPENAT2_AVAILABLE.get_or_init(|| false),
+            "openat2 was already probed in this process"
+        );
     }
 
     fn probe() -> bool {

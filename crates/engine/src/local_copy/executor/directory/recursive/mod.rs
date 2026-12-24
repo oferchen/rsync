@@ -1188,4 +1188,45 @@ mod tests {
             "hardlinked dest metadata must not be cached (mtime can change mid-pass)"
         );
     }
+
+    /// `--checksum` hashes every candidate, so a candidate behind a link that
+    /// leaves the destination means that a file outside is opened and read.
+    /// The copy refuses the entry later, which hides that read from its output.
+    ///
+    /// upstream: syscall.c:3103-3177 `ds_descend()`.
+    #[cfg(windows)]
+    #[test]
+    fn checksums_do_not_read_a_file_behind_a_windows_link() {
+        let dir = create_tempdir();
+        let source_dir = dir.path().join("src");
+        let dest_dir = dir.path().join("dst");
+        for parent in [&source_dir, &dest_dir.join("real"), &dir.path().join("out")] {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let entry = create_test_entry(source_dir.join("file.txt"), "file.txt", 100);
+        std::fs::write(dest_dir.join("real").join("file.txt"), vec![0u8; 100]).unwrap();
+        std::fs::write(dir.path().join("out").join("file.txt"), vec![0u8; 100]).unwrap();
+        std::os::windows::fs::symlink_dir(r"..\out", dest_dir.join("link")).unwrap();
+        fast_io::confinement::set_entered_destination(&dest_dir).unwrap();
+
+        let plan = DirectoryPlan {
+            planned_entries: vec![PlannedEntry {
+                entry: &entry,
+                relative: PathBuf::from("file.txt"),
+                action: EntryAction::CopyFile,
+                metadata_override: None,
+                attrs: Default::default(),
+            }],
+            keep_names: Vec::new(),
+            deletion_enabled: false,
+            delete_timing: None,
+        };
+        let candidates = |name: &str| {
+            let (pairs, _) = collect_file_pairs_for_checksum(&plan, &dest_dir.join(name), None);
+            pairs.len()
+        };
+
+        assert_eq!(candidates("real"), 1, "a file inside is a candidate");
+        assert_eq!(candidates("link"), 0, "a file outside would be read");
+    }
 }
