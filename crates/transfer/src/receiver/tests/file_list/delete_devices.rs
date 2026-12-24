@@ -841,7 +841,7 @@ fn a_doubled_x_missing_operand_is_left_to_its_rmdir() {
 
 /// The destination is a symlink that is pointed at another tree after the run
 /// entered it. The mount point is found in the directory that was entered, so
-/// it stays, although the path now leads to a tree without it.
+/// it stays, although the path now leads to an ordinary directory of that name.
 ///
 /// upstream: main.c:777 enters the destination, and generator.c:425 stats every
 /// directory of the pass relative to it.
@@ -858,7 +858,9 @@ fn a_swapped_destination_link_does_not_open_a_mount_point() {
         let temp = tempfile::tempdir().unwrap();
         let (entered, other) = (temp.path().join("a"), temp.path().join("b"));
         populate(&entered, &["gone", "mnt/old", "mnt/sub/old"]);
-        populate(&other, &["gone"]);
+        populate(&other, &["gone", "mnt/old"]);
+        let mnt = std::fs::metadata(entered.join("mnt")).unwrap();
+        let mount_inode = std::os::unix::fs::MetadataExt::ino(&mnt);
         let dest = temp.path().join("d");
         std::os::unix::fs::symlink(&entered, &dest).unwrap();
         let anchor = fast_io::operator_open_destination(&dest).unwrap();
@@ -868,7 +870,8 @@ fn a_swapped_destination_link_does_not_open_a_mount_point() {
         let sandbox = std::sync::Arc::new(sandbox);
 
         let mut ctx = receiver(config(&dest, timing), vec![top(".")]);
-        mount(&mut ctx, &dest, &[("mnt", MOUNT)]);
+        mount(&mut ctx, &dest, &[]);
+        ctx.mounted_inode = Some((mount_inode, MOUNT));
         std::fs::remove_file(&dest).unwrap();
         std::os::unix::fs::symlink(&other, &dest).unwrap();
 

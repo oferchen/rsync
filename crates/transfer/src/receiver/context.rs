@@ -655,6 +655,10 @@ pub struct ReceiverContext {
     /// place of a real mount.
     #[cfg(all(unix, test))]
     pub(in crate::receiver) mounted_devices: std::collections::HashMap<std::path::PathBuf, u64>,
+    /// An inode and the device the delete pass sees on it, whatever path led to
+    /// it. Comes before `mounted_devices`.
+    #[cfg(all(unix, test))]
+    pub(in crate::receiver) mounted_inode: Option<(u64, u64)>,
     /// Guards the one-shot "IO error encountered -- skipping file deletion"
     /// notice so the whole delete pass is skipped exactly once when the sender's
     /// file list was built after a general I/O error and `--ignore-errors` was
@@ -919,6 +923,8 @@ impl ReceiverContext {
             created_dirs: std::cell::RefCell::new(std::collections::HashSet::new()),
             #[cfg(all(unix, test))]
             mounted_devices: std::collections::HashMap::new(),
+            #[cfg(all(unix, test))]
+            mounted_inode: None,
             io_error_delete_warning_emitted: std::cell::Cell::new(false),
             delete_io_error: std::cell::Cell::new(0),
             skipped_deletes: std::cell::Cell::new(0),

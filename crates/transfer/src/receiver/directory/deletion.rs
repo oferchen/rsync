@@ -2262,6 +2262,12 @@ impl ReceiverContext {
             fast_io::destination_at::symlink_metadata(path)
         }?;
         #[cfg(test)]
+        if let Some((inode, device)) = self.mounted_inode
+            && inode == meta.ino()
+        {
+            return Ok(Some(device));
+        }
+        #[cfg(test)]
         if let Some(device) = path
             .ancestors()
             .find_map(|mount| self.mounted_devices.get(mount))
