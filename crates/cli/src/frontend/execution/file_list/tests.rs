@@ -465,6 +465,20 @@ fn the_first_marker_of_a_windows_operand_is_in_front_of_the_line() {
     }
 }
 
+/// The working directory as the source has only its dot, which must stay.
+#[cfg(windows)]
+#[test]
+fn a_line_below_the_windows_working_directory_keeps_both_dots() {
+    for directory in [".", r".\"] {
+        for (line, expected) in [("b", r".\.\b"), (r"\x", r".\./\x")] {
+            let mut entries = vec![OsString::from(line)];
+            let operands = vec![OsString::from(directory), OsString::from("dest")];
+            resolve_file_list_entries(&mut entries, &operands, false, true);
+            assert_eq!(entries[0], expected, "{line} below {directory}");
+        }
+    }
+}
+
 #[test]
 fn resolve_file_list_entries_files_from_absolute_entry_is_taken_relative_to_the_root() {
     // upstream: `sanitize_path` skips one leading slash before walking the

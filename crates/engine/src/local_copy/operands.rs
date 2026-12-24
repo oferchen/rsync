@@ -300,7 +300,13 @@ fn name_leaves_base(operand: &OsStr) -> bool {
     };
     if let Some(end) = marker_end {
         // upstream: flist.c:2874-2884 skips every `/` after the marker.
-        return !fast_io::stays_below(Path::new(text[end..].trim_start_matches('/')));
+        let mut name = text[end..].trim_start_matches('/');
+        // Below the source `.` a line `\x` arrives as `.\./\x`. Read together
+        // with the second dot it would be the name `x`.
+        while let Some(rest) = name.strip_prefix("./") {
+            name = rest.trim_start_matches('/');
+        }
+        return !fast_io::stays_below(Path::new(name));
     }
     // Without a marker a drive or a root only says where the operand is.
     let path = Path::new(&*text);
@@ -958,6 +964,9 @@ mod tests {
             "C:/src/./a/C:x",
             r"a\..\..\x",
             r"..\x",
+            r".\./\x",
+            r".\./..\x",
+            r".\./C:\x",
         ] {
             assert!(leaves(operand), "{operand}");
         }
@@ -969,6 +978,8 @@ mod tests {
             r"\\?\C:\abs\x",
             r"\\server\share\x",
             r".\x",
+            r".\.\b",
+            r".\./b",
         ] {
             assert!(!leaves(operand), "{operand}");
         }
