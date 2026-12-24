@@ -257,3 +257,29 @@ fn a_backup_refused_by_a_file_in_use_keeps_the_original() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// NTFS can hold a file `NUL`, but a path that ends in it means the device,
+/// which takes any data and keeps none. That must not count as a copy.
+#[test]
+fn a_device_name_is_an_error_and_not_a_silent_loss() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = fs::canonicalize(temp.path()).expect("verbatim path");
+    for side in ["src", "dest"] {
+        fs::create_dir(root.join(side)).expect(side);
+    }
+    for name in ["NUL", "f"] {
+        fs::write(root.join("src").join(name), "data").expect(name);
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_oc-rsync"))
+        .args(["-r", "src/", "dest/"])
+        .current_dir(temp.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run oc-rsync");
+    assert_eq!(output.status.code(), Some(23), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("NUL"),
+        "{output:?}"
+    );
+    assert_eq!(tree(&root.join("dest")), ["f=data"], "{output:?}");
+}

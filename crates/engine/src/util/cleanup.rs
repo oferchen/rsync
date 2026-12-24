@@ -408,7 +408,10 @@ fn cross_device_promote(temp: &Path, dest: &Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        fast_io::entry_fs::move_by_copy(temp, dest)
+        if !fast_io::entry_fs::move_by_copy(temp, dest)? {
+            super::encryption::warn_not_encrypted(dest);
+        }
+        Ok(())
     }
     #[cfg(not(any(unix, windows)))]
     {

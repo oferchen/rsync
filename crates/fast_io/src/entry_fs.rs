@@ -17,8 +17,8 @@ pub use std::fs::{
 #[cfg(windows)]
 pub use held::{
     clone_new, clones_files_into, commit, commit_by_copy, create_dir, create_dir_all, create_new,
-    hard_link, move_by_copy, open_in_place, remove_dir, remove_dir_all, remove_file, rename,
-    symlink,
+    create_new_like, hard_link, is_encrypted, move_by_copy, open_in_place, remove_dir,
+    remove_dir_all, remove_file, rename, symlink,
 };
 
 /// Opens a file for writing where it is; with `create` it is made when it does
@@ -38,14 +38,16 @@ pub fn open_in_place(path: &std::path::Path, create: bool) -> std::io::Result<st
 
 #[cfg(windows)]
 mod held {
-    use std::fs::File;
+    use std::fs::{File, Metadata};
     use std::io;
+    use std::os::windows::fs::MetadataExt;
     use std::path::Path;
     use std::sync::Arc;
 
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PRIVILEGE_NOT_HELD};
     use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
+        DELETE, FILE_ATTRIBUTE_ENCRYPTED, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES,
+        FILE_WRITE_ATTRIBUTES,
     };
 
     use crate::destination_at::{Removal, remove_secure};
@@ -138,6 +140,24 @@ mod held {
         }
     }
 
+    /// [`create_new`] of a file that is hidden, a system file or encrypted when
+    /// `source` is. Whether the file system did encrypt it, [`is_encrypted`]
+    /// tells.
+    ///
+    /// # Errors
+    ///
+    /// As [`create_new`].
+    pub fn create_new_like(path: &Path, source: &Metadata) -> io::Result<File> {
+        let (parent, name) = win_held_dir::place(path, ParentLink::Followed)?;
+        win_at::create_like(&parent, &name, source)
+    }
+
+    /// Whether the content is stored encrypted (EFS).
+    #[must_use]
+    pub fn is_encrypted(found: &Metadata) -> bool {
+        found.file_attributes() & FILE_ATTRIBUTE_ENCRYPTED != 0
+    }
+
     /// Whether a new file at `path` can be a clone: its directory is on ReFS.
     #[must_use]
     pub fn clones_files_into(path: &Path) -> bool {
@@ -147,8 +167,9 @@ mod held {
 
     /// Creates a file that must not exist as a clone of the open `source`, whose
     /// blocks it shares until one of the two is written. `false` when that is
-    /// not possible here, which takes one ReFS volume for both; no file is left
-    /// then.
+    /// not possible here, which takes one ReFS volume for both and a source that
+    /// is not encrypted; no file is left then. The new file is hidden or a system
+    /// file when the source is.
     ///
     /// # Errors
     ///
@@ -161,7 +182,11 @@ mod held {
         if files_same_device(source, &parent) != Some(true) {
             return Ok(false);
         }
-        let file = win_at::create(&parent, &name, New::File)?;
+        let found = source.metadata()?;
+        if is_encrypted(&found) {
+            return Ok(false);
+        }
+        let file = win_at::create_like(&parent, &name, &found)?;
         let cloned = refs_clone::clone_whole(source, &file, cluster_size).is_ok();
         drop(file);
         if !cloned {
@@ -281,7 +306,9 @@ mod held {
 
     /// [`commit`] across volumes: removes what has the name `path`, copies the
     /// data of `temp` there and removes `temp`. A copy that fails leaves no
-    /// file. The attributes are the caller's to set.
+    /// file. It is created like `temp` ([`create_new_like`]); the other attributes
+    /// are the caller's to set. `false` when `temp` is encrypted and the copy is
+    /// not.
     ///
     /// upstream: `rsync-3.5.2/util1.c:636-663` `robust_rename()` - `copy_file()`
     /// clears the name first, and the result of the last unlink is not used.
@@ -289,7 +316,7 @@ mod held {
     /// # Errors
     ///
     /// As [`commit`].
-    pub fn commit_by_copy(temp: &Path, path: &Path) -> io::Result<()> {
+    pub fn commit_by_copy(temp: &Path, path: &Path) -> io::Result<bool> {
         copy_over(temp, path, ParentLink::Refused)
     }
 
@@ -300,11 +327,11 @@ mod held {
     /// # Errors
     ///
     /// As [`commit`].
-    pub fn move_by_copy(temp: &Path, path: &Path) -> io::Result<()> {
+    pub fn move_by_copy(temp: &Path, path: &Path) -> io::Result<bool> {
         copy_over(temp, path, ParentLink::Followed)
     }
 
-    fn copy_over(temp: &Path, path: &Path, parent: ParentLink) -> io::Result<()> {
+    fn copy_over(temp: &Path, path: &Path, parent: ParentLink) -> io::Result<bool> {
         let (above_temp, temp_name, staged) = open_temp(temp, FILE_GENERIC_READ)?;
         let staged = win_at::content(staged, || {
             win_at::open_through(&above_temp, &temp_name, FILE_GENERIC_READ)
@@ -314,9 +341,10 @@ mod held {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let length = staged.metadata()?.len();
-        let made = win_at::create(&parent, &name, New::File)?;
-        let copied = crate::copy_file_range::copy_file_contents(&staged, &made, length);
+        let found = staged.metadata()?;
+        let made = win_at::create_like(&parent, &name, &found)?;
+        let kept = !is_encrypted(&found) || made.metadata().is_ok_and(|made| is_encrypted(&made));
+        let copied = crate::copy_file_range::copy_file_contents(&staged, &made, found.len());
         drop(made);
         if let Err(error) = copied {
             let _ = win_at::remove(&parent, &name, Kind::NotDirectory);
@@ -324,7 +352,7 @@ mod held {
         }
         drop(staged);
         let _ = win_at::remove(&above_temp, &temp_name, Kind::NotDirectory);
-        Ok(())
+        Ok(kept)
     }
 
     /// Opens `temp` itself. The `--temp-dir` is the user's, so a link in its

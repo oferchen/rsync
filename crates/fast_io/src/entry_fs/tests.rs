@@ -99,7 +99,7 @@ fn a_link_that_leaves_the_destination_is_refused() {
         ("rename from", rename(&there, &root.join("x"))),
         ("symlink", symlink(Path::new("in"), &away, true)),
         ("commit", commit(&inside, &there)),
-        ("commit_by_copy", commit_by_copy(&inside, &there)),
+        ("commit_by_copy", commit_by_copy(&inside, &there).map(drop)),
         ("remove_file", remove_file(&there)),
         ("remove_dir_all", remove_dir_all(&there)),
     ];
@@ -175,7 +175,7 @@ fn a_link_in_place_of_the_temporary_file_is_not_committed() {
     let path = root.join("f");
     for result in [
         commit(&root.join("temp"), &path),
-        commit_by_copy(&root.join("temp"), &path),
+        commit_by_copy(&root.join("temp"), &path).map(drop),
     ] {
         let error = result.expect_err("a link");
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
@@ -245,4 +245,62 @@ fn an_update_in_place_does_not_leave_the_destination() {
     assert_eq!(list(&outside), ["f"]);
     let left = fs::read_to_string(outside.join("f")).expect("outside");
     assert_eq!(left, "outside");
+}
+
+/// A new file is hidden, a system file or encrypted when its source is, through
+/// a copy over the final name too. Nothing else is taken over, and a read-only
+/// source gives a file that can still be written.
+#[test]
+fn a_new_file_takes_the_attributes_of_its_source() {
+    use std::io::Write;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        EncryptFileW, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_ENCRYPTED, FILE_ATTRIBUTE_HIDDEN,
+        FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM,
+    };
+    let (_temp, root, _) = fixture();
+    let attributes = |path: &Path| fs::metadata(path).expect("metadata").file_attributes();
+    let open = |path: &Path| {
+        let entry = fs::File::options().read(true).write(true).open(path);
+        entry.expect("open the source")
+    };
+    let both = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    for (name, asked, kept) in [
+        ("plain", 0, 0),
+        ("hidden", FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_HIDDEN),
+        ("system", FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_SYSTEM),
+        ("both", both | FILE_ATTRIBUTE_READONLY, both),
+        ("encrypted", 0, FILE_ATTRIBUTE_ENCRYPTED),
+    ] {
+        let source = root.join(name);
+        write(&source, name);
+        if name == "encrypted" {
+            let wide: Vec<u16> = source.as_os_str().encode_wide().chain([0]).collect();
+            // SAFETY: `wide` is a path that ends with a NUL and lives across the
+            // call, which only reads it.
+            #[allow(unsafe_code)]
+            let done = unsafe { EncryptFileW(wide.as_ptr()) };
+            assert_ne!(done, 0, "{}", io::Error::last_os_error());
+        } else {
+            let entry = open(&source);
+            crate::win_at::set_attributes(&entry, asked).expect("set attributes");
+        }
+        let found = fs::metadata(&source).expect("metadata");
+        let made = root.join(format!("{name}.new"));
+        create_new_like(&made, &found)
+            .and_then(|mut file| file.write_all(b"content"))
+            .expect(name);
+        let made_as = attributes(&made) & !FILE_ATTRIBUTE_ARCHIVE;
+        assert_eq!(made_as, kept, "{name}");
+
+        let committed = root.join(format!("{name}.over"));
+        assert!(commit_by_copy(&made, &committed).expect(name), "{name}");
+        assert_eq!(fs::read(&committed).expect(name), b"content", "{name}");
+        assert_eq!(
+            attributes(&committed) & !FILE_ATTRIBUTE_ARCHIVE,
+            made_as,
+            "{name}"
+        );
+    }
 }

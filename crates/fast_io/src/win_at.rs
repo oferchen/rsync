@@ -31,9 +31,9 @@ use windows_sys::Win32::Foundation::{
     STATUS_REPARSE_POINT_NOT_RESOLVED, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
-    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    DELETE, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_ENCRYPTED, FILE_ATTRIBUTE_HIDDEN,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_OFFLINE,
+    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_TEMPORARY, FILE_BASIC_INFO,
     FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
     FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
@@ -178,6 +178,7 @@ pub(crate) fn open_through(directory: &File, name: &Leaf, access: u32) -> io::Re
         &name.0,
         access,
         FILE_OPEN,
+        FILE_ATTRIBUTE_NORMAL,
         FILE_NON_DIRECTORY_FILE,
     )
 }
@@ -341,6 +342,38 @@ pub(crate) fn create(directory: &File, name: &Leaf, what: New) -> io::Result<Fil
     nt_open(directory, &name.0, access, FILE_CREATE, kind)
 }
 
+/// [`create`] of a file that is hidden, a system file or encrypted when `source`
+/// is, as `CopyFileExW` makes it. A file system that cannot encrypt gives a file
+/// that is not encrypted.
+///
+/// # Errors
+///
+/// As [`create`].
+pub(crate) fn create_like(
+    directory: &File,
+    name: &Leaf,
+    source: &std::fs::Metadata,
+) -> io::Result<File> {
+    let create = |attributes| {
+        nt_open_with(
+            directory,
+            &name.0,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE,
+            FILE_CREATE,
+            attributes,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+        )
+    };
+    let shown = source.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+    if source.file_attributes() & FILE_ATTRIBUTE_ENCRYPTED != 0 {
+        // Any other refusal comes back from the second call.
+        if let Ok(file) = create(shown | FILE_ATTRIBUTE_ENCRYPTED) {
+            return Ok(file);
+        }
+    }
+    create(shown | FILE_ATTRIBUTE_NORMAL)
+}
+
 /// Opens or creates the entry itself: a link is not followed.
 fn nt_open(
     directory: &File,
@@ -350,7 +383,8 @@ fn nt_open(
     kind: u32,
 ) -> io::Result<File> {
     let kind = kind | FILE_OPEN_REPARSE_POINT;
-    nt_open_with(directory, name, access, disposition, kind)
+    let attributes = FILE_ATTRIBUTE_NORMAL;
+    nt_open_with(directory, name, access, disposition, attributes, kind)
 }
 
 #[allow(unsafe_code)]
@@ -359,6 +393,7 @@ fn nt_open_with(
     name: &[u16],
     access: u32,
     disposition: u32,
+    attributes: u32,
     options: u32,
 ) -> io::Result<File> {
     let bytes = u16::try_from(size_of_val(name)).map_err(|_| os_error(ERROR_INVALID_NAME))?;
@@ -367,7 +402,7 @@ fn nt_open_with(
         MaximumLength: bytes,
         Buffer: name.as_ptr().cast_mut(),
     };
-    let attributes = OBJECT_ATTRIBUTES {
+    let place = OBJECT_ATTRIBUTES {
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
         RootDirectory: directory.as_raw_handle(),
         ObjectName: &raw const object,
@@ -377,7 +412,7 @@ fn nt_open_with(
     };
     let mut handle = ptr::null_mut();
     let mut result = IO_STATUS_BLOCK::default();
-    // SAFETY: `attributes` points to `object`, `object` to the units of `name`
+    // SAFETY: `place` points to `object`, `object` to the units of `name`
     // with their length in bytes, and `directory` is borrowed open; all of them
     // and the two out-values live across the call, which is synchronous.
     // `std::fs::Dir` wraps this call but is unstable (feature `dirfd`).
@@ -385,10 +420,10 @@ fn nt_open_with(
         NtCreateFile(
             &raw mut handle,
             access | SYNCHRONIZE,
-            &raw const attributes,
+            &raw const place,
             &raw mut result,
             ptr::null(),
-            FILE_ATTRIBUTE_NORMAL,
+            attributes,
             SHARE_ALL,
             disposition,
             options | FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT,

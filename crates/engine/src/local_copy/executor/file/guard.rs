@@ -237,14 +237,25 @@ pub fn remove_incomplete_destination(destination: &Path) {
 /// The mode stays `0o666` so the umask still decides the created bits, matching
 /// what `OpenOptions::create_new` did; this change is about WHICH path is
 /// resolved, not what permissions land on the temp.
-fn create_new_temp(path: &Path, operator_path: bool) -> io::Result<fs::File> {
+///
+/// `like` is the source of a file that is new at the destination. On Windows the
+/// temp is hidden, a system file or encrypted when that source is.
+fn create_new_temp(
+    path: &Path,
+    operator_path: bool,
+    like: Option<&fs::Metadata>,
+) -> io::Result<fs::File> {
     #[cfg(windows)]
     {
         let _ = operator_path;
-        entry_fs::create_new(path)
+        match like {
+            Some(source) => entry_fs::create_new_like(path, source),
+            None => entry_fs::create_new(path),
+        }
     }
     #[cfg(not(windows))]
     {
+        let _ = like;
         if operator_path {
             return fast_io::operator_open_create_new(path, 0o666);
         }
@@ -336,7 +347,10 @@ fn cross_device_move(
     final_path: &Path,
     _dest_root: Option<&Path>,
 ) -> io::Result<()> {
-    entry_fs::commit_by_copy(temp_path, final_path)
+    if !entry_fs::commit_by_copy(temp_path, final_path)? {
+        crate::util::encryption::warn_not_encrypted(final_path);
+    }
+    Ok(())
 }
 
 /// Whether a `linkat(2)` failure means the platform cannot publish an anonymous
@@ -567,6 +581,24 @@ impl DestinationWriteGuard {
         temp_dir: Option<&Path>,
         dest_root: Option<&Path>,
     ) -> Result<(Self, fs::File), LocalCopyError> {
+        Self::new_like(destination, partial, partial_dir, temp_dir, dest_root, None)
+    }
+
+    /// [`new_confined`](Self::new_confined) for a file that is new at the
+    /// destination: on Windows it is hidden, a system file or encrypted when its
+    /// source, whose metadata is `like`, is.
+    ///
+    /// # Errors
+    ///
+    /// As [`new_confined`](Self::new_confined).
+    pub fn new_like(
+        destination: &Path,
+        partial: bool,
+        partial_dir: Option<&Path>,
+        temp_dir: Option<&Path>,
+        dest_root: Option<&Path>,
+        like: Option<&fs::Metadata>,
+    ) -> Result<(Self, fs::File), LocalCopyError> {
         let partial_kind = if partial {
             match partial_dir {
                 Some(dir) => {
@@ -596,7 +628,7 @@ impl DestinationWriteGuard {
         // partial only appears at its final resting place on interrupt/success.
         loop {
             let temp_path = temp_name_with_suffix(destination, temp_dir, &temp_suffix());
-            match create_new_temp(&temp_path, temp_dir.is_some()) {
+            match create_new_temp(&temp_path, temp_dir.is_some(), like) {
                 Ok(file) => {
                     let final_path = destination.to_path_buf();
                     // upstream: receiver.c:1251 `cleanup_set()` names every

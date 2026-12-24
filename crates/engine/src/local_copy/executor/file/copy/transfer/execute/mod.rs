@@ -692,10 +692,12 @@ pub(in crate::local_copy) fn execute_transfer_once(
         return Ok(TransferOutcome::Complete);
     }
 
+    let is_new = existing_metadata.is_none_or(|existing| !existing.is_file());
     let mut writer = open_destination_writer(
         context,
         destination,
         record_path,
+        is_new.then_some(metadata),
         append_offset,
         partial_enabled,
         strategy,
@@ -703,6 +705,15 @@ pub(in crate::local_copy) fn execute_transfer_once(
         &mut guard,
         &mut staging_path,
     )?;
+    #[cfg(windows)]
+    if is_new
+        && fast_io::entry_fs::is_encrypted(metadata)
+        && !writer
+            .metadata()
+            .is_ok_and(|made| fast_io::entry_fs::is_encrypted(&made))
+    {
+        crate::util::encryption::warn_not_encrypted(record_path);
+    }
 
     // The length of the regular file being written in place, upstream's `size_r`
     // under `inplace_sizing`; `None` for a new file and for a device.

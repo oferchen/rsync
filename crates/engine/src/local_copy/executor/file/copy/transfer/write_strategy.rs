@@ -234,21 +234,24 @@ pub(in crate::local_copy) fn missing_parent_failure(
 /// upstream: receiver.c:open_tmpfile() - `do_mkstemp()` beside the destination
 /// or in `--temp-dir`, committed by `finish_transfer()`'s rename. A failure is
 /// tagged `mkstemp` by `DestinationWriteGuard::new_confined`.
+#[allow(clippy::too_many_arguments)]
 fn open_named_temp(
     context: &CopyContext,
     destination: &Path,
     record_path: &Path,
+    like: Option<&fs::Metadata>,
     partial_enabled: bool,
     partial_dir_basis: bool,
     guard: &mut Option<DestinationWriteGuard>,
     staging_path: &mut Option<PathBuf>,
 ) -> Result<fs::File, LocalCopyError> {
-    let (mut new_guard, file) = DestinationWriteGuard::new_confined(
+    let (mut new_guard, file) = DestinationWriteGuard::new_like(
         destination,
         partial_enabled,
         context.partial_directory_path(),
         context.temp_directory_path(),
         Some(context.destination_root()),
+        like,
     )?;
     if partial_dir_basis {
         new_guard.set_partial_dir_basis();
@@ -277,11 +280,15 @@ fn open_named_temp(
 /// - **Direct**: creates new file directly when no existing destination,
 ///   retrying once through the named temp file when that create fails
 /// - **TempFileRename**: creates a staging file via `DestinationWriteGuard`
+///
+/// `like` is the source of a file that is new at the destination; see
+/// [`DestinationWriteGuard::new_like`].
 #[allow(clippy::too_many_arguments)]
 pub(in crate::local_copy) fn open_destination_writer(
     context: &CopyContext,
     destination: &Path,
     record_path: &Path,
+    like: Option<&fs::Metadata>,
     append_offset: u64,
     partial_enabled: bool,
     strategy: WriteStrategy,
@@ -389,8 +396,11 @@ pub(in crate::local_copy) fn open_destination_writer(
             );
             #[cfg(unix)]
             let direct = fast_io::confined_create_new(context.destination_root(), destination);
-            #[cfg(not(unix))]
-            let direct = fast_io::entry_fs::create_new(destination);
+            #[cfg(windows)]
+            let direct = match like {
+                Some(source) => fast_io::entry_fs::create_new_like(destination, source),
+                None => fast_io::entry_fs::create_new(destination),
+            };
             match direct {
                 Ok(file) => Ok(file),
                 Err(error) => {
@@ -408,6 +418,7 @@ pub(in crate::local_copy) fn open_destination_writer(
                         context,
                         destination,
                         record_path,
+                        like,
                         partial_enabled,
                         one_inplace_partial_file.is_some(),
                         guard,
@@ -450,6 +461,7 @@ pub(in crate::local_copy) fn open_destination_writer(
                 context,
                 destination,
                 record_path,
+                like,
                 partial_enabled,
                 one_inplace_partial_file.is_some(),
                 guard,
@@ -460,6 +472,7 @@ pub(in crate::local_copy) fn open_destination_writer(
             context,
             destination,
             record_path,
+            like,
             partial_enabled,
             one_inplace_partial_file.is_some(),
             guard,

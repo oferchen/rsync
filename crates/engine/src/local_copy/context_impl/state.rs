@@ -647,6 +647,17 @@ impl<'a> CopyContext<'a> {
         );
         #[cfg(not(unix))]
         let attrs = apply_file_metadata_with_options(destination, metadata, &metadata_options);
+        // upstream: rsync.c:464-486 dest_mode() - without `-p` a new file gets
+        // the source's mode less the umask, so a read-only one stays read-only.
+        #[cfg(windows)]
+        if attrs.is_ok()
+            && !destination_previously_existed
+            && !metadata_options.permissions()
+            && metadata.permissions().readonly()
+        {
+            fast_io::destination_at::set_readonly(destination, true)
+                .map_err(|error| LocalCopyError::io("preserve permissions", destination, error))?;
+        }
         self.settle_set_file_attrs("receiver", attrs)?;
         #[cfg(all(windows, feature = "xattr"))]
         streams?;
