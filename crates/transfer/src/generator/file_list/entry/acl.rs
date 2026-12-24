@@ -407,6 +407,45 @@ mod tests {
         assert_eq!(ctx.io_error() & IOERR_GENERAL, IOERR_GENERAL);
     }
 
+    /// A `--files-from` name with a leading `./` sends the transfer-root `.`
+    /// first. Upstream ignores the result of that `send_file_name()`
+    /// (flist.c:2940-2943), so a failed ACL read leaves out the `.` alone and
+    /// the listed files are still sent. Treating it as fatal would copy
+    /// nothing.
+    #[test]
+    fn a_failed_acl_read_of_the_implied_dot_drops_only_that_entry() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let line = |name: &str, implied_dot| crate::generator::filters::FilesFromEntry {
+            base: root.to_path_buf(),
+            path: file(root, name, 0o644).0,
+            name_type: crate::generator::file_list::NameType::Normal,
+            implied_dot,
+        };
+        let lines = [line("f", true), line("g", false)];
+        let listed = || {
+            let mut ctx = generator(true);
+            ctx.config.flags.relative = true;
+            ctx.build_file_list_with_base(root, &lines)
+                .expect("the listed files are sent without the `.`");
+            assert!(ctx.pending_flist_diagnostics.is_empty());
+            let names: Vec<String> = ctx
+                .file_list()
+                .iter()
+                .map(|entry| entry.path().display().to_string())
+                .collect();
+            (names, ctx.io_error() & IOERR_GENERAL)
+        };
+        let expected = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        assert_eq!(listed(), (expected(&[".", "f", "g"]), 0));
+
+        xattr::set(root, metadata::FAKE_SUPER_ACCESS_ACL_XATTR, b"short")
+            .expect("the test directory must accept user xattrs");
+        assert_eq!(listed(), (expected(&["f", "g"]), IOERR_GENERAL));
+    }
+
     /// On macOS ENOENT from the ACL read means "no ACL" (lib/sysacls.c:
     /// 2924-2927), so a vanished file keeps its entry with the mode's ACL.
     #[cfg(target_os = "macos")]
