@@ -1275,20 +1275,6 @@ fn delete_leaf(
 ) -> Result<bool, LocalCopyError> {
     let is_dir = file_type.is_dir();
 
-    // A backup renames the entry by its path, so a link that leaves the
-    // destination is refused before it.
-    #[cfg(windows)]
-    if let Err(error) = fast_io::destination_at::resolve_entry(path)
-        && fast_io::is_symlink_refusal(&error)
-    {
-        return Ok(step_over_delete_failure(
-            context,
-            is_dir,
-            entry_relative,
-            &error,
-        ));
-    }
-
     // upstream: delete.c:228 - back up an extraneous file before deletion only
     // when `backup_dir || !is_backup_file(fbuf)`.
     if !context.mode().is_dry_run()
@@ -1296,6 +1282,19 @@ fn delete_leaf(
         && let Some(name) = path.file_name()
         && context.options().should_backup_before_delete(name)
     {
+        // The backup renames the entry by its path, so a link that leaves the
+        // destination is refused before it. The removal below refuses by itself.
+        #[cfg(windows)]
+        if let Err(error) = fast_io::destination_at::resolve_entry(path)
+            && fast_io::is_symlink_refusal(&error)
+        {
+            return Ok(step_over_delete_failure(
+                context,
+                false,
+                entry_relative,
+                &error,
+            ));
+        }
         // upstream: delete.c:230 - the delete pass calls `make_backup(fbuf,
         // True)`, skipping the hard-link tier since the item is unlinked
         // outright right after regardless of which strategy placed it.

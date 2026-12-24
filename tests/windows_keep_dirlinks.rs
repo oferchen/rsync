@@ -254,6 +254,144 @@ fn nothing_is_written_behind_a_link_that_leaves_the_destination() {
     report(wrong);
 }
 
+/// A dry run lists what it would delete and prints no removal error, although
+/// the real run is refused.
+///
+/// upstream: delete.c:221-242 `delete_item()` - in a dry run the removals
+/// return success, so each entry gets its row.
+#[test]
+fn a_dry_run_lists_the_entries_behind_the_link() {
+    let options: [&[&str]; 6] = [
+        &["--delete"],
+        &["--delete-delay"],
+        &["--delete", "--max-delete=9"],
+        &["--delete", "--one-file-system"],
+        &["--delete", "--backup"],
+        &["--delete", "--backup", "--backup-dir=../bak"],
+    ];
+    let mut wrong = Vec::new();
+    for link in LINKS {
+        for options in options {
+            let args = [&["-rKni"], options, &["src/", "dest/"]].concat();
+            wrong.extend(refused(link, Extra::Nothing, &args, STAT));
+
+            let temp = fixture(link);
+            let output = run(temp.path(), &args);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let rows: Vec<&str> = stdout
+                .lines()
+                .filter(|line| line.starts_with("*deleting"))
+                .collect();
+            let want = [
+                "*deleting   sub/od/deep",
+                "*deleting   sub/od/",
+                "*deleting   sub/old",
+            ];
+            if rows != want || stderr.contains("delete_file: ") {
+                wrong.push(format!("{link:?} {args:?}: {rows:?}\n{stderr}"));
+            }
+        }
+    }
+    report(wrong);
+}
+
+/// A directory whose contents were refused is reported as not empty and its
+/// removal is not tried; the removal of an empty one is refused.
+///
+/// upstream: delete.c:157-180 `delete_dir_contents()` and delete.c:205-213
+/// `delete_item()`.
+#[test]
+fn a_directory_behind_the_link_is_reported_by_its_contents() {
+    const NOTICE: &str = "cannot delete non-empty directory: sub/od";
+    const RMDIR: &str = "delete_file: rmdir(sub/od) failed: ";
+    let options: [&[&str]; 5] = [
+        &["--delete"],
+        &["--delete-delay"],
+        &["--delete", "--max-delete=9"],
+        &["--delete", "--one-file-system"],
+        &["--delete", "--backup"],
+    ];
+    let mut wrong = Vec::new();
+    for link in LINKS {
+        for options in options {
+            for empty in [false, true] {
+                let temp = fixture(link);
+                let root = temp.path();
+                let mut outside = OUTSIDE.to_vec();
+                if empty {
+                    fs::remove_file(root.join("outside").join("od").join("deep"))
+                        .expect("remove deep");
+                    outside.retain(|row| *row != "od/deep=p");
+                }
+                let args = [&["-rK"], options, &["src/", "dest/"]].concat();
+                let output = run(root, &args);
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let has = |message: &str| {
+                    stderr
+                        .lines()
+                        .any(|line| line.contains(message) && line.ends_with(REFUSED))
+                };
+                let notice = stdout.lines().any(|line| line == NOTICE);
+                let child = has("delete_file: unlink(sub/od/deep) failed: ");
+                if output.status.code() != Some(23)
+                    || (notice, child, has(RMDIR)) != (!empty, !empty, empty)
+                    || tree(&root.join("outside")) != outside
+                {
+                    wrong.push(format!("{link:?} {args:?} empty {empty}: {output:?}"));
+                }
+            }
+        }
+    }
+    report(wrong);
+}
+
+/// With `--acls` the linked directory is reported only when its ACL would
+/// change, and it keeps its ACL.
+#[cfg(feature = "acl")]
+#[test]
+fn the_linked_directory_is_reported_when_its_acl_differs() {
+    let icacls = |path: &Path, args: &[&str]| {
+        let output = Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .output()
+            .expect("run icacls");
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let mut wrong = Vec::new();
+    for link in LINKS {
+        for (differs, code) in [(false, 0), (true, 23)] {
+            let temp = fixture(link);
+            let root = temp.path();
+            let sub = root.join("src").join("sub");
+            fs::remove_file(sub.join("n")).expect("remove n");
+            if differs {
+                // S-1-1-0 is Everyone in every language of Windows.
+                icacls(&sub, &["/grant", "*S-1-1-0:(RX)"]);
+            }
+            let before = icacls(&root.join("outside"), &[]);
+
+            let output = run(root, &["-rAK", "src/", "dest/"]);
+
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let reported = stderr.lines().any(|line| {
+                line.contains("failed to set permissions on ") && line.ends_with(REFUSED)
+            });
+            if output.status.code() != Some(code)
+                || reported != differs
+                || (!differs && !stderr.is_empty())
+                || icacls(&root.join("outside"), &[]) != before
+            {
+                wrong.push(format!("{link:?}, ACL differs {differs}: {output:?}"));
+            }
+        }
+    }
+    report(wrong);
+}
+
 /// The linked directory itself keeps its time and its mode. rsync 3.5.2 says
 /// nothing about the refused time and exits 0; the refused mode is an error.
 #[test]

@@ -76,17 +76,18 @@ pub(super) fn apply_final_directory_metadata(
         && fast_io::is_symlink_refusal(&error)
     {
         #[cfg(feature = "acl")]
-        let acls = preserve_acls;
+        let acl_differs =
+            preserve_acls && crate::local_copy::windows_acl_differs(source, destination);
         #[cfg(not(feature = "acl"))]
-        let acls = false;
+        let acl_differs = false;
         let mode_differs = metadata_options.permissions()
             && fs::metadata(destination).is_ok_and(|found| {
                 found.permissions().readonly() != metadata.permissions().readonly()
             });
         // rsync 3.5.2 leaves a directory behind a link that leaves the
-        // destination as it is. It reports the refused mode; it says nothing
-        // about the refused time.
-        if acls || mode_differs {
+        // destination as it is. It reports a mode or an ACL that it would have
+        // changed; it says nothing about the refused time.
+        if acl_differs || mode_differs {
             crate::local_copy::report_generator_failure(
                 context,
                 &format!(
