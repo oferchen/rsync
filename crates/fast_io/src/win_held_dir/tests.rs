@@ -310,16 +310,21 @@ fn a_link_below_a_link_starts_from_its_real_parent() {
     assert_eq!(list(temp.path().join("outside")), ["b"]);
 }
 
-/// With `--insecure-links` paths are used as they are, and nobody is kept from
-/// renaming a directory above the destination.
+/// With `--insecure-links` rsync still stays in the directory it entered, so
+/// the destination is held and nothing below it. Deeper paths are used as they
+/// are.
 #[test]
-fn the_opt_out_holds_nothing() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path().join("above").join("root");
-    fs::create_dir_all(&root).expect("root");
-    enter(&root).expect("enter");
-    fs::rename(temp.path().join("above"), temp.path().join("x")).expect_err("the root is held");
+fn the_opt_out_holds_the_destination_only() {
+    let (temp, root) = entered();
     install_local_session(LocalInsecureLinks::from_local_flag(true), None);
-    enter(&root).expect("enter");
-    fs::rename(temp.path().join("above"), temp.path().join("x")).expect("nothing is held");
+    crate::confinement::set_entered_destination(&root).expect("enter");
+    let direct = root.join("f");
+    let deeper = root.join("a").join("b").join("f");
+    let elsewhere = temp.path().join("outside").join("f");
+    for outside in [Outside::Allowed, Outside::Refused] {
+        assert!(entry(&direct, outside).expect("direct").is_some());
+        assert!(entry(&deeper, outside).expect("deeper").is_none());
+        assert!(entry(&elsewhere, outside).expect("elsewhere").is_none());
+    }
+    fs::rename(root.join("a"), root.join("c")).expect("nothing below is held");
 }

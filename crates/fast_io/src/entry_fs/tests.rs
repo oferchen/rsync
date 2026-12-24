@@ -92,6 +92,7 @@ fn a_link_that_leaves_the_destination_is_refused() {
         ("create_new", create_new(&away).map(drop)),
         ("create_dir", create_dir(&away)),
         ("create_dir_all", create_dir_all(&away.join("deeper"))),
+        ("create_dir_all on it", create_dir_all(&root.join("l"))),
         ("hard_link", hard_link(&inside, &away)),
         ("hard_link from", hard_link(&there, &root.join("x"))),
         ("rename", rename(&inside, &away)),
@@ -124,6 +125,16 @@ fn a_path_elsewhere_is_used_as_it_is() {
     create_dir_all(&elsewhere.join("x").join("y")).expect("create_dir_all");
     assert_eq!(list(&outside), ["f", "old", "x"]);
     assert_eq!(list(&root.join("a")), ["f"]);
+}
+
+/// A link that stays below the destination is the directory it leads to.
+#[test]
+fn a_link_inside_counts_as_its_directory() {
+    let (_temp, root, _) = fixture();
+    std::os::windows::fs::symlink_dir("a", root.join("in")).expect("link");
+    create_dir_all(&root.join("in")).expect("the link itself");
+    create_dir_all(&root.join("in").join("x").join("y")).expect("below it");
+    assert!(root.join("a").join("x").join("y").is_dir());
 }
 
 /// What the callers tell apart by the kind of the error.

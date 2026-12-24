@@ -1778,6 +1778,48 @@ mod tests {
         );
     }
 
+    /// The copy across volumes fails after the old file was removed, because
+    /// the temporary file cannot be read. No unfinished file may stay at the
+    /// final name. Without `--partial` the temporary file goes too, and the data
+    /// is still in the source; with it the data is kept at the final name.
+    ///
+    /// upstream: rsync.c:918-927 `finish_transfer()` - a failed copy is moved to
+    /// `partialptr`, else unlinked.
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_copy_across_volumes_leaves_no_unfinished_file() {
+        for (partial, left) in [(false, None), (true, Some(b"new".to_vec()))] {
+            let temp = tempdir().expect("tempdir");
+            let [dest, stage] = ["dest", "stage"].map(|name| temp.path().join(name));
+            for dir in [&dest, &stage] {
+                fs::create_dir(dir).expect("create dir");
+            }
+            let path = dest.join("f");
+            fs::write(&path, b"old").expect("old file");
+            let (mut guard, mut out) =
+                DestinationWriteGuard::new(&path, partial, None, Some(&stage)).expect("guard");
+            out.write_all(b"new").expect("write");
+            guard.note_literal();
+            drop(out);
+            // A lock keeps every other handle from reading, but not from
+            // renaming or removing.
+            let reader = fs::File::open(guard.staging_path()).expect("open temp");
+            reader.lock().expect("lock");
+
+            {
+                let _force = ForceExdev::new();
+                guard.commit().expect_err("the temp file cannot be read");
+            }
+            drop(reader);
+            assert_eq!(fs::read(&path).ok(), left, "partial: {partial}");
+            assert_eq!(
+                fs::read_dir(&dest).expect("list").count(),
+                left.iter().len()
+            );
+            assert_eq!(fs::read_dir(&stage).expect("list").count(), 0);
+        }
+    }
+
     /// CVE-2024-12747 residual: a junction swapped onto the destination parent
     /// between temp-create and commit must not redirect the committed file into
     /// an attacker-controlled tree. No destination was entered here, so
@@ -1831,7 +1873,8 @@ mod tests {
     /// directory found then receives the file, also for the copy across
     /// filesystems: neither another link at the name of the root nor a junction
     /// in the place of the moved directory changes that. A link at any other
-    /// directory is refused, and so is a root that was not entered.
+    /// directory is refused, and so is a root that was not entered. With
+    /// `--insecure-links` the entered directory receives the file as well.
     #[cfg(windows)]
     #[test]
     fn a_commit_goes_through_the_entered_root_only() {
@@ -1842,21 +1885,58 @@ mod tests {
             Directory,
         }
         let mut failures = Vec::new();
-        for (case, file, entered, swap, exdev, commits) in [
-            ("entered", "f", true, Swap::None, false, true),
-            ("not entered", "f", false, Swap::None, false, false),
+        for (case, file, entered, insecure, swap, exdev, commits) in [
+            ("entered", "f", true, false, Swap::None, false, true),
+            ("not entered", "f", false, false, Swap::None, false, false),
+            ("link below", "sub/f", true, false, Swap::None, false, false),
             (
-                "link below the root",
-                "sub/f",
+                "directory swapped",
+                "f",
                 true,
-                Swap::None,
                 false,
+                Swap::Directory,
                 false,
+                true,
             ),
-            ("directory swapped", "f", true, Swap::Directory, false, true),
-            ("link swapped", "f", true, Swap::Link, false, true),
-            ("copy", "f", true, Swap::None, true, true),
-            ("copy, link swapped", "f", true, Swap::Link, true, true),
+            ("link swapped", "f", true, false, Swap::Link, false, true),
+            ("copy", "f", true, false, Swap::None, true, true),
+            (
+                "copy, link swapped",
+                "f",
+                true,
+                false,
+                Swap::Link,
+                true,
+                true,
+            ),
+            ("insecure", "f", true, true, Swap::None, false, true),
+            (
+                "insecure, directory swapped",
+                "f",
+                true,
+                true,
+                Swap::Directory,
+                false,
+                true,
+            ),
+            (
+                "insecure, link swapped",
+                "f",
+                true,
+                true,
+                Swap::Link,
+                false,
+                true,
+            ),
+            (
+                "insecure, copy, link swapped",
+                "f",
+                true,
+                true,
+                Swap::Link,
+                true,
+                true,
+            ),
         ] {
             let temp = tempdir().expect("tempdir");
             let [real, link, other, stage] =
@@ -1876,6 +1956,10 @@ mod tests {
             let (guard, mut out) =
                 DestinationWriteGuard::new(&link.join(file), false, None, Some(&stage))
                     .expect("guard");
+            fast_io::confinement::install_local_session(
+                fast_io::confinement::LocalInsecureLinks::from_local_flag(insecure),
+                None,
+            );
             if entered {
                 fast_io::confinement::set_entered_destination(&link).expect("enter");
             }

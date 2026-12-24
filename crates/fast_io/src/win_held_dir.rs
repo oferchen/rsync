@@ -90,17 +90,12 @@ fn open_with(path: &Path, flags: u32) -> io::Result<File> {
 }
 
 /// Holds `root`, the destination that was entered. A link in `root` itself is
-/// the operator's own and is followed. With `--insecure-links` nothing is held.
+/// the operator's own and is followed.
 ///
 /// # Errors
 ///
 /// The error of opening `root`.
 pub(crate) fn enter(root: &Path) -> io::Result<()> {
-    // upstream: syscall.c:126-127 secure_relpath_active()
-    if crate::confinement::session_optout_allowed() {
-        leave();
-        return Ok(());
-    }
     let entered = Chain {
         root: Arc::new(open_place(root)?),
         held: Vec::new(),
@@ -131,7 +126,11 @@ pub(crate) fn release_linked() {
 
 /// The open directory of `path`, an entry of the destination, and the name in
 /// it; `None` when the call has to use the path itself: no destination was
-/// entered, `path` is that destination, or `--insecure-links` is given.
+/// entered or `path` is that destination.
+///
+/// With `--insecure-links` only the destination itself is held, as rsync stays
+/// in the directory it entered. A path to anything deeper is used as it is, and
+/// so is one elsewhere.
 ///
 /// # Errors
 ///
@@ -139,17 +138,24 @@ pub(crate) fn release_linked() {
 /// a path elsewhere; the error of an open; a name that cannot be used.
 pub(crate) fn entry(path: &Path, outside: Outside) -> io::Result<Option<(Arc<File>, Leaf)>> {
     // upstream: syscall.c:126-127 secure_relpath_active()
-    if crate::confinement::session_optout_allowed() {
-        return Ok(None);
-    }
+    let optout = crate::confinement::session_optout_allowed();
     let path = as_windows_reads(path)?;
     let relative = match crate::confinement::place_in_destination(&path) {
         Placement::Below(_, relative) => relative,
-        Placement::Outside if outside == Outside::Refused => return Err(refused()),
+        Placement::Outside if outside == Outside::Refused && !optout => return Err(refused()),
         Placement::Outside | Placement::NotEntered => return Ok(None),
     };
     if relative.file_name().is_none() {
         return Ok(None);
+    }
+    if optout {
+        let mut names = steps(&relative)?;
+        return Ok(match (names.pop(), names.is_empty()) {
+            (Some(Step::Into(name)), true) => chain()
+                .as_ref()
+                .map(|chain| (Arc::clone(&chain.root), name)),
+            _ => None,
+        });
     }
     parent(&relative).map(Some)
 }

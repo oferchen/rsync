@@ -4,7 +4,8 @@
 //! On Windows an entry below the entered destination is reached through its
 //! open parent directory, so a directory that is replaced by a link during the
 //! run leads no call elsewhere. A path that lies elsewhere, such as an absolute
-//! `--backup-dir`, and every path under `--insecure-links` is used as it is. On
+//! `--backup-dir`, is used as it is, and with `--insecure-links` every path that
+//! is not directly in the destination. On
 //! other systems these are the functions of `std` themselves: Unix has its own
 //! confined calls, and what is left uses a path there.
 
@@ -31,7 +32,7 @@ mod held {
         DELETE, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
     };
 
-    use crate::destination_at::{Removal, metadata_secure, remove_secure};
+    use crate::destination_at::{Removal, remove_secure, resolve_directory};
     use crate::win_at::{self, Kind, Leaf, New};
     use crate::win_dest_walk::Outside;
     use crate::win_held_dir::{self, ParentLink};
@@ -78,7 +79,8 @@ mod held {
         }
     }
 
-    /// [`std::fs::create_dir_all`].
+    /// [`std::fs::create_dir_all`]. A link to a directory at `path` counts as
+    /// the directory only while it stays below the destination.
     ///
     /// # Errors
     ///
@@ -95,8 +97,12 @@ mod held {
             (made, _) => made,
         };
         match made {
-            Err(_) if metadata_secure(path).is_ok_and(|found| found.is_dir()) => Ok(()),
-            made => made,
+            Err(error) => match resolve_directory(path) {
+                Ok(found) if found.is_dir() => Ok(()),
+                Err(refusal) if crate::is_symlink_refusal(&refusal) => Err(refusal),
+                _ => Err(error),
+            },
+            Ok(()) => Ok(()),
         }
     }
 
