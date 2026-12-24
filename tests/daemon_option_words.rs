@@ -558,7 +558,11 @@ fn assert_words(direction: Direction, options: &[&str], words: &'static str, des
         let stderr = String::from_utf8_lossy(&output.stderr);
         let label = format!("{} {direction:?} {words}: {stderr}", client.display());
         assert_eq!(cell.dest(), dest, "{label}");
-        assert_eq!(hook_words(&cell).join(" "), words, "{label}");
+        let seen = hook_words(&cell).join(" ");
+        assert!(
+            seen.starts_with(&format!("rsyncd {words} . ")),
+            "{label}: {seen}"
+        );
         // A client that waits in vain ends with 30 here.
         assert_eq!(output.status.code(), Some(0), "{label}");
     }
@@ -634,7 +638,7 @@ fn a_dry_run_of_both_sides_ends_normally() {
     });
 }
 
-/// The option words that a pre-xfer hook found in `RSYNC_ARG<n>`, in order.
+/// The words that a pre-xfer hook found in `RSYNC_ARG<n>`, by number from 0.
 fn hook_words(cell: &Cell) -> Vec<String> {
     let text = fs::read_to_string(cell.path("hook")).expect("the hook ran");
     let mut words: Vec<(usize, &str)> = text
@@ -645,13 +649,9 @@ fn hook_words(cell: &Cell) -> Vec<String> {
         })
         .collect();
     words.sort_unstable();
-    words
-        .into_iter()
-        .map(|(_, word)| word)
-        .skip_while(|word| *word != "--server")
-        .take_while(|word| *word != ".")
-        .map(str::to_owned)
-        .collect()
+    let numbers: Vec<usize> = words.iter().map(|(number, _)| *number).collect();
+    assert_eq!(numbers, (0..words.len()).collect::<Vec<_>>(), "{words:?}");
+    words.into_iter().map(|(_, word)| word.to_owned()).collect()
 }
 
 fn hook_line(cell: &Cell) -> String {
@@ -674,15 +674,21 @@ fn the_pre_xfer_hook_gets_the_words_as_sent() {
         let cell = Cell::new();
         cell.run(pair, Pull, &options, &hook_line(&cell));
         let words = hook_words(&cell);
-        assert_eq!(words[..2], ["--server", "--sender"], "{pair:?}: {words:?}");
         assert_eq!(
-            words[3..],
-            ["--timeout=20", "-n", "--no-times"],
+            words[..3],
+            ["rsyncd", "--server", "--sender"],
+            "{pair:?}: {words:?}"
+        );
+        // The path of the module follows the dot.
+        assert_eq!(
+            words[4..words.len() - 1],
+            ["--timeout=20", "-n", "--no-times", "."],
             "{pair:?}: {words:?}"
         );
         seen.push((pair.client.is_some(), words));
     });
-    // The same client sends the same words to both daemons.
+    // The same client sends the same words to both daemons, so the numbers and
+    // the path must be the same too.
     let of_upstream: Vec<_> = seen.iter().filter(|(upstream, _)| *upstream).collect();
     assert!(
         of_upstream.windows(2).all(|pair| pair[0] == pair[1]),
