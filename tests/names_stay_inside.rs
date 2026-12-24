@@ -299,6 +299,7 @@ impl Report {
     }
 
     /// Prints the row of a cell whose result is not settled yet.
+    #[cfg(windows)]
     fn record(&mut self, cell: &str, out: &Outcome, problems: &[String]) {
         let row = format!(
             "RECORDED {cell} | exit {} | {} | stderr: {}",
@@ -373,11 +374,8 @@ fn a_files_from_line_does_not_leave_the_source() {
             let list = format!("{line}\ninside\n");
             cell.write("list", &list);
             cell.write("src/list", &list);
-            // Outside Windows a local copy takes `C:x` for a remote host and
-            // copies nothing (#9491). There the border is all that is settled.
-            let settled = route != ListRoute::Local || cfg!(windows) || !label.starts_with("C:");
             let mut before = cell.outside();
-            if settled && options.contains(&"--remove-source-files") {
+            if options.contains(&"--remove-source-files") {
                 before.remove("src/inside");
             }
 
@@ -408,8 +406,8 @@ fn a_files_from_line_does_not_leave_the_source() {
             // Cygwin resolves a `\` in the line itself, so the exit code of a
             // client that sends such a name is not settled on Windows. The
             // border is, and so is the refusal by a daemon.
-            let refused = settled
-                && (cfg!(unix) || route != ListRoute::Push || matches!(label, "C:/abs/x" | "C:x"));
+            let refused =
+                cfg!(unix) || route != ListRoute::Push || matches!(label, "C:/abs/x" | "C:x");
             if refused && out.code != 23 {
                 problems.push("expected exit 23".to_owned());
             }
@@ -422,13 +420,10 @@ fn a_files_from_line_does_not_leave_the_source() {
             } else {
                 Tree::from([("inside".to_owned(), Some("inside".to_owned()))])
             };
-            if settled && found != wanted {
+            if found != wanted {
                 problems.push(format!("dest is {found:?}"));
             }
             let label = format!("{route:?} {options:?} | {label}");
-            if !settled {
-                report.record(&label, &out, &[format!("dest is {found:?}")]);
-            }
             if found.values().flatten().any(|contents| contents == SECRET) {
                 problems.push(format!("the file outside was copied: {found:?}"));
             }
