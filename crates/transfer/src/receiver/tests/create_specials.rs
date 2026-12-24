@@ -315,3 +315,69 @@ fn receiver_applies_the_acl_to_a_fifo_entry() {
         "the FIFO must carry its named-user ACL entry",
     );
 }
+
+/// Records what a server sends its client about a node it did not create.
+#[derive(Default)]
+struct Reports {
+    warnings: Vec<String>,
+    errors: Vec<String>,
+}
+
+impl Write for Reports {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl MsgInfoSender for Reports {
+    fn send_msg_warning(&mut self, data: &[u8]) -> io::Result<()> {
+        self.warnings
+            .push(String::from_utf8_lossy(data).into_owned());
+        Ok(())
+    }
+    fn send_msg_error_xfer(&mut self, data: &[u8]) -> io::Result<()> {
+        self.errors.push(String::from_utf8_lossy(data).into_owned());
+        Ok(())
+    }
+}
+
+/// A nested socket that cannot be created is skipped with a warning and leaves
+/// the exit code clear; a top-level one is an error like any other node. The
+/// name is too long for any filesystem, so the create itself fails.
+///
+/// upstream: syscall.c:1577-1586 do_mknod_at() turns the errno of a nested
+/// socket into `EOPNOTSUPP`; generator.c:2551-2565 atomic_create() prints the
+/// notice for that errno and `mknod %s failed` for every other.
+#[test]
+fn only_a_nested_socket_that_fails_is_skipped_with_a_warning() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dest = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+    std::fs::create_dir(dest.join("sub")).expect("mkdir");
+    let long = "s".repeat(300);
+    for (name, warnings, errors) in [(format!("sub/{long}"), 1, 0), (long, 0, 1)] {
+        let handshake = test_handshake();
+        let mut ctx = ReceiverContext::new_for_test(&handshake, special_receiver_config());
+        ctx.file_list = vec![FileEntry::new_socket(name.clone().into(), 0o755)].into();
+        let sandbox = fast_io::DirSandbox::open_root(&dest).expect("sandbox");
+        let mut reports = Reports::default();
+        ctx.create_specials(&dest, None, None, Some(&sandbox), &mut reports)
+            .expect("a refused node does not stop the run");
+        assert_eq!(reports.warnings.len(), warnings, "{:?}", reports.warnings);
+        assert_eq!(reports.errors.len(), errors, "{:?}", reports.errors);
+        assert!(
+            reports.warnings.iter().all(|line| line
+                .starts_with("skipping socket (creation unsupported here): \"")
+                && line.ends_with("\"\n")),
+            "{:?}",
+            reports.warnings
+        );
+        assert!(
+            reports.errors.iter().all(|line| line.contains("mknod \"")),
+            "{:?}",
+            reports.errors
+        );
+    }
+}

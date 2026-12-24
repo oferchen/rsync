@@ -374,7 +374,7 @@ pub use special::{
     format_skipped_socket_message, socket_creation_unsupported,
 };
 #[cfg(unix)]
-pub use special::{device_mknod_mode, device_word, fifo_mknod_mode};
+pub use special::{device_mknod_mode, device_word, fifo_mknod_mode, socket_mknod_mode};
 
 pub use xattr_send::{XattrRole, XattrSendOptions, XattrSyncFilters, dest_xattrs_differ};
 

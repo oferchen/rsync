@@ -460,6 +460,15 @@ pub fn fifo_mknod_mode(mode_bits: u32) -> u32 {
     fast_io::path_node::S_IFIFO | (mode_bits & 0o7777)
 }
 
+/// Composes the `mknod(2)` mode word for a socket node. See
+/// [`fifo_mknod_mode`] for why this lives here.
+/// upstream: syscall.c:do_mknod_at() forwards `file->mode` (type | perms).
+#[cfg(unix)]
+#[must_use]
+pub fn socket_mknod_mode(mode_bits: u32) -> u32 {
+    fast_io::path_node::S_IFSOCK | (mode_bits & 0o7777)
+}
+
 /// Composes the `mknod(2)` mode word for a character or block device node.
 ///
 /// `is_block` selects `S_IFBLK` over `S_IFCHR`; the low permission bits are

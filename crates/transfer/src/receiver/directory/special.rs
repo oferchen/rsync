@@ -27,9 +27,7 @@ use crate::disk_commit::LiveAclCache;
 #[cfg(unix)]
 use logging::info_log;
 #[cfg(unix)]
-use metadata::{
-    AclIdMapper, MetadataOptions, apply_metadata_from_file_entry, create_fifo_node_from_parts,
-};
+use metadata::{AclIdMapper, MetadataOptions, apply_metadata_from_file_entry};
 use protocol::flist::FileEntry;
 #[cfg(unix)]
 use protocol::flist::FileType;
@@ -43,6 +41,61 @@ use crate::receiver::apply_acls_from_receiver_cache;
 use crate::receiver::directory::obstacle::MakeWayFor;
 #[cfg(unix)]
 use crate::receiver::transfer::Settled;
+
+/// Creates the device, FIFO or socket of `entry`, or its `--fake-super`
+/// placeholder, beneath the confined parent of `node_path`.
+///
+/// Where `mknodat(2)` makes no socket, a top-level one is bound by path as
+/// upstream does; a nested one stays refused with `EOPNOTSUPP`. Linux needs no
+/// bind: its `mknodat(2)` makes every type.
+///
+/// upstream: syscall.c:1461-1596 do_mknod_at()
+#[cfg(unix)]
+fn create_special_node(
+    sandbox: Option<&fast_io::DirSandbox>,
+    dest_dir: &Path,
+    node_path: &Path,
+    entry: &FileEntry,
+    fake_super: bool,
+) -> std::io::Result<()> {
+    let relative_path = entry.path();
+    let mode_bits = entry.mode() & 0o7777;
+    let is_socket = entry.file_type() == FileType::Socket;
+    let (mode, dev) = if entry.is_device() {
+        (
+            metadata::device_mknod_mode(mode_bits, entry.is_block_device()),
+            metadata::device_word(
+                entry.rdev_major().unwrap_or(0),
+                entry.rdev_minor().unwrap_or(0),
+            ),
+        )
+    } else if is_socket {
+        (metadata::socket_mknod_mode(mode_bits), 0)
+    } else {
+        (metadata::fifo_mknod_mode(mode_bits), 0)
+    };
+    let created = fast_io::mknodat_via_sandbox_or_fallback(
+        sandbox,
+        dest_dir,
+        relative_path,
+        node_path,
+        mode,
+        dev,
+        fake_super,
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    if created.is_err()
+        && is_socket
+        && !fake_super
+        && relative_path
+            .parent()
+            .is_none_or(|parent| parent.as_os_str().is_empty())
+    {
+        return metadata::create_fifo_node_from_parts(node_path, mode_bits, true, false)
+            .map_err(|error| error.into_parts().2);
+    }
+    created
+}
 
 impl ReceiverContext {
     /// Creates FIFO, socket, and device nodes from the file list entries.
@@ -275,72 +328,41 @@ impl ReceiverContext {
                     continue;
                 }
 
-                // A socket the platform cannot create race-safely is SKIPPED
-                // with a warning rather than materialised through an
-                // unconfined path-based bind; the inode is only a placeholder.
-                // upstream: generator.c:2551-2562 - the S_ISSOCK EOPNOTSUPP arm
+                // Apple's mknodat(2) makes no socket, so a nested one is known
+                // to fail. A --fake-super placeholder is a regular file.
                 if entry.file_type() == FileType::Socket
+                    && !self.config.fake_super
                     && metadata::socket_creation_unsupported(relative_path)
                 {
-                    // upstream: log.c:rwrite() - a server frames FWARNING as
-                    // MSG_WARNING for the client, so a push reports it too.
-                    let _ = self.emit_warning_line(
-                        writer,
-                        &format!(
-                            "skipping socket (creation unsupported here): {}\n",
-                            self.full_fname_in_dest(dest_dir, &node_path)
-                        ),
-                    );
+                    self.warn_socket_skipped(writer, dest_dir, &node_path);
                     continue;
                 }
 
                 // upstream: generator.c:2132 atomic_create -> do_mknod_at.
-                // FIFO and device nodes are materialised through the confined
-                // parent dirfd so a raced parent-component symlink swap cannot
-                // redirect the new node outside the transfer root
-                // (do_mknod_at's secure_relpath arm). The socket arm keeps the
-                // existing path-based create: a nested socket has already been
-                // skipped above (`socket_creation_unsupported`, no
-                // dirfd-relative `bind(2)`) so only a top-level one reaches
-                // here, and confining the Linux `mknod(S_IFSOCK)` is the
-                // documented residual.
-                let create_result: std::io::Result<()> = if is_device {
-                    let mode =
-                        metadata::device_mknod_mode(entry.mode() & 0o7777, entry.is_block_device());
-                    let dev = metadata::device_word(
-                        entry.rdev_major().unwrap_or(0),
-                        entry.rdev_minor().unwrap_or(0),
-                    );
-                    fast_io::mknodat_via_sandbox_or_fallback(
-                        sandbox,
-                        dest_dir,
-                        relative_path,
-                        &node_path,
-                        mode,
-                        dev,
-                        self.config.fake_super,
-                    )
-                } else if entry.file_type() == FileType::Socket {
-                    create_fifo_node_from_parts(
-                        &node_path,
-                        entry.mode() & 0o7777,
-                        true,
-                        self.config.fake_super,
-                    )
-                    .map_err(|error| error.into_parts().2)
-                } else {
-                    let mode = metadata::fifo_mknod_mode(entry.mode() & 0o7777);
-                    fast_io::mknodat_via_sandbox_or_fallback(
-                        sandbox,
-                        dest_dir,
-                        relative_path,
-                        &node_path,
-                        mode,
-                        0,
-                        self.config.fake_super,
-                    )
-                };
+                // Every kind goes through the confined parent dirfd, so a
+                // destination symlink that leaves the tree, or a parent
+                // swapped for one, cannot redirect the new node.
+                let create_result = create_special_node(
+                    sandbox,
+                    dest_dir,
+                    &node_path,
+                    entry,
+                    self.config.fake_super,
+                );
                 if let Err(error) = create_result {
+                    // An entry that made way above is gone. Upstream still has
+                    // it here (it renames a temp name into place), so only a
+                    // new name may be skipped with a clear exit code.
+                    if entry.file_type() == FileType::Socket
+                        && !dest_existed
+                        && matches!(
+                            error.raw_os_error(),
+                            Some(fast_io::errno::EOPNOTSUPP | fast_io::errno::ENOSYS)
+                        )
+                    {
+                        self.warn_socket_skipped(writer, dest_dir, &node_path);
+                        continue;
+                    }
                     // upstream: generator.c:2564-2565 atomic_create() -
                     // rsyserr(FERROR_XFER, e, "mknod %s failed",
                     // full_fname(create_name)). FERROR_XFER sets
@@ -408,6 +430,29 @@ impl ReceiverContext {
             self.send_generator_success(writer, flist_idx, Settled::InPlace)?;
         }
         Ok(())
+    }
+
+    /// Prints the notice for a socket that this system cannot create beneath a
+    /// verified parent. The inode is only a placeholder, so the entry is
+    /// skipped and the exit code stays clear.
+    ///
+    /// upstream: generator.c:2551-2562 atomic_create() - the S_ISSOCK arm;
+    /// log.c:rwrite() - a server frames FWARNING as MSG_WARNING, so a push
+    /// reports it too.
+    #[cfg(unix)]
+    fn warn_socket_skipped<W: crate::writer::MsgInfoSender + ?Sized>(
+        &self,
+        writer: &mut W,
+        dest_dir: &Path,
+        node_path: &Path,
+    ) {
+        let _ = self.emit_warning_line(
+            writer,
+            &format!(
+                "skipping socket (creation unsupported here): {}\n",
+                self.full_fname_in_dest(dest_dir, node_path)
+            ),
+        );
     }
 
     /// Skip-with-warning on non-Unix platforms.

@@ -2181,6 +2181,85 @@ fn nested_fifo_via_sandbox_refuses_interior_symlink_escape() {
     }
 }
 
+/// The `S_IFSOCK` type bits with permission bits, see [`fifo_mode`].
+fn socket_mode() -> u32 {
+    crate::path_node::S_IFSOCK | 0o755
+}
+
+/// Creates the socket `rel` beneath `root` through a sandbox on it.
+fn create_socket(root: &Path, rel: &str) -> io::Result<()> {
+    let sandbox = DirSandbox::open_root(root).expect("sandbox");
+    mknodat_via_sandbox_or_fallback(
+        Some(&sandbox),
+        root,
+        Path::new(rel),
+        &root.join(rel),
+        socket_mode(),
+        0,
+        false,
+    )
+}
+
+/// A socket behind a leaving link is refused with the walk's own error, and
+/// the outside entry of that name stays. `EOPNOTSUPP` would make the caller
+/// skip it with exit 0.
+#[test]
+fn nested_socket_via_sandbox_refuses_interior_symlink_escape() {
+    let (_keep, base) = test_support::create_canonical_tempdir();
+    let (root, outside) = (base.join("root"), base.join("outside"));
+    std::fs::create_dir(&root).expect("mkdir root");
+    std::fs::create_dir(&outside).expect("mkdir outside");
+    std::fs::write(outside.join("e"), "kept").expect("outside file");
+    symlink("../outside", root.join("evil")).expect("plant escaping symlink");
+
+    if !nested_anchor_live() {
+        return;
+    }
+    let error = create_socket(&root, "evil/e").expect_err("the escape must be refused");
+    assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{error}");
+    let kept = std::fs::read(outside.join("e")).expect("outside file");
+    assert_eq!(kept, b"kept");
+}
+
+/// `mknodat(2)` makes every type on Linux, nested or not.
+#[cfg(target_os = "linux")]
+#[test]
+fn socket_via_sandbox_is_created_at_every_depth() {
+    use std::os::unix::fs::FileTypeExt;
+
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    std::fs::create_dir(root.join("a")).expect("mkdir a");
+    for rel in ["e", "a/e"] {
+        create_socket(&root, rel).expect(rel);
+        let stat = std::fs::symlink_metadata(root.join(rel)).expect("stat socket");
+        assert!(stat.file_type().is_socket(), "{rel}");
+    }
+}
+
+/// An entry that is in the way is never removed here. A top-level socket keeps
+/// the kernel's error, a nested one is `EOPNOTSUPP` (syscall.c:1577-1586).
+#[test]
+fn failed_socket_via_sandbox_keeps_the_entry_in_the_way() {
+    let (_keep, root) = test_support::create_canonical_tempdir();
+    std::fs::create_dir(root.join("a")).expect("mkdir a");
+    for rel in ["e", "a/e"] {
+        std::fs::write(root.join(rel), "kept").expect("old file");
+        let error = create_socket(&root, rel).expect_err(rel);
+        if rel == "a/e" && nested_anchor_live() {
+            assert_eq!(
+                error.raw_os_error(),
+                Some(libc::EOPNOTSUPP),
+                "{rel}: {error}"
+            );
+        }
+        #[cfg(target_os = "linux")]
+        if rel == "e" {
+            assert_eq!(error.raw_os_error(), Some(libc::EEXIST), "{rel}: {error}");
+        }
+        assert_eq!(std::fs::read(root.join(rel)).expect("old file"), b"kept");
+    }
+}
+
 #[test]
 fn nested_lstat_via_sandbox_stats_under_interior_dir() {
     let (_keep, root) = test_support::create_canonical_tempdir();

@@ -70,6 +70,7 @@ The other seven have no PR to list: CVE-2026-53801, 70455, 70457 and 70460 are f
 - Anchor the `--remove-source-files` unlink to a confined parent dirfd (CVE-2026-53800, #7564)
 - Bound a peer-named merge file by `--confine-root` (#7598)
 - Confine receiver FIFO and device-node creation to the destination dirfd (#7872)
+- A push or pull creates a socket beneath the confined parent directory, as rsync 3.5.2 does. With `-K` and a destination symlink that leaves the destination, it replaced a file outside with the socket and exited 0, or emptied the file with `--fake-super`; now the entry is reported and the exit code is 23 (#9635)
 - Confine a peer-supplied alternate-basis name to its basedir (#7651)
 - Refuse `--files-from` entries on a local sender that resolve outside `--confine-root`, walking each one from the files-from base (#8012)
 - Apply the destination root's attributes through its own descriptor, and enter a daemon destination beneath the module root as upstream's `secure_relative_dirfd()` does (#8010)
