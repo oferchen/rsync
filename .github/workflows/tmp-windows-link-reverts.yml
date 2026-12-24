@@ -1,0 +1,84 @@
+# Temporary: proves the tests of a Windows change on its own commit. Not for master.
+name: Windows link reverts (temporary)
+
+on:
+  push:
+    branches: [test/windows-linked-destination]
+    paths:
+      - .github/workflows/tmp-windows-link-reverts.yml
+      - tools/windows_link_*.py
+
+concurrency:
+  group: windows-link-reverts-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TESTED: a67abc7afb641657e87b363eb9491423a71570c5
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "1"
+  RUST_BACKTRACE: "0"
+  PYTHONUTF8: "1"
+
+jobs:
+  reverts:
+    name: Reverts ${{ matrix.share }} of 4
+    runs-on: windows-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [0, 1, 2, 3]
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TESTED }}
+
+      - name: Checkout the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: target/scripts
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      - name: Install cargo-nextest (Windows)
+        uses: ./.github/actions/install-cargo-nextest-windows
+
+      - name: Run the reverts
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$TESTED"
+          python target/scripts/tools/windows_link_reverts.py --shard ${{ matrix.share }} 4
+
+  lookups:
+    name: Lookups per file
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TESTED }}
+
+      - name: Checkout the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: target/scripts
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      - name: Count the lookups
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$TESTED"
+          python target/scripts/tools/windows_link_lookups.py

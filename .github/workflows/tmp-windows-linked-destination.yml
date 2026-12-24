@@ -4,6 +4,8 @@ name: Windows linked destination (temporary)
 on:
   push:
     branches: [test/windows-linked-destination]
+    paths:
+      - tests/windows_linked_destination.rs
 
 concurrency:
   group: windows-linked-destination-${{ github.ref }}
