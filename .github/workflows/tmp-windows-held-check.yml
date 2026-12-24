@@ -56,3 +56,49 @@ jobs:
           cargo nextest run --locked --no-fail-fast --all-features -p bin \
             --test windows_keep_dirlinks --test windows_listed_names \
             --test windows_new_file_attributes --test windows_refs_clone
+
+  rows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      MASTER: 163be426d
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install Rust (stable)
+        uses: ./.github/actions/rust-toolchain
+        with:
+          channel: stable
+
+      - name: Build the branch and master
+        shell: bash
+        run: |
+          cargo build --locked --release -p bin --bin oc-rsync
+          cp target/release/oc-rsync.exe "$RUNNER_TEMP/branch.exe"
+          git config --global core.autocrlf false
+          git clone -q . "$RUNNER_TEMP/tree"
+          git -C "$RUNNER_TEMP/tree" checkout -q "$(git rev-parse "$MASTER^{commit}")"
+          git -C "$RUNNER_TEMP/tree" log --oneline -1
+          cd "$RUNNER_TEMP/tree"
+          cargo build --locked --release -p bin --bin oc-rsync
+          cp target/release/oc-rsync.exe "$RUNNER_TEMP/master.exe"
+          "$RUNNER_TEMP/branch.exe" --version | head -1
+          "$RUNNER_TEMP/master.exe" --version | head -1
+
+      - name: Volumes and updates
+        shell: pwsh
+        run: python tools/windows_copy_compare.py volumes "master=$env:RUNNER_TEMP\master.exe" "branch=$env:RUNNER_TEMP\branch.exe"
+
+      - name: Read-only files
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python tools/windows_copy_compare.py readonly "master=$env:RUNNER_TEMP\master.exe" "branch=$env:RUNNER_TEMP\branch.exe"
+
+      - name: Deduplicated files
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python tools/windows_copy_compare.py dedup "master=$env:RUNNER_TEMP\master.exe" "branch=$env:RUNNER_TEMP\branch.exe"
