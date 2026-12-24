@@ -22,12 +22,14 @@ pub(crate) fn follow_symlink_metadata(path: &Path) -> Result<fs::Metadata, Local
 
 /// `lstat` of a destination directory, with the entered transfer root followed.
 ///
-/// See [`follow_transfer_root`].
+/// The parent is resolved through the confined walk, so a directory behind a
+/// symlink that leaves the destination is an error, not a directory whose
+/// attributes could be set. See also [`follow_transfer_root`].
 pub(crate) fn destination_directory_metadata(
     entered_root: Option<&Path>,
     path: &Path,
 ) -> io::Result<fast_io::EntryMetadata> {
-    let existing = fast_io::destination_at::symlink_metadata(path)?;
+    let existing = fast_io::destination_at::symlink_metadata_secure(path)?;
     Ok(follow_transfer_root(entered_root, path, existing))
 }
 

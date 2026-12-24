@@ -443,7 +443,7 @@ fn apply_relative_intermediate_dir_mtimes(
             _ => continue,
         };
 
-        let Ok(dst_meta) = fast_io::destination_at::symlink_metadata(&dst_dir) else {
+        let Ok(dst_meta) = fast_io::destination_at::symlink_metadata_secure(&dst_dir) else {
             continue;
         };
         if !dst_meta.file_type().is_dir() {
