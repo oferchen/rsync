@@ -1,0 +1,32 @@
+# Temporary: measures attributes, ACLs and named streams by handle. Not for master.
+name: Windows handle attributes (temporary)
+
+on:
+  push:
+    branches: [test/windows-linked-destination]
+    paths:
+      - .github/workflows/tmp-windows-handle-attributes.yml
+      - tools/windows_handle_attributes.rs
+
+permissions:
+  contents: read
+
+jobs:
+  attributes:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Measure
+        shell: pwsh
+        run: |
+          rustc --edition 2024 -O tools/windows_handle_attributes.rs -o "$env:RUNNER_TEMP\ha.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "=== NTFS"
+          & "$env:RUNNER_TEMP\ha.exe" "$env:RUNNER_TEMP\ha"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\m" | Out-Null
+          New-SmbShare -Name m -Path "$env:RUNNER_TEMP\m" -FullAccess Everyone | Out-Null
+          "=== share"
+          & "$env:RUNNER_TEMP\ha.exe" "\\localhost\m\ha"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
