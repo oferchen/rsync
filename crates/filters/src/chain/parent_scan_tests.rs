@@ -109,3 +109,24 @@ fn a_lower_file_clears_the_rules_for_its_directory() {
     assert!(hides(&chain, "d/secret"));
     chain.leave_directory(outer);
 }
+
+/// A merge file that a file above one source names must not be read below the
+/// next one: `g/.more` would show the `secret` that the module hides there.
+/// Sources that share the directory above them share the named file.
+#[test]
+fn a_file_named_above_one_source_is_not_read_for_the_next() {
+    let (_temp, module) = tree();
+    fs::create_dir(module.join("d/e2")).expect("tree");
+    fs::write(module.join("d/.rules"), ": .more\n").expect("rules");
+    for dir in ["d/e", "d/e2"] {
+        fs::write(module.join(dir).join(".more"), "- deep\n").expect("rules");
+    }
+    fs::write(module.join("g/.more"), "+ secret\n").expect("rules");
+    let mut chain = chain(&module, true);
+    for dir in ["d/e", "d/e2", "g", "d/e"] {
+        let guard = chain.enter_directory(&module.join(dir)).expect("enter");
+        assert!(hides(&chain, &format!("{dir}/secret")), "{dir}");
+        assert_eq!(hides(&chain, &format!("{dir}/deep")), dir != "g", "{dir}");
+        chain.leave_directory(guard);
+    }
+}

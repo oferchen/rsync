@@ -332,6 +332,11 @@ fn every_source_is_judged_by_the_rules_above_it() {
             assert_eq!(found, want, "{cell}");
         }
     }
+    let fixture = Fixture::new("filter = : /.rules");
+    write(&fixture.path("list"), "d\ng\n");
+    let output = fixture.run(&oc(), &["--files-from=list"], &["m/", "out/"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(files(&fixture.path("out")), ["d/a", "d/e/f", "g/a"]);
 }
 
 /// A rule that ends the run in the requested directory ends it above, too.

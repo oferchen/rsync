@@ -83,6 +83,9 @@ pub struct DirMergeConfig {
     /// Whether those directories are read for each source of the transfer
     /// instead of for the first one only.
     scans_every_source: bool,
+    /// Whether a file above the transfer named this one, so that it goes with
+    /// the rules of that file.
+    named_above: bool,
 }
 
 impl DirMergeConfig {
@@ -106,6 +109,7 @@ impl DirMergeConfig {
             directive_order: 0,
             parent_scan: None,
             scans_every_source: false,
+            named_above: false,
         }
     }
 
@@ -144,6 +148,18 @@ impl DirMergeConfig {
     /// is in effect.
     pub(super) const fn scans_every_source(&self) -> bool {
         self.scans_every_source
+    }
+
+    /// Marks a merge file that a file above the transfer named.
+    #[must_use]
+    pub(super) const fn with_named_above(mut self) -> Self {
+        self.named_above = true;
+        self
+    }
+
+    /// Whether [`with_named_above`](Self::with_named_above) is in effect.
+    pub(super) const fn is_named_above(&self) -> bool {
+        self.named_above
     }
 
     /// Marks the directories above the transfer as read for good.

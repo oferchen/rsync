@@ -141,7 +141,16 @@ pub struct FilterChain {
     /// The rules last read above a source for the merge rules that are read
     /// for every source, with the directory that source is in, so that sources
     /// side by side are read once.
-    parent_rules: Option<(PathBuf, Vec<DirScope>)>,
+    parent_rules: Option<ParentRules>,
+}
+
+/// What the merge files above one directory hold.
+#[derive(Clone, Debug)]
+struct ParentRules {
+    dir: PathBuf,
+    scopes: Vec<DirScope>,
+    /// The merge files that those files name.
+    nested: Vec<DirMergeConfig>,
 }
 
 impl FilterChain {
@@ -882,8 +891,11 @@ impl FilterChain {
         self.current_depth = self.current_depth.saturating_sub(1);
         // upstream: exclude.c:926-966 pop_local_filters() - the state saved
         // before the first directory holds no rules of the directories above.
+        // The merge files those rules name go with them: read below the next
+        // source, one could include what the rules above that source hide.
         if self.current_depth == 0 && !self.keeps_parent_rules {
             self.pop_scopes_at_depth(0);
+            self.merge_configs.retain(|config| !config.is_named_above());
         }
     }
 
@@ -916,6 +928,11 @@ impl FilterChain {
     /// from the directory its name gives, outermost first. Their rules are
     /// inherited by every directory entered below.
     ///
+    /// # Errors
+    ///
+    /// As [`finish_merge_setup`](Self::finish_merge_setup). The chain then
+    /// holds a part of the rules above, so every caller ends the run.
+    ///
     /// # Upstream Reference
     ///
     /// - `exclude.c:904-908` push_local_filters() - once per rule, ahead of the
@@ -927,9 +944,13 @@ impl FilterChain {
             return Ok(());
         }
         let parent = first_dir.parent().unwrap_or(first_dir);
-        self.parent_rules.take_if(|(dir, _)| *dir != parent);
+        self.parent_rules.take_if(|known| known.dir != parent);
         let known = self.parent_rules.is_some();
-        let mut repeated = Vec::new();
+        let mut repeated = ParentRules {
+            dir: parent.to_path_buf(),
+            scopes: Vec::new(),
+            nested: Vec::new(),
+        };
         for index in 0..self.merge_configs.len() {
             let config = &mut self.merge_configs[index];
             let Some(name) = config.parent_scan().map(str::to_owned) else {
@@ -942,17 +963,22 @@ impl FilterChain {
                 continue;
             }
             let first_new = self.scopes.len();
+            let first_nested = self.merge_configs.len();
             for dir in parent_scan_dirs(&name, first_dir, self.module_root.as_deref()) {
                 self.load_parent_merge_file(index, &dir)?;
             }
             if repeats {
-                repeated.extend_from_slice(self.scopes.get(first_new..).unwrap_or_default());
+                let scopes = self.scopes.get(first_new..).unwrap_or_default();
+                repeated.scopes.extend_from_slice(scopes);
+                let nested = &self.merge_configs[first_nested..];
+                repeated.nested.extend_from_slice(nested);
             }
         }
-        if let Some((_, scopes)) = &self.parent_rules {
-            self.scopes.extend_from_slice(scopes);
+        if let Some(known) = &self.parent_rules {
+            self.scopes.extend_from_slice(&known.scopes);
+            self.merge_configs.extend_from_slice(&known.nested);
         } else {
-            self.parent_rules = Some((parent.to_path_buf(), repeated));
+            self.parent_rules = Some(repeated);
         }
         Ok(())
     }
@@ -1023,7 +1049,8 @@ impl FilterChain {
                         .with_receiver_only(rule.receiver_only || receiver)
                         .with_no_prefixes(rule.no_prefixes, rule.no_prefixes_include)
                         .with_word_split(rule.word_split)
-                        .with_anchor_root(rule.abs_path),
+                        .with_anchor_root(rule.abs_path)
+                        .with_named_above(),
                 );
             }
         }
