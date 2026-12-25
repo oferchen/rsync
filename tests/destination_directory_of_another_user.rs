@@ -127,7 +127,12 @@ fn copy(route: Route, mode: u32, options: &[&str], source: Source) -> Outcome {
         .filter(|name| dir.join(name).exists())
         .map(str::to_owned)
         .collect();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("unlock dst/a");
+    // `--chmod=D555` closes these too, and a closed one keeps the tree on disk.
+    for closed in [base.join("dst"), dir.clone(), dir.join("sub")] {
+        if closed.exists() {
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).expect("unlock");
+        }
+    }
     Outcome {
         code: output.status.code(),
         errors: String::from_utf8_lossy(&output.stderr)
