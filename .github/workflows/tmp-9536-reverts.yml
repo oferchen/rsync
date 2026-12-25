@@ -1,0 +1,75 @@
+# Temporary, never merged: takes back one part of #9536 at a time on 322e33b70.
+name: Reverts for 9536
+'on':
+  push:
+    branches:
+    - tmp/9536-reverts
+permissions:
+  contents: read
+concurrency:
+  group: tmp-9536-reverts
+  cancel-in-progress: false
+jobs:
+  reverts:
+    name: reverts ${{ matrix.part }} of 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    env:
+      BASE: 322e33b70a2359de6d4ce8060d5c72378e9abeea
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - name: Only the two added files differ from the tested commit
+      run: |
+        test "$(git rev-parse HEAD^)" = "$BASE"
+        test "$(git diff --name-only HEAD^ HEAD)" = ".github/reverts/reverts.py
+        .github/workflows/tmp-9536-reverts.yml"
+    - name: Setup CI environment
+      uses: ./.github/actions/ci-setup-linux
+      with:
+        install_nextest: 'true'
+        apt_packages: acl libzstd-dev liblz4-dev libxxhash-dev
+    - name: Rust cache
+      uses: ./.github/actions/rust-cache
+      with:
+        shared-key: ci-${{ runner.os }}-stable-cargo-${{ vars.CACHE_VERSION || 'v1' }}-${{ hashFiles('**/Cargo.lock') }}
+        key: test
+        save-if: 'false'
+    - name: Build upstream rsync 3.5.2
+      uses: ./.github/actions/build-upstream-rsync
+      with:
+        only-version: '3.5.2'
+    - name: Upstream rsync and the test tools are there
+      run: |
+        rsync=$PWD/target/interop/upstream-install/3.5.2/bin/rsync
+        "$rsync" --version | head -1 | tee /dev/stderr | grep -q 'version 3\.5\.2 '
+        for tool in setfacl mkfifo id; do command -v "$tool"; done
+        groups=$(id -G | wc -w); echo "groups: $groups"; test "$groups" -ge 2
+        echo "OC_RSYNC_UPSTREAM_BIN_3_5_2=$rsync" >> "$GITHUB_ENV"
+    - name: Build oc-rsync and the test helpers
+      run: cargo --color never build --locked -p bin -p test-support --bins --all-features
+    - name: Unchanged tree, then one revert at a time
+      env:
+        CARGO_TERM_COLOR: never
+        OC_RSYNC_UPSTREAM_COMPAT: '1'
+        PART: ${{ matrix.part }}
+      run: |
+        python3 -I .github/reverts/reverts.py check
+        python3 -I .github/reverts/reverts.py "$PART" 6
+    - name: Keep the logs
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: revert-logs-${{ matrix.part }}
+        path: revert-logs
+        retention-days: 14
