@@ -52,6 +52,7 @@ clean run.
 | `openat2` | `crates/fast_io/src/dir_sandbox/mod.rs:421`, `crates/fast_io/src/secure_dir.rs:166` | SEC-1 hardened open with `RESOLVE_*` flags |
 | `close` | `crates/fast_io/src/kqueue/mod.rs:290` and ubiquitous | fd lifecycle |
 | `fstat` / `fstatat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:193`, `crates/metadata/src/stat_cache.rs` | quick-check, file size, ownership |
+| `faccessat2` / `faccessat` | `crates/fast_io/src/owner_walk.rs` (`may_read_by_mode`) | did the modes or the daemon's own sandbox refuse a filter file; `faccessat` is the fallback before Linux 5.8 |
 | `statx` | metadata stat cache on Linux | mtime / size / dev / inode lookups |
 | `fstatfs` | `--remove-source-files` | is a source whose inode number changed on FUSE |
 | `fchmodat` | `crates/fast_io/src/dir_sandbox/at_syscalls.rs:763` | apply mode bits |

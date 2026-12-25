@@ -37,6 +37,11 @@ pub fn worker_seccomp_allowlist() -> Vec<i64> {
         libc::SYS_close_range,
         libc::SYS_fstat,
         libc::SYS_newfstatat,
+        // Whether the modes or the daemon's own sandbox refused a filter file.
+        // rustix calls `faccessat2`, and `faccessat` where the kernel (before
+        // Linux 5.8) answers ENOSYS.
+        libc::SYS_faccessat2,
+        libc::SYS_faccessat,
         libc::SYS_statx,
         // --remove-source-files asks whether a source whose inode number
         // changed is on FUSE.
@@ -433,6 +438,16 @@ mod tests {
             "legacy readlink missing: an identical --link-dest / --compare-dest \
              symlink never matches",
         );
+    }
+
+    /// Refused, a filter file of mode 000 looks like one the daemon's own
+    /// sandbox denies, and the transfer ends.
+    #[test]
+    fn allowlist_admits_access_checks() {
+        let list = worker_seccomp_allowlist();
+        for call in [libc::SYS_faccessat2, libc::SYS_faccessat] {
+            assert!(list.binary_search(&call).is_ok(), "{call} missing");
+        }
     }
 
     /// The symlink-safe chmod reaches `fchmodat2` through glibc when the leaf
