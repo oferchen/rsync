@@ -181,15 +181,7 @@ impl CompressionAlgorithm {
     #[must_use]
     pub fn resolve_debug_level(self, raw_level: i32) -> i32 {
         match self {
-            // upstream: token.c:62-70 - zlib/zlibx min 1, max 9 (Z_BEST_COMPRESSION),
-            // def 6. CLVL_NOT_SPECIFIED resolves to def; other values saturate.
-            Self::Zlib => {
-                if raw_level == CLVL_NOT_SPECIFIED {
-                    ZLIB_DEFAULT_LEVEL
-                } else {
-                    raw_level.clamp(1, 9)
-                }
-            }
+            Self::Zlib => clamp_zlib_level(raw_level).map_or(0, |level| i32::from(level.get())),
             // upstream: token.c:72-79,101-104 - def ZSTD_CLEVEL_DEFAULT (3); a
             // literal 0 also maps to def; other values saturate into
             // [ZSTD_minCLevel(), ZSTD_maxCLevel()]. The lower bound is negative,
@@ -217,11 +209,11 @@ fn clamped(level: u8) -> NonZeroU8 {
 
 /// Clamps into the zlib range, mirroring `token.c:62-70` and `token.c:93-104`.
 ///
-/// `Z_DEFAULT_COMPRESSION` (`-1`) remaps to the real default level (6); `0` is
-/// upstream's `off_level` and disables compression; all other values saturate
-/// to `1..=9`.
-fn clamp_zlib_level(level: i32) -> Option<NonZeroU8> {
-    if level == -1 {
+/// `Z_DEFAULT_COMPRESSION` (`-1`) and [`CLVL_NOT_SPECIFIED`] give the real
+/// default level (6); `0` is upstream's `off_level` and disables compression;
+/// all other values saturate to `1..=9`.
+pub(crate) fn clamp_zlib_level(level: i32) -> Option<NonZeroU8> {
+    if level == -1 || level == CLVL_NOT_SPECIFIED {
         return Some(clamped(ZLIB_DEFAULT_LEVEL as u8));
     }
     if level == 0 {
