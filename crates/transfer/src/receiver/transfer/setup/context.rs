@@ -185,8 +185,20 @@ impl ReceiverContext {
 
         let (file_count, setup) = self.build_pipeline_setup(file_count)?;
 
-        self.check_server_temp_dir(writer, &setup.dest_dir)?;
-        self.check_server_backup_dir(writer, &setup.dest_dir)?;
+        // upstream: main.c:725-726 - get_local_name() returns before it enters
+        // the destination under `list_only`, so do_recv() resolves both options
+        // against the directory the server started in, a daemon's module root.
+        let working_dir = if self.config.flags.list_only {
+            self.config
+                .connection
+                .served_module_root()
+                .unwrap_or(Path::new(""))
+                .to_path_buf()
+        } else {
+            setup.dest_dir.clone()
+        };
+        self.check_server_temp_dir(writer, &working_dir)?;
+        self.check_server_backup_dir(writer, &working_dir)?;
 
         // upstream: main.c:820-821 - the receiver prints `created directory
         // <dest>` right after the file list arrives, before generate_files()
@@ -220,19 +232,19 @@ impl ReceiverContext {
     }
 
     /// Checks a server receiver's `--temp-dir` and anchors a relative value at
-    /// the destination directory.
+    /// `working_dir`.
     ///
     /// upstream: main.c:1072-1086 do_recv() stats `tmpdir` after
     /// get_local_name() has chdir'd into the destination, so a relative value
-    /// names a directory under the destination. A missing or non-directory
-    /// value ends the transfer with a message the peer prints (`RERR_SYNTAX`);
-    /// any other stat failure is `RERR_FILEIO`. The message names the value
-    /// as given, not the anchored path. A client receiver checked its own
-    /// value before connecting.
+    /// names a directory under the destination, except in a listing. A missing
+    /// or non-directory value ends the transfer with a message the peer prints
+    /// (`RERR_SYNTAX`); any other stat failure is `RERR_FILEIO`. The message
+    /// names the value as given, not the anchored path. A client receiver
+    /// checked its own value before connecting.
     fn check_server_temp_dir<W: crate::writer::MsgInfoSender + ?Sized>(
         &mut self,
         writer: &mut W,
-        dest_dir: &Path,
+        working_dir: &Path,
     ) -> io::Result<()> {
         if self.config.connection.client_mode {
             return Ok(());
@@ -243,7 +255,7 @@ impl ReceiverContext {
         let anchored = if shown.has_root() {
             shown.clone()
         } else {
-            dest_dir.join(&shown)
+            working_dir.join(&shown)
         };
         let failure = match std::fs::metadata(&anchored) {
             Ok(meta) if meta.is_dir() => {
@@ -278,7 +290,7 @@ impl ReceiverContext {
     fn check_server_backup_dir<W: crate::writer::MsgInfoSender + ?Sized>(
         &self,
         writer: &mut W,
-        dest_dir: &Path,
+        working_dir: &Path,
     ) -> io::Result<()> {
         if self.config.connection.client_mode {
             return Ok(());
@@ -286,7 +298,7 @@ impl ReceiverContext {
         let Some(backup_dir) = self.config.backup_dir.as_deref() else {
             return Ok(());
         };
-        let Err(refusal) = crate::receiver::check_backup_dir(Path::new(backup_dir), dest_dir)
+        let Err(refusal) = crate::receiver::check_backup_dir(Path::new(backup_dir), working_dir)
         else {
             return Ok(());
         };

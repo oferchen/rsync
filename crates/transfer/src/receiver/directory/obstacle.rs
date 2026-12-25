@@ -125,11 +125,14 @@ pub(super) fn is_not_empty(error: &io::Error) -> bool {
     )
 }
 
+/// `rmdir` of a directory with contents, in Windows' numbering.
+#[cfg(windows)]
+const ERROR_DIR_NOT_EMPTY: i32 = 145;
+
 /// Windows reports a populated directory as `ERROR_DIR_NOT_EMPTY`, which `std`
 /// surfaces as a raw OS error rather than a named `io::ErrorKind`.
 #[cfg(windows)]
 pub(super) fn is_not_empty(error: &io::Error) -> bool {
-    const ERROR_DIR_NOT_EMPTY: i32 = 145;
     error.raw_os_error() == Some(ERROR_DIR_NOT_EMPTY)
 }
 
@@ -248,6 +251,71 @@ impl ReceiverContext {
             Ok(()) => Ok(()),
             Err(error) => self.report_unlink_failure(writer, relative_path, make_way_for, error),
         }
+    }
+
+    /// [`Self::make_way_for_replacement`] for a regular file in a dry run:
+    /// reports what the real run would and changes nothing. `false` means the
+    /// file must be skipped, and the refusal has been printed.
+    ///
+    /// Upstream's `do_rmdir()` and `do_unlink()` succeed without acting in a
+    /// dry run, so only a directory with contents can refuse here.
+    ///
+    /// # Upstream Reference
+    ///
+    /// - `generator.c:2189-2194` - `delete_item()` runs before the `do_xfers`
+    ///   test, so a dry run skips the file as a real run does
+    /// - `delete.c:205-216` - `delete_dir_contents()` answers for it
+    pub(in crate::receiver) fn dry_run_makes_way<W>(
+        &self,
+        writer: &mut W,
+        existing: &Path,
+        relative_path: &Path,
+        dest_dir: &Path,
+        #[cfg(unix)] sandbox: Option<&fast_io::DirSandbox>,
+    ) -> io::Result<bool>
+    where
+        W: crate::writer::MsgInfoSender + ?Sized,
+    {
+        #[cfg(unix)]
+        let found =
+            fast_io::lstat_via_sandbox_or_fallback(sandbox, dest_dir, relative_path, existing);
+        #[cfg(not(unix))]
+        let found = std::fs::symlink_metadata(existing);
+        if !found.is_ok_and(|meta| meta.is_dir()) {
+            return Ok(true);
+        }
+        let emptied = if self.del_recurse() {
+            self.clear_obstacle_dir_contents(
+                dest_dir,
+                relative_path,
+                existing,
+                #[cfg(unix)]
+                sandbox,
+                writer,
+            )?
+        } else {
+            #[cfg(unix)]
+            let mut listing = fast_io::read_dir_via_sandbox_or_fallback(
+                sandbox,
+                dest_dir,
+                relative_path,
+                existing,
+            )?;
+            #[cfg(not(unix))]
+            let mut listing = std::fs::read_dir(existing)?;
+            listing.next().is_none()
+        };
+        if emptied {
+            return Ok(true);
+        }
+        #[cfg(unix)]
+        const NOT_EMPTY: i32 = fast_io::errno::ENOTEMPTY;
+        #[cfg(not(unix))]
+        const NOT_EMPTY: i32 = ERROR_DIR_NOT_EMPTY;
+        let refusal = io::Error::from_raw_os_error(NOT_EMPTY);
+        Ok(self
+            .report_rmdir_failure(writer, relative_path, MakeWayFor::File, refusal)
+            .is_ok())
     }
 
     /// Whether the directory obstacle may be emptied before it is removed.

@@ -37,6 +37,7 @@ use logging::{debug_log, info_log};
 use crate::disk_commit::{BackupConfig, BackupEnv, make_backup, make_backup_copy};
 use crate::pipeline::receiver::DelayedUpdate;
 use crate::receiver::ReceiverContext;
+use crate::receiver::replay_error::ReplayStreamError;
 use crate::receiver::stats::TransferStats;
 
 impl ReceiverContext {
@@ -137,9 +138,21 @@ impl ReceiverContext {
         // (upstream's replay generator writes progress into a dead pipe);
         // the parameter is kept so the signature matches the other drivers.
         let _ = progress;
-        let reader = crate::reader::ServerReader::new_plain(replay::StopOnSignal(batch_input));
+        let bytes_read = std::cell::Cell::new(0);
+        let input = replay::ReplayInput {
+            batch: batch_input,
+            bytes_read: &bytes_read,
+        };
+        let reader = crate::reader::ServerReader::new_plain(input);
         let mut sink = crate::writer::DiscardSink::new();
-        self.run_replay(reader, &mut sink)
+        self.run_replay(reader, &mut sink).map_err(|error| {
+            ReplayStreamError::wrap(
+                error,
+                self.replay_stage,
+                self.protocol.as_u8(),
+                bytes_read.get(),
+            )
+        })
     }
 
     /// True when this receiver is a *client* that was handed an empty file
