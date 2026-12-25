@@ -191,6 +191,35 @@ mod module_access_tests {
         );
     }
 
+    // WHY: below protocol 30 a client sends its paths in both lists. Two `.` in
+    // a row of words made the second one a path: the whole module was sent, and
+    // `--remove-source-files` emptied it.
+    #[test]
+    fn merge_secluded_args_takes_the_repeated_words_from_phase2_only() {
+        let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        for (phase1, phase2, merged) in [
+            (
+                "--server --sender -sr (null) . m/d/f",
+                "rsync . m/d/f",
+                "--server --sender -sr . m/d/f",
+            ),
+            // The value of an option can be a lone `.` too.
+            (
+                "--server -sr --iconv=. (null) --delete --temp-dir . . m/d/",
+                "rsync --delete --temp-dir . . m/d/",
+                "--server -sr --iconv=. --delete --temp-dir . . m/d/",
+            ),
+            (
+                "--server --sender -sr . m/d/f",
+                "rsync . m/d/f",
+                "--server --sender -sr . m/d/f",
+            ),
+        ] {
+            let found = merge_secluded_args(words(phase1), words(phase2));
+            assert_eq!(found, words(merged), "{phase1}");
+        }
+    }
+
     // Phase 2 wire output drops the "rsync" arg0 only when it really is at
     // index 0 (upstream `rsync.c:296` `args[i] = "rsync"`). A legitimate
     // user-visible arg literally equal to "rsync" never appears at index 0
