@@ -563,7 +563,11 @@ impl CopyContext<'_> {
     ///
     /// upstream: `flist.c:519-524` `link_stat()` - a follow that fails keeps
     /// the `lstat`, so a dangling link is an obstruction like any other.
-    fn is_usable_parent(&self, parent: &Path, existing: &fast_io::EntryMetadata) -> bool {
+    pub(in crate::local_copy) fn is_usable_parent(
+        &self,
+        parent: &Path,
+        existing: &fast_io::EntryMetadata,
+    ) -> bool {
         let file_type = existing.file_type();
         file_type.is_dir()
             || (file_type.is_symlink()

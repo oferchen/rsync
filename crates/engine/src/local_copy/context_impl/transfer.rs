@@ -211,9 +211,11 @@ impl CopyContext<'_> {
             .filter(|(_, parent)| self.root_listed || !parent.as_os_str().is_empty())
             .collect();
         while let Some((directory, parent)) = parents.pop() {
-            // The copy puts a directory in the place of a symlink, so the rules
-            // behind one are not those of the destination.
-            if !parent.as_os_str().is_empty() && !self.is_destination_directory(directory) {
+            // The copy puts a directory in the place of a symlink that it does
+            // not follow, so the rules behind one are not the destination's.
+            let is_usable = fast_io::destination_at::symlink_metadata_secure(directory)
+                .is_ok_and(|existing| self.is_usable_parent(directory, &existing));
+            if !is_usable {
                 break;
             }
             self.push_delete_filter_frame(directory, parent)?;
@@ -232,17 +234,6 @@ impl CopyContext<'_> {
             .borrow_mut()
             .push((name.to_path_buf(), guard));
         Ok(())
-    }
-
-    /// Whether `path` is a directory, with `--keep-dirlinks` also a symlink to
-    /// one.
-    fn is_destination_directory(&self, path: &Path) -> bool {
-        let metadata = if self.keep_dirlinks_enabled() {
-            fast_io::destination_at::metadata_secure(path)
-        } else {
-            fast_io::destination_at::symlink_metadata(path)
-        };
-        metadata.is_ok_and(|metadata| metadata.is_dir())
     }
 
     fn enter_directory_for_path(

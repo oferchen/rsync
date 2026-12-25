@@ -188,31 +188,66 @@ fn delete_pass_reads_the_rules_of_listed_parents() {
     }
 }
 
-/// A parent that is a symlink is replaced by a directory, so the rules behind
-/// it do not count; with `--keep-dirlinks` it stays and they do.
+/// The rules behind a symlink count when the copy follows it.
+///
+/// They do not when a directory takes the symlink's place, or when the copy may
+/// not pass it; then nothing behind it is deleted. The results of rsync 3.5.2.
 #[cfg(unix)]
 #[test]
-fn rules_behind_a_symlink_count_only_with_keep_dirlinks() {
+fn rules_behind_a_symlink_count_when_the_copy_follows_it() {
+    let followed = LocalCopyOptions::new().implied_dirs(false);
+    let rows = [
+        ("replaced", "real", LocalCopyOptions::new(), false),
+        (
+            "kept by --keep-dirlinks",
+            "real",
+            LocalCopyOptions::new().keep_dirlinks(true),
+            true,
+        ),
+        ("kept by --no-implied-dirs", "real", followed.clone(), true),
+        ("absolute", "/", followed.clone(), false),
+        ("leaves the destination", "../out", followed, false),
+    ];
     for timing in TIMINGS {
-        for (keep, left) in [
-            (false, vec!["real/sub/extra", "real/sub/old"]),
-            (true, vec!["real/sub/old"]),
-        ] {
-            let temp = trees(&["real/sub"], &[("real/.rules", "P old")]);
-            std::os::unix::fs::symlink("real", temp.path().join("dst/a")).expect("symlink");
-            copy(
-                temp.path(),
-                &["a/sub"],
-                timing,
-                LocalCopyOptions::new().keep_dirlinks(keep),
-            )
-            .expect("copy");
-            assert_eq!(
-                kept(temp.path(), &["real/sub"]),
-                left,
-                "keep_dirlinks {keep}, {timing:?}"
-            );
+        for (name, target, options, swept) in &rows {
+            let row = format!("{name}, {timing:?}");
+            let temp = trees(&["real/sub", "../out/sub"], &[("real/.rules", "P old")]);
+            let root = temp.path();
+            fs::write(root.join("out/.rules"), "P old\n").expect("rule file");
+            let refused = *target != "real";
+            let target = match *target {
+                "/" => root.join("dst/real"),
+                relative => relative.into(),
+            };
+            std::os::unix::fs::symlink(target, root.join("dst/a")).expect("symlink");
+
+            let result = copy(root, &["a/sub"], timing, options.clone());
+
+            assert_eq!(result.is_err(), refused, "{row}: {result:?}");
+            let left = kept(root, &["real/sub", "../out/sub"]);
+            let all = [
+                "real/sub/extra",
+                "real/sub/old",
+                "../out/sub/extra",
+                "../out/sub/old",
+            ];
+            assert_eq!(left, all[usize::from(*swept)..], "{row}");
         }
+    }
+}
+
+/// The destination argument may be a symlink; the rules in the directory it
+/// leads to count when `./` lists that directory.
+#[cfg(unix)]
+#[test]
+fn rules_of_a_symlinked_destination_count() {
+    for timing in TIMINGS {
+        let temp = trees(&["a/sub"], &[(".rules", "P old")]);
+        let dst = temp.path().join("dst");
+        fs::rename(&dst, temp.path().join("moved")).expect("rename");
+        std::os::unix::fs::symlink("moved", &dst).expect("symlink");
+        copy(temp.path(), &["./a/sub"], timing, LocalCopyOptions::new()).expect("copy");
+        assert_eq!(kept(temp.path(), &["a/sub"]), ["a/sub/old"], "{timing:?}");
     }
 }
 
