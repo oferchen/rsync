@@ -50,10 +50,20 @@ pub struct ClientError {
     exit_code: ExitCode,
     message: Message,
     lead_line: Option<Box<LeadLine>>,
-    completed: Option<Box<ClientSummary>>,
+    output: Option<Box<HeldOutput>>,
     preceding: Option<Box<Self>>,
     peer_error_exit: bool,
     after_trailer: Option<Box<AfterTrailer>>,
+}
+
+/// Output of the failed run that the caller still has to render. A run either
+/// finished every entry or was aborted, so there is at most one.
+#[derive(Clone, Debug)]
+enum HeldOutput {
+    /// Everything a run that finished has to print, totals included.
+    Completed(ClientSummary),
+    /// The listing and rows an aborted run had produced.
+    Unfinished(ClientSummary),
 }
 
 /// The line upstream prints before log_exit()'s trailer, if a failure has one.
@@ -82,7 +92,7 @@ impl ClientError {
             exit_code,
             message,
             lead_line: None,
-            completed: None,
+            output: None,
             preceding: None,
             peer_error_exit: false,
             after_trailer: None,
@@ -196,13 +206,37 @@ impl ClientError {
     /// the exit code only after the itemize lines and statistics are written.
     #[must_use]
     pub(crate) fn with_completed_summary(mut self, summary: ClientSummary) -> Self {
-        self.completed = Some(Box::new(summary));
+        self.output = Some(Box::new(HeldOutput::Completed(summary)));
         self
     }
     /// Detaches the summary of the completed transfer this error is the exit
     /// status of; `None` when the error aborted the transfer.
     pub fn take_completed_summary(&mut self) -> Option<ClientSummary> {
-        self.completed.take().map(|summary| *summary)
+        match *self
+            .output
+            .take_if(|output| matches!(**output, HeldOutput::Completed(_)))?
+        {
+            HeldOutput::Completed(summary) | HeldOutput::Unfinished(summary) => Some(summary),
+        }
+    }
+    /// Attaches the listing and rows an aborted run had already produced. They
+    /// are rendered without totals.
+    ///
+    /// upstream: log.c:352-453 rwrite() writes each line as it is produced, so
+    /// an abort cannot take back the ones before it.
+    #[must_use]
+    pub(crate) fn with_unfinished_summary(mut self, summary: ClientSummary) -> Self {
+        self.output = Some(Box::new(HeldOutput::Unfinished(summary)));
+        self
+    }
+    /// Detaches what an aborted run had produced before it failed.
+    pub fn take_unfinished_summary(&mut self) -> Option<ClientSummary> {
+        match *self
+            .output
+            .take_if(|output| matches!(**output, HeldOutput::Unfinished(_)))?
+        {
+            HeldOutput::Completed(summary) | HeldOutput::Unfinished(summary) => Some(summary),
+        }
     }
     /// Creates a new [`ClientError`] from an i32 exit code and message.
     ///

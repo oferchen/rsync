@@ -544,16 +544,9 @@ impl FilterChain {
                 continue;
             }
 
-            // upstream: exclude.c:push_local_filters() - parse_filter_file()
-            // silently skips missing files
-            let content = match crate::merge_open::read_to_string(&merge_path) {
-                Ok(content) => content,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => continue,
-                // upstream: parse_filter_file() runs without XFLG_FATAL_ERRORS,
-                // so a merge file it cannot open is skipped, not fatal. A
-                // refused symlink joins that set.
-                Err(e) if crate::merge_open::is_refusal(&e) => continue,
+            let content = match crate::read_per_dir_merge_file(&merge_path) {
+                Ok(Some(content)) => content,
+                Ok(None) => continue,
                 Err(e) => {
                     self.pop_scopes_at_depth(depth);
                     self.current_depth -= 1;
@@ -787,15 +780,9 @@ impl FilterChain {
         ) {
             return Ok(0);
         }
-        let content = match crate::merge_open::read_to_string(&merge_path) {
-            Ok(content) => content,
-            // upstream: exclude.c:push_local_filters() - parse_filter_file()
-            // silently skips missing files. Mirror that here so a `:C`
-            // without an accompanying `.cvsignore` is a no-op.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(0),
-            // upstream: same non-fatal skip as the per-directory merge above.
-            Err(e) if crate::merge_open::is_refusal(&e) => return Ok(0),
+        let content = match crate::read_per_dir_merge_file(&merge_path) {
+            Ok(Some(content)) => content,
+            Ok(None) => return Ok(0),
             Err(e) => {
                 self.pop_scopes_at_depth(depth);
                 self.current_depth -= 1;
@@ -933,6 +920,11 @@ impl FilterChain {
     /// A merge file that does not exist, cannot be read, or is refused is
     /// skipped, exactly as [`enter_directory`](Self::enter_directory) skips it.
     ///
+    /// # Errors
+    ///
+    /// An error carrying a [`PerDirMergeStop`](crate::PerDirMergeStop), which
+    /// must end the run.
+    ///
     /// # Upstream Reference
     ///
     /// Mirrors `exclude.c:change_local_filter_dir()`, which pops the merge
@@ -940,15 +932,35 @@ impl FilterChain {
     /// new directory. Upstream can keep a stack because its callers descend in
     /// sorted order; rebuilding from `root` reaches the same state for any
     /// directory without that ordering assumption.
-    pub fn reload_for_directory(&mut self, root: &Path, relative: &Path) {
-        let _ = self.enter_directory(root);
+    pub fn reload_for_directory(&mut self, root: &Path, relative: &Path) -> io::Result<()> {
+        self.enter_unless_stopped(root)?;
         if relative.as_os_str().is_empty() || relative == Path::new(".") {
-            return;
+            return Ok(());
         }
         let mut cursor = root.to_path_buf();
         for component in relative {
             cursor.push(component);
-            let _ = self.enter_directory(&cursor);
+            self.enter_unless_stopped(&cursor)?;
+        }
+        Ok(())
+    }
+
+    /// Enters `directory` as [`enter_directory`](Self::enter_directory) does,
+    /// skipping a merge file that cannot be read or parsed.
+    ///
+    /// # Errors
+    ///
+    /// An error carrying a [`PerDirMergeStop`](crate::PerDirMergeStop), which
+    /// must end the run.
+    pub fn enter_unless_stopped(&mut self, directory: &Path) -> io::Result<Option<DirFilterGuard>> {
+        match self.enter_directory(directory) {
+            Ok(guard) => Ok(Some(guard)),
+            Err(FilterChainError::Io { source, .. })
+                if crate::PerDirMergeStop::of(&source).is_some() =>
+            {
+                Err(source)
+            }
+            Err(_) => Ok(None),
         }
     }
 

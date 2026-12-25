@@ -671,6 +671,36 @@ fn best_reference_match<'a>(
     best
 }
 
+/// Reports whether a reference directory holds `entry`'s content, so that
+/// [`try_reference_dest`] would settle it without a transfer. Reads only.
+///
+/// upstream: generator.c:1151-1226 - `try_dests_reg()` returns -2 from
+/// match_level 2 up, in a dry run too.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reference_stands_in(
+    entry: &FileEntry,
+    reference_directories: &[ReferenceDirectory],
+    ignore_times: bool,
+    size_only: bool,
+    always_checksum: Option<protocol::ChecksumAlgorithm>,
+    modify_window: ModifyWindow,
+    metadata_opts: &MetadataOptions,
+    trust: BasisTrust,
+) -> bool {
+    best_reference_match(
+        entry,
+        entry.path(),
+        reference_directories,
+        ignore_times,
+        size_only,
+        always_checksum,
+        modify_window,
+        metadata_opts,
+        trust,
+    )
+    .is_some_and(|best| best.level != MatchLevel::Basis)
+}
+
 /// What a reference directory did for an entry whose destination is missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReferenceOutcome {

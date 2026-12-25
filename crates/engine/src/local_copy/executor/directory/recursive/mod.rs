@@ -26,8 +26,8 @@ use crate::local_copy::{
     LocalCopyError, LocalCopyMetadata, LocalCopyRecord,
 };
 
-pub(crate) use batch::capture_batch_file_entry;
-pub(crate) use checksum::prefetch_directory_checksums;
+pub(crate) use batch::{EntryOrigin, capture_batch_file_entry};
+pub(crate) use checksum::{prefetch_directory_checksums, prefetch_operand_checksum};
 use deletion::{
     apply_during_transfer_deletions, handle_empty_directory_pruning, handle_post_transfer_deletions,
 };
@@ -781,11 +781,9 @@ fn copy_directory_recursive_inner(
         context.record(record);
     }
 
-    if !list_only {
-        let cache = prefetch_directory_checksums(context, &plan, destination);
-        if !cache.is_empty() {
-            context.set_checksum_cache(cache);
-        }
+    let cache = prefetch_directory_checksums(context, &mut plan, destination);
+    if !cache.is_empty() {
+        context.set_checksum_cache(cache);
     }
 
     // Reusable buffer for target paths. Seeded once with the destination

@@ -1957,6 +1957,99 @@ pub fn operator_read_to_string_confined(path: &Path) -> io::Result<String> {
     Ok(contents)
 }
 
+/// Reads the text of a file found under a fixed name in a scanned directory,
+/// opened as by [`operator_open_read_confined`]. `None` means that a FIFO
+/// stands there.
+///
+/// Whoever can write to the directory chooses what stands under the name, so
+/// the open does not wait for the other end of a FIFO. The type is taken from
+/// the opened descriptor: a file swapped in after a check cannot block the
+/// caller, and a symlink is judged by what it leads to. A path the operator
+/// names may be a pipe and is read with [`operator_read_to_string_confined`].
+///
+/// A directory and a socket have no text.
+///
+/// upstream: exclude.c:1683 and :1765 parse_filter_file() - a directory opens,
+/// and its first getc() fails; a socket does not open.
+///
+/// # Errors
+///
+/// As [`operator_read_to_string_confined`]. `WouldBlock` means that another
+/// process holds a lease on the file and `/proc` is not mounted, so that the
+/// file cannot be waited for.
+pub fn operator_read_scanned_file_confined(path: &Path) -> io::Result<Option<String>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::FileTypeExt as _;
+
+    let file = match operator_open_kind(
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK,
+        Mode::empty(),
+        crate::confinement::PathKind::Confined,
+    ) {
+        // A socket: ENXIO on Linux, EOPNOTSUPP on macOS and the BSDs.
+        Err(error)
+            if [Errno::NXIO, Errno::OPNOTSUPP]
+                .iter()
+                .any(|errno| error.raw_os_error() == Some(errno.raw_os_error())) =>
+        {
+            return Ok(Some(String::new()));
+        }
+        #[cfg(target_os = "linux")]
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            open_leased_file_confined(path, error)?
+        }
+        opened => opened?,
+    };
+    let metadata = file.metadata()?;
+    let mut contents = String::new();
+    if metadata.is_file() {
+        contents.try_reserve_exact(usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
+    } else if metadata.file_type().is_fifo() {
+        return Ok(None);
+    } else if metadata.is_dir() {
+        return Ok(Some(contents));
+    } else {
+        // A device is read as by a plain open.
+        rustix::fs::fcntl_setfl(&file, OFlags::empty())?;
+    }
+    // `take` keeps `File::read_to_string()` from asking for the size again.
+    file.take(u64::MAX).read_to_string(&mut contents)?;
+    Ok(Some(contents))
+}
+
+/// Opens the file at `path` that another process holds a lease on, waiting for
+/// the lease to end as a plain open does. `refused` is the error of the open
+/// that did not wait.
+///
+/// The name may lead to a FIFO by now, so it is opened as a location first,
+/// which waits for nothing, and only a regular file is then opened through that
+/// descriptor. Only a regular file can have a lease (`fcntl(2)`), and the
+/// kernel ends it after `/proc/sys/fs/lease-break-time` seconds.
+#[cfg(target_os = "linux")]
+fn open_leased_file_confined(path: &Path, refused: io::Error) -> io::Result<std::fs::File> {
+    use std::os::fd::AsRawFd as _;
+
+    let location = operator_open_kind(
+        path,
+        OFlags::PATH,
+        Mode::empty(),
+        crate::confinement::PathKind::Confined,
+    )?;
+    let file_type = location.metadata()?.file_type();
+    if std::os::unix::fs::FileTypeExt::is_fifo(&file_type) {
+        // The caller tells a FIFO by the descriptor's type and reads nothing.
+        return Ok(location);
+    }
+    if !file_type.is_file() {
+        return Err(refused);
+    }
+    match std::fs::File::open(format!("/proc/self/fd/{}", location.as_raw_fd())) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(refused),
+        opened => opened,
+    }
+}
+
 /// `lstat`s an operator-supplied path with its parent resolved by the ownership
 /// walk, so a foreign-owned symlink among the parent components cannot redirect
 /// the stat.
@@ -3006,6 +3099,19 @@ mod tests {
                 }),
             },
             Cell {
+                op: "operator_read_scanned_file_confined",
+                option_family: "--filter dir-merge (per-directory file)",
+                escape: Box::new(|| {
+                    super::operator_read_scanned_file_confined(&esc("secret")).map(|_| ())
+                }),
+                contained: Box::new(|| {
+                    std::fs::read(outside.join("secret")).is_ok_and(|b| b == b"OUTSIDE")
+                }),
+                control: Box::new(|| {
+                    super::operator_read_scanned_file_confined(&root.join("merge")).map(|_| ())
+                }),
+            },
+            Cell {
                 op: "operator_open_write_create_confined",
                 option_family: "--backup-dir (in-place backup file)",
                 escape: Box::new(|| {
@@ -3332,5 +3438,85 @@ mod partial_leaf_nofollow_tests {
         let path = temp.path().join("pdir").join("file");
         operator_open_basis_read(&path).expect("a trusted parent symlink is followed");
         operator_open_recv(&path, false, false, 0o600).expect("the staging open resolves");
+    }
+}
+
+#[cfg(test)]
+mod scanned_file_tests {
+    use super::operator_read_scanned_file_confined;
+    use std::os::unix::fs::symlink;
+
+    /// A FIFO is told apart whether or not it has a writer: the answer may not
+    /// depend on timing. Everything else is read, or has no text.
+    #[test]
+    fn a_fifo_is_told_apart_without_waiting() {
+        let temp = test_support::create_tempdir();
+        let at = |name: &str| temp.path().join(name);
+        std::fs::write(at("file"), "- secret\n").expect("write");
+        std::fs::create_dir(at("dir")).expect("mkdir");
+        for name in ["idle", "written"] {
+            crate::mkfifo(&at(name), 0o600_u32).expect("mkfifo");
+        }
+        let _socket = std::os::unix::net::UnixListener::bind(at("socket")).expect("bind");
+        let _writer = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(at("written"))
+            .expect("open both ends");
+        symlink("/dev/null", at("device")).expect("symlink");
+
+        for (name, expected) in [
+            ("file", Some("- secret\n")),
+            ("dir", Some("")),
+            ("socket", Some("")),
+            ("device", Some("")),
+            ("idle", None),
+            ("written", None),
+        ] {
+            let link = at(&format!("to-{name}"));
+            symlink(name, &link).expect("symlink");
+            for path in [at(name), link] {
+                let text = operator_read_scanned_file_confined(&path).expect("no error");
+                assert_eq!(text.as_deref(), expected, "{}", path.display());
+            }
+        }
+        let error = operator_read_scanned_file_confined(&at("absent")).expect_err("absent");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    /// A file that another process has a lease on is read once the lease ends,
+    /// as by rsync 3.5.2, whose open waits for that.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_leased_file_is_waited_for() {
+        use std::os::fd::AsRawFd as _;
+
+        let temp = test_support::create_tempdir();
+        let path = temp.path().join("file");
+        std::fs::write(&path, "- secret\n").expect("write");
+        let holder = std::fs::File::open(&path).expect("open");
+        // SAFETY: `holder` is open for each call, and SIGIO, which tells the
+        // holder about the other open, is only set to be ignored.
+        let lease = |command, argument: libc::c_int| unsafe {
+            libc::signal(libc::SIGIO, libc::SIG_IGN);
+            libc::fcntl(holder.as_raw_fd(), command, argument)
+        };
+        assert_eq!(
+            lease(libc::F_SETLEASE, libc::F_WRLCK),
+            0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+        let text = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| operator_read_scanned_file_confined(&path));
+            // The kernel names the lease the holder has to go down to as soon
+            // as the reader's first open has met it.
+            while lease(libc::F_GETLEASE, 0) == libc::F_WRLCK && !reader.is_finished() {
+                std::thread::yield_now();
+            }
+            assert_eq!(lease(libc::F_SETLEASE, libc::F_UNLCK), 0);
+            reader.join().expect("reader")
+        });
+        assert_eq!(text.expect("read").as_deref(), Some("- secret\n"));
     }
 }

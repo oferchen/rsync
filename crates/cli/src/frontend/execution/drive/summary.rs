@@ -16,12 +16,12 @@ use logging_sink::{MessageSink, logfile::LogFileWriter};
 use crate::frontend::escape::EscapeStyle;
 
 use crate::frontend::{
-    out_format::{OutFormat, OutFormatContext},
+    out_format::{OutFormat, OutFormatContext, emit_out_format},
     progress::{
         DeltaTransmissionState, DeltaTransmissionSummary, FlistBanner, LiveListing, LiveProgress,
         LiveRendered, LocalSessionOutput, NameOutputLevel, PendingDiagnostics, ProgressMode,
-        ProgressOutputConfig, StderrMode, emit_transfer_summary, partition_by_summary_stream,
-        render_diagnostic_events,
+        ProgressOutputConfig, StderrMode, emit_list_only, emit_transfer_summary,
+        partition_by_summary_stream, render_diagnostic_events,
     },
 };
 
@@ -410,7 +410,7 @@ where
             writeln!(writer, "warning: failed to render progress output: {err}")
         });
     }
-    let Some(error) = failure else {
+    let Some(mut error) = failure else {
         // upstream: log.c:log_exit() maps the accumulated io_error /
         // got_xfer_error into RERR_* exit codes. A transfer can complete
         // its summary yet still owe a non-zero code (e.g. a receiver that
@@ -431,6 +431,30 @@ where
         }
         return core::exit_code::record_exit(core::exit_code::process_latch(), code);
     };
+
+    if let Some(unfinished) = error.take_unfinished_summary()
+        && !logging::finfo_suppressed()
+    {
+        let events = unfinished.events();
+        let _ = with_output_writer(stdout, stderr, msgs_to_stderr, |writer| {
+            if list_only {
+                emit_list_only(
+                    events,
+                    writer,
+                    human_readable_mode,
+                    show_atimes,
+                    show_crtimes,
+                    EscapeStyle::terminal(eight_bit_output),
+                    out_format_context.preserve_links(),
+                    &mut PendingDiagnostics::empty(),
+                )
+            } else if let Some(format) = out_format_template {
+                emit_out_format(events, format, &out_format_context, writer)
+            } else {
+                Ok(())
+            }
+        });
+    }
 
     // upstream: log.c:352-453 rwrite() writes each diagnostic when it is
     // produced, so one printed before the run failed precedes the failure's

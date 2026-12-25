@@ -157,7 +157,7 @@ impl ReceiverContext {
             }
             // upstream: generator.c:1699-1713 - the daemon filter is checked
             // before the existence gate and the device/special branch.
-            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry) {
+            if self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)? {
                 continue;
             }
             // upstream: generator.c:1794-1843 - the existence gate precedes
@@ -484,7 +484,7 @@ impl ReceiverContext {
                 continue;
             }
             if !self.skips_as_non_regular(entry)
-                || self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)
+                || self.daemon_refuses_non_dir(daemon_filters.as_mut(), writer, entry)?
                 || self.skip_non_regular_by_existence_gate(
                     &mut *writer,
                     entry,
