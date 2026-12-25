@@ -88,6 +88,7 @@ fn drive_dry_run(protocol: u8, echo: Vec<u8>) -> std::io::Result<Vec<u8>> {
         &setup,
         &files,
         &mut stats,
+        &mut create_ndx_codec(protocol),
     )?;
     drop(writer);
     Ok(std::mem::take(&mut *sent.0.borrow_mut()))

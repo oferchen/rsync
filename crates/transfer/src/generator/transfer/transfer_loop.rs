@@ -955,6 +955,9 @@ impl GeneratorContext {
             // echo still carries the xattr response when ITEM_REPORT_XATTR is
             // set so the receiver can pair its outstanding request.
             if self.config.flags.dry_run {
+                if self.config.connection.dry_run_is_one_sided {
+                    return Err(crate::OptionsRejected::OneSidedDryRun.into());
+                }
                 let file_entry = &self.file_list[ndx];
                 self.write_ndx_iflags_and_xattr_response(
                     io.output(),

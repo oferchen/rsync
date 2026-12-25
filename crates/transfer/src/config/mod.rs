@@ -273,6 +273,11 @@ pub struct ConnectionConfig {
     ///   is `module_id >= 0 && lp_insecure_links(module_id)`.
     /// - `syscall.c:133-138` - why a forwarded `--insecure-links` is inert here.
     pub daemon_insecure_links: bool,
+    /// Whether the client asked for a dry run on this side only (`-M-n`).
+    ///
+    /// This side obeys the dry run, and refuses the options at the first file
+    /// that would have to be sent, with [`crate::OptionsRejected`].
+    pub dry_run_is_one_sided: bool,
     /// `--confine-root=DIR`: the confinement root for a NON-daemon server.
     ///
     /// Upstream keeps one `confinement_root()` accessor and picks the root by

@@ -166,8 +166,16 @@ fn drive(mode: NonTransferMode, dest: &std::path::Path) -> Vec<u8> {
     let mut writer = crate::writer::ServerWriter::new_plain(sent.clone());
     let mut stats = TransferStats::default();
 
-    ctx.run_non_transfer_mode(mode, &mut reader, &mut writer, &setup, &files, &mut stats)
-        .expect("non-transfer mode drives to completion");
+    ctx.run_non_transfer_mode(
+        mode,
+        &mut reader,
+        &mut writer,
+        &setup,
+        &files,
+        &mut stats,
+        &mut create_ndx_codec(32),
+    )
+    .expect("non-transfer mode drives to completion");
     drop(writer);
     sent.take()
 }

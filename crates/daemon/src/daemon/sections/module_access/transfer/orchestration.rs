@@ -168,6 +168,35 @@ fn fork_transfer_process(
     wait_for_transfer(transfer_pid, &command, &xfer_ctx, ctx.log_sink);
 }
 
+/// Refuses the client's options with `cause`, then runs the post-xfer hook.
+///
+/// upstream: options.c:925-936 option_error() and the exit_cleanup() behind it.
+fn refuse_client_options(
+    ctx: &mut ModuleRequestContext<'_>,
+    module: &ModuleRuntime,
+    user_name: Option<&str>,
+    cause: &str,
+    protocol_version: Option<ProtocolVersion>,
+    client_args: &[String],
+) -> io::Result<()> {
+    if let Some(log) = ctx.log_sink {
+        let text = format!("module '{}': {cause}", ctx.request);
+        log_message(log, &rsync_warning!(text).with_role(Role::Daemon));
+    }
+    let host_name = ctx.host_display().to_owned();
+    let result =
+        handle_client_arg_rejection_post_handshake(ctx, cause, protocol_version, client_args);
+    run_post_xfer_finalizer(
+        ctx,
+        module,
+        &host_name,
+        user_name,
+        client_args,
+        RERR_UNSUPPORTED_EXIT_CODE,
+    );
+    result
+}
+
 /// Logs a refused shell hook; the session then ends with nothing sent.
 ///
 /// The hook may be an access check, so a template whose substitution carries
@@ -776,12 +805,6 @@ fn process_approved_module(
         return Ok(());
     };
 
-    // upstream: clientserver.c:1297-1298 - the client's forwarded `--timeout`
-    // has now been read, so the connection is re-armed with the minimum of it
-    // and the module's `timeout` directive (0 on either side meaning "no
-    // timeout"). Before this point only the module value is known.
-    let io_timeout = apply_effective_io_timeout(ctx.reader.get_mut(), module, &client_args)?;
-
     // Extract host name before building structs that borrow ctx, so the
     // borrow is released before the FSM transition mutates ctx.conn_state.
     let host_name_owned = ctx.host_display().to_owned();
@@ -935,6 +958,29 @@ fn process_approved_module(
         return result;
     }
 
+    // Every reader from here on takes `folded_args`, one letter word whichever
+    // words the client used. `client_args` stays as sent, for the hooks.
+    // upstream: options.c:1526 - one popt loop reads them all.
+    let folded_args = match fold_option_words(&client_args) {
+        Ok(folded) => folded,
+        Err(text) => {
+            return refuse_client_options(
+                ctx,
+                module,
+                auth_user.as_deref(),
+                &format!("rsync: {text}"),
+                negotiated_protocol,
+                &client_args,
+            );
+        }
+    };
+
+    // upstream: clientserver.c:1297-1298 - the client's forwarded `--timeout`
+    // has now been read, so the connection is re-armed with the minimum of it
+    // and the module's `timeout` directive (0 on either side meaning "no
+    // timeout"). Before this point only the module value is known.
+    let io_timeout = apply_effective_io_timeout(ctx.reader.get_mut(), module, &folded_args)?;
+
     // Enforce read-only / write-only access restrictions.
     // upstream: main.c:1201-1205 `do_server_recv()` rejects a read-only push
     // and main.c:962-965 `do_server_sender()` rejects a write-only pull, both
@@ -960,7 +1006,7 @@ fn process_approved_module(
     // `name:rw` user may push to a `read only = yes` module and a `name:ro`
     // user is refused writes to a `read only = no` module. The `write only`
     // check is unaffected: upstream's auth override only touches `read_only`.
-    let role = determine_server_role(&client_args);
+    let role = determine_server_role(&folded_args);
     let effective_read_only = access_effective_read_only(module.read_only, auth_access_level);
     // upstream: clientserver.c:968-995 - the post-xfer parent waits for the
     // module child and runs `post-xfer exec` regardless of outcome. A refused
@@ -974,14 +1020,14 @@ fn process_approved_module(
             ctx,
             MODULE_READ_ONLY_PAYLOAD,
             negotiated_protocol,
-            &client_args,
+            &folded_args,
         );
         run_post_xfer_finalizer(
             ctx,
             module,
             &host_owned,
             auth_user.as_deref(),
-            &client_args,
+            &folded_args,
             RERR_SYNTAX_EXIT_CODE,
         );
         return result;
@@ -992,14 +1038,14 @@ fn process_approved_module(
             ctx,
             MODULE_WRITE_ONLY_PAYLOAD,
             negotiated_protocol,
-            &client_args,
+            &folded_args,
         );
         run_post_xfer_finalizer(
             ctx,
             module,
             &host_owned,
             auth_user.as_deref(),
-            &client_args,
+            &folded_args,
             RERR_SYNTAX_EXIT_CODE,
         );
         return result;
@@ -1010,17 +1056,17 @@ fn process_approved_module(
     // auth-adjusted value the push refusal above tests.
     if effective_read_only
         && matches!(role, ServerRole::Generator)
-        && let Some(payload) = source_removal_refusal(&client_args)
+        && let Some(payload) = source_removal_refusal(&folded_args)
     {
         let host_owned = ctx.host_display().to_owned();
         let result =
-            handle_access_denied_post_handshake(ctx, payload, negotiated_protocol, &client_args);
+            handle_access_denied_post_handshake(ctx, payload, negotiated_protocol, &folded_args);
         run_post_xfer_finalizer(
             ctx,
             module,
             &host_owned,
             auth_user.as_deref(),
-            &client_args,
+            &folded_args,
             RERR_SYNTAX_EXIT_CODE,
         );
         return result;
@@ -1040,7 +1086,7 @@ fn process_approved_module(
     // module is chrooted, else the real module path. `privilege_outcome` records
     // which applies.
     let Some(validated_client_paths) =
-        validate_client_paths_in_module(ctx, module, &client_args, &privilege_outcome)?
+        validate_client_paths_in_module(ctx, module, &folded_args, &privilege_outcome)?
     else {
         return Ok(());
     };
@@ -1074,7 +1120,7 @@ fn process_approved_module(
                     module,
                     &host_owned,
                     auth_user.as_deref(),
-                    &client_args,
+                    &folded_args,
                     MODULE_ABORT_EXIT_CODE,
                 );
                 return Ok(());
@@ -1125,7 +1171,7 @@ fn process_approved_module(
     };
     let mut config = match build_server_config(
         ctx,
-        &client_args,
+        &folded_args,
         unsorted_flist,
         config_module,
         &served_root,
@@ -1142,7 +1188,7 @@ fn process_approved_module(
                 module,
                 &host_owned,
                 auth_user.as_deref(),
-                &client_args,
+                &folded_args,
                 MODULE_ABORT_EXIT_CODE,
             );
             return Ok(());
@@ -1154,6 +1200,7 @@ fn process_approved_module(
     // is read here, so nothing in this statement depends on paths the chroot
     // or the uid drop has since taken away.
     config.daemon_filter_rules = daemon_filter_rules;
+    config.connection.dry_run_is_one_sided = dry_run_is_one_sided(&client_args, &folded_args);
     // upstream: options.c:1647-1683 - the daemon's `parse_arguments()` applies
     // the filter options a client puts in the server argv (reachable with
     // `-M`). It runs after the module root is entered and privileges are
@@ -1163,20 +1210,20 @@ fn process_approved_module(
     // is joined onto the module-rooted `dirbuf`, so a refusal names the file
     // under the absolute `module_dir`, never under the cwd spelling.
     match build_argv_filter_rules(
-        &client_args,
+        &folded_args,
         &config.daemon_filter_rules,
         served_root.path(),
     ) {
         Ok(rules) => config.argv_filter_rules = rules,
         Err(refusal) => {
-            refuse_argv_filters(ctx, &refusal, negotiated_protocol, &client_args)?;
+            refuse_argv_filters(ctx, &refusal, negotiated_protocol, &folded_args)?;
             let host_owned = ctx.host_display().to_owned();
             run_post_xfer_finalizer(
                 ctx,
                 module,
                 &host_owned,
                 auth_user.as_deref(),
-                &client_args,
+                &folded_args,
                 MODULE_ABORT_EXIT_CODE,
             );
             return Ok(());
@@ -1227,7 +1274,7 @@ fn process_approved_module(
             module,
             &host_owned,
             auth_user.as_deref(),
-            &client_args,
+            &folded_args,
             MODULE_ABORT_EXIT_CODE,
         );
         return Ok(());
@@ -1250,7 +1297,7 @@ fn process_approved_module(
     // degenerate path returns EOF promptly on every platform (see
     // `setup_transfer_streams`); arming the drain there would spawn a thread that
     // hangs on a half-closed socket clone on Windows.
-    let arm_drain = should_arm_delta_drain(&client_args);
+    let arm_drain = should_arm_delta_drain(&folded_args);
     // The daemon-sender's socket write side opts into io_uring SEND_ZC when
     // `fast_io::send_zc_policy_permits` accepts this policy. It is the
     // daemon's own startup policy (`--zero-copy` / `OC_RSYNC_ZERO_COPY`,
@@ -1280,7 +1327,7 @@ fn process_approved_module(
                     module,
                     &host_owned,
                     auth_user.as_deref(),
-                    &client_args,
+                    &folded_args,
                     MODULE_ABORT_EXIT_CODE,
                 );
                 return Ok(());
@@ -1290,7 +1337,7 @@ fn process_approved_module(
     // upstream: clientserver.c:1212-1223 - the per-request line, emitted once
     // the argv is parsed, the refusals have been applied and the pre-xfer hook
     // has run, and before the transfer's own output starts.
-    log_daemon_request(ctx, &client_args, role, auth_user.as_deref());
+    log_daemon_request(ctx, &folded_args, role, auth_user.as_deref());
 
     // FSM: -> Transferring - auth passed (or was not required), all
     // pre-transfer validation complete, transfer engine about to run.
@@ -1299,12 +1346,8 @@ fn process_approved_module(
         .transition(ConnectionState::Transferring)
         .map_err(transition_error)?;
 
-    let handshake = build_handshake_result(
-        ctx.reader,
-        negotiated_protocol,
-        client_args.clone(),
-        io_timeout,
-    );
+    let handshake =
+        build_handshake_result(ctx.reader, negotiated_protocol, folded_args, io_timeout);
     let supports_tcp_shutdown = streams.supports_tcp_shutdown;
     let outcome = execute_transfer(
         ctx,

@@ -25,8 +25,8 @@ pub(crate) use directory::ScanRoot;
 #[cfg(unix)]
 pub(crate) use directory::path_below_anchor;
 pub(crate) use directory::{
-    capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level, is_device,
-    is_fifo, wire_order_key,
+    EntryOrigin, capture_batch_file_entry, copy_directory_recursive, copy_directory_walk_one_level,
+    is_device, is_fifo, prefetch_operand_checksum, wire_order_key,
 };
 #[cfg(test)]
 #[allow(unused_imports)]

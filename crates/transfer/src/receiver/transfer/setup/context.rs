@@ -578,7 +578,7 @@ impl ReceiverContext {
                 .filter(|dir| !dir.as_os_str().is_empty())
                 .any(|dir| !filters.allows_name(dir, true));
             if hidden {
-                return Err(OptionsRejected.into());
+                return Err(OptionsRejected::HiddenDirectory.into());
             }
         }
         Ok(())
@@ -667,7 +667,7 @@ impl ReceiverContext {
         if filters.allows_name(&self.daemon_filter_name(dir), true) {
             return Ok(());
         }
-        Err(OptionsRejected.into())
+        Err(OptionsRejected::HiddenDirectory.into())
     }
     /// Refuses a destination argument that the daemon module's own filter list
     /// excludes.

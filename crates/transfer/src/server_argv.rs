@@ -148,6 +148,7 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
     let mut after_server = false;
     let mut filters: Vec<ArgvFilter> = Vec::new();
     let mut id_maps = IdMaps::default();
+    let mut negations = KeptNegations::default();
     let mut tokens = options.iter().enumerate();
     while let Some((index, arg)) = tokens.next() {
         let text = arg.to_string_lossy();
@@ -232,6 +233,12 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
                 Some(LongOption::Letter(letter)) if joined.is_none() => {
                     first_cluster_at.get_or_insert(kept.len());
                     letters.push(letter);
+                    negations.set(letter);
+                }
+                _ if name == "relative" && joined.is_none() => {
+                    first_cluster_at.get_or_insert(kept.len());
+                    letters.push('R');
+                    negations.set('R');
                 }
                 Some(LongOption::Clears(letter)) if joined.is_none() => {
                     clear_letter(&mut letters, letter);
@@ -256,7 +263,15 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
                     id_maps.map(side, &mut letters, after_server)?;
                     kept.push(token);
                 }
-                _ => kept.push(token),
+                _ => {
+                    if joined.is_none()
+                        && let Some(letter) = kept_negation(name)
+                    {
+                        clear_letter(&mut letters, letter);
+                        negations.clear(letter, kept.len());
+                    }
+                    kept.push(token);
+                }
             }
             continue;
         }
@@ -275,6 +290,7 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
             }
             if !SHORT_OPTIONS_WITH_VALUE.contains(&letter) {
                 letters.push(letter);
+                negations.set(letter);
                 continue;
             }
             let rest = &cluster[offset + letter.len_utf8()..];
@@ -319,6 +335,7 @@ pub fn normalize_server_argv(args: &[OsString]) -> Result<Vec<OsString>, ArgvRef
     }));
     // Right after `--server`, where the flag-string parser looks.
     let at = server_at.or(first_cluster_at).unwrap_or(kept.len());
+    let at = negations.drop_overridden(&mut kept, at);
     kept.splice(at..at, inserted);
     if options.len() < args.len() {
         kept.push(OsString::from(END_OF_OPTIONS));
@@ -382,6 +399,58 @@ fn clear_letter(letters: &mut String, letter: char) {
         *letters = letters.replace('a', ARCHIVE_LETTERS);
     }
     letters.retain(|set| set != letter);
+}
+
+/// The letter a negation that stays a token of its own resets.
+///
+/// Its absence and its negation mean different things to the server, so it
+/// cannot just remove the letter: `--files-from` implies `-R` unless `--no-R`
+/// was given (options.c:2386-2387).
+fn kept_negation(name: &str) -> Option<char> {
+    match name {
+        "no-recursive" | "no-r" => Some('r'),
+        "no-relative" | "no-R" => Some('R'),
+        "no-whole-file" | "no-W" => Some('W'),
+        _ => None,
+    }
+}
+
+/// The negations kept as tokens, until a later option sets the letter again.
+///
+/// upstream: options.c:631-633, :707-709 and :759-761 - each pair writes one
+/// variable, so the last one wins.
+#[derive(Default)]
+struct KeptNegations {
+    /// Each letter with the index of the token that resets it.
+    active: Vec<(char, usize)>,
+    /// The tokens a later option overrode.
+    overridden: Vec<usize>,
+}
+
+impl KeptNegations {
+    fn clear(&mut self, letter: char, index: usize) {
+        self.active.push((letter, index));
+    }
+
+    fn set(&mut self, letter: char) {
+        let letter = if letter == 'a' { 'r' } else { letter };
+        self.active.retain(|&(negated, index)| {
+            if negated == letter {
+                self.overridden.push(index);
+            }
+            negated != letter
+        });
+    }
+
+    /// Removes the overridden tokens and returns where index `at` has moved.
+    fn drop_overridden(&self, kept: &mut Vec<OsString>, at: usize) -> usize {
+        let mut index = 0;
+        kept.retain(|_| {
+            index += 1;
+            !self.overridden.contains(&(index - 1))
+        });
+        at - self.overridden.iter().filter(|&&gone| gone < at).count()
+    }
 }
 
 /// Which id map an option sets.

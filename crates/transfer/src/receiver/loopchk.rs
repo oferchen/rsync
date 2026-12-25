@@ -34,19 +34,22 @@ impl LoopChk {
     /// Each entry is checked once and `next` moves past an entry only when it
     /// pokes there, so `next` stays above every checked entry: the pokes due
     /// before `end` are the ones at `next`, `next + limit`, and so on.
+    ///
+    /// Returns how many of them wrote an empty frame.
     fn check_before<W: MsgInfoSender + ?Sized>(
         &mut self,
         end: usize,
         writer: &mut W,
-    ) -> io::Result<()> {
+    ) -> io::Result<usize> {
         let Some(limit) = loopchk_limit(writer) else {
-            return Ok(());
+            return Ok(0);
         };
+        let mut frames = 0;
         while self.next < end {
-            writer.maybe_send_keepalive()?;
+            frames += usize::from(writer.maybe_send_keepalive()?);
             self.next += limit;
         }
-        Ok(())
+        Ok(frames)
     }
 
     /// Counts one entry of the directory touch-up walk and pokes once the
@@ -79,12 +82,12 @@ impl ReceiverContext {
     /// Runs the generator's keepalive checks of the entries before `end`.
     ///
     /// Called with a record's flat index before the record is written, and
-    /// with one past it after.
+    /// with one past it after. Returns the number of empty frames written.
     pub(in crate::receiver) fn keepalive_checks_before<W: MsgInfoSender + ?Sized>(
         &self,
         end: usize,
         writer: &mut W,
-    ) -> io::Result<()> {
+    ) -> io::Result<usize> {
         let mut chk = self.loopchk.get();
         let result = chk.check_before(end, writer);
         self.loopchk.set(chk);

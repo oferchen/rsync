@@ -106,6 +106,11 @@ impl CopyContext<'_> {
         self.entry_attrs = attrs;
     }
 
+    /// Sets the checksum a batch records for the current entry.
+    pub(crate) fn set_entry_checksum(&mut self, checksum: Option<checksums::parallel::FileDigest>) {
+        self.entry_attrs.checksum = checksum;
+    }
+
     /// Records the file opened to copy the current entry, which is the file
     /// `--remove-source-files` may remove.
     pub(crate) fn note_opened_source(&mut self, opened: &fs::Metadata) {
@@ -129,10 +134,6 @@ impl CopyContext<'_> {
     }
 
     /// The current entry's values.
-    #[cfg(any(
-        all(any(unix, windows), feature = "xattr"),
-        all(any(unix, windows), feature = "acl")
-    ))]
     pub(crate) const fn entry_attrs(&self) -> &SourceAttrs {
         &self.entry_attrs
     }

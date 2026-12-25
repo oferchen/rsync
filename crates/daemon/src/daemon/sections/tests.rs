@@ -1492,6 +1492,38 @@ fn a_longer_client_timeout_does_not_lengthen_a_short_module_timeout() {
     );
 }
 
+/// A client may send the value of `--timeout` in a word of its own. It counts
+/// like the joined form, and the shorter of the two timeouts still governs.
+///
+/// upstream: `options.c:2575`, `clientserver.c:1297-1298`.
+#[cfg(unix)]
+#[test]
+fn a_client_timeout_in_a_word_of_its_own_arms_the_socket() {
+    let args = ["--server", "-t", "--timeout", "5", ".", "m/"].map(str::to_owned);
+    let folded = fold_option_words(&args).expect("known options");
+
+    for (module_timeout, expected) in [(60, 5), (3, 3)] {
+        let (stream, _client) = connected_daemon_stream();
+        let module = ModuleDefinition {
+            timeout: NonZeroU64::new(module_timeout),
+            ..Default::default()
+        };
+
+        let effective =
+            apply_effective_io_timeout(&stream, &module, &folded).expect("arm the socket");
+
+        assert_eq!(effective.map(NonZeroU64::get), Some(expected));
+        let DaemonStream::Plain(socket) = &stream else {
+            panic!("fixture must produce a plain TCP stream");
+        };
+        assert_eq!(
+            socket.read_timeout().expect("read the socket deadline"),
+            Some(Duration::from_secs(expected)),
+            "module timeout {module_timeout}"
+        );
+    }
+}
+
 /// The module-only cell: with no forwarded `--timeout` the module directive
 /// must still arm the socket, so the fix cannot regress the operator's lever.
 #[cfg(unix)]
