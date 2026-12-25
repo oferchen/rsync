@@ -23,6 +23,7 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -191,7 +192,8 @@ fn snapshot_tree(root: &Path) -> BTreeMap<String, String> {
         };
         for name in [LONG_XATTR, SHORT_XATTR] {
             if let Ok(Some(value)) = xattr::get(&path, name) {
-                line.push_str(&format!(" {name}={}", String::from_utf8_lossy(&value)));
+                write!(line, " {name}={}", String::from_utf8_lossy(&value))
+                    .expect("write to a String");
             }
         }
         snapshot.insert(rel, line);
