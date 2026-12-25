@@ -59,6 +59,10 @@ pub(super) struct FileEntryExtras {
     /// On the receiver side this field is unused - the receiver uses
     /// `xattr_ndx` to look up data in the `XattrCache`.
     pub(super) xattr_list: Option<XattrList>,
+    /// Sender-side slot of the ACLs read from the filesystem in the sender's
+    /// table of distinct ACLs, set only when they differ from the ACLs the
+    /// entry's mode implies. Unused on the receiver side.
+    pub(super) sender_acl_slot: Option<u32>,
     /// The name exactly as read from the wire, kept only on non-Unix targets
     /// and only when the `PathBuf` there cannot hold it: a name that is not
     /// valid UTF-8 or, on Windows, one with a colon. See

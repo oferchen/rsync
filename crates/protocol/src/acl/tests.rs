@@ -403,6 +403,49 @@ mod acl_cache_tests {
         assert_eq!(cache.find_default(&acl), Some(0));
     }
 
+    /// The cache index is what the peer reuses for a later identical ACL, so
+    /// two ACLs that differ only in the names resolved for their ids must
+    /// share one index, as `rsync_acl_equal()` (acls.c:195-202) compares ids
+    /// and access only; a miss would send the ACL literally a second time.
+    #[test]
+    fn find_ignores_entry_names_like_upstream() {
+        let mut cache = AclCache::new();
+        let mut stored = acl_with_user_obj(0x07);
+        stored
+            .names
+            .push(IdAccess::user_with_name(1000, 0x07, b"alice".to_vec()));
+        let _ = cache.store_access(stored.clone());
+        let _ = cache.store_default(stored);
+        let mut unnamed = acl_with_user_obj(0x07);
+        unnamed.names.push(IdAccess::user(1000, 0x07));
+        let mut renamed = acl_with_user_obj(0x07);
+        renamed
+            .names
+            .push(IdAccess::user_with_name(1000, 0x07, b"bob".to_vec()));
+        assert_eq!(cache.find_access(&unnamed), Some(0));
+        assert_eq!(cache.find_access(&renamed), Some(0));
+        assert_eq!(cache.find_default(&unnamed), Some(0));
+    }
+    /// Ids and access still decide a match: another id, other access bits or
+    /// a group entry for the same number is a different ACL.
+    #[test]
+    fn find_still_compares_ids_and_access() {
+        let mut cache = AclCache::new();
+        let mut stored = acl_with_user_obj(0x07);
+        stored
+            .names
+            .push(IdAccess::user_with_name(1000, 0x07, b"alice".to_vec()));
+        let _ = cache.store_access(stored);
+        for entry in [
+            IdAccess::user(1001, 0x07),
+            IdAccess::user(1000, 0x05),
+            IdAccess::group(1000, 0x07),
+        ] {
+            let mut probe = acl_with_user_obj(0x07);
+            probe.names.push(entry);
+            assert_eq!(cache.find_access(&probe), None);
+        }
+    }
     fn acl_with_user_obj(perms: u8) -> RsyncAcl {
         let mut acl = RsyncAcl::new();
         acl.user_obj = perms;

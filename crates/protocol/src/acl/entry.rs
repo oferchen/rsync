@@ -22,7 +22,7 @@ use super::constants::NO_ENTRY;
 /// # Upstream Reference
 ///
 /// Corresponds to `id_access` struct in `acls.c` lines 61-64.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct IdAccess {
     /// User ID or group ID for this entry.
     pub id: u32,
@@ -102,7 +102,7 @@ impl IdAccess {
 /// List of named user/group ACL entries.
 ///
 /// Corresponds to upstream's `ida_entries` struct in `acls.c` lines 66-69.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct IdaEntries {
     entries: Vec<IdAccess>,
 }
@@ -176,7 +176,7 @@ impl FromIterator<IdAccess> for IdaEntries {
 /// # Upstream Reference
 ///
 /// Corresponds to `rsync_acl` struct in `acls.c` lines 76-83.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct RsyncAcl {
     /// Named user and group entries.
     pub names: IdaEntries,
@@ -680,11 +680,8 @@ impl AclCache {
     /// # Upstream Reference
     ///
     /// See `acls.c:find_matching_rsync_acl()` lines 452-474 - the same
-    /// resume-at-last-match cursor over `racl_list`.
-    ///
-    /// Deviation from upstream: equality is the derived `PartialEq`, which
-    /// also compares each entry's `name`; upstream's `rsync_acl_equal()`
-    /// compares only ids and access bits.
+    /// resume-at-last-match cursor over `racl_list`, matching with
+    /// [`RsyncAcl::equal`] (`rsync_acl_equal()`), which ignores entry names.
     fn find_matching(
         acls: &[RsyncAcl],
         acl: &RsyncAcl,
@@ -699,7 +696,7 @@ impl AclCache {
         // upstream: start at the end of the list on the first pass or a prior miss.
         let mut idx = (*last_match).filter(|&i| i < count).unwrap_or(count - 1);
         for _ in 0..count {
-            if acls[idx] == *acl {
+            if acls[idx].equal(acl) {
                 *last_match = Some(idx);
                 return Some(idx as u32);
             }

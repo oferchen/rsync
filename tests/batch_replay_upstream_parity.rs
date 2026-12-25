@@ -23,6 +23,7 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -40,6 +41,12 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(120);
 /// check (size + mtime) can never silently skip a cell's transfer.
 const SEED_MTIME: i64 = 1_500_000_000;
 const SRC_MTIME: i64 = 1_600_000_000;
+
+/// An xattr a cell sets with a value over 32 bytes: the file list holds only
+/// its digest and the value follows the entry's record (xattrs.c:49, :651-703).
+const LONG_XATTR: &str = "user.oc_long";
+/// An xattr a cell sets with a value the file list holds whole.
+const SHORT_XATTR: &str = "user.oc_short";
 
 /// Locates the binary under test.
 ///
@@ -137,6 +144,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// and for regular files with nlink > 1 the hardlink group, expressed as
 /// the lexicographically first path sharing the inode (inode numbers
 /// themselves differ across replays and must not leak into the snapshot).
+/// The xattrs a cell sets follow, for an entry that has any.
 fn snapshot_tree(root: &Path) -> BTreeMap<String, String> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
         for entry in fs::read_dir(dir).expect("read snapshot dir") {
@@ -162,7 +170,7 @@ fn snapshot_tree(root: &Path) -> BTreeMap<String, String> {
         let meta = fs::symlink_metadata(&path).expect("stat snapshot entry");
         let mode = meta.mode() & 0o7777;
         let mtime = meta.mtime();
-        let line = if meta.file_type().is_symlink() {
+        let mut line = if meta.file_type().is_symlink() {
             let target = fs::read_link(&path).expect("read snapshot symlink");
             format!("symlink -> {}", target.display())
         } else if meta.is_dir() {
@@ -182,6 +190,12 @@ fn snapshot_tree(root: &Path) -> BTreeMap<String, String> {
                 meta.nlink()
             )
         };
+        for name in [LONG_XATTR, SHORT_XATTR] {
+            if let Ok(Some(value)) = xattr::get(&path, name) {
+                write!(line, " {name}={}", String::from_utf8_lossy(&value))
+                    .expect("write to a String");
+            }
+        }
         snapshot.insert(rel, line);
     }
     snapshot
@@ -1697,6 +1711,55 @@ fn batch_of_operands_with_a_common_name_replays() {
             ] {
                 for operands in [["/one/", "/two/"], ["/two/", "/one/"]] {
                     assert_batches_replay_as_copied(&build, flags, &operands);
+                }
+            }
+        }
+    }
+}
+
+/// The entry the reader clears as a duplicate still brings its xattr list,
+/// and its long value has no record to follow. Each kept entry must get its
+/// own values, not those of a neighbour or of the cleared name
+/// (flist.c:2053-2074, receiver.c:890-898).
+#[cfg(feature = "xattr")]
+#[test]
+fn batch_of_operands_with_a_common_name_replays_each_files_xattrs() {
+    let build = |src: &Path| {
+        for name in [
+            "one/a",
+            "one/both",
+            "one/c/both",
+            "one/z",
+            "two/b",
+            "two/both",
+            "two/c/both",
+            "two/y",
+        ] {
+            let path = src.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            fs::write(&path, format!("data of {name}")).expect("write source");
+            xattr::set(&path, LONG_XATTR, format!("{name:_>40}").as_bytes())
+                .expect("the temp filesystem must store user xattrs");
+            xattr::set(&path, SHORT_XATTR, name.as_bytes()).expect("set the short xattr");
+        }
+    };
+    for protocol in ["--protocol=29", "--protocol=30", "--protocol=32"] {
+        for flags in [
+            &["-aX", protocol][..],
+            &["-aX", "--checksum", protocol],
+            &["-aX", "--no-inc-recursive", protocol],
+        ] {
+            for operands in [["/one/", "/two/"], ["/two/", "/one/"]] {
+                let Some(harness) = ParityHarness::new(&build, &|_| {}) else {
+                    return;
+                };
+                let [upstream, oc] = assert_harness_batches_replay(&harness, flags, &operands);
+                assert_eq!(oc.copied, upstream.copied, "{flags:?} {operands:?}");
+                for name in ["a", "b", "both", "c/both", "y", "z"] {
+                    assert!(
+                        oc.copied[name].contains(LONG_XATTR),
+                        "{flags:?} {operands:?}: {name} has its xattrs"
+                    );
                 }
             }
         }

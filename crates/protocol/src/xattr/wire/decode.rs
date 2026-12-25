@@ -14,7 +14,7 @@ use crate::max_alloc::effective_max_alloc;
 use crate::varint::{read_varint, read_varint_bounded};
 use crate::xattr::{
     MAX_FULL_DATUM, MAX_WIRE_XATTR_COUNT, MAX_WIRE_XATTR_NAME_LEN, MAX_XATTR_DIGEST_LEN,
-    XattrEntry, XattrList,
+    XattrEntry, XattrList, XattrState,
 };
 
 use super::encode::compute_xattr_checksum;
@@ -229,16 +229,23 @@ pub fn recv_xattr<R: Read>(reader: &mut R) -> io::Result<RecvXattrResult> {
 /// See the sender path of `xattrs.c:recv_xattr_request()` (lines 709-777) -
 /// accumulates 1-based `num` values from deltas, `num += rel_pos`.
 ///
-/// Deviation from upstream: a `num` past the end of the list is skipped
-/// silently; upstream exits with `RERR_PROTOCOL` ("could not find xattr",
-/// `xattrs.c:763-772`).
+/// `fname` is the file-list name of the file the request is for; it only
+/// appears in the error text, as upstream's `f_name(file, NULL)` does.
 ///
 /// # Errors
 ///
-/// Returns a protocol violation (`RERR_PROTOCOL`) when the accumulated `num`
-/// overflows `i32` (`xattrs.c:730-734`) or falls below 1, which names no
-/// entry (`xattrs.c:763-767`).
-pub fn recv_xattr_request<R: Read>(reader: &mut R, list: &mut XattrList) -> io::Result<Vec<usize>> {
+/// Returns a protocol violation (`RERR_PROTOCOL`) when:
+///
+/// - the accumulated `num` overflows `i32` (`xattrs.c:729-735`);
+/// - `num` names no entry of `list` (`xattrs.c:762-766`);
+/// - the entry it names is not abbreviated on the wire, or was already
+///   requested (`xattrs.c:767-771`).
+pub fn recv_xattr_request<R: Read>(
+    reader: &mut R,
+    list: &mut XattrList,
+    fname: &str,
+) -> io::Result<Vec<usize>> {
+    use crate::protocol_violation::protocol_violation;
     let mut indices = Vec::new();
     let mut prior_req = 0i32;
 
@@ -249,25 +256,34 @@ pub fn recv_xattr_request<R: Read>(reader: &mut R, list: &mut XattrList) -> io::
             break;
         }
 
-        // upstream: xattrs.c:730-735 rejects signed overflow before
+        // upstream: xattrs.c:729-735 rejects signed overflow before
         // `num += rel_pos` (1-based).
-        let num = prior_req.checked_add(rel).ok_or_else(|| {
-            crate::protocol_violation::protocol_violation("xattr rel_pos accumulation overflow")
-        })?;
-        // upstream: xattrs.c:763-767 - nums are 1-based, so one below 1 can
-        // never be found and is fatal.
+        let num = prior_req
+            .checked_add(rel)
+            .ok_or_else(|| protocol_violation("xattr rel_pos accumulation overflow [sender]"))?;
+        // upstream: xattrs.c:762-766 - a num that names no entry, including
+        // one below 1 (nums are 1-based), is fatal.
         let idx = num
             .checked_sub(1)
             .and_then(|n| usize::try_from(n).ok())
+            .filter(|&idx| idx < list.len())
             .ok_or_else(|| {
-                crate::protocol_violation::protocol_violation(format!(
-                    "could not find xattr #{num}"
-                ))
+                protocol_violation(format!("[sender] could not find xattr #{num} for {fname}"))
             })?;
-        if idx < list.len() {
-            list.mark_todo(idx);
-            indices.push(idx);
+        // upstream: xattrs.c:767-771 - only an item sent abbreviated and
+        // still XSTATE_ABBREV may be asked for: one already requested, in
+        // this request or an earlier one for any file sharing the list, is
+        // fatal. The message names the item by its local name (`rxa->name`).
+        let entry = &list.entries()[idx];
+        if !entry.should_abbreviate() || entry.state() != XattrState::Abbrev {
+            return Err(protocol_violation(format!(
+                "[sender] internal abbrev error on {fname} ({}, len={})!",
+                String::from_utf8_lossy(entry.local_name()),
+                entry.datum_len()
+            )));
         }
+        list.mark_todo(idx);
+        indices.push(idx);
         prior_req = num;
     }
 

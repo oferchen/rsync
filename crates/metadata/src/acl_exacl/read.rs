@@ -8,7 +8,7 @@ use exacl::AclOption;
 use exacl::{AclEntryKind, getfacl};
 use protocol::acl::{IdAccess, NO_ENTRY, RsyncAcl};
 
-use super::error::is_unsupported_error;
+use super::error::{is_unsupported_error, with_os_errno};
 use super::perms::exacl_perms_to_rsync;
 use crate::id_lookup::{lookup_group_by_name, lookup_user_by_name};
 
@@ -54,9 +54,9 @@ fn resolve_named_entry(name: &str, is_user: bool) -> (u32, Option<Vec<u8>>) {
 /// Deviation from upstream: a read error that `no_acl_syscall_error()` does not
 /// classify is reported by upstream as `get_acl: sys_acl_get_file` and fails
 /// with -1 (`acls.c:752-755`); this function falls back to the mode-derived ACL
-/// instead. Upstream's sender then drops the entry; oc's sender reads ACLs only
-/// when it writes the sorted list, too late to drop one, so the fallback stays
-/// until the sender reads each ACL as it emits the entry (task 519).
+/// instead. Upstream's sender then drops the entry, and so does oc's sender,
+/// which reads through `LocalAcls::read` and `read_sender_acl` as it builds
+/// each entry; this lenient read serves only the destination-side comparison.
 pub fn get_rsync_acl(path: &Path, mode: u32, is_default: bool) -> RsyncAcl {
     read_rsync_acl(path, mode, is_default).unwrap_or_else(|_| mode_acl(mode, is_default))
 }
@@ -95,7 +95,7 @@ pub(super) fn read_rsync_acl(path: &Path, mode: u32, is_default: bool) -> io::Re
         None
     };
 
-    let entries = match getfacl(path, option) {
+    let entries = match getfacl(path, option).map_err(with_os_errno) {
         Ok(e) => e,
         Err(e) if is_unsupported_error(&e) => return Ok(mode_acl(mode, is_default)),
         Err(e) => return Err(e),

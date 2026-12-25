@@ -876,7 +876,13 @@ impl GeneratorContext {
         if relative.as_os_str().is_empty() && metadata.is_dir() {
             // upstream: flist.c:3021 - a named source argument is stat'ed with
             // NO_FILTERS (0).
-            let mut dot_entry = self.create_entry(&path, PathBuf::from("."), &metadata, 0)?;
+            // upstream: flist.c:3005-3009 - a dropped top directory is not
+            // descended into.
+            let mut dot_entry = match self.create_entry(&path, PathBuf::from("."), &metadata, 0) {
+                Ok(entry) => entry,
+                Err(e) if self.report_acl_drop(&e, false) => return Ok(None),
+                Err(e) => return Err(e),
+            };
             dot_entry.set_top_dir(true);
             self.push_file_item(dot_entry, path.clone());
             return Ok(Some(path));
@@ -929,10 +935,11 @@ impl GeneratorContext {
         // recursion goes through send_directory() with ALL_FILTERS (2)
         // (flist.c:2501-2508).
         let filter_level = if is_top_level { 0 } else { 2 };
+        let dot_child = names_a_dot_child(is_top_level, &relative);
         let mut entry = match self.create_entry(&path, relative, &metadata, filter_level) {
             Ok(e) => e,
             Err(e) => {
-                self.report_entry_error(&path, e)?;
+                self.report_entry_error(&path, e, dot_child)?;
                 return Ok(None);
             }
         };
@@ -1187,15 +1194,25 @@ impl GeneratorContext {
     }
 
     /// Reports an entry that [`Self::create_entry`] could not make, and records
-    /// its `io_error` bit.
+    /// its `io_error` bit. `dot_child` says that the entry is named `./NAME`
+    /// in the line of a failed ACL read.
     ///
     /// # Errors
     ///
     /// Hands a corrupt `%stat` value back: it ends the run (upstream:
     /// xattrs.c:1253-1258).
-    pub(super) fn report_entry_error(&mut self, path: &Path, e: io::Error) -> io::Result<()> {
+    pub(super) fn report_entry_error(
+        &mut self,
+        path: &Path,
+        e: io::Error,
+        dot_child: bool,
+    ) -> io::Result<()> {
         if metadata::is_corrupt_fake_super(&e) {
             return Err(e);
+        }
+        // upstream: flist.c:2053-2060 - a failed get_acl() drops the entry.
+        if self.report_acl_drop(&e, dot_child) {
+            return Ok(());
         }
         // upstream: flist.c:2062-2067 - a failed get_xattr() drops the entry
         // under IOERR_GENERAL after get_xattr_names() or get_xattr_data() named
@@ -1831,5 +1848,27 @@ mod filter_dir_display_tests {
                 std::path::MAIN_SEPARATOR
             )
         );
+    }
+}
+/// Whether upstream spells this walked entry `./name` in a sender message.
+///
+/// upstream: flist.c:2386-2394 send_directory() builds each child's name as
+/// `fbuf + "/" + d_name`, and `fbuf` is `.` only for a `src/` operand's own
+/// directory; deeper names start from the sub-directory's list name, and a
+/// named operand is reported as given.
+fn names_a_dot_child(is_top_level: bool, relative: &Path) -> bool {
+    !is_top_level && relative.components().count() == 1
+}
+#[cfg(test)]
+mod dot_child_tests {
+    use super::names_a_dot_child;
+    use std::path::Path;
+    /// The `get_acl` line names a direct child of a `src/` operand `./f`,
+    /// like 3.5.2; anything deeper or named on the command line is not.
+    #[test]
+    fn only_a_direct_child_of_the_dot_directory_gains_the_prefix() {
+        assert!(names_a_dot_child(false, Path::new("f")));
+        assert!(!names_a_dot_child(false, Path::new("sub/f")));
+        assert!(!names_a_dot_child(true, Path::new("f")));
     }
 }

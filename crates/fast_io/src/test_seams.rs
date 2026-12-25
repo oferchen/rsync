@@ -16,6 +16,8 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -87,6 +89,23 @@ pub(crate) fn judged_owner(name: &OsStr) -> Option<u32> {
         .as_ref()
         .filter(|(component, _)| component.as_os_str() == name)
         .map(|(_, uid)| *uid)
+}
+
+/// Size queries and reads made by `fast_io::xattr`'s staged re-reads.
+#[cfg(target_os = "linux")]
+static XATTR_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many size queries and reads `fast_io::xattr`'s staged re-reads have
+/// made in this process, for a test to compare before and after one read.
+#[cfg(target_os = "linux")]
+pub fn xattr_calls() -> usize {
+    XATTR_CALLS.load(Ordering::Relaxed)
+}
+
+/// Counts one size query or read for [`xattr_calls`].
+#[cfg(target_os = "linux")]
+pub(crate) fn count_xattr_call() {
+    XATTR_CALLS.fetch_add(1, Ordering::Relaxed);
 }
 
 /// The errno that `mknodat(2)` reports, or `0` for the real call.

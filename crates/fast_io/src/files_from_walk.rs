@@ -146,17 +146,7 @@ impl FilesFromBase {
         if crate::confinement::session_confinement_root().is_none() {
             return Ok(());
         }
-        let moved = || io::Error::from_raw_os_error(libc::ELOOP);
-        let named = open_physical(&self.physical).map_err(|error| match error.raw_os_error() {
-            Some(libc::ENOENT | libc::ENOTDIR | libc::EACCES) => moved(),
-            _ => error,
-        })?;
-        let (named, held) = (rustix::fs::fstat(&named)?, rustix::fs::fstat(&self.dir)?);
-        if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino) {
-            Ok(())
-        } else {
-            Err(moved())
-        }
+        check_still_named(&self.physical, &self.dir)
     }
 
     /// Resolves `entry` from the held base. Every use of the base comes through
@@ -337,6 +327,21 @@ impl FilesFromBase {
     pub fn read_dir(&self, path: &Path) -> io::Result<Vec<OsString>> {
         let (dir, _) = self.walk(self.entry(path), OFlags::RDONLY | OFlags::DIRECTORY)?;
         crate::confined_readdir::read_dir_names_owned(dir)
+    }
+}
+
+/// Refuses with `ELOOP` a held directory that its physical path no longer names.
+pub(crate) fn check_still_named(physical: &Path, dir: &OwnedFd) -> io::Result<()> {
+    let moved = || io::Error::from_raw_os_error(libc::ELOOP);
+    let named = open_physical(physical).map_err(|error| match error.raw_os_error() {
+        Some(libc::ENOENT | libc::ENOTDIR | libc::EACCES) => moved(),
+        _ => error,
+    })?;
+    let (named, held) = (rustix::fs::fstat(&named)?, rustix::fs::fstat(dir)?);
+    if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino) {
+        Ok(())
+    } else {
+        Err(moved())
     }
 }
 

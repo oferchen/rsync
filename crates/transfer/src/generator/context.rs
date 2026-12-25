@@ -98,7 +98,7 @@ pub struct GeneratorContext {
     /// allocation without the overhead of a full interning map.
     last_source_base: Option<Arc<Path>>,
     /// The operand directory entered last; held only in a session that
-    /// removes source files.
+    /// removes source files or re-reads xattrs.
     #[cfg(unix)]
     pub(in crate::generator) operand_dir: Option<super::operand_dir::OperandDir>,
     /// One-entry interning cache for the entry dirname, used by
@@ -312,6 +312,9 @@ pub struct GeneratorContext {
     /// so they flush in the order upstream logs them. Each row is
     /// `(transfer-relative name, file length, rendered %i string)`.
     pub(crate) daemon_log_rows: std::cell::RefCell<crate::progress::DaemonLogRows>,
+    /// Each distinct ACL pair the file-list build read, held once for the
+    /// run; entries keep only their slot.
+    pub(in crate::generator) sender_acl_table: std::cell::RefCell<super::file_list::SenderAclTable>,
     /// The confinement root every source open of this transfer shares, built
     /// on first use from [`Self::confine_root`]; `Some(None)` when the
     /// transfer is not confined. Sharing it is what lets the root be opened
@@ -486,6 +489,7 @@ impl GeneratorContext {
             daemon_logfile_format_has_i: false,
             daemon_log_sink: None,
             daemon_log_rows: std::cell::RefCell::new(std::collections::BTreeMap::new()),
+            sender_acl_table: std::cell::RefCell::default(),
             confined_source_root: std::sync::OnceLock::new(),
             source_roots: Arc::new(fast_io::SourceRoots::new()),
             #[cfg(unix)]
@@ -1003,8 +1007,8 @@ impl GeneratorContext {
                 self.last_source_base = Some(Arc::clone(&arc));
                 // upstream: flist.c:2929-2937 - the list build leaves the
                 // sender in the last operand's directory. One that vanished
-                // since its entry was read is reported by the removal that
-                // enters it again.
+                // since its entry was read is reported by the request or
+                // the removal that enters it again.
                 #[cfg(unix)]
                 let _ = self.enter_operand_dir(&arc);
                 arc

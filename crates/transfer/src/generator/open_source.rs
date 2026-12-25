@@ -160,6 +160,23 @@ impl SourceOpen {
         fast_io::prefetch_sources(open, noatime, requests)
     }
 
+    /// Checks that `base`, the directory of the operand an entry came from,
+    /// is still reached without leaving the confinement root. Without a root,
+    /// or for the root itself, there is nothing to check.
+    ///
+    /// upstream: `util1.c:1430-1452` - `change_dir()` enters it through
+    /// `secure_relative_dirfd()` when an unchrooted daemon serves the module.
+    #[cfg(all(unix, feature = "xattr"))]
+    pub(crate) fn check_operand_dir(&self, base: &Path) -> io::Result<()> {
+        match self.confine_root.as_deref() {
+            Some(root) => match base.strip_prefix(root.root()) {
+                Ok(relative) => root.check_dir(relative),
+                Err(_) => Ok(()),
+            },
+            None => Ok(()),
+        }
+    }
+
     /// Enters the operand directory `base` beneath the module root and holds
     /// it.
     ///
