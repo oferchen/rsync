@@ -333,7 +333,11 @@ mod protect_args_daemon_tests {
                 (true, &["--server", "--sender"][..]),
             ] {
                 let words = |protect| {
-                    let config = ClientConfig::builder().protect_args(protect).build();
+                    // The builder presets recursion.
+                    let config = ClientConfig::builder()
+                        .recursive(false)
+                        .protect_args(protect)
+                        .build();
                     let args = build_full_daemon_args(&config, &request, protocol, is_sender);
                     let dot = args.iter().position(|arg| arg == ".").expect("a `.`");
                     let (letters, other) = args[..dot]

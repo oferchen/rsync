@@ -5,6 +5,7 @@
 //! upstream: token.c:101-104 - the level is brought into the range of the codec.
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::process::Command;
 
@@ -15,7 +16,10 @@ use test_support::oc_rsync_bin;
 fn a_transfer_with_zlib_takes_any_level() {
     let temp = tempfile::tempdir().expect("tempdir");
     let path = |name: &str| temp.path().join(name);
-    let text: String = (0..20_000).map(|n| format!("{n}\n")).collect();
+    let text = (0..20_000).fold(String::new(), |mut text, n| {
+        let _ = writeln!(text, "{n}");
+        text
+    });
     fs::create_dir(path("m")).expect("mkdir");
     fs::write(path("m/f"), &text).expect("write");
     fs::write(
