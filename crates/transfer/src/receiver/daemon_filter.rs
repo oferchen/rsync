@@ -37,7 +37,7 @@ use filters::{DirMergeConfig, FilterChain, FilterChainError, FilterSet, PerDirMe
 /// [`refuses_ancestor`](Self::refuses_ancestor). Probing takes `&mut self`
 /// because a name in a new directory reloads that directory's merge files, the
 /// way `change_local_filter_dir` reloads upstream's mergelists.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(in crate::receiver) struct DaemonFilterGate {
     /// The module's rules with no directory loaded: the base every
     /// per-directory reload starts from.

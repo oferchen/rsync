@@ -1433,6 +1433,8 @@ mod tests {
     /// path, which names the directories above the transfer to read.
     #[test]
     fn only_a_servers_own_merge_rule_keeps_its_path() {
+        use engine::local_copy::DirMergeOptions;
+
         let spec = FilterRuleSpec::dir_merge("/d/.rules".to_owned(), DirMergeOptions::default());
         let sent = build_wire_format_rules(std::slice::from_ref(&spec), false).expect("convert");
         assert_eq!(sent[0].pattern, ".rules");
