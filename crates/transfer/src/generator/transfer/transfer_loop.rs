@@ -1008,7 +1008,6 @@ impl GeneratorContext {
                 "file_list and source_bases must be kept in sync"
             );
             let source_path = self.reconstruct_source_path(ndx);
-            let source_path_display = source_path.display().to_string();
 
             // upstream: sender.c:626-642 - when a file arrives again on the redo
             // pass (`file->flags & FLAG_FILE_SENT`), the sender negates
@@ -1070,7 +1069,11 @@ impl GeneratorContext {
             // stat failure (e.g. the source vanished) is left to the per-branch
             // open, which routes it through record_open_failure.
             if is_append && source_diminished_below_flist(&source_path, file_size) {
-                self.record_diminished_skip(io.output(), wire_ndx, &source_path_display)?;
+                self.record_diminished_skip(
+                    io.output(),
+                    wire_ndx,
+                    &self.source_display(ndx, &source_path),
+                )?;
                 continue;
             }
 
@@ -1085,22 +1088,26 @@ impl GeneratorContext {
                 // upstream: match.c:407-426 - append mode streams only the tail
                 // past the existing prefix; the sum_head's count/blength encode
                 // that flength. No block matching, no signature blocks.
-                let (source, _src_fd, opened): (Box<dyn Read>, Option<_>, _) = match self
-                    .open_source_unbuffered(&source_path, file_size)
-                {
-                    Ok(triple) => triple,
-                    // upstream: sender.c:416-418 - a device source without
-                    // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
-                    Err(e) if is_protocol_violation(&e) => return Err(e),
-                    // upstream: sender.c do_fstat - a failed fstat on the opened
-                    // fd aborts fatally with exit_cleanup(RERR_FILEIO), never a
-                    // MSG_NO_SEND skip.
-                    Err(e) if is_sender_fstat_error(&e) => return Err(e),
-                    Err(e) => {
-                        self.record_open_failure(io.output(), wire_ndx, &e, &source_path_display)?;
-                        continue;
-                    }
-                };
+                let (source, _src_fd, opened): (Box<dyn Read>, Option<_>, _) =
+                    match self.open_source_unbuffered(&source_path, file_size) {
+                        Ok(triple) => triple,
+                        // upstream: sender.c:416-418 - a device source without
+                        // --copy-devices aborts with exit_cleanup(RERR_PROTOCOL).
+                        Err(e) if is_protocol_violation(&e) => return Err(e),
+                        // upstream: sender.c do_fstat - a failed fstat on the opened
+                        // fd aborts fatally with exit_cleanup(RERR_FILEIO), never a
+                        // MSG_NO_SEND skip.
+                        Err(e) if is_sender_fstat_error(&e) => return Err(e),
+                        Err(e) => {
+                            self.record_open_failure(
+                                io.output(),
+                                wire_ndx,
+                                &e,
+                                &self.source_display(ndx, &source_path),
+                            )?;
+                            continue;
+                        }
+                    };
                 note_opened_source(&mut self.source_inodes, ndx, opened.inode);
                 let file_size = opened.size;
 
@@ -1181,7 +1188,12 @@ impl GeneratorContext {
                     // fd aborts with exit_cleanup(RERR_FILEIO).
                     Err(e) if is_sender_fstat_error(&e) => return Err(e),
                     Err(e) => {
-                        self.record_open_failure(io.output(), wire_ndx, &e, &source_path_display)?;
+                        self.record_open_failure(
+                            io.output(),
+                            wire_ndx,
+                            &e,
+                            &self.source_display(ndx, &source_path),
+                        )?;
                         continue;
                     }
                 };
@@ -1406,7 +1418,12 @@ impl GeneratorContext {
                     // MSG_NO_SEND skip.
                     Err(e) if is_sender_fstat_error(&e) => return Err(e),
                     Err(e) => {
-                        self.record_open_failure(io.output(), wire_ndx, &e, &source_path_display)?;
+                        self.record_open_failure(
+                            io.output(),
+                            wire_ndx,
+                            &e,
+                            &self.source_display(ndx, &source_path),
+                        )?;
                         continue;
                     }
                 };
@@ -1548,7 +1565,11 @@ impl GeneratorContext {
             // errno: set IOERR_GENERAL (exit 23), report it, and move on to the
             // next file rather than aborting the run.
             if let Some(err) = read_error.take() {
-                self.record_read_errors(io.output(), &err, &source_path_display)?;
+                self.record_read_errors(
+                    io.output(),
+                    &err,
+                    &self.source_display(ndx, &source_path),
+                )?;
             }
 
             // upstream: sender.c:558 - send extra file lists at bottom of loop

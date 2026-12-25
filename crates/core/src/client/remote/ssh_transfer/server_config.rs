@@ -47,7 +47,7 @@ pub(in crate::client::remote) fn build_server_config_for_receiver(
     // here - otherwise effective_backup_suffix() falls back to "~" and the backup
     // lands beside the file instead of in --backup-dir (local/daemon pulls kept
     // them and behaved correctly).
-    server_config.backup_dir = config.backup_directory().map(|p| p.display().to_string());
+    server_config.backup_dir = config.backup_directory().map(std::path::Path::to_path_buf);
     server_config.backup_suffix = config
         .backup_suffix()
         .map(|s| s.to_string_lossy().into_owned());
@@ -408,7 +408,10 @@ mod tests {
             build_server_config_for_receiver(&config, &[OsString::from("dest")]).unwrap();
 
         assert!(server_config.flags.backup);
-        assert_eq!(server_config.backup_dir.as_deref(), Some("/bak"));
+        assert_eq!(
+            server_config.backup_dir.as_deref(),
+            Some(std::path::Path::new("/bak"))
+        );
         assert_eq!(server_config.backup_suffix.as_deref(), Some(".old"));
     }
 

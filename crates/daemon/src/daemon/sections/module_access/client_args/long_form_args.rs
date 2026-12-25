@@ -321,7 +321,7 @@ fn apply_long_form_args(
             "--backup-dir" => {
                 config.flags.backup = true;
                 if let Some(dir) = client_args.get(i + 1) {
-                    config.backup_dir = Some(dir.to_owned());
+                    config.backup_dir = Some(dir.into());
                     i += 1;
                 }
             }
@@ -476,7 +476,7 @@ fn apply_long_form_args(
                 // Handles both upstream (two-arg) and legacy (=value) formats.
                 } else if let Some(dir) = arg.strip_prefix("--backup-dir=") {
                     config.flags.backup = true;
-                    config.backup_dir = Some(dir.to_owned());
+                    config.backup_dir = Some(dir.into());
                 } else if let Some(suffix) = arg.strip_prefix("--suffix=") {
                     config.backup_suffix = Some(suffix.to_owned());
                 } else if let Some(suffix) = arg.strip_prefix("--backup-suffix=") {

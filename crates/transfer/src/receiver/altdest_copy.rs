@@ -92,7 +92,7 @@ pub(super) fn link_reference(target: &AltDestTarget<'_>, ref_path: &Path, relati
                 1,
                 "link {} => {} failed: {}",
                 (target.full_fname)(&dest_path),
-                ref_path.display(),
+                fast_io::plain_path(ref_path).display(),
                 logging::upstream_errno_text(&error)
             );
             false
@@ -143,7 +143,7 @@ pub(super) fn copy_reference(
             1,
             "copy_file {} => {}: {}",
             (target.full_fname)(ref_path),
-            dest_relative(target, &copy_to).display(),
+            fast_io::plain_path(dest_relative(target, &copy_to)).display(),
             logging::upstream_errno_text(&error)
         );
         unlink_quietly(target, &copy_to);

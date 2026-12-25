@@ -29,6 +29,60 @@ fn is_confinement_refusal(error: &std::io::Error) -> bool {
     error.raw_os_error() == Some(fast_io::errno::ELOOP)
 }
 
+/// Removes what a failed copy left behind.
+///
+/// A file cannot be copied onto itself. The destination is then the source, and
+/// removing it could destroy the only copy. The file identity decides, because
+/// two paths can name one file. Without an identity the file stays.
+#[cfg(any(test, windows))]
+fn remove_failed_copy(source: &Path, destination: &Path) {
+    let file = |path| fast_io::same_fs::file_identity(path).map(|id| (id.volume_id, id.file_index));
+    if let (Some(kept), Some(left)) = (file(source), file(destination))
+        && kept != left
+    {
+        let _ = fs::remove_file(destination);
+    }
+}
+
+#[cfg(test)]
+mod failed_copy_tests {
+    use super::remove_failed_copy;
+    use std::fs;
+
+    /// The destination can be the source under another path or as a hard link.
+    #[test]
+    fn the_cleanup_never_removes_the_source() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source");
+        fs::write(&source, "only copy").expect("write source");
+        fs::create_dir(temp.path().join("dir")).expect("create directory");
+
+        remove_failed_copy(&source, &source);
+        let detour = temp.path().join("dir").join("..").join("source");
+        remove_failed_copy(&source, &detour);
+        assert_eq!(fs::read(&source).expect("source stays"), b"only copy");
+
+        let link = temp.path().join("link");
+        fs::hard_link(&source, &link).expect("hard link");
+        remove_failed_copy(&source, &link);
+        assert_eq!(fs::read(&link).expect("link stays"), b"only copy");
+        assert_eq!(fs::read(&source).expect("source stays"), b"only copy");
+    }
+
+    #[test]
+    fn the_cleanup_removes_an_unfinished_destination() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        fs::write(&source, "whole").expect("write source");
+        fs::write(&destination, "wh").expect("write destination");
+
+        remove_failed_copy(&source, &destination);
+        assert!(!destination.exists());
+        assert_eq!(fs::read(&source).expect("source stays"), b"whole");
+    }
+}
+
 #[cfg(all(test, unix))]
 mod clone_fallback_tests {
     use super::is_confinement_refusal;

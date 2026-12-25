@@ -16,7 +16,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, WIN32_FIND_STREAM_DATA,
 };
 
-use crate::to_extended_path;
+use crate::literal_path;
 
 /// Suffix NTFS appends to every data stream name it enumerates.
 const DATA_SUFFIX: &str = ":$DATA";
@@ -30,7 +30,7 @@ const DATA_SUFFIX: &str = ":$DATA";
 /// Returns the OS error when the streams cannot be enumerated, except that
 /// a path with no streams at all yields an empty list.
 pub fn list_names(path: &Path) -> io::Result<Vec<OsString>> {
-    let wide: Vec<u16> = to_extended_path(path)
+    let wide: Vec<u16> = literal_path(path)?
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))

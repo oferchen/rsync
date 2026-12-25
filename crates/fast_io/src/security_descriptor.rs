@@ -33,7 +33,7 @@ pub use windows_sys::Win32::Storage::FileSystem::{
     FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
 };
 
-use crate::to_extended_path;
+use crate::literal_path;
 
 /// Reads the owner, group and DACL of `path` as an SDDL string.
 ///
@@ -43,7 +43,7 @@ use crate::to_extended_path;
 /// without security descriptors (`ERROR_NOT_SUPPORTED`, e.g. FAT32) from a
 /// real failure.
 pub fn read_sddl(path: &Path) -> io::Result<String> {
-    let wide = wide_path(path);
+    let wide = wide_path(path)?;
     let info = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
     let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
     // SAFETY: `wide` is NUL-terminated and outlives the call; the null
@@ -132,7 +132,7 @@ pub fn write_sddl(path: &Path, sddl: &str) -> io::Result<()> {
         return Ok(());
     }
 
-    let wide = wide_path(path);
+    let wide = wide_path(path)?;
     // SAFETY: the SID and ACL pointers point into `descriptor`, which stays
     // alive until the end of this function; null pointers are passed only
     // for components absent from `parts.info`. `wide` is NUL-terminated.
@@ -182,7 +182,7 @@ pub struct DaclEntry {
 ///
 /// Returns the Win32 error as an OS error, as [`read_sddl`] does.
 pub fn read_dacl(path: &Path) -> io::Result<Option<Vec<Option<DaclEntry>>>> {
-    let wide = wide_path(path);
+    let wide = wide_path(path)?;
     let mut dacl: *mut ACL = ptr::null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
     // SAFETY: `wide` is NUL-terminated and outlives the call; `dacl` points
@@ -313,7 +313,7 @@ pub fn write_allow_dacl(path: &Path, entries: &[(Vec<u8>, u32)]) -> io::Result<(
         }
     }
 
-    let wide = wide_path(path);
+    let wide = wide_path(path)?;
     // SAFETY: `wide` is NUL-terminated; `acl` points into `buffer`, which
     // outlives the call; the owner, group and SACL are not set.
     let status = unsafe {
@@ -436,14 +436,13 @@ fn dacl_protection(control: u16) -> OBJECT_SECURITY_INFORMATION {
     }
 }
 
-/// NUL-terminated wide path in extended-length form, so descriptors past
-/// `MAX_PATH` stay reachable.
-fn wide_path(path: &Path) -> Vec<u16> {
-    to_extended_path(path)
+/// NUL-terminated literal form of `path`, which also reaches past `MAX_PATH`.
+fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
+    Ok(literal_path(path)?
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
-        .collect()
+        .collect())
 }
 
 /// A `LocalAlloc` buffer returned by a Win32 call, freed on drop.

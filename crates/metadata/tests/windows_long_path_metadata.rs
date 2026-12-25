@@ -4,7 +4,7 @@
 //! The Win32 file APIs reject plain paths above `MAX_PATH` (260 characters)
 //! with `ERROR_PATH_NOT_FOUND` unless the caller opts in to the
 //! extended-length syntax (`\\?\C:\...`). The metadata crate routes every
-//! ACL / xattr / reparse-point boundary through `fast_io::to_extended_path`
+//! ACL / xattr / reparse-point boundary through `fast_io::literal_path`
 //! so deeply nested trees keep working.
 //!
 //! These tests build a 30-segment / 25-char-per-segment directory tree
@@ -148,7 +148,7 @@ fn long_path_acl_round_trip() {
     }
 
     // Read the current descriptor (must succeed despite the long path
-    // because `to_wide` routes through `to_extended_path`).
+    // because `to_wide` routes through `literal_path`).
     let sddl_before = read_dacl_sddl(&file).expect("read DACL on long path");
     assert!(
         sddl_before.contains("D:"),
@@ -189,7 +189,7 @@ fn long_path_ads_round_trip() {
 
     // Apply a Zone.Identifier-style ADS via the public xattr API. The
     // dispatch funnels through `xattr_windows::stream_path`, which
-    // routes the path through `to_extended_path` before composing
+    // routes the path through `literal_path` before composing
     // `path:name:$DATA`. The local-format name is the bare stream name;
     // the wire encoder adds the `user.` prefix on non-Linux peers.
     let local_name: &[u8] = b"Zone.Identifier";
@@ -229,7 +229,7 @@ fn long_path_ads_round_trip() {
 fn long_path_reparse_classifier_acquires_handle() {
     // The reparse-point classifier opens its target via `CreateFileW` with
     // `FILE_FLAG_OPEN_REPARSE_POINT`; the path is routed through
-    // `to_extended_path` so deeply nested files do not trip `MAX_PATH`.
+    // `literal_path` so deeply nested files do not trip `MAX_PATH`.
     const TARGET_CHARS: usize = 600;
 
     let dir = test_support::create_tempdir();

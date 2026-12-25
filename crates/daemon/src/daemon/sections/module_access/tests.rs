@@ -4912,7 +4912,10 @@ mod module_access_tests {
         ];
         let mut config = ServerConfig::default();
         let _ = apply_long_form_args(&args, &mut config);
-        assert_eq!(config.backup_dir.as_deref(), Some(".backups"));
+        assert_eq!(
+            config.backup_dir.as_deref(),
+            Some(std::path::Path::new(".backups"))
+        );
         assert!(config.flags.backup);
     }
 
@@ -4925,7 +4928,10 @@ mod module_access_tests {
         ];
         let mut config = ServerConfig::default();
         let _ = apply_long_form_args(&args, &mut config);
-        assert_eq!(config.backup_dir.as_deref(), Some(".backups"));
+        assert_eq!(
+            config.backup_dir.as_deref(),
+            Some(std::path::Path::new(".backups"))
+        );
         assert!(config.flags.backup);
     }
 
@@ -4956,7 +4962,10 @@ mod module_access_tests {
         ];
         let mut config = ServerConfig::default();
         let _ = apply_long_form_args(&args, &mut config);
-        assert_eq!(config.backup_dir.as_deref(), Some(".backups"));
+        assert_eq!(
+            config.backup_dir.as_deref(),
+            Some(std::path::Path::new(".backups"))
+        );
         assert_eq!(config.effective_backup_suffix(), ".old");
     }
 
@@ -5206,15 +5215,20 @@ mod module_access_tests {
         assert_eq!(dest.as_os_str(), std::ffi::OsStr::new("/srv/upload/y/"));
     }
 
+    // Not on Windows: a `\` separates there, and comparing `Path`s would hide
+    // the difference. `a_backslash_does_not_carry_an_operand_out_of_the_module`
+    // has the Windows rule.
+    #[cfg(not(windows))]
     #[test]
     fn resolve_receiver_dest_keeps_a_backslash_as_a_filename_byte() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/a\\b".to_owned()];
         let dest = resolve_receiver_dest(module_path, &args, "upload", false);
         // The whole `a\b` is ONE component. Splitting would give `/srv/upload/a/b`.
-        assert_eq!(dest, std::path::Path::new("/srv/upload/a\\b"));
+        assert_eq!(dest.as_os_str(), "/srv/upload/a\\b");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn resolve_receiver_dest_keeps_a_trailing_backslash() {
         let module_path = std::path::Path::new("/srv/upload");
@@ -5222,7 +5236,7 @@ mod module_access_tests {
         let dest = resolve_receiver_dest(module_path, &args, "upload", false);
         // Treating the trailing `\` as a separator silently stripped it,
         // yielding `/srv/upload/sub` for a peer that asked for `sub\`.
-        assert_eq!(dest, std::path::Path::new("/srv/upload/sub\\"));
+        assert_eq!(dest.as_os_str(), "/srv/upload/sub\\");
     }
 
     // Non-vacuity companion: `/` MUST still split, and `..` must still collapse
@@ -5238,13 +5252,16 @@ mod module_access_tests {
 
     // A `\` must not smuggle a traversal past the `..` collapse either: the
     // collapse sees ONE component named `..\..`, which is not `..`, so it is
-    // kept as a literal name rather than popping two levels.
+    // kept as a literal name rather than popping two levels. Windows climbs at
+    // such a name when it opens the path, so there the `..` are collapsed; see
+    // `a_backslash_does_not_carry_an_operand_out_of_the_module`.
+    #[cfg(not(windows))]
     #[test]
     fn resolve_receiver_dest_backslash_does_not_form_a_dotdot_component() {
         let module_path = std::path::Path::new("/srv/upload");
         let args = vec![".".to_owned(), "upload/..\\..\\etc".to_owned()];
         let dest = resolve_receiver_dest(module_path, &args, "upload", false);
-        assert_eq!(dest, std::path::Path::new("/srv/upload/..\\..\\etc"));
+        assert_eq!(dest.as_os_str(), "/srv/upload/..\\..\\etc");
         assert!(dest.starts_with(module_path));
     }
 
@@ -6280,6 +6297,293 @@ mod module_access_tests {
             sources,
             vec![std::path::PathBuf::from(r"C:\srv\upload/etc/passwd")]
         );
+    }
+
+    /// A `\` before `..` separates once Windows opens the path. The operand
+    /// must stay in the module as one with `/` does.
+    #[cfg(windows)]
+    #[test]
+    fn a_backslash_does_not_carry_an_operand_out_of_the_module() {
+        let module_path = std::path::Path::new(r"C:\srv\mod.");
+        let args = vec![".".to_owned(), r"mod/a\..\..\x".to_owned()];
+        let sources = resolve_sender_sources(module_path, &args, "mod", false);
+        assert_eq!(sources, [std::path::PathBuf::from(r"C:\srv\mod./x")]);
+        let dest = resolve_receiver_dest(module_path, &args, "mod", false);
+        assert_eq!(dest, std::path::Path::new(r"C:\srv\mod./x"));
+    }
+
+    /// A wildcard anywhere in the operand sends it through the expansion, which
+    /// joins one segment at a time. The segment before the wildcard names a
+    /// real directory outside the module here.
+    #[cfg(windows)]
+    #[test]
+    fn a_wildcard_operand_does_not_leave_the_module() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let module = temp.path().join("mod");
+        let outside = temp.path().join("outside");
+        for dir in [&module, &outside] {
+            std::fs::create_dir(dir).expect("create directory");
+        }
+        std::fs::write(outside.join("f"), "f").expect("write outside");
+        std::fs::write(module.join("f"), "f").expect("write inside");
+        let outside = outside.to_str().expect("UTF-8 path");
+        let expand = |tail: &str| {
+            let args = vec![".".to_owned(), format!("mod/{tail}/*")];
+            resolve_sender_sources(&module, &args, "mod", false)
+        };
+        assert_eq!(expand("."), [module.join("f")], "the expansion works");
+        for tail in [
+            outside,
+            &outside[2..],
+            &format!(r"\\localhost\{}${}", &outside[..1], &outside[2..]),
+            &outside.replace('\\', "/"),
+            "C:",
+            r"..\outside",
+        ] {
+            for source in expand(tail) {
+                assert!(source.starts_with(&module), "{tail}: {source:?}");
+                assert!(!source.is_file(), "{tail}: {source:?}");
+            }
+        }
+    }
+
+    /// `f::$DATA` is another name for the contents of `f`, which a rule that
+    /// hides `f` does not match.
+    #[cfg(windows)]
+    #[test]
+    fn an_operand_names_no_data_stream() {
+        let module = std::path::Path::new(r"C:\srv\mod");
+        for tail in ["f::$DATA", "C:x", "a/C:/x"] {
+            let args = vec![".".to_owned(), format!("mod/{tail}")];
+            let stored = tail.replace(':', "\u{f03a}");
+            let wanted = std::path::PathBuf::from(format!(r"C:\srv\mod/{stored}"));
+            let sources = resolve_sender_sources(module, &args, "mod", false);
+            assert_eq!(sources, std::slice::from_ref(&wanted));
+            assert_eq!(resolve_receiver_dest(module, &args, "mod", false), wanted);
+        }
+    }
+
+    /// Every option that names a directory or a list goes through one
+    /// function. None of these values may name the drive.
+    #[cfg(windows)]
+    #[test]
+    fn an_option_directory_does_not_name_a_drive() {
+        use std::path::Path;
+
+        let root = Path::new(r"\\?\C:\srv\mod.");
+        let dest = Path::new("C:/srv/mod./sub/");
+        for given in [
+            r"C:\x",
+            "C:x",
+            r"\x",
+            r"\\srv\share\x",
+            "/C:/x",
+            "/a/C:/x",
+            "a/C:/x",
+            "./C:/x",
+            "x/../C:/y",
+            r"a\C:\x",
+            "file::$DATA",
+        ] {
+            let given = Path::new(given);
+            for path in [
+                clamp_basis_to_module(given, dest, root),
+                sanitize_files_from(given, root),
+            ] {
+                assert!(path.starts_with(root), "{given:?}: {path:?}");
+            }
+            for path in [
+                clamp_basis_to_module(given, dest, root),
+                sanitize_files_from(given, root),
+                sanitize_partial_dir(given, dest, root),
+                sanitize_backup_dir(given, root),
+            ] {
+                // A value that is not below the module is a relative one.
+                let below = path.strip_prefix(root).unwrap_or(&path);
+                assert!(!below.has_root(), "{given:?}: {path:?}");
+                assert!(
+                    !below.to_string_lossy().contains(':'),
+                    "{given:?}: {path:?}"
+                );
+            }
+        }
+    }
+
+    /// The module's rules are asked about the path that is opened, below the
+    /// module root. A spelling with a drive or a share must name a directory
+    /// there and nothing else.
+    #[cfg(windows)]
+    #[test]
+    fn every_spelling_of_a_basis_directory_opens_one_below_the_module() {
+        use std::path::Path;
+
+        let root = Path::new(r"\\?\C:\srv\mod");
+        for (given, name) in [
+            ("secret", "secret"),
+            ("x/../secret", "secret"),
+            (r"x\..\secret", "secret"),
+            ("C:secret", "secret"),
+            (r"C:\secret", "secret"),
+            (r"\\srv\share\secret", "secret"),
+            (r"\\?\C:\secret", "secret"),
+            (r"\\?\C:\/secret", "secret"),
+            (r"\\?\C:\/x/y/secret", r"x\y\secret"),
+            (r"\\?\C:\a\/x/y", r"a\x\y"),
+            (r"\\?\C:\x/../secret", "secret"),
+            (r"\\?\C:\x/..\secret", "secret"),
+            (r"\\?\C:\a/./secret", r"a\secret"),
+            (r"\\?\C:\/", ""),
+            (r"\\?\C:\//", ""),
+            (r"\\?\C:\a/C:/secret", "a\\C\u{f03a}\\secret"),
+            (r"\\?\UNC\srv\share\/x/y/secret", r"x\y\secret"),
+            ("old.", "old."),
+            ("a b ", "a b "),
+            ("a/C:x", "a\\C\u{f03a}x"),
+        ] {
+            assert_eq!(
+                clamp_basis_to_module(Path::new(given), root, root),
+                root.join(name),
+                "{given:?}"
+            );
+        }
+    }
+
+    /// The one join of a client's name onto the module, for a root in either
+    /// form.
+    #[cfg(windows)]
+    #[test]
+    fn a_joined_name_stays_below_the_module() {
+        for root in [r"C:\srv\mod.", r"\\?\C:\srv\mod."] {
+            let root = std::path::Path::new(root);
+            for (name, below) in [
+                ("a/f", r"a\f"),
+                ("a/./f", r"a\f"),
+                (r"a\.\f", r"a\f"),
+                ("a//f", r"a\f"),
+                (r"a\\f", r"a\f"),
+                (r"C:\x", "C\u{f03a}\\x"),
+                ("C:x", "C\u{f03a}x"),
+                (r"\x", "x"),
+                (r"\\srv\share\x", r"srv\share\x"),
+                (r"..\x", "x"),
+                (r"a\..\..\x", "x"),
+                (r"\\?\/..\/..\/..\x", "x"),
+                ("f::$DATA", "f\u{f03a}\u{f03a}$DATA"),
+                ("", ""),
+            ] {
+                assert_eq!(
+                    join_module_relative(root, name),
+                    root.join(below),
+                    "{name:?} below {root:?}"
+                );
+            }
+        }
+        // As text, because `Path` equality skips a `.` part: only `/./` is a
+        // place where `--relative` splits.
+        let text = |name| join_module_relative(std::path::Path::new("C:/m"), name);
+        for (name, joined) in [
+            ("a/./f", "C:/m/a/./f"),
+            (r"a\.\f", "C:/m/a/f"),
+            (r"a\\f", "C:/m/a/f"),
+            (r".\f", "C:/m/f"),
+            (r"a\", "C:/m/a"),
+            (r"a\x\..\.\f", "C:/m/a/f"),
+        ] {
+            assert_eq!(text(name).as_os_str(), joined, "{name:?}");
+        }
+    }
+
+    /// Outside Windows `:` and `\` are bytes of a name, and the join adds
+    /// nothing but one `/`.
+    #[cfg(unix)]
+    #[test]
+    fn a_joined_name_keeps_its_bytes_on_unix() {
+        use std::os::unix::ffi::OsStrExt;
+
+        for name in [&b"C:\\x"[..], b"f::$DATA", b"a\\..\\x/", b"\xff"] {
+            let joined = join_module_relative(
+                std::path::Path::new("/srv/mod"),
+                std::ffi::OsStr::from_bytes(name),
+            );
+            assert_eq!(
+                joined.as_os_str().as_bytes(),
+                [&b"/srv/mod/"[..], name].concat()
+            );
+        }
+    }
+
+    /// A rule that hides a file also hides it from an option that names it in
+    /// a way only Windows resolves.
+    #[cfg(windows)]
+    #[test]
+    fn a_hidden_rule_file_is_refused_under_every_spelling() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(temp.path().join("hid")).expect("create directory");
+        std::fs::write(temp.path().join("hid/rules"), "- x\n").expect("write rules");
+        let literal = fast_io::literal_path(temp.path()).expect("literal root");
+        let plain = fast_io::plain_path(&literal);
+        let hide = [FilterRuleWireFormat::exclude("/hid/rules".to_owned())];
+        for root in [&*literal, &*plain] {
+            for name in [
+                r"hid/rules",
+                r"hid\rules",
+                r"x\..\hid\rules",
+                r".\hid\rules",
+                r"hid\.\rules",
+                r"hid\\rules",
+            ] {
+                let args = [format!("--exclude-from={name}")];
+                assert!(
+                    matches!(
+                        build_argv_filter_rules(&args, &hide, root),
+                        Err(ArgvFilterRefusal::Rejected)
+                    ),
+                    "{name} below {root:?}"
+                );
+            }
+        }
+    }
+
+    /// The canonical root is a `\\?\` path and the operand is not. Compared as
+    /// they stand, a destination that does not exist yet would count as the
+    /// module root, and `../01` would name another directory.
+    #[cfg(windows)]
+    #[test]
+    fn a_new_destination_is_found_below_the_literal_module_root() {
+        let root = std::path::Path::new(r"\\?\C:\srv\mod.");
+        let dest = std::path::Path::new("C:/srv/mod./sub/new/");
+        assert_eq!(
+            destination_below_root(dest, root),
+            std::path::Path::new(r"sub\new")
+        );
+        assert_eq!(
+            clamp_basis_to_module(std::path::Path::new("../01"), dest, root),
+            std::path::Path::new(r"\\?\C:\srv\mod.\sub\01")
+        );
+    }
+
+    /// A name from the client's options reads no file outside the module.
+    #[cfg(windows)]
+    #[test]
+    fn a_client_filter_file_does_not_leave_the_module() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let module = temp.path().join("mod");
+        std::fs::create_dir(&module).expect("create module");
+        std::fs::write(module.join("rules"), "- in\n").expect("write rules");
+        let outside = temp.path().join("outside");
+        std::fs::write(&outside, "- out\n").expect("write outside");
+        let root = fast_io::literal_path(&module).expect("literal root");
+        assert!(open_module_file(&root, "rules").is_ok());
+        for name in [
+            r"..\outside",
+            outside.to_str().expect("UTF-8 path"),
+            "rules::$DATA",
+        ] {
+            let refused = open_module_file(&root, name)
+                .err()
+                .map(|error| error.kind());
+            assert_eq!(refused, Some(std::io::ErrorKind::NotFound), "{name}");
+        }
     }
 
     #[cfg(target_os = "windows")]

@@ -1317,7 +1317,10 @@ mod server_config_reference_dirs {
         .unwrap();
 
         assert!(server_config.flags.backup);
-        assert_eq!(server_config.backup_dir.as_deref(), Some("/bak"));
+        assert_eq!(
+            server_config.backup_dir.as_deref(),
+            Some(std::path::Path::new("/bak"))
+        );
         assert_eq!(server_config.backup_suffix.as_deref(), Some(".old"));
     }
 

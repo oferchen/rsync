@@ -397,7 +397,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to create symlink {} -> {}: {}",
-                    link_path.display(),
+                    self.shown(&link_path).display(),
                     target.display(),
                     e
                 );
@@ -605,7 +605,7 @@ impl ReceiverContext {
             let mut pre_replace_meta: Option<fast_io::EntryMetadata> = None;
 
             // upstream: generator.c:2002 - quick_check_ok(FT_SYMLINK, ...)
-            if let Ok(existing_target) = std::fs::read_link(&link_path) {
+            if let Ok(existing_target) = fast_io::read_link_target(&link_path) {
                 if existing_target == *target {
                     // upstream: generator.c:2002-2006 - the up-to-date branch
                     // still calls `itemize(fname, file, ndx, 0, &sx, 0, 0, NULL)`.
@@ -724,7 +724,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to create symlink {} -> {}: {}",
-                    link_path.display(),
+                    self.shown(&link_path).display(),
                     target.display(),
                     e
                 );
@@ -995,7 +995,7 @@ impl ReceiverContext {
                     Recv,
                     1,
                     "failed to resolve deferred hardlink {}: {}",
-                    path.display(),
+                    self.shown(&path).display(),
                     err
                 );
             }
@@ -1214,7 +1214,7 @@ impl ReceiverContext {
                     &entry_name,
                     leader_idx as i32,
                     leader_idx as i32,
-                    &leader_path.display().to_string(),
+                    &self.shown(&leader_path).display().to_string(),
                 );
 
                 if linked_at_once.is_none() {
@@ -1436,7 +1436,7 @@ impl ReceiverContext {
                     1,
                     "{} => {}",
                     relative_path.display(),
-                    leader_path.display()
+                    self.shown(&leader_path).display()
                 );
             }
 
@@ -1541,6 +1541,7 @@ fn create_windows_symlink(target: &Path, link_path: &Path) -> std::io::Result<()
         Some(parent) => parent.join(target),
         None => target.to_path_buf(),
     };
+    let resolved = fast_io::literal_path(&resolved)?;
     let is_dir = matches!(fs::metadata(&resolved), Ok(meta) if meta.file_type().is_dir());
     if is_dir {
         fast_io::create_directory_symlink_or_junction(target, link_path).map(|_| ())

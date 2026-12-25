@@ -872,7 +872,7 @@ impl GeneratorContext {
             protocol::flist::ProcessRole::Sender,
             &self.file_list.as_slice()[..count],
             self.incremental.ndx_map.first_ndx_start(),
-            Some(&self.source_bases[..count.min(self.source_bases.len())]),
+            Some(&self.shown_source_bases(0..count.min(self.source_bases.len()))),
             true,
         );
         protocol::flist::trace_send_file_list_done();
@@ -1044,11 +1044,7 @@ impl GeneratorContext {
             protocol::flist::ProcessRole::Sender,
             &self.file_list.as_slice()[segment.flist_start..end],
             seg_ndx_start,
-            Some(
-                self.source_bases
-                    .get(segment.flist_start..end)
-                    .unwrap_or(&[]),
-            ),
+            Some(&self.shown_source_bases(segment.flist_start..end)),
             true,
         );
 

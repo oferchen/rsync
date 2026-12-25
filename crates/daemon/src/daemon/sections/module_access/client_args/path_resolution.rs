@@ -83,6 +83,9 @@ fn extract_module_relative_paths(client_args: &[String], module_name: &str) -> V
 /// symlink where upstream follows it and ships the directory's CONTENTS.
 /// Delegating to the shared `sanitize_path` keeps the two from drifting again.
 ///
+/// The result is the name as this platform stores it, so on Windows it names
+/// neither a drive nor a data stream.
+///
 /// The empty string, not `"."`, means "collapsed to nothing" here; upstream
 /// spells that case `"."` (`util1.c:1301-1303`) and the callers below turn the
 /// empty string into the module root, which is the same destination.
@@ -116,30 +119,73 @@ fn extract_module_relative_paths(client_args: &[String], module_name: &str) -> V
 /// `relative_paths` from their one caller and pass it straight through, so
 /// there is no second place where a `.` component could be dropped.
 fn collapse_module_relative(tail: &str, relative_paths: bool) -> String {
-    // Inspects `/` ONLY. `tail` is a peer-supplied wire path, and the wire is
-    // `/`-separated on every host (upstream `pathjoin()`); upstream's own
-    // `sanitize_path` tests `== '/'` at every separator check and has no `\`
-    // arm at all, so a `\` is copied through as an ordinary byte of the
-    // component. On Unix `\` is a legal filename byte: treating it as a
-    // separator silently relocates a legitimately-named file - `a\b` becomes
-    // `a/b` - and strips a trailing one. Contrast the `module_path` checks
-    // below, which DO accept `\` because they inspect an operator-configured
-    // LOCAL path that may legitimately be Windows-style. `sanitize_path`
-    // inspects only the ASCII `/` and `.` bytes, so it upholds that policy.
+    // Outside Windows only `/` separates, as in upstream's `sanitize_path`,
+    // which tests `== '/'` at every separator check. There `\` is a legal byte
+    // of a name: reading it as a separator would relocate a file named `a\b`.
+    //
+    // On Windows a `\` separates too once the path is opened. Here it is folded
+    // only when the tail has a `..`, which must not climb: a wildcard is not
+    // expanded yet, and `\` escapes in it. `join_module_relative` folds the rest.
     //
     // upstream: `util1.c:1238` `drop_dot_dirs = !relative_paths || !(flags &
     // SP_KEEP_DOT_DIRS)`. The daemon's `options.c:2414` call always passes
     // `SP_KEEP_DOT_DIRS`, so the surviving condition is `!relative_paths`.
+    let tail = climbing_separators(tail);
     let collapsed = if relative_paths {
-        filters::sanitize_path::sanitize_path_keep_dot_dirs(tail)
+        filters::sanitize_path::sanitize_path_keep_dot_dirs(&tail)
     } else {
-        filters::sanitize_path::sanitize_path(tail)
+        filters::sanitize_path::sanitize_path(&tail)
     };
     if collapsed == "." {
         String::new()
     } else {
-        collapsed
+        protocol::flist::stored_name(&collapsed).into_owned()
     }
+}
+
+/// [`as_opened`] for a name in which a `..` would climb on this platform, else
+/// `name`.
+///
+/// On Windows a `..` behind a `\` climbs once the path is opened, but
+/// `sanitize_path()` folds only what `/` separates. The name is split as text:
+/// `Path` reads no `/` in a name that begins with `\\?\`.
+fn climbing_separators(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.split(['/', '\\']).any(|part| part == "..") {
+        as_opened(name)
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
+}
+
+/// Returns `name` with only `/` as separator, as this platform opens it.
+///
+/// On Windows `hid\.\f` and `hid\\f` open `hid/f`, and a rule must be asked
+/// about that name. A `.` or empty part next to a `\` is dropped here. One
+/// between two `/` stays for `sanitize_path()`, because `/./` is where
+/// `--relative` splits, and `\.\` must not become such a place. Not for a
+/// pattern, where `\` escapes.
+///
+/// A last `\` is dropped too: `dir\` names the directory and, unlike `dir/`,
+/// does not ask for its contents.
+/// upstream: flist.c:2831-2845 send_file_list()
+fn as_opened(name: &str) -> std::borrow::Cow<'_, str> {
+    if !cfg!(windows) || !name.contains('\\') {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let parts: Vec<String> = name
+        .split('/')
+        .map(|part| {
+            if !part.contains('\\') {
+                return part.to_owned();
+            }
+            let named: Vec<&str> = part
+                .split('\\')
+                .filter(|name| !matches!(*name, "" | "."))
+                .collect();
+            named.join("/")
+        })
+        .collect();
+    std::borrow::Cow::Owned(parts.join("/"))
 }
 
 /// Resolves the receiver's on-disk destination directory from the client's
@@ -328,7 +374,18 @@ fn module_root_dotdir(module_path: &std::path::Path) -> std::path::PathBuf {
 ///
 /// An empty `tail` yields the module root with exactly one trailing separator,
 /// which is the dotdir spelling `module_root_dotdir` needs.
-fn join_module_relative(module_path: &std::path::Path, tail: &str) -> std::path::PathBuf {
+///
+/// Every name from a client that is opened below the module is joined here:
+/// operands, wildcard matches, option directories and filter files. On Windows
+/// `PathBuf::join` would let a `tail` such as `\x` or `C:\x` replace the module.
+/// Here it can neither do that nor climb.
+fn join_module_relative(
+    module_path: &std::path::Path,
+    tail: impl AsRef<std::ffi::OsStr>,
+) -> std::path::PathBuf {
+    let tail = tail.as_ref();
+    #[cfg(windows)]
+    let (module_path, tail) = &windows_module_join(module_path, &tail.to_string_lossy());
     let mut buf = module_path.as_os_str().to_owned();
     if !buf
         .as_encoded_bytes()
@@ -339,6 +396,34 @@ fn join_module_relative(module_path: &std::path::Path, tail: &str) -> std::path:
     }
     buf.push(tail);
     std::path::PathBuf::from(buf)
+}
+
+/// The two halves of [`join_module_relative`] in the form Windows joins safely.
+///
+/// A `\\?\` root reads only `\` as a separator and takes no `.` or empty part.
+/// Below any other root a `/./` stays, because `--relative` splits there.
+#[cfg(windows)]
+fn windows_module_join(root: &std::path::Path, tail: &str) -> (std::path::PathBuf, String) {
+    use std::path::Component;
+
+    let literal = matches!(
+        root.components().next(),
+        Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim()
+    );
+    let tail = as_opened(tail);
+    let sanitized = if literal {
+        filters::sanitize_path::sanitize_path(&tail)
+    } else {
+        filters::sanitize_path::sanitize_path_keep_dot_dirs(&tail)
+    };
+    let name = protocol::flist::stored_name(&sanitized);
+    let name = name.trim_start_matches(['/', '\\']);
+    let name = if name == "." { "" } else { name };
+    if literal {
+        (root.join(""), name.replace('/', "\\"))
+    } else {
+        (root.to_path_buf(), name.to_owned())
+    }
 }
 
 /// Returns `true` if `tail` contains a shell glob metacharacter recognised
@@ -431,7 +516,7 @@ fn expand_relative_glob(base: &std::path::Path, tail: &str) -> Vec<std::path::Pa
         let mut next = Vec::new();
         if tail_has_glob_metachar(segment) {
             for dir in &current {
-                let entries = match std::fs::read_dir(dir) {
+                let entries = match fast_io::literal_path(dir).and_then(std::fs::read_dir) {
                     Ok(it) => it,
                     Err(_) => continue,
                 };
@@ -444,7 +529,7 @@ fn expand_relative_glob(base: &std::path::Path, tail: &str) -> Vec<std::path::Pa
                         // there is no leading-dot special case). read_dir()
                         // never yields `.`/`..`, so no explicit skip is needed.
                         if glob_match_segment(segment, name_str) {
-                            next.push(dir.join(&name));
+                            next.push(join_module_relative(dir, name_str));
                         }
                     }
                 }
@@ -452,7 +537,7 @@ fn expand_relative_glob(base: &std::path::Path, tail: &str) -> Vec<std::path::Pa
             next.sort();
         } else {
             for dir in &current {
-                next.push(dir.join(segment));
+                next.push(join_module_relative(dir, segment));
             }
         }
         if next.is_empty() {
@@ -530,26 +615,31 @@ fn clamp_basis_to_module(
 /// `sanitize_path(NULL, path, NULL, depth, SP_DEFAULT)`, whose `NULL` rootdir
 /// is `module_dir`.
 ///
-/// The port is handed rootdir `/` and `module_dir` is joined on natively. On
-/// Unix that is byte-identical - `util1.c:1256` puts exactly one `/` after
-/// `module_dir` - and on Windows it keeps the platform separator, which a
-/// verbatim `\\?\` module path needs because it does not read `/` as one.
+/// The port is handed rootdir `/` and [`join_module_relative`] puts
+/// `module_dir` in its place, with exactly one separator after it
+/// (`util1.c:1256`).
 ///
 /// upstream: `util1.c:1242` picks the rooted arm on the literal byte
 /// `*p == '/'`, not on a platform notion of absoluteness, which is why this
 /// takes the wire spelling rather than a `Path`.
+///
+/// On Windows the peer's `:` is replaced as in a transferred name, because a
+/// relative value such as `./C:/x` would come back naming a drive.
 fn sanitize_operator_path(
     peer: &[u8],
     module_dir: &std::path::Path,
     depth: usize,
 ) -> std::path::PathBuf {
-    let sanitized = filters::sanitize_path::sanitize_path_rooted(
-        &filters::pattern_path(peer),
-        std::path::Path::new("/"),
-        depth,
-    );
+    let peer = filters::pattern_path(peer);
+    #[cfg(windows)]
+    let peer = std::path::PathBuf::from(&*protocol::flist::stored_name(&peer.to_string_lossy()));
+    let sanitized =
+        filters::sanitize_path::sanitize_path_rooted(&peer, std::path::Path::new("/"), depth);
     match sanitized.strip_prefix("/") {
-        Ok(tail) => module_dir.join(tail.components().collect::<std::path::PathBuf>()),
+        Ok(tail) => join_module_relative(
+            module_dir,
+            tail.components().collect::<std::path::PathBuf>(),
+        ),
         Err(_) => sanitized,
     }
 }
@@ -561,6 +651,10 @@ fn sanitize_operator_path(
 /// a peer cannot name a drive the module does not contain, and a `C:pdir`
 /// cannot survive as a relative value that `Path::join` would later let
 /// replace the anchor.
+///
+/// The result has the same spelling when it is read again. A name after
+/// `\\?\` may start with `/`, and `//x/y/secret` would be read as `secret` on
+/// the share `x/y`.
 fn wire_spelling(path: &std::path::Path) -> Vec<u8> {
     #[cfg(unix)]
     {
@@ -581,7 +675,8 @@ fn wire_spelling(path: &std::path::Path) -> Vec<u8> {
                     if !out.is_empty() && !out.ends_with('/') {
                         out.push('/');
                     }
-                    out.push_str(&other.as_os_str().to_string_lossy());
+                    let name = other.as_os_str().to_string_lossy();
+                    out.push_str(name.trim_start_matches('/'));
                 }
             }
         }
@@ -716,18 +811,21 @@ fn destination_below_root(
             .filter(|c| matches!(c, std::path::Component::Normal(_)))
             .collect();
     }
-    if let Ok(relative) = resolve_base.strip_prefix(module_root_canonical) {
+    // Both sides in the plain form: the canonical root is a `\\?\` path on
+    // Windows and the destination is not, which would never be a prefix.
+    let root = fast_io::plain_path(module_root_canonical);
+    if let Ok(relative) = fast_io::plain_path(resolve_base).strip_prefix(&root) {
         return relative.to_path_buf();
     }
     // `resolve_base` can carry an uncanonicalised spelling of the same tree
     // when the module path is reached through a symlink, so compare canonical
     // forms before giving up.
-    resolve_base
-        .canonicalize()
+    fast_io::literal_path(resolve_base)
+        .and_then(std::fs::canonicalize)
         .ok()
         .and_then(|canonical| {
-            canonical
-                .strip_prefix(module_root_canonical)
+            fast_io::plain_path(&canonical)
+                .strip_prefix(&root)
                 .map(std::path::Path::to_path_buf)
                 .ok()
         })

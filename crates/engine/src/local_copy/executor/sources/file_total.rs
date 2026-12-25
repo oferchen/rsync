@@ -51,7 +51,7 @@ pub(super) fn listed_operands(context: &CopyContext, plan: &LocalCopyPlan) -> Ve
                     Err(_) => continue,
                 }
             }
-            Err(_) if context.delete_missing_args_enabled() => None,
+            Err(_) if context.delete_missing_args_enabled() && !source.leaves_base() => None,
             Err(_) => continue,
         };
         let is_dir = file_type.is_some_and(|file_type| file_type.is_dir());

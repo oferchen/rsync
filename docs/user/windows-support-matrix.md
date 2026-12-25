@@ -108,6 +108,22 @@ it with the same rules:
   so `src\d*\` copies the contents of every matching directory.
 - `\` is a path separator, not an escape. Write a literal `[` as `[[]`.
 
+### Notes on names that end in a dot or a space
+
+NTFS can hold `report`, `report.` and `report ` side by side, but Windows drops
+the last dot or space from an ordinary path, so most programs open `report` for
+all three. A push or pull keeps them apart, as rsync does under Cygwin:
+
+- A transferred file or directory gets exactly the name that was sent. This
+  includes device names: a file named `NUL` becomes a file.
+- Operands and directory options are taken as written: `d.` is not `d`.
+- An option that names a device, such as `--log-file=NUL`, still means the
+  device.
+- Explorer and most programs cannot open such a file. In `cmd.exe`,
+  `del "\\?\C:\dir\report."` removes it.
+
+A local copy does not do this yet.
+
 ### Notes on `--devices`, `--specials`, `-D`
 
 Native (non-Cygwin) Windows has no kernel API to create a Unix device
@@ -234,7 +250,7 @@ Tracking tasks:
 - Parent: **#2869** (Windows real-world parity series).
 - WPC-V.1-5 audits: this revision.
 - WPC-3 / WPC-4 follow-up: PR #5564 (`--xattrs` preflight gate).
-- WPC-5 / WPC-6 follow-up: PR #5575 (`to_extended_path` helper).
+- WPC-5 / WPC-6 follow-up: PR #5575 (long-path prefix, now `fast_io::literal_path`).
 - WPC-8 / WPC-9 follow-up: PR #5579 (reparse-point classifier), PR #5583
   (RAII fixture helpers), PR #5592 (reparse-data parser), plus this
   revision (symlink + junction transfer round-trip at

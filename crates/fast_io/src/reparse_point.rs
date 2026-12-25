@@ -20,7 +20,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
 
-use crate::to_extended_path;
+use crate::literal_path;
 
 /// Largest `REPARSE_DATA_BUFFER` the kernel returns
 /// (`MAXIMUM_REPARSE_DATA_BUFFER_SIZE`, `winnt.h`).
@@ -32,7 +32,7 @@ pub const MAXIMUM_DATA_SIZE: usize = 16 * 1024;
 /// point and `FILE_FLAG_BACKUP_SEMANTICS` lets directories (junctions,
 /// directory symlinks, mount points) open too. Only `FILE_READ_ATTRIBUTES`
 /// is requested, and read and write sharing stay allowed so a concurrent
-/// enumerator is never blocked. The path goes through [`to_extended_path`]
+/// enumerator is never blocked. The path goes through [`literal_path`]
 /// so entries past `MAX_PATH` stay reachable.
 ///
 /// # Errors
@@ -43,7 +43,7 @@ pub fn open(path: &Path) -> io::Result<File> {
         .access_mode(FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(to_extended_path(path))
+        .open(literal_path(path)?)
 }
 
 /// Reads the reparse data of an entry opened with [`open`]

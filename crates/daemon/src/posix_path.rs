@@ -281,9 +281,20 @@ pub(crate) fn resolve_daemon_path(value: &Path) -> io::Result<PathBuf> {
 /// upstream splits a `/./` inside-chroot marker off the configured string
 /// before any of it is opened (clientserver.c:897-918), so only the part
 /// before the marker goes through the mapping and the marker survives for the
-/// chroot split; the inner part stays relative to it.
-pub(crate) fn resolve_module_path(value: &Path) -> io::Result<PathBuf> {
-    resolve_module_path_with(value, resolve_daemon_path)
+/// chroot split; the inner part stays relative to it. Without `use_chroot`
+/// the marker has no meaning.
+///
+/// The result has the form that opens exactly the directory it names
+/// ([`fast_io::literal_path`]). The session joins every name to it, so this is
+/// the one conversion of the module root.
+pub(crate) fn resolve_module_path(value: &Path, use_chroot: bool) -> io::Result<PathBuf> {
+    let resolve =
+        |path: &Path| Ok(fast_io::literal_path(&resolve_daemon_path(path)?)?.into_owned());
+    if use_chroot {
+        resolve_module_path_with(value, resolve)
+    } else {
+        resolve(value)
+    }
 }
 
 /// [`resolve_module_path`] over the given `resolve` step.
@@ -722,6 +733,29 @@ mod tests {
         assert_eq!(
             resolved.expect_err("unresolvable").kind(),
             io::ErrorKind::NotFound
+        );
+    }
+
+    /// The root keeps the dot at its end, and the marker stays where the chroot
+    /// split looks for it. Without a chroot it would only be a directory `.`,
+    /// which the literal form does not resolve.
+    #[cfg(windows)]
+    #[test]
+    fn a_module_path_is_resolved_to_its_literal_form() {
+        let resolved = |value: &str, use_chroot| {
+            resolve_module_path(Path::new(value), use_chroot)
+                .expect("resolves")
+                .into_os_string()
+        };
+        assert_eq!(resolved(r"C:\srv\mod.", false), r"\\?\C:\srv\mod.");
+        assert_eq!(resolved("C:/srv/mod.", true), r"\\?\C:\srv\mod.");
+        assert_eq!(
+            resolved("C:/outer./sub/./in/ner.", true),
+            r"\\?\C:\outer.\sub/./in/ner."
+        );
+        assert_eq!(
+            resolved("C:/outer./sub/./in/ner.", false),
+            r"\\?\C:\outer.\sub\in\ner."
         );
     }
 

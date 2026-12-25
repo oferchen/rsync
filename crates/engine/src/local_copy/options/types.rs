@@ -111,6 +111,19 @@ impl ReferenceDirectory {
         &self.path
     }
 
+    /// The basis with a rooted path in the form that opens exactly the
+    /// directory it names, see [`fast_io::literal_path`].
+    ///
+    /// # Errors
+    ///
+    /// Same as [`fast_io::literal_path`].
+    pub fn literal(&self) -> std::io::Result<Self> {
+        Ok(Self {
+            path: fast_io::literal_unless_relative(&self.path)?.into_owned(),
+            ..self.clone()
+        })
+    }
+
     /// Anchors the basis on `curr_dir`, the directory the receiver writes
     /// into.
     ///

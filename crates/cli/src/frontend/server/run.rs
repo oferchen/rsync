@@ -788,7 +788,7 @@ where
         .as_deref()
         .map(|dir| &dir[backup_dir_dot_prefix_len(dir.as_bytes())..])
         .filter(|dir| !dir.is_empty())
-        .map(str::to_owned);
+        .map(std::path::PathBuf::from);
     // upstream: options.c:2502-2503,2536-2540 - without a usable backup dir the
     // suffix ("" by default once --backup-dir was given) must be non-empty.
     // Only a server sender is exempt (`!am_server || !am_sender`).

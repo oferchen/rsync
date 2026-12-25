@@ -3033,6 +3033,27 @@ fn del_stats_late_with_delete_and_stats() {
     assert!(ctx.should_send_del_stats());
 }
 
+/// upstream: flist.c:2951-2957 - a list entry that is refused fails its
+/// `link_stat`. It did not vanish: that would give exit 24 and let `--delete`
+/// remove the copy of a file the line may name.
+#[test]
+fn a_refused_list_entry_is_a_failed_link_stat() {
+    let mut ctx = GeneratorContext::new_for_test(&test_handshake(), test_config());
+    let missing = io::Error::from_raw_os_error(2);
+    ctx.report_files_from_refusal(Path::new("/src/x"), &missing);
+
+    let [(super::protocol_io::SenderDiagnostic::ErrorXfer, text)] =
+        &ctx.pending_flist_diagnostics[..]
+    else {
+        panic!("one FERROR_XFER line");
+    };
+    assert_eq!(
+        text,
+        "rsync: [sender] link_stat \"/src/x\" failed: No such file or directory (2)\n"
+    );
+    assert_eq!(ctx.io_error(), io_error_flags::IOERR_GENERAL);
+}
+
 #[test]
 fn record_io_error_not_found_sets_vanished() {
     let handshake = test_handshake();
@@ -5152,8 +5173,8 @@ mod files_from {
             *counts.entry(entry.name().to_string()).or_insert(0) += 1;
         }
 
-        let subdir_name = nested.strip_prefix(&src).unwrap().to_string_lossy();
-        let subdir_count = counts.get(subdir_name.as_ref()).copied().unwrap_or(0);
+        // A listed name has `/` on every platform, so both spell it alike.
+        let subdir_count = counts.get("dir/subdir").copied().unwrap_or(0);
         assert_eq!(
             subdir_count, 2,
             "explicit dir that is also an implied parent must emit twice like \
@@ -5161,16 +5182,143 @@ mod files_from {
         );
 
         // The child file must still be present so the receiver can transfer it.
-        let child_name = nested
-            .join("child.txt")
-            .strip_prefix(&src)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
         assert!(
-            counts.contains_key(&child_name),
+            counts.contains_key("dir/subdir/child.txt"),
             "child.txt must remain in the file list, got {counts:?}"
         );
+    }
+
+    /// Under `-R` an operand with a drive is sent under its whole text. The
+    /// names in the list are the ones `-v` and `-i` print, so both spellings
+    /// of the operand give the same names, for its parents and contents too.
+    #[cfg(windows)]
+    #[test]
+    fn a_relative_operand_with_a_drive_has_slashes_in_all_its_names() {
+        let temp_dir = TempDir::new().unwrap();
+        let dir = temp_dir.path().join("out").join("d.d");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f"), b"payload").unwrap();
+        let native = dir.to_str().unwrap().to_owned();
+        let slashed = native.replace('\\', "/");
+        for operand in [&native, &slashed] {
+            let mut config = test_config();
+            config.flags.relative = true;
+            config.flags.recursive = true;
+            let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+            ctx.build_file_list(&[PathBuf::from(operand)]).unwrap();
+            let names: Vec<String> = ctx
+                .file_list()
+                .iter()
+                .map(|entry| entry.path().display().to_string())
+                .collect();
+            let parent = slashed.strip_suffix("/d.d").unwrap();
+            for wanted in [parent, &slashed, &format!("{slashed}/f")] {
+                assert!(
+                    names.iter().any(|name| name == wanted),
+                    "{operand}: {wanted} is not in {names:?}"
+                );
+            }
+            assert!(
+                !names.iter().any(|name| name.contains('\\')),
+                "{operand}: {names:?}"
+            );
+        }
+    }
+
+    /// The list is opened below the `\\?\` form of the source directory. The
+    /// messages name the directory as the user wrote it, with `/`.
+    #[cfg(windows)]
+    #[test]
+    fn a_listed_directory_that_cannot_be_entered_is_named_in_its_plain_form() {
+        const MISSING: &str = "No such file or directory (2)";
+        let temp_dir = TempDir::new().unwrap();
+        std::fs::create_dir(temp_dir.path().join("src")).unwrap();
+        let native = temp_dir.path().to_str().unwrap().to_owned();
+        let slashed = native.replace('\\', "/");
+        for root in [&native, &slashed] {
+            let build = |src: PathBuf| {
+                let mut config = test_config();
+                config.flags.relative = true;
+                let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+                let entry = super::filters::split_files_from_entry(&src, b"nodir/./f", true);
+                let built = ctx.build_file_list_with_base(&src, &[entry]);
+                (built, ctx.pending_flist_diagnostics)
+            };
+
+            // The source directory itself: the run ends.
+            let (built, _) = build(Path::new(root).join("nosrc"));
+            let error = built.expect_err("the source directory is missing");
+            let failed = super::FilesFromBaseError::of(&error).expect("a change_dir failure");
+            assert_eq!(
+                failed.to_string(),
+                format!("change_dir \"{slashed}/nosrc\" failed: {MISSING}"),
+                "{root}"
+            );
+
+            // The directory part of a line: the line is skipped.
+            let (built, diagnostics) = build(Path::new(root).join("src"));
+            assert_eq!(built.expect("the run goes on"), 0, "{root}");
+            let lines: Vec<&str> = diagnostics.iter().map(|(_, text)| &**text).collect();
+            assert_eq!(
+                lines,
+                [format!(
+                    "rsync: [sender] change_dir \"{slashed}/src/nodir\" failed: {MISSING}\n"
+                )],
+                "{root}"
+            );
+        }
+    }
+
+    /// `/` sorts before `.` and `A`, `\` after them. The receiver numbers the
+    /// files in the order of the bytes sent, so a name with `\` in it would
+    /// give the wrong file. It also drops a repeated name, but only when both
+    /// stand side by side.
+    ///
+    /// upstream: flist.c:3587-3598 - without incremental recursion the sender
+    /// leaves the repeated name in the list.
+    #[test]
+    fn a_listed_name_has_a_slash_in_the_list_and_on_the_wire() {
+        let temp_dir = TempDir::new().unwrap();
+        let src = temp_dir.path().join("src");
+        std::fs::create_dir_all(src.join("dir/sub")).unwrap();
+        for name in ["dir/file", "dir/sub/f", "dir.x", "dirA"] {
+            std::fs::write(src.join(name), name).unwrap();
+        }
+        let mut config = test_config();
+        config.args = vec![OsString::from(&src)];
+        config.flags.relative = true;
+        config.flags.recursive = true;
+        let mut ctx = GeneratorContext::new_for_test(&test_handshake(), config);
+        // `dir/file` comes from the list and from the walk of `dir`.
+        let entries = files_from_entries(
+            &src,
+            ["dirA", "dir/file", "dir.x", "dir"]
+                .map(|name| src.join(name))
+                .to_vec(),
+        );
+        ctx.build_file_list_with_base(&src, &entries).unwrap();
+
+        let mut names: Vec<&str> = ctx
+            .file_list()
+            .iter()
+            .map(protocol::flist::FileEntry::name)
+            .collect();
+        assert!(names.len() > 6, "`dir/file` is listed twice: {names:?}");
+        // How often a name is repeated is not the point here.
+        names.dedup();
+        assert_eq!(
+            names,
+            ["dir.x", "dirA", "dir", "dir/file", "dir/sub", "dir/sub/f"]
+        );
+
+        let mut wire = Vec::new();
+        ctx.send_file_list(&mut wire).unwrap();
+        // Each entry leaves out the prefix it shares with the one before.
+        let sent = |part: &[u8]| wire.windows(part.len()).any(|bytes| bytes == part);
+        assert!(sent(b"/file"), "{wire:?}");
+        assert!(sent(b"sub"), "{wire:?}");
+        // A single `\` proves nothing: a byte of a time can have its value.
+        assert!(!sent(br"\file"), "{wire:?}");
     }
 
     #[test]
@@ -5696,26 +5844,19 @@ mod files_from {
         let mut ctx = GeneratorContext::new_for_test(&handshake, config);
         ctx.build_file_list(&[src_dir]).unwrap();
 
-        // The stored `name()` uses native OS separators; compare against
-        // a platform-appropriate join so Windows backslashes do not trip
-        // the assertion. The on-wire form is normalised to `/` by
-        // `name_bytes()`, but `name()` returns the raw `PathBuf`.
+        // A listed name has `/` on every platform, as in messages.
         let names: Vec<&str> = ctx
             .file_list()
             .iter()
             .map(protocol::flist::FileEntry::name)
             .collect();
-        let expected_child = std::path::PathBuf::from("payload")
-            .join("file.txt")
-            .to_string_lossy()
-            .into_owned();
         assert!(
             names.contains(&"payload"),
             "expected 'payload' entry in {names:?}"
         );
         assert!(
-            names.contains(&expected_child.as_str()),
-            "expected {expected_child:?} in {names:?}"
+            names.contains(&"payload/file.txt"),
+            "expected 'payload/file.txt' in {names:?}"
         );
         assert!(
             !names.contains(&"."),
@@ -9085,6 +9226,75 @@ fn entry_names(ctx: &GeneratorContext) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Two operands can name one directory in two spellings. Both open the same
+/// literal path, so an entry must be shown through the operand it came from:
+/// otherwise a row or an error names a path the user never typed.
+#[cfg(windows)]
+#[test]
+fn each_spelling_of_one_source_directory_is_shown_for_its_own_files() {
+    let handshake = test_handshake_with_protocol(32);
+    let mut ctx = GeneratorContext::new_for_test(&handshake, test_config());
+    let absolute = std::env::current_dir().unwrap().join("src");
+    let slashes = PathBuf::from(absolute.to_str().unwrap().replace('\\', "/"));
+    let spellings = [PathBuf::from("src"), absolute, slashes];
+
+    for (given, name) in spellings.iter().zip(["a.", "b.", "c."]) {
+        let (_, path) = ctx.open_literally(given.clone(), given.join(name)).unwrap();
+        assert!(path.to_str().unwrap().starts_with(r"\\?\"), "{path:?}");
+        assert_eq!(ctx.shown(&path).as_os_str(), given.join(name).as_os_str());
+        ctx.push_file_item(
+            protocol::flist::FileEntry::new_file(name.into(), 1, 0o644),
+            path,
+        );
+    }
+
+    for (ndx, (given, name)) in spellings.iter().zip(["a.", "b.", "c."]).enumerate() {
+        assert_eq!(
+            ctx.source_prefix_for(ndx).unwrap().as_os_str(),
+            given.join(name).as_os_str()
+        );
+        let path = ctx.reconstruct_source_path(ndx);
+        assert!(path.to_str().unwrap().ends_with(name), "{path:?}");
+        assert_eq!(
+            ctx.shown_source(ndx, &path).as_os_str(),
+            given.join(name).as_os_str()
+        );
+    }
+}
+
+/// A sub-list scanned on demand takes the source directory of its parent, so
+/// its files are shown in the user's spelling too.
+#[cfg(windows)]
+#[test]
+fn a_file_of_a_lazily_scanned_directory_is_shown_as_the_user_wrote_it() {
+    use protocol::CompatibilityFlags;
+
+    let temp = create_test_structure(&["src/d/f"]);
+    let given = PathBuf::from(format!(
+        "{}/src/",
+        temp.path().to_str().unwrap().replace('\\', "/")
+    ));
+    let mut handshake = test_handshake_with_protocol(32);
+    handshake.compat_flags = Some(CompatibilityFlags::INC_RECURSE);
+    let mut config = test_config();
+    config.flags.recursive = true;
+    let mut ctx = GeneratorContext::new_for_test(&handshake, config);
+    ctx.lazy_flist_override = Some(true);
+    ctx.build_file_list(std::slice::from_ref(&given)).unwrap();
+    ctx.partition_file_list_for_inc_recurse();
+    assert!(ctx.lazy_producer_active, "producer must engage");
+    while ctx.produce_next_lazy_segment().unwrap().is_some() {}
+
+    let ndx = (0..ctx.file_list().len())
+        .find(|&ndx| seg_name(&ctx, ndx) == "d/f")
+        .expect("the file of the sub-list");
+    let path = ctx.reconstruct_source_path(ndx);
+    assert!(path.to_str().unwrap().starts_with(r"\\?\"), "{path:?}");
+    let shown = ctx.shown_source(ndx, &path).display().to_string();
+    assert!(shown.starts_with(given.to_str().unwrap()), "{shown}");
+    assert!(shown.ends_with('f'), "{shown}");
 }
 
 /// The fixture both scan tests use: one file and one subdirectory at the top,
