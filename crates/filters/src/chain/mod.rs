@@ -895,6 +895,7 @@ impl FilterChain {
         // source, one could include what the rules above that source hide.
         if self.current_depth == 0 && !self.keeps_parent_rules {
             self.pop_scopes_at_depth(0);
+            // No scope is left that refers to one of the others by its index.
             self.merge_configs.retain(|config| !config.is_named_above());
         }
     }
