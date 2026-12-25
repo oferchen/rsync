@@ -51,6 +51,16 @@ fn copy(
     timing: DeleteTiming,
     options: LocalCopyOptions,
 ) -> Result<(), LocalCopyError> {
+    execute(root, operands, timing, options, LocalCopyExecution::Apply)
+}
+
+fn execute(
+    root: &Path,
+    operands: &[&str],
+    timing: DeleteTiming,
+    options: LocalCopyOptions,
+    execution: LocalCopyExecution,
+) -> Result<(), LocalCopyError> {
     let program = FilterProgram::new([FilterProgramEntry::DirMerge(DirMergeRule::new(
         ".rules",
         DirMergeOptions::default(),
@@ -74,7 +84,7 @@ fn copy(
         .collect();
     LocalCopyPlan::from_operands(&operands)
         .expect("plan")
-        .execute_with_options(LocalCopyExecution::Apply, options)
+        .execute_with_options(execution, options)
         .map(drop)
 }
 
@@ -202,6 +212,30 @@ fn rules_behind_a_symlink_count_only_with_keep_dirlinks() {
                 left,
                 "keep_dirlinks {keep}, {timing:?}"
             );
+        }
+    }
+}
+
+/// A real run has put a directory in the place of the symlink before it reads
+/// the rules. A dry run still finds the symlink, and must not report a filter
+/// file behind it that the real run never opens.
+#[cfg(unix)]
+#[test]
+fn a_dry_run_opens_no_filter_file_behind_a_symlink_that_the_copy_replaces() {
+    for timing in TIMINGS {
+        for execution in [LocalCopyExecution::DryRun, LocalCopyExecution::Apply] {
+            let temp = trees(&["real/sub"], &[]);
+            std::os::unix::fs::symlink("real", temp.path().join("dst/a")).expect("symlink");
+            std::os::unix::fs::symlink(".rules", temp.path().join("dst/real/.rules"))
+                .expect("symlink");
+            let result = execute(
+                temp.path(),
+                &["a/sub"],
+                timing,
+                LocalCopyOptions::new(),
+                execution,
+            );
+            assert!(result.is_ok(), "{execution:?}, {timing:?}: {result:?}");
         }
     }
 }
