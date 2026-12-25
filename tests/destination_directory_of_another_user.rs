@@ -249,3 +249,21 @@ fn a_dry_run_reports_no_refused_chmod() {
         }
     }
 }
+
+/// `--super` makes rsync act as root, so it tries no raise that could be
+/// refused: the contents are copied and the exit code is 0.
+///
+/// upstream: `rsync-3.5.2/generator.c:1941`.
+#[test]
+fn super_reports_no_refused_raise() {
+    if nothing_is_refused() {
+        return;
+    }
+    let options = ["-r", "--super", "--no-p", "--no-o", "--no-g"];
+    for route in ROUTES {
+        let outcome = copy(route, 0o577, &options, Source::Files);
+        assert_eq!(outcome.errors, Vec::<String>::new(), "{route:?}");
+        assert_eq!(outcome.code, Some(0), "{route:?}");
+        assert_eq!(outcome.names, ["k", "sub/k", "x"], "{route:?}");
+    }
+}

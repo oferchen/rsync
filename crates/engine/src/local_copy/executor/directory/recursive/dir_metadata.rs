@@ -258,11 +258,14 @@ fn keep_directory_writable(
 
     // upstream: generator.c:1942-1943 - gen_entry_chmod(fname, file, mode | S_IRWXU).
     if let Err(error) = fast_io::destination_at::set_permissions(destination, mode | 0o700) {
-        crate::local_copy::report_generator_failure(
-            context,
-            &format!("failed to modify permissions on {fname}"),
-            &error,
-        );
+        // `--super` sets upstream's am_root, which tries no chmod here.
+        if !metadata_options.am_root() {
+            crate::local_copy::report_generator_failure(
+                context,
+                &format!("failed to modify permissions on {fname}"),
+                &error,
+            );
+        }
         return Ok(None);
     }
     // upstream: generator.c:2638 - fix_dir_perms = !am_root && !(file->mode &

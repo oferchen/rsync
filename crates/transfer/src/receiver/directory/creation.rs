@@ -117,14 +117,18 @@ fn dir_needs_writable_transfer_mode(fake_super: bool, real_mode: u32) -> bool {
 /// entry's with `--perms`, and without it the ones an existing directory keeps
 /// (rsync.c:470-480 `dest_mode()`). `None` for a directory this run makes
 /// without `--perms`: it is our own, so the raise in the apply is not refused.
+/// `None` without `--perms` under `--super` too: that sets `am_root`, so
+/// upstream tries no chmod that could be refused (generator.c:1941).
 #[cfg(unix)]
 fn raise_base_mode(
-    preserve_perms: bool,
+    options: &MetadataOptions,
     entry: &FileEntry,
     pre_transfer: Option<&fast_io::EntryMetadata>,
 ) -> Option<u32> {
-    if preserve_perms {
+    if options.permissions() {
         Some(entry.permissions())
+    } else if options.am_root() {
+        None
     } else {
         pre_transfer.map(|existing| existing.mode() & 0o7777)
     }
@@ -729,8 +733,6 @@ impl ReceiverContext {
         // create temp files inside it; the real mode is restored in
         // touch_up_dirs.
         #[cfg(unix)]
-        let preserve_perms = metadata_opts.permissions();
-        #[cfg(unix)]
         let fake_super = metadata_opts.fake_super_enabled();
         let entry_snapshots: Vec<(
             PathBuf,
@@ -780,7 +782,7 @@ impl ReceiverContext {
         let mut raises = entry_snapshots
             .iter()
             .map(|(dir_path, entry, _, pre_transfer)| {
-                raise_base_mode(preserve_perms, entry, pre_transfer.as_ref())
+                raise_base_mode(metadata_opts, entry, pre_transfer.as_ref())
                     .filter(|&mode| dir_needs_writable_transfer_mode(fake_super, mode))
                     .map(|mode| (dir_path.clone(), mode))
             })
@@ -1344,7 +1346,7 @@ impl ReceiverContext {
         #[cfg(unix)]
         self.record_dir_perm_restore(dir_path, entry, metadata_opts, pre_transfer.as_ref());
         #[cfg(unix)]
-        let raise_from = raise_base_mode(metadata_opts.permissions(), entry, pre_transfer.as_ref());
+        let raise_from = raise_base_mode(metadata_opts, entry, pre_transfer.as_ref());
         // upstream: generator.c:1932 - set_file_attrs() gets the existing
         // dir's stat, so same_mtime() skips a time it already carries.
         if let Err(e) = apply_metadata_with_pre_transfer_stat(
@@ -2575,15 +2577,24 @@ mod touch_up_dirs_tests {
         fs::set_permissions(&existing, fs::Permissions::from_mode(0o577)).unwrap();
         let stat = fast_io::EntryMetadata::from(fs::metadata(&existing).unwrap());
         let entry = FileEntry::new_directory("d".into(), 0o755);
+        let user = MetadataOptions::new()
+            .preserve_permissions(false)
+            .super_mode(Some(false));
+        let perms = user.clone().preserve_permissions(true);
         assert_eq!(
-            super::raise_base_mode(true, &entry, Some(&stat)),
+            super::raise_base_mode(&perms, &entry, Some(&stat)),
             Some(0o755)
         );
         assert_eq!(
-            super::raise_base_mode(false, &entry, Some(&stat)),
+            super::raise_base_mode(&user, &entry, Some(&stat)),
             Some(0o577)
         );
-        assert_eq!(super::raise_base_mode(false, &entry, None), None);
+        assert_eq!(super::raise_base_mode(&user, &entry, None), None);
+        let superuser = user.clone().super_mode(Some(true));
+        assert_eq!(
+            super::raise_base_mode(&superuser, &entry, Some(&stat)),
+            None
+        );
     }
 
     /// Regression for the `mkstemp ... Permission denied` (#250) data bug: a
